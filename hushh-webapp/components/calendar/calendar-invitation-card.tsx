@@ -5,13 +5,13 @@ import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import {
-  compactRange, dayLabel, friendlyName, intervalOf, invitationGuidance, offerMode, organizerFirstName,
+  allDayInvitationLabel, compactRange, dayLabel, friendlyName, intervalOf, invitationGuidance, offerMode, organizerFirstName,
   type InvitationCheck, type InvitationHold, type InvitationOpening, type InvitationStatus,
 } from "@/lib/calendar/calendar-invitation-model";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import type { Availability } from "@/lib/calendar/calendar-invitation-availability";
-import { seriesSummary } from "@/lib/calendar/invitation-series";
+
 import { Clock, X } from "@/components/icons";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
 import styles from "./calendar-invitations-board.module.css";
@@ -20,7 +20,7 @@ export type InvitationCardProps = {
   event: CalendarInvitation; zone: string; accountEmail?: string | null;
   /** `null` while the whole-interval check is still on its way. */
   status: InvitationStatus | null; check: InvitationCheck | null; checkFailed: boolean; hold: InvitationHold | null;
-  /** An offer needs the hub's Mail and a private hold; a private agent has neither, so it never sees the button. */
+  /** An offer opens Mail review. Existing holds are handled separately. */
   canOffer: boolean; busy: boolean;
   /** The organizer's profile photo when this screen already has one; otherwise their initials show. */
   organizerPhoto?: string | null;
@@ -96,10 +96,7 @@ export function InvitationCard(props: InvitationCardProps) {
   const clashTitle = check?.clashes[0]?.title;
   // A series whose next date has begun still has later dates to answer, so nothing about it has passed.
   const note = (status === "expired" && !(props.series && (event.instance_count ?? 0) > 1)) || status === "unchecked" ? guidance : null;
-  // The time alone: the date above the list names the day, and the face and the details name who asked.
-  const when = event.next_time || (interval ? upperRange(compactRange(interval, zone)) : event.start?.date ? "All day" : "");
-
-  const repeats = event.recurring_event_id || props.series ? seriesSummary(event) : "";
+  const when = allDayInvitationLabel(event) || event.next_time || (interval ? upperRange(compactRange(interval, zone)) : "");
   const mode = offerMode(event);
 
   const actionsZone = status === "waiting" && hold ? (
@@ -193,12 +190,11 @@ export function InvitationCard(props: InvitationCardProps) {
                 <span className={styles.when}>{when}</span>
               </p>
               {(props.organizerName || name) ? <p className={styles.organizer}>From {props.organizerName || name}</p> : null}
-              {repeats ? <p className={styles.facts}><span className={styles.when}>{repeats}</span></p> : null}
             </div>
           </header>
 
           {/* Its own line under the face, across the card, so the meeting's name is never cut. */}
-          {event.conflict_summary ? <p className={styles.note}>{event.conflict_summary}</p> : status === "conflict" ? (
+          {event.conflicts?.length && event.conflict_summary ? <p className={styles.note}>{event.conflict_summary}</p> : status === "conflict" ? (
             <button type="button" className={styles.clash} aria-haspopup="dialog" onClick={props.onOverlaps}>
               <InvitationGlyph name="clock" size={14} />
               <span>

@@ -370,7 +370,7 @@ async def _fetch_quote_uncached(symbol: str) -> dict[str, Any] | None:
         try:
             if pod_mode():
                 hub_payload = await asyncio.wait_for(
-                    _fetch_hub_public_quotes([symbol]),
+                    _fetch_hub_public_quotes([symbol], live=True),
                     timeout=_FETCH_TIMEOUT_SECONDS,
                 )
                 parsed_hub = _quote_row(
@@ -560,7 +560,7 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
                 if pod_mode():
                     try:
                         batch_payload = await asyncio.wait_for(
-                            _fetch_hub_public_quotes(fresh_syms),
+                            _fetch_hub_public_quotes(fresh_syms, live=True),
                             timeout=_FETCH_TIMEOUT_SECONDS,
                         )
                     except Exception:  # noqa: BLE001
@@ -999,7 +999,7 @@ def _build_preliminary_decision(
         risks.append(avoid_reason or "Flagged on quality and downside-risk screening.")
     if change_pct is not None and change_pct >= 3.0:
         risks.append(
-            f"Up {change_pct:+.2f}% today, creating short-term entry-timing risk if chasing strength."
+            f"Up {change_pct:+.2f}% in the latest session, creating short-term entry-timing risk if chasing strength."
         )
     if pe_ratio is not None and pe_ratio >= 40.0:
         risks.append(

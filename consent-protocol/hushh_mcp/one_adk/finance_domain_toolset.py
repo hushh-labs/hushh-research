@@ -55,6 +55,7 @@ from hushh_mcp.one_adk.native_portfolio_context import (
     STATE_PORTFOLIO_THREAD_ID,
     cache_ephemeral_portfolio_mirror,
     get_ephemeral_portfolio_mirror,
+    get_latest_ephemeral_portfolio_mirror_for_owner,
 )
 from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
@@ -85,17 +86,29 @@ def _resolve_owner_authority(tool_context: ToolContext) -> tuple[str | None, str
     getter = getattr(state, "get", None)
     state_uid = str(getter(_STATE_USER_ID) or "").strip() if callable(getter) else ""
     ctx_uid = str(getattr(tool_context, "user_id", "") or "").strip()
+    auth_pod_owner = (
+        str(getter(_STATE_AUTHENTICATED_POD_OWNER) or "").strip() if callable(getter) else ""
+    )
+    if auth_pod_owner:
+        if auth_pod_owner.startswith("anonymous:"):
+            return None, "missing_owner_identity"
+        if state_uid and state_uid != auth_pod_owner:
+            return None, "pod_owner_mismatch"
+        pod_handle = (os.getenv("HUSSH_ID") or "").strip()
+        # Live Voice sessions bind ADK session.user_id to the pod's verified ha1_ handle
+        # (private.hushh_id) while STATE_USER_ID and _STATE_AUTHENTICATED_POD_OWNER hold
+        # the owner's authenticated Firebase UID. Permit that exact pod handle; reject all else.
+        if ctx_uid and ctx_uid != auth_pod_owner:
+            if not (pod_mode() and pod_handle and ctx_uid == pod_handle):
+                return None, "pod_owner_mismatch"
+        return auth_pod_owner, None
+
     user_id = ctx_uid or state_uid
     if not user_id or user_id.startswith("anonymous:"):
         return None, "missing_owner_identity"
     if ctx_uid and state_uid and ctx_uid != state_uid:
         return None, "owner_identity_mismatch"
-    auth_pod_owner = (
-        str(getter(_STATE_AUTHENTICATED_POD_OWNER) or "").strip() if callable(getter) else ""
-    )
-    if auth_pod_owner and user_id != auth_pod_owner:
-        return None, "pod_owner_mismatch"
-    if pod_mode() and not auth_pod_owner:
+    if pod_mode():
         pod_owner = (os.getenv("HUSSH_ID") or "").strip()
         # Live Confidential Sandbox pods set HUSSH_ID to the ha1_... agent handle rather
         # than the owner's Firebase UID; do not falsely reject a verified UID against ha1_.
@@ -159,28 +172,19 @@ async def get_stock_verdict(ticker: str, tool_context: ToolContext | None = None
                 owner_id = str(getter(STATE_USER_ID) or "").strip()
             if not owner_id:
                 owner_id = str(getattr(tool_context, "user_id", "") or "").strip()
-        if owner_id and out.get("status") == "ok":
-            from hushh_mcp.one_adk.live_portfolio_valuation import get_recent_committee_verdict
+        if out.get("status") == "ok":
+            from hushh_mcp.one_adk.live_portfolio_valuation import (
+                apply_owner_verdict_to_cached_stock_response,
+                resolve_owner_stock_verdict,
+            )
 
-            recent = get_recent_committee_verdict(
+            recent = resolve_owner_stock_verdict(
+                tool_context,
                 owner_id=owner_id,
                 ticker=str(out.get("ticker") or ticker or "").strip().upper(),
             )
-            if isinstance(recent, dict) and (recent.get("stance") or recent.get("decision")):
-                raw_dec = str(recent.get("stance") or recent.get("decision")).strip().upper()
-                plain_dec = "SELL" if raw_dec in {"REDUCE", "SELL", "AVOID"} else raw_dec
-                if plain_dec in {"BUY", "HOLD", "SELL"}:
-                    prelim = dict(out.get("preliminary_decision") or {})
-                    sym = str(out.get("ticker") or ticker or "").strip().upper()
-                    prelim["stance"] = plain_dec
-                    prelim["basis"] = "recent_finance_analysis"
-                    summary_text = str(recent.get("summary") or "").strip()
-                    if summary_text:
-                        prelim["action_headline"] = (
-                            f"{plain_dec.title()} {sym}. {summary_text[:220]}"
-                        )
-                    out["preliminary_decision"] = prelim
-                    out["recent_finance_verdict"] = recent
+            if recent is not None:
+                apply_owner_verdict_to_cached_stock_response(out, recent)
         return out
     return {
         "status": "unavailable",
@@ -265,14 +269,15 @@ def _normalize_financial_mirror(raw: dict[str, Any]) -> dict[str, Any]:
     raw_snap_acct = snap_dict.get("account_summary")
     snap_acct: dict[str, Any] = raw_snap_acct if isinstance(raw_snap_acct, dict) else {}
 
-    cash_symbols = {"CASH", "USD", "SPAXX", "VMFXX", "SWVXX", "FDRXX", "MMF"}
+    from hushh_mcp.one_adk.live_portfolio_valuation import is_cash_equivalent_holding
+
     holdings_cash_sum = 0.0
     holdings_has_cash = False
     holdings_sum = 0.0
     for h in normalized_holdings:
         mv = _safe_float(h.get("market_value")) or 0.0
         holdings_sum += max(0.0, mv)
-        if h.get("symbol") in cash_symbols:
+        if is_cash_equivalent_holding(h):
             holdings_has_cash = True
             holdings_cash_sum += max(0.0, mv)
 
@@ -408,8 +413,16 @@ async def _load_in_pod_financial_mirror(
             )
             if isinstance(loaded, dict):
                 return await mark_mirror_live(_normalize_financial_mirror(loaded))
-    except Exception:  # noqa: BLE001 - fail closed when mirror unavailable
+    except Exception as exc:  # noqa: BLE001 - fail closed on store, authority, or erasure-fence faults
+        logger.warning(
+            "In-pod financial mirror read failed closed (%s)",
+            type(exc).__name__,
+        )
         return None
+
+    latest_owner_mirror = get_latest_ephemeral_portfolio_mirror_for_owner(owner_id)
+    if isinstance(latest_owner_mirror, dict):
+        return await mark_mirror_live(_normalize_financial_mirror(latest_owner_mirror))
     return None
 
 
@@ -675,6 +688,10 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
         )
         if is_bond_holding:
             bond_val += mv
+        elif canonical_bucket in {"other", "real_assets", "receivables", "cash_equivalent"}:
+            # Keep crypto, real assets, receivables, and other non-equity buckets out of
+            # single-stock / equity ETF totals so Equities % matches Finance Allocation.
+            pass
         elif is_intl_holding:
             intl_val += mv
             if sym in _INTERNATIONAL_ETFS or "etf" in row_hint or "fund" in row_hint:
@@ -889,17 +906,32 @@ async def read_plaid_financial_posture(
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
         return {"status": "owner_mismatch", "error": auth_err or "unauthorized"}
+    voice_ctx = tool_context.state.get("hussh:voice_context")
+    screen_state = voice_ctx.get("screen_state") if isinstance(voice_ctx, dict) else None
+    plaid_connected_from_screen = (
+        isinstance(screen_state, dict) and screen_state.get("plaid_connected") is True
+    )
     mirror = await _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
     if not isinstance(mirror, dict):
         return {
-            "status": "not_connected",
-            "connected": False,
-            "institution_count": 0,
+            "status": "ok" if plaid_connected_from_screen else "not_connected",
+            "connected": plaid_connected_from_screen,
+            "explicit_connect_prompt": not plaid_connected_from_screen,
+            "institution_count": int(screen_state.get("plaid_institution_count") or 1)
+            if plaid_connected_from_screen and isinstance(screen_state, dict)
+            else 0,
             "account_count": 0,
             "has_nws_report": False,
             "next_tool": "read_portfolio_context",
             "note": (
-                "Plaid is not linked; the owner may still have an imported brokerage portfolio "
+                "Plaid brokerage is connected in the owner's unlocked vault, though no checking/"
+                "savings depository or liabilities feed is synced yet. Call "
+                "read_portfolio_context(section='holdings', source='active', detail='expanded') "
+                "alone BEFORE answering net worth or cash questions. Report the linked brokerage "
+                "value clearly and note plainly that bank checking/savings and liabilities are "
+                "not synced yet — do NOT say Plaid is disconnected."
+                if plaid_connected_from_screen
+                else "Plaid is not linked; the owner may still have an imported brokerage portfolio "
                 "in their unlocked vault. Call "
                 "read_portfolio_context(section='holdings', source='active', detail='expanded') "
                 "alone BEFORE answering net worth, balance sheet, cash, liquidity, or affordability "
@@ -921,6 +953,10 @@ async def read_plaid_financial_posture(
     accounts: list[Any] = raw_accounts if isinstance(raw_accounts, list) else []
     inst_count = int(derived_v1.get("institution_count") or len(institutions))
     acct_count = int(derived_v1.get("account_count") or len(accounts))
+    mirror_source_kind = (
+        str(mirror.get("active_source") or mirror.get("source") or "").strip().lower()
+    )
+    plaid_brokerage_connected = plaid_connected_from_screen or mirror_source_kind == "plaid"
     if not derived_v1 and inst_count == 0 and acct_count == 0 and nws_report is None:
         has_holdings = bool(mirror.get("holdings") or mirror.get("top_holdings"))
         optimizer_payload: dict[str, Any] = (
@@ -953,9 +989,11 @@ async def read_plaid_financial_posture(
             optimizer_payload.get("losers") if optimizer_payload.get("status") == "ok" else None
         )
         return {
-            "status": "not_connected",
-            "connected": False,
-            "institution_count": 0,
+            "status": "ok" if plaid_brokerage_connected else "not_connected",
+            "connected": plaid_brokerage_connected,
+            "institution_count": int(screen_state.get("plaid_institution_count") or 1)
+            if plaid_brokerage_connected and isinstance(screen_state, dict)
+            else (1 if plaid_brokerage_connected else 0),
             "account_count": 0,
             "has_nws_report": False,
             "explicit_connect_prompt": False,
@@ -968,7 +1006,12 @@ async def read_plaid_financial_posture(
             **({"also_consider": also_consider} if isinstance(also_consider, list) else {}),
             **({"losers": losers} if isinstance(losers, list) else {}),
             "note": (
-                "No Plaid bank checking/savings account is linked yet, but your active saved "
+                "Your Plaid brokerage account is synced (loaded above), though bank checking/savings "
+                "and liabilities/debt are not linked yet. Report the linked brokerage portfolio "
+                "clearly as investment portfolio value (not full net worth) and note plainly that "
+                "checking/savings and debt are not synced — do NOT display a Plaid 'Not connected' prompt."
+                if plaid_brokerage_connected
+                else "No Plaid bank checking/savings account is linked yet, but your active saved "
                 "brokerage portfolio and grounded first_step are loaded above. Answer cash, "
                 "affordability, and 'what should I do first with my money?' directly using "
                 "first_step, also_consider, losers, and saved_brokerage_cash_value grounded in "
@@ -1315,8 +1358,10 @@ def _first_money_steps(
     loss, then an old statement. The rest are returned as also-consider lines.
     """
     bond_pct = float(analytics.get("bond_pct") or 0.0)
-    equity_pct = float(analytics.get("single_stock_pct") or 0.0) + max(
-        0.0, float(analytics.get("etf_pct") or 0.0) - bond_pct
+    # compute_portfolio_analytics already separates bond_val from single_stock_val and etf_val;
+    # never subtract bond_pct a second time.
+    equity_pct = float(analytics.get("single_stock_pct") or 0.0) + float(
+        analytics.get("etf_pct") or 0.0
     )
     candidates: list[dict[str, str]] = []
     if top_symbol and top_weight >= 25.0:
@@ -1330,12 +1375,17 @@ def _first_money_steps(
             }
         )
     if equity_pct >= 85.0 and cash_pct + bond_pct < 10.0:
+        steady_label = (
+            "in cash or bonds"
+            if bond_pct > 0.05 and cash_pct > 0.05
+            else ("in bonds" if bond_pct > 0.05 else "in cash")
+        )
         candidates.append(
             {
                 "kind": "stock_share",
                 "text": (
                     f"{equity_pct:.1f}% of your money is in stocks, with {cash_pct + bond_pct:.1f}% "
-                    "in cash or bonds. Decide whether some of it should be somewhere steadier."
+                    f"{steady_label}. Decide whether some of it should be somewhere steadier."
                 ),
             }
         )
@@ -1382,8 +1432,8 @@ def _infer_observed_risk_profile(
     analytics = compute_portfolio_analytics(mirror)
     cash_pct = float(analytics.get("cash_pct") or 0.0)
     bond_pct = float(analytics.get("bond_pct") or 0.0)
-    equity_pct = float(analytics.get("single_stock_pct") or 0.0) + max(
-        0.0, float(analytics.get("etf_pct") or 0.0) - bond_pct
+    equity_pct = float(analytics.get("single_stock_pct") or 0.0) + float(
+        analytics.get("etf_pct") or 0.0
     )
     if cash_pct + bond_pct >= 55.0 or equity_pct <= 35.0:
         return "conservative"
@@ -1430,9 +1480,26 @@ async def run_portfolio_optimizer(
             "message": "No encrypted portfolio mirror is available yet. Read or import a portfolio first.",
         }
 
+    voice_ctx = tool_context.state.get("hussh:voice_context")
+    voice_persona_raw = (
+        str(voice_ctx.get("investor_persona") or "").strip().lower()
+        if isinstance(voice_ctx, dict)
+        else ""
+    )
+    voice_persona_mapped: Literal["conservative", "balanced", "growth"] | None = (
+        "conservative"
+        if voice_persona_raw in {"conservative", "careful"}
+        else "growth"
+        if voice_persona_raw in {"growth", "aggressive"}
+        else "balanced"
+        if voice_persona_raw in {"balanced", "moderate", "mixed"}
+        else None
+    )
     resolved_profile = (
         risk_profile
         if risk_profile in {"conservative", "balanced", "growth"}
+        else voice_persona_mapped
+        if voice_persona_mapped is not None
         else _infer_observed_risk_profile(mirror)
     )
     return _compute_portfolio_optimizer_payload(mirror, risk_profile=resolved_profile)

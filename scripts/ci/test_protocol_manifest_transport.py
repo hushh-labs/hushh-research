@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from web_ci_lane_fixture import ROOT, _bash
 
@@ -23,6 +24,13 @@ def _protocol_python() -> str:
 
 
 class ProtocolManifestTransportTest(unittest.TestCase):
+    def setUp(self):
+        # These scripts read the hosted level; each test states its own.
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("CI_VALIDATION_LEVEL", None)
+
     def _run_manifest(self, manifest, partition=None, missing=(), shard=None, failure=0):
         with tempfile.TemporaryDirectory(prefix="protocol-manifest-") as temporary:
             root = Path(temporary)
@@ -512,6 +520,19 @@ esac
             self.assertIn("5000 tests collected in 1.23s", pass_res.stdout)
             self.assertNotIn("tests/test_item_0001.py::test_fn", pass_res.stdout)
             self.assertLess(len(pass_res.stdout.splitlines()), 100)
+
+            # A pull request leaves the full listing to the release run.
+            for level, listed in (("focused", False), ("release", True)):
+                leveled = subprocess.run(
+                    [_bash(), "scripts/ci/backend-check.sh"],
+                    cwd=root / "consent-protocol",
+                    env={**base_env, "COLLECT_MODE": "pass", "CI_VALIDATION_LEVEL": level},
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+                self.assertEqual(leveled.returncode, 0, leveled.stdout + leveled.stderr)
+                self.assertEqual("== Backend import collection ==" in leveled.stdout, listed, level)
 
             # 2. Short failing collection: surfaces full error output and fails the run.
             fail_short = subprocess.run(

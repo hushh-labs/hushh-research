@@ -332,7 +332,7 @@ async def _attach_prepared_draft_proposal(
     tool_context.state[_STATE_PREPARED_DRAFT_PROPOSALS] = updated_map
     from hushh_mcp.one_adk.tool_scoping import join_tool_families  # noqa: PLC0415
 
-    join_tool_families(tool_context.state, ("mail_write",))
+    join_tool_families(tool_context.state, ("gmail_write",))
     return {
         **draft_result,
         "draft_only": True,

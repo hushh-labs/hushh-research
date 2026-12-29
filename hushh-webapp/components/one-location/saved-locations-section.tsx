@@ -995,7 +995,6 @@ export function SavedLocationsSection({
       setLocations(sortSavedLocationsForDisplay(next));
       setLocationsSession(session);
       setExpandedId(null);
-      toast.success("Added to favorites.", { className: connectTypography.toast });
     } catch {
       if (isCurrentVaultSession(session)) toast.error("Couldn't add to favorites. Try again.", { className: connectTypography.toast });
     } finally {
@@ -1274,18 +1273,16 @@ export function SavedLocationsSection({
             {group.key === "favorite" && hasVaultAccess && !locationControl.paused ? (() => {
               const favoritePlaces = locations.filter((location) => location.savedFrom !== "check_in");
               const hasHome = favoritePlaces.some((location) => location.category === "home");
-              const hasOffice = favoritePlaces.some(
+              const hasWork = favoritePlaces.some(
                 (location) =>
                   location.category === "work" ||
-                  (location.placeName || location.label).trim().toLowerCase() === "office",
-              );
-              const hasPalace = favoritePlaces.some(
-                (location) => (location.placeName || location.label).trim().toLowerCase() === "palace",
+                  ["work", "office"].includes(
+                    (location.placeName || location.label).trim().toLowerCase(),
+                  ),
               );
               const presets: Array<{ key: string; label: string; category: SavedLocationCategory; prefillLabel: string }> = [
                 ...(!hasHome ? [{ key: "home", label: "+ Home", category: "home" as const, prefillLabel: "Home" }] : []),
-                ...(!hasOffice ? [{ key: "office", label: "+ Office", category: "other" as const, prefillLabel: "Office" }] : []),
-                ...(!hasPalace ? [{ key: "palace", label: "+ Palace", category: "other" as const, prefillLabel: "Palace" }] : []),
+                ...(!hasWork ? [{ key: "work", label: "+ Work", category: "work" as const, prefillLabel: "Work" }] : []),
                 { key: "custom", label: "+ Custom place", category: "other" as const, prefillLabel: "" },
               ];
               return (

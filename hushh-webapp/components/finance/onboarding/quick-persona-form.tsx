@@ -7,8 +7,10 @@ import type { DashboardViewModel } from "@/components/finance/views/dashboard-da
 import {
   inferPortfolioBehaviorPersona,
   portfolioPlanningSignals,
+  type IncomePreference,
   type LossCapacity,
   type PersonaPreferences,
+  type PrimaryGoal,
 } from "@/lib/finance/investing-persona";
 import type {
   DrawdownResponse,
@@ -23,8 +25,24 @@ export type QuickPersonaUpdates = {
   drawdown_response: DrawdownResponse | null;
   volatility_preference: VolatilityPreference | null;
   loss_capacity: LossCapacity | null;
+  primary_goal?: PrimaryGoal | null;
+  income_preference?: IncomePreference | null;
   detailed_assessment_v1: null;
 };
+
+const GOAL_OPTIONS: ReadonlyArray<{ value: PrimaryGoal; label: string }> = [
+  { value: "grow_wealth", label: "Grow wealth" },
+  { value: "retirement", label: "Retirement" },
+  { value: "steady_income", label: "Steady income" },
+  { value: "major_purchase", label: "Major purchase" },
+  { value: "preserve_capital", label: "Preserve capital" },
+];
+
+const INCOME_OPTIONS: ReadonlyArray<{ value: IncomePreference; label: string }> = [
+  { value: "reinvest_growth", label: "Reinvest for growth" },
+  { value: "balanced_income", label: "Mix of growth & income" },
+  { value: "regular_income", label: "Regular cash income" },
+];
 
 const QUICK_PERSONA_QUESTIONS = [
   {
@@ -85,25 +103,31 @@ export function QuickPersonaForm({
   const [lossCapacity, setLossCapacity] = useState<LossCapacity | null>(
     initialLossCapacity,
   );
+  const [primaryGoal, setPrimaryGoal] = useState<PrimaryGoal | null>(
+    initial.primary_goal ?? null,
+  );
+  const [incomePreference, setIncomePreference] = useState<IncomePreference | null>(
+    initial.income_preference ?? null,
+  );
   const [saved, setSaved] = useState<PersonaPreferences | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const saving = useRef(false);
 
   const answeredCount = [horizon, drawdown, lossCapacity].filter(Boolean).length;
-  const isDirty =
-    horizon !== initialHorizon ||
-    drawdown !== initialDrawdownVal ||
-    lossCapacity !== initialLossCapacity;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving.current) return;
+    if (saving.current || answeredCount === 0) return;
     const updates: QuickPersonaUpdates = {
       investment_horizon: horizon,
       drawdown_response: drawdown,
       volatility_preference: null,
       loss_capacity: lossCapacity,
+      ...(primaryGoal !== null || initial.primary_goal ? { primary_goal: primaryGoal } : {}),
+      ...(incomePreference !== null || initial.income_preference
+        ? { income_preference: incomePreference }
+        : {}),
       detailed_assessment_v1: null,
     };
     saving.current = true;
@@ -174,6 +198,8 @@ export function QuickPersonaForm({
                 setHorizon(null);
                 setDrawdown(null);
                 setLossCapacity(null);
+                setPrimaryGoal(null);
+                setIncomePreference(null);
               }}
               className="text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             >
@@ -243,6 +269,66 @@ export function QuickPersonaForm({
             </div>
           );
         })}
+
+        <div className={styles.detailedQuestion}>
+          <fieldset disabled={busy}>
+            <legend className="!min-h-0 !pb-2">
+              Optional · Primary investing goal
+            </legend>
+            <div className="flex flex-wrap gap-2">
+              {GOAL_OPTIONS.map(({ value, label }) => {
+                const pressed = primaryGoal === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={pressed}
+                    onClick={() =>
+                      setPrimaryGoal((current) => (current === value ? null : value))
+                    }
+                    className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      pressed
+                        ? "border-primary bg-primary/12 text-primary"
+                        : "border-border/80 bg-background text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+        </div>
+
+        <div className={styles.detailedQuestion}>
+          <fieldset disabled={busy}>
+            <legend className="!min-h-0 !pb-2">
+              Optional · Income preference
+            </legend>
+            <div className="flex flex-wrap gap-2">
+              {INCOME_OPTIONS.map(({ value, label }) => {
+                const pressed = incomePreference === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={pressed}
+                    onClick={() =>
+                      setIncomePreference((current) => (current === value ? null : value))
+                    }
+                    className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      pressed
+                        ? "border-primary bg-primary/12 text-primary"
+                        : "border-border/80 bg-background text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+        </div>
       </div>
 
       {error ? (
@@ -265,7 +351,7 @@ export function QuickPersonaForm({
           variant="pill"
           className={`${styles.assessmentAction} ${styles.primary} ui-text-compact-button-label`}
           rippleEffect="fill"
-          disabled={busy || (answeredCount === 0 && !isDirty)}
+          disabled={busy || answeredCount === 0}
         >
           {busy ? "Saving…" : "Save profile"}
         </ShellActionSurface>

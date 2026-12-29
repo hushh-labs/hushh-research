@@ -5,7 +5,7 @@ import { WAKE_LINE_FIRST, WAKE_LINE_ROTATE_MS } from "@/lib/agent/use-rotating-w
 import { AGENT_WAKE_MESSAGES } from "@/lib/boot/boot-sequence";
 import { ApiService } from "@/lib/services/api-service";
 import { __resetProactiveWakeForTests } from "@/lib/feed/use-proactive-agent-wake";
-import { OneAgentPresence, OneAgentPresenceForOwner } from "@/components/dashboard/one-agent-presence";
+import { OneAgentPresenceForOwner, OneAgentWake } from "@/components/dashboard/one-agent-presence";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
 // The status read moved from a bare `apiJson` to a service method, because
@@ -37,6 +37,17 @@ vi.mock("next/navigation", () => ({
 }));
 
 const mockStatus = vi.mocked(ApiService.getPersonalAgentStatus);
+
+const OneAgentPresence = ({ compact }: { compact?: boolean }) => (
+  <OneAgentPresenceForOwner userId="presence-owner" compact={compact} />
+);
+
+it("warms a sleeping agent from the dashboard without showing a status", async () => {
+  mockStatus.mockResolvedValue({ state: "active", deploymentTarget: "gcp", health: "sleeping" } as any);
+  const { container } = render(<OneAgentWake />);
+  await waitFor(() => expect(ApiService.wakePod).toHaveBeenCalled());
+  expect(container).toBeEmptyDOMElement();
+});
 
 it("does not advertise a blocked update as Online or wake it through the status chip", async () => {
   mockStatus.mockResolvedValue({ state: "active", updateFailed: true,

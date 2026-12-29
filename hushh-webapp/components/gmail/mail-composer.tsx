@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { ChevronDown, Trash2 } from "@/components/icons";
@@ -10,12 +10,13 @@ import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { chosenFiles, formatBytes, typeLabel } from "@/lib/mail/mail-attachments";
 import { mailAvatarIdentity } from "@/lib/mail/mail-avatar-identity";
 import { draftAge } from "@/lib/mail/mail-card-record";
+import { keepCaretInView } from "@/lib/mail/caret-in-view";
 import type { FollowupMailbox, MailAttachment, MailFollowup } from "@/lib/mail/mail-followup-model";
 import { deleteMailDraft, DraftRefused, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type DraftNames, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
 import { namedGreeting } from "@/lib/mail/mail-greeting";
 import { useUnsavedWork } from "@/lib/navigation/back-layers";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
-import { holdSend, isHeld, keepForSending, noticeAbove, onItsWay, reopened, stayedInDrafts, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
+import { holdSend, isHeld, keepForSending, noticeAbove, onItsWay, reopened, stayedInDrafts, tellUnsent, wordsOf, type HeldSend } from "@/lib/mail/mail-held-sends";
 import { attachmentDoubt, documentDoubt, greetingDoubt, ownWords, unanswered, type MissingPerson } from "@/lib/mail/mail-send-doubts";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
@@ -70,6 +71,8 @@ export type MailComposerRequest =
       kind: "reply"; box: FollowupMailbox; source: string; subject: string; to: string | null;
       /** Starts with the others on the email in Cc, as the Reply all box does. */
       replyAll?: boolean;
+      /** Editable local text only. The original message still determines the thread and recipient. */
+      initialBody?: string;
       /** The owner asked for this reply to be written, so writing starts at once. Otherwise it opens empty. */
       ask?: { expectation: string; obligations?: DraftObligation[]; writing?: DraftWriting };
       card?: MailReplyCard;
@@ -103,6 +106,8 @@ type Draft = NonNullable<MailFollowup["draft"]>;
 type Words = { subject: string; body: string };
 
 const OVER_GMAIL: Record<Doing, string> = { save: "Save mine", send: "Confirm and send", delete: "Delete it anyway" };
+/** A scheduled send this close to its time ends before its draft changes, so the two cannot cross. */
+const DUE_SOON_MS = 60_000;
 /** A second press this soon after the question belongs to the first press, not to the answer. */
 const SAME_PRESS_MS = 600;
 const PLAINER = "Your changes remove this draft’s formatting.";
@@ -110,7 +115,7 @@ const ARRIVED = Symbol("arrived");
 const EMPTY = "Write a message first. An empty email cannot be sent.";
 const UNFINISHED = "Finish the Cc or Bcc address, or clear it.";
 const TOO_LONG = "This message is too long for One to change. Shorten it first.";
-/** What the owner's agent takes in one request. Letters outside English take more room than their count. */
+/** What a message holds, and what the owner's agent takes in one request. Letters outside English take more room than their count. */
 const MOST_LETTERS = 12_000;
 const MOST_BYTES = 23_000;
 const WRITE_FAILED = "One could not write this. Your own words are unchanged. Try again.";
@@ -182,7 +187,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [words, setWords] = useState<Words>(card?.draft ? { subject: card.draft.subject, body: card.draft.body }
     : prefill ? { subject: prefill.subject, body: prefill.body }
     : held ? { subject: held.kept.subject, body: held.kept.body }
-    : { subject: reply ? replySubject(reply.subject) : saved?.subject ?? "", body: "" });
+    : { subject: reply ? replySubject(reply.subject) : saved?.subject ?? "", body: reply?.initialBody ?? "" });
   const [extra, setExtra] = useState<Pick<Draft, "cc" | "bcc" | "replyAll" | "attachments">>(card?.draft ? pickExtra(card.draft) : held ? { cc: list(held.kept.cc), bcc: list(held.kept.bcc), attachments: held.draft.attachments } : prefill ? { attachments: prefill.attachments } : {});
   /** The email can ask the owner to take over, or to pass it on: the reply is then for that person. */
   const [goes, setGoes] = useState<Pick<Draft, "handOver" | "delegate">>({ handOver: card?.draft?.handOver, delegate: card?.draft?.delegate });
@@ -232,8 +237,13 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [opener] = useState(() => ({ from: reply?.opener ?? saved?.opener ?? document.activeElement }));
   const firstField = useRef<HTMLInputElement>(null);
   const bodyField = useRef<HTMLTextAreaElement>(null);
+  const holdBody = useCallback((field: HTMLTextAreaElement) => {
+    bodyField.current = field;
+    const stop = keepCaretInView(field);
+    return () => { stop(); bodyField.current = null; };
+  }, []);
   const wishField = useRef<HTMLTextAreaElement>(null);
-  const atField = useRef<HTMLInputElement>(null);
+  const atField = useRef<HTMLDivElement>(null);
   const laterButton = useRef<HTMLButtonElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const lock = useRef(false);
@@ -351,6 +361,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const waits = kept?.scheduled && !unscheduled ? kept.scheduled : null;
   const waitsUntil = waits ? whenLabel(new Date(waits.at * 1000)) : "";
   const stops = waits && !waits.changed;
+  /** An older agent does not say whether a draft waits already, so a new time here could leave the old one behind. */
+  const draftCanWait = !kept || kept.scheduled !== undefined;
   const onCard = bound ? card : undefined;
   /** Only words that changed lose the formatting they have in Gmail. */
   const plainer = Boolean(kept?.formatted && words.body !== kept.body);
@@ -365,7 +377,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     words.body !== prefill.body || words.subject !== prefill.subject || to !== prefill.to || files.map((file) => file.id).join() !== (prefill.attachments ?? []).map((file) => file.id).join() ||
     extra.cc?.length || extra.bcc?.length || unfinished || wish.trim(),
   ) : Boolean(
-    words.body.trim() || files.length || extra.cc?.length || extra.bcc?.length || unfinished || wish.trim() ||
+    (reply?.initialBody === undefined ? words.body.trim() : words.body !== reply.initialBody) || files.length || extra.cc?.length || extra.bcc?.length || unfinished || wish.trim() ||
     (!bound && (to.trim() || words.subject.trim())),
   );
   useUnsavedWork(open && typed);
@@ -416,6 +428,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     work.current = controller;
     setBusy(kind);
     setError("");
+    // Until all of it is done: leaving the iPhone app midway must not end one send without starting the next.
+    const arrived = onItsWay();
     try {
       const said = await run(controller.signal);
       if (said) toast(said);
@@ -425,8 +439,9 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       if (codeOf(cause) === "GMAIL_DRAFT_GONE") refresh.current?.();
       if (alive.current && kept && codeOf(cause) === "GMAIL_DRAFT_CHANGED") setQuestion({ about: "changed", doing: kind });
       if (alive.current) setError(message);
-      else if (!controller.signal.aborted || (kind === "send" && !sendAt)) toast.error(message);
+      else if (!controller.signal.aborted || (kind === "send" && (!sendAt || kept))) toast.error(message);
     } finally {
+      arrived();
       lock.current = false;
       if (alive.current) setBusy(null);
     }
@@ -452,15 +467,18 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     if (task.state === "completed") {
       throw new Error("This scheduled send already finished, so nothing was changed. Check Sent or Drafts.");
     }
-    if (task.state === "needs_review") {
+    // A send refused because the draft changed is over. Any other one is the owner's to look at first.
+    if (task.state === "needs_review" && !waits.changed) {
       throw new Error("This scheduled send is waiting for review, so nothing was changed. Open Scheduled emails to resolve it first.");
     }
-    if (task.state !== "cancelled") {
+    if (!["cancelled", "needs_review"].includes(task.state)) {
       if (!["scheduled", "pending_delivery", "paused"].includes(task.state)) {
         throw new Error("The scheduled send could not be stopped, so nothing was changed. Try again.");
       }
       try {
-        const updated = await tasks.control(task, "cancel", signal);
+        // When the answer is lost it may still have stopped, so that is looked up before anything is said.
+        const updated = await tasks.control(task, "cancel", signal)
+          .catch(async () => (await tasks.status(signal)).tasks.find(({ id }) => id === task.id));
         if (updated?.id !== task.id || updated.state !== "cancelled") {
           throw new Error("CANCEL_NOT_CONFIRMED");
         }
@@ -534,9 +552,14 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const deliver = (over = false) => {
     const source = (own ? undefined : reply?.source) ?? saved?.source ?? "new";
     const answered = bound ? reply?.source : held?.answering;
-    return attempt("send", async (signal) => {
+    return attempt("send", async (whileOpen) => {
+      // A draft goes on when the owner moves to another screen: its old time ends, so its new one must be made.
+      const signal = sendAt && kept ? new AbortController().signal : whileOpen;
       if (isHeld(box, { answering: answered, draft: kept?.draft })) throw new Error("This email is already waiting to go out. Undo that one first.");
-      await endSchedule(signal);
+      // Leaving the page midway must not end the old time without a new one. Saving the draft already makes the
+      // agent refuse the old send, so that one is ended last, unless it could go out while the draft is saved.
+      const endsLast = Boolean(sendAt && kept && waits && waits.at * 1000 - Date.now() > DUE_SOON_MS);
+      if (!endsLast) await endSchedule(signal);
       if (sendAt) {
         const when = new Date(sendAt);
         if (schedule) {
@@ -546,14 +569,25 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         }
         if (kept) {
           // It waits as that same Gmail draft, so no second copy of it is left to send.
+          const opened = over ? await overGmail(signal) : kept;
           const ready = await keepForSending({
-            owner: userId!, box, draft, saved: over ? await overGmail(signal) : kept, answering: answered, tried,
+            owner: userId!, box, draft, saved: opened, answering: answered, tried,
             allowed: () => isVaultUnlockGenerationCurrent(unlocked),
-          }, signal);
+          }, signal).catch(async (cause) => {
+            // It is not the draft that was scheduled any more, or may not be, so the window must not go on naming the old time.
+            const holds = !(cause instanceof SaveUnconfirmed) && !["GMAIL_DRAFT_CHANGED", "GMAIL_DRAFT_GONE"].includes(String(codeOf(cause)));
+            if (endsLast && !holds) await endSchedule(signal).catch(() => undefined);
+            throw cause;
+          });
           if (!ready) throw new Error("Your private agent needs an update to schedule this draft.");
           setKept(ready.kept);
           if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing was scheduled. This email is in your Gmail Drafts.");
+          // An earlier send of it may be out, so it was not saved again and the old time still counts.
+          const same = ready.kept === opened;
+          if (endsLast && same) await endSchedule(signal);
           await MailFollowupsService.scheduleReply(box, { owner: userId!, source: ready.kept.source, draft: ready.draft, sendAt: when }, signal);
+          // The new time stands. An old entry that could not be ended sends nothing.
+          if (endsLast && !same) await endSchedule(signal).catch(() => undefined);
           if (held) reopened.close(held);
           // The agent keeps its own copy of the files now, so these can go: what was chosen, and what was read back.
           letFilesGo();
@@ -569,23 +603,21 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       }
       // Goes on when the owner moves to another screen: they pressed Send.
       const going = new AbortController().signal;
-      const draftNow = over ? await overGmail(going) : kept;
-      const arrived = onItsWay();
       const ready = await keepForSending({
-        owner: userId!, box, draft, saved: draftNow, made: madeHere(), answering: answered, tried,
+        owner: userId!, box, draft, saved: over ? await overGmail(going) : kept, made: madeHere(), answering: answered, tried,
         allowed: () => isVaultUnlockGenerationCurrent(unlocked),
-      }, going).finally(() => setTimeout(arrived)); // After holdSend below has marked it too.
+      }, going);
       if (!ready) {
         if (held) reopened.close(held);
         letFilesGo();
         refresh.current?.();
-        stayedInDrafts("Nothing was sent. Your private agent needs an update. Send it from Drafts instead.", "mail-older-agent", 1, { owner: userId!, connection: box.connection });
+        stayedInDrafts("Nothing was sent. Your private agent needs an update. Send it from Drafts instead.", "mail-older-agent", [await wordsOf(box, draft)]);
         return "";
       }
       if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing was sent. This email is in your Gmail Drafts.");
       const { handOver, delegate, replyAll } = draft;
       holdSend({
-        ...ready, owner: userId!, box, answering: answered, onDrafts: refresh.current, unscheduled: unscheduled || Boolean(waits), fromDrafts: held ? held.fromDrafts : Boolean(saved),
+        ...ready, owner: userId!, box, answering: answered, onDrafts: refresh.current, fromDrafts: held ? held.fromDrafts : Boolean(saved), unscheduled: unscheduled || Boolean(waits),
         // Its card keeps the reply as it was reviewed, not as the Gmail draft it went out from.
         onSent: onCard ? ({ saved: _saved, delegate: _delegate, ...email }, delivered) => onCard.sent(
           { ...email, ...(handOver ? { handOver } : {}), ...(delegate ? { delegate } : {}), ...(replyAll ? { replyAll } : {}) },
@@ -851,12 +883,12 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   );
   const message = (
     <textarea
-      ref={bodyField}
+      ref={holdBody}
       className={styles.body}
       aria-label="Message"
       aria-busy={writing !== null}
       placeholder={saved && reading ? "Opening your draft…" : "Message"}
-      maxLength={12_000}
+      maxLength={MOST_LETTERS}
       readOnly={still}
       // The words as they arrive. The owner's own stay untouched until the draft is finished.
       value={(writing && writing !== true && writing.text) || words.body}
@@ -864,6 +896,12 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     />
   );
 
+  const proposal = reply?.initialBody !== undefined;
+  const sendButton = (
+    <button type="button" className={proposal ? `${styles.send} ms-auto` : styles.send} disabled={blocked} aria-busy={busy === "send"} onClick={send}>
+      {busy === "send" ? (sendAt ? "Scheduling…" : "Sending…") : sendAt ? "Schedule send" : prefill && !prefill.title ? "Approve & send" : "Confirm and send"}
+    </button>
+  );
   return (
     <>
     <AdaptiveDetailSurface
@@ -877,6 +915,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         back.focus({ preventScroll: true });
       }}
       mobilePresentation={mobilePresentation}
+      repositionInputs={false}
       desktopMaxWidthClassName="sm:!max-w-[600px]"
       surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
       bodyClassName={styles.content}
@@ -937,9 +976,10 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                 </label>
               ) : null}
               {sendAt ? (
-                <div className={styles.when}>
+                // Focus comes here after a time is picked. In the time field itself, a phone would open its own picker.
+                <div ref={atField} className={styles.when} tabIndex={-1}>
                   <label htmlFor={`${id}-at`}>Send at</label>
-                  <input ref={atField} id={`${id}-at`} type="datetime-local" aria-describedby={`${id}-zone`} value={sendAt} min={localInput(new Date())} disabled={still}
+                  <input id={`${id}-at`} type="datetime-local" aria-describedby={`${id}-zone`} value={sendAt} min={localInput(new Date())} disabled={still}
                     onChange={(event) => { if (event.target.value) { setSendAt(event.target.value); setError(""); } }} />
                   <span id={`${id}-zone`}>{zoneName(Number.isFinite(when) ? new Date(when!) : new Date())}</span>
                 </div>
@@ -951,9 +991,9 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                   <button type="button" className={styles.link} disabled={blocked} aria-busy={busy === "send"} onClick={send}>Send without file</button>
                 </div>
               ) : <div className={styles.actions}>
-                <button type="button" className={styles.send} disabled={blocked} aria-busy={busy === "send"} onClick={send}>
-                  {busy === "send" ? (sendAt ? "Scheduling…" : "Sending…") : sendAt ? "Schedule send" : prefill && !prefill.title ? "Approve & send" : "Confirm and send"}
-                </button>
+                {proposal ? (
+                  <button type="button" className={styles.link} disabled={still} onClick={askToClose}>Cancel</button>
+                ) : sendButton}
                 {prefill && !sendAt ? (
                   <button type="button" className={styles.link} disabled={still || attaching || !words.body.trim()} aria-busy={busy === "save"} onClick={() => void saveDraft()}>
                     {busy === "save" ? "Saving…" : "Save draft"}
@@ -961,12 +1001,13 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                 ) : null}
                 {sendAt ? (
                   <button type="button" className={styles.link} disabled={still} onClick={() => { setSendAt(""); setError(""); }}>Send now instead</button>
-                ) : (schedule || canSendLater) && (!files.length || filesCanWait) && !(card && !bound) && !held?.onSent ? (
+                ) : (schedule || canSendLater) && (!files.length || filesCanWait) && draftCanWait && !(card && !bound) && !held?.onSent ? (
                   <button ref={laterButton} type="button" className={styles.link} disabled={still || reading || !hasRecipient} onClick={() => setTiming(new Date())}>Send later</button>
                 ) : null}
                 {bin}
+                {proposal ? sendButton : null}
               </div>}
-              {(schedule || canSendLater) && !sendAt && files.length > 0 && !filesCanWait && !(card && !bound) ? <p className={styles.note}>Your private agent needs an update to schedule an email with files.</p> : null}
+              {(schedule || canSendLater) && !sendAt && !(card && !bound) && !(draftCanWait && (filesCanWait || !files.length)) ? <p className={styles.note}>Your private agent needs an update to schedule {draftCanWait ? "an email with files" : "a draft"}.</p> : null}
             </>
           )}
         </div>
@@ -1073,6 +1114,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         {asking || writing || readOnly || refused ? "" : written?.changed ? "One changed this message. Undo brings back the words from before." : written ? `One wrote this message. Undo ${written.before.body.trim() ? "brings back your own words" : "takes it out again"}.`
           : answering ? "One can read this conversation and write the message. You can change it before you send." : "One can write the message once you say what it is about. You can change it before you send."}
       </p>
+      {words.body.length >= MOST_LETTERS ? <p role="status" className={styles.note}>This message is full at 12,000 characters. Anything more is left out.</p> : null}
       {notes.length && !writing ? <div className={styles.note}>{notes.map((note) => <p key={note}>{note}</p>)}</div> : null}
       {saved && (reading || saved.remove) ? null : <FocusField field={reply || saved || prefill?.to ? bodyField : firstField} />}
     </AdaptiveDetailSurface>

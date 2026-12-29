@@ -14,7 +14,7 @@
 
 - **Buttons are unified `rounded-full` pills** (`hushh-webapp/lib/ui/button-variants.ts`): `xs`/`row` `28px`, `compact`/`sm` `32px` (`36px` coarse), `default`/`standard` `36px` (`40px` coarse), `prominent`/`lg` `40px` (`44px` coarse). Earlier references to `rounded-[8..11px]` rectangular buttons are retired.
 - **Press feedback is flat opacity + GPU ripple** (guarded by `press-ripple.contract.test.tsx`); do not add press-scale bounce (`scale(0.97)`) on core `<Button>`.
-- **Top bar mask** combines an opaque solid chrome cushion spanning past the compact `One · Ready` pill with a progressive dissolve tail (`--top-fade-active`), plus `scroll-pt-*` on transcript scrollers so interactive cards never hide under the header.
+- **Top bar mask** covers text behind the bars with the page color, so none of it can be read, then fades out just past them. It is shared by every screen and measured to the `One · Ready` pill on Agent Chat, plus `scroll-pt-*` on transcript scrollers so interactive cards never hide under the header.
 - **Casing is natural sentence case** everywhere, including table headers and metric labels.
 
 ## Six Non-Negotiable Quiet Precision Laws

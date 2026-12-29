@@ -255,6 +255,25 @@ describe("Workspace connector setup card", () => {
     expect(screen.getByRole("button", { name: "Manage" })).toBeInTheDocument();
   });
 
+  it.each([0, 1])("reports a failed bank refresh even with %i successes", async (refreshed) => {
+    const continueAfterConnectorSync = vi.fn();
+    plaidState.financialData = { connections_v1: { bank: { status: "active" } } };
+    plaidState.refresh.mockResolvedValueOnce({ refreshed, failed: 1, needsRelink: [] });
+    render(
+      <VaultContext.Provider value={{ vaultKey: "synthetic-vault-key", vaultOwnerToken: "synthetic-vault-owner-token" } as never}>
+        <AgentConnectorContinuationContext.Provider value={{ continueAfterConnectorSync }}>
+          <WorkspaceConnectorSetupCard
+            experience={{ type: "one.workspace_connector_setup.v1", provider: "plaid", status: "connect_required" }}
+          />
+        </AgentConnectorContinuationContext.Provider>
+      </VaultContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
+    expect(await screen.findByText(/could not refresh all bank records/i)).toBeInTheDocument();
+    expect(continueAfterConnectorSync).not.toHaveBeenCalled();
+    plaidState.financialData = null;
+  });
+
   it("renders inline Plaid and Stripe cards with official SVGs and completes inline Plaid connect -> Wiki -> Chat continuation", async () => {
     const continueAfterConnectorSync = vi.fn();
     plaidState.financialData = null;

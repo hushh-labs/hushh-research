@@ -245,19 +245,149 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(self.run_main("")["mode"], "all")
 
     def test_manifest_additions_select_the_new_tests_and_any_other_edit_selects_all(self):
+        # Reason: guards strict raw-line manifest additions in backend selection and fail-closed fallback.
         self.use_repository_snapshot()
         head = (ROOT / selection.MANIFEST).read_text(encoding="utf-8")
         entries = [x for x in head.splitlines() if x.strip() and not x.startswith("#")]
-        base = "\n".join(x for x in head.splitlines() if x != entries[3])
-        self.assertEqual(selection.added_manifest_tests(base, head), [entries[3]])
-        for other in (None, "", head + "\ntests/test_removed.py", "\n".join(reversed(entries))):
-            self.assertIsNone(selection.added_manifest_tests(other, head))
-        def pick(base_text):
-            return selection.select("pull_request", "dev", [selection.MANIFEST], base_manifest=base_text)
-        added = pick(base)
+        sample = entries[3]
+        db_sample = next(x for x in entries if selection.DATABASE_TEST.search(x))
+        base = "\n".join(x for x in head.splitlines() if x != sample) + "\n"
+        self.assertEqual(
+            selection.added_manifest_tests(
+                base, head, changed=[selection.MANIFEST, f"{P}/{sample}"], root=ROOT
+            ),
+            [sample],
+        )
+        for label, other_base, other_head, other_changed in (
+            ("none-base", None, head, [selection.MANIFEST, f"{P}/{sample}"]),
+            ("empty-base", "", head, [selection.MANIFEST, f"{P}/{sample}"]),
+            (
+                "comment-only-base",
+                "# header\n",
+                "# header\ntests/test_a.py\n",
+                [selection.MANIFEST, f"{P}/tests/test_a.py"],
+            ),
+            (
+                "trailing-newline-drift",
+                base.rstrip("\n"),
+                head,
+                [selection.MANIFEST, f"{P}/{sample}"],
+            ),
+            (
+                "removed-entry",
+                head + "tests/test_removed.py\n",
+                head,
+                [selection.MANIFEST, f"{P}/{sample}"],
+            ),
+            (
+                "reordered",
+                "\n".join(reversed(entries)) + "\n",
+                head,
+                [selection.MANIFEST, f"{P}/{sample}"],
+            ),
+            ("zero-line-noop", head, head, [selection.MANIFEST, f"{P}/{sample}"]),
+            ("unedited-file", base, head, [selection.MANIFEST]),
+            (
+                "crlf",
+                base.replace("\n", "\r\n"),
+                head.replace("\n", "\r\n"),
+                [selection.MANIFEST, f"{P}/{sample}"],
+            ),
+            (
+                "comment-added",
+                base,
+                base + f"# c\n{sample}\n",
+                [selection.MANIFEST, f"{P}/{sample}"],
+            ),
+            ("blank-added", base, base + f"\n{sample}\n", [selection.MANIFEST, f"{P}/{sample}"]),
+            (
+                "duplicate-existing",
+                head,
+                head + f"{sample}\n",
+                [selection.MANIFEST, f"{P}/{sample}"],
+            ),
+            (
+                "duplicate-added",
+                base,
+                base + f"{sample}\n{sample}\n",
+                [selection.MANIFEST, f"{P}/{sample}"],
+            ),
+            (
+                "dotdot-path",
+                base,
+                base + "tests/../tests/test_a.py\n",
+                [selection.MANIFEST, f"{P}/tests/../tests/test_a.py"],
+            ),
+            (
+                "dotslash-path",
+                base,
+                base + f"./{sample}\n",
+                [selection.MANIFEST, f"{P}/./{sample}"],
+            ),
+            (
+                "double-slash",
+                base,
+                base + sample.replace("/", "//", 1) + "\n",
+                [selection.MANIFEST, f"{P}/{sample}"],
+            ),
+            ("leading-slash", base, base + f"/{sample}\n", [selection.MANIFEST, f"{P}//{sample}"]),
+            (
+                "missing-file",
+                base,
+                base + "tests/test_nonexistent_missing.py\n",
+                [selection.MANIFEST, f"{P}/tests/test_nonexistent_missing.py"],
+            ),
+        ):
+            with self.subTest(case=label):
+                self.assertIsNone(
+                    selection.added_manifest_tests(
+                        other_base, other_head, changed=other_changed, root=ROOT
+                    )
+                )
+
+        def pick(base_text, changed_paths):
+            return selection.select("pull_request", "dev", changed_paths, base_manifest=base_text)
+
+        added = pick(base, [selection.MANIFEST, f"{P}/{sample}"])
         self.assertEqual(added.mode, "selected")
-        self.assertIn(entries[3], added.parallel + added.database)
-        self.assertEqual(pick(None).mode, "all")
+        self.assertIn(sample, added.parallel + added.database)
+        # Unedited added manifest entry (manifest-only PR) must fail closed to all.
+        self.assertEqual(pick(base, [selection.MANIFEST]).mode, "all")
+        self.assertEqual(pick(None, [selection.MANIFEST, f"{P}/{sample}"]).mode, "all")
+
+        # Pure additive DB test must stay in result.database and keep database=true.
+        base_without_db = "\n".join(x for x in head.splitlines() if x != db_sample) + "\n"
+        added_db = pick(base_without_db, [selection.MANIFEST, f"{P}/{db_sample}"])
+        self.assertEqual(added_db.mode, "selected")
+        self.assertIn(db_sample, added_db.database)
+        self.assertEqual(selection.lane_outputs(added_db, "true")["database"], "true")
+
+        # Pure additive parallel-only test must run affected parallel and keep database=false.
+        parallel_sample = next(x for x in entries if not selection.DATABASE_TEST.search(x))
+        base_without_parallel = (
+            "\n".join(x for x in head.splitlines() if x != parallel_sample) + "\n"
+        )
+        added_parallel = pick(base_without_parallel, [selection.MANIFEST, f"{P}/{parallel_sample}"])
+        self.assertEqual(added_parallel.mode, "selected")
+        self.assertIn(parallel_sample, added_parallel.parallel)
+        self.assertEqual(selection.lane_outputs(added_parallel, "true")["database"], "false")
+
+        # Symlinked test file must be rejected even if present on disk and in changed.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / f"{P}/tests").mkdir(parents=True)
+            real = root / f"{P}/tests/test_real.py"
+            real.write_text("def test_ok(): assert True\n", encoding="utf-8")
+            link = root / f"{P}/tests/test_link.py"
+            link.symlink_to(real)
+            self.assertIsNone(
+                selection.added_manifest_tests(
+                    "tests/test_real.py\n",
+                    "tests/test_real.py\ntests/test_link.py\n",
+                    changed=[selection.MANIFEST, f"{P}/tests/test_link.py"],
+                    root=root,
+                )
+            )
 
     def test_lane_outputs_name_files_only_for_a_small_selection(self):
         def outputs(parallel, database, lane="true", mode="selected"):

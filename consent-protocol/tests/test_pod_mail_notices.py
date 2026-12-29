@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from hushh_mcp.services import pod_mail_notices
-from hushh_mcp.services.pod_mail_notices import calendar_notice
+from hushh_mcp.services.calendar_invitation_review import event_mail_ref
+from hushh_mcp.services.pod_mail_notices import _shown, calendar_notice
+from tests.pod_connector_harness import OWNER_UID
 from tests.test_pod_mail_inbox import _page, client, gmail  # noqa: F401
 
 INVITE = """BEGIN:VCALENDAR
@@ -128,3 +131,91 @@ def test_a_damaged_calendar_file_costs_only_its_own_row(gmail, client):  # noqa:
     page = _page(client)
     assert page.status_code == 200
     assert sorted("notice" in row for row in page.json()["items"]) == [False, True]
+
+
+SOON = (datetime.now(timezone.utc) + timedelta(days=3)).replace(microsecond=0)
+
+
+def _asks(extra="", start=f"DTSTART:{SOON:%Y%m%dT%H%M%SZ}", title="Test meeting, part one") -> str:
+    ics = _ics().replace("DTSTART;TZID=Asia/Kolkata:20261228T170000", start)
+    ics = ics.replace("DTEND;TZID=Asia/Kolkata:20261228T173000\r\n", "")
+    ics = ics.replace("SUMMARY:Test meeting\\, part\r\n  one", f"SUMMARY:{title}")
+    return ics.replace("SEQUENCE:", f"UID:real@google.com\r\n{extra}SEQUENCE:")
+
+
+def _event(**over) -> dict:
+    start = {"dateTime": SOON.isoformat()}
+    return {
+        "ical_uid": "real@google.com",
+        "title": "Test meeting, part one",
+        "start": start,
+        **over,
+    }
+
+
+def _named(ics: str, owner="owner-1") -> str | None:
+    shown = _shown(calendar_notice(ics), owner)
+    assert "uid" not in shown and "real@google.com" not in str(shown)
+    return shown.get("invitation")
+
+
+def test_an_email_names_its_invitation_as_the_calendar_does():
+    assert _named(_asks()) == event_mail_ref("owner-1", _event()) is not None
+    assert _named(_asks(), "owner-2") != _named(_asks())
+    # The same moment written in another zone is the same meeting.
+    kolkata = SOON.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    zoned = f"DTSTART;TZID=Asia/Kolkata:{kolkata:%Y%m%dT%H%M%S}"
+    assert _named(_asks(start=zoned)) == _named(_asks())
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        _event(title="Sign the contract"),
+        _event(start={"dateTime": (SOON + timedelta(hours=1)).isoformat()}),
+        _event(ical_uid="other@google.com"),
+        _event(ical_uid=None),
+        _event(recurring_event_id="series"),
+    ],
+)
+def test_an_email_that_shows_another_title_or_time_never_names_that_event(event):
+    # Anyone can write a file with the id of a real event. Its row must not answer that event.
+    assert _named(_asks()) != event_mail_ref("owner-1", event)
+
+
+def test_a_series_is_named_by_its_time_of_day_and_one_of_its_dates_is_not():
+    weekly = "DTSTART;TZID=America/Chicago:20260105T090000"
+    ics = _asks("RRULE:FREQ=WEEKLY\r\n", weekly)
+    # Google gives a later date in the zone of the calendar it was read from, here in summer time.
+    date = {"dateTime": "2026-07-06T19:30:00+05:30", "timeZone": "America/Chicago"}
+    series = _event(recurring_event_id="series", start=date)
+    assert _named(ics) == event_mail_ref("owner-1", series) is not None
+    moved = {**date, "dateTime": "2026-07-06T20:30:00+05:30"}
+    assert _named(ics) != event_mail_ref("owner-1", {**series, "start": moved})
+    assert _named(_asks("RECURRENCE-ID:20260706T140000Z\r\n")) is None
+
+
+@pytest.mark.parametrize(
+    "ics",
+    [
+        _asks(start="DTSTART:20200105T090000Z"),
+        _asks(start="DTSTART;VALUE=DATE:20200105"),
+        _asks(start="DTSTART;TZID=Made/Up:20990105T090000"),
+        _asks().replace("METHOD:REQUEST", "METHOD:CANCEL"),
+        _asks().replace("UID:real@google.com\r\n", ""),
+        _asks().replace("UID:real@google.com", "UID:" + "x" * 2000),
+    ],
+    # The text holds the current time, and parallel workers must agree on the names.
+    ids=["over", "over-all-day", "unknown-zone", "cancelled", "no-uid", "long-uid"],
+)
+def test_nothing_that_is_over_or_does_not_ask_can_be_answered(ics):
+    shown = _shown(calendar_notice(ics), "owner-1")
+    assert shown["title"] and "invitation" not in shown
+
+
+def test_an_invitation_in_the_inbox_is_named_on_its_row(gmail, client):  # noqa: F811
+    gmail.add("t1", _notice(_asks(), attached=False))
+    notice = _page(client).json()["items"][0]["notice"]
+    assert set(notice) == {"change", "title", "start", "end", "invitation"}
+    # The same owner id the calendar uses, or the two names would never meet.
+    assert notice["invitation"] == event_mail_ref(OWNER_UID, _event())

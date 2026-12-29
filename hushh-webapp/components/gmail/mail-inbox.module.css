@@ -131,7 +131,7 @@
 .list { margin: 0; padding: 0; list-style: none; }
 /* The dot or the check box, the star and the name each keep one place, whatever the row is doing.
    --line is the middle of the first line, where the star sits. */
-.row { --row: var(--app-card-surface-default-solid); --line: 20.5px; position: relative; }
+.row { --row: var(--app-card-surface-default-solid); --line: 20.5px; --mail-invitation-start: 64px; position: relative; }
 .row + .row, .list + div > .list { border-top: 1px solid var(--app-separator); }
 .row[data-selected] { --row: color-mix(in srgb, var(--app-accent) 9%, var(--app-card-surface-default-solid)); }
 .open {
@@ -232,7 +232,7 @@
   .row[data-view="compact"] .open { grid-template-columns: 56px 176px minmax(0, 1fr) auto; min-height: 44px; align-items: center; }
   .row[data-view="compact"] .open:has(.mailbox) { grid-template-columns: 56px 176px minmax(0, 1fr) minmax(0, max-content) auto; }
   .row[data-view="compact"] .words { grid-column: 3; grid-row: 1; display: flex; align-items: baseline; gap: 8px; padding: 0; }
-  .row[data-view="compact"] .subject { flex: 0 1 auto; max-width: 70%; }
+  .row[data-view="compact"] .subject { flex: 0 1 auto; }
   .row[data-view="compact"] .preview { display: block; flex: 1 1 0; }
   .row[data-view="compact"] .marks { grid-column: 4; }
   .row[data-view="compact"] .open:has(.mailbox) .marks { grid-column: 5; }

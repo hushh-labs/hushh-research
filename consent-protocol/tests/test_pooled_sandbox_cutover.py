@@ -18,7 +18,7 @@ from hushh_mcp.services.hosted_ace_placement import (
     has_hosted_ace_evidence,
     retained_hosted_ace_placement,
 )
-from hushh_mcp.services.personal_agent_direct_admission import direct_owner_matches
+from hushh_mcp.services.personal_agent_direct_admission import _next_endpoint, direct_owner_matches
 from hushh_mcp.services.personal_agent_hosting import (
     resolve_hosting_mode,
     setup_job_superseded_by_detach,
@@ -65,6 +65,17 @@ class _FakeRegistry:
         existing = self.rows.get(uid, {"user_id": uid})
         merged = {**existing, **{k: v for k, v in kwargs.items() if v is not None}}
         self.rows[uid] = merged
+
+    async def move_hosted_address(
+        self, *, user_id: str, hushh_id: str, pod_pubkey: str, old_url: str, new_url: str
+    ) -> bool:
+        row = self.rows[user_id]
+        meta = row["backend_metadata"]
+        assert (row["hushh_id"], row["pod_pubkey"], meta["url"]) == (hushh_id, pod_pubkey, old_url)
+        row["a2a_route"] = meta["url"] = new_url
+        for key in ("directReadiness", "hostedAceAdmission"):
+            meta[key]["url"] = new_url
+        return True
 
 
 class _FakeJobs:
@@ -1415,3 +1426,129 @@ async def test_manual_switch_checks_read_authority_before_changing_the_prior_hos
     detach.assert_not_awaited()
     assert await registry.get(uid) == original
     assert registry.upserts == []
+
+
+_LIVE_EDGE = "https://sandbox-edge-gateway-example-uc.a.run.app"
+_OLD_DARK_EDGE = "https://dark-101-1---sandbox-edge-gateway-example-uc.a.run.app"
+_NEW_DARK_EDGE = "https://dark-202-1---sandbox-edge-gateway-example-uc.a.run.app"
+
+
+async def _placed_on(
+    monkeypatch: pytest.MonkeyPatch, edge: str, uid: str
+) -> tuple[_FakeRegistry, dict[str, Any]]:
+    _enable_cutover(monkeypatch)
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", edge)
+    registry = _FakeRegistry()
+    row = await ensure_pooled_sandbox_placement(
+        user_id=uid, registry=registry, job_repo=_FakeJobs(), grant_service=_FakeGrants()
+    )
+    assert row is not None
+    return registry, row
+
+
+class _RefusingGrants:
+    async def issue_or_reuse_standing_pkm_read(self, user_id: str) -> dict[str, Any]:
+        raise PermissionError("owner revoked the standing read")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("current_edge", [_NEW_DARK_EDGE, _LIVE_EDGE])
+async def test_owner_placed_by_an_older_stage_deploy_moves_to_the_current_gateway(
+    monkeypatch: pytest.MonkeyPatch, current_edge: str
+) -> None:
+    """A removed stage gateway must not stay on the row, on stage or once promoted."""
+    uid = "uid-old-stage"
+    registry, _ = await _placed_on(monkeypatch, _OLD_DARK_EDGE, uid)
+    registry.rows[uid]["liveness_mode"] = "chosen-by-owner"
+    published = {
+        "version": 4,
+        "url": registry.rows[uid]["a2a_route"],
+        "podKeyId": registry.rows[uid]["pod_key_id"],
+    }
+    registry.rows[uid]["backend_metadata"]["endpoint"] = published
+    placed = await registry.get(uid)
+    assert placed is not None
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", current_edge)
+
+    moved = await ensure_pooled_sandbox_placement(
+        user_id=uid, registry=registry, job_repo=_FakeJobs(), grant_service=_RefusingGrants()
+    )
+
+    expected = f"{current_edge}/u/{placed['hushh_id']}"
+    assert moved is not None
+    assert moved["a2a_route"] == expected
+    placement = retained_hosted_ace_placement(moved)
+    assert placement is not None and placement.url == expected
+    assert moved["backend_metadata"]["directReadiness"]["url"] == expected
+    address_fields = {"a2a_route", "backend_metadata"}
+    assert {k: v for k, v in moved.items() if k not in address_fields} == {
+        k: v for k, v in placed.items() if k not in address_fields
+    }
+
+    # Apps keep an address until the server publishes a higher version, so the move must
+    # pass the publication check and advance it.
+    assert direct_owner_matches(
+        moved,
+        hushh_id=moved["hushh_id"],
+        pod_key_id=moved["pod_key_id"],
+        pod_public_key=moved["pod_pubkey"],
+        service_uid=moved["backend_metadata"]["serviceUid"],
+        url=expected,
+    )
+    assert _next_endpoint(
+        moved["backend_metadata"]["endpoint"], url=expected, pod_key_id=moved["pod_key_id"]
+    ) == {**published, "version": 5, "url": expected}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "current_edge",
+    [_NEW_DARK_EDGE, "https://dark-202-1---another-gateway-example-uc.a.run.app"],
+)
+async def test_stage_never_moves_a_live_or_unrelated_address(
+    monkeypatch: pytest.MonkeyPatch, current_edge: str
+) -> None:
+    """Stage shares production's rows, so a live owner stays on the live gateway."""
+    uid = "uid-stays"
+    start = _LIVE_EDGE if current_edge == _NEW_DARK_EDGE else _OLD_DARK_EDGE
+    registry, placed = await _placed_on(monkeypatch, start, uid)
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", current_edge)
+
+    kept = await ensure_pooled_sandbox_placement(
+        user_id=uid, registry=registry, job_repo=_FakeJobs(), grant_service=_FakeGrants()
+    )
+
+    assert kept == placed
+    assert len(registry.upserts) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"status": "suspended"},
+        {"pod_signing_pubkey": "another-key"},
+        {"user_cloud_project": "owner-project"},
+        {"metadata": {"ready": False}},
+        {"metadata": {"erasure": {"phase": "started"}}},
+        {"metadata": {"upgradeLease": "lease"}},
+        {"metadata": {"provisionAttempt": {"phase": "creating"}}},
+    ],
+)
+async def test_only_an_active_unchanged_agent_leaves_an_old_stage_gateway(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, Any]
+) -> None:
+    uid = "uid-not-movable"
+    registry, _ = await _placed_on(monkeypatch, _OLD_DARK_EDGE, uid)
+    change = dict(change)
+    registry.rows[uid]["backend_metadata"].update(change.pop("metadata", {}))
+    registry.rows[uid].update(change)
+    before = await registry.get(uid)
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", _NEW_DARK_EDGE)
+
+    kept = await ensure_pooled_sandbox_placement(
+        user_id=uid, registry=registry, job_repo=_FakeJobs(), grant_service=_FakeGrants()
+    )
+
+    assert kept == before
+    assert await registry.get(uid) == before

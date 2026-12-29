@@ -32,10 +32,11 @@ export function useFolderCounts(boxes: readonly FollowupMailbox[], active: boole
         const { account } = box;
         if (Date.now() < (due.get(account) ?? 0)) continue;
         due.set(account, Infinity);
-        void MailFollowupsService.folderCounts(box, signal).then(({ drafts, sent }) => ({ drafts, sent: sent ?? null }), () => NO_COUNTS).then((counted) => {
+        void MailFollowupsService.folderCounts(box, signal).then(({ drafts, sent }) => ({ drafts, sent: sent ?? null }), () => null).then((counted) => {
           if (signal.aborted) return;
           due.set(account, Date.now() + 60_000);
-          setCounts((old) => ({ ...old, [account]: counted }));
+          // A number that was read stays when a later read fails.
+          setCounts((old) => ({ ...old, [account]: counted ?? old[account] ?? NO_COUNTS }));
         });
       }
     }

@@ -1840,7 +1840,7 @@ def build_kai_stock_committee_agent(
         agent_name="kai_synthesis_agent",
         output_key=TEMP_KEY_DECISION_CARD,
         model=resolved_model,
-        thinking_level="MEDIUM",
+        thinking_level="LOW",
         extra_instruction=(
             f"Synthesize {clean_ticker} strictly from session state keys "
             f"{active_keys_text}, and {TEMP_KEY_CONSENSUS} for risk profile '{profile}' "
@@ -2271,6 +2271,7 @@ async def run_kai_stock_committee(
     app_name: str = "one",
     user_context: Mapping[str, Any] | None = None,
     advisor_thesis: Mapping[str, Any] | None = None,
+    on_stage_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Execute the real ADK 2.15 AlphaAgents stock committee on ``gemini-4-hydrogen``.
 
@@ -2441,6 +2442,13 @@ async def run_kai_stock_committee(
     }
     started = time.perf_counter()
 
+    stage1_author_to_desk = {
+        "kai_fundamental_analyst": "fundamental",
+        "kai_sentiment_analyst": "sentiment",
+        "kai_valuation_analyst": "valuation",
+    }
+    emitted_stage1_desks: set[str] = set()
+
     async def _consume_runner() -> None:
         async for event in runner.run_async(
             user_id=owner_id,
@@ -2466,6 +2474,22 @@ async def run_kai_stock_committee(
                     parsed = _coerce_state_dict("".join(text_chunks))
                     if parsed:
                         captured_state[author_to_key[author]] = parsed
+            if on_stage_event is not None and author in stage1_author_to_desk:
+                desk = stage1_author_to_desk[author]
+                state_key = author_to_key[author]
+                desk_payload = captured_state.get(state_key)
+                if desk not in emitted_stage1_desks and isinstance(desk_payload, Mapping):
+                    emitted_stage1_desks.add(desk)
+                    try:
+                        await on_stage_event(
+                            {
+                                "kind": "stage1_complete",
+                                "desk": desk,
+                                "payload": dict(desk_payload),
+                            }
+                        )
+                    except Exception:  # noqa: BLE001 - streaming notification is best-effort
+                        pass
 
     try:
         await asyncio.wait_for(_consume_runner(), timeout=max(5.0, float(timeout_seconds)))

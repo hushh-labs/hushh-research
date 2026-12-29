@@ -51,7 +51,6 @@ MAX_NEWS = 5
 MAX_IDEAS = 3
 MAX_SEARCHES = 3
 STALE_AFTER = timedelta(hours=6)
-_FAILURE_BACKOFF = timedelta(hours=2)
 MORNING_HOUR = 7
 _SEEN_DAYS = 7
 _MAX_SEEN = 200
@@ -307,18 +306,6 @@ def valid_timezone(name: str | None) -> str | None:
     except (ZoneInfoNotFoundError, ValueError):
         return None
     return name
-
-
-def _retry_blocked(record: dict[str, Any] | None, now: datetime) -> bool:
-    if not record or record.get("status") != "failed":
-        return False
-    try:
-        attempted = datetime.fromisoformat(str(record.get("attempted_at")))
-    except ValueError:
-        return False
-    if attempted.tzinfo is None:
-        attempted = attempted.replace(tzinfo=UTC)
-    return timedelta(0) <= now - attempted < _FAILURE_BACKOFF
 
 
 def _is_fresh(record: dict[str, Any] | None, now: datetime) -> bool:
@@ -607,6 +594,8 @@ async def generate_for_you(
 
 # --- Refresh and the daily run ----------------------------------------------------------
 
+#: After a failed run, every caller waits this long before trying again.
+_RETRY_AFTER_FAILURE = timedelta(hours=3)
 _running: asyncio.Task[Status] | None = None
 #: Fire-and-forget bookings, held so they are not collected mid-flight.
 _booking: set[asyncio.Task[Any]] = set()
@@ -680,7 +669,7 @@ async def book_morning_wake(
     hushh_id: str,
     owner_user_id: str,
     now: datetime | None = None,
-) -> Literal["booked", "unsupported", "no_timezone", "unavailable", "background_off", "no_memory"]:
+) -> Literal["booked", "unsupported", "no_timezone", "unavailable"]:
     """Make sure the next morning's wake is booked; a repeat for the same time is free."""
     if not _wake_supported():
         return "unsupported"
@@ -691,16 +680,6 @@ async def book_morning_wake(
     due = next_morning_wake(now, record.get("timezone"), hushh_id, made_day=made_day)
     if due is None:
         return "no_timezone"
-    # A fresh cache can outlive consent. Check before any offer, including app refreshes.
-    from hushh_mcp.services.pod_memory_document import read_memory_document
-
-    document = await read_memory_document(
-        log, hushh_id=hushh_id, owner_user_id=owner_user_id, background=True
-    )
-    if document is None:
-        return "no_memory"
-    if not document.markdown:
-        return "background_off"
     if record.get("wake_due_at") == due:
         return "booked"
     try:
@@ -723,23 +702,45 @@ async def book_morning_wake(
 
 async def _book_quietly(
     log: Any, *, hushh_id: str, owner_user_id: str, now: datetime | None = None
-) -> Literal["background_off", "no_memory"] | None:
+) -> None:
     try:
-        result = await book_morning_wake(
-            log, hushh_id=hushh_id, owner_user_id=owner_user_id, now=now
-        )
-        if result in ("background_off", "no_memory"):
-            return result
+        await book_morning_wake(log, hushh_id=hushh_id, owner_user_id=owner_user_id, now=now)
     except Exception as exc:  # noqa: BLE001 - the next run or app open books again
         logger.info("pod_feed_for_you.wake_book_failed error=%s", type(exc).__name__)
-    return None
+
+
+async def _background_stop(
+    log: Any, *, hushh_id: str, owner_user_id: str
+) -> Literal["no_memory", "background_off"] | None:
+    """Why no work may run without the owner: lockdown, background work off, or no memory."""
+    from hushh_mcp.services.pod_memory_document import read_memory_document
+
+    document = await read_memory_document(
+        log, hushh_id=hushh_id, owner_user_id=owner_user_id, background=True
+    )
+    if document is None:
+        return "no_memory"
+    return None if document.markdown else "background_off"
+
+
+async def _book_if_allowed(
+    log: Any, *, hushh_id: str, owner_user_id: str, now: datetime | None = None
+) -> None:
+    """Today's cards can outlive the owner's yes to background work: ask again first."""
+    try:
+        stop = await _background_stop(log, hushh_id=hushh_id, owner_user_id=owner_user_id)
+    except Exception as exc:  # noqa: BLE001 - the next app open books again
+        logger.info("pod_feed_for_you.wake_check_failed error=%s", type(exc).__name__)
+        return
+    if stop is None:
+        await _book_quietly(log, hushh_id=hushh_id, owner_user_id=owner_user_id, now=now)
 
 
 def _book_in_background(
     log: Any, *, hushh_id: str, owner_user_id: str, now: datetime | None = None
 ) -> None:
     task = asyncio.create_task(
-        _book_quietly(log, hushh_id=hushh_id, owner_user_id=owner_user_id, now=now)
+        _book_if_allowed(log, hushh_id=hushh_id, owner_user_id=owner_user_id, now=now)
     )
     _booking.add(task)
     task.add_done_callback(_booking.discard)
@@ -768,13 +769,14 @@ async def refresh_for_you(
     force: bool = False,
     generator: Generator | None = None,
 ) -> Literal["fresh", "started", "running", "cooldown"]:
-    """Start a generation unless today's cards are fresh or one is already running."""
+    """Start a generation unless today's cards are fresh, one is running, or one just failed."""
     global _running
     if is_running():
         return "running"
     now = now or datetime.now(UTC)
     record = await read_for_you(log, hushh_id=hushh_id, owner_user_id=owner_user_id)
-    if _retry_blocked(record, now):
+    # Every try uses the owner's AI account, whoever asks: the app, the wake or the hourly run.
+    if record and _failed_recently(record, now):
         return "cooldown"
     if not force and _is_fresh(record, now):
         if valid_timezone(timezone) and record and record.get("timezone") != timezone:
@@ -809,14 +811,18 @@ async def wake_for_you(
     now: datetime | None = None,
     generator: Generator | None = None,
 ) -> str:
-    """Check background access, book tomorrow, then make today's cards and wait.
+    """The signed morning wake: check the owner allows background work, book tomorrow,
+    then make today's cards and wait.
 
-    Booking first keeps the chain alive when today's run fails. Waiting keeps the
-    request, and so the sandbox, open until the cards are stored.
+    Lockdown, background work off or no memory ends the chain here: nothing is booked
+    until the app opens again. Booking before the run keeps the chain alive when today's
+    run fails. Waiting keeps the request, and so the sandbox, open until the cards are stored.
     """
-    blocked = await _book_quietly(log, hushh_id=hushh_id, owner_user_id=owner_user_id, now=now)
-    if blocked:
-        return blocked
+    stop = await _background_stop(log, hushh_id=hushh_id, owner_user_id=owner_user_id)
+    if stop is not None:
+        logger.info("pod_feed_for_you.wake outcome=stopped")
+        return stop
+    await _book_quietly(log, hushh_id=hushh_id, owner_user_id=owner_user_id, now=now)
     state = await refresh_for_you(
         log,
         hushh_id=hushh_id,
@@ -840,10 +846,23 @@ def due_this_morning(record: dict[str, Any] | None, now: datetime) -> bool:
     if not record or not record.get("timezone"):
         # Until the app has opened once, the owner's day is unknown.
         return False
-    if _retry_blocked(record, now):
-        return False
     local = now.astimezone(_zone(record.get("timezone")))
-    return local.hour >= MORNING_HOUR and record.get("day") != local.date().isoformat()
+    if local.hour < MORNING_HOUR or record.get("day") == local.date().isoformat():
+        return False
+    # After a failed run, wait before asking the owner's AI account again.
+    return not _failed_recently(record, now)
+
+
+def _failed_recently(record: dict[str, Any], now: datetime) -> bool:
+    if record.get("status") != "failed":
+        return False
+    try:
+        attempted = datetime.fromisoformat(str(record.get("attempted_at")))
+    except ValueError:
+        return False
+    if attempted.tzinfo is None:
+        attempted = attempted.replace(tzinfo=UTC)
+    return now - attempted < _RETRY_AFTER_FAILURE
 
 
 async def run_daily_for_you() -> None:

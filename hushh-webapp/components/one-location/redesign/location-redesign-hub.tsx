@@ -254,6 +254,7 @@ import {
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   circleMemberCountLabel,
+  circleOthersLabel,
   circleSharePickerCountLabel,
 } from "@/lib/one-location/circle-member-count";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
@@ -2306,6 +2307,62 @@ function describeStopAllSharesScope(params: {
 /* NOW HUB                                                              */
 /* =================================================================== */
 
+function LocationUpdatesPausedBanner({
+  pausedUntil,
+  busy,
+  onResume,
+  testId,
+}: {
+  pausedUntil: string;
+  busy?: boolean;
+  onResume?: () => void;
+  testId: string;
+}) {
+  const pausedUntilMs = parseTimestamp(pausedUntil);
+  const heading =
+    pausedUntilMs !== null
+      ? `Updates paused until ${formatShareEndsAt(pausedUntilMs)}`
+      : "Location updates are paused";
+  return (
+    <div
+      role="status"
+      data-testid={testId}
+      className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-amber-900 dark:text-amber-100"
+    >
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
+          />
+          <p
+            data-location-type-role="status"
+            className="text-[13px] font-semibold uppercase leading-[18px] tracking-[0.06em] text-amber-800 dark:text-amber-200"
+          >
+            {heading}
+          </p>
+        </div>
+        <p className="text-[13px] leading-[18px] text-amber-900/85 dark:text-amber-100/85">
+          SMS alerts (Save My Soul) stay ready.
+        </p>
+      </div>
+      {onResume ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          className="min-h-11 shrink-0 rounded-full"
+          disabled={busy}
+          onClick={onResume}
+          data-testid={`${testId}-resume`}
+        >
+          Resume
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 function NowHub({
   vm,
   onEditLiveShareDurationStart,
@@ -2529,6 +2586,14 @@ function NowHub({
   return (
     <NativeLocationLayer tab="now" title="Location" sections={nativeSections} confirmation={nowNativeConfirmation}>
     <div className="min-w-0 w-full space-y-2.5 pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)] pt-4" data-testid="one-location-now-hub">
+      {vm.locationPausedUntil && !vm.liveShare ? (
+        <LocationUpdatesPausedBanner
+          pausedUntil={vm.locationPausedUntil}
+          busy={vm.accountSettingsBusy}
+          onResume={resumeLocationUpdatesAction}
+          testId="one-location-now-paused-banner"
+        />
+      ) : null}
       {/* Sharing is the one thing on this screen that keeps running after you
           leave it, so it reports itself first and keeps its own clock. */}
       {vm.liveShare ? (
@@ -5059,6 +5124,16 @@ function circleFlowErrorMessage(error: unknown, fallback: string): string {
     : fallback;
 }
 
+function circleSummaryPeopleLabel(circle: OneLocationCircleSummary): string {
+  if (circle.systemKind === "sms" || circle.isSystem) {
+    return circleSharePickerCountLabel({
+      ...circle,
+      systemKind: "sms",
+    });
+  }
+  return circleOthersLabel(circle.memberCount);
+}
+
 export function CircleSummaryGroup({
   circles,
   invitationCount,
@@ -5072,13 +5147,8 @@ export function CircleSummaryGroup({
 }) {
   const { personal, created, joined } = personalCircleSummary(circles);
   const summary = personalCircleCountLabel({ created, joined });
-  const formatCirclePreview = (circle: OneLocationCircleSummary) =>
-    `${circle.name} (${circleMemberCountLabel(circle.memberCount)})`;
-  const circleNamesPreview = personal.length
-    ? personal.length <= 3
-      ? personal.map(formatCirclePreview).join(", ")
-      : `${personal.slice(0, 2).map(formatCirclePreview).join(", ")} +${personal.length - 2}`
-    : null;
+  const visibleCircles = personal.slice(0, 3);
+  const extraCircleCount = Math.max(0, personal.length - visibleCircles.length);
   const invitationTitle =
     invitationCount === 1 ? "Circle invitation" : "Circle invitations";
   return (
@@ -5091,28 +5161,85 @@ export function CircleSummaryGroup({
         onClick={onOpenCircles}
         aria-label={`Circles, ${summary.replace(" · ", " and ")}`}
         className={cn(
-          "grid min-h-[68px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-2 py-3 text-left outline-none transition-colors motion-reduce:transition-none sm:px-3.5",
+          "block w-full text-left outline-none transition-colors motion-reduce:transition-none",
           "focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-offset-2",
           "hover:[&_[data-location-row-title]]:text-[color:var(--app-accent)]",
         )}
       >
-        <span className="min-w-0">
-          <span data-location-row-title="" className="block text-[17px] font-semibold leading-[22px] tracking-[-0.3px] text-foreground">
-            Circles
-          </span>
-          <span data-location-row-description="" className="mt-0.5 block text-[13px] font-normal leading-[18px] tracking-[-0.2px] text-[color:var(--app-secondary-label)]">
-            {summary}
-          </span>
-          {circleNamesPreview ? (
-            <span className="mt-0.5 block truncate text-[12px] leading-4 text-[color:var(--app-tertiary-label)]">
-              {circleNamesPreview}
+        <span className="flex min-h-[68px] w-full items-center justify-between gap-3 px-3 py-3 sm:px-3.5">
+          <span className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
+              <UsersRound className="h-5 w-5" aria-hidden="true" />
             </span>
-          ) : null}
+            <span className="min-w-0">
+              <span className="flex items-center gap-2">
+                <span
+                  data-location-row-title=""
+                  className="truncate text-[17px] font-semibold leading-[22px] tracking-[-0.3px] text-foreground"
+                >
+                  Circles
+                </span>
+                {personal.length > 0 ? (
+                  <span
+                    data-testid="one-location-circles-total-count"
+                    className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] px-1.5 text-[11px] font-semibold leading-none tabular-nums text-[color:var(--app-accent)]"
+                  >
+                    {personal.length}
+                  </span>
+                ) : null}
+              </span>
+              <span
+                data-location-row-description=""
+                className="mt-0.5 block truncate text-[13px] font-normal leading-[18px] tracking-[-0.2px] text-[color:var(--app-secondary-label)]"
+              >
+                {summary}
+              </span>
+            </span>
+          </span>
+          <span className="flex shrink-0 items-center gap-1 text-[13px] font-medium leading-[18px] text-[color:var(--app-accent)]">
+            <span>{personal.length > 0 ? "Manage" : "Open"}</span>
+            <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          </span>
         </span>
-        <ChevronRight
-          className="h-4 w-4 text-[color:var(--app-tertiary-label)]"
-          aria-hidden="true"
-        />
+        {visibleCircles.length > 0 ? (
+          <span
+            data-testid="one-location-circles-preview-chips"
+            className="flex w-full flex-wrap items-center gap-1.5 border-t border-[color:var(--app-separator)] px-3 py-2.5 sm:px-3.5"
+          >
+            {visibleCircles.map((circle) => {
+              const isSms =
+                circle.systemKind === "sms" || Boolean(circle.isSystem);
+              return (
+                <span
+                  key={circle.id}
+                  data-circle-preview-chip={circle.id}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[color:var(--app-secondary-surface)] px-2.5 py-1 text-[12px] leading-4 ring-1 ring-inset ring-[color:var(--app-separator)]"
+                >
+                  {isSms ? (
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[color:var(--app-danger,#ff3b30)]"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  <span className="max-w-[140px] truncate font-medium text-foreground">
+                    {circle.name}
+                  </span>
+                  <span className="shrink-0 font-normal text-[color:var(--app-secondary-label)]">
+                    · {circleSummaryPeopleLabel(circle)}
+                  </span>
+                </span>
+              );
+            })}
+            {extraCircleCount > 0 ? (
+              <span
+                data-testid="one-location-circles-extra-count"
+                className="inline-flex items-center rounded-full px-1.5 py-1 text-[12px] font-medium leading-4 text-[color:var(--app-secondary-label)]"
+              >
+                +{extraCircleCount} more
+              </span>
+            ) : null}
+          </span>
+        ) : null}
       </button>
       {invitationCount > 0 ? (
         <button
@@ -5817,6 +5944,14 @@ export function PeopleHub({
       {/* Full-bleed body: same measure as the hub root (Now | People | Links
           tabs), so it is never a narrower shrinked column on desktop. */}
       <div className="w-full space-y-4 sm:space-y-5">
+        {vm.locationPausedUntil ? (
+          <LocationUpdatesPausedBanner
+            pausedUntil={vm.locationPausedUntil}
+            busy={vm.accountSettingsBusy}
+            onResume={vm.onResumeLocationUpdates}
+            testId="one-location-people-paused-banner"
+          />
+        ) : null}
         {!hasSearch ? (
           <CircleSummaryGroup
             circles={vm.circles}

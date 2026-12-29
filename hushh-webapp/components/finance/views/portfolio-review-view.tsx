@@ -50,6 +50,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { classifyHoldingAssetBucket } from "@/lib/finance/asset-classification";
+import { getInvestingPersona } from "@/lib/finance/investing-persona";
+import { selectProfileFromFinancialDomain } from "@/lib/services/finance-profile-service";
 import {
   repricePortfolioWithLiveQuotes,
   usePortfolioLiveQuotesStatus,
@@ -230,6 +232,7 @@ export interface PortfolioReviewViewProps {
   /** Callback to go back */
   onBack?: () => void;
   importFileName?: string;
+  importFileSize?: number;
   publishOptimistically?: boolean;
   preserveScroll?: boolean;
   /** Additional CSS classes */
@@ -716,6 +719,7 @@ export function PortfolioReviewView({
   onBack: _onBack,
   className,
   importFileName,
+  importFileSize,
   publishOptimistically = true,
   preserveScroll = false,
 }: PortfolioReviewViewProps) {
@@ -1017,6 +1021,25 @@ export function PortfolioReviewView({
     () => deriveRiskBucket(activeHoldings, statementCash ?? 0),
     [activeHoldings, statementCash],
   );
+  const activeSavedPersonaLabel = useMemo(() => {
+    if (!userId) return null;
+    const cachedFinancial = CacheService.getInstance().get<Record<string, unknown>>(
+      CACHE_KEYS.DOMAIN_DATA(userId, "financial"),
+    );
+    if (!cachedFinancial || typeof cachedFinancial !== "object") return null;
+    const profile = selectProfileFromFinancialDomain(cachedFinancial);
+    if (!profile?.preferences) return null;
+    const persona = getInvestingPersona(profile.preferences);
+    return persona.kind === "exploring" ? null : persona.label;
+  }, [userId]);
+  const formattedImportFileSize = useMemo(() => {
+    if (typeof importFileSize !== "number" || !Number.isFinite(importFileSize) || importFileSize <= 0) {
+      return null;
+    }
+    if (importFileSize >= 1024 * 1024) return `${(importFileSize / 1024 / 1024).toFixed(1)} MB`;
+    if (importFileSize >= 1024) return `${(importFileSize / 1024).toFixed(1)} KB`;
+    return `${Math.max(1, Math.round(importFileSize))} B`;
+  }, [importFileSize]);
   const unitemizedStatementGap = useMemo(() => {
     if (!canDeriveStatementAmounts || typeof totalValue !== "number" || !Number.isFinite(totalValue)) {
       return null;
@@ -1041,17 +1064,14 @@ export function PortfolioReviewView({
 
   // Handlers
   const handleDeleteHolding = useCallback((index: number) => {
-    let feedback: "removed" | "restored" | "marked" | null = null;
     setHoldings((prev) => {
       const target = prev[index];
       if (!target) return prev;
       const isUserAdded = Boolean((target as unknown as Record<string, unknown>).is_user_added);
       if (isUserAdded) {
-        feedback = "removed";
         return prev.filter((_, i) => i !== index);
       }
       const currentlyPendingDelete = Boolean(target.pending_delete);
-      feedback = currentlyPendingDelete ? "restored" : "marked";
       return prev.map((holding, i) =>
         i === index
           ? {
@@ -1061,13 +1081,6 @@ export function PortfolioReviewView({
           : holding,
       );
     });
-    if (feedback === "removed") {
-      toast.info("Added holding removed");
-    } else if (feedback === "restored") {
-      toast.info("Holding restored");
-    } else if (feedback === "marked") {
-      toast.info("Holding marked for removal");
-    }
   }, []);
 
   const handleEditHolding = useCallback(
@@ -1993,7 +2006,8 @@ export function PortfolioReviewView({
     if (displayAssetAllocation.cash_pct) parts.push(`Cash ${displayAssetAllocation.cash_pct.toFixed(1)}%`);
     if (displayAssetAllocation.bonds_pct) parts.push(`Fixed Income ${displayAssetAllocation.bonds_pct.toFixed(1)}%`);
     if (displayAssetAllocation.receivables_pct) parts.push(`Receivables ${displayAssetAllocation.receivables_pct.toFixed(1)}%`);
-    return parts.slice(0, 3).join(" · ") || null;
+    if (displayAssetAllocation.other_pct) parts.push(`Other ${displayAssetAllocation.other_pct.toFixed(1)}%`);
+    return parts.join(" · ") || null;
   })();
   const incomeSummaryPreview =
     effectiveTotalIncomePeriod !== undefined
@@ -2006,7 +2020,10 @@ export function PortfolioReviewView({
     <PortfolioReviewFrame className={className}
       status={
         <p role="status" className="text-xs font-medium text-muted-foreground" data-testid="portfolio-review-ready-caption">
-          Ready to review{importFileName ? ` · ${importFileName}` : ""}
+          Ready to review
+          {importFileName
+            ? ` · ${importFileName}${formattedImportFileSize ? ` · ${formattedImportFileSize}` : ""}`
+            : ""}
         </p>
       }
       actions={
@@ -2057,7 +2074,7 @@ export function PortfolioReviewView({
         holdingCount={tableHoldingRows.filter((position) => !position.pending_delete).length}
         nonCashHoldingCount={tableHoldingRows.filter((position) => !position.pending_delete && !isCashEquivalentHolding(position)).length}
         hasCashPosition={tableHoldingRows.some((position) => !position.pending_delete && isCashEquivalentHolding(position)) || (liveCashBalance ?? 0) > 0}
-        riskBucket={multipleUnits ? "Unavailable" : riskBucket}
+        riskBucket={multipleUnits ? "Unavailable" : (activeSavedPersonaLabel ?? riskBucket)}
         cashBalance={displayAmount(liveCashBalance, reportedCash)}
       />
       {liveEstimateSummary ? (
@@ -2304,7 +2321,7 @@ export function PortfolioReviewView({
       </PortfolioReviewHoldingsPanel>
       <footer
         data-portfolio-review-save
-        className="flex flex-col items-end gap-2.5 pt-2"
+        className="flex flex-col items-end gap-2.5 pt-2 mb-[calc(var(--bottom-chrome-stack-height,120px)+1.5rem)]"
       >
         {hasExistingSavedPortfolio ? (
           <div
@@ -2344,7 +2361,7 @@ export function PortfolioReviewView({
         ) : null}
         <p className="ui-text-helper-text">{PORTFOLIO_REVIEW_DISCLOSURE}</p>
         <Button
-          size="standard"
+          size="action"
           className="w-full scroll-mb-[calc(var(--bottom-chrome-stack-height,0px)+1rem)] ui-text-compact-button-label sm:w-auto"
           onClick={() => {
             createdVaultCopyRef.current = hasVault === false;

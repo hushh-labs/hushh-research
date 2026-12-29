@@ -132,7 +132,7 @@ describe("tabbed ambient chrome contract", () => {
     );
   });
 
-  it("keeps the bottom feather tokens and mirrors the Option A bottom dissolve mask", () => {
+  it("keeps the bottom feather tokens and mirrors the shared fade at the bottom", () => {
     const styles = read("app/globals.css");
     const mask = read("components/app-ui/ambient-chrome-mask.tsx");
 
@@ -221,13 +221,12 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).toContain(
       '[data-bottom-chrome-settling="true"] .ambient-chrome-mask.ambient-chrome-mask--bottom::after',
     );
-    expect(styles).not.toContain("--message-bar-floor-feather");
-    expect(styles).toContain("--message-bar-floor-surface");
-    expect(styles).toContain("inset: 0 auto -12rem 50%;");
-    // Mail scopes its crisp top-bar backing without affecting the global transparent dissolve shell.
-    expect(styles).toContain(
-      '[data-app-shell-root="true"]:has(:is([data-mail-hero], [data-mail-line], [data-solid-floor])) .ambient-chrome-mask--top',
-    );
+    // Chat and Mail fade under the bars like every other screen, with no solid block of their own.
+    for (const block of ["message-bar-floor", "data-solid-floor"]) {
+      expect(styles).not.toContain(block);
+      expect(bottomShell).not.toContain(block);
+      expect(read("components/agent/agent-bar-surface.tsx")).not.toContain(block);
+    }
     // Keep the embedded Chat composer dissolve scroll-driven and theme-mirrored.
     expect(styles).toContain(
       '[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before',
@@ -235,8 +234,14 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).toContain(
       ".dark [data-one-chat-split-section=\"true\"] [data-agent-chat-composer-form=\"embedded\"]::before",
     );
+    expect(styles).toContain(
+      "color-mix(in srgb, var(--bottom-veil-matte-color) 98%, transparent) var(--bottom-veil-chrome-height),",
+    );
+    expect(styles).toContain(
+      "rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.15)) var(--bottom-veil-chrome-height),",
+    );
     expect(styles).toContain("--bottom-chrome-dim: var(--top-veil-dim-dark, 0.42);");
-    expect(styles).toContain("--bottom-chrome-matte: var(--top-veil-matte-dark, 94%);");
+    expect(styles).toContain("--bottom-chrome-matte: var(--top-veil-matte-dark, 98%);");
   });
 
   it("keeps the bottom dissolve mask visible and tracking the lifted composer across keyboard modes", () => {

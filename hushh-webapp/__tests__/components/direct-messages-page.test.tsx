@@ -1876,7 +1876,7 @@ describe("DirectMessagesPage", () => {
     const first = renderConnectionThread();
     expect(await screen.findByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeVisible();
     CacheSyncService.onDirectMessagesMutated("viewer-1");
-    fireEvent.click(screen.getByRole("button", { name: "Refresh conversations" }));
+    act(() => window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
     first.unmount();
 
@@ -3492,24 +3492,16 @@ describe("DirectMessagesPage", () => {
       .mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
     renderConnectionThread();
     await screen.findByRole("tab", { name: "People 2 loaded, more available" });
-    const refresh = screen.getByRole("button", { name: "Refresh conversations", exact: true });
-    fireEvent.click(refresh);
+    expect(screen.queryByRole("button", { name: "Refresh conversations", exact: true })).toBeNull();
+    act(() => window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
-    expect(refresh).toBeDisabled();
-    expect(refresh).toHaveAttribute("aria-busy", "true");
-    expect(refresh.querySelector("svg")).toHaveClass("animate-spin");
     expect(screen.getByText("Refreshing conversations…")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "People 2 loaded, more available" })).toHaveTextContent("2+");
     expect(screen.getByRole("button", { name: "Loaded tail", exact: true })).toBeVisible();
-    fireEvent.click(refresh);
-    expect(mocks.listConversations).toHaveBeenCalledTimes(2);
     await act(async () => {
       if (outcome === "failure") fail(new Error("Synthetic refresh failure"));
       else finish({ items: [newest, mocks.conversation], unreadCount: 0, nextCursor: "new-head-page" });
     });
-    expect(refresh).toBeEnabled();
-    expect(refresh).toHaveAttribute("aria-busy", "false");
-    expect(refresh.querySelector("svg")).not.toHaveClass("animate-spin");
     expect(screen.queryByText("Refreshing conversations…")).toBeNull();
     expect(screen.getByRole("button", { name: "Loaded tail", exact: true })).toBeVisible();
     expect(screen.getByRole("tab", { name: `People ${outcome === "success" ? 3 : 2} loaded, more available` })).toHaveTextContent(outcome === "success" ? "3+" : "2+");
@@ -3524,21 +3516,18 @@ describe("DirectMessagesPage", () => {
       .mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve; }));
     const view = renderConnectionThread();
     await screen.findByRole("tab", { name: "People 1", exact: true });
-    fireEvent.click(screen.getByRole("button", { name: "Refresh conversations" }));
+    act(() => window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
     mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("new-owner-token") };
     view.rerender(connectionThread());
     expect(screen.getByRole("tab", { name: "People count unavailable" })).toBeVisible();
     await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(3));
     await act(async () => finishOld({ items: [mocks.conversation], unreadCount: 0 }));
-    const refresh = screen.getByRole("button", { name: "Refresh conversations" });
-    expect(refresh).toBeDisabled();
-    expect(refresh).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByText("Refreshing conversations…")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "People count unavailable" })).toBeVisible();
     const current = { ...mocks.conversation, id: "current-chat", peerDisplayName: "Current owner chat" };
     await act(async () => finishNew({ items: [current], unreadCount: 0 }));
-    expect(refresh).toBeEnabled();
-    expect(refresh).toHaveAttribute("aria-busy", "false");
+    expect(screen.queryByText("Refreshing conversations…")).toBeNull();
     expect(screen.getByRole("tab", { name: "People 1", exact: true })).toBeVisible();
     expect(screen.getByRole("button", { name: "Current owner chat", exact: true })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeNull();
@@ -3761,6 +3750,89 @@ describe("DirectMessagesPage", () => {
     fireEvent.change(editBox, { target: { value: "Fresh edited preview" } });
     fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
     expect(await within(list).findByText("You: Fresh edited preview")).toBeVisible();
+  });
+
+  it("closes the Contact info drawer on Back at 390px while keeping the chat open", async () => {
+    const previousWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+    try {
+      renderConnectionThread();
+      const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+      await waitFor(() => expect(composer).toBeEnabled());
+
+      const threadHeader = screen.getByRole("button", { name: "Search messages", exact: true }).closest("header") as HTMLElement;
+      fireEvent.keyDown(within(threadHeader).getByRole("button", { name: "Chat options" }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Contact info" }));
+      expect(await screen.findByRole("complementary", { name: "Contact info" })).toBeVisible();
+
+      act(() => {
+        expect(unwindBackLayer("/one/messages")).toBe(true);
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole("complementary", { name: "Contact info" })).not.toBeInTheDocument();
+      });
+      expect(mocks.router.replace).not.toHaveBeenCalled();
+      expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeVisible();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: previousWidth });
+    }
+  });
+
+  it("keeps the unread badge and shows an error when Mark all as read fails for one of two chats", async () => {
+    mocks.search = "";
+    const okChat = {
+      ...mocks.conversation,
+      id: "chat-ok",
+      peerPersonRef: "person-ok",
+      peerDisplayName: "Asha Rao",
+      unreadCount: 2,
+      latestMessage: {
+        ...visibleMessage,
+        id: "msg-ok",
+        conversationId: "chat-ok",
+        content: "Unread one",
+        createdAt: "2026-10-06T10:00:00Z",
+      },
+      lastMessageAt: "2026-10-06T10:00:00Z",
+    };
+    const failChat = {
+      ...mocks.conversation,
+      id: "chat-fail",
+      peerPersonRef: "person-fail",
+      peerDisplayName: "Vikram Sen",
+      unreadCount: 3,
+      latestMessage: {
+        ...visibleMessage,
+        id: "msg-fail",
+        conversationId: "chat-fail",
+        content: "Unread two",
+        createdAt: "2026-10-06T10:01:00Z",
+      },
+      lastMessageAt: "2026-10-06T10:01:00Z",
+    };
+    mocks.listConversations.mockResolvedValue({ items: [okChat, failChat], unreadCount: 5 });
+    mocks.markConversationRead.mockImplementation(async (params: { conversationId: string }) => {
+      if (params.conversationId === "chat-fail") {
+        throw new Error("Offline");
+      }
+      return { readCount: 2, readAt: "2026-10-06T10:05:00Z" };
+    });
+
+    render(<DirectMessagesPage />);
+    const okGroup = await screen.findByRole("group", { name: "Asha Rao chat" });
+    const failGroup = await screen.findByRole("group", { name: "Vikram Sen chat" });
+    expect(within(okGroup).getByText("2")).toBeVisible();
+    expect(within(failGroup).getByText("3")).toBeVisible();
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Mark all as read" }));
+
+    await waitFor(() => {
+      expect(mocks.morphyToast.error).toHaveBeenCalledWith("Couldn’t mark 1 chat as read.");
+    });
+    expect(mocks.morphyToast.success).not.toHaveBeenCalled();
+    expect(within(okGroup).queryByText("2")).not.toBeInTheDocument();
+    expect(within(failGroup).getByText("3")).toBeVisible();
   });
 
 });

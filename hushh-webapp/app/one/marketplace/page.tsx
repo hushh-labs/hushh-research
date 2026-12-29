@@ -758,12 +758,6 @@ function OneMarketplacePageImpl() {
           : null;
         const authoritative = fresh ?? manifest;
         replaceManifest(section.domainKey, authoritative);
-
-        toast.success(
-          nextPosture === "private"
-            ? "This section is private."
-            : "One will ask before sharing this section."
-        );
       } catch (err) {
         if (err instanceof PkmScopeExposureError && err.status === 409 && userId && token) {
           // Client manifest was stale (a prior change bumped the version). Re-sync

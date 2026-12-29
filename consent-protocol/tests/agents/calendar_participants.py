@@ -137,6 +137,12 @@ class Reader:
         return one if isinstance(one, dict) else {"phrase": one}
 
 
+async def agrees(_context, request):
+    """A second look that finds no guest among the names set aside."""
+    names = [{"name": name, "role": "no_guest"} for name in request["names"]]
+    return participant_intake.SecondLook(names=names)
+
+
 def ones_question(result):
     """What One says when it does as a refused call asks: each open person, by hint."""
     result = result if isinstance(result, dict) else {}

@@ -2221,7 +2221,6 @@ export function KaiFlow({
             ...prev,
             parsedPortfolio: undefined,
           }));
-          toast.message("Starting a new portfolio import. Previous import snapshot was cleared.");
         }
         if (snapshot && snapshot.status !== "completed") {
           if (snapshot.taskId) {
@@ -2233,7 +2232,6 @@ export function KaiFlow({
           activeImportTaskIdRef.current = null;
           activeImportRunIdRef.current = null;
           activeImportCursorRef.current = 0;
-          toast.message("Recovered a stale import lock. Starting a fresh import now.");
         }
       } else {
         const snapshot = loadImportBackgroundSnapshot(userId);
@@ -2280,7 +2278,6 @@ export function KaiFlow({
             ...prev,
             parsedPortfolio: undefined,
           }));
-          toast.message("Starting a new portfolio import. Previous import snapshot was cleared.");
         }
         if (snapshot?.status === "failed") {
           if (snapshot.taskId) {
@@ -3427,6 +3424,7 @@ export function KaiFlow({
     activeImportRunIdRef.current = null;
     activeImportCursorRef.current = 0;
     lastImportFileRef.current = null;
+    setResumedImportFileMeta({});
     setStreaming(createInitialStreamingState());
     setError(null);
     setFlowData((prev) => ({
@@ -4156,6 +4154,7 @@ export function KaiFlow({
         <PortfolioReviewView
           portfolioData={flowData.parsedPortfolio}
           importFileName={lastImportFileRef.current?.name ?? resumedImportFileMeta.fileName}
+          importFileSize={lastImportFileRef.current?.size ?? resumedImportFileMeta.fileSize}
           preserveScroll={streaming.stage === "complete"}
           userId={userId}
           vaultKey={vaultKey ?? undefined}

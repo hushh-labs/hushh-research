@@ -301,6 +301,9 @@ function safeErrorMessage(code: string | null, status: number): string {
       code === "IDEMPOTENCY_PAYLOAD_MISMATCH") {
     return "The selected Drive file or connection changed. Review the attachment again.";
   }
+  if (code === "GMAIL_BUSY") {
+    return "Gmail is busy, so nothing was changed or sent. Try again in a minute.";
+  }
   if (code === "GMAIL_MODIFY_PERMISSION_REQUIRED") {
     return "Allow Gmail changes, then ask One to prepare this change again.";
   }
@@ -384,7 +387,7 @@ async function reviewedDraftHash(draft: EmailDraft): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([privateEmailBody(draft), draft.sourceMailRef ?? "", draft.senderMailbox ?? null])));
   return Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join('');
 }
-async function preparePrivateEmail(draft: EmailDraft, action: 'save_draft' | 'send_email'): Promise<{ proposalId: string; expiresAt: string; owner: string; reviewHash?: string; sender?: string }> {
+async function preparePrivateEmail(draft: EmailDraft, action: 'save_draft' | 'send_email', requireDraftKey = false): Promise<{ proposalId: string; expiresAt: string; owner: string; reviewHash?: string; sender?: string }> {
   const owner = AuthService.getCurrentUser()?.uid;
   if (!owner) throw new Error('Sign in to connect your private agent.');
   const body = privateEmailBody(draft);
@@ -399,7 +402,7 @@ async function preparePrivateEmail(draft: EmailDraft, action: 'save_draft' | 'se
   });
   let response = await propose(draftKey);
   // An agent that is not updated yet refuses the field before it prepares anything.
-  if (response.status === 422 && draftKey) response = await propose();
+  if (response.status === 422 && draftKey && !requireDraftKey) response = await propose();
   if (!response.ok) throw await readFailure(response);
   const value = asRecord(await response.json());
   const preview = asRecord(value?.preview);
@@ -950,13 +953,15 @@ export class EmailDeliveryService {
   static async prepare(input: EmailDeliveryAuth & {
     draft: EmailDraft;
     idempotencyKey: string;
+    /** A retry must stay bound to the same reviewed action, even on an older Pod. */
+    requireDraftKey?: boolean;
     intent?: "send" | "save_draft";
     draftRef?: string;
     revision?: number;
   }): Promise<PreparedEmailSend> {
     input = outgoing(input);
     if (await ownerUsesPrivateConnectorCustody()) {
-      const prepared = await preparePrivateEmail(input.draft, input.intent === "save_draft" ? "save_draft" : "send_email");
+      const prepared = await preparePrivateEmail(input.draft, input.intent === "save_draft" ? "save_draft" : "send_email", input.requireDraftKey);
       for (const [id, held] of privateSends) if (held.expiresAt <= Date.now() || held.owner !== prepared.owner) privateSends.delete(id);
       privateSends.set(prepared.proposalId, { owner: prepared.owner, draftHash: await reviewedDraftHash(input.draft), expiresAt: Date.parse(prepared.expiresAt), reviewHash: prepared.reviewHash });
       return { actionId: prepared.proposalId, expiresAt: prepared.expiresAt, ...(prepared.sender ? { senderLabel: prepared.sender } : {}), driveAttachment: null, attachmentToken: null };

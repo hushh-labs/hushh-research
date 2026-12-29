@@ -59,7 +59,7 @@ const LONG_ANSWER = [
 ].join("\n\n");
 
 for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
-  test(`nothing in Chat shows behind, beside or below the message bar at ${width}px ${theme}`, async ({ page }) => {
+  test(`Chat fades out behind the message bar at ${width}px ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     // The bar's moving light would change the picture on its own.
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -124,11 +124,12 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
       await transcript.evaluate((node, by) => { node.scrollTop += by; }, await behind());
       await settle();
       expect(Math.abs(await behind()), `${name} is under the bar`).toBeLessThan(12);
+      // The line stays drawn and fades with the shared dissolve. No solid block cuts it off.
       const shown = await band();
       await transcript.evaluate(node => { (node.firstElementChild as HTMLElement).style.visibility = "hidden"; });
       const empty = await band();
       await transcript.evaluate(node => { (node.firstElementChild as HTMLElement).style.visibility = ""; });
-      expect(shown.equals(empty), `the bar area looks the same with and without the ${name} behind it`).toBe(true);
+      expect(shown.equals(empty), `the ${name} is cut off at the bar`).toBe(false);
     }
     // A tap on the covered link does nothing. The same link works once it is in view.
     const link = transcript.getByRole("link", { name: "Open in Gmail" }).nth(3);

@@ -40,6 +40,8 @@ from hushh_mcp.services.gmail_mailbox_actions import (
     GmailMailboxActions,
     _error,
     _unknown_outcome,
+    busy_error,
+    gmail_busy,
 )
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataReader, RequireAccess
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
@@ -65,6 +67,7 @@ from hushh_mcp.services.pod_mail_delivery import (
 )
 from hushh_mcp.services.pod_mail_recipients import recipients_hold
 from hushh_mcp.services.pod_mail_saved_drafts import (
+    _WAITS,
     SavedDraft,
     SavedDrafts,
     content_digest,
@@ -603,6 +606,8 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 return done
             if answer.status_code == 404:
                 raise gone()
+            if gmail_busy(answer):
+                raise busy_error()
             if answer.status_code in {401, 403}:
                 raise _error(
                     "GMAIL_MODIFY_PERMISSION_REQUIRED", "Reconnect Gmail with changes allowed."
@@ -1491,15 +1496,22 @@ class PodGmailMailboxActions(GmailMailboxActions):
             async with httpx.AsyncClient(
                 transport=self._transport, timeout=20, follow_redirects=False
             ) as client:
-                if send_by is not None and time.monotonic() > send_by:
-                    logger.warning("pod_gmail_mailbox.send_expired action=%s", action)
-                    raise _SendExpired()
-                response = await client.request(
-                    "PUT" if existing and save else "POST",
-                    f"{_BASE}{path}",
-                    headers={"Authorization": f"Bearer {token}"},
-                    json=payload,
-                )
+                for wait in (*_WAITS, None):
+                    if send_by is not None and time.monotonic() > send_by:
+                        logger.warning("pod_gmail_mailbox.send_expired action=%s", action)
+                        raise _SendExpired()
+                    response = await client.request(
+                        "PUT" if existing and save else "POST",
+                        f"{_BASE}{path}",
+                        headers={"Authorization": f"Bearer {token}"},
+                        json=payload,
+                    )
+                    # Asking again is safe here only: a busy Gmail took nothing.
+                    if wait is None or not gmail_busy(response):
+                        break
+                    await asyncio.sleep(wait)
+        if gmail_busy(response):
+            raise busy_error()
         if response.status_code in {401, 403}:
             raise _error(
                 "GMAIL_MODIFY_PERMISSION_REQUIRED", "Reconnect Gmail with changes allowed."

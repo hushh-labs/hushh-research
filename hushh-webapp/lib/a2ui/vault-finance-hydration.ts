@@ -23,8 +23,13 @@ import {
   repricePortfolioWithLiveQuotes,
   usePortfolioLiveQuotesStatus,
 } from "@/lib/finance/use-portfolio-live-quotes";
+import {
+  savedDecisionForSymbol,
+  useSavedStockDecisions,
+} from "@/lib/finance/use-saved-stock-decisions";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
+import { SecureDurableResourceService } from "@/lib/services/secure-durable-resource-service";
 import {
   isVaultSessionEpochCurrent,
   snapshotVaultSessionEpoch,
@@ -95,6 +100,7 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
       totalValue: "Vault locked",
       totalDelta: "Zero-knowledge encrypted",
       investedValue: "--",
+      costBasisValue: "--",
       cashValue: "--",
       positionCount: "--",
       holdingsRows: [["--", "Unlock your vault to view holdings", "--", "--", "--"]],
@@ -115,6 +121,7 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
       totalValue: "$0.00",
       totalDelta: "Import a statement or link Plaid",
       investedValue: "$0.00",
+      costBasisValue: "$0.00",
       cashValue: "$0.00",
       positionCount: "0",
       holdingsRows: [["--", "No holdings found yet", "--", "--", "--"]],
@@ -140,6 +147,7 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
       totalValue: "$0.00",
       totalDelta: "No active holdings",
       investedValue: "$0.00",
+      costBasisValue: "$0.00",
       cashValue: "$0.00",
       positionCount: "0",
       holdingsRows: [["--", "No positions in active snapshot", "--", "--", "--"]],
@@ -179,6 +187,32 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
   const cashVal = view.cash ?? fallbackFacts?.cash ?? null;
   const gainPct = view.performance?.unrealized_percent ?? view.gain?.pct ?? fallbackFacts?.changePct ?? null;
   const gainAbs = view.performance?.unrealized_gain ?? view.gain?.gain ?? fallbackFacts?.change ?? null;
+  let explicitCostBasisSum = 0;
+  let explicitCostBasisCount = 0;
+  let nonCashCount = 0;
+  if (!isMixedCurrency && Array.isArray(data.activePortfolio?.holdings)) {
+    for (const holding of data.activePortfolio.holdings) {
+      if (!holding || holding.is_cash_equivalent === true) continue;
+      if (String(holding.symbol || "").trim().toUpperCase() === "CASH") continue;
+      nonCashCount += 1;
+      const basis = Number(holding.cost_basis);
+      if (Number.isFinite(basis) && basis > 0) {
+        explicitCostBasisSum += basis;
+        explicitCostBasisCount += 1;
+      }
+    }
+  }
+  const costBasisVal: number | null = isMixedCurrency
+    ? null
+    : nonCashCount > 0 && explicitCostBasisCount === nonCashCount && explicitCostBasisSum > 0
+      ? Math.round(explicitCostBasisSum * 100) / 100
+      : typeof fallbackFacts?.costBasis === "number" && Number.isFinite(fallbackFacts.costBasis) && fallbackFacts.costBasis > 0
+        ? Math.round(fallbackFacts.costBasis * 100) / 100
+        : typeof investedVal === "number" && typeof gainAbs === "number" && Number.isFinite(investedVal - gainAbs) && investedVal - gainAbs > 0
+          ? Math.round((investedVal - gainAbs) * 100) / 100
+          : explicitCostBasisSum > 0
+            ? Math.round(explicitCostBasisSum * 100) / 100
+            : null;
   const deltaParts: string[] = [];
   if (typeof gainAbs === "number" && Number.isFinite(gainAbs)) {
     deltaParts.push(`${gainAbs >= 0 ? "+" : ""}${formatMoney(gainAbs, currency)}`);
@@ -230,10 +264,18 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
           label: String(pt.date ?? "").slice(0, 24) || "Point",
           value: Number(pt.value) || 0,
         }))
-      : [
-          { label: "Cost basis", value: Number(investedVal ?? totalVal ?? 0) || 0 },
-          { label: "Current", value: Number(totalVal ?? 0) || 0 },
-        ];
+      : costBasisVal !== null &&
+          typeof investedVal === "number" &&
+          Number.isFinite(investedVal) &&
+          investedVal > 0
+        ? [
+            { label: "Cost basis", value: costBasisVal },
+            { label: "Invested value", value: Math.round(investedVal * 100) / 100 },
+          ]
+        : [
+            { label: "Cost basis", value: Number(costBasisVal ?? investedVal ?? totalVal ?? 0) || 0 },
+            { label: "Current", value: Number(investedVal ?? totalVal ?? 0) || 0 },
+          ];
 
   const asOfFormatted = view.as_of
     ? new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(
@@ -251,6 +293,7 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
     totalValue: formatMoney(totalVal, currency),
     totalDelta: deltaParts.join(" ") || `${view.positions.length} holdings`,
     investedValue: formatMoney(investedVal, currency),
+    costBasisValue: costBasisVal !== null ? formatMoney(costBasisVal, currency) : "--",
     cashValue: formatMoney(cashVal, currency),
     positionCount: String(view.positions.length),
     holdingsRows:
@@ -570,9 +613,27 @@ function parseFormattedSpotNumber(label: string | null): number | null {
 export function useA2uiVaultFinanceHydration(
   surface: A2uiSurface,
   portfolioConversationId?: string,
+  surfaceId?: string,
 ): A2uiSurface {
   const surfaceKind =
     typeof surface.dataModel.surfaceKind === "string" ? surface.dataModel.surfaceKind : null;
+  const resolvedSurfaceKey = useMemo(() => {
+    const explicit =
+      typeof surfaceId === "string" && surfaceId.trim() && surfaceId !== "surface"
+        ? surfaceId.trim()
+        : null;
+    if (explicit) {
+      return portfolioConversationId ? `${portfolioConversationId}:${explicit}` : explicit;
+    }
+    const dmSurfaceId =
+      typeof surface.dataModel.surfaceId === "string" && surface.dataModel.surfaceId.trim()
+        ? surface.dataModel.surfaceId.trim()
+        : null;
+    if (dmSurfaceId) {
+      return portfolioConversationId ? `${portfolioConversationId}:${dmSurfaceId}` : dmSurfaceId;
+    }
+    return null;
+  }, [portfolioConversationId, surface.dataModel.surfaceId, surfaceId]);
   const needsHydration = Boolean(surfaceKind && HYDRATED_FINANCE_SURFACE_KINDS.has(surfaceKind));
   const needsVault =
     surfaceKind === "finance_portfolio" ||
@@ -596,6 +657,11 @@ export function useA2uiVaultFinanceHydration(
   const [financialData, setFinancialData] = useState<KaiFinancialResource | null | undefined>(
     undefined,
   );
+  const [frozenPortfolioSlice, setFrozenPortfolioSlice] = useState<A2uiJsonObject | null>(null);
+  const [frozenLookupDone, setFrozenLookupDone] = useState<boolean>(
+    surfaceKind !== "finance_portfolio" || !resolvedSurfaceKey,
+  );
+  const frozenSavedRef = useRef(false);
   const [financialLoadError, setFinancialLoadError] = useState(false);
   const [snapshotSuperseded, setSnapshotSuperseded] = useState(false);
   const pinnedSnapshotIdRef = useRef<string | null | undefined>(
@@ -613,20 +679,77 @@ export function useA2uiVaultFinanceHydration(
   );
   const vaultKey = vault?.vaultKey ?? null;
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
+  const savedStockDecisions = useSavedStockDecisions(
+    surfaceKind === "stock_preview" ? userId : null,
+    surfaceKind === "stock_preview" && isUnlocked ? vaultKey : null,
+  );
+
+  // Restore any vault-encrypted frozen snapshot for historical finance_portfolio cards so
+  // historical chat cards never mutate when the owner later edits holdings or switches sources.
+  useEffect(() => {
+    if (
+      surfaceKind !== "finance_portfolio" ||
+      !resolvedSurfaceKey ||
+      !isUnlocked ||
+      !userId ||
+      !vaultKey
+    ) {
+      setFrozenPortfolioSlice(null);
+      setFrozenLookupDone(surfaceKind !== "finance_portfolio" || !resolvedSurfaceKey);
+      return;
+    }
+    const resourceKey = `finance-chat-frozen-card-v1:${resolvedSurfaceKey}`;
+    let active = true;
+    const isCurrent = () => active && isVaultSessionEpochCurrent(epoch);
+    setFrozenLookupDone(false);
+    void SecureDurableResourceService.read<A2uiJsonObject>(
+      userId,
+      resourceKey,
+      vaultKey,
+      isCurrent,
+    )
+      .then((entry) => {
+        if (!isCurrent()) return;
+        if (entry?.value && typeof entry.value === "object") {
+          frozenSavedRef.current = true;
+          setFrozenPortfolioSlice(entry.value);
+        }
+        setFrozenLookupDone(true);
+      })
+      .catch(() => {
+        if (isCurrent()) setFrozenLookupDone(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [epoch, isUnlocked, resolvedSurfaceKey, surfaceKind, userId, vaultKey]);
 
   useEffect(() => {
     if (!needsVault || !userId) return;
+    // Historical portfolio cards freeze once hydrated and must not mutate on later PKM edits.
+    if (surfaceKind === "finance_portfolio" && (frozenPortfolioSlice || frozenSavedRef.current)) {
+      return;
+    }
     return subscribeToPkmDomainChanges((change) => {
       if (change.userId === userId && change.domain === "financial") {
         setPkmRevision((rev) => rev + 1);
       }
     });
-  }, [needsVault, userId]);
+  }, [frozenPortfolioSlice, needsVault, surfaceKind, userId]);
 
   useEffect(() => {
-    if (!needsVault || !isUnlocked || !userId || !vaultKey || !vaultOwnerToken) {
-      setFinancialData(undefined);
-      setFinancialLoadError(false);
+    if (
+      !needsVault ||
+      !isUnlocked ||
+      !userId ||
+      !vaultKey ||
+      !vaultOwnerToken ||
+      (surfaceKind === "finance_portfolio" && (!frozenLookupDone || frozenPortfolioSlice !== null))
+    ) {
+      if (!isUnlocked || !needsVault) {
+        setFinancialData(undefined);
+        setFinancialLoadError(false);
+      }
       return;
     }
     let active = true;
@@ -747,7 +870,7 @@ export function useA2uiVaultFinanceHydration(
     return () => {
       active = false;
     };
-  }, [epoch, isUnlocked, needsVault, pkmRevision, portfolioConversationId, userId, vaultKey, vaultOwnerToken]);
+  }, [epoch, frozenLookupDone, frozenPortfolioSlice, isUnlocked, needsVault, pkmRevision, portfolioConversationId, surfaceKind, userId, vaultKey, vaultOwnerToken]);
 
   useEffect(() => {
     if (!needsMarket || !userId) return;
@@ -793,12 +916,72 @@ export function useA2uiVaultFinanceHydration(
     needsVault && isUnlocked && effectiveFinancialData?.activePortfolio && isLiveQuotesSettling && !hasLivePricing,
   );
 
+  // Freeze a freshly hydrated finance_portfolio card into encrypted device storage so
+  // subsequent edits, source switches, or reloads keep the historical card immutable.
+  useEffect(() => {
+    if (
+      surfaceKind !== "finance_portfolio" ||
+      !resolvedSurfaceKey ||
+      !isUnlocked ||
+      !userId ||
+      !vaultKey ||
+      !frozenLookupDone ||
+      frozenPortfolioSlice !== null ||
+      frozenSavedRef.current ||
+      waitingForLiveVaultQuotes ||
+      !effectiveFinancialData?.activePortfolio
+    ) {
+      return;
+    }
+    const built = buildPortfolioDataModel(effectiveFinancialData, true);
+    const activeSnapId =
+      effectiveFinancialData.activeSource === "statement"
+        ? effectiveFinancialData.activeStatementSnapshotId ?? null
+        : effectiveFinancialData.activeSource === "plaid"
+          ? "plaid"
+          : null;
+    const frozenPayload: A2uiJsonObject = {
+      ...built,
+      ...(activeSnapId ? { snapshotId: activeSnapId } : {}),
+    };
+    frozenSavedRef.current = true;
+    setFrozenPortfolioSlice(frozenPayload);
+    const resourceKey = `finance-chat-frozen-card-v1:${resolvedSurfaceKey}`;
+    const isCurrent = () => isVaultSessionEpochCurrent(epoch);
+    void SecureDurableResourceService.version(userId, resourceKey)
+      .then((expected) =>
+        SecureDurableResourceService.write({
+          userId,
+          resourceKey,
+          vaultKey,
+          value: frozenPayload,
+          expected,
+          isCurrent,
+        }),
+      )
+      .catch(() => undefined);
+  }, [
+    effectiveFinancialData,
+    epoch,
+    frozenLookupDone,
+    frozenPortfolioSlice,
+    isUnlocked,
+    resolvedSurfaceKey,
+    surfaceKind,
+    userId,
+    vaultKey,
+    waitingForLiveVaultQuotes,
+  ]);
+
   return useMemo(() => {
     if (!needsHydration) return surface;
     const nextDataModel: A2uiJsonObject = { ...surface.dataModel };
     let mutated = false;
 
-    if (needsVault && isUnlocked && financialLoadError && !effectiveFinancialData) {
+    if (surfaceKind === "finance_portfolio" && isUnlocked && frozenPortfolioSlice) {
+      nextDataModel.portfolio = frozenPortfolioSlice;
+      mutated = true;
+    } else if (needsVault && isUnlocked && financialLoadError && !effectiveFinancialData) {
       nextDataModel.portfolio = {
         ...(typeof nextDataModel.portfolio === "object" && nextDataModel.portfolio !== null
           ? (nextDataModel.portfolio as A2uiJsonObject)
@@ -807,6 +990,7 @@ export function useA2uiVaultFinanceHydration(
         totalValue: "Unavailable",
         totalDelta: "Temporary connection error; refresh to retry",
         investedValue: "--",
+        costBasisValue: "--",
         cashValue: "--",
         positionCount: "--",
         holdingsRows: [["--", "Temporarily unable to load encrypted portfolio", "--", "--", "--"]],
@@ -823,6 +1007,7 @@ export function useA2uiVaultFinanceHydration(
         totalValue: "Snapshot replaced",
         totalDelta: "Ask One for your current portfolio to see updated holdings",
         investedValue: "--",
+        costBasisValue: "--",
         cashValue: "--",
         positionCount: "--",
         holdingsRows: [["--", "This historical card's snapshot was replaced or removed", "--", "--", "--"]],
@@ -980,17 +1165,30 @@ export function useA2uiVaultFinanceHydration(
           }
         }
 
+        const savedTickerDecision = ticker
+          ? savedDecisionForSymbol(savedStockDecisions, ticker)
+          : null;
+        const savedStanceWord = (() => {
+          const raw = String(savedTickerDecision?.decision || "").trim().toLowerCase();
+          if (raw === "buy" || raw === "strong_buy") return "Buy";
+          if (raw === "sell" || raw === "reduce" || raw === "avoid") return "Sell";
+          if (raw === "hold" || raw === "watch") return "Hold";
+          return null;
+        })();
+
         nextDataModel.stock = {
           ...prevStock,
           price: resolvedPriceLabel,
           change: resolvedChangeLabel,
           positionSummary,
           positionDelta,
+          ...(savedStanceWord ? { verdict: savedStanceWord } : {}),
         };
         mutated = true;
 
         // Enrich bare-ticker subtitles (e.g. "SBSI · Buy") from the owner's vault
-        // holding name and ensure legacy stock_preview cards also bind positionDelta.
+        // holding name, align stance with the owner's completed Full AI Analysis,
+        // and ensure legacy stock_preview cards also bind positionDelta.
         const holdingDisplayName =
           holding &&
           typeof holding.facts.name === "string" &&
@@ -999,21 +1197,32 @@ export function useA2uiVaultFinanceHydration(
           holding.facts.name.trim().toLowerCase() !== "holding"
             ? holding.facts.name.trim()
             : null;
-        if (holdingDisplayName || positionDelta) {
+        if (holdingDisplayName || positionDelta || savedStanceWord) {
           let nextComponents: Map<string, A2uiComponent> | null = null;
           for (const [compId, comp] of surface.components.entries()) {
             if (
-              holdingDisplayName &&
+              (holdingDisplayName || savedStanceWord) &&
               comp.component === "SurfaceCard" &&
               typeof comp.subtitle === "string"
             ) {
-              const trimmedSub = comp.subtitle.trim();
-              const updatedSub =
-                trimmedSub.toUpperCase() === ticker
-                  ? holdingDisplayName
-                  : trimmedSub.toUpperCase().startsWith(`${ticker} ·`)
-                    ? `${holdingDisplayName}${trimmedSub.slice(ticker.length)}`
-                    : null;
+              let updatedSub = comp.subtitle.trim();
+              if (holdingDisplayName) {
+                if (updatedSub.toUpperCase() === ticker) {
+                  updatedSub = holdingDisplayName;
+                } else if (updatedSub.toUpperCase().startsWith(`${ticker} ·`)) {
+                  updatedSub = `${holdingDisplayName}${updatedSub.slice(ticker.length)}`;
+                }
+              }
+              if (savedStanceWord) {
+                if (/·\s*(?:Buy|Hold|Sell|Watch|Reduce)\b/i.test(updatedSub)) {
+                  updatedSub = updatedSub.replace(
+                    /·\s*(?:Buy|Hold|Sell|Watch|Reduce)\b/i,
+                    `· ${savedStanceWord}`,
+                  );
+                } else if (updatedSub) {
+                  updatedSub = `${updatedSub} · ${savedStanceWord}`;
+                }
+              }
               if (updatedSub && updatedSub !== comp.subtitle) {
                 if (!nextComponents) nextComponents = new Map(surface.components);
                 nextComponents.set(compId, { ...comp, subtitle: updatedSub });
@@ -1041,5 +1250,5 @@ export function useA2uiVaultFinanceHydration(
     }
 
     return mutated ? { ...surface, dataModel: nextDataModel } : surface;
-  }, [effectiveFinancialData, financialLoadError, isUnlocked, isVaultFlagUnlocked, marketData, needsHydration, needsMarket, needsVault, snapshotSuperseded, surface, surfaceKind, waitingForLiveVaultQuotes]);
+  }, [effectiveFinancialData, financialLoadError, frozenPortfolioSlice, isUnlocked, isVaultFlagUnlocked, marketData, needsHydration, needsMarket, needsVault, savedStockDecisions, snapshotSuperseded, surface, surfaceKind, waitingForLiveVaultQuotes]);
 }

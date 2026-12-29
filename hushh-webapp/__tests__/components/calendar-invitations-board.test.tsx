@@ -1,11 +1,20 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({
   readInvitations: vi.fn(), readInvitationCheck: vi.fn(), readInvitationHolds: vi.fn(), readInvitationOpenings: vi.fn(), readInvitationDayView: vi.fn(),
   answerPrivately: vi.fn(), withdrawOffer: vi.fn(), declineWithoutEmail: vi.fn(), draftEmail: vi.fn(), sendEmailReply: vi.fn(),
+  accounts: vi.fn(), prepare: vi.fn(), deliver: vi.fn(), status: vi.fn(),
   readEmailMeetings: vi.fn(), dismissEmailMeeting: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
+}));
+vi.mock("@/lib/services/private-google-connections", async original => ({
+  ...(await original<typeof import("@/lib/services/private-google-connections")>()), privateGoogleAccounts: mock.accounts,
+}));
+vi.mock("@/lib/services/gmail-receipts-service", () => ({ GmailReceiptsService: { getStatus: mock.status } }));
+vi.mock("@/lib/services/email-delivery-service", async original => ({
+  ...(await original<typeof import("@/lib/services/email-delivery-service")>()),
+  EmailDeliveryService: { prepare: mock.prepare, send: mock.deliver },
 }));
 vi.mock("@/lib/calendar/calendar-invitation-reads", async original => ({
   ...(await original<typeof import("@/lib/calendar/calendar-invitation-reads")>()),
@@ -24,6 +33,7 @@ vi.mock("@/lib/calendar/calendar-invitation-email", async original => ({
 vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: mock.toast }));
 import { CalendarInvitationsBoard } from "@/components/calendar/calendar-invitations-board";
 import type { CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
+import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import type { InvitationCheck } from "@/lib/calendar/calendar-invitation-model";
@@ -72,6 +82,11 @@ beforeEach(() => {
   CacheService.getInstance().clear(); vi.clearAllMocks();
   mock.answerPrivately.mockResolvedValue({ calendar: "accepted", email: "not_sent", calendar_error: null, email_error: null });
   mock.readEmailMeetings.mockResolvedValue([]);
+  mock.accounts.mockResolvedValue([{ email: "me@example.test", accountId: "selected", credentialId: "login",
+    isDefault: false, status: "connected", capabilities: { manage: true } }]);
+  mock.status.mockResolvedValue({ connected: true, google_email: "me@example.test", send_permission_granted: true });
+  mock.prepare.mockResolvedValue({ actionId: "verified", senderLabel: "me@example.test" });
+  mock.deliver.mockResolvedValue({ actionId: "verified", outcomeUnknown: false });
   // Whatever day is asked for, a full read finds one 11:00 opening on it.
   mock.readInvitationOpenings.mockImplementation(async ({ date }: { date: string }) => ({ date, complete: true, limited: false, accounts: [], openings: [{ start_at: `${date}T11:00:00Z`, end_at: `${date}T11:30:00Z` }] }));
   mock.readInvitationDayView.mockImplementation(async ({ date }: { date: string }) => dayView(date));
@@ -181,7 +196,7 @@ describe("Invitations for a private agent's own login", () => {
     vi.unstubAllGlobals();
   });
 
-  it("offers the soonest opening to a private agent too, and not at all while holds are switched off", async () => {
+  it("offers the soonest opening even when Calendar holds are switched off", async () => {
     load("private", [invite()], busy, new Map(), true);
     const first = board();
     // A clash shows the amber Overlaps line and the clickable Offer time button (Screenshot 9).
@@ -196,7 +211,7 @@ describe("Invitations for a private agent's own login", () => {
     load("private", [invite()], busy, new Map(), false);
     board();
     expect(await screen.findByRole("button", { name: /Overlaps Client call/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Offer/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Offer 11:00–11:30 AM" })).toBeInTheDocument();
   });
 
   it("accepts a free time at once, and a busy time only after the owner confirms the clash", async () => {
@@ -220,37 +235,44 @@ describe("Invitations for a private agent's own login", () => {
     expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: true });
   });
 
-  it("names the calendars it could not read, checks once more on ask, and never answers by itself", async () => {
+  it("keeps an uncertain acceptance explicit without disclosing other calendars or polling", async () => {
     const partial: InvitationCheck = { ...free, state: "unknown", complete: false, uncheckedNames: ["work@example.test"] };
     load("private", [invite()], partial);
     board();
     await waitForCheck();
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     const sheet = await screen.findByRole("dialog", { name: "Accept this invitation?" });
-    expect(within(sheet).getByText(/Couldn’t check work@example\.test/)).toBeInTheDocument();
-    const reads = mock.readInvitationCheck.mock.calls.length;
-    mock.readInvitationCheck.mockResolvedValue(partial);
-    fireEvent.click(within(sheet).getByRole("button", { name: "Check again" }));
-    fireEvent.click(within(sheet).getByRole("button", { name: "Checking…" }));
-    await waitFor(() => expect(within(sheet).getByRole("button", { name: "Check again" })).toBeDisabled());
-    fireEvent.click(within(sheet).getByRole("button", { name: "Check again" }));
-    // Three taps, one read: it rests after a check, so it cannot flood the agent.
-    expect(mock.readInvitationCheck.mock.calls.length).toBe(reads + 1);
+    expect(within(sheet).getByText(/couldn’t confirm you’re free/)).toBeVisible();
+    expect(within(sheet).queryByText(/work@example|Check again/)).toBeNull();
+    const cancel = within(sheet).getByRole("button", { name: "Cancel" });
+    const accept = within(sheet).getByRole("button", { name: "Accept anyway" });
+    expect(cancel.compareDocumentPosition(accept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(cancel);
     expect(mock.answerPrivately).not.toHaveBeenCalled();
   });
 
-  it("accepts plainly once Check again finds the time free, and keeps the question when the check fails", async () => {
-    load("private", [invite()], { ...free, state: "unknown", complete: false });
+  it("drops an open conflict confirmation when the invitation moves", async () => {
+    load("private", [invite()], busy);
     board();
     await waitForCheck();
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
-    const sheet = await screen.findByRole("dialog", { name: "Accept this invitation?" });
-    mock.readInvitationCheck.mockResolvedValue(free);
-    fireEvent.click(within(sheet).getByRole("button", { name: "Check again" }));
-    fireEvent.click(await within(sheet).findByRole("button", { name: "Accept" }));
-    await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalledTimes(1));
-    // Nothing clashed, so nothing is waved through: a meeting booked since is still caught by the agent.
-    expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: false });
+    expect(await screen.findByRole("button", { name: "Accept anyway" })).toBeVisible();
+    load("private", [invite({ start: { dateTime: at("12:00") }, end: { dateTime: at("12:30") } })]);
+    act(() => { notifyCalendarChanged("owner"); });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mock.answerPrivately).not.toHaveBeenCalled();
+  });
+
+  it("rechecks an aborted read when returning to the same invitation", async () => {
+    load("private", [invite()]);
+    mock.readInvitationCheck.mockReturnValueOnce(new Promise(() => {}));
+    const previous = board();
+    await waitFor(() => expect(mock.readInvitationCheck).toHaveBeenCalledTimes(1));
+    previous.unmount();
+    board();
+    await waitForCheck();
+    expect(mock.readInvitationCheck).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
   });
 
   it("shows an all-day event as all day, never as a meeting at that time", async () => {
@@ -339,7 +361,12 @@ describe("Invitations for a private agent's own login", () => {
     board();
     expect(await screen.findByText("Declined")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Change" })).toBeEnabled();
+    expect(mock.readInvitationCheck).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalledTimes(1));
+    expect(mock.readInvitationCheck).toHaveBeenCalledTimes(1);
+    expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: false });
   });
 
   it("lists an answered invitation under Responded and opens the Schedule on its day", async () => {
@@ -402,10 +429,6 @@ const plan = (over: object = {}) => ({
   draft: { recipient: "maya@example.test", subject: "Unable to attend: Design review", body: "Hi Maya,\n\nI have another commitment.", senderLabel: null },
   reason: "I have another commitment.", opening: null, review: null, ...over,
 });
-const offerPlan = () => plan({
-  opening: { start_at: at("11:00"), end_at: at("11:30") }, reason: "I can’t make the requested time for Design review, but I can offer another.",
-  draft: { recipient: "maya@example.test", subject: "Another time for Design review", body: "Hi Maya,\n\nCould we meet later?\n\nProposed time: 14 Oct 2030, 11:00 – 14 Oct 2030, 11:30 (UTC), 30 minutes.", senderLabel: null },
-});
 const noConsentAsk = () => expect(screen.queryByText(/connect gmail|reconnect mail|allow mail|grant mail|enable mail|sign in to google/i)).not.toBeInTheDocument();
 
 describe("One's suggested time on a clashing invitation", () => {
@@ -442,7 +465,6 @@ describe("One's suggested time on a clashing invitation", () => {
   });
 
   it("reviews draft from Offer another time dialog without sending yet", async () => {
-    mock.draftEmail.mockResolvedValue(offerPlan());
     load("shared", [invite({ calendar_id: "primary", id: "evt" })], busy);
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Offer 11:00–11:30 AM" }));
@@ -450,12 +472,37 @@ describe("One's suggested time on a clashing invitation", () => {
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Review draft" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Review draft" }));
     await screen.findByRole("dialog", { name: "Mail draft" });
-    expect(mock.draftEmail.mock.calls[0]![1]).toMatchObject({ opening: { start_at: "2030-10-14T11:00:00.000Z", end_at: "2030-10-14T11:30:00.000Z" } });
+    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toContain("11:00–11:30 AM UTC");
     expect(mock.sendEmailReply).not.toHaveBeenCalled();
   });
 });
 
 describe("Email, offered times and holds, for either hosting", () => {
+  it("keeps a reason and an edited draft through unrelated refreshes but closes them if the time changes", async () => {
+    mock.draftEmail.mockResolvedValue(plan());
+    load("private", [invite()]);
+    board();
+    fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
+    const reason = "I have another commitment.";
+    fireEvent.change(screen.getByLabelText("One-line reason for Maya Desai (optional)"), { target: { value: reason } });
+    const refresh = async (event: CalendarInvitation, reads: number) => {
+      load("private", [event]);
+      act(() => { notifyCalendarChanged("owner"); });
+      await waitFor(() => expect(mock.readInvitationCheck).toHaveBeenCalledTimes(reads));
+    };
+    await refresh(invite(), 2);
+    expect(screen.getByLabelText("One-line reason for Maya Desai (optional)")).toHaveValue(reason);
+    fireEvent.click(screen.getByRole("button", { name: "Draft email" }));
+    const message = "Can we meet next week?";
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: message } });
+    await refresh(invite(), 3);
+    expect(screen.getByLabelText("Message")).toHaveValue(message);
+    await refresh(invite({ end: { dateTime: at("11:00") } }), 4);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mock.sendEmailReply).not.toHaveBeenCalled();
+    expect(mock.declineWithoutEmail).not.toHaveBeenCalled();
+  });
+
   it("turns one line into an editable email and sends exactly what the owner left", async () => {
     mock.draftEmail.mockResolvedValue(plan());
     mock.sendEmailReply.mockResolvedValue({ calendar: "declined", email: "sent", calendar_error: null, email_error: null });
@@ -493,69 +540,88 @@ describe("Email, offered times and holds, for either hosting", () => {
     expect(within(popup).getByRole("button", { name: "Decline on Calendar only" })).toBeEnabled();
   });
 
-  it("reviews an offered time as an email, holds it when sent, and says so", async () => {
-    mock.draftEmail.mockResolvedValue(offerPlan());
-    mock.sendEmailReply.mockResolvedValue({ calendar: "declined", email: "sent", calendar_error: null, email_error: null,
-      hold: { hold_id: "h".repeat(32), state: "active", reason: null, calendar_id: "primary", start_at: at("11:00"), end_at: at("11:30"), expires_at: at("23:00", "15") } });
-    load("private", [invite()], busy, new Map(), true);
+  async function openOffer() {
+    load("private", [invite()], busy);
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Offer 11:00–11:30 AM" }));
-    const offerDialog = await screen.findByRole("dialog");
-    await waitFor(() => expect(within(offerDialog).getByRole("button", { name: "Review draft" })).toBeEnabled());
-    fireEvent.click(within(offerDialog).getByRole("button", { name: "Review draft" }));
-    const review = await screen.findByRole("dialog", { name: "Mail draft" });
-    expect(mock.draftEmail.mock.calls[0]![1].opening).toEqual({ start_at: "2030-10-14T11:00:00.000Z", end_at: "2030-10-14T11:30:00.000Z" });
-    expect((within(review).getByLabelText("Message") as HTMLTextAreaElement).value).toContain("Proposed time: 14 Oct 2030");
-    expect(within(review).getByText(/hold the time for you/)).toBeInTheDocument();
-    fireEvent.click(within(review).getByRole("button", { name: "Approve and send" }));
-    await waitFor(() => expect(mock.sendEmailReply).toHaveBeenCalledTimes(1));
-    expect(mock.sendEmailReply.mock.calls[0]![1].opening).toEqual({ start_at: at("11:00"), end_at: at("11:30") });
-    await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("Suggestion sent to Maya. The time is held for you.", expect.anything()));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Review draft" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Review draft" }));
+    return within(await screen.findByRole("dialog", { name: "Mail draft" }));
+  }
+
+  it("sends edited text once on a double tap and never declines or holds", async () => {
+    const review = await openOffer();
+    expect(review.getByText("me@example.test")).toBeVisible();
+    expect(review.getByLabelText("Message")).toHaveValue("Hi Maya,\n\nCould we meet on Mon 14 Oct, 11:00–11:30 AM UTC instead?");
+    expect(mock.prepare).not.toHaveBeenCalled();
+    fireEvent.change(review.getByLabelText("Message"), { target: { value: "How about 11?" } });
+    const send = review.getByRole("button", { name: "Send proposal" });
+    const form = review.getByRole("textbox").closest("form")!;
+    // Both activations arrive before React commits the disabled state.
+    act(() => {
+      send.click();
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("Proposal sent to Maya.", expect.anything()));
+    expect(mock.prepare).toHaveBeenCalledTimes(1);
+    expect(mock.deliver).toHaveBeenCalledTimes(1);
+    expect(mock.deliver.mock.calls[0]![0].draft).toMatchObject({ to: "maya@example.test", body: "How about 11?", senderMailbox: { account: "selected" } });
+    expect(mock.sendEmailReply).not.toHaveBeenCalled();
+    expect(mock.answerPrivately).not.toHaveBeenCalled();
     noConsentAsk();
   });
 
-  it("never dead-ends when Mail cannot send a proposal: nothing is held, no access is asked for, and the message can be copied", async () => {
+  it("stops before sending if the board disappears during preparation", async () => {
+    let resolve!: (result: { actionId: string; senderLabel: string }) => void;
+    mock.prepare.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const review = await openOffer();
+    fireEvent.click(review.getByRole("button", { name: "Send proposal" }));
+    await waitFor(() => expect(mock.prepare).toHaveBeenCalledTimes(1));
+    cleanup();
+    await act(async () => resolve({ actionId: "verified", senderLabel: "me@example.test" }));
+    expect(mock.deliver).not.toHaveBeenCalled();
+  });
+
+  it("offers a direct Mail connection and a copy without inventing a From address", async () => {
+    mock.accounts.mockResolvedValue([]);
     const written = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: written } });
-    mock.draftEmail.mockRejectedValue(new EmailDeliveryError("Connect Gmail to continue. Your draft is still here.", 409, "GMAIL_NOT_CONNECTED"));
-    load("private", [invite()], busy, new Map(), true);
-    board();
-    fireEvent.click(await screen.findByRole("button", { name: "Offer 11:00–11:30 AM" }));
-    const offerDialog = await screen.findByRole("dialog");
-    await waitFor(() => expect(within(offerDialog).getByRole("button", { name: "Review draft" })).toBeEnabled());
-    fireEvent.click(within(offerDialog).getByRole("button", { name: "Review draft" }));
-    const review = await screen.findByRole("dialog", { name: "Mail draft" });
-    expect(await within(review).findByRole("status")).toHaveTextContent("Mail can’t send your proposal right now, so nothing was changed or held.");
-    noConsentAsk();
-    expect(screen.queryByRole("button", { name: /connect|allow|grant|enable|sign in/i })).not.toBeInTheDocument();
-    expect(mock.sendEmailReply).not.toHaveBeenCalled();
-    expect(within(review).queryByRole("button", { name: "Approve and send" })).toBeNull();
-    fireEvent.submit(within(review).getByRole("textbox").closest("form")!);
-    expect(mock.sendEmailReply).not.toHaveBeenCalled();
-    fireEvent.click(within(review).getByRole("button", { name: "Copy message" }));
+    const review = await openOffer();
+    expect(review.getByRole("alert")).toHaveTextContent("Connect Mail to send from me@example.test.");
+    expect(review.getByRole("link", { name: "Connect Mail" })).toHaveAttribute("href", expect.stringContaining("connector%3Agmail"));
+    expect(review.queryByText("From")).toBeNull();
+    expect(review.queryByRole("button", { name: "Send proposal" })).toBeNull();
+    fireEvent.submit(review.getByRole("textbox").closest("form")!);
+    expect(mock.prepare).not.toHaveBeenCalled();
+    fireEvent.click(review.getByRole("button", { name: "Copy message" }));
     await waitFor(() => expect(written).toHaveBeenCalledTimes(1));
-    const text = written.mock.calls[0]![0] as string;
-    expect(text).toContain("Hi Maya,");
-    expect(text).toContain("Mon 14 Oct, 11:00–11:30 am");
-    expect(await within(review).findByRole("button", { name: "Copied" })).toBeInTheDocument();
+    expect(written.mock.calls[0]![0]).toContain("11:00–11:30 AM UTC");
   });
 
-  it("shows the message to copy by hand when the browser will not copy it", async () => {
+  it("shows a manual copy and a reconnect link for missing send permission", async () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
-    mock.draftEmail.mockRejectedValue(new EmailDeliveryError("Connect Gmail to continue.", 409, "GMAIL_NOT_CONNECTED"));
-    load("private", [invite()], busy, new Map(), true);
-    board();
-    fireEvent.click(await screen.findByRole("button", { name: "Offer 11:00–11:30 AM" }));
-    const offerDialog = await screen.findByRole("dialog");
-    await waitFor(() => expect(within(offerDialog).getByRole("button", { name: "Review draft" })).toBeEnabled());
-    fireEvent.click(within(offerDialog).getByRole("button", { name: "Review draft" }));
-    const review = await screen.findByRole("dialog", { name: "Mail draft" });
-    fireEvent.click(await within(review).findByRole("button", { name: "Copy message" }));
-    expect((await within(review).findByLabelText("Message to copy") as HTMLTextAreaElement).value).toContain("Could we do Mon 14 Oct, 11:00–11:30 am instead?");
+    mock.accounts.mockResolvedValue([{ email: "me@example.test", status: "connected", credentialId: "login", capabilities: { manage: false } }]);
+    const review = await openOffer();
+    expect(review.getByRole("link", { name: "Reconnect Mail" })).toHaveAttribute("href", expect.stringContaining("connector%3Agmail"));
+    fireEvent.click(review.getByRole("button", { name: "Copy message" }));
+    expect((await review.findByLabelText("Message to copy") as HTMLTextAreaElement).value).toContain("Could we meet on Mon 14 Oct, 11:00–11:30 AM UTC instead?");
+  });
+
+  it("preserves edits on an inline error and retries the lookup without sending", async () => {
+    mock.prepare.mockRejectedValueOnce(new EmailDeliveryError("busy", 429));
+    const review = await openOffer();
+    fireEvent.change(review.getByLabelText("Message"), { target: { value: "How about 11?" } });
+    fireEvent.click(review.getByRole("button", { name: "Send proposal" }));
+    expect(await review.findByRole("alert")).toHaveTextContent("Mail is busy.");
+    expect(mock.toast.error).not.toHaveBeenCalled();
+    fireEvent.click(review.getByRole("button", { name: "Try again" }));
+    await review.findByRole("button", { name: "Send proposal" });
+    expect(review.getByLabelText("Message")).toHaveValue("How about 11?");
+    expect(mock.deliver).not.toHaveBeenCalled();
   });
 
   it("goes back from the draft to the time it was written for, without sending", async () => {
-    mock.draftEmail.mockImplementation(async (_context: unknown, input: { reason: string; opening: { start_at: string; end_at: string } }) => ({ ...offerPlan(), reason: input.reason, opening: input.opening }));
     load("private", [invite()], busy, new Map(), true);
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Offer 11:00–11:30 AM" }));
@@ -839,7 +905,7 @@ describe("Offer another time", () => {
     // Everything the owner needs is one panel: a single date, a start and an end, and no second pair of fields or long paragraphs.
     expect(within(dialog).queryByLabelText("End date")).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/One declines this invite|You review the email first/)).not.toBeInTheDocument();
-    expect(within(dialog).getByText("Holds this time until they reply.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Holds this time/)).toBeNull();
   });
 
   it("names every guest whose calendar is not shared, and draws no empty column for them", async () => {
@@ -952,8 +1018,7 @@ describe("Offer another time", () => {
     expect(await within(dialog).findByRole("group", { name: "You: free all day" })).toBeInTheDocument();
   });
 
-  it("drafts for the time typed, and reads the day again just before anything is held", async () => {
-    mock.draftEmail.mockResolvedValue(offerPlan());
+  it("drafts for the time typed, and reads the day again before review", async () => {
     free14(); board();
     const dialog = await openPropose();
     await ready(dialog);
@@ -966,7 +1031,7 @@ describe("Offer another time", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Review draft" }));
     await screen.findByRole("dialog", { name: "Mail draft" });
     expect(mock.readInvitationDayView.mock.calls.length).toBe(reads + 1);
-    expect(mock.draftEmail.mock.calls[0]![1]).toEqual({ reason: "I can’t make the requested time for Meeting free, but I can offer another.", opening: { start_at: "2030-10-14T13:00:00.000Z", end_at: "2030-10-14T13:45:00.000Z" } });
+    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toContain("1:00–1:45 PM UTC");
   });
 
   it("says under each suggested time whether it suits everyone who could be read", async () => {
@@ -1118,7 +1183,6 @@ describe("Offer another time", () => {
   });
 
   it("can end at midnight, which is still that day", async () => {
-    mock.draftEmail.mockResolvedValue(offerPlan());
     free14(); board();
     const dialog = await openPropose();
     await ready(dialog);
@@ -1129,7 +1193,7 @@ describe("Offer another time", () => {
     await ready(dialog);
     fireEvent.click(within(dialog).getByRole("button", { name: "Review draft" }));
     await screen.findByRole("dialog", { name: "Mail draft" });
-    expect(mock.draftEmail.mock.calls[0]![1].opening).toEqual({ start_at: "2030-10-14T23:30:00.000Z", end_at: "2030-10-15T00:00:00.000Z" });
+    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toContain("11:30 PM–12:00 AM UTC");
   });
 
   it("reads the day the same way for a private agent, which the hub never sees", async () => {

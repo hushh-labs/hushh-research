@@ -122,13 +122,16 @@ import {
   ArrowBendUpLeft,
   ArrowLeft,
   BellOff,
+  CheckCheck,
   Info,
   Copy,
   Loader2,
   MessageCircle,
   Mic,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  MoreVertical,
   Pencil,
   Pin,
   PinOff,
@@ -138,15 +141,14 @@ import {
   Send,
   Smile,
   Star,
-  DesktopIcon,
-  MoonIcon,
-  SunIcon,
   Plus,
   Image as ImageIcon,
   FilePenLine,
   FileText,
   Download,
   Trash2,
+  UsersRound,
+  Wallet,
   X,
   CreditCard,
   MapPin,
@@ -531,7 +533,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const profileAvatarUrl = useEffectiveAvatarUrl({ fetchWhenCold: false });
   const ownerId = userId;
   const vault = useContext(VaultContext);
-  const { activeTheme, isDark, selectTheme } = useStableThemeSelection();
+  const { isDark } = useStableThemeSelection();
   const router = useRouter();
   const requestedPersonRef = selection?.kind === "person" ? selection.ref : "";
   const requestedConversationId = selection?.kind === "conversation" ? selection.ref : "";
@@ -782,6 +784,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
   const [mediaGalleryTab, setMediaGalleryTab] = useState<DirectMessageGalleryTab>("media");
   const [mediaGalleryDirectItem, setMediaGalleryDirectItem] = useState<{ messageId: string; previewUrl: string | null } | null>(null);
+  const [contactInfoOpen, setContactInfoOpen] = useState(false);
+  const [contactInfoPresent, setContactInfoPresent] = useState(false);
+  const [contactInfoVisible, setContactInfoVisible] = useState(false);
+  const [contactInfoTab, setContactInfoTab] = useState<"media" | "cards" | "starred">("media");
+  useEffect(() => {
+    setContactInfoOpen(false);
+    setContactInfoPresent(false);
+    setContactInfoVisible(false);
+  }, [activeConversationId, lane]);
+  useEffect(() => {
+    if (contactInfoOpen) {
+      setContactInfoPresent(true);
+      const frame = window.requestAnimationFrame(() => setContactInfoVisible(true));
+      return () => window.cancelAnimationFrame(frame);
+    }
+    setContactInfoVisible(false);
+    if (!contactInfoPresent) return;
+    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const timer = window.setTimeout(() => setContactInfoPresent(false), reduced ? 0 : 420);
+    return () => window.clearTimeout(timer);
+  }, [contactInfoOpen, contactInfoPresent]);
   const vaultKey = vault?.vaultKey ?? null;
   const bookmarksScopeRef = useRef<string | null>(null);
 
@@ -2283,6 +2306,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setMessageSearchQuery("");
     return true;
   });
+  useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection && contactInfoOpen ? 2 : 0, () => {
+    setContactInfoOpen(false);
+    return true;
+  });
   useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection ? 1 : 0, () => {
     backToConnections();
     return true;
@@ -3035,31 +3062,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       />
     </div>
   ), [lane, chooseLane, peopleCountLabel, peopleBadge, circleCount]);
-  const normalizedThemeMode: "light" | "system" | "dark" =
-    activeTheme ?? "system";
-  const nextThemeMode: "light" | "system" | "dark" =
-    normalizedThemeMode === "light"
-      ? "system"
-      : normalizedThemeMode === "system"
-        ? "dark"
-        : "light";
-  const themeToggle = useMemo(() => (
-    <button
-      type="button"
-      className={styles.refreshButton}
-      aria-label={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
-      title={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
-      onClick={() => selectTheme(nextThemeMode)}
-    >
-      {normalizedThemeMode === "light" ? (
-        <SunIcon className="h-5 w-5" aria-hidden="true" />
-      ) : normalizedThemeMode === "dark" ? (
-        <MoonIcon className="h-5 w-5" aria-hidden="true" />
-      ) : (
-        <DesktopIcon className="h-5 w-5" aria-hidden="true" />
-      )}
-    </button>
-  ), [normalizedThemeMode, nextThemeMode, selectTheme]);
   const profileDisplayName = user?.displayName;
   const hasSignedInUser = Boolean(user);
   const profileAction = useMemo(
@@ -3090,6 +3092,71 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setNewChatOpen(true);
   };
 
+  const markAllInboxRead = async () => {
+    if (!user || !userId) return;
+    const unread = inboxItems.filter((item) => item.unreadCount > 0 && item.latestMessage && !item.archivedAt);
+    if (unread.length === 0) {
+      morphyToast.success("All chats are already read.");
+      return;
+    }
+    try {
+      const idToken = await user.getIdToken();
+      const succeeded = new Map<string, string>();
+      let failedCount = 0;
+      const BATCH_SIZE = 3;
+      for (let i = 0; i < unread.length; i += BATCH_SIZE) {
+        const batch = unread.slice(i, i + BATCH_SIZE);
+        const settled = await Promise.allSettled(
+          batch.map((item) =>
+            DirectMessagesService.markConversationRead({
+              idToken,
+              ownerUserId: userId,
+              conversationId: item.id,
+              throughMessageId: item.latestMessage!.id,
+              throughCreatedAt: item.latestMessage!.createdAt,
+            }),
+          ),
+        );
+        settled.forEach((result, idx) => {
+          const item = batch[idx]!;
+          if (result.status === "fulfilled") {
+            succeeded.set(item.id, item.latestMessage!.id);
+          } else {
+            failedCount += 1;
+          }
+        });
+      }
+      if (succeeded.size > 0) {
+        setInbox((current) =>
+          current?.ownerId === userId
+            ? {
+                ...current,
+                items: current.items.map((item) => {
+                  const markedMessageId = succeeded.get(item.id);
+                  if (markedMessageId && item.latestMessage?.id === markedMessageId) {
+                    return { ...item, unreadCount: 0 };
+                  }
+                  return item;
+                }),
+              }
+            : current,
+        );
+        dispatchDirectMessagesUpdated({ userId, conversationId: null, messageId: null, source: "read" });
+      }
+      if (failedCount === 0) {
+        morphyToast.success("Marked all chats as read.");
+      } else {
+        morphyToast.error(
+          failedCount === 1
+            ? "Couldn’t mark 1 chat as read."
+            : `Couldn’t mark ${failedCount} chats as read.`,
+        );
+      }
+    } catch {
+      morphyToast.error("Couldn’t mark all chats as read.");
+    }
+  };
+
   return (
     <AppPageShell width="expanded" fitContent={false} nativeTest={nativeTest} className={styles.shell}>
       <DirectMessageSharedLedgerProvider>
@@ -3102,6 +3169,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         data-theme={isDark ? "dark" : "light"}
         data-chat-lane={lane}
         data-chat-open={(lane === "people" ? hasRouteSelection : circleThreadOpen) ? "true" : "false"}
+        data-contact-info-open={lane === "people" && hasRouteSelection && contactInfoPresent ? "true" : undefined}
 
         data-native-route="native-route-direct-messages"
       >
@@ -3112,14 +3180,66 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               <h1>Messages</h1>
             </div>
             <div className={styles.inboxHeaderActions}>
-              {themeToggle}
               <button type="button" className={styles.refreshButton} aria-label="New chat" title="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
-              <button type="button" className={styles.refreshButton}
-                aria-label="Refresh conversations" title="Refresh conversations" aria-busy={listRefreshing}
-                onClick={() => { if (isFilteredInbox) void refreshFilteredInbox(); else void loadInbox({ preserveItems: true }); }} disabled={listLoading || listRefreshing}>
-                <RefreshCw className={cn("h-5 w-5", listRefreshing && "animate-spin motion-reduce:animate-none")}
-                  aria-hidden="true" />
-              </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className={cn(styles.refreshButton, styles.inboxOverflowTrigger)} aria-label="More options" title="More options">
+                    <MoreVertical className="h-5 w-5" aria-hidden="true" />
+                    {inboxFilter !== "all" ? <span className={styles.inboxOverflowDot} aria-hidden="true" /> : null}
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  sideOffset={6}
+                  className={styles.inboxOverflowMenu}
+                  data-one-type-scale="16-14-12"
+                  data-messages-type-scale
+                >
+                  <DropdownMenuItem onSelect={() => { setShowArchivedChats(false); setFilterChoice({ ownerId: userId, value: inboxFilter === "unread" ? "all" : "unread" }); }}>
+                    <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex-1">Unread</span>
+                    {inboxItems.filter((item) => item.unreadCount > 0 && !item.archivedAt).length > 0 ? (
+                      <span className={styles.inboxOverflowBadge}>{inboxItems.filter((item) => item.unreadCount > 0 && !item.archivedAt).length}</span>
+                    ) : null}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => { setShowArchivedChats(false); setFilterChoice({ ownerId: userId, value: inboxFilter === "favorites" ? "all" : "favorites" }); }}>
+                    <Star className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex-1">Favorites</span>
+                    {inboxItems.filter((item) => item.favorite && !item.archivedAt).length > 0 ? (
+                      <span className={styles.inboxOverflowBadge}>{inboxItems.filter((item) => item.favorite && !item.archivedAt).length}</span>
+                    ) : null}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => chooseLane("circles")}>
+                    <UsersRound className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex-1">Circles</span>
+                  </DropdownMenuItem>
+                  {lane === "people" && hasRouteSelection ? (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setMediaGalleryDirectItem(null);
+                        setMediaGalleryTab("starred");
+                        setMediaGalleryOpen(true);
+                      }}
+                    >
+                      <Star className="h-4 w-4" aria-hidden="true" />
+                      <span className="flex-1">Starred messages</span>
+                    </DropdownMenuItem>
+                  ) : null}
+                  <DropdownMenuItem onSelect={() => void markAllInboxRead()}>
+                    <CheckCheck className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex-1">Mark all as read</span>
+                  </DropdownMenuItem>
+                  {archivedChatCount > 0 || showArchivedChats ? (
+                    <DropdownMenuItem onSelect={() => { setFilterChoice({ ownerId: userId, value: "all" }); setShowArchivedChats((value) => !value); }}>
+                      <Archive className="h-4 w-4" aria-hidden="true" />
+                      <span className="flex-1">{showArchivedChats ? "Active chats" : "Archived chats"}</span>
+                      {!showArchivedChats && archivedChatCount > 0 ? (
+                        <span className={styles.inboxOverflowBadge}>{archivedChatCount}</span>
+                      ) : null}
+                    </DropdownMenuItem>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
               <span className="sr-only" role="status">{listRefreshing ? "Refreshing conversations…" : ""}</span>
               {profileAction}
             </div>
@@ -3159,12 +3279,23 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 styles.inboxFilterChip,
                 "border transition-colors active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2",
                 inboxFilter === value
-                  ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] text-[color:var(--chat-accent-ink,var(--chat-accent))]"
+                  ? value === "all"
+                    ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] text-[color:var(--chat-accent-ink,var(--chat-accent))]"
+                    : "border-transparent bg-[color:var(--chat-accent)] text-white"
                   : "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
               )}
               onClick={() => setFilterChoice({ ownerId: userId, value })}>
               {value === "all" ? "All" : value === "unread" ? "Unread" : "Favorites"}
             </button>)}
+            {inboxFilter !== "all" ? (
+              <button
+                type="button"
+                className={styles.inboxFilterShowAll}
+                onClick={() => setFilterChoice({ ownerId: userId, value: "all" })}
+              >
+                Show all
+              </button>
+            ) : null}
           </div> : null}
           <nav className={styles.conversationList} aria-label="Conversation list">
             {!normalizedInboxSearch && !isFilteredInbox && (archivedChatCount > 0 || showArchivedChats) ? (
@@ -3607,6 +3738,54 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         <Search className="h-5 w-5" aria-hidden="true" />
                       </button>
                     ) : null}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className={styles.headerAction}
+                          aria-label="Chat options"
+                          title="Chat options"
+                          disabled={pendingSelection}
+                        >
+                          <MoreVertical className="h-5 w-5" aria-hidden="true" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="end"
+                        sideOffset={6}
+                        className={styles.inboxOverflowMenu}
+                        data-one-type-scale="16-14-12"
+                        data-messages-type-scale
+                      >
+                        <DropdownMenuItem onSelect={() => setContactInfoOpen((value) => !value)}>
+                          <Info className="h-4 w-4" aria-hidden="true" />
+                          <span>{contactInfoOpen ? "Close contact info" : "Contact info"}</span>
+                        </DropdownMenuItem>
+                        {thread.conversation ? (
+                          <>
+                            <DropdownMenuItem onSelect={() => void updateChatPreference(thread.conversation!, { pinned: !thread.conversation!.pinnedAt })}>
+                              {thread.conversation.pinnedAt ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />}
+                              <span>{thread.conversation.pinnedAt ? "Unpin chat" : "Pin chat"}</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => void updateChatPreference(thread.conversation!, { archived: !thread.conversation!.archivedAt })}>
+                              <Archive className="h-4 w-4" aria-hidden="true" />
+                              <span>{thread.conversation.archivedAt ? "Unarchive chat" : "Archive chat"}</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onSelect={() => {
+                                if (!userId || !thread.conversation) return;
+                                setChatDeleteRequest({ ownerId: userId, conversation: thread.conversation });
+                              }}
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                              <span>Delete chat</span>
+                            </DropdownMenuItem>
+                          </>
+                        ) : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                     {profileAction ? <span className={styles.threadProfileAction}>{profileAction}</span> : null}
                   </div>
                 </div>
@@ -3905,6 +4084,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                               <OneChatBubble
                                 data-chat-bubble="true"
                                 data-photo-message={!message.deletedForEveryoneAt && message.attachment?.kind === "photo" || undefined}
+                                data-edge-media={(!message.deletedForEveryoneAt && (Boolean(message.attachment) || directMessagePlainText(message.content) === null)) || undefined}
                                 tone={message.senderIsViewer ? "user" : "assistant"}
                                 className={cn(
                                   styles.messageBubble,
@@ -4068,23 +4248,25 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       }} />
                                     ) : null}
                                     {!message.deletedForEveryoneAt ? (
-                                      <DropdownMenuItem disabled={sending || hasUnconfirmedSend} onSelect={() => startReply(message)}>
-                                        <ArrowBendUpLeft weight="fill" className="h-3.5 w-3.5" aria-hidden="true" />
-                                        Reply
-                                      </DropdownMenuItem>
-                                    ) : null}
-                                    {openMessageMenu === message.id && !message.deletedForEveryoneAt && directMessagePlainText(message.content)?.trim() ? (
-                                      <DropdownMenuItem className="min-h-11" data-voice-control-id="messages-people-copy-text" onSelect={() => { void copyMessageText(message); }}>
-                                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                                        Copy text
-                                      </DropdownMenuItem>
-                                    ) : null}
-                                    {!message.deletedForEveryoneAt && directMessagePlainText(message.content) !== null &&
-                                      (Boolean(message.content.trim()) || Boolean(message.attachment)) ? (
-                                      <DropdownMenuItem disabled={!isCurrentRead || pendingSelection || blockingLayer} onSelect={() => startForwarding(message)}>
-                                        <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                        Forward
-                                      </DropdownMenuItem>
+                                      <div className={styles.messageMenuQuickGrid}>
+                                        <DropdownMenuItem className={styles.messageMenuQuickTile} disabled={sending || hasUnconfirmedSend} onSelect={() => startReply(message)}>
+                                          <ArrowBendUpLeft weight="fill" className="h-4 w-4" aria-hidden="true" />
+                                          <span>Reply</span>
+                                        </DropdownMenuItem>
+                                        {openMessageMenu === message.id && directMessagePlainText(message.content)?.trim() ? (
+                                          <DropdownMenuItem className={styles.messageMenuQuickTile} data-voice-control-id="messages-people-copy-text" onSelect={() => { void copyMessageText(message); }}>
+                                            <Copy className="h-4 w-4" aria-hidden="true" />
+                                            <span>Copy text</span>
+                                          </DropdownMenuItem>
+                                        ) : null}
+                                        {directMessagePlainText(message.content) !== null &&
+                                          (Boolean(message.content.trim()) || Boolean(message.attachment)) ? (
+                                          <DropdownMenuItem className={styles.messageMenuQuickTile} disabled={!isCurrentRead || pendingSelection || blockingLayer} onSelect={() => startForwarding(message)}>
+                                            <Share2 className="h-4 w-4" aria-hidden="true" />
+                                            <span>Forward</span>
+                                          </DropdownMenuItem>
+                                        ) : null}
+                                      </div>
                                     ) : null}
                                     {!message.deletedForEveryoneAt ? (
                                       <DropdownMenuItem onSelect={() => toggleStarMessage(message.id)}>
@@ -4268,55 +4450,104 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         data-one-type-scale="16-14-12"
                         data-messages-type-scale
                       >
-                        <DropdownMenuLabel className="px-2 py-1 text-one-caption font-semibold text-muted-foreground">Upload</DropdownMenuLabel>
-                        <DropdownMenuItem onSelect={() => void openAttachmentPicker("photo")}>
-                          <ImageIcon className="h-4 w-4" aria-hidden="true" /> Photo
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => void openAttachmentPicker("video")}>
-                          <Play className="h-4 w-4" aria-hidden="true" /> Video
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => void openAttachmentPicker("document")}>
-                          <FileText className="h-4 w-4" aria-hidden="true" /> Document
-                        </DropdownMenuItem>
-                        <p className={styles.attachmentLimit}>1 file per message · Up to 5 MB</p>
+                        <div className={styles.attachmentSectionHeader}>
+                          <DropdownMenuLabel className={styles.attachmentSectionTitle}>Upload</DropdownMenuLabel>
+                          <p className={styles.attachmentLimit}>1 file · Up to 5 MB</p>
+                        </div>
+                        <div className={styles.attachmentUploadGrid}>
+                          <DropdownMenuItem className={styles.attachmentUploadTile} onSelect={() => void openAttachmentPicker("photo")}>
+                            <span className={styles.attachmentIconCircle}><ImageIcon className="h-[18px] w-[18px]" aria-hidden="true" /></span>
+                            <span className={styles.attachmentTileLabel}>Photo</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem className={styles.attachmentUploadTile} onSelect={() => void openAttachmentPicker("video")}>
+                            <span className={styles.attachmentIconCircle}><Play className="h-[18px] w-[18px]" aria-hidden="true" /></span>
+                            <span className={styles.attachmentTileLabel}>Video</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem className={styles.attachmentUploadTile} onSelect={() => void openAttachmentPicker("document")}>
+                            <span className={styles.attachmentIconCircle}><FileText className="h-[18px] w-[18px]" aria-hidden="true" /></span>
+                            <span className={styles.attachmentTileLabel}>Document</span>
+                          </DropdownMenuItem>
+                        </div>
                         {(thread.peerPersonRef ?? requestedPersonRef) ? (
                           <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuLabel className="px-2 py-1 text-one-caption font-semibold text-muted-foreground">Request</DropdownMenuLabel>
-                            <DropdownMenuItem
-                              data-testid="dm-composer-ask-or-request-doc"
-                              onSelect={() => setShareDialogMode("answer")}
-                            >
-                              <Share2 className="h-4 w-4" aria-hidden="true" /> Request a document
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              data-testid="dm-composer-ask-question"
-                              data-voice-control-id="messages-ask-question"
-                              onSelect={() => setShareDialogMode("question")}
-                            >
-                              <MessageCircle className="h-4 w-4" aria-hidden="true" /> Ask a question
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              data-testid="dm-composer-request-card"
-                              data-voice-control-id="messages-request-card"
-                              onSelect={() => setShareDialogMode("card-request")}
-                            >
-                              <CreditCard className="h-4 w-4" aria-hidden="true" /> Request a card
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuLabel className="px-2 py-1 text-one-caption font-semibold text-muted-foreground">Share</DropdownMenuLabel>
-                            <DropdownMenuItem
-                              data-testid="dm-composer-share-location"
-                              onSelect={() => setShareDialogMode("location")}
-                            >
-                              <MapPin className="h-4 w-4" aria-hidden="true" /> Share location
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              data-testid="dm-composer-share-wallet"
-                              onSelect={() => setShareDialogMode("wallet")}
-                            >
-                              <CreditCard className="h-4 w-4" aria-hidden="true" /> Share Wallet card
-                            </DropdownMenuItem>
+                            <DropdownMenuSeparator className={styles.attachmentDivider} />
+                            <DropdownMenuLabel className={styles.attachmentSectionTitle}>Request</DropdownMenuLabel>
+                            <div className={styles.attachmentRequestList}>
+                              <DropdownMenuItem
+                                className={styles.attachmentRequestRow}
+                                data-testid="dm-composer-ask-or-request-doc"
+                                aria-label="Request a document"
+                                aria-describedby="dm-composer-hint-doc"
+                                onSelect={() => setShareDialogMode("answer")}
+                              >
+                                <span className={styles.attachmentIconCircle}><Share2 className="h-[18px] w-[18px]" aria-hidden="true" /></span>
+                                <span className={styles.attachmentRowCopy}>
+                                  <span className={styles.attachmentRowTitle}>Request a document</span>
+                                  <span id="dm-composer-hint-doc" className={styles.attachmentRowHint}>Ask for a file or document</span>
+                                </span>
+                                <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className={styles.attachmentRequestRow}
+                                data-testid="dm-composer-ask-question"
+                                data-voice-control-id="messages-ask-question"
+                                aria-label="Ask a question"
+                                aria-describedby="dm-composer-hint-question"
+                                onSelect={() => setShareDialogMode("question")}
+                              >
+                                <span className={styles.attachmentIconCircle}><MessageCircle className="h-[18px] w-[18px]" aria-hidden="true" /></span>
+                                <span className={styles.attachmentRowCopy}>
+                                  <span className={styles.attachmentRowTitle}>Ask a question</span>
+                                  <span id="dm-composer-hint-question" className={styles.attachmentRowHint}>Send a private question</span>
+                                </span>
+                                <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className={styles.attachmentRequestRow}
+                                data-testid="dm-composer-request-card"
+                                data-voice-control-id="messages-request-card"
+                                aria-label="Request a card"
+                                aria-describedby="dm-composer-hint-card"
+                                onSelect={() => setShareDialogMode("card-request")}
+                              >
+                                <span className={styles.attachmentIconCircle}><CreditCard className="h-[18px] w-[18px]" aria-hidden="true" /></span>
+                                <span className={styles.attachmentRowCopy}>
+                                  <span className={styles.attachmentRowTitle}>Request a card</span>
+                                  <span id="dm-composer-hint-card" className={styles.attachmentRowHint}>Ask for a Wallet card</span>
+                                </span>
+                                <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
+                              </DropdownMenuItem>
+                            </div>
+                            <DropdownMenuSeparator className={styles.attachmentDivider} />
+                            <DropdownMenuLabel className={styles.attachmentSectionTitle}>Share</DropdownMenuLabel>
+                            <div className={styles.attachmentShareGrid}>
+                              <DropdownMenuItem
+                                className={styles.attachmentShareCard}
+                                data-testid="dm-composer-share-location"
+                                aria-label="Share location"
+                                aria-describedby="dm-composer-hint-location"
+                                onSelect={() => setShareDialogMode("location")}
+                              >
+                                <span className={styles.attachmentShareIcon}><MapPin className="h-[17px] w-[17px]" aria-hidden="true" /></span>
+                                <span className={styles.attachmentRowCopy}>
+                                  <span className={styles.attachmentShareTitle}>Share location</span>
+                                  <span id="dm-composer-hint-location" className={styles.attachmentShareHint}>Live, for a time you choose</span>
+                                </span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className={styles.attachmentShareCard}
+                                data-testid="dm-composer-share-wallet"
+                                aria-label="Share Wallet card"
+                                aria-describedby="dm-composer-hint-wallet"
+                                onSelect={() => setShareDialogMode("wallet")}
+                              >
+                                <span className={styles.attachmentShareIcon}><Wallet className="h-[17px] w-[17px]" aria-hidden="true" /></span>
+                                <span className={styles.attachmentRowCopy}>
+                                  <span className={styles.attachmentShareTitle}>Share Wallet card</span>
+                                  <span id="dm-composer-hint-wallet" className={styles.attachmentShareHint}>From your Wallet</span>
+                                </span>
+                              </DropdownMenuItem>
+                            </div>
                           </>
                         ) : null}
                       </DropdownMenuContent>
@@ -4551,10 +4782,157 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 </TaskAlertDialogContent>
               </AlertDialog>
         </section>
+        {lane === "people" && hasRouteSelection && contactInfoPresent ? (
+          <aside
+            className={styles.contactInfoDrawer}
+            aria-label="Contact info"
+            aria-hidden={!contactInfoOpen || undefined}
+            data-open={contactInfoVisible ? "true" : "false"}
+            onTransitionEnd={(event) => {
+              if (event.target === event.currentTarget && !contactInfoOpen) {
+                setContactInfoPresent(false);
+              }
+            }}
+          >
+            <header className={styles.contactInfoHeader}>
+              <h2>Contact info</h2>
+              <button
+                type="button"
+                className={styles.contactInfoClose}
+                aria-label="Close contact info"
+                onClick={() => setContactInfoOpen(false)}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </header>
+            <div className={styles.contactInfoBody}>
+              <div className={styles.contactInfoIdentity}>
+                <ConnectionPersonAvatar
+                  personRef={thread.peerPersonRef}
+                  label={selectedLabel}
+                  photoUrl={thread.peerPhotoUrl}
+                  size="comfortable"
+                  className={styles.contactInfoAvatar}
+                />
+                <h3>{selectedLabel}</h3>
+                <p>{thread.canSend ? "Connected" : "Messaging unavailable"}</p>
+              </div>
+              {thread.conversation ? (
+                <div className={styles.contactInfoQuickActions}>
+                  <button
+                    type="button"
+                    className={styles.contactInfoPill}
+                    data-active={Boolean(thread.conversation.pinnedAt) || undefined}
+                    onClick={() => void updateChatPreference(thread.conversation!, { pinned: !thread.conversation!.pinnedAt })}
+                  >
+                    <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{thread.conversation.pinnedAt ? "Pinned" : "Pin"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.contactInfoPill}
+                    data-active={Boolean(thread.conversation.archivedAt) || undefined}
+                    onClick={() => void updateChatPreference(thread.conversation!, { archived: !thread.conversation!.archivedAt })}
+                  >
+                    <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{thread.conversation.archivedAt ? "Archived" : "Archive"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.contactInfoPill}
+                    onClick={() => {
+                      setMediaGalleryDirectItem(null);
+                      setMediaGalleryTab("media");
+                      setMediaGalleryOpen(true);
+                    }}
+                  >
+                    <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Gallery</span>
+                  </button>
+                </div>
+              ) : null}
+              <div className={styles.contactInfoTabs} role="tablist" aria-label="Shared items">
+                {(["media", "cards", "starred"] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={contactInfoTab === tab}
+                    className={styles.contactInfoTab}
+                    data-active={contactInfoTab === tab || undefined}
+                    onClick={() => setContactInfoTab(tab)}
+                  >
+                    {tab === "media" ? "Media" : tab === "cards" ? "Cards" : "Starred"}
+                  </button>
+                ))}
+              </div>
+              <div className={styles.contactInfoList}>
+                {(() => {
+                  const items = admittedMessages.filter((msg) => {
+                    if (msg.deletedForEveryoneAt) return false;
+                    if (contactInfoTab === "media") return Boolean(msg.attachment);
+                    if (contactInfoTab === "cards") return directMessagePlainText(msg.content) === null;
+                    return starredMessageSet.has(msg.id);
+                  });
+                  if (items.length === 0) {
+                    return (
+                      <p className={styles.contactInfoEmpty}>
+                        {contactInfoTab === "media"
+                          ? "No shared media yet."
+                          : contactInfoTab === "cards"
+                            ? "No shared cards yet."
+                            : "No starred messages yet."}
+                      </p>
+                    );
+                  }
+                  return items.slice(0, 12).map((msg) => (
+                    <button
+                      key={msg.id}
+                      type="button"
+                      className={styles.contactInfoItem}
+                      onClick={() => {
+                        if (contactInfoTab === "media" && msg.attachment?.kind === "photo") {
+                          setMediaGalleryDirectItem({ messageId: msg.id, previewUrl: null });
+                          setMediaGalleryTab("media");
+                          setMediaGalleryOpen(true);
+                          return;
+                        }
+                        if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+                          setContactInfoOpen(false);
+                        }
+                        void jumpToOriginal(msg.id);
+                      }}
+                    >
+                      <span className={styles.contactInfoItemLabel}>
+                        {msg.attachment?.name || directMessagePlainText(msg.content) || "Shared card"}
+                      </span>
+                      <time dateTime={msg.createdAt}>{formatMessageTime(msg.createdAt)}</time>
+                    </button>
+                  ));
+                })()}
+              </div>
+              {thread.conversation ? (
+                <div className={styles.contactInfoFooter}>
+                  <button
+                    type="button"
+                    className={styles.contactInfoDelete}
+                    onClick={() => {
+                      if (!userId || !thread.conversation) return;
+                      setChatDeleteRequest({ ownerId: userId, conversation: thread.conversation });
+                    }}
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    <span>Delete chat</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </aside>
+        ) : null}
         <CircleMessagesPane active={lane === "circles"} theme={isDark ? "dark" : "light"}
           onThreadOpenChange={setCircleThreadOpen} onCircleCountChange={setCircleCount}
           initialCircleId={restoredSelection?.lane === "circles" ? restoredSelection.circleId : null}
-          laneSwitcher={laneSwitcher} headerActions={themeToggle} profileAction={profileAction} />
+          laneSwitcher={laneSwitcher} profileAction={profileAction} />
       </section>
       <AlertDialog open={Boolean(chatDeleteRequest && chatDeleteRequest.ownerId === userId)}
         onOpenChange={open => { if (!open && !deletingChat) setChatDeleteRequest(null); }}>

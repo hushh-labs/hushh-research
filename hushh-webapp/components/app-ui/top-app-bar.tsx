@@ -43,7 +43,7 @@ import {
   CheckIcon as Check,
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { OneAgentPresence } from "@/components/dashboard/one-agent-presence";
+import { OneAgentWake } from "@/components/dashboard/one-agent-presence";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   APP_SHELL_FRAME_CLASSNAME,
@@ -1086,19 +1086,15 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         </div>
 
         <div
-          data-top-shell-frame-width={
-            activeExtensionWidth ??
-            topShellBreadcrumb?.width ??
-            (normalizedPathname === ROUTES.ONE_HOME ? "reading" : "default")
-          }
           className={cn(
             APP_SHELL_FRAME_CLASSNAME,
-            "app-top-shell-frame pointer-events-none relative flex w-full flex-col",
+            "app-top-shell-rail pointer-events-none relative w-full",
           )}
           style={{
             maxWidth: `var(--app-workspace-frame-max-width, ${resolvedFrameMaxWidth})`,
           }}
         >
+          {showOneHomeBrand ? <OneAgentWake /> : null}
           <div
             data-testid="top-app-bar-header"
             className="pointer-events-none relative w-full shrink-0 overflow-hidden transform-gpu will-change-[max-height,opacity]"
@@ -1129,13 +1125,13 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
             >
               <div
                 data-testid="top-app-bar-breadcrumb-row"
-                className="pointer-events-none flex h-full w-full items-center gap-3 sm:gap-4"
+                className="pointer-events-none flex h-full w-full items-center gap-3 sm:gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)]"
               >
                 {tabRootWithoutBack ? null : <div
                   data-testid="top-app-bar-nav-slot"
-                  className="pointer-events-none flex h-full shrink-0 items-center justify-start"
+                  className="pointer-events-none flex h-full shrink-0 items-center justify-start lg:col-start-1 lg:row-start-1"
                   style={{
-                    // Breadcrumbs and One status sit beside the back control or logo.
+                    // Breadcrumbs sit beside the back control or logo.
                     width: hasBreadcrumbTrail || pathname === ROUTES.ONE_HOME
                       ? "auto"
                       : "var(--top-bar-side-w)",
@@ -1187,15 +1183,13 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                 {/* Shrink the title/status before it can collide with account actions. */}
                 <div
                   className={cn(
-                    "pointer-events-none flex min-w-0 flex-1 items-center",
+                    "pointer-events-none flex min-w-0 flex-1 items-center lg:col-start-2 lg:row-start-1",
                     showOnboardingActions || hasBreadcrumbTrail || pathname === ROUTES.ONE_HOME
                       ? "justify-start"
                       : "justify-center",
                   )}
                 >
-                  {model.mode === "bar-with-tabs" && model.tabs.id === "public" ? null : pathname === ROUTES.ONE_HOME && showOneHomeBrand ? (
-                    <OneAgentPresence compact />
-                  ) : hasBreadcrumbTrail ? (
+                  {model.mode === "bar-with-tabs" && model.tabs.id === "public" ? null : hasBreadcrumbTrail ? (
                     <TopShellBreadcrumbTrail items={breadcrumbTrailItems} />
                   ) : centerTitle ? (
                     centerTitle.interactive && canShowPersonaSwitcher ? (
@@ -1306,7 +1300,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                 </div>
 
                 <div
-                  className="pointer-events-none flex h-full shrink-0 items-center justify-end"
+                  className="pointer-events-none flex h-full shrink-0 items-center justify-end lg:col-start-3 lg:row-start-1"
                   style={{ minWidth: "var(--top-bar-side-w)" }}
                 >
                   <div
@@ -1340,6 +1334,22 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
               </div>
             </div>
           </div>
+        </div>
+
+        <div
+          data-top-shell-frame-width={
+            activeExtensionWidth ??
+            topShellBreadcrumb?.width ??
+            (normalizedPathname === ROUTES.ONE_HOME ? "reading" : "default")
+          }
+          className={cn(
+            APP_SHELL_FRAME_CLASSNAME,
+            "app-top-shell-frame pointer-events-none relative flex w-full flex-col",
+          )}
+          style={{
+            maxWidth: `var(--app-workspace-frame-max-width, ${resolvedFrameMaxWidth})`,
+          }}
+        >
           {model.mode === "bar-with-tabs" ? (
             <div
               data-testid="top-app-bar-tabs"
@@ -1377,7 +1387,6 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
           onSuccess={() => {
             setVaultUnlockOpen(false);
             setHasVault(true);
-            toast.success("Vault unlocked.");
           }}
         />
       ) : null}

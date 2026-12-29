@@ -210,58 +210,6 @@ describe("LiveMap", () => {
     mockTheme.current = "light";
   });
 
-  it("restores the marker-centered zoom when an explicit refresh is requested", () => {
-    const markerSetPosition = vi.fn();
-    const mapPanTo = vi.fn();
-    const mapSetZoom = vi.fn();
-    const cancelAnimationFrame = vi.fn();
-    vi.stubGlobal(
-      "requestAnimationFrame",
-      vi.fn(() => 42),
-    );
-    vi.stubGlobal("cancelAnimationFrame", cancelAnimationFrame);
-    const Marker = vi.fn(function () {
-      return {
-        getPosition: () => ({
-          lat: () => point.latitude,
-          lng: () => point.longitude,
-        }),
-        setPosition: markerSetPosition,
-        setMap: vi.fn(),
-        setIcon: vi.fn(),
-      };
-    });
-    const Map = vi.fn(function () {
-      return { panTo: mapPanTo, setZoom: mapSetZoom };
-    });
-    // @ts-expect-error test global
-    globalThis.google = {
-      maps: { Map, Marker, Size: mapsSize(), Point: mapsPoint(), event: mapsEvent() },
-    };
-    mockStatus.current = "ready";
-
-    const { rerender } = render(
-      <LiveMap point={point} viewportResetKey={0} />,
-    );
-    markerSetPosition.mockClear();
-    mapPanTo.mockClear();
-    mapSetZoom.mockClear();
-    cancelAnimationFrame.mockClear();
-
-    rerender(<LiveMap point={point} viewportResetKey={1} />);
-
-    expect(cancelAnimationFrame).toHaveBeenCalledWith(42);
-    expect(markerSetPosition).toHaveBeenCalledWith({
-      lat: point.latitude,
-      lng: point.longitude,
-    });
-    expect(mapSetZoom).toHaveBeenCalledWith(16);
-    expect(mapPanTo).toHaveBeenCalledWith({
-      lat: point.latitude,
-      lng: point.longitude,
-    });
-  });
-
   it("uses dark-mode surface styling on the fallback card so it cannot glow white", () => {
     mockStatus.current = "error";
     render(<LiveMap point={point} />);
@@ -272,17 +220,29 @@ describe("LiveMap", () => {
   describe("marker animation", () => {
     // Shared mutable state for the stateful Marker mock.
     let markerInternalPos: { lat: number; lng: number } | null;
-    let markerSetPositionSpy: ReturnType<typeof vi.fn>;
     let mapPanToSpy: ReturnType<typeof vi.fn>;
+
+    const nearby = { ...point, latitude: 12.9717, longitude: 77.5947 };
+    const destination = { lat: nearby.latitude, lng: nearby.longitude };
+    const frames = new Map<number, FrameRequestCallback>();
+    let now = 0;
+    let frameId = 0;
+    let dragStart: () => void;
+    const setZoom = vi.fn();
+
+    // Drive the real spring at explicit times. A cancelled frame must never run.
+    function advance(ms: number) {
+      now += ms;
+      const callbacks = [...frames.values()];
+      frames.clear();
+      act(() => {
+        for (const callback of callbacks) callback(now);
+      });
+    }
 
     beforeEach(() => {
       markerInternalPos = null;
       mapPanToSpy = vi.fn();
-      markerSetPositionSpy = vi.fn(
-        (pos: { lat: number; lng: number }) => {
-          markerInternalPos = pos;
-        },
-      );
 
       // Stateful Marker: stores position from constructor opts and from setPosition().
       // vitest 4.x requires non-arrow function expressions for mocks called with `new`.
@@ -299,14 +259,23 @@ describe("LiveMap", () => {
                   lng: () => markerInternalPos!.lng,
                 }
               : null,
-          setPosition: markerSetPositionSpy,
+          setPosition(pos: { lat: number; lng: number }) {
+            markerInternalPos = pos;
+          },
           setMap: vi.fn(),
           setIcon: vi.fn(),
         };
       });
 
       const Map = vi.fn(function () {
-        return { panTo: mapPanToSpy };
+        return {
+          panTo: mapPanToSpy,
+          setZoom,
+          addListener(event: string, callback: () => void) {
+            if (event === "dragstart") dragStart = callback;
+            return { remove: vi.fn() };
+          },
+        };
       });
 
       // @ts-expect-error test global
@@ -314,167 +283,96 @@ describe("LiveMap", () => {
         maps: { Map, Marker, Size: mapsSize(), Point: mapsPoint(), event: mapsEvent() },
       };
       mockStatus.current = "ready";
-
-      // Fix performance.now() so `start` is always 0 for deterministic t calculation.
-      vi.stubGlobal("performance", { now: () => 0 });
+      now = 0;
+      frames.clear();
+      vi.stubGlobal("performance", { now: () => now });
+      vi.stubGlobal("matchMedia", () => ({ matches: false }));
+      vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+        frames.set(++frameId, callback);
+        return frameId;
+      });
+      vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
     });
 
-    afterEach(() => {
-      vi.unstubAllGlobals();
-    });
-
-    it("glides the marker to a nearby point (small movement < 2 km)", () => {
-      // Drive the animation synchronously: rAF immediately fires the callback at
-      // time=1200ms so that t = (1200 - 0) / 1200 = 1 and the animation completes
-      // in one step.
-      const rafStub = vi.fn((cb: (time: number) => void) => {
-        cb(1200);
-        return 1;
-      });
-      vi.stubGlobal("requestAnimationFrame", rafStub);
-
-      const pointA: PlainLocationPoint = {
-        latitude: 12.9716,
-        longitude: 77.5946,
-        capturedAt: "2026-07-08T00:00:00.000Z",
-        sourcePlatform: "web",
-      };
-      // ~15 m from A — well below the 2 km snap threshold.
-      const pointB: PlainLocationPoint = {
-        latitude: 12.9717,
-        longitude: 77.5947,
-        capturedAt: "2026-07-08T00:01:00.000Z",
-        sourcePlatform: "web",
-      };
-
-      const { rerender } = render(<LiveMap point={pointA} />);
-
-      // Clear call history from the initial A→A glide; markerInternalPos stays = A.
-      markerSetPositionSpy.mockClear();
-      mapPanToSpy.mockClear();
-      rafStub.mockClear();
-
-      rerender(<LiveMap point={pointB} />);
-      expect(rafStub).toHaveBeenCalled();
-
-      // lerpLatLng(A, B, easeInOutQuad(1)) = lerpLatLng(A, B, 1) = B.
-      const calls = markerSetPositionSpy.mock.calls;
-      expect(calls.length).toBeGreaterThan(0);
-      const lastSetPos = calls.at(-1)![0] as { lat: number; lng: number };
-      expect(lastSetPos.lat).toBeCloseTo(pointB.latitude, 5);
-      expect(lastSetPos.lng).toBeCloseTo(pointB.longitude, 5);
-
-      // panTo(target) is called when the animation step reaches t = 1.
-      expect(mapPanToSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ lat: pointB.latitude, lng: pointB.longitude }),
-      );
-    });
-
-    it("snaps the marker immediately on a large jump (> 2 km), no rAF", () => {
-      const rafStub = vi.fn((cb: (time: number) => void) => {
-        cb(1200);
-        return 1;
-      });
-      vi.stubGlobal("requestAnimationFrame", rafStub);
-
-      const pointA: PlainLocationPoint = {
-        latitude: 12.9716,
-        longitude: 77.5946,
-        capturedAt: "2026-07-08T00:00:00.000Z",
-        sourcePlatform: "web",
-      };
-      // Tokyo — ~6 500 km from Bangalore, far beyond the 2 km snap threshold.
-      const pointFar: PlainLocationPoint = {
-        latitude: 35.6762,
-        longitude: 139.6503,
-        capturedAt: "2026-07-08T00:01:00.000Z",
-        sourcePlatform: "web",
-      };
-
-      const { rerender } = render(<LiveMap point={pointA} />);
-
-      // Reset call history; markerInternalPos stays = A so the snap distance is real.
-      markerSetPositionSpy.mockClear();
-      mapPanToSpy.mockClear();
-      rafStub.mockClear();
-
-      rerender(<LiveMap point={pointFar} />);
-
-      // Snap path: setPosition called immediately with the far point.
-      expect(markerSetPositionSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          lat: pointFar.latitude,
-          lng: pointFar.longitude,
-        }),
-      );
-      // panTo called immediately with the far point.
-      expect(mapPanToSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          lat: pointFar.latitude,
-          lng: pointFar.longitude,
-        }),
-      );
-      // No animation frame scheduled — the snap path returns early.
-      expect(rafStub).not.toHaveBeenCalled();
-    });
-
-    it("stops auto-panning after the user drags the map and restores following on Recenter", () => {
-      let dragStartHandler: (() => void) | null = null;
-      const mapSetZoomSpy = vi.fn();
-      const MapWithDrag = vi.fn(function () {
-        return {
-          panTo: mapPanToSpy,
-          setZoom: mapSetZoomSpy,
-          addListener: vi.fn((event: string, cb: () => void) => {
-            if (event === "dragstart") dragStartHandler = cb;
-            return { remove: vi.fn() };
-          }),
-        };
-      });
-      // @ts-expect-error test global
-      globalThis.google.maps.Map = MapWithDrag;
-      const rafStub = vi.fn((cb: (time: number) => void) => {
-        cb(1200);
-        return 1;
-      });
-      vi.stubGlobal("requestAnimationFrame", rafStub);
-
-      const pointA: PlainLocationPoint = {
-        latitude: 12.9716,
-        longitude: 77.5946,
-        capturedAt: "2026-07-08T00:00:00.000Z",
-        sourcePlatform: "web",
-      };
-      const pointB: PlainLocationPoint = {
-        latitude: 12.9717,
-        longitude: 77.5947,
-        capturedAt: "2026-07-08T00:00:05.000Z",
-        sourcePlatform: "web",
-      };
-
-      const { rerender } = render(<LiveMap point={pointA} />);
-      expect(dragStartHandler).toBeTypeOf("function");
-      mapPanToSpy.mockClear();
-
-      // User manually drags the map to explore nearby streets.
-      act(() => {
-        dragStartHandler!();
-      });
-      expect(screen.getByTestId("live-map-recenter")).toBeInTheDocument();
-
-      // Next 5s GPS fix glides the marker without hijacking the camera.
-      rerender(<LiveMap point={pointB} />);
-      expect(markerSetPositionSpy).toHaveBeenCalled();
+    it("retargets from the moving marker and follows only the final fix on the same map", () => {
+      const { rerender, unmount } = render(<LiveMap point={point} />);
+      expect(frames.size).toBe(0);
+      rerender(<LiveMap point={nearby} />);
+      advance(50);
+      const midway = markerInternalPos!;
+      expect(midway.lat).toBeGreaterThan(point.latitude);
+      expect(midway.lat).toBeLessThan(nearby.latitude);
+      expect(midway.lng).toBeGreaterThan(point.longitude);
+      expect(midway.lng).toBeLessThan(nearby.longitude);
+      const next = { ...nearby, latitude: 12.972 };
+      rerender(<LiveMap point={next} />);
+      expect(frames.size).toBe(1);
+      advance(0);
+      expect(markerInternalPos).toEqual(midway);
+      // Still travelling after half a second: a control-speed spring would have jumped there.
+      advance(500);
+      expect(markerInternalPos).not.toEqual({ lat: next.latitude, lng: next.longitude });
       expect(mapPanToSpy).not.toHaveBeenCalled();
+      advance(1300);
+      const end = { lat: next.latitude, lng: next.longitude };
+      expect(markerInternalPos).toEqual(end);
+      expect(mapPanToSpy).toHaveBeenCalledExactlyOnceWith(end);
+      expect(google.maps.Map).toHaveBeenCalledOnce();
+      expect(google.maps.Marker).toHaveBeenCalledOnce();
+      rerender(<LiveMap point={point} />);
+      expect(frames.size).toBe(1);
+      unmount();
+      expect(frames.size).toBe(0);
+    });
 
-      // Clicking Recenter snaps back to the live marker and hides the pill.
-      fireEvent.click(screen.getByTestId("live-map-recenter"));
-      expect(mapSetZoomSpy).toHaveBeenCalledWith(16);
-      expect(mapPanToSpy).toHaveBeenCalledWith({
-        lat: pointB.latitude,
-        lng: pointB.longitude,
-      });
+    it("snaps immediately on a large jump (> 2 km), cancelling any nearby glide", () => {
+      const { rerender } = render(<LiveMap point={point} />);
+      rerender(<LiveMap point={nearby} />);
+      expect(frames.size).toBe(1);
+      const far = { ...point, latitude: 35.6762, longitude: 139.6503 };
+      rerender(<LiveMap point={far} />);
+      expect(frames.size).toBe(0);
+      expect(markerInternalPos).toEqual({ lat: far.latitude, lng: far.longitude });
+      expect(mapPanToSpy).toHaveBeenCalledExactlyOnceWith(markerInternalPos);
+    });
+
+    it("settles a nearby fix synchronously under reduced motion", () => {
+      vi.stubGlobal("matchMedia", () => ({ matches: true }));
+      const { rerender } = render(<LiveMap point={point} />);
+      rerender(<LiveMap point={nearby} />);
+      expect(frames.size).toBe(0);
+      expect(markerInternalPos).toEqual(destination);
+      expect(mapPanToSpy).toHaveBeenCalledExactlyOnceWith(destination);
+    });
+
+    it.each(["refresh", "Recenter"])("respects drag and stops a glide on %s", (action) => {
+      const { rerender } = render(<LiveMap point={point} viewportResetKey={0} />);
+      act(() => dragStart());
+      expect(screen.getByTestId("live-map-recenter")).toBeInTheDocument();
+      rerender(<LiveMap point={{ ...point, latitude: 12.9718 }} viewportResetKey={0} />);
+      advance(1300);
+      expect(markerInternalPos).toEqual({ lat: 12.9718, lng: point.longitude });
+      expect(mapPanToSpy).not.toHaveBeenCalled();
+      rerender(<LiveMap point={nearby} viewportResetKey={0} />);
+      advance(50);
+      expect(frames.size).toBe(1);
+      if (action === "refresh") {
+        rerender(<LiveMap point={nearby} viewportResetKey={1} />);
+      } else {
+        fireEvent.click(screen.getByTestId("live-map-recenter"));
+      }
+      expect(frames.size).toBe(0);
+      expect(markerInternalPos).toEqual(destination);
+      expect(setZoom).toHaveBeenCalledWith(16);
+      expect(mapPanToSpy).toHaveBeenCalledExactlyOnceWith(destination);
       expect(screen.queryByTestId("live-map-recenter")).toBeNull();
+      // Keep the reset key unchanged so only the next fix can resume following.
+      rerender(<LiveMap point={point} viewportResetKey={action === "refresh" ? 1 : 0} />);
+      expect(frames.size).toBe(1);
+      expect(mapPanToSpy).toHaveBeenCalledOnce();
+      advance(1300);
+      expect(mapPanToSpy).toHaveBeenCalledTimes(2);
+      expect(mapPanToSpy).toHaveBeenLastCalledWith({ lat: point.latitude, lng: point.longitude });
     });
 
     it("holds a calm loading overlay until Google Maps tilesloaded fires", () => {

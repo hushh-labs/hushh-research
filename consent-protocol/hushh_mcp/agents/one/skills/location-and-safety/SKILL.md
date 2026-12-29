@@ -28,7 +28,7 @@ Use this playbook for live or static location sharing, location requests, circle
     - `get_last_sos_summary()` (who received the last Save My Soul alert, duration, and active/expired status),
     - `list_my_public_location_links()` (active public links with relative expiry like "22 minutes left"),
     - `get_location_setup_status()` (device permission, precision, setup readiness, and exact unavailability reason).
-- Read circle list counts with `list_my_location_circles` and circle membership with `get_location_circle_members(circle=<name>)`. Leave `circle` blank when adding if the owner did not name one so the app uses their sole circle or returns choices.
+- Read circle list counts with `list_my_location_circles` and circle membership with `get_location_circle_members(circle=<name>)`. When summarizing circles from `list_my_location_circles`, always use each circle's `memberSummary` (for example "No emergency contacts yet" for an empty SMS Circle, "Only you" when only the owner is in a circle, or "N people"), never calling a solo-owner circle "1 member". Leave `circle` blank when adding if the owner did not name one so the app uses their sole circle or returns choices.
 - Adding someone to a circle sends an invitation: say `"Invited <name> to <circle>"` on settlement, never claiming they joined or can see location until accepted. Renaming a circle does not re-share.
 
 ## Approximate Local Context & SMS (Save My Soul) Safety

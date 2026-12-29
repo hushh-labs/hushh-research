@@ -958,7 +958,7 @@
     }
   ],
   "cash_balance": 900226.92,
-  "total_value": 1656064.53,
+  "total_value": 1728836.92,
   "parse_fallback": false,
   "domain_intent": {
     "primary": "financial",

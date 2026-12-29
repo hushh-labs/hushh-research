@@ -199,7 +199,7 @@ function WalletIntroduction({ onConnect, loading }: { onConnect: () => void; loa
             unoptimized
             loading="eager"
             fetchPriority="high"
-            decoding="sync"
+            decoding="async"
             alt=""
             width={1214}
             height={1295}

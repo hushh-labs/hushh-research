@@ -73,6 +73,7 @@ export async function answerPrivately(ctx: ReplyContext, answer: { response: "ac
     method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       id: ctx.event.id, ...invitationAccountField(ctx.accountId), time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, response_status: answer.response,
+      ...(FINAL.some(status => status === ctx.event.response_status) ? { allow_change: true } : {}),
       ...(reason ? { reason } : {}), ...(answer.acceptConflicts ? { accept_conflicts: true } : {}),
       ...(ctx.expectedAccountEmail ? { expected_account_email: ctx.expectedAccountEmail } : {}),
     }),
@@ -122,7 +123,7 @@ function eventTerms(ctx: ReplyContext) {
 
 /** Shared: what accepting would do, including any clash, as the hub sees it now. */
 export async function reviewAccept(ctx: ReplyContext): Promise<CalendarAttendanceReview> {
-  return GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), responseStatus: "accepted" });
+  return GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), allowChange: FINAL.some(status => status === ctx.event.response_status), responseStatus: "accepted" });
 }
 
 /** Shared: the one-time confirmation of a review. */
@@ -134,14 +135,14 @@ export async function confirmReview(ctx: ReplyContext, review: CalendarAttendanc
 /** Decline on Calendar only, with no email: a shared owner by review and confirmation, a private agent directly. */
 export async function declineWithoutEmail(ctx: ReplyContext, reason = ""): Promise<CalendarAttendanceResult> {
   if (ctx.custody === "private") return answerPrivately(ctx, { response: "declined", reason });
-  const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), responseStatus: "declined", declineReason: reason.trim() });
+  const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), allowChange: FINAL.some(status => status === ctx.event.response_status), responseStatus: "declined", declineReason: reason.trim() });
   return confirmReview(ctx, review, "rsvp");
 }
 
 /** Mark an invitation as tentative (`Maybe`) on Calendar for the matching account. */
 export async function answerTentative(ctx: ReplyContext): Promise<CalendarAttendanceResult> {
   if (ctx.custody === "private") return answerPrivately(ctx, { response: "tentative" });
-  const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), responseStatus: "tentative" });
+  const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), allowChange: FINAL.some(status => status === ctx.event.response_status), responseStatus: "tentative" });
   return confirmReview(ctx, review, "rsvp");
 }
 
@@ -232,8 +233,6 @@ export function mailCannotSend(error: unknown): boolean {
 }
 
 export const MAIL_UNAVAILABLE = "Mail can’t send this email right now, so nothing was changed. You can still answer without an email.";
-/** For a proposed time, where the owner has no "answer without an email": the message can still be copied and sent another way. */
-export const MAIL_UNAVAILABLE_FOR_PROPOSAL = "Mail can’t send your proposal right now, so nothing was changed or held. Copy the message and send it another way.";
 
 async function declinePrivatelyWithEmail(ctx: ReplyContext, plan: EmailPlan, body: string): Promise<CalendarAttendanceResult> {
   const mail = await prepareMail(ctx, plan.draft, body);

@@ -212,6 +212,11 @@ def _notify_owner_event(owner: str, event_name: str, payload: dict[str, Any]) ->
                 queue.put_nowait(frame)
 
 
+def notify_conversation_title_changed(owner: str, conversation_id: str) -> None:
+    """Invalidate encrypted history metadata without exposing the title."""
+    _notify_owner_event(owner, "conversation_title_changed", {"conversationId": conversation_id})
+
+
 async def subscribe_owner_run_events(
     owner: str,
     *,
@@ -666,6 +671,9 @@ def pod_chat_draining() -> bool:
 
 
 async def _drain(timeout: float) -> int:
+    from hushh_mcp.one_adk.pod_chat_titles import drain_title_jobs
+
+    deadline = time.monotonic() + timeout
     hubs = [hub for hub in list(_ACTIVE_HUBS.values()) if not hub.finished]
     ended = sum(1 for hub in hubs if hub.terminate_for_restart())
     producers = [task for task in list(_PRODUCERS) if not task.done()]
@@ -675,6 +683,7 @@ async def _drain(timeout: float) -> int:
     if producers:
         _done, pending = await asyncio.wait(producers, timeout=timeout)
         stuck = len(pending)
+    await drain_title_jobs(max(0, deadline - time.monotonic()))
     # Fixed counts only: no owner, conversation or content reaches the log.
     logger.warning(
         "pod_chat.drained open_turns=%d restart_frames=%d cancelled=%d unfinished=%d",

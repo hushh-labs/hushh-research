@@ -331,13 +331,13 @@ describe("PeopleHub requests sent manage surface", () => {
     expect(onStartShare).not.toHaveBeenCalled();
   });
 
-  it("keeps the Circles summary free of stacked system identity icons", () => {
+  it("keeps the Circles summary free of stacked system identity icons and shows clear people counts per circle", () => {
     renderPeopleHub({
       viewModel: vm({
         circles: [
           { id: "a", name: "Family", memberCount: 3, role: "owner" },
           { id: "b", name: "Friends", memberCount: 5, role: "owner" },
-          { id: "c", name: "Neighbors", memberCount: 4, role: "owner" },
+          { id: "c", name: "Neighbors", memberCount: 1, role: "owner" },
           { id: "d", name: "Team", memberCount: 6, role: "member" },
         ] as LocationHubViewModel["circles"],
       }),
@@ -347,7 +347,61 @@ describe("PeopleHub requests sent manage surface", () => {
     expect(summary.querySelector("[data-circle-identity-stack]")).toBeNull();
     expect(summary.querySelector("[data-circle-overflow-count]")).toBeNull();
     expect(within(summary).getByText("Circles")).toBeTruthy();
+    expect(within(summary).getByTestId("one-location-circles-total-count")).toHaveTextContent("4");
     expect(within(summary).getByText("3 created · 1 joined")).toBeTruthy();
+    expect(within(summary).getByText("Manage")).toBeTruthy();
+
+    const chips = within(summary).getByTestId("one-location-circles-preview-chips");
+    expect(chips).toHaveTextContent("Family");
+    expect(chips).toHaveTextContent("3 people");
+    expect(chips).toHaveTextContent("Friends");
+    expect(chips).toHaveTextContent("5 people");
+    expect(chips).toHaveTextContent("Neighbors");
+    expect(chips).toHaveTextContent("Only you");
+    expect(within(summary).getByTestId("one-location-circles-extra-count")).toHaveTextContent("+1 more");
+  });
+
+  it("shows contact counts for SMS Circle instead of misleading member counts", () => {
+    renderPeopleHub({
+      viewModel: vm({
+        circles: [
+          {
+            id: "sms_empty",
+            name: "SMS Circle",
+            memberCount: 1,
+            role: "owner",
+            systemKind: "sms",
+            isSystem: true,
+          },
+          {
+            id: "sms_one",
+            name: "Backup SMS",
+            memberCount: 2,
+            role: "owner",
+            systemKind: "sms",
+            isSystem: true,
+          },
+        ] as LocationHubViewModel["circles"],
+      }),
+    });
+
+    const summary = screen.getByTestId("one-location-circles-summary");
+    const chips = within(summary).getByTestId("one-location-circles-preview-chips");
+    expect(chips).toHaveTextContent("No contacts yet");
+    expect(chips).toHaveTextContent("1 contact");
+    expect(chips).not.toHaveTextContent("1 member");
+  });
+
+  it("omits the circle count pill and chip strip when no circles exist", () => {
+    renderPeopleHub({
+      viewModel: vm({ circles: [] }),
+    });
+
+    const emptySummary = screen.getByTestId("one-location-circles-summary");
+    expect(within(emptySummary).getByText("Create or join a Circle")).toBeTruthy();
+    expect(within(emptySummary).getByText("Open")).toBeTruthy();
+    expect(within(emptySummary).queryByTestId("one-location-circles-total-count")).toBeNull();
+    expect(within(emptySummary).queryByTestId("one-location-circles-preview-chips")).toBeNull();
   });
 
   it("wires the add-people plus button directly to Invite to One and separates secondary actions", () => {
@@ -396,5 +450,33 @@ describe("PeopleHub requests sent manage surface", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Cancel request" }));
     expect(onWithdrawRequest).toHaveBeenCalledWith("request_pending");
+  });
+
+  it("shows a Timed Pause banner with Resume on People when updates are paused", () => {
+    const onResumeLocationUpdates = vi.fn();
+    renderPeopleHub({
+      viewModel: vm({
+        locationPausedUntil: "2026-12-29T10:30:00.000Z",
+        onResumeLocationUpdates,
+      }),
+    });
+
+    const banner = screen.getByTestId("one-location-people-paused-banner");
+    expect(banner.textContent).toContain("Updates paused until");
+    expect(banner.textContent).toContain("SMS alerts (Save My Soul) stay ready.");
+    const resumeBtn = within(banner).getByRole("button", { name: "Resume" });
+    expect(resumeBtn.className).toContain("min-h-11");
+    fireEvent.click(resumeBtn);
+    expect(onResumeLocationUpdates).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not show the Timed Pause banner on People when updates are not timed-paused", () => {
+    renderPeopleHub({
+      viewModel: vm({
+        locationPausedUntil: null,
+      }),
+    });
+
+    expect(screen.queryByTestId("one-location-people-paused-banner")).toBeNull();
   });
 });

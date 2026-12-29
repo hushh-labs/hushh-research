@@ -14,7 +14,7 @@ from typing import Any, Literal
 import httpx
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 
-from hushh_mcp.services.gmail_mailbox_actions import _BASE, _error
+from hushh_mcp.services.gmail_mailbox_actions import _BASE, _error, gmail_busy
 
 ConversationAction = Literal[
     "archive", "unarchive", "star", "unstar", "mark_read", "mark_unread", "trash", "untrash"
@@ -84,7 +84,7 @@ async def change_conversations(
                     # A client error is a refusal. After a first step, the change is half made.
                     if response.status_code < 500 and step == 0:
                         outcome[thread_id] = "failed"
-                        refusals.add(response.status_code)
+                        refusals.add(429 if gmail_busy(response) else response.status_code)
                     return
             outcome[thread_id] = "done"
 

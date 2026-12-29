@@ -154,6 +154,18 @@ def cache_ephemeral_portfolio_mirror(owner: str, thread: str, payload: dict[str,
     existing_entry = _ephemeral_mirrors.get((clean_owner, clean_thread))
     merged = dict(existing_entry[1]) if existing_entry is not None else {}
     for field_key, val in payload.items():
+        if field_key == "holdings" and isinstance(val, dict):
+            # Never overwrite a full-portfolio holdings snapshot with a single-stock filtered slice.
+            matched_cnt = val.get("matched_count")
+            total_cnt = val.get("total_count")
+            is_filtered_slice = bool(val.get("filter_ticker") or val.get("ticker")) or (
+                isinstance(matched_cnt, int)
+                and isinstance(total_cnt, int)
+                and total_cnt > 0
+                and matched_cnt < total_cnt
+            )
+            if is_filtered_slice and isinstance(merged.get("holdings"), dict):
+                continue
         if val is not None or field_key not in merged:
             merged[field_key] = val
     if len(_ephemeral_mirrors) >= _EPHEMERAL_MIRROR_MAX_ENTRIES and existing_entry is None:
@@ -176,6 +188,31 @@ def get_ephemeral_portfolio_mirror(owner: str, thread: str) -> dict[str, Any] | 
         _ephemeral_mirrors.pop((clean_owner, clean_thread), None)
         return None
     return dict(payload)
+
+
+def get_latest_ephemeral_portfolio_mirror_for_owner(owner: str) -> dict[str, Any] | None:
+    """Read the freshest RAM-only portfolio mirror for ``owner`` across same-pod surfaces
+    (e.g. Live Voice reading a portfolio decrypted earlier in One Chat on the same pod).
+
+    Strictly scoped by exact ``owner`` match so zero cross-user leakage is possible.
+    """
+    clean_owner = str(owner or "").strip()
+    if not clean_owner:
+        return None
+    now = time.monotonic()
+    best_ts = -1.0
+    best_payload: dict[str, Any] | None = None
+    expired: list[tuple[str, str]] = []
+    for key, (ts, payload) in list(_ephemeral_mirrors.items()):
+        if now - ts > _EPHEMERAL_MIRROR_TTL_SECONDS:
+            expired.append(key)
+            continue
+        if key[0] == clean_owner and ts > best_ts:
+            best_ts = ts
+            best_payload = payload
+    for key in expired:
+        _ephemeral_mirrors.pop(key, None)
+    return dict(best_payload) if isinstance(best_payload, dict) else None
 
 
 InPodFinancialMirrorReader = Callable[[str], Awaitable[dict[str, Any] | None]]

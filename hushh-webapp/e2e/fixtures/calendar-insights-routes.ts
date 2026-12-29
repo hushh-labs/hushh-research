@@ -86,6 +86,8 @@ export const fontSizes = (page: Page) => page.evaluate(() => {
     if (!own && !field) continue;
     const style = getComputedStyle(node);
     if (style.display === "none" || style.visibility === "hidden") continue;
+    // The swipe row keeps its reveal labels mounted even while completely hidden.
+    if (node.getAttribute("aria-hidden") === "true" && style.opacity === "0") continue;
     sizes.add(style.fontSize);
   }
   return [...sizes].sort();

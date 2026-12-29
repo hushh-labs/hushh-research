@@ -45,7 +45,7 @@ import { CalendarInsightsActivity } from "./calendar-insights-activity";
 import insightsPalette from "./calendar-insights-palette.module.css";
 import { CalendarAccountSwitcher } from "./calendar-account-switcher";
 import { useCalendarWarmup } from "./use-calendar-warmup";
-import { invitationBoardKey, invitationWindow, type InvitationSnapshot } from "@/lib/calendar/calendar-warm-reads";
+
 import { CalendarScheduleView, scopeAccounts, scopedDayEvents, type OverlapConfirmation, type SchedulePeriod } from "./calendar-schedule-view";
 import { readScheduleDay, readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
 import { scheduleDayFreshSnapshot, scheduleDaySnapshot, scheduleRangeFreshSnapshot, scheduleRangeSnapshot, storeScheduleDay, storeScheduleRange } from "@/lib/calendar/calendar-schedule-resource";
@@ -184,17 +184,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const [scope, setScope] = useState(restored?.accountId || "all");
   // What each account's board says about the invitations on screen, for the Invitations hero.
   const [invitationSummaries, setInvitationSummaries] = useState<Record<string, InvitationSummary>>({});
-  const [warmedInvitationsVersion, setWarmedInvitationsVersion] = useState(0);
-  useEffect(() => {
-    const cache = CacheService.getInstance();
-    return cache.subscribe(event => {
-      if (event.type === "set" && event.key?.includes("invitations")) {
-        setWarmedInvitationsVersion(version => version + 1);
-      } else if (event.type === "invalidate" || event.type === "clear") {
-        setWarmedInvitationsVersion(version => version + 1);
-      }
-    });
-  }, []);
   const [overlapConfirmation, setOverlapConfirmation] = useState<OverlapConfirmation | null>(null);
   const [invitationPicking, setInvitationPicking] = useState(false);
   const invitationList = useRef<HTMLElement>(null);
@@ -281,6 +270,10 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const mail = usePrivateMailSession();
   useMailOnScreen(privateOwner);
   const mailCurrent = privateOwner && mail?.private && mail.owner === userId && !mail.inventoryFailed;
+  const mailDisconnected = Boolean(mailCurrent && !mail.resolving && !mail.revalidating
+    && visibleAccounts.some(account => account.connected && account.google_email)
+    && Array.isArray(mail.accounts) && !mail.accounts.some(box => box.status === "connected" && box.capabilities.read && (!box.email ||
+      visibleAccounts.some(account => account.connected && account.google_email?.toLowerCase() === box.email?.toLowerCase()))));
   const mailView = mailCurrent && mail.decisionsReady
     ? calendarMailRequests(visibleAccounts, mail.readableLanes, mail.mailItems, now) : null;
   const mailRequests = mailView?.requests.filter(item => !bookedMail.has(item.action.id));
@@ -667,8 +660,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       change: { kind: "reschedule", id: event.id, date, calendarId: event.source_calendar_id || event.calendar_id || "primary" },
     });
   };
-  const readDay = useCallback(async (day: string, signal: AbortSignal) => readScheduleDay({
-    firebaseIdToken: await tokenGetter.current(), date: day, timeZone: zone, durationMinutes: BOARD_MIN_OPENING_MINUTES,
+  const readDay = useCallback(async (day: string, signal: AbortSignal, timeZone = zone) => readScheduleDay({
+    firebaseIdToken: await tokenGetter.current(), date: day, timeZone, durationMinutes: BOARD_MIN_OPENING_MINUTES,
     accounts: readAccounts.current, unsupportedAccountCount, signal, isEffectCurrent: () => !signal.aborted,
   }), [zone, unsupportedAccountCount]);
   const followupBooking = useMemo(() => new Map((status.accounts || []).map(({ account_id: accountId }) =>
@@ -726,27 +719,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     <p>{account.google_email || "Calendar account"} needs to be reconnected.</p>
     <Button size="compact" variant="outline" onClick={() => onReconnectAccount(account.account_id)}>Reconnect</Button>
   </div>;
-  const pendingInvitationCount = useMemo(() => {
-    // Depend on the cache-warm counter so warmed or invalidated snapshots recompute the badge.
-    void warmedInvitationsVersion;
-    const cache = CacheService.getInstance();
-    const window = invitationWindow(today, today, zone);
-    return visibleAccounts.reduce((sum, account) => {
-      const entry = invitationSummaries[account.account_id];
-      if (entry && entry.ready) return sum + entry.needs;
-      if (!account.connected) return sum;
-      const key = invitationBoardKey(userId, { accountId: account.account_id, accountEmail: account.google_email ?? null, zone, window, connectionRevision });
-      const cached = cache.peek<InvitationSnapshot>(key)?.data?.data;
-      if (!cached) return sum;
-      const count = typeof cached.pending_count === "number"
-        ? cached.pending_count
-        : (cached.events ?? []).filter(item => item.response_status === "needsAction").length;
-      return sum + count;
-    }, 0);
-  }, [visibleAccounts, invitationSummaries, today, zone, userId, connectionRevision, warmedInvitationsVersion]);
-  const boardTabs = useMemo(() => BOARD_TABS.map(item =>
-    item.value === "invitations" && pendingInvitationCount > 0 ? { ...item, badge: pendingInvitationCount } : item
-  ), [pendingInvitationCount]);
   const content = <AppPageShell ref={nativeFrame} width="agent" headerContentSpacing="compact" fitContent className={`${styles.shell} ${presentationStyles.scope} ${insightsPalette.palette} ${styles.canvas}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: loading ? "loading" : error ? "error" : board?.complete ? "loaded" : "unavailable-valid" }}>
     <AppPageHeaderRegion>
       {/* The app's top bar names the screen; the account chip and menu sit beside the profile, as in Mail, on every tab. */}
@@ -760,7 +732,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         <TopBarRouteExtension width="agent">
           <div data-top-chrome-collapse-consumer="">
             <TopShellTabs disabled={busy || actionBusy} tabSet={{ id: "calendar", label: "Calendar sections", queryParam: null, activeValue: tab,
-              tabs: boardTabs }} onValueChange={selectTab} />
+              tabs: BOARD_TABS }} onValueChange={selectTab} />
           </div>
         </TopBarRouteExtension>
       </NativeCalendarReactOnly>
@@ -768,7 +740,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     <AppPageContentRegion>
     <div className={styles.content} data-calendar-account-board data-calendar-presentation>
       {connectionNotice}
-      <SwipeViews className="min-w-0" tabSetId="calendar" options={boardTabs} activeValue={tab} onSelectionChange={selectTab}
+      <SwipeViews className="min-w-0" tabSetId="calendar" options={BOARD_TABS} activeValue={tab} onSelectionChange={selectTab}
         disabled={busy || actionBusy} viewportMinHeight="fill" heightMode="active">
         <>{visitedTabs.has("board") ? scheduleView : null}</>
         <>{visitedTabs.has("invitations") ? (
@@ -793,7 +765,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
               ? <div className="rounded-2xl border border-dashed border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] p-4 text-sm text-[color:var(--app-secondary-label)]">
                 <p>No invitations {invitationDate === today ? "today" : "on this day"}. Share a booking link to let people pick a time.</p>
               </div> : null}
-            {visibleAccounts.map(account => account.connected ? <CalendarInvitationsBoard key={account.account_id} userId={userId} knownPeople={calendarPeople}
+            {visibleAccounts.map(account => account.connected ? <CalendarInvitationsBoard key={account.account_id} getVaultOwnerToken={getVaultOwnerToken} userId={userId} knownPeople={calendarPeople}
               accountId={account.account_id} accountEmail={account.google_email} zone={zone} now={now} getIdToken={getIdToken}
               accountDot={ACCOUNT_DOTS[accountSlot((status.accounts || []).map(item => item.account_id), account.account_id)]} hideNeedsTitle onSummary={reportInvitations}
               sharedDate={invitationDate}
@@ -818,7 +790,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
                 setScope(accountId);
               }}
               initialFiles={Boolean(restored?.accountId === insightsAccount || followupIntent?.accountId === insightsAccount)}
-              privateRequests={mailRequests} mailChecking={privateOwner && Boolean(taskActions) && Boolean(mail?.resolving || mailView?.checking || (mailCurrent && mail.readableLanes.length && !mail.decisionsReady && !mail.decisionsFailed))}
+              mailDisconnected={mailDisconnected} privateRequests={mailRequests} mailChecking={privateOwner && Boolean(taskActions) && Boolean(mail?.resolving || mailView?.checking || (mailCurrent && mail.readableLanes.length && !mail.decisionsReady && !mail.decisionsFailed))}
               mailIncomplete={privateOwner && Boolean(mail?.inventoryFailed || mail?.decisionsFailed || mailView?.incomplete || mailView?.missing)}
               onPrivateRequest={setMailKey}
               followupsAvailable={!privateOwner}
@@ -834,7 +806,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
           </section>
         ) : null}</>
       </SwipeViews>
-      {opened && !booking && <CalendarMailReview key={opened.action.id} request={opened} zone={zone} busy={mailBusy}
+      {opened && !booking && <CalendarMailReview readDay={readDay} key={JSON.stringify([ownerKey, accountGeneration, connectionRevision, opened.action.id])} request={opened} zone={zone} busy={mailBusy}
         onClose={() => setMailKey(null)} onReview={(start, end, timeZone) => {
           if (!opened.meeting || !opened.action.mail) return;
           setMailKey(null);

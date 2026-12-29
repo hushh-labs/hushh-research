@@ -143,6 +143,7 @@ class InvitationReply(InvitationRef):
     response_status: Literal["accepted", "declined", "tentative"]
     reason: str = Field(default="", max_length=500)
     accept_conflicts: StrictBool = False
+    allow_change: StrictBool = False
     expected_account_email: str | None = Field(default=None, max_length=512)
 
 
@@ -214,9 +215,16 @@ def _bounds(window: InvitationWindow) -> tuple[str, str]:
 
 
 def _invitation(item: dict[str, Any], owner: str, account: str) -> dict[str, Any]:
-    from hushh_mcp.services.calendar_invitation_review import display, people, person_name
+    from hushh_mcp.services.calendar_invitation_review import (
+        display,
+        event_mail_ref,
+        people,
+        person_name,
+    )
 
     shaped = _event(item, owner, account)
+    if named := event_mail_ref(owner, item):
+        shaped["mail_ref"] = named
     shaped["title"] = display(item.get("title")) or "Invitation"
     guests = people(item)
     shaped["attendees"] = guests[:250]
@@ -358,7 +366,7 @@ async def run_invitations(window: InvitationWindow, **door: Any) -> dict[str, An
                 receipts = await restore_receipts(log, owner, window, events)
             await _admit(door)
         else:
-            review = await series_review(schedule, owner, window.account_id, snapshot)
+            review = await series_review(schedule, owner, window.account_id, snapshot, single=True)
         shaped = [_invitation(item, owner, held.account_subject) for item in events]
         return {
             "events": shaped,
@@ -663,6 +671,7 @@ async def run_invitation_reply(reply: InvitationReply, **door: Any) -> dict[str,
             time_zone=reply.time_zone,
             reason=reply.reason,
             accept_conflicts=reply.accept_conflicts,
+            allow_change=reply.allow_change,
             expected_account_email=reply.expected_account_email,
         )
         await _admit_act(door)

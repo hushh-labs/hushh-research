@@ -15,6 +15,14 @@ vi.mock("@/lib/calendar/calendar-invitation-replies", async original => ({
   ...(await original<typeof import("@/lib/calendar/calendar-invitation-replies")>()),
   answerPrivately: mock.answerPrivately, declineWithoutEmail: mock.declineWithoutEmail, draftEmail: mock.draftEmail,
 }));
+vi.mock("@/lib/services/private-google-connections", async original => ({
+  ...await original<typeof import("@/lib/services/private-google-connections")>(),
+  privateGoogleAccounts: async () => [{ accountId: "work", credentialId: "login", email: "me@example.test", status: "connected", capabilities: { manage: true } }],
+}));
+vi.mock("@/lib/calendar/calendar-proposal-mail", async original => {
+  const mail = await original<typeof import("@/lib/calendar/calendar-proposal-mail")>();
+  return { ...mail, reviewProposal: vi.fn(mail.reviewProposal) };
+});
 vi.mock("@/lib/calendar/calendar-invitation-email", async original => ({
   ...(await original<typeof import("@/lib/calendar/calendar-invitation-email")>()), readEmailMeetings: mock.readEmailMeetings,
 }));
@@ -22,6 +30,7 @@ vi.mock("@/lib/calendar/invitation-review", async original => ({
   ...(await original<typeof import("@/lib/calendar/invitation-review")>()), submitInvitations: mock.submit,
 }));
 vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: mock.toast }));
+import { reviewProposal } from "@/lib/calendar/calendar-proposal-mail";
 import { CalendarInvitationsBoard } from "@/components/calendar/calendar-invitations-board";
 import { CacheService } from "@/lib/services/cache-service";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
@@ -59,9 +68,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("a repeating invitation on the Invitations tab", () => {
-  it("is one row that says how it repeats, and one tap declines every date without a reason or an email", async () => {
+  it("is one row without repetition counts, and one tap declines every date without a reason or an email", async () => {
     load(series(), { review: signed() });
-    expect(await screen.findByText("Weekdays · 12 upcoming")).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Standup" });
+    expect(screen.queryByText(/upcoming/)).toBeNull();
     expect(screen.getAllByRole("heading", { name: "Standup" })).toHaveLength(1);
     const dialog = await open("Decline Standup");
     expect(within(dialog).getByRole("radio", { name: "Whole series" })).toBeChecked();
@@ -139,7 +149,6 @@ describe("an all-day invitation", () => {
 
   it("offers one whole day, with no clock times to fill in", async () => {
     mock.readInvitationDayView.mockImplementation(async ({ date }: { date: string }) => day(date));
-    mock.draftEmail.mockResolvedValue({ draft: { recipient: "maya@example.test", subject: "Another day", body: "Hi", senderLabel: null }, reason: "r", opening: null, review: null });
     load(allDay());
     const dialog = await showDay();
     expect(within(dialog).getByRole("heading", { name: "Offer another day" })).toBeInTheDocument();
@@ -147,11 +156,15 @@ describe("an all-day invitation", () => {
     expect(within(dialog).getByLabelText("Day")).toHaveValue("2030-10-15");
     expect(await within(dialog).findByText("Your day is clear.")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Review draft" }));
-    await waitFor(() => expect(mock.draftEmail).toHaveBeenCalledTimes(1));
-    expect(mock.draftEmail.mock.calls[0]![1]).toMatchObject({ opening: { start_at: "2030-10-15T00:00:00.000Z", end_at: "2030-10-16T00:00:00.000Z" } });
+    const draft = await screen.findByRole("dialog", { name: "Mail draft" });
+    expect(reviewProposal).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({
+      start_at: "2030-10-15T00:00:00.000Z", end_at: "2030-10-16T00:00:00.000Z",
+    }));
+    expect(within(draft).getByLabelText<HTMLTextAreaElement>("Message").value).toContain("Tue 15 Oct (all day)");
+    expect(mock.draftEmail).not.toHaveBeenCalled();
   });
 
-  it("will not hold a day that is taken or could not be read, or the day they already asked for", async () => {
+  it("will not offer a day that is taken or could not be read, or the day they already asked for", async () => {
     mock.readInvitationDayView.mockImplementation(async ({ date }: { date: string }) =>
       date === "2030-10-15" ? day(date, [{ start: Date.parse(`${date}T15:00:00Z`), end: Date.parse(`${date}T15:30:00Z`) }]) : day(date, [], date !== "2030-10-16"));
     load(allDay());
@@ -165,7 +178,7 @@ describe("an all-day invitation", () => {
     fireEvent.change(within(dialog).getByLabelText("Day"), { target: { value: "2030-10-14" } });
     expect(await within(dialog).findByText("That is the day they asked for. Choose another day.")).toBeInTheDocument();
     expect(review).toBeDisabled();
-    expect(mock.draftEmail).not.toHaveBeenCalled();
+    expect(reviewProposal).not.toHaveBeenCalled();
   });
 
   it("does not offer a single day in answer to several", async () => {

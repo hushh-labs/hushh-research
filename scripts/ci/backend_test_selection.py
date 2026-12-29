@@ -502,18 +502,50 @@ def whole_manifest(root: Path, reason: str) -> Selection:
     return _selection("all", reason, (x.strip() for x in lines if x.strip() and not x.lstrip().startswith("#")))
 
 
-def _entries(text: str) -> list[str]:
-    return [x.strip() for x in text.splitlines() if x.strip() and not x.lstrip().startswith("#")]
+def read_base_manifest(path: str | None) -> str | None:
+    try:
+        return Path(path).read_bytes().decode("utf-8") if path else None
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
-def added_manifest_tests(base: str | None, head: str) -> list[str] | None:
-    """Tests a manifest edit adds, or None when it does anything but add."""
-    if base is None:
+def added_manifest_tests(
+    base: str | None, head: str, *, changed: Sequence[str] | None = None, root: Path | None = None
+) -> list[str] | None:
+    """Strict raw-line test additions to the manifest, or None on any other edit."""
+    if not base or not head or "\r" in base + head or base.endswith("\n") != head.endswith("\n"):
         return None
-    before, after = _entries(base), _entries(head)
-    if not before or [test for test in after if test in set(before)] != before:
+    before, after = base.removesuffix("\n").split("\n"), head.removesuffix("\n").split("\n")
+    if not any(x.strip() and not x.lstrip().startswith("#") for x in before):
         return None
-    return [test for test in after if test not in set(before)]
+    idx, inserted = 0, []
+    for line in after:
+        if idx < len(before) and line == before[idx]:
+            idx += 1
+        else:
+            inserted.append(line)
+    if idx != len(before) or not inserted:
+        return None
+    before_set = {x.strip() for x in before}
+    changed_set = None if changed is None else set(changed)
+    tests_root = (root / PROTOCOL / "tests").resolve() if root is not None else None
+    seen: set[str] = set()
+    for line in inserted:
+        p = PurePosixPath(line)
+        if line != line.strip() or any(c.isspace() or c in "\\\x00" for c in line):
+            return None
+        if not line.startswith("tests/") or p.suffix != ".py" or ".." in p.parts:
+            return None
+        if p.as_posix() != line or line in before_set or line in seen:
+            return None
+        if changed_set is not None and f"{PROTOCOL}/{line}" not in changed_set:
+            return None
+        if root is not None and tests_root is not None:
+            t = root / PROTOCOL / line
+            if not t.is_file() or t.is_symlink() or not t.resolve().is_relative_to(tests_root):
+                return None
+        seen.add(line)
+    return inserted
 
 
 def lane_outputs(result: Selection, database_lane: str) -> dict[str, str]:
@@ -543,7 +575,8 @@ def select(
         return whole_manifest(root, "changed-file inventory unavailable or truncated")
     try:
         if MANIFEST in changed:
-            added = added_manifest_tests(base_manifest, (root / MANIFEST).read_text(encoding="utf-8"))
+            head_manifest = (root / MANIFEST).read_bytes().decode("utf-8")
+            added = added_manifest_tests(base_manifest, head_manifest, changed=changed, root=root)
             if added is not None:
                 # A pure addition affects only the tests it names.
                 changed = [p for p in changed if p != MANIFEST] + [f"{PROTOCOL}/{test}" for test in added]
@@ -561,10 +594,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--base-manifest", help="the manifest on the base commit, when it is known")
     parser.add_argument("--database-lane", choices=("true", "false"))
     args = parser.parse_args(argv)
-    try:
-        base_manifest = Path(args.base_manifest).read_text(encoding="utf-8") if args.base_manifest else None
-    except OSError:
-        base_manifest = None
+    base_manifest = read_base_manifest(args.base_manifest)
     try:
         raw = Path(args.changed_files).read_text(encoding="utf-8")
     except OSError:

@@ -122,6 +122,7 @@ def fingerprint(identity: str) -> str:
         "requester",
         "reschedule_missed",
         "request_type",
+        "meeting_proposal",
         "delegated_event",
         "commitment",
         "commitment_confidence",
@@ -215,6 +216,16 @@ def _retry_due(retry: dict[str, Any] | None, now: float) -> bool:
     )
 
 
+def _legacy_meeting(card: dict, ask: dict) -> bool:
+    return (
+        not card.get("_meeting_proposals_checked")
+        and ask.get("status") == "open"
+        and ask.get("kind") == "reply"
+        and ask.get("request_type") == "meeting_request"
+        and "meeting_proposal" not in ask
+    )
+
+
 def _needs_qualification(entry: list[Any]) -> bool:
     """Re-read only legacy open requests whose eligibility was never recorded.
 
@@ -224,6 +235,7 @@ def _needs_qualification(entry: list[Any]) -> bool:
         ask.get("status") == "open"
         and (
             (not card.get("_commitments_checked") and "auto_track" not in ask)
+            or _legacy_meeting(card, ask)
             or (
                 not card.get("_request_types_checked")
                 and ask.get("kind") == "reply"
@@ -242,7 +254,11 @@ def _review_only(card: dict) -> dict:
     return {
         **card,
         "obligations": [
-            {key: value for key, value in ask.items() if key not in ("auto_track", "request_type")}
+            {
+                key: value
+                for key, value in ask.items()
+                if key not in ("auto_track", "request_type", "meeting_proposal")
+            }
             for ask in card["obligations"]
         ],
     }
@@ -504,6 +520,20 @@ class MailboxLedger:
             "recovering": bool(held) and all(_still_retried(retry, now) for retry in held),
         }
 
+    def queue_legacy_meetings(self, now: float) -> None:
+        """Use the normal grouped read budget, without disturbing pending retries or history."""
+        for thread, entry in self.threads.items():
+            if (
+                entry[4] is None
+                and thread not in self.waiting
+                and any(
+                    _legacy_meeting(card, ask)
+                    for card in entry[2]
+                    for ask in card.get("obligations") or []
+                )
+            ):
+                self.hold(thread, 0, now)
+
     def due_again(self, now: float) -> list[str]:
         """Retry due failures and reassess legacy open commitments on the same bounded path."""
         return [
@@ -692,7 +722,12 @@ class MailboxLedger:
             signature,
             now,
             [
-                {**_stored(item), "_commitments_checked": True, "_request_types_checked": True}
+                {
+                    **_stored(item),
+                    "_commitments_checked": True,
+                    "_request_types_checked": True,
+                    "_meeting_proposals_checked": True,
+                }
                 for item in attention
             ],
             [_stored(item) for item in updates],
@@ -1037,6 +1072,7 @@ def _shown(item: dict) -> dict:
             "_at",
             "_commitments_checked",
             "_request_types_checked",
+            "_meeting_proposals_checked",
             *mail_repeats.PRIVATE_KEYS,
         )
     }

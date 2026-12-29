@@ -104,13 +104,24 @@ afterEach(() => {
   publishValidatedAuthSessionOwner(null);
 });
 
-describe("EmailOptInBanner (Option 1 floating top-center frosted glass pill)", () => {
-  it("renders a single-line toggle-free floating pill without h2 and dismisses on X with ZERO write requests", async () => {
+describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass card)", () => {
+  it("renders benefit-led 2-line copy without h2 or weak optional phrasing and dismisses on X with ZERO write requests", async () => {
     render(<EmailOptInBanner />);
 
     const banner = await screen.findByTestId("one-email-optin-banner");
     expect(banner).toBeInTheDocument();
-    expect(screen.getByText("Email reminders?")).toBeInTheDocument();
+    expect(
+      screen.getByText("Never miss urgent requests or expiring shares"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Get instant email alerts for pending requests & invites — turn off anytime.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Email alerts for requests & invites — turn off anytime."),
+    ).toBeInTheDocument();
+    expect(banner.textContent).not.toMatch(/optional|backup/i);
     // Never render a bare <h2> (globals.css locks bare h2 to title2 !important)
     expect(banner.querySelector("h2")).toBeNull();
     expect(screen.queryAllByRole("switch")).toHaveLength(0);
@@ -120,15 +131,15 @@ describe("EmailOptInBanner (Option 1 floating top-center frosted glass pill)", (
     );
 
     // Clicking dismiss closes the overlay with ZERO write requests
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss email reminders prompt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss email alerts prompt" }));
     expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     expect(mocks.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
 
-  it("opts into action reminders only on explicit Allow emails tap and dismisses cleanly", async () => {
+  it("opts into action reminders only on explicit Turn on tap and dismisses cleanly", async () => {
     render(<EmailOptInBanner />);
 
-    const allowBtn = await screen.findByRole("button", { name: "Allow emails" });
+    const allowBtn = await screen.findByRole("button", { name: "Turn on email alerts" });
     expect(allowBtn).toBeEnabled();
 
     mocks.fetch.mockResolvedValueOnce(
@@ -207,6 +218,32 @@ describe("EmailOptInBanner (Option 1 floating top-center frosted glass pill)", (
     expect(banner.className).toContain("pointer-events-auto");
   });
 
+  it("floats 8px below the measured top app shell so it never overlaps the Online badge or Avatar", async () => {
+    const topShell = document.createElement("div");
+    topShell.setAttribute("data-testid", "app-top-shell-layout");
+    topShell.getBoundingClientRect = () =>
+      ({
+        top: 0,
+        left: 0,
+        right: 1280,
+        bottom: 60,
+        width: 1280,
+        height: 60,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.appendChild(topShell);
+
+    try {
+      render(<EmailOptInBanner />);
+      const overlay = await screen.findByTestId("one-email-optin-overlay");
+      expect(overlay.style.top).toBe("68px");
+    } finally {
+      topShell.remove();
+    }
+  });
+
   it("unmounts its floating portal immediately when the retained Dashboard tab goes inactive", async () => {
     const { rerender } = render(
       <RetainedTabActiveProvider active={true}>
@@ -278,7 +315,7 @@ describe("EmailOptInBanner (Option 1 floating top-center frosted glass pill)", (
   it("stays open with an alert and does not dismiss when saving fails", async () => {
     render(<EmailOptInBanner />);
 
-    const allowBtn = await screen.findByRole("button", { name: "Allow emails" });
+    const allowBtn = await screen.findByRole("button", { name: "Turn on email alerts" });
     mocks.fetch.mockResolvedValueOnce(jsonResponse({ detail: "Backend unavailable" }, 503));
     fireEvent.click(allowBtn);
 

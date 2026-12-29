@@ -11,6 +11,7 @@ import {
   MediumRowLabel,
   SectionLabel,
 } from "@/components/app-ui/typography";
+import { goalHref } from "@/lib/goals/goal-navigation";
 import { normalizeTodoDate, taskSort, TODO_SOURCE_LABELS, type TodoItem } from "@/lib/todos/todo-list-model";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import { cn } from "@/lib/utils";
@@ -134,7 +135,7 @@ function CircularCheckbox({
         hapticTick();
         onChange();
       }}
-      className="group/todo-check h-10 w-10 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent disabled:cursor-wait"
+      className="group/todo-check h-11 w-11 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:cursor-wait"
     >
       {checked ? (
         <span
@@ -202,6 +203,7 @@ function useRowSwipe({
 
 export function TodoRow({
   task,
+  parentGoal,
   saving,
   readOnly = false,
   onToggle,
@@ -209,6 +211,7 @@ export function TodoRow({
   onOpen,
 }: {
   task: TodoItem;
+  parentGoal?: { id: string; title: string };
   saving: boolean;
   readOnly?: boolean;
   onToggle: (task: TodoItem, complete: boolean) => void;
@@ -239,7 +242,7 @@ export function TodoRow({
       >
         <div className="min-w-0">
           <MediumRowLabel
-            as="h3"
+            as={onOpen ? "div" : "h3"}
             data-profile-role="name"
             className={cn(
               "break-words [overflow-wrap:anywhere]",
@@ -249,7 +252,7 @@ export function TodoRow({
             {onOpen ? (
               <button
                 type="button"
-                className="min-h-10 w-full py-1.5 text-left"
+                className="min-h-10 w-full rounded-md py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
                 disabled={saving}
                 onClick={() => onOpen(task)}
               >
@@ -259,8 +262,19 @@ export function TodoRow({
               <span className="block py-2">{task.title}</span>
             )}
           </MediumRowLabel>
-          {time || source || task.link ? (
+          {parentGoal || time || source || task.link ? (
             <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 pb-0.5">
+              {parentGoal ? (
+                <Link
+                  href={goalHref(parentGoal.id)}
+                  data-profile-role="description"
+                  aria-label={`Goal: ${parentGoal.title}`}
+                  className="inline-flex max-w-[220px] items-center gap-1.5 rounded-full bg-[color:var(--app-neutral-fill)] px-2 py-0.5 text-one-caption font-medium text-[color:var(--app-secondary-label)] transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                >
+                  <span className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)]" aria-hidden="true" />
+                  <span className="truncate">{parentGoal.title}</span>
+                </Link>
+              ) : null}
               {time ? (
                 <CaptionText
                   data-profile-role="description"
@@ -319,7 +333,7 @@ export function TodoRow({
             </HelperText>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
+        <div className="flex shrink-0 items-center">
           <CircularCheckbox
             checked={task.status === "done"}
             disabled={saving || readOnly}
@@ -327,7 +341,7 @@ export function TodoRow({
             onChange={() => onToggle(task, task.status !== "done")}
           />
           <ShellActionSurface
-            className="h-10 w-10 shrink-0 !border-transparent !bg-transparent text-muted-foreground !shadow-none hover:!bg-destructive/10 hover:text-destructive"
+            className="h-11 w-11 shrink-0 !border-transparent !bg-transparent text-muted-foreground !shadow-none hover:!bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
             aria-label={`Delete ${task.title}`}
             onClick={(event) => onDelete(task, event.currentTarget)}
             disabled={saving || readOnly}
@@ -342,6 +356,7 @@ export function TodoRow({
 
 export function TodoRows({
   tasks,
+  goalByTaskId,
   savingTaskIds,
   readOnly = false,
   workspaceGroups = false,
@@ -351,6 +366,7 @@ export function TodoRows({
   onOpen,
 }: {
   tasks: TodoItem[];
+  goalByTaskId?: ReadonlyMap<string, { id: string; title: string }>;
   workspaceGroups?: boolean;
   hideGroupHeaders?: boolean;
   savingTaskIds: ReadonlySet<string>;
@@ -397,6 +413,7 @@ export function TodoRows({
               <TodoRow
                 key={task.id}
                 task={task}
+                parentGoal={goalByTaskId?.get(task.id)}
                 saving={savingTaskIds.has(task.id)}
                 readOnly={readOnly}
                 onToggle={onToggle}
@@ -430,6 +447,7 @@ export function TodoRows({
               <TodoRow
                 key={task.id}
                 task={task}
+                parentGoal={goalByTaskId?.get(task.id)}
                 saving={savingTaskIds.has(task.id)}
                 readOnly={readOnly}
                 onToggle={onToggle}

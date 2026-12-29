@@ -994,7 +994,7 @@ describe("Connect — People", () => {
     expect(viewTabs[1]).toHaveTextContent("Find people");
     expect(screen.getByRole("tab", { name: /^Connections$/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Find people" })).toHaveAttribute("aria-selected", "false");
-    expect(screen.getByLabelText("Search my connections by name, email or phone")).toBeVisible();
+    expect(screen.getByLabelText("Search my connections by name or mail")).toBeVisible();
     fireEvent.click(screen.getByRole("tab", { name: "Find people" }), { button: 0, ctrlKey: false });
     await screen.findByText("Person 0");
     expect(screen.getByLabelText("Search people")).toBeVisible();
@@ -1007,14 +1007,20 @@ describe("Connect — People", () => {
     const filters = within(screen.getByRole("group", { name: "Filter people search" }));
     const field = screen.getByLabelText("Search people");
     expect(filters.getByRole("button", { pressed: true })).toHaveTextContent("All");
-    for (const [label, hint] of [
-      ["Name", "Search by first or last name"],
-      ["Phone or email", "Search by phone number or email"],
-      ["All", "Search by partial name, phone, or email"],
-    ]) {
+    expect(field).toHaveAttribute("placeholder", "Search by name or mail");
+    fireEvent.change(field, { target: { value: "Avery" } });
+    for (const [label, hint, filter] of [
+      ["Name", "Search by name", { nameOnly: true }],
+      ["Mail", "Search by mail", { mailOnly: true }],
+      ["All", "Search by name or mail", {}],
+    ] as const) {
+      mocks.searchDirectory.mockClear();
       fireEvent.click(filters.getByRole("button", { name: label }));
       expect(filters.getByRole("button", { pressed: true })).toHaveTextContent(label);
       expect(field).toHaveAttribute("placeholder", hint);
+      await waitFor(() => expect(mocks.searchDirectory).toHaveBeenLastCalledWith(
+        expect.objectContaining({ query: "Avery", typedSearch: true, page: 1, ...filter }),
+      ));
     }
   });
 
@@ -1023,7 +1029,7 @@ describe("Connect — People", () => {
     render(<ConnectPageClient />);
     fireEvent.change(screen.getByLabelText("Search people"), { target: { value: "Avery" } });
     fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
-    fireEvent.change(screen.getByLabelText("Search my connections by name, email or phone"), { target: { value: "Rao" } });
+    fireEvent.change(screen.getByLabelText("Search my connections by name or mail"), { target: { value: "Rao" } });
     await waitFor(() => expect(mocks.listConnectionsPage).toHaveBeenCalledWith(expect.objectContaining({ query: "Rao", audience: "all", page: 1 })));
     fireEvent.click(screen.getByRole("tab", { name: "Find people" }), { button: 0, ctrlKey: false });
     expect(screen.getByLabelText("Search people")).toHaveValue("Avery");
@@ -1166,10 +1172,10 @@ describe("Connect — People", () => {
     mocks.searchParams = new URLSearchParams("tab=all&view=connections&directory=advisors&q=Retained");
     const page = render(<ConnectPageClient />);
     expect(screen.getByRole("tab", { name: /^Connections$/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByLabelText("Search my connections by name, email or phone")).toHaveValue("Retained");
+    expect(screen.getByLabelText("Search my connections by name or mail")).toHaveValue("Retained");
     mocks.searchParams = new URLSearchParams("tab=all&view=connections&directory=advisors&q=Changed");
     page.rerender(<ConnectPageClient />);
-    await waitFor(() => expect(screen.getByLabelText("Search my connections by name, email or phone")).toHaveValue("Changed"));
+    await waitFor(() => expect(screen.getByLabelText("Search my connections by name or mail")).toHaveValue("Changed"));
     expect(screen.getByRole("tab", { name: /^Connections$/ })).toHaveAttribute("aria-selected", "true");
   });
 
@@ -1883,7 +1889,7 @@ describe("Connect — People", () => {
     // The empty-query description disappearing is the unambiguous signal that
     // this is no longer the bounded discovery surface.
     await waitFor(() =>
-      expect(screen.queryByText("Find by name, email or phone.")).toBeNull(),
+      expect(screen.queryByText("Find by name or mail.")).toBeNull(),
     );
     expect(screen.queryByLabelText("People per page")).toBeNull();
   });
@@ -2886,7 +2892,7 @@ describe("Connect — People", () => {
     expect(screen.getByText("1 RIA")).toBeTruthy();
     expect(screen.getByText("Verified Adviser")).toBeTruthy();
     expect(screen.queryByText("Ordinary Person")).toBeNull();
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search my connections by name, email or phone" }), { target: { value: "Verified" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search my connections by name or mail" }), { target: { value: "Verified" } });
     await waitFor(() => expect(mocks.listConnectionsPage).toHaveBeenLastCalledWith(expect.objectContaining({ query: "Verified", audience: "ria" })));
     expect(screen.getByText("Verified Adviser")).toBeTruthy();
     expect(screen.queryByText("Ordinary Person")).toBeNull();
@@ -3386,7 +3392,7 @@ describe("Connect — inviting someone who is not on One yet", () => {
     fireEvent.click(await screen.findByText("Invite them to One"));
 
     await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith("Invite link copied.", { className: connectTypography.toast }),
+      expect(mocks.toastSuccess).toHaveBeenCalledWith("Link copied.", { className: connectTypography.toast }),
     );
   });
 
@@ -3560,7 +3566,7 @@ describe("Connect — Circles", () => {
 
     // The default is not written to the URL on mount: doing that would eat one
     // router.back() step for every arrival.
-    expect(screen.getByLabelText("Search my connections by name, email or phone")).toBeVisible();
+    expect(screen.getByLabelText("Search my connections by name or mail")).toBeVisible();
     // Both surfaces live in one swipeable pager (as Finance and Consent do);
     // the one the URL did not ask for is present but inert and hidden.
     const circles = screen.getByTestId("connect-circles-tab");
@@ -4218,7 +4224,7 @@ describe("Connect saved search isolation", () => {
     const view = render(<ConnectPageClient />);
     fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
     await screen.findByText("Browse friend");
-    const field = screen.getByLabelText("Search my connections by name, email or phone");
+    const field = screen.getByLabelText("Search my connections by name or mail");
     fireEvent.change(field, { target: { value: "A" } });
     await screen.findByText("A result");
     fireEvent.click(screen.getByRole("button", { name: "Load more connections" }));
@@ -4252,7 +4258,7 @@ describe("Connect saved view entry and removal", () => {
     mocks.listConnectionsPage.mockImplementation(async options => ({ items: options.query ? [{ connectionId: "off-page-id", userId: "off-page-user", displayName: "Searched Friend" }] : [], page: 1, hasMore: false, totalCount: options.query ? 1 : 0, audience: "all" }));
     render(<ConnectPageClient />);
     fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
-    fireEvent.change(screen.getByLabelText("Search my connections by name, email or phone"), { target: { value: "Searched" } });
+    fireEvent.change(screen.getByLabelText("Search my connections by name or mail"), { target: { value: "Searched" } });
     const searchedTrigger = await screen.findByRole("button", { name: "Options for Searched Friend" });
     fireEvent.keyDown(searchedTrigger, { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove connection" }));

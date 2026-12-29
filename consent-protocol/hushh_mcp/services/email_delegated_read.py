@@ -57,6 +57,7 @@ from hushh_mcp.services.mail_search_answer import (
     email_line,
     fact_cards,
 )
+from hushh_mcp.services.mail_search_pages import MailSearchPlace, progress_line, search_place
 from hushh_mcp.services.owner_time import owner_zone
 
 logger = logging.getLogger(__name__)
@@ -136,6 +137,8 @@ class MailReadPlan(BaseModel):
         "read_message",
         "read_thread",
         "read_offered",
+        # The next page of the mail just listed. The server holds where that list stopped.
+        "next_results",
         "analyze_mail",
         # A receipts, invoices or spending question. One answers it with its own
         # receipt functions; this specialist reads nothing for it.
@@ -194,6 +197,8 @@ class MailReadOffer(BaseModel):
     created_at_ms: int = Field(ge=1)
     selected_ordinal: int | None = Field(default=None, ge=1, le=50)
     pod_credential_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    #: Where the search behind this list stopped. Absent when it showed everything.
+    search: MailSearchPlace | None = None
 
     @field_validator("ordinal_accounts")
     @classmethod
@@ -293,6 +298,8 @@ def make_mail_read_offer(raw: Any, *, owner_id: str, conversation_id: str) -> di
     raw_accounts = raw.get("ordinal_accounts")
     if isinstance(raw_accounts, list) and raw_accounts:
         payload["ordinal_accounts"] = raw_accounts
+    if raw.get("search"):
+        payload["search"] = raw["search"]
     try:
         offer = MailReadOffer.model_validate(payload)
     except (ValidationError, TypeError, ValueError):
@@ -302,6 +309,8 @@ def make_mail_read_offer(raw: Any, *, owner_id: str, conversation_id: str) -> di
         dumped.pop("thread_ids", None)
     if not dumped.get("ordinal_accounts"):
         dumped.pop("ordinal_accounts", None)
+    if not dumped.get("search"):
+        dumped.pop("search", None)
     return dumped
 
 
@@ -411,6 +420,8 @@ def _epoch_date_terms(query: str, zone: ZoneInfo) -> str:
 _BRACKETS = re.compile(r"[(){}]")
 _EXCLUDED_GROUP = re.compile(r"(?<!\S)-(?:[A-Za-z_]+:)?[({][^(){}]*[)}]")
 _QUERY_TERM = re.compile(r"(-?)(?:([A-Za-z_]+):)?(\"[^\"]*\"|\S+)")
+#: The most emails one listing reads. The rest are the next page.
+MAX_LISTED = 25
 #: What a read left out. Code tells the owner, so the model that writes the answer never sees it.
 _READER_NOTES = frozenset({"coverage", "metadata_only", "one_page_only", "truncated"})
 #: Reads that look for mail the person described.
@@ -1106,6 +1117,8 @@ async def run_delegated_mail_read(
     current_offer = current_mail_read_offer(
         read_offer, owner_id=user_id, conversation_id=conversation_id
     )
+    # Only typed chat keeps a place, so only it can go on from one.
+    next_page = current_offer.search if current_offer and receipt_reads else None
     stage = "planning"
     analysis_categories: tuple[AnalysisCategory, ...] = ()
     started = time.monotonic()
@@ -1154,6 +1167,11 @@ async def run_delegated_mail_read(
                                     "offered_message_count": (
                                         len(current_offer.message_ids) if current_offer else 0
                                     ),
+                                    **(
+                                        {"last_list": {"searched_for": next_page.queries}}
+                                        if next_page
+                                        else {}
+                                    ),
                                     **({"mailboxes": addresses} if addresses else {}),
                                     **time_context,
                                 },
@@ -1170,6 +1188,12 @@ async def run_delegated_mail_read(
                 return _result(
                     conversation_id,
                     plan.clarification or "What would you like to find in your inbox?",
+                    "input_required",
+                )
+            if plan.operation == "next_results" and (next_page is None or current_offer is None):
+                return _result(
+                    conversation_id,
+                    "I don't have a list to continue. What should I look for in your mail?",
                     "input_required",
                 )
             if plan.operation == "use_receipt_functions":
@@ -1275,6 +1299,8 @@ async def run_delegated_mail_read(
                     read_account, only_mailbox = "", {"mailbox": held_in}
                 selected_ordinal = plan.ordinal
                 operation = "read_message_by_id"
+            elif operation == "next_results":
+                pass  # What to search for is in the place that was kept, never in the plan.
             elif plan.ordinal is not None or plan.target_origin == "offered":
                 # An ordinal on another operation cannot turn into a fresh search.
                 raise GmailMetadataError("invalid_argument")
@@ -1282,7 +1308,7 @@ async def run_delegated_mail_read(
                 if not plan.categories or len(set(plan.categories)) != len(plan.categories):
                     raise GmailMetadataError("invalid_argument")
                 analysis_categories = tuple(plan.categories)
-            elif plan.categories:
+            elif plan.categories and operation != "next_results":
                 raise GmailMetadataError("invalid_argument")
             if operation == "search_inbox" and not plan.query.strip():
                 # A search with no criteria is a request for the newest inbox
@@ -1303,6 +1329,7 @@ async def run_delegated_mail_read(
                     "Do you mean your newest email, or one from the list I showed you?",
                     "input_required",
                 )
+            continued = operation == "next_results" and next_page is not None
             arguments: dict[str, Any] = {"mailbox": read_mailbox if read_ids else plan.mailbox}
             if read_ids:
                 operation = "read_message_by_id"
@@ -1316,14 +1343,33 @@ async def run_delegated_mail_read(
                 if not plan.query:
                     arguments["query"] = "newer_than:7d (category:primary OR is:important)"
             elif operation != "read_thread":
-                arguments["limit"] = plan.limit or 10
+                arguments["limit"] = min(plan.limit or 10, MAX_LISTED)
+            if continued and next_page and current_offer:
+                # The same search in the same mail. The plan says only that they want more of it.
+                operation = "search_inbox" if next_page.queries else "list_recent"
+                arguments["mailbox"] = current_offer.mailbox
+                arguments["skip_ids"] = next_page.shown
+                if next_page.queries:
+                    arguments["query"] = next_page.queries[0]
+                if next_page.queries[1:]:
+                    arguments["also_find"] = next_page.queries[1:]
+                if next_page.account and not only_mailbox:
+                    only_mailbox = {"mailbox": next_page.account}
+                if len(boxes) < 2 and not current_offer.ordinal_accounts:
+                    read_account = current_offer.account
             if (
                 operation in {"search_inbox", "read_message", "read_thread", "analyze_mail"}
                 and plan.query
+                and not continued
             ):
                 arguments["query"] = _epoch_date_terms(plan.query, zone)
             others = [q for q in plan.also_find if q.strip()]
-            if others and operation in {"search_inbox", "read_message"} and plan.query:
+            if (
+                others
+                and operation in {"search_inbox", "read_message"}
+                and plan.query
+                and not continued
+            ):
                 arguments["also_find"] = [_epoch_date_terms(q, zone) for q in others]
             reader = reader_factory(
                 gmail=gmail,
@@ -1395,6 +1441,7 @@ async def run_delegated_mail_read(
                     if (
                         not metadata["untrusted_external_content"]
                         and operation in _FINDS
+                        and not continued
                         and (wider := _broader_query(str(arguments.get("query") or "")))
                         and (wider, "anywhere") != (arguments["query"], arguments["mailbox"])
                     ):
@@ -1550,6 +1597,17 @@ async def run_delegated_mail_read(
                 coverage.update(
                     cited=0, summarized=0, plan_source="offer" if read_ids else "planner"
                 )
+                if next_page and continued and current_offer:
+                    # The list on screen stays, now without a next page.
+                    listed = current_offer.model_copy(update={"search": None})
+                    return _result(
+                        conversation_id,
+                        "That's all of them." + _mailbox_note(coverage),
+                        "ok",
+                        metadata_only=metadata["metadata_only"],
+                        coverage=coverage,
+                        offer=listed.model_dump(mode="json"),
+                    )
                 text = "I did not find any matching mail in the messages checked."
                 if broadened:
                     text += " I also tried a broader search."
@@ -1641,8 +1699,66 @@ async def run_delegated_mail_read(
                     for row, place in zip(rows, places, strict=True)
                 ]
             searches = [str(arguments.get("query") or ""), *arguments.get("also_find", [])]
-            if all(map(asks_for_files, searches)):
-                # Gmail returned only emails with a file. The rows alone do not say so.
+            seen = next_page.shown if next_page and continued else []
+
+            def place_after(passed: int) -> dict[str, Any]:
+                """Where this list stops once its first ``passed`` rows were shown."""
+                if not links_added or operation not in {"search_inbox", "list_recent"}:
+                    return {}
+                left = {
+                    **coverage,
+                    "more_to_show": coverage.get("more_to_show") or passed < len(rows),
+                }
+                place = search_place(
+                    left, searches, only_mailbox.get("mailbox", ""), [*seen, *offered_ids[:passed]]
+                )
+                return {"search": place} if place else {}
+
+            if continued and len(offered_ids) == len(rows):
+                # The next page is a list and nothing to interpret, so code writes it at once.
+                await reader.require_current()
+                page = list(enumerate(rows, 1))[:MAX_LINKED]
+                counted = {**coverage, "cited": len(page), "summarized": 0}
+                counted["plan_source"] = "offer"
+                more = place_after(len(page))
+                progress = progress_line(
+                    {**coverage, "more_to_show": bool(more) or coverage.get("more_to_show")},
+                    before=len(seen),
+                    passed=len(page),
+                    listed=len(page),
+                )
+                lines = [email_line(row, n, zone, here=bool(places[n - 1])) for n, row in page]
+                held = list(_ordinal_accounts(reader))
+                text = f"Here are the next {len(lines)}:" if len(lines) > 1 else "Here's one more:"
+                text += _listed(lines) + (f"\n\n{progress}" if progress else "")
+                following = _result(
+                    conversation_id,
+                    text + _mailbox_note(coverage),
+                    "ok",
+                    sources=[
+                        {"source_ref": f"mail:{n}", "label": "Mail", "kind": "metadata"}
+                        for n, _ in page
+                    ],
+                    truncated=metadata["truncated"],
+                    metadata_only=metadata["metadata_only"],
+                    items=rows,
+                    coverage=counted,
+                    offer={
+                        "message_ids": list(offered_ids),
+                        **({"ordinal_accounts": held} if held else {}),
+                        "account": reader.account,
+                        "mailbox": arguments["mailbox"],
+                        **owner_source,
+                        **more,
+                    },
+                )
+                following["rows"] = _mail_rows({n: places[n - 1] for n, _ in page})
+                following["reading_is_all"] = plan.reading_is_all
+                following["more_mail"] = bool(more)
+                return following
+            if operation != "read_thread" and all(map(asks_for_files, searches)):
+                # Gmail returned only emails with a file. The rows alone do not say so. A conversation
+                # is found by one email in it, so its other emails may have none.
                 evidence["untrusted_external_content"] = [
                     {**row, "has_attachment": True}
                     for row in evidence["untrusted_external_content"]
@@ -1774,8 +1890,22 @@ async def run_delegated_mail_read(
                     for number, n in numbered.items()
                 ]
                 text += _listed([line for line in lines if line])
-                if operation != "read_thread" and len(cited) > len(shown):
-                    text += f"\n\nThese are the first {len(shown)} of {len(cited)}."
+            passed = shown[-1] if len(cited) > len(shown) else len(rows)
+            more = {} if read_ids else place_after(passed)
+            progress = (
+                progress_line(
+                    {**coverage, "more_to_show": bool(more)},
+                    before=0,
+                    passed=passed,
+                    listed=len(numbered),
+                )
+                if more
+                else ""
+            )
+            if progress:
+                text += f"\n\n{progress}"
+            elif numbered and operation != "read_thread" and len(cited) > len(shown):
+                text += f"\n\nThese are the first {len(shown)} of {len(cited)}."
             matches_cut = bool(coverage.get("matches_beyond_page") or coverage.get("items_omitted"))
             text_cut = bool(coverage.get("content_shortened"))
             if not coverage.get("operation") and metadata["truncated"]:
@@ -1784,7 +1914,7 @@ async def run_delegated_mail_read(
                 # rather than dropping it, which would read as a complete result.
                 matches_cut = bool(metadata["metadata_only"])
                 text_cut = not metadata["metadata_only"]
-            if matches_cut:
+            if matches_cut and not progress:
                 text += (
                     "\n\nThe oldest messages in this conversation were left out."
                     if operation == "read_thread"
@@ -1824,6 +1954,11 @@ async def run_delegated_mail_read(
                         **owner_source,
                         **({"thread_ids": kept.thread_ids} if kept else {}),
                         **({"selected_ordinal": selected} if selected else {}),
+                        **(
+                            {"search": kept.search.model_dump(mode="json")}
+                            if kept and kept.search
+                            else more
+                        ),
                     }
                     if offered_ids
                     else None
@@ -1839,6 +1974,7 @@ async def run_delegated_mail_read(
             )
             found["rows"] = _mail_rows({number: places[n - 1] for number, n in numbered.items()})
             found["reading_is_all"] = plan.reading_is_all
+            found["more_mail"] = bool(more)
             found["drive_links"] = drive_links(rows[n - 1] for n in cited)
             return found
     except GmailMetadataError as exc:

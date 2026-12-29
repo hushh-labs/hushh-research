@@ -23,7 +23,10 @@ from hushh_mcp.services.actor_identity_service import ActorIdentityService
 
 logger = logging.getLogger(__name__)
 
-CONSENT_VERSION = "public_profile_discovery_v2"
+# Raise this whenever the wording a person agrees to changes. The version they saw is
+# saved with their agreement. v2 stays accepted for apps that have not refreshed yet.
+CONSENT_VERSION = "public_profile_discovery_v3"
+ACCEPTED_CONSENT_VERSIONS = frozenset({CONSENT_VERSION, "public_profile_discovery_v2"})
 MAX_FINDINGS = 80
 MAX_PROFILE_TEXT = 1200
 SCAN_TIMEOUT_SECONDS = 45 * 60
@@ -473,7 +476,7 @@ class PublicProfileDiscoveryService:
         external_phone_consent: bool = False,
     ) -> dict[str, Any]:
         self._require_enabled(user_id)
-        if consent is not True or consent_version != CONSENT_VERSION:
+        if consent is not True or consent_version not in ACCEPTED_CONSENT_VERSIONS:
             raise ProfileDiscoveryError(
                 "consent_required", "Public-web discovery requires your explicit consent.", 422
             )

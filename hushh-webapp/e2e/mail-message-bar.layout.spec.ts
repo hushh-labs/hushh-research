@@ -19,15 +19,16 @@ test.beforeAll(async () => {
 test.afterAll(() => fixture?.dispose());
 
 for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
-  test(`no email shows behind, beside or below the bar in Mail at ${width}px in ${theme}`, async ({ page }, info) => {
+  test(`Mail fades out behind the message bar at ${width}px in ${theme}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 844 });
     // The bar's moving light would change the picture on its own.
     await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
     await page.route(/hushh-mark\.png/, (route) => route.fulfill({ path: "public/brand/hushh-mark.png" }));
     await page.route("http://localhost/fixture.js", (route) => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: fixture.script }));
+    // The app turns both fades on while a page is scrolled. This page has no scroll controller, so it does it here.
     await page.route("http://localhost/one/gmail", (route) => route.fulfill({
       contentType: "text/html; charset=utf-8",
-      body: `<!doctype html><html class="${theme}" data-workspace="inbox" data-shell="1"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fixture.css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+      body: `<!doctype html><html class="${theme}" data-workspace="inbox" data-shell="1" style="--infinity-shell-top-edge:1;--infinity-shell-bottom-edge:1"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fixture.css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
     }));
     await page.goto("http://localhost/one/gmail");
     await awaitProductFont(page);
@@ -52,9 +53,13 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
       return last;
     };
     await band(500);
-    const seen = await band(900);
+    // Rows stay drawn and fade with the shared dissolve. No solid block cuts them off.
+    const shown = await band(900);
     await page.screenshot({ path: info.outputPath("scrolled.png") });
-    for (const top of [913, 931, 952]) expect((await band(top)).equals(seen), `the same picture at ${top}`).toBe(true);
+    await list.evaluate((node) => { node.style.opacity = "0"; });
+    const empty = await band(900);
+    await list.evaluate((node) => { node.style.opacity = ""; });
+    expect(shown.equals(empty), "the rows are cut off at the bar").toBe(false);
 
     await band(1_000_000);
     const last = (await list.getByRole("listitem").last().boundingBox())!;

@@ -99,6 +99,13 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
 - An Inbox row shows the newest message that is in the Inbox, so the owner's own
   later reply never moves it out of order. Search shows the newest message of the
   conversation. The count and every action cover the whole conversation in both.
+- An invitation in the Inbox is answered on its row, or in the opened email: **Accept**,
+  **Decline**, then **You accepted** with **Undo**. The buttons appear only when the
+  calendar of that mailbox has the event, within the next 60 days, with the title and
+  time the email shows. An email about one changed date of a series has none. What an
+  invitation overlaps is named beside the buttons. **Accept** waits while a calendar
+  could not be checked. `mail-invitation.test.tsx` and
+  `mail-invitations.layout.spec.ts` check this.
 - An opened email says its subject once, then who sent it, when, and **To me**. A
   message in a thread names its subject only when it changed. The mailbox name
   shows only in All mailboxes.
@@ -138,8 +145,13 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
   a draft that changed by then is not sent. A scheduled draft says so when it is open,
   with the time, and says that send stops before it is changed, sent or deleted here.
   Its entry in Scheduled tasks is cancelled first, and nothing else happens if that
-  fails. If it changed in Gmail after it was scheduled, the window says it will not be
-  sent at that time. A reply draft stays in its thread. Everyone
+  fails. A new time is different: the draft is saved, which already stops the old send,
+  the new time is made, and the old entry is cancelled last, so closing the page midway
+  never ends the old send silently. An old send due within a minute still ends first.
+  Moving to another screen does not stop it, and a failure is said there. The browser
+  asks before it closes the page until that is done. If it changed in Gmail after it was scheduled, the window says it will not be
+  sent at that time. An older agent does not say whether a draft waits, so **Send later**
+  is not offered on one there. A reply draft stays in its thread. Everyone
   on it keeps the name they had. A draft that changed in Gmail is not overwritten: the
   window says so and offers both, **Save mine** or **Open the Gmail version**. A change to the words removes
   formatting the window cannot show; it says so before the first save or send. A

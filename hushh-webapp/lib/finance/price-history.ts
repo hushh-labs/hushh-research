@@ -26,8 +26,10 @@ export function normalizePriceHistory(points: PriceHistoryPoint[]): PriceHistory
 
 export function priceHistoryRanges(points: PriceHistoryPoint[]): PriceRange[] {
   const days = (Date.parse(points.at(-1)?.date ?? "") - Date.parse(points[0]?.date ?? "")) / 86_400_000;
+  // Trading-day 1-year windows routinely span 360-364 calendar days because of
+  // weekend/holiday start/end dates; use 350 days so the 1Y pill is always shown.
   return (["1w", "1m", "3m", "1y"] as const)
-    .filter(range => days >= ({ "1w": 7, "1m": 28, "3m": 90, "1y": 365 })[range]
+    .filter(range => days >= ({ "1w": 7, "1m": 28, "3m": 90, "1y": 350 })[range]
       && slicePriceHistory(points, range).length >= 2);
 }
 

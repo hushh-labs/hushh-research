@@ -123,7 +123,7 @@ export function useCalendarConnectionStatus() {
 // This persistence/lifecycle fixture has no linked Gmail account.
 export function useGmailConnectorStatus() {
   const { providerTasks } = useFixture();
-  return { status: providerTasks ? { connected: true } : null, loadingStatus: false, statusError: null };
+  return { status: { connected: providerTasks }, loadingStatus: false, statusError: null };
 }
 export function getCachedGmailReceipts() {
   return null;
@@ -177,6 +177,9 @@ export const PkmWriteCoordinator = {
       return { success: false, saveState: "failed", fullBlob: {} };
     const plan = await options.build({ currentDomainData: domain });
     domain = plan.domainData;
+    // The switch updates optimistically. Escape is ignored until the write settles.
+    const body = document.body;
+    body.dataset.todoSaves = String(Number(body.dataset.todoSaves ?? "0") + 1);
     return { success: true, saveState: "saved", fullBlob: {} };
   },
 };

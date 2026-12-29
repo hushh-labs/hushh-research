@@ -102,7 +102,7 @@ export async function keepForSending(
   if (!named) return null;
   const kept = await readSavedDraft(box, draft, named, answering, signal).catch(() => null);
   if (!kept) throw new SaveUnconfirmed(content, NOT_FOUND, named);
-  if (kept.read_only) throw new Error(`${readOnlyReason(kept)} Nothing was sent.`);
+  if (kept.read_only) throw new SaveUnconfirmed(content, `${readOnlyReason(kept)} Nothing was sent.`, named);
   // The draft's own copies of the files go out. What the owner chose stays at hand, in case the agent restarts.
   const before = draft.attachments ?? [];
   if (kept.attachments.some((file, index) => file.sha256 !== before[index]?.sha256)) throw new SaveUnconfirmed(content, NOT_FOUND, named);
@@ -115,27 +115,28 @@ export async function keepForSending(
 
 /**
  * That an email waits, for when the app is closed first: only this browser sends it, so it then stays in
- * Drafts and the owner is told so. It holds whose it is and until when, and nothing about the email.
+ * Drafts and the owner is told so. It holds whose it is, until when, and the sealed name of its draft, never mail text.
  */
 const waits = {
-  note(id: string, owner: string, due: number) {
-    try { localStorage.setItem(WAITING + id, JSON.stringify({ owner, due })); } catch { /* Then a closed app cannot say it. */ }
+  note(id: string, owner: string, due: number, draft: string) {
+    try { localStorage.setItem(WAITING + id, JSON.stringify({ owner, due, draft })); } catch { /* Then a closed app cannot say it. */ }
   },
   forget(id: string) {
     try { localStorage.removeItem(WAITING + id); } catch { /* Nothing to clear. */ }
   },
-  /** How many of this owner's emails nobody waits for any more, and when to look again for the others. */
-  left(owner: string): { lost: number; again: number | null } {
-    let lost = 0, again: number | null = null;
+  /** The drafts of this owner's emails nobody waits for any more, and when to look again for the others. */
+  left(owner: string): { lost: (string | undefined)[]; again: number | null } {
+    const lost: (string | undefined)[] = [];
+    let again: number | null = null;
     try {
       for (const key of Object.keys(localStorage).filter((name) => name.startsWith(WAITING))) {
-        const row = JSON.parse(localStorage.getItem(key) ?? "null") as { owner?: string; due?: number } | null;
+        const row = JSON.parse(localStorage.getItem(key) ?? "null") as { owner?: string; due?: number; draft?: string } | null;
         if (row && row.owner !== owner) continue;
         // Another tab may still be about to send it.
         const rest = (row?.due ?? 0) + LATE_MS - Date.now();
         if (rest > 0) { again = Math.min(again ?? rest, rest); continue; }
         localStorage.removeItem(key);
-        lost += 1;
+        lost.push(row?.draft);
       }
     } catch { /* Nothing can be said. */ }
     return { lost, again };
@@ -143,25 +144,29 @@ const waits = {
 };
 /** Why an email did not go out has to be readable to its end, so these notices are not cut at two lines. */
 const WHOLE = { title: "line-clamp-none!" };
-type StayedScope = { owner: string; connection?: string };
-/** How many emails the notices below still speak of, by notice, scoped to the owner (and mailbox when known). */
-const inDrafts = new Map<string, { emails: number; scope?: StayedScope }>();
-/** An email went out from Drafts. When it was the last matching one a notice spoke of, that notice is no longer true. */
-function sentFromDrafts(owner: string, connection: string) {
-  const match = [...inDrafts.entries()].find(([, entry]) =>
-    !entry.scope || (entry.scope.owner === owner && (!entry.scope.connection || entry.scope.connection === connection)),
-  );
-  if (!match) return;
-  const [id, entry] = match;
-  if (entry.emails > 1) return void inDrafts.set(id, { ...entry, emails: entry.emails - 1 });
-  inDrafts.delete(id);
-  toast.dismiss(id);
+/** Finds an email whose draft the private agent did not name, in its own mailbox. A hash, so a notice that stays holds no mail text. */
+export async function wordsOf({ connection }: Pick<FollowupMailbox, "connection">, { to, subject, body }: Pick<Draft, "to" | "subject" | "body">) {
+  const words = [connection, to, subject, body].map((text) => text.replace(/\s+/g, " ").trim().toLowerCase()).join("\n");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(words));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+/** The emails the notices below still speak of, by notice: the draft's sealed name, or a hash of its words. */
+const inDrafts = new Map<string, (string | undefined)[]>();
+/** This email went out from Drafts. When it was the last one a notice spoke of, that notice is no longer true. */
+async function sentFromDrafts(email: HeldSend) {
+  const names = [email.kept.draft, await wordsOf(email.box, email.draft)];
+  for (const [id, emails] of inDrafts) {
+    const at = emails.findIndex((one) => one !== undefined && names.includes(one));
+    if (at < 0) continue;
+    const left = emails.toSpliced(at, 1);
+    if (left.length) return void inDrafts.set(id, left);
+    inDrafts.delete(id);
+    return void toast.dismiss(id);
+  }
 }
 /** Says that emails stay in Gmail Drafts, until the owner has read it or sent them from there. */
-export const stayedInDrafts = (message: string, id: string, emails = 1, scope?: StayedScope) => afterUndo(() => {
-  const previous = inDrafts.get(id);
-  const sameScope = previous?.scope?.owner === scope?.owner && previous?.scope?.connection === scope?.connection;
-  inDrafts.set(id, { emails: (sameScope ? previous?.emails ?? 0 : 0) + emails, scope });
+export const stayedInDrafts = (message: string, id: string, emails: (string | undefined)[]) => afterUndo(() => {
+  inDrafts.set(id, [...(inDrafts.get(id) ?? []), ...emails]);
   showStayed(message, id);
 });
 const showStayed = (message: string, id: string) => toast.noticeText(message, {
@@ -174,7 +179,7 @@ export function tellUnsent(owner: string): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const look = () => {
     const { lost, again } = waits.left(owner);
-    if (lost) stayedInDrafts(lost === 1 ? `An email was not sent, because the app was closed first. ${IN_DRAFTS}` : `${lost} emails were not sent, because the app was closed first. They are in your Gmail Drafts.`, "mail-unsent", lost, { owner });
+    if (lost.length) stayedInDrafts(lost.length === 1 ? `An email was not sent, because the app was closed first. ${IN_DRAFTS}` : `${lost.length} emails were not sent, because the app was closed first. They are in your Gmail Drafts.`, "mail-unsent", lost);
     if (again !== null) timer = setTimeout(look, again + 1000);
   };
   look();
@@ -232,15 +237,18 @@ function sendOnLeaving() {
 }
 /** The iPhone app reads this when the owner leaves, and keeps the page awake while it is above zero: see SceneDelegate.swift. */
 const page = globalThis as { mailOnItsWay?: number };
-/** Marks an email on its way, from Send until Gmail has it. Call the result when it is done. */
+/** The browser asks before it closes the page in that time. */
+const leaving = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+/** Marks an email being sent, scheduled, saved or deleted, until Gmail has the answer. Call the result when it is done. */
 export function onItsWay() {
   page.mailOnItsWay = (page.mailOnItsWay ?? 0) + 1;
-  return () => { page.mailOnItsWay! -= 1; };
+  window.addEventListener("beforeunload", leaving);
+  return () => {
+    page.mailOnItsWay! -= 1;
+    if (!page.mailOnItsWay) window.removeEventListener("beforeunload", leaving);
+  };
 }
 let count = 0;
-let stillWaiting = 0;
-/** The browser asks before it closes a page with an email that still waits. */
-const leaving = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
 
 /** Whether this reply, or this Gmail draft, is already on its way out. */
 export const isHeld = (box: FollowupMailbox, email: { answering?: string; draft?: string }) =>
@@ -255,15 +263,8 @@ export function holdSend(email: HeldSend): void {
   const due = Date.now() + HOLD_MS;
   const mark = crypto.randomUUID();
   held.set(id, email);
-  waits.note(mark, email.owner, due);
-  stillWaiting += 1;
-  const arrived = onItsWay();
-  window.addEventListener("beforeunload", leaving);
-  const left = () => {
-    arrived();
-    stillWaiting -= 1;
-    if (!stillWaiting) window.removeEventListener("beforeunload", leaving);
-  };
+  waits.note(mark, email.owner, due, email.kept.draft);
+  const left = onItsWay();
   /** Ends the wait. Only the first caller gets true, so an email is either sent or taken back. */
   const end = () => {
     if (!waiting.delete(id)) return false;
@@ -296,8 +297,9 @@ export function holdSend(email: HeldSend): void {
         onRestaged: (attachments: MailAttachment[]) => { now = { ...now, draft: { ...now.draft, attachments }, kept: { ...now.kept, attachments } as SavedDraft }; },
         onSent: email.onSent && ((source) => email.onSent!(email.draft, source)),
       }, new AbortController().signal);
-      if (email.fromDrafts) sentFromDrafts(email.owner, email.box.connection);
+      if (email.fromDrafts) void sentFromDrafts(email);
       toast(email.said);
+      if (email.answering) for (const tell of replied) tell(email.box, email.answering);
     } catch (cause) {
       notSent(now, sendFailure(cause));
     } finally {
@@ -353,3 +355,10 @@ export const reopened = {
     changed();
   },
 };
+
+const replied = new Set<(box: FollowupMailbox, answering: string) => void>();
+/** Tells an open conversation that a reply to one of its emails has just been sent. */
+export function onReplySent(listener: (box: FollowupMailbox, answering: string) => void): () => void {
+  replied.add(listener);
+  return () => { replied.delete(listener); };
+}

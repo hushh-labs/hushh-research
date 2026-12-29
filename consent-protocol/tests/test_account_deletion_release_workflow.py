@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib.util
 import json
@@ -28,6 +29,20 @@ SCHEDULER_SETUP_SCRIPT = ROOT / "deploy" / "account-deletion" / "setup_cleanup_s
 FENCE_DECISION_SCRIPT = ROOT / "scripts" / "ci" / "account-deletion-fence-decision.py"
 CLOUD_RUN_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "cloud_run"
 CLOUD_SCHEDULER_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "cloud_scheduler"
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@functools.lru_cache(maxsize=None)
+def _load_yaml(path: Path) -> dict:
+    # CSafeLoader/SafeLoader only; never constructs arbitrary Python objects.
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)  # noqa: S506
+
+
+@pytest.fixture(autouse=True)
+def _disable_git_lazy_fetch(monkeypatch) -> None:
+    # Partial CI clones (--filter=blob:none) otherwise contact the promisor
+    # remote when changed_paths checks synthetic absent SHAs.
+    monkeypatch.setenv("GIT_NO_LAZY_FETCH", "1")
 
 
 def _activation_module():
@@ -258,9 +273,7 @@ def test_activation_pins_environment_database_and_retains_failure_receipt(
 
 
 def test_shared_dev_requires_lifecycle_activation_before_healthy_acceptance():
-    workflow = yaml.safe_load(
-        (ROOT / ".github/workflows/deploy-dev-implementation.yml").read_text()
-    )
+    workflow = _load_yaml(ROOT / ".github/workflows/deploy-dev-implementation.yml")
     steps = workflow["jobs"]["deploy"]["steps"]
     by_name = {step.get("name"): step for step in steps}
     activation = by_name["Activate tombstone-aware account deletion"]
@@ -281,11 +294,9 @@ def test_shared_dev_requires_lifecycle_activation_before_healthy_acceptance():
     ("workflow", "prefix"), [("dev", "dev"), ("uat", "uat"), ("production", "prod")]
 )
 def test_every_release_retains_activation_failure_evidence(workflow, prefix):
-    document = yaml.safe_load(
-        (
-            ROOT
-            / f".github/workflows/deploy-{workflow}{'-implementation' if workflow in {'dev', 'uat'} else ''}.yml"
-        ).read_text()
+    document = _load_yaml(
+        ROOT
+        / f".github/workflows/deploy-{workflow}{'-implementation' if workflow in {'dev', 'uat'} else ''}.yml"
     )
     required_if = "always()"
     if workflow == "production":
@@ -305,7 +316,7 @@ def test_every_release_retains_activation_failure_evidence(workflow, prefix):
 
 
 def _workflow_steps() -> list[dict]:
-    workflow = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW_PATH)
     return workflow["jobs"]["deploy"]["steps"]
 
 
@@ -374,7 +385,7 @@ def test_v201_rollout_keeps_deletion_available_only_for_safe_changes() -> None:
         assert not decision.eligible_for_unfenced_release(v201, [changed_path])
 
     for workflow in (WORKFLOW_PATH, ROOT / ".github/workflows/deploy-production.yml"):
-        steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["deploy"]["steps"]
+        steps = _load_yaml(workflow)["jobs"]["deploy"]["steps"]
         by_name = {step.get("name"): step for step in steps}
         assert (
             "account-deletion-fence-decision.py"
@@ -733,9 +744,7 @@ def test_uat_backend_deploy_consumes_the_pinned_digest_without_rebuilding() -> N
     assert 'containers[0].get("image") == expected_image_reference' in readiness_run
     assert "account-deletion-contract" in readiness_run
 
-    image_build = yaml.safe_load(
-        (ROOT / "deploy" / "backend-image.cloudbuild.yaml").read_text(encoding="utf-8")
-    )
+    image_build = _load_yaml(ROOT / "deploy" / "backend-image.cloudbuild.yaml")
     assert image_build["timeout"] == "1800s"
 
 
@@ -751,9 +760,7 @@ def test_uat_backend_deploy_consumes_the_pinned_digest_without_rebuilding() -> N
 def test_prebuilt_backend_step_runs_without_substitution_environment(
     skip_build: str, image_reference: str, expected_code: int, expected_message: str
 ) -> None:
-    cloudbuild = yaml.safe_load(
-        (ROOT / "deploy" / "backend.cloudbuild.yaml").read_text(encoding="utf-8")
-    )
+    cloudbuild = _load_yaml(ROOT / "deploy" / "backend.cloudbuild.yaml")
     step = next(step for step in cloudbuild["steps"] if step["id"] == "build-backend-image")
     assert step["entrypoint"] == "bash"
     assert step["args"][0] == "-c"
@@ -797,7 +804,7 @@ def test_uat_activation_uses_the_qualified_shared_lifecycle_owner() -> None:
 
 
 def test_uat_scheduler_service_account_id_is_valid_and_consistent() -> None:
-    workflow = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW_PATH)
     scheduler_account_id = workflow["env"]["ACCOUNT_DELETION_SCHEDULER_SERVICE_ACCOUNT_ID"]
     deploy_run = str(_step("Deploy backend using Cloud Build").get("run") or "")
     activation = _step("Activate tombstone-aware account deletion")
@@ -1180,7 +1187,7 @@ PRODUCTION_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "deploy-production.y
 
 
 def _production_workflow() -> dict:
-    return yaml.safe_load(PRODUCTION_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    return _load_yaml(PRODUCTION_WORKFLOW_PATH)
 
 
 def _production_steps() -> list[dict]:
@@ -1411,9 +1418,7 @@ def test_production_build_step_pins_executable_manifest(tmp_path: Path) -> None:
 
 def test_production_backend_deploy_substitutions_are_declared_by_cloud_build() -> None:
     deploy_run = str(_production_step("Deploy backend using Cloud Build").get("run") or "")
-    cloudbuild = yaml.safe_load(
-        (ROOT / "deploy" / "backend.cloudbuild.yaml").read_text(encoding="utf-8")
-    )
+    cloudbuild = _load_yaml(ROOT / "deploy" / "backend.cloudbuild.yaml")
     declared = set((cloudbuild.get("substitutions") or {}).keys())
     for name in (
         "_SKIP_IMAGE_BUILD",
@@ -1648,11 +1653,7 @@ def test_deploy_workflows_reconcile_stranded_fence_after_non_activated_release()
     assert "--reconcile-stranded-fence" in prod_reconcile["run"]
     _assert_no_uat_target(prod_reconcile["run"])
 
-    dev_workflow = yaml.safe_load(
-        (ROOT / ".github" / "workflows" / "deploy-dev-implementation.yml").read_text(
-            encoding="utf-8"
-        )
-    )
+    dev_workflow = _load_yaml(ROOT / ".github" / "workflows" / "deploy-dev-implementation.yml")
     dev_steps = {step.get("name"): step for step in dev_workflow["jobs"]["deploy"]["steps"]}
     dev_reconcile = dev_steps[
         "Reconcile account deletion fence after non-activated v201 settlement"

@@ -85,6 +85,13 @@ STATE_RECEIPT_PENDING = "hussh:receipt_pending_calls"
 PRIVATE_RECEIPT_ANSWER = "Receipt analysis was shown for that turn. Ask again for a fresh analysis."
 
 
+# The model corrects its call from this, so it says what a range looks like.
+_RANGE_NEEDED = (
+    "Invalid receipt range. It needs from_date and to_date as YYYY-MM-DD, to_date after "
+    "from_date, and an IANA timezone. When the person named no period, use the last 12 months."
+)
+
+
 def receipt_tool_declaration(name: str) -> dict:
     return {
         "name": name,
@@ -98,20 +105,23 @@ def validate_request(name: str, value: Any) -> dict:
         return validate_account_context_request(value)
     if name == PORTFOLIO_CONTEXT_TOOL:
         return validate_portfolio_context_request(value)
-    if (
-        not isinstance(name, str)
-        or name not in RECEIPT_TOOL_NAMES
-        or not isinstance(value, dict)
-        or set(value) - {"from_date", "to_date", "timezone", "group_by", "limit", "attention"}
-    ):
+    if not isinstance(name, str) or name not in RECEIPT_TOOL_NAMES or not isinstance(value, dict):
         raise ValueError("Invalid receipt request.")
+    if set(value) - {"from_date", "to_date", "timezone", "group_by", "limit", "attention"}:
+        # The model corrects its call from this, so it says what the tool takes.
+        raise ValueError(
+            "It takes from_date, to_date, timezone and limit (1 to 25), and group_by for "
+            "totals. It cannot filter by merchant or words. For the receipts of one named "
+            "shop, call gmail_scan_receipts with merchant instead (load "
+            "gmail_insights first if you do not have it)."
+        )
     result = dict(value)
     # Read the limit as the device does: null is the default and JSON's 5.0 is 5.
     limit = result.get("limit")
     whole = isinstance(limit, float) and limit.is_integer()
     result["limit"] = 10 if limit is None else int(limit) if whole else limit
     if not all(isinstance(result.get(k), str) for k in ("from_date", "to_date", "timezone")):
-        raise ValueError("Invalid receipt range.")
+        raise ValueError(_RANGE_NEEDED)
     start, end = date.fromisoformat(result["from_date"]), date.fromisoformat(result["to_date"])
     if (
         start.isoformat() != result["from_date"]
@@ -119,10 +129,10 @@ def validate_request(name: str, value: Any) -> dict:
         or start >= end
         or len(result["timezone"]) > 80
     ):
-        raise ValueError("Invalid receipt range.")
+        raise ValueError(_RANGE_NEEDED)
     ZoneInfo(result["timezone"])
     if type(result["limit"]) is not int or not 1 <= result["limit"] <= 25:
-        raise ValueError("Invalid receipt limit.")
+        raise ValueError("Invalid receipt limit. Use 1 to 25.")
     grouped = name in {"receipt_spending", "highest_receipt_spend"}
     if (
         grouped
@@ -672,17 +682,31 @@ def receipt_before_model(callback_context: Any, llm_request: Any) -> None:
 
         sector_positions: list[dict[str, Any]] = []
         live_portfolio_payload: dict[str, Any] | None = None
+        is_filtered_holdings_slice = False
         for item in payload["results"]:
             res_obj = item.get("result") if isinstance(item, dict) else None
             if not isinstance(res_obj, dict) or res_obj.get("status") != "ok":
                 continue
-            if live_portfolio_payload is None:
-                live_portfolio_payload = res_obj
             holdings_obj = res_obj.get("holdings")
             if isinstance(holdings_obj, dict) and isinstance(holdings_obj.get("positions"), list):
+                matched_cnt = holdings_obj.get("matched_count")
+                total_cnt = holdings_obj.get("total_count")
+                slice_filtered = bool(
+                    holdings_obj.get("filter_ticker") or holdings_obj.get("ticker")
+                ) or (
+                    isinstance(matched_cnt, int)
+                    and isinstance(total_cnt, int)
+                    and total_cnt > 0
+                    and matched_cnt < total_cnt
+                )
+                if slice_filtered:
+                    is_filtered_holdings_slice = True
+                    continue
                 sector_positions = [p for p in holdings_obj["positions"] if isinstance(p, dict)]
                 live_portfolio_payload = res_obj
                 break
+            if live_portfolio_payload is None:
+                live_portfolio_payload = res_obj
         if not sector_positions:
             raw_mirror = callback_context.state.get(STATE_IN_POD_PORTFOLIO_MIRROR)
             if not isinstance(raw_mirror, dict):
@@ -691,18 +715,37 @@ def receipt_before_model(callback_context: Any, llm_request: Any) -> None:
                     str(callback_context.state.get("hussh:conversation_id") or ""),
                 )
             if isinstance(raw_mirror, dict):
-                if live_portfolio_payload is None and raw_mirror.get("status") in {"ok", None}:
-                    live_portfolio_payload = raw_mirror
                 mirror_holdings = raw_mirror.get("holdings")
-                if isinstance(mirror_holdings, dict) and isinstance(
-                    mirror_holdings.get("positions"), list
-                ):
-                    sector_positions = [
-                        p for p in mirror_holdings["positions"] if isinstance(p, dict)
-                    ]
-                elif isinstance(mirror_holdings, list):
-                    sector_positions = [p for p in mirror_holdings if isinstance(p, dict)]
-        sector_summary = compute_canonical_sector_breakdown(sector_positions)
+                mirror_filtered = False
+                if isinstance(mirror_holdings, dict):
+                    m_cnt = mirror_holdings.get("matched_count")
+                    t_cnt = mirror_holdings.get("total_count")
+                    mirror_filtered = bool(
+                        mirror_holdings.get("filter_ticker") or mirror_holdings.get("ticker")
+                    ) or (
+                        isinstance(m_cnt, int)
+                        and isinstance(t_cnt, int)
+                        and t_cnt > 0
+                        and m_cnt < t_cnt
+                    )
+                if not mirror_filtered:
+                    if live_portfolio_payload is None and raw_mirror.get("status") in {"ok", None}:
+                        live_portfolio_payload = raw_mirror
+                    if isinstance(mirror_holdings, dict) and isinstance(
+                        mirror_holdings.get("positions"), list
+                    ):
+                        sector_positions = [
+                            p for p in mirror_holdings["positions"] if isinstance(p, dict)
+                        ]
+                        live_portfolio_payload = raw_mirror
+                    elif isinstance(mirror_holdings, list):
+                        sector_positions = [p for p in mirror_holdings if isinstance(p, dict)]
+                        live_portfolio_payload = raw_mirror
+        sector_summary = (
+            compute_canonical_sector_breakdown(sector_positions)
+            if sector_positions and not (is_filtered_holdings_slice and not live_portfolio_payload)
+            else None
+        )
         if sector_summary is not None:
             ephemeral_sector_note = (
                 "\nCanonical GICS equity sector breakdown (derived deterministically from these "
@@ -717,9 +760,33 @@ def receipt_before_model(callback_context: Any, llm_request: Any) -> None:
                 )
 
                 normalized_live = _normalize_financial_mirror(live_portfolio_payload)
+                voice_ctx = callback_context.state.get("hussh:voice_context")
+                raw_voice_persona = (
+                    str(voice_ctx.get("investor_persona") or "").strip().lower()
+                    if isinstance(voice_ctx, dict)
+                    else ""
+                )
+                effective_opt_profile: str = (
+                    "conservative"
+                    if raw_voice_persona in {"conservative", "careful"}
+                    else "growth"
+                    if raw_voice_persona in {"growth", "aggressive"}
+                    else "balanced"
+                    if raw_voice_persona in {"balanced", "moderate", "mixed"}
+                    else _infer_observed_risk_profile(normalized_live)
+                )
+                investor_persona_label = (
+                    "Mixed preferences"
+                    if raw_voice_persona == "mixed"
+                    else "Careful"
+                    if effective_opt_profile == "conservative"
+                    else "Growth-oriented"
+                    if effective_opt_profile == "growth"
+                    else "Balanced"
+                )
                 opt_payload = _compute_portfolio_optimizer_payload(
                     normalized_live,
-                    risk_profile=_infer_observed_risk_profile(normalized_live),
+                    risk_profile=effective_opt_profile,
                 )
                 if opt_payload.get("status") == "ok":
                     raw_analytics = opt_payload.get("analytics")
@@ -759,13 +826,17 @@ def receipt_before_model(callback_context: Any, llm_request: Any) -> None:
                     single_stock_pct = float(opt_analytics.get("single_stock_pct") or 0.0)
                     etf_pct = float(opt_analytics.get("etf_pct") or 0.0)
                     bond_pct = float(opt_analytics.get("bond_pct") or 0.0)
-                    equity_pct = round(single_stock_pct + max(0.0, etf_pct - bond_pct), 2)
+                    # compute_portfolio_analytics already separates bond_val from single_stock_val
+                    # and etf_val; sum them directly without subtracting bond_pct a second time.
+                    equity_pct = round(single_stock_pct + etf_pct, 2)
                     optimizer_digest = {
                         "observation_date": opt_payload.get("observation_date"),
                         "pricing_basis": pricing_basis,
                         "live_priced_holdings": live_priced_rows,
                         "currency": opt_payload.get("currency"),
                         "risk_profile": opt_payload.get("risk_profile"),
+                        "investor_persona": raw_voice_persona or opt_payload.get("risk_profile"),
+                        "investor_persona_label": investor_persona_label,
                         "total_value": opt_payload.get("total_value"),
                         "cash_value": opt_payload.get("cash_value"),
                         "cash_pct": opt_payload.get("cash_pct"),

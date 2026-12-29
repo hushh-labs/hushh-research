@@ -3,10 +3,8 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useImperativeHandle,
   type Ref,
-  useState,
   useMemo,
   useRef,
   type CSSProperties,
@@ -113,9 +111,8 @@ function TopShellTabsBody({
   const tabWidth = `${100 / tabSet.tabs.length}%`;
   const tabSwipeState = useTopShellTabSwipeState(tabSet.id);
   const indicatorTransform = `translate3d(calc(var(${topShellTabSwipePositionVariable(tabSet.id)}, ${activeIndex}) * 100%), 0, 0)`;
-  // The segmented strip is the canonical style for every signed-in hub
-  // (founder directive, 2026-09-22: Finance joined Connect and Consent). The
-  // underline arm remains for the public knowledge tab sets only.
+  // All registered sets use the cell-sized pill. Keep the fallback CSS-only:
+  // measuring label widths on Activity reveal would force the whole pane to lay out.
   const usesModuleSegmentedTabs =
     tabSet.id === "public" ||
     tabSet.id === "wallet" ||
@@ -136,27 +133,7 @@ function TopShellTabsBody({
   const usesCompactLabels = usesModuleSegmentedTabs && tabSet.tabs.length > 3 && tabSet.id !== "consent";
   const shouldResetScrollOnSelection = tabSet.id === "finance";
 
-  const textRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const lastPointerActivateAtRef = useRef(0);
-  // The underline arm is a full-cell bar scaled on X to the label's width, so
-  // a tab change animates on the compositor instead of relayouting the strip
-  // through a width transition. Measured before paint so the first frame
-  // already has the right ratio; null (no layout yet, or jsdom) keeps the
-  // CSS width fallback and no transform.
-  const [underlineScale, setUnderlineScale] = useState<number | null>(null);
-
-  useLayoutEffect(() => {
-    const activeTextSpan = textRefs.current[activeIndex];
-    if (!activeTextSpan) return;
-    const cell =
-      activeTextSpan.closest<HTMLElement>('[role="tab"]') ??
-      activeTextSpan.parentElement;
-    const cellWidth = cell?.offsetWidth ?? 0;
-    if (cellWidth <= 0) return;
-    setUnderlineScale(
-      Math.min(1, Math.max(28, activeTextSpan.offsetWidth) / cellWidth),
-    );
-  }, [activeIndex, tabSet.tabs.length]);
 
   // Keep the shared swipe-position variable in sync with the committed active
   // tab. Taps go through `selectIndex`, which already snaps the indicator, but
@@ -366,9 +343,6 @@ function TopShellTabsBody({
               }}
             >
               <span
-                ref={(node) => {
-                  textRefs.current[index] = node;
-                }}
                 data-ui-role="agent-tab-label"
                 className={cn(
                   "ui-text-agent-tab-label relative transition-colors duration-150",
@@ -444,9 +418,7 @@ function TopShellTabsBody({
               style={
                 usesModuleSegmentedTabs
                   ? undefined
-                  : underlineScale !== null
-                    ? { transform: `scaleX(${underlineScale})` }
-                    : { width: "max(28px, calc(100% - 2rem))" }
+                  : { width: "max(28px, calc(100% - 2rem))" }
               }
             />
           </div>

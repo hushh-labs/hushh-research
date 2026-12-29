@@ -197,6 +197,7 @@ def _default_directory_search(
     limit: int,
     audience: str = DIRECTORY_AUDIENCE_ALL,
     name_only: bool = False,
+    mail_only: bool = False,
     typed_search: bool = False,
     exclude_network_user_ids: list[str] | None = None,
     rotation_seed: str | None = None,
@@ -210,7 +211,9 @@ def _default_directory_search(
         limit=limit,
         audience=audience,
         name_only=name_only,
+        mail_only=mail_only,
         typed_search=typed_search,
+        allow_phone_search=False,
         exclude_network_user_ids=exclude_network_user_ids,
         rotation_seed=rotation_seed,
         include_recommendations=False,
@@ -3440,6 +3443,7 @@ class ConnectionsService:
         limit: int,
         audience: str,
         name_only: bool = False,
+        mail_only: bool = False,
         typed_search: bool = False,
         exclude_network_user_ids: list[str] | None = None,
         rotation_seed: str | None = None,
@@ -3461,7 +3465,11 @@ class ConnectionsService:
         accepts_options = any(
             parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
         )
-        for option, enabled in (("name_only", name_only), ("typed_search", typed_search)):
+        for option, enabled in (
+            ("name_only", name_only),
+            ("mail_only", mail_only),
+            ("typed_search", typed_search),
+        ):
             if enabled and (option in parameters or accepts_options):
                 options[option] = True
         accepts_exclude = "exclude_network_user_ids" in parameters or accepts_options
@@ -3564,12 +3572,13 @@ class ConnectionsService:
         limit: int = 20,
         audience: str = DIRECTORY_AUDIENCE_ALL,
         name_only: bool = False,
+        mail_only: bool = False,
         typed_search: bool = False,
         exclude_connected: bool = False,
         require_unique_identity: bool = False,
         rotation_seed: str | None = None,
     ) -> dict[str, Any]:
-        """Search visible people; name resolvers opt out of contact-only matches."""
+        """Search visible people by name or mail; name resolvers exclude mail."""
         user_id = (user_id or "").strip()
         page = max(1, int(page or 1))
         limit = max(1, min(int(limit or 20), 50))
@@ -3606,6 +3615,7 @@ class ConnectionsService:
                 limit=limit,
                 audience=audience,
                 name_only=name_only,
+                mail_only=mail_only,
                 typed_search=typed_search,
                 exclude_network_user_ids=excluded_connected_ids or None,
                 rotation_seed=rotation_seed,
@@ -3640,10 +3650,10 @@ class ConnectionsService:
                         str(person.get("displayName") or ""),
                         needle,
                         email=person.get("email"),
-                        phone_number=person.get("phoneNumber"),
-                        phone_verified=bool(person.get("phoneVerified")),
                         name_only=name_only,
+                        mail_only=mail_only,
                         typed_search=typed_search,
+                        allow_phone_search=False,
                     )
 
                 matched_people: list[dict[str, Any]] = []

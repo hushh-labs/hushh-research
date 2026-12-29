@@ -135,6 +135,7 @@ export type CalendarConflictResult = { results: CalendarConflictOutcome[]; compl
 export type CalendarInvitation = CalendarEventSummary & {
   next_time?: string; recurrence_summary?: string; instance_count?: number; conflict_summary?: string;
   review_ref?: string; review_revision?: string; series_available?: boolean; daily_block?: boolean;
+  /** The name its email in the Inbox carries for it. */ mail_ref?: string;
   attendees_omitted?: boolean;
  id: string; calendar_id: string; response_status: "needsAction" | "accepted" | "declined" | "tentative"; can_respond: boolean; conflicts: CalendarEventSummary[] };
 export type CalendarInvitationsResponse = { /** Signed rows for whole-series replies. Absent from an older agent, which answers one date at a time. */ review?: unknown; receipts?:import("@/lib/calendar/invitation-review").Result[]; account_email?: string; events: CalendarInvitation[]; people?: Record<string, { userId: string; displayName: string | null; photoUrl: string | null }>; pending_count: number; time_zone: string; start_at: string; end_at: string; complete: boolean; unreadable_calendars: CalendarSource[] };

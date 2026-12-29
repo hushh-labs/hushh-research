@@ -145,7 +145,7 @@ describe("Scheduled tasks placement", () => {
 // the Next.js router, and best-effort pod-status polling. This suite asserts nothing
 // about the chip, so stub it out rather than standing up all three dependencies.
 vi.mock("@/components/dashboard/one-agent-presence", () => ({
-  OneAgentPresence: () => <div data-testid="dashboard-pod-presence" />,
+  OneAgentWake: () => <div data-testid="dashboard-pod-presence" />,
 }));
 // Discovery has its own auth and service tests; these assertions cover the roster.
 vi.mock("@/components/profile/public-profile-discovery-card", () => ({
@@ -270,7 +270,7 @@ describe("OneDashboardPage", () => {
     expect(banner.compareDocumentPosition(firstAgent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("leaves pod presence to the shared top bar", () => {
+  it("leaves waking the agent to the shared top bar", () => {
     render(<OneDashboardPage userId="owner" />);
     expect(screen.queryByTestId("dashboard-pod-presence")).toBeNull();
     expect(screen.getByTestId("one-agents-section")).toBeTruthy();
@@ -373,18 +373,18 @@ describe("OneDashboardPage", () => {
       financeSetupFromOne,
     );
     const rosterOrder = [
-      "consent",
-      "location",
       "gmail",
       "calendar",
+      "location",
+      "messages",
+      "pkm",
+      "goals",
       "finance",
       "ria",
       "wallet",
-      "pkm",
+      "consent",
       "files",
-      "messages",
       "identity-verification",
-      "goals",
     ] as const;
     const grid = screen.getByTestId("one-agents-grid");
     expect(
@@ -582,8 +582,8 @@ describe("OneDashboardPage", () => {
     expect(gridContent.isConnected).toBe(false);
     expect(screen.queryByTestId("one-agents-grid")).toBeNull();
     const list = within(screen.getByTestId("one-agents-list"));
-    expect(list.getAllByRole("link")[0]).toBe(list.getByRole("link", { name: "Open Access" }));
-    expect(list.getAllByRole("link").at(-1)).toBe(list.getByRole("link", { name: "Open Goals" }));
+    expect(list.getAllByRole("link")[0]).toBe(list.getByRole("link", { name: "Open Mail" }));
+    expect(list.getAllByRole("link").at(-1)).toBe(list.getByRole("link", { name: "Open KYC" }));
 
     fireEvent.click(gridControl);
     expect(screen.getByRole("heading", { name: "Agents (12)" })).toBe(heading);

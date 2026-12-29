@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 const APP_SCROLL_ROOT_SELECTOR = "[data-app-scroll-root='true']";
 
@@ -60,13 +60,28 @@ export function scrollAppToTop(behavior: ScrollBehavior = "auto"): void {
 
 export function useScrollReset(
   key: unknown,
-  options: { enabled?: boolean; behavior?: ScrollBehavior } = {}
+  options: { enabled?: boolean; behavior?: ScrollBehavior; afterLayout?: boolean } = {}
 ): void {
   const enabled = options.enabled ?? true;
+  const afterLayout = options.afterLayout ?? false;
   const behavior = options.behavior ?? "auto";
 
+  const retained = useRef<{ root: HTMLElement; key: unknown } | null>(null);
+
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      retained.current = null;
+      return;
+    }
+    // React Activity reconnects effects on reveal. A retained scroller that
+    // still shows the same view belongs to the deck's scroll restoration.
+    const root = getAppScrollRoot();
+    if (root?.closest("[data-retained-tab-pane]")) {
+      if (retained.current?.root === root && Object.is(retained.current.key, key)) return;
+      retained.current = { root, key };
+    } else {
+      retained.current = null;
+    }
     let cancelled = false;
     let rafA = 0;
 
@@ -74,6 +89,22 @@ export function useScrollReset(
       if (cancelled) return;
       scrollAppToTop(behavior);
     };
+
+    // The shell mounts a fresh root when leaving a retained pane. A scrollTo
+    // even at zero would synchronously lay out the destination. The first
+    // resize callback runs after layout and before paint. A replaced root or
+    // a later navigation must never inherit this reset.
+    if (afterLayout && root && typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect();
+        if (!cancelled && root === getAppScrollRoot() && root.scrollTop !== 0) run();
+      });
+      observer.observe(root);
+      return () => {
+        cancelled = true;
+        observer.disconnect();
+      };
+    }
 
     // Immediate reset, then one follow-up after the incoming route's first
     // layout. Each scrollTo forces a layout when the document is dirty, and
@@ -92,5 +123,5 @@ export function useScrollReset(
       cancelled = true;
       if (rafA) window.cancelAnimationFrame(rafA);
     };
-  }, [enabled, behavior, key]);
+  }, [enabled, behavior, key, afterLayout]);
 }

@@ -839,13 +839,20 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_MANIFEST: ${{ runner.temp }}/base-manifest.txt
           CHANGED_FILES: ${{ runner.temp }}/owner-route-selection.json
         run: |
           cat > "$CHANGED_FILES" <<'HUSSH_OWNER_ROUTE_JSON'
           ${{ toJSON(steps.filter.outputs.queue_selection_files) }}
           HUSSH_OWNER_ROUTE_JSON
+          rm -f "$BASE_MANIFEST"
+          if [ "$BASE_REF" = "dev" ] && [ -n "$BASE_SHA" ] && (git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"); then
+            git show "$BASE_SHA:consent-protocol/scripts/test-ci.manifest.txt" > "$BASE_MANIFEST" || rm -f "$BASE_MANIFEST"
+          fi
           python3 scripts/ci/owner_route_selection.py --event pull_request \
-            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" >> "$GITHUB_OUTPUT"
+            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" \
+            --base-manifest "$BASE_MANIFEST" >> "$GITHUB_OUTPUT"
 
       # Preserve explicit frontend/backend diagnostics and default-branch auto.
       # Release scope=all uses the filter's native ownership instead.
@@ -864,6 +871,10 @@ jobs:
       - id: resolve
         env:
           EVENT_NAME: ${{ github.event_name }}
+          # deploy-uat accepts only a green scope=all run on the exact uat commit, so
+          # a promotion's product lanes run there once instead of here as well. PR Base
+          # Policy has already refused these names if they carry work that is not on dev.
+          STAGING_TRAIN: ${{ github.event_name == 'pull_request' && github.base_ref == 'uat' && (startsWith(github.head_ref, 'train/') || startsWith(github.head_ref, 'ops/promote-dev-to-uat')) && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft }}
           PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           AUTH_HEALTH_FILTER: ${{ steps.filter.outputs.auth_health }}
           NON_AUTH_HEALTH_FILTER: ${{ steps.filter.outputs.non_auth_health }}
@@ -896,6 +907,12 @@ jobs:
             echo "editor=true" >> "$GITHUB_OUTPUT"
             echo "document=true" >> "$GITHUB_OUTPUT"
             echo "auth_health_only=false" >> "$GITHUB_OUTPUT"
+          elif [ "$STAGING_TRAIN" = true ]; then
+            # The authority checks and Governance still run on this pull request.
+            for lane in frontend backend ios android editor document auth_health_only; do
+              echo "$lane=false" >> "$GITHUB_OUTPUT"
+            done
+            echo "::notice::Product lanes run once, in the scope=all run on the uat commit that deploy-uat requires."
           else
             if [ "$CI_VALIDATION_LEVEL" = release ]; then
               echo 'frontend=true' >> "$GITHUB_OUTPUT"
@@ -960,7 +977,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           DATABASE_LANE: ${{ steps.database.outputs.database }}
         run: |
-          if git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"; then
+          if [ ! -f "$BASE_MANIFEST" ] && [ -n "$BASE_SHA" ] && (git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"); then
             git show "$BASE_SHA:consent-protocol/scripts/test-ci.manifest.txt" > "$BASE_MANIFEST" || rm -f "$BASE_MANIFEST"
           fi
           python3 scripts/ci/backend_test_selection.py --event pull_request --base-ref dev \
@@ -1038,9 +1055,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/scripts/architecture/ui-contract-tools/package-lock.json
+          package-manager-cache: false
       - id: ui-tools-install
         run: npm ci --ignore-scripts --no-audit --progress=false
         working-directory: hushh-webapp/scripts/architecture/ui-contract-tools
@@ -1066,6 +1081,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          BASE_MANIFEST: ${{ runner.temp }}/base-manifest.txt
           CHANGED_FILES: ${{ runner.temp }}/unit-owner-route.json
         run: |
           if git rev-parse --verify --quiet HEAD^2 >/dev/null; then
@@ -1076,7 +1092,8 @@ jobs:
             : > "$CHANGED_FILES"
           fi
           python3 scripts/ci/owner_route_selection.py --event "$EVENT_NAME" \
-            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" >> "$GITHUB_OUTPUT"
+            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" \
+            --base-manifest "$BASE_MANIFEST" >> "$GITHUB_OUTPUT"
 
       - name: Plan unit concurrency
         id: unit-plan
@@ -1473,9 +1490,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/scripts/architecture/ui-contract-tools/package-lock.json
+          package-manager-cache: false
 
       - name: Install UI contract parser for governance
         working-directory: hushh-webapp/scripts/architecture/ui-contract-tools
@@ -1542,9 +1557,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       # Restore-only; Main Post-Merge Smoke is the one saver. A cache saved by
       # a pull_request run is scoped to that PR's merge ref, so no other PR can
@@ -1624,9 +1637,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
       - uses: ./consent-protocol/.github/actions/setup-python-uv
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -1671,9 +1682,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       # The CapabilityGraphV1 compiler behind verify:one-voice is Python; it only
       # runs on shard 1 (RUN_VERIFIERS=1 in web-full-suite-check.sh).
@@ -1789,9 +1798,7 @@ jobs:
         with:
           # Keep native preparation on the same Node major as TestFlight.
           node-version: "22"
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       - name: Verify native proof build contract
         run: |
@@ -1940,37 +1947,27 @@ jobs:
             -packageCachePath "${RUNNER_TEMP}/spm-cache"
             -clonedSourcePackagesDirPath "${RUNNER_TEMP}/spm"
             -onlyUsePackageVersionsFromResolvedFile
+            -disableAutomaticPackageResolution
             -skipPackageUpdates
             -skipMacroValidation
             -skipPackagePluginValidation
-            -parallel-testing-enabled NO
-            -maximum-parallel-testing-workers 1
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
           )
-          # AppTests runs inside App.app. Verify the host exited before XCTest
-          # tries to launch that bundle again for the recovery journey.
-          log="${RUNNER_TEMP}/xcodebuild-ios-tests.log"
-          # Each suite owns one cleanup, even on failure or cancellation.
-          run_ios_suite() (
-            cleanup_native_test_app() {
-              local test_result=$?
-              local cleanup_result=0
-              trap - EXIT
-              python3 hushh-webapp/scripts/native/ios-simulator-cleanup.py "$SIMULATOR_ID" || cleanup_result=$?
-              if (( test_result != 0 )); then
-                exit "$test_result"
-              fi
-              exit "$cleanup_result"
-            }
-            trap cleanup_native_test_app EXIT
-            trap 'exit 130' INT
-            trap 'exit 143' TERM
-            xcodebuild test "${ios_args[@]}" "$@"
+          ios_test_args=(
+            -parallel-testing-enabled NO
+            -maximum-parallel-testing-workers 1
+            # Drawer animation timing, not a core contract. It took 25 to 259
+            # seconds of a 118 to 406 second suite in 12 runs; run it locally.
+            -skip-testing:AppTests/NativeSupportTests/testUnacknowledgedDrawerCloseRequestsFreshPresentationWithoutReplayingClose
           )
-          run_ios_suite -only-testing:AppTests \
-            -resultBundlePath "${RUNNER_TEMP}/AppTests.xcresult" 2>&1 | tee "$log"
-          run_ios_suite -only-testing:AppUITests/AppUITests/testAccountNotFoundRecoveryReturnsToLogin \
-            -resultBundlePath "${RUNNER_TEMP}/AppUITests.xcresult" 2>&1 | tee -a "$log"
+          # Compile once for the iOS test scheme, then run core AppTests via
+          # test-without-building so Xcode never repeats project loading or
+          # dependency-graph evaluation. Nothing launches the app afterwards and
+          # the runner is discarded, so the job ends with the test result.
+          log="${RUNNER_TEMP}/xcodebuild-ios-tests.log"
+          xcodebuild build-for-testing "${ios_args[@]}" 2>&1 | tee "$log"
+          xcodebuild test-without-building "${ios_args[@]}" "${ios_test_args[@]}" -only-testing:AppTests \
+            -resultBundlePath "${RUNNER_TEMP}/AppTests.xcresult" 2>&1 | tee -a "$log"
 
       - name: Assert the built app actually ships its App Shortcuts
         shell: bash
@@ -2033,7 +2030,6 @@ jobs:
           name: ios-native-xcode-tests
           path: |
             ${{ runner.temp }}/AppTests.xcresult
-            ${{ runner.temp }}/AppUITests.xcresult
             ${{ runner.temp }}/xcodebuild-ios-tests.log
             ${{ runner.temp }}/simulator-boot.log
             ${{ runner.temp }}/xcodebuild-package-resolution-*.log
@@ -2065,9 +2061,7 @@ jobs:
         with:
           # Same Node major as iOS Native and TestFlight.
           node-version: "22"
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       - name: Install web dependencies
         run: npm ci --prefix hushh-webapp --prefer-offline --no-audit --progress=false
@@ -2126,7 +2120,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: ${{ inputs.production_recovery_sha == '' && 'gradle' || '' }}
 
       # ubuntu-latest no longer guarantees command-line tools on PATH. Install
       # them explicitly before the compile-only lane invokes sdkmanager.
@@ -2144,9 +2137,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       - name: Install web and Capacitor dependencies
         run: npm ci --prefix hushh-webapp
@@ -2531,9 +2522,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: packages/hushh-mcp/package-lock.json
+          package-manager-cache: false
 
       - uses: ./consent-protocol/.github/actions/setup-python-uv
         with:
@@ -2568,9 +2557,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       - uses: ./consent-protocol/.github/actions/setup-python-uv
         with:

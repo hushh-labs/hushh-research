@@ -4986,12 +4986,25 @@ class OneLocationAgentService:
                     (LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
                      AND LOWER(BTRIM(COALESCE(a.email, ''))) = LOWER(BTRIM(owner_identity.email)))
                     OR
+                    (LENGTH(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                     AND LENGTH(REGEXP_REPLACE(COALESCE(a.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                     AND RIGHT(REGEXP_REPLACE(COALESCE(a.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                         = RIGHT(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g'), 10))
+                    OR
                     (COALESCE(owner_identity.phone_verified, FALSE) = TRUE
                      AND COALESCE(a.phone_verified, FALSE) = TRUE
                      AND REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g') <> ''
                      AND REGEXP_REPLACE(COALESCE(a.phone_number, ''), '[^0-9]', '', 'g')
                          = REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g'))
                   )
+              )
+              AND NOT EXISTS (
+                SELECT 1
+                FROM actor_profiles owner_profile
+                WHERE BTRIM(owner_profile.user_id) = BTRIM(:owner_user_id)
+                  AND owner_profile.public_person_ref IS NOT NULL
+                  AND profile.public_person_ref IS NOT NULL
+                  AND owner_profile.public_person_ref = profile.public_person_ref
               )
               AND NOT EXISTS (
                 SELECT 1 FROM public.account_deletion_tombstones tombstone
@@ -5160,6 +5173,12 @@ class OneLocationAgentService:
                         AND LOWER(BTRIM(COALESCE(identity.email, ''))) = LOWER(BTRIM(owner_identity.email))
                       )
                       OR (
+                        LENGTH(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                        AND LENGTH(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                        AND RIGHT(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                          = RIGHT(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                      )
+                      OR (
                         COALESCE(owner_identity.phone_verified, FALSE) = TRUE
                         AND COALESCE(identity.phone_verified, FALSE) = TRUE
                         AND LENGTH(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 7
@@ -5167,6 +5186,16 @@ class OneLocationAgentService:
                           = REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')
                       )
                     )
+                )
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM actor_profiles owner_profile
+                  JOIN actor_profiles cand_profile
+                    ON cand_profile.user_id = identity.user_id
+                  WHERE BTRIM(owner_profile.user_id) = BTRIM(:owner_user_id)
+                    AND owner_profile.public_person_ref IS NOT NULL
+                    AND cand_profile.public_person_ref IS NOT NULL
+                    AND owner_profile.public_person_ref = cand_profile.public_person_ref
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM public.account_deletion_tombstones tombstone
@@ -5356,7 +5385,9 @@ class OneLocationAgentService:
         candidate_user_ids: list[str] | None = None,
         audience: str = "all",
         name_only: bool = False,
+        mail_only: bool = False,
         typed_search: bool = False,
+        allow_phone_search: bool = True,
         verified_email_lookup: list[str] | None = None,
         mutual_target_user_id: str | None = None,
         network_user_ids: list[str] | None = None,
@@ -5469,7 +5500,11 @@ class OneLocationAgentService:
         # it reaches LIKE as a space and cannot act as a wildcard either.
         raw_query = (query or "").strip().lower()
         contact_params = directory_contact_match_params(
-            raw_query, name_only=name_only, typed_search=typed_search
+            raw_query,
+            name_only=name_only,
+            mail_only=mail_only,
+            typed_search=typed_search,
+            allow_phone_search=allow_phone_search,
         )
         needle = " ".join(raw_query.translate(_DIRECTORY_SEPARATOR_FOLD).split())
         typed_name_sql = None
@@ -5483,14 +5518,18 @@ class OneLocationAgentService:
                 typed_name_params["typed_name_separators"] = TYPED_DIRECTORY_IGNORED_CHARS
 
         def match_rank(row: dict[str, Any]) -> int | None:
+            # A recovered display name does not grant contact discoverability.
+            contact_listed = bool(row.get("contact_listed"))
             return directory_search_rank(
                 str(row.get("display_name") or ""),
                 raw_query,
-                email=row.get("email"),
-                phone_number=row.get("phone_number"),
+                email=row.get("email") if contact_listed else None,
+                phone_number=row.get("phone_number") if contact_listed else None,
                 phone_verified=bool(row.get("phone_verified")),
                 name_only=name_only,
+                mail_only=mail_only,
                 typed_search=typed_search,
+                allow_phone_search=allow_phone_search,
             )
 
         target = (candidate_user_id or "").strip() or None

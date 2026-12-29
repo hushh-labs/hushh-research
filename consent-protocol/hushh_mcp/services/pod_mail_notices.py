@@ -14,12 +14,13 @@ import binascii
 import logging
 import re
 from collections import OrderedDict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
+from hushh_mcp.services.calendar_invitation_review import mail_ref
 from hushh_mcp.services.gmail_metadata_reader import (
     GmailMetadataError,
     GmailMetadataReader,
@@ -65,9 +66,14 @@ def _moment(params: str, value: str) -> str | None:
 
 
 def calendar_notice(ics: str) -> dict[str, Any] | None:
-    """The first event of a calendar file: what happened to it, its title and its time."""
+    """The first event of a calendar file: what happened to it, its title and its time.
+
+    A file that asks for an answer also gives its ``uid``. One that moves a single date of a series
+    does not: that id names the whole series.
+    """
     method, title, start, end = "", "", None, None
     sequence, answer = "0", ""
+    uid, repeats, one_date = "", False, False
     inside: list[str] = []
     for line in _ics_unfold(ics).splitlines():
         found = _LINE.match(line.strip())
@@ -89,6 +95,12 @@ def calendar_notice(ics: str) -> dict[str, Any] | None:
             start = _moment(params, value)
         elif name == "DTEND":
             end = _moment(params, value)
+        elif name == "UID":
+            uid = value.strip()
+        elif name == "RRULE":
+            repeats = True
+        elif name == "RECURRENCE-ID":
+            one_date = True
         elif name == "SEQUENCE":
             sequence = value.strip()
         elif name == "ATTENDEE":
@@ -103,7 +115,29 @@ def calendar_notice(ics: str) -> dict[str, Any] | None:
     title = _label(title, 160)[0]
     if not change or not title:
         return None
-    return {"change": change, "title": title, "start": start, "end": end if start else None}
+    notice = {"change": change, "title": title, "start": start, "end": end if start else None}
+    if method == "REQUEST" and 0 < len(uid) <= 1024 and not one_date:
+        notice |= {"uid": uid, "repeats": repeats}
+    return notice
+
+
+def _shown(notice: dict[str, Any], owner: str) -> dict[str, Any]:
+    """The notice as the app gets it: an invitation that can still be answered is named, never by its id."""
+    shown = {key: notice[key] for key in ("change", "title", "start", "end")}
+    last = notice["end"] or notice["start"]
+    if not notice.get("uid") or not last:
+        return shown
+    now = datetime.now(timezone.utc)
+    # An all-day event has no zone, so it counts until its day has ended everywhere.
+    over = (
+        date.fromisoformat(last) < (now - timedelta(hours=12)).date()
+        if len(last) == 10
+        else datetime.fromisoformat(last) <= now
+    )
+    if notice["repeats"] or not over:
+        named = mail_ref(owner, notice["uid"], notice["title"], notice["start"], notice["repeats"])
+        shown |= {"invitation": named} if named else {}
+    return shown
 
 
 def _calendar_part(payload: Any) -> dict[str, Any] | None:
@@ -167,4 +201,4 @@ async def add_calendar_notices(
             logger.info("mail_notices.unread reason=%s", exc.code)
     for row in wanted:
         if notice := _read.get((owner_user_id, account, row["message_id"])):
-            row["notice"] = notice
+            row["notice"] = _shown(notice, owner_user_id)

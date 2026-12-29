@@ -17,7 +17,7 @@
   .task > .actions { grid-column: 2; grid-row: 1 / span 3; align-self: center; margin-top: 0; }
 }
 .link:focus-visible { outline: 2px solid var(--ins-blue); outline-offset: 2px; }
-.actions, .detailActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.actions, .detailActions { display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 .detailActions { margin-top: 4px; }
 
 .detail { display: grid; gap: 10px; min-width: 0; }

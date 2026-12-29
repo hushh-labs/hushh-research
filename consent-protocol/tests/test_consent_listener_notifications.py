@@ -202,7 +202,8 @@ def test_owner_consent_push_names_the_requester_and_carries_no_request_content()
     )
 
     assert show_alert is True
-    assert body == "Kushal asked to see your information"
+    assert title == "Permission request"
+    assert body == "Kushal wants to view your info. Tap to review."
     rendered = " ".join([title, body, *data.keys(), *data.values()])
     for word in _PRIVATE_WORDS:
         assert word not in rendered

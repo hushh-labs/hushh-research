@@ -111,7 +111,7 @@ describe("Private Pod chat history and chunk-skew crash resilience", () => {
     ).not.toThrow();
 
     const cached = peekAgentChatHistoryCache("owner-crash-test");
-    expect(cached?.conversations[0]?.title).toBe("Conversation");
+    expect(cached?.conversations[0]?.title).toBe("New chat");
   });
 
   it("isolates a throwing transcript row or structured card without taking down sibling messages", async () => {

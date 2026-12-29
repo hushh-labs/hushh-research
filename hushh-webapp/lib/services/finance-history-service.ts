@@ -10,6 +10,10 @@ import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { currentDomainContractVersion } from "@/lib/personal-knowledge-model/upgrade-contracts";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { getAnalysisHistoryRunRouteId } from "@/lib/finance/analysis-route-intent";
+import {
+  notifySavedStockDecisionsChanged,
+  subscribeToSavedStockDecisions,
+} from "@/lib/finance/saved-stock-decisions-events";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { SecureDurableResourceService } from "./secure-durable-resource-service";
 
@@ -460,6 +464,8 @@ function buildFinancialDomainWithHistory(params: {
 // Service
 // ============================================================================
 
+export { subscribeToSavedStockDecisions };
+
 export class KaiHistoryService {
   static async saveAnalysis(params: HistoryOwner & {
     entry: AnalysisHistoryEntry;
@@ -479,6 +485,7 @@ export class KaiHistoryService {
         history[ticker] = { ...entry, ticker };
         return true;
       });
+      notifySavedStockDecisionsChanged(params.userId);
       return true;
     } catch {
       // The run manager owns retries and the user-facing recovery state.

@@ -157,9 +157,6 @@ export function WorkspaceTerminalPanel({
         return;
       }
       await loadStatus();
-      morphyToast.info(
-        action === "take_control" ? "You're in control of the terminal." : "Agent resumed.",
-      );
     } catch {
       morphyToast.error("Couldn't update terminal control right now.");
     } finally {

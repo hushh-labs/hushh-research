@@ -85,21 +85,19 @@ for (const width of [375, 1440]) {
       const canvas = await header.evaluate(el => {
         const probe = document.createElement("i");
         probe.style.color = "var(--one-chat-canvas, var(--app-layout-surface))";
-        probe.style.backgroundColor = `color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) ${document.documentElement.classList.contains("dark") ? 94 : 92}%, transparent)`;
+        probe.style.backgroundColor = `color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) 98%, transparent)`;
         el.append(probe);
         const color = getComputedStyle(probe).backgroundColor;
         probe.remove();
         return color;
       });
-      expect(gradient).toContain(`linear-gradient(${canvas} 0%`);
-      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.42" : "0.11"})`);
+      expect(gradient).toContain(`linear-gradient(${canvas} 0px`);
+      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.42" : "0.04"})`);
       expect(pointerEvents).toBe("none");
       const mask = await page.locator("[data-one-transcript-viewport]").evaluate(el => getComputedStyle(el).maskImage);
-      expect(mask).toMatch(/^linear-gradient\(rgb\(0, 0, 0\) 0px/);
-      // The transcript stays opaque to both edges. The header and composer
-      // veils dim over it, so any translucent stop here would double the fade.
-      expect(mask).toContain("rgb(0, 0, 0) 100%");
-      expect(mask).not.toContain("rgba(");
+      // The transcript itself is never faded. The header and composer veils
+      // sit over it, so a mask here would double the fade.
+      expect(mask).toBe("none");
       await expect.poll(composerVeil).toEqual(["1", "none"]);
       await page.locator("section").evaluate(el => {
         el.dataset.agentSurfaceMode = "puppy";
@@ -738,6 +736,128 @@ async function openNativeChat(page: Page, respond: (message: string) => string |
   });
   await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1&native=1");
   return { turns, writes, titles };
+}
+
+for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
+  test(`Chat title follows Pod history and Search at ${width}px ${theme}`, async ({ page }, info) => {
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.addInitScript(() => {
+      const realFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        if (url.pathname.startsWith("/api/pkm/domain-snapshot/")) return new Response(null, { status: 404 });
+        if (url.pathname === "/api/pkm/store-domain") return Response.json({ success: true, data_version: 1 });
+        if (url.pathname !== "/fixture-pod/agent-chat/events") return realFetch(input, init);
+        const encoder = new TextEncoder();
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode('event: snapshot\ndata: {"active":[]}\n\n'));
+            const publish = (event: Event) => {
+              const conversationId = (event as CustomEvent<string>).detail;
+              controller.enqueue(encoder.encode(
+                `event: conversation_title_changed\ndata: ${JSON.stringify({ conversationId })}\n\n`,
+              ));
+            };
+            window.addEventListener("fixture-title-change", publish, { signal: init?.signal ?? undefined });
+            document.documentElement.dataset.fixtureTitleStream = "open";
+            init?.signal?.addEventListener("abort", () => {
+              document.documentElement.dataset.fixtureTitleStream = "closed";
+              controller.close();
+            }, { once: true });
+          },
+        });
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      };
+    });
+    await page.route("**/*", route => route.abort());
+    await openNativeChat(page, () => frame("done", {}), width);
+    const id = "day-brief";
+    const row = {
+      id, title: "New chat", status: "active", is_main_chat: false, message_count: 2,
+      updated_at: new Date().toISOString(),
+    };
+    let searchReads = 0;
+    await page.route("**/api/one/agent-chat/**", route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() === "PATCH" && path.endsWith("/conversations/" + id)) {
+        row.title = request.postDataJSON().title;
+        return route.fulfill({ json: row });
+      }
+      if (path.includes("/conversations/")) return route.fulfill({ json: { conversations: [row] } });
+      if (path.endsWith("/history/" + id)) return route.fulfill({ json: {
+        conversation_id: id, messages: [
+          { id: "greeting", role: "user", content: "Hello, How can you help me today?" },
+          { id: "priorities", role: "assistant", content: "Here are your priorities for today." },
+        ].map(message => ({ ...message, conversation_id: id, status: "complete" })),
+      } });
+      if (path.endsWith("/search")) {
+        searchReads++;
+        const query = String(request.postDataJSON().query).toLowerCase();
+        return route.fulfill({ json: {
+          results: row.title.toLowerCase().includes(query)
+            ? [{ conversation: row, messageId: null, excerpt: "" }] : [],
+          incomplete: false, nextCursor: null,
+        } });
+      }
+      return route.fallback();
+    });
+    await page.reload();
+    await page.evaluate(dark => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+    await expect(page.locator("html")).toHaveAttribute("data-fixture-title-stream", "open");
+    const history = page.getByRole("button", { name: "Open chat history", exact: true });
+    const label = page.locator("[data-agent-history-row-title]").filter({ hasNotText: "Get the app" });
+    await history.click();
+    await expect(label).toHaveText("New chat");
+    await page.getByRole("button", { name: /^New chat/ }).click();
+    await expect(page.getByText("Here are your priorities for today.")).toBeVisible();
+    const header = page.getByTestId("agent-chat-header-status");
+    const publish = (title: string) => {
+      row.title = title;
+      return page.evaluate(detail => window.dispatchEvent(new CustomEvent("fixture-title-change", { detail })), id);
+    };
+    await history.click();
+    await publish("Today's Priorities Brief");
+    await expect(label).toHaveText("Today's Priorities Brief");
+    const search = page.getByRole("searchbox", { name: "Search chats" });
+    await search.fill("Day Brief Preferences");
+    await expect.poll(() => searchReads).toBeGreaterThan(0);
+    await publish("Day Brief Preferences");
+    await expect(page.getByLabel("Chat search results").getByText("Day Brief Preferences")).toBeVisible();
+    await expect(search).toHaveValue("Day Brief Preferences");
+    await search.fill("");
+    await expect(label).toHaveText("Day Brief Preferences");
+    await expect(header).toHaveText("Day Brief Preferences");
+    await page.getByRole("button", { name: "Open actions for Day Brief Preferences" }).click();
+    await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
+    const customTitle = "My daily planning and priority notes for the whole week";
+    await page.getByRole("textbox", { name: "Rename chat" }).fill(customTitle);
+    await page.getByRole("button", { name: "Save chat name" }).click();
+    await expect(label).toHaveText(/…$/);
+    await expect(page.getByRole("button", { name: /^My daily planning/ })).toHaveAttribute("title", customTitle);
+    await publish(row.title);
+    await expect(label).toContainText("My daily planning and priority notes");
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    const box = (await label.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+    await page.screenshot({ path: info.outputPath("chat-titles.png"), animations: "disabled" });
+    await page.getByRole("button", { name: "Close chat history", exact: true }).click();
+    await expect(header).toContainText("My daily planning and priority notes");
+    await history.click();
+    await expect(label).toContainText("My daily planning and priority notes");
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture-sign-out")));
+    await expect(header).not.toContainText("My daily planning and priority notes");
+    await expect(page.getByText(/^My daily planning and priority notes/)).toHaveCount(0);
+    await expect(page.locator("html")).toHaveAttribute("data-fixture-title-stream", "closed");
+    await page.reload();
+    await history.click();
+    await expect(label).toContainText("My daily planning and priority notes");
+    expect(errors).toEqual([]);
+  });
 }
 
 for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as const) {

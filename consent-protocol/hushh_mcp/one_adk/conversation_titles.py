@@ -13,12 +13,18 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from hushh_mcp.consent.pii_sanitizer import sanitize_log_value
 from hushh_mcp.hushh_adk.manifest import ManifestLoader
 from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
 
 logger = logging.getLogger(__name__)
 MANUAL_TITLE = "hussh:thread_title"
 GENERATED_TITLE = "hussh:thread_summary_title"
+TITLE_ATTEMPTS = "hussh:thread_title_attempts"
+NEW_CHAT_TITLE = "New chat"
+MAX_TITLE_TURNS = 3
+# These separators are allowed only inside a plain title word.
+_WORD_SEPARATORS = str.maketrans({"'": " ", "’": " ", "-": " "})
 # Content-free, bounded process-local backoff; never cache prompts or keys.
 _retry_after: OrderedDict[str, float] = OrderedDict()
 
@@ -26,21 +32,47 @@ _retry_after: OrderedDict[str, float] = OrderedDict()
 class ConversationTitle(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     ref: str
-    title: str = Field(min_length=1, max_length=32)
+    title: str | None = Field(max_length=32)
 
     @field_validator("title")
     @classmethod
-    def concise_complete_title(cls, value: str) -> str:
-        if value != value.strip() or "\n" in value or "..." in value or "…" in value:
-            raise ValueError("Title must be a complete, single-line label")
-        if len(value.split()) > 6:
-            raise ValueError("Title must contain at most six words")
+    def concise_complete_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        words = value.split(" ")
+        simple_phrase = 3 <= len(words) <= 6 and all(
+            part.isascii() and part.isalpha()
+            for word in words
+            for part in word.translate(_WORD_SEPARATORS).split(" ")
+        )
+        if not simple_phrase or clean_title_input(value) != value:
+            raise ValueError("Title must be a plain phrase of three to six words")
         return value
 
 
 class ConversationTitles(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     items: list[ConversationTitle] = Field(max_length=20)
+
+
+def clean_title_input(text: str) -> str:
+    """Remove identifiers and secrets before sending the bounded model input."""
+    from hushh_mcp.consent.secret_patterns import find_secret_spans
+    from hushh_mcp.one_adk.consent_safe_summarizer import scrub_sensitive_text
+
+    cleaned = scrub_sensitive_text(text)
+    for span in reversed(find_secret_spans(cleaned)):
+        cleaned = cleaned[: span.start] + "[private]" + cleaned[span.end :]
+    return sanitize_log_value(cleaned)
+
+
+def title_copies_owner(title: str, user_lines: list[str]) -> bool:
+    def words(value: str) -> str:
+        folded = "".join(letter if "a" <= letter <= "z" else " " for letter in value.casefold())
+        return " ".join(folded.split())
+
+    normalized = f" {words(title)} "
+    return any(normalized in f" {words(line)} " for line in user_lines)
 
 
 def opening_prompt(session: Any) -> str:
@@ -56,24 +88,29 @@ def opening_prompt(session: Any) -> str:
             if getattr(part, "text", None) and not getattr(part, "thought", False)
         ).strip()
         if text:
-            return text[:1500]
+            return clean_title_input(text)[:1500]
     return ""
 
 
 async def generate_titles(
-    *, openings: list[dict[str, str]], owner: str, token: str
+    *,
+    openings: list[dict[str, Any]],
+    owner: str,
+    token: str,
+    model: Any = None,
+    timeout: float = 12,
 ) -> ConversationTitles:
     manifest = ManifestLoader.load(
         str(Path(__file__).resolve().parents[1] / "agents" / "one" / "agent.yaml")
     )
     gene = next(child for child in manifest.subagents if child.id == "one_conversation_title")
-    agent = build_single_turn_agent(gene, output_schema=ConversationTitles)
+    agent = build_single_turn_agent(gene, output_schema=ConversationTitles, model=model)
     result = await run_single_turn(
         agent,
         prompt_parts=json.dumps({"conversations": openings}, ensure_ascii=False),
         user_id=owner,
         consent_token=token,
-        timeout_seconds=12,
+        timeout_seconds=timeout,
     )
 
     if not isinstance(result, ConversationTitles):
@@ -124,6 +161,9 @@ async def ensure_conversation_titles(
     for item in result.items:
         session = pending[item.ref]
         try:
+            opening = openings[int(item.ref[1:])]["opening"]
+            if item.title is None or title_copies_owner(item.title, [opening]):
+                continue
             saved = await service.set_title(
                 app_name=session.app_name,
                 user_id=owner,

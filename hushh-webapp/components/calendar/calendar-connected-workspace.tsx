@@ -33,7 +33,6 @@ import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner }
 import { ROUTES } from "@/lib/navigation/routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { useCoarseClock, usePeriodicTask } from "@/lib/perf/use-periodic-task";
-import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { useCalendarFollowupStartup } from "@/lib/calendar/use-calendar-followup-startup";
 import { useCalendarSyncFeed } from "@/lib/calendar/use-calendar-sync-feed";
 import { useScheduleTaskActions, useScheduleTasks } from "@/lib/calendar/use-schedule-tasks";
@@ -41,9 +40,10 @@ import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { calendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-request";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { isCalendarEventEnded, isFinalInvitationResponse } from "@/lib/calendar/calendar-event-status";
+import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 export { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { GoogleCalendarService, GoogleCalendarError, calendarFailure, type CalendarEventSummary, type CalendarSource, type CalendarAvailability, type CalendarAttendanceResult, type GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
-import { CalendarAvailabilityArt, CalendarHelperIcon, CalendarTimelineRow, calendarResponse, GoogleCalendarMark, calendarDate, availabilityTimeRangeLabel, calendarProviderDayUrl, MAIN_TABS, SCHEDULE_TABS, durationLabel, eventTime, timeRangeLabel } from "./calendar-schedule-presentation";
+import { CalendarAvailabilityArt, CalendarHelperIcon, CalendarTimelineRow, calendarResponse, calendarDate, availabilityTimeRangeLabel, MAIN_TABS, SCHEDULE_TABS, durationLabel, eventTime, timeRangeLabel } from "./calendar-schedule-presentation";
 import { NativeCalendarReactOnly } from "./native-calendar-workspace";
 export { calendarDate } from "./calendar-schedule-presentation";
 import { earliestCalendarSlot, type CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
@@ -431,7 +431,6 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAddAccount, owne
     setOfferTimes(false); setResult(null);
     setMessage("");
   };
-  const providerUrl = calendarProviderDayUrl(date, status.google_email);
   const openSettings = (trigger?: HTMLButtonElement) => { settingsTrigger.current = trigger || accountMenuButton.current; setSettingsStart(startTime); setSettingsEnd(endTime); setSettingsError(""); setSelectionDraft({ key: calendarAccountKey, overrides: JSON.parse(selectionJson) }); setPendingExclusion(null); setSettingsOpen(true); };
   const timeline = (items: CalendarEventSummary[]) => {
     // Keep chronological order and group the white rows around the highlighted
@@ -452,7 +451,6 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAddAccount, owne
   return <AppPageShell width="agent" headerContentSpacing="compact" fitContent className={`relative isolate ${presentationStyles.scope}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: view === "today" ? eventsLoading ? "loading" : eventsError ? "error" : events?.length ? "loaded" : "empty-valid" : availabilityLoading ? "loading" : availabilityError ? "error" : availability ? availability.windows.length ? "loaded" : "empty-valid" : "unavailable-valid" }}>
     <div className={`${presentationStyles.workspace} mx-auto w-full space-y-[var(--page-header-section-gap)]`} data-calendar-workspace data-calendar-presentation>
       <PageHeader title="Calendar" titleRole="agent" titleVisuallyHidden actionsInlineMobile description={<div className="space-y-1"><p className={`${presentationStyles.support} break-all text-muted-foreground`}>{status.google_email || "Connected Google account"}</p><p className={`flex items-center gap-1.5 ${presentationStyles.status} ${reconnectRequired ? "text-muted-foreground" : "text-[color:var(--app-success-deep)]"}`}>{reconnectRequired ? <Lock aria-hidden className="size-4" /> : <CheckCircle aria-hidden weight="fill" className="size-5 text-[color:var(--app-success)]" />}{reconnectRequired ? "Reconnect required" : "Connected"}</p></div>} actions={<>
-        <a aria-label="Open Google Calendar" className="inline-flex size-11 items-center justify-center rounded-[var(--app-radius-sm)] border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-compact)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] sm:size-12" href={providerUrl} target="_blank" rel="noopener noreferrer"><GoogleCalendarMark className="size-7" /></a>
         <DropdownMenu><DropdownMenuTrigger asChild><Button ref={accountMenuButton} aria-label="Calendar settings and actions" disabled={busy || submitting} variant="ghost" size="icon" className="size-11 rounded-[var(--app-radius-sm)] bg-[color:var(--app-segmented-track-surface)] !text-[color:var(--app-label)] sm:size-[46px]"><MoreHorizontal className="size-5" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className={presentationStyles.scope} data-one-type-scale="16-14-12" data-connect-type-scale="page"
           onCloseAutoFocus={event => {
             if (settingsFromMenu.current) event.preventDefault();
@@ -460,7 +458,6 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAddAccount, owne
           }}>
           <DropdownMenuItem onSelect={() => { settingsFromMenu.current = true; openSettings(); }}>Settings</DropdownMenuItem>
           <DropdownMenuItem disabled={scheduleLoading} onSelect={() => void (view === "free" ? checkAvailability() : loadEvents())}>Refresh Calendar</DropdownMenuItem>
-          <DropdownMenuItem asChild><a href={providerUrl} target="_blank" rel="noopener noreferrer">Open Google Calendar</a></DropdownMenuItem>
           <DropdownMenuItem onSelect={onDisconnect}>Disconnect Google Calendar</DropdownMenuItem>
         </DropdownMenuContent></DropdownMenu>
       </>} />
@@ -508,7 +505,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAddAccount, owne
       </div> : null}</>
       <>{tab === "invitations" ? <>
         <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} />
-        <CalendarInvitationsBoard userId={userId} accountEmail={status.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={onConnect} onAddAccount={onAddAccount} ownerName={ownerName} onSchedule={value => { setDate(value); setTab("schedule"); }} onBusyChange={setSubmitting} />
+        <CalendarInvitationsBoard getVaultOwnerToken={getVaultOwnerToken} userId={userId} accountEmail={status.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={onConnect} onAddAccount={onAddAccount} ownerName={ownerName} onSchedule={value => { setDate(value); setTab("schedule"); }} onBusyChange={setSubmitting} />
       </> : null}</>
       <>{tab === "insights" ? (
         <CalendarInsights key={`${userId}:${calendarAccountKey}:${epoch}:${today}:${zone}`} userId={userId} account={status.accounts?.find(account => account.account_id === "default") || { account_id: "default", google_email: status.google_email || null, connected: status.connected, status: status.status, access_level: status.access_level ?? null, calendar_list_access: status.calendar_list_access ?? false, scope_csv: status.scope_csv }} today={today} zone={zone} connectionRevision={connectionRevision} getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAllowMeetingFiles={onAllowMeetingFiles} />

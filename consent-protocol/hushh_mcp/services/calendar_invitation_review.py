@@ -8,7 +8,7 @@ import json
 import re
 import secrets
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from hushh_mcp.services.calendar_invitations import event_bounds, own_attendee
@@ -74,6 +74,44 @@ def digest(*fields):
 
 def review_ref(event):
     return digest(event.get("calendar_id"), event.get("id"), event.get("recurring_event_id"))
+
+
+def mail_ref(owner, uid, title, start, repeats):
+    """Names an invitation the same way from its email as from the calendar, or None.
+
+    Anyone can write the file in an email, so the event id in it is not enough. The title and the
+    time that the row shows are part of the name: a file that shows other ones names nothing.
+    """
+    # The Inbox shortens a long title, so only the part both sides have is compared.
+    title = display(title, 1000).encode()[:120].decode(errors="ignore")
+    if not uid or not title or not start:
+        return None
+    try:
+        if len(start) == 10:
+            at = "day" if repeats else start
+        elif repeats:
+            at = start[11:16]  # Each date of a series has its time of day, in the event's zone.
+        else:
+            at = datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone(UTC).isoformat()
+    except ValueError:
+        return None
+    return digest("calendar.mail.v1", owner, uid, title, bool(repeats), at)
+
+
+def event_mail_ref(owner, event):
+    """``mail_ref`` of an event as the calendar holds it."""
+    start = event.get("start") or {}
+    value, repeats = (
+        start.get("date") or start.get("dateTime"),
+        bool(event.get("recurring_event_id")),
+    )
+    try:
+        if repeats and start.get("dateTime"):
+            at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            value = at.astimezone(ZoneInfo(start["timeZone"])).isoformat()
+    except (ValueError, KeyError, OSError):
+        return None
+    return mail_ref(owner, event.get("ical_uid"), event.get("title"), value, repeats)
 
 
 _DAYS = {
@@ -327,8 +365,11 @@ TAB_CHAT = "calendar-invitations"
 _MAX_SIGNED_SERIES = 50
 
 
-async def series_review(schedule, owner, account, snapshot):
+async def series_review(schedule, owner, account, snapshot, *, single=False):
     """Signed rows for the whole-series replies the Invitations tab can offer, or None.
+
+    With ``single`` an invitation to one date is signed as well, for the Inbox. Series come first,
+    so the tab never loses one to it.
 
     The same proof a chat card carries, for the window this list was read in. Only a pending
     series whose master was read is signed. A row changes nothing: the owner's tap sends it back
@@ -338,10 +379,12 @@ async def series_review(schedule, owner, account, snapshot):
         event
         for event in snapshot.get("events") or []
         if event.get("response_status") == "needsAction"
-        and event.get("series_available")
+        and (event.get("series_available") or (single and not event.get("recurring_event_id")))
         and event.get("can_respond")
         and event.get("review_revision")
-    ][:_MAX_SIGNED_SERIES]
+    ]
+    pending = sorted(pending, key=lambda event: not event.get("series_available"))
+    pending = pending[:_MAX_SIGNED_SERIES]
     if not pending or not snapshot.get("account_email"):
         return None
     try:

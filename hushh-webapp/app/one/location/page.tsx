@@ -322,7 +322,9 @@ import {
 import {
   deriveLocationEnabled,
   readOneLocationControlState,
+  readTimedPauseRestorePreviewPreference,
   updateOneLocationControlState,
+  writeTimedPauseRestorePreviewPreference,
   type AutoApproveScope,
 } from "@/lib/one-location/location-control-state";
 import { useOneLocationControlState } from "@/lib/one-location/use-location-control-state";
@@ -2528,12 +2530,11 @@ export function OneLocationAgentPageContent({
   if (placesBannerEntry.key !== placesBannerKey) {
     setPlacesBannerEntry({ key: placesBannerKey, dismissed: readPlacesBannerDismissed(placesBannerKey) });
   }
-  const dismissPlacesBanner = useCallback((announce = true) => {
+  const dismissPlacesBanner = useCallback((_announce = true) => {
     setPlacesBannerEntry({ key: placesBannerKey, dismissed: true });
     if (placesBannerKey) {
       try { window.localStorage.setItem(placesBannerKey, "1"); } catch { /* Mounted dismissal still works. */ }
     }
-    if (announce) toast.info("You can save places anytime in Location settings.");
   }, [placesBannerKey]);
   // Saved-place prompt shown once per mounted journey after Location is ready.
   // Active root-setup replay deliberately gets a fresh opportunity.
@@ -6980,7 +6981,6 @@ export function OneLocationAgentPageContent({
           "manual",
           readiness.point,
         );
-        toast.success("Encrypted location update published.");
         void refresh().catch(() => null);
       } catch (error) {
         toast.error(
@@ -8253,7 +8253,6 @@ export function OneLocationAgentPageContent({
         durationMode: untilStopped ? "until_stopped" : "timed",
       });
       reconcileGrantDurationMutation(updatedGrant);
-      toast.success("Time updated.");
       setLiveShareDurationEditing(false);
       setLiveShareDurationGrantId(null);
     } catch (error) {
@@ -8446,7 +8445,6 @@ export function OneLocationAgentPageContent({
     markAwaitingContactSettings(false);
     // Resume the work, not just the permission. The trip was never about the
     // switch -- it was about syncing contacts.
-    toast.success("Contact access is on. Syncing…");
     const resume = contactSettingsResumeRef.current;
     contactSettingsResumeRef.current = null;
     if (resume) resume();
@@ -8825,7 +8823,7 @@ export function OneLocationAgentPageContent({
     try {
       const delivery = await shareLink(share);
       if (delivery === "copied") {
-        toast.success("Invite link copied.");
+        toast.success("Link copied.");
       }
     } catch (error) {
       if (isShareCancellationError(error)) return;
@@ -9370,7 +9368,7 @@ export function OneLocationAgentPageContent({
           routeId: "one_location",
           targetType: "public",
         });
-        toast.success("Public location link copied.");
+        toast.success("Link copied.");
         return true;
       } else {
         toast.error("Could not copy the public location link.");
@@ -9449,11 +9447,9 @@ export function OneLocationAgentPageContent({
         active_invite_count: activeCircleInvites.length + 1,
       });
       trackLocationFunnelStepCompleted("invite_shared");
-      toast.success(
-        copiedToClipboard
-          ? "Invite to One link created and copied."
-          : "Invite to One link created.",
-      );
+      if (copiedToClipboard) {
+        toast.success("Link copied.");
+      }
       void refresh().catch(() => null);
     } catch (error) {
       if (!isCurrentOwner()) return;
@@ -9499,7 +9495,7 @@ export function OneLocationAgentPageContent({
           targetType: "contacts",
           countBucket: "1",
         });
-        toast.success("Invite to One link copied.");
+        toast.success("Link copied.");
         return true;
       } else {
         toast.error("Could not copy the Invite to One link.");
@@ -9539,7 +9535,7 @@ export function OneLocationAgentPageContent({
         countBucket: "1",
       });
       if (delivery === "copied") {
-        toast.success("Invite to One link copied.");
+        toast.success("Link copied.");
       }
     } catch (error) {
       if (!isCurrentOwner() || isShareCancellationError(error)) return;
@@ -9916,7 +9912,6 @@ export function OneLocationAgentPageContent({
           notificationType: "location_circle_renamed",
           circleId,
         });
-        toast.success("Circle name updated.");
         return circle;
       } catch (error) {
         throw new Error(
@@ -9980,7 +9975,6 @@ export function OneLocationAgentPageContent({
             rotate,
           },
         );
-        toast.success(rotate ? "Invite code rotated." : "Invite code ready.");
         return inviteCode;
       } catch (error) {
         throw new Error(
@@ -9995,7 +9989,7 @@ export function OneLocationAgentPageContent({
 
   const handleCopyNamedCircleCode = useCallback(async (code: string) => {
     if (await copyToClipboard(code)) {
-      toast.success("Circle code copied.");
+      toast.success("Code copied.");
       return;
     }
     toast.error("Could not copy the Circle code.");
@@ -10028,7 +10022,7 @@ export function OneLocationAgentPageContent({
           routeId: "one_location",
           targetType: "circle",
         });
-        if (delivery === "copied") toast.success("Circle code copied.");
+        if (delivery === "copied") toast.success("Code copied.");
       } catch (error) {
         if (isShareCancellationError(error)) return;
         toast.error("Could not open the share sheet.");
@@ -10218,7 +10212,7 @@ export function OneLocationAgentPageContent({
           dialogTitle: "Share Circle code",
           url: joinUrl,
         });
-        if (delivery === "copied") toast.success("Circle code copied.");
+        if (delivery === "copied") toast.success("Code copied.");
       } catch (error) {
         if (isShareCancellationError(error)) return;
         toast.error("Could not open the share sheet.");
@@ -10445,7 +10439,6 @@ export function OneLocationAgentPageContent({
           inviteId,
           source: "one_location_circle_member_invite",
         });
-        toast.success("Circle invitation declined.");
       } catch (error) {
         throw new Error(
           oneLocationErrorMessage(
@@ -10894,7 +10887,6 @@ export function OneLocationAgentPageContent({
           routeId: "one_location",
           targetType: "person",
         });
-        toast.success("Request denied.");
         scheduleOneLocationStateRefresh("location_access_denied");
         return true;
       } catch (error) {
@@ -12174,6 +12166,7 @@ export function OneLocationAgentPageContent({
           };
         }
         if (hadServerTimedPause && auth.userId && vaultOwnerToken) {
+          writeTimedPauseRestorePreviewPreference(auth.userId, null);
           void resumeLocationUpdates(vaultOwnerToken)
             .then((updated) => {
               if (auth.userId) {
@@ -12184,7 +12177,6 @@ export function OneLocationAgentPageContent({
         }
         setLastLocationCheckedMessage(null);
         setMapViewportResetKey((current) => current + 1);
-        toast.success("Your live location preview is ready.");
         return {
           status: "succeeded",
           summary: "Location updates are on again for this device.",
@@ -12253,6 +12245,7 @@ export function OneLocationAgentPageContent({
       setBusy((current) => (current === "selfLocation" ? null : current));
 
       automaticPrivatePublishingAllowedRef.current = false;
+      writeTimedPauseRestorePreviewPreference(auth.userId, null);
       updateOneLocationControlState(auth.userId, (current) => ({
         ...current,
         paused: true,
@@ -14426,11 +14419,6 @@ export function OneLocationAgentPageContent({
               }
             : current,
         );
-        toast.success(
-          enabled
-            ? "Auto-approve is on. Waiting requests still need your answer."
-            : "Auto-approve is off.",
-        );
         CacheSyncService.onOneLocationStateMutated(
           auth.userId,
           ["workspace"],
@@ -14513,11 +14501,6 @@ export function OneLocationAgentPageContent({
             precision,
           });
           LocationAccountSettingsResource.write(ownerId, result.settings);
-          toast.success(
-            precision === "approximate"
-              ? "Location precision set to Nearby area (~1 km)."
-              : "Location precision set to Exact spot.",
-          );
         } catch (error) {
           if (previousSettings) {
             LocationAccountSettingsResource.write(ownerId, previousSettings);
@@ -14542,6 +14525,7 @@ export function OneLocationAgentPageContent({
     async (hours: number) => {
       if (!auth.userId || !vaultOwnerToken) return;
       const previousSettings = LocationAccountSettingsResource.peek(auth.userId).settings;
+      const wasLocationActive = locationEnabled || locationControl.selfPreviewEnabled;
       if (previousSettings) {
         LocationAccountSettingsResource.write(auth.userId, {
           ...previousSettings,
@@ -14553,6 +14537,7 @@ export function OneLocationAgentPageContent({
       try {
         const updated = await pauseLocationUpdates(vaultOwnerToken, hours);
         LocationAccountSettingsResource.write(auth.userId, updated);
+        writeTimedPauseRestorePreviewPreference(auth.userId, wasLocationActive);
         updateOneLocationControlState(auth.userId, (current) => ({
           ...current,
           paused: true,
@@ -14572,7 +14557,12 @@ export function OneLocationAgentPageContent({
         setAccountSettingsBusy(false);
       }
     },
-    [auth.userId, vaultOwnerToken],
+    [
+      auth.userId,
+      locationControl.selfPreviewEnabled,
+      locationEnabled,
+      vaultOwnerToken,
+    ],
   );
 
   const handleResumeTimedLocationUpdates = useCallback(async () => {
@@ -14589,11 +14579,31 @@ export function OneLocationAgentPageContent({
     try {
       const updated = await resumeLocationUpdates(vaultOwnerToken);
       LocationAccountSettingsResource.write(auth.userId, updated);
-      updateOneLocationControlState(auth.userId, (current) => ({
-        ...current,
-        paused: false,
-      }));
-      toast.success("Location updates resumed.");
+      const priorActive = readTimedPauseRestorePreviewPreference(auth.userId);
+      writeTimedPauseRestorePreviewPreference(auth.userId, null);
+      const canRestorePreview =
+        priorActive === true && !locationBlockReason(permission);
+      if (canRestorePreview) {
+        automaticPrivatePublishingAllowedRef.current = true;
+        updateOneLocationControlState(auth.userId, (current) => ({
+          ...current,
+          paused: false,
+          selfPreviewEnabled: true,
+        }));
+        if (permission?.state === "granted") {
+          void ensureForegroundLocationReady({
+            capturePoint: true,
+            autoOpenSettings: false,
+            announce: false,
+            fastNetworkFallback: true,
+          }).catch(() => undefined);
+        }
+      } else {
+        updateOneLocationControlState(auth.userId, (current) => ({
+          ...current,
+          paused: false,
+        }));
+      }
     } catch (error) {
       if (previousSettings) {
         LocationAccountSettingsResource.write(auth.userId, previousSettings);
@@ -14604,7 +14614,12 @@ export function OneLocationAgentPageContent({
     } finally {
       setAccountSettingsBusy(false);
     }
-  }, [auth.userId, vaultOwnerToken]);
+  }, [
+    auth.userId,
+    ensureForegroundLocationReady,
+    permission,
+    vaultOwnerToken,
+  ]);
 
   useEffect(() => {
     if (isWeb()) return;

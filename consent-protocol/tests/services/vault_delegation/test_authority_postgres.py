@@ -1,7 +1,6 @@
 """SQL authority exercises with synthetic actors, independent connections and fixed time."""
 
 import os
-import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
@@ -15,6 +14,7 @@ import psycopg2
 import pytest
 from psycopg2 import sql
 from psycopg2.extensions import make_dsn, parse_dsn
+from sqlalchemy.engine import make_url
 
 from hushh_mcp.services.vault_delegation.authority import DurableDelegationEngine
 from hushh_mcp.services.vault_delegation.contracts import (
@@ -26,6 +26,7 @@ from hushh_mcp.services.vault_delegation.contracts import (
     State,
 )
 from hushh_mcp.services.vault_delegation.repository import PostgresRepository, SQLiteRepository
+from tests.helpers.isolated_postgres import is_isolated_command_url
 
 
 @pytest.fixture
@@ -88,11 +89,13 @@ def persisted(case, request):
     if request.param == "sqlite":
         yield case
         return
-    url = os.getenv("ONE_COMMAND_TEST_DATABASE_URL", "")
-    if not re.fullmatch(
-        r"postgresql://command_test@127\.0\.0\.1:[0-9]+/command_test", url
-    ) or not os.getenv("ONE_COMMAND_TEST_PG_MANIFEST"):
+    configured = os.getenv("ONE_COMMAND_TEST_DATABASE_URL")
+    if not configured:
         pytest.skip("Use the isolated command-test PostgreSQL runner")
+    target = make_url(configured)
+    if not is_isolated_command_url(target):
+        pytest.fail("PostgreSQL test target is not an admitted disposable service")
+    url = target.set(drivername="postgresql").render_as_string(hide_password=False)
     name = "vault_test_" + uuid4().hex
     with closing(psycopg2.connect(url)) as admin:
         with admin, admin.cursor() as cur:

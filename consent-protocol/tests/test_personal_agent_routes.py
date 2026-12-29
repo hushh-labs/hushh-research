@@ -721,3 +721,63 @@ async def test_status_gates_pooled_cutover_placement_on_verified_phone(monkeypat
     assert verified_status["deploymentTarget"] == "ace"
     assert verified_status["hostingMode"] == "hussh_pods"
     assert placed_calls == ["uid-verified"]
+
+
+async def test_pooled_status_with_existing_marker_is_a_read(monkeypatch, tmp_path):
+    from sqlalchemy import create_engine, text
+
+    from db.db_client import DatabaseClient
+    from hushh_mcp.services import vault_keys_service
+    from hushh_mcp.services.pooled_sandbox_cutover import ensure_pooled_sandbox_placement
+    from tests.test_pooled_sandbox_cutover import (
+        _enable_cutover,
+        _FakeGrants,
+        _FakeJobs,
+        _FakeRegistry,
+    )
+
+    _enable_cutover(monkeypatch)
+    registry = _FakeRegistry()
+    await ensure_pooled_sandbox_placement(
+        user_id="owner", registry=registry, job_repo=_FakeJobs(), grant_service=_FakeGrants()
+    )
+    monkeypatch.setattr(pa, "PersonalAgentRegistryRepo", lambda: registry)
+    engine = create_engine(f"sqlite:///{tmp_path / 'status.db'}")
+    try:
+        with engine.begin() as db:
+            db.execute(
+                text(
+                    "CREATE TABLE vault_keys(user_id TEXT PRIMARY KEY, login_count INTEGER, "
+                    "first_login_at BIGINT,last_login_at BIGINT,updated_at BIGINT,setup_capability_ids TEXT)"
+                )
+            )
+            db.execute(text("INSERT INTO vault_keys VALUES ('owner',3,1,2,2,'[\"cloud\"]')"))
+        monkeypatch.setattr(vault_keys_service, "get_db", lambda: DatabaseClient(engine))
+        monkeypatch.setattr(
+            vault_keys_service.VaultKeysService, "_user_entry_projection", lambda _: "*"
+        )
+        for _ in range(2):
+            result = await pa.personal_agent_status_route(user_id="owner")
+            assert result["state"] == "active"
+        with engine.connect() as db:
+            assert db.execute(
+                text("SELECT login_count,last_login_at,updated_at FROM vault_keys")
+            ).one() == (3, 2, 2)
+    finally:
+        engine.dispose()
+
+
+async def test_missing_marker_is_still_repaired(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import owner_hosting_choice, vault_keys_service
+
+    keys = vault_keys_service.VaultKeysService()
+    monkeypatch.setattr(vault_keys_service, "VaultKeysService", lambda: keys)
+    read = AsyncMock(return_value=["gmail"])
+    monkeypatch.setattr(keys, "read_setup_capability_ids", read, raising=False)
+    update = AsyncMock()
+    monkeypatch.setattr(keys, "update_pre_vault_state", update)
+    await owner_hosting_choice.write_cloud_setup_marker("owner")
+    read.assert_awaited_once_with("owner")
+    update.assert_awaited_once_with(user_id="owner", setup_capability_ids=["cloud", "gmail"])
