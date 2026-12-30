@@ -163,7 +163,6 @@ import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { useOutgoingRequestResolutionWatch } from "@/lib/connections/use-outgoing-request-resolution-watch";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { Button } from "@hushh/morphy/ui/button";
-import { FilterChip, FilterChipRow } from "@hushh/morphy/ui/filter-chip";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import {
   ConnectionsService,
@@ -219,7 +218,7 @@ let lastConnectTab: {
 } | null = null;
 
 type DirectoryNavigationSnapshot = {
-  query: string; tab: ConnectTab; searchFilter: DirectorySearchFilterMode; people: DirectoryPerson[];
+  query: string; tab: ConnectTab; people: DirectoryPerson[];
   page: number; hasMore: boolean; scrollTop: number;
 };
 
@@ -584,8 +583,6 @@ async function resolveConnectionForVoice({
   // would make pagination an authority decision, so voice refuses safely.
   return { matches: [], complete: false };
 }
-
-type DirectorySearchFilterMode = "all" | "name" | "mail";
 
 function tokenizeDirectoryQuery(query: string): string[] {
   return query
@@ -965,9 +962,6 @@ export default function ConnectPageClient() {
   const directoryMenuRef = useRef<HTMLDivElement | null>(null);
   const directoryMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
-  const [searchFilterMode, setSearchFilterMode] = useState<DirectorySearchFilterMode>(
-    directoryMemory?.searchFilter ?? "all",
-  );
   const useWebDirectoryPopover = !isNative();
   const [query, setQueryState] = useState<string>(
     () =>
@@ -1015,7 +1009,7 @@ export default function ConnectPageClient() {
   // search is a different result set.
   const [initialDirectory] = useState(() => {
     if (locked) return null;
-    if (directoryMemory?.tab === tab && directoryMemory.query === trimmedQuery && directoryMemory.searchFilter === searchFilterMode) return directoryMemory;
+    if (directoryMemory?.tab === tab && directoryMemory.query === trimmedQuery) return directoryMemory;
     if (trimmedQuery || tab === "nearby") return null;
     const saved = readSavedDirectoryFirstPage(userId, CONNECT_TAB_AUDIENCE[tab]);
     return saved ? { people: saved.items, page: saved.page, hasMore: saved.hasMore } : null;
@@ -1800,8 +1794,7 @@ export default function ConnectPageClient() {
     ++directoryReadGenerationRef.current;
     setDirectoryRefreshNonce((nonce) => nonce + 1);
   }, { enabled: Boolean(user && userId && surface === "all" && connectionView === "discover" && !mutualPersonRef && tab !== "nearby") });
-  const directorySearchFilter = trimmedQuery ? searchFilterMode : "all";
-  const directoryScopeKey = `${locked ? "" : userId ?? ""}:${directoryAudience}:${pageSize}:${directorySearchFilter}:${trimmedQuery}`;
+  const directoryScopeKey = `${locked ? "" : userId ?? ""}:${directoryAudience}:${pageSize}:${trimmedQuery}`;
   const resultSetKey = `${directoryScopeKey}:${directoryRefreshNonce}`;
   const [renderedDirectoryScopeKey, setRenderedDirectoryScopeKey] =
     useState(directoryScopeKey);
@@ -1877,8 +1870,6 @@ export default function ConnectPageClient() {
             page: index, limit: pageSize, audience: directoryAudience,
             excludeConnected: true,
             ...(trimmedQuery ? { typedSearch: true } : {}),
-            ...(directorySearchFilter === "name" ? { nameOnly: true } : {}),
-            ...(directorySearchFilter === "mail" ? { mailOnly: true } : {}),
           });
           restoredPeople.push(
             ...page.items.filter(
@@ -1993,7 +1984,6 @@ export default function ConnectPageClient() {
     pageSize,
     locked,
     directoryAudience,
-    directorySearchFilter,
     // A contact sync can connect people who are sitting in this list right
     // now. Their rows carry a `relationship` the server decided before the
     // sync ran, so without this the directory keeps offering "Connect" to
@@ -3208,7 +3198,6 @@ export default function ConnectPageClient() {
     selectSurface("all");
     setConnectionView("discover");
     setTab("people");
-    setSearchFilterMode("all");
     setQuery(person);
     setDirectoryQuery(person.slice(0, CONNECT_SEARCH_MAX_LENGTH));
     searchInputRef.current?.focus();
@@ -3872,7 +3861,7 @@ export default function ConnectPageClient() {
   if (mutualPersonRef) return <MutualConnectionsList key={`${userId}:${mutualPersonRef}`} personRef={mutualPersonRef} href={`${ROUTES.CONNECT}?${searchParams.toString()}`} />;
 
   const rememberDirectory = () => !directoryPreview && directoryResolved && !directoryQueryPending && saveConnectListMemory(userId, "directory", {
-    query: trimmedQuery, tab, searchFilter: searchFilterMode, people, page: currentPage, hasMore, scrollTop: connectListScrollTop(),
+    query: trimmedQuery, tab, people, page: currentPage, hasMore, scrollTop: connectListScrollTop(),
   } satisfies DirectoryNavigationSnapshot);
 
   const openDirectoryMutual = async (person: DirectoryPerson) => {
@@ -4017,10 +4006,7 @@ export default function ConnectPageClient() {
                             label={CONNECT_SEARCH_PLACEHOLDER}
                             placeholder={CONNECT_SEARCH_PLACEHOLDER}
                             value={query}
-                            onChange={(value) => {
-                              setSearchFilterMode("all");
-                              setQuery(value);
-                            }}
+                            onChange={setQuery}
                             onSubmit={setDirectoryQuery}
                           />
                         ) : (
@@ -4571,34 +4557,8 @@ export default function ConnectPageClient() {
                           value={query}
                           onChange={setQuery}
                           onSubmit={setDirectoryQuery}
-                          placeholder={
-                            searchFilterMode === "name"
-                              ? "Search by name"
-                              : searchFilterMode === "mail"
-                                ? "Search by mail"
-                                : CONNECT_SEARCH_PLACEHOLDER
-                          }
+                          placeholder={CONNECT_SEARCH_PLACEHOLDER}
                         />
-                        <div role="group" aria-label="Filter people search" className="mt-1.5">
-                          <FilterChipRow className={styles.filters}>
-                            {([
-                              { id: "all", label: "All" },
-                              { id: "name", label: "Name" },
-                              { id: "mail", label: "Mail" },
-                            ] as const).map(option => (
-                              <FilterChip
-                                key={option.id}
-                                active={searchFilterMode === option.id}
-                                onClick={() => {
-                                  setSearchFilterMode(option.id);
-                                  setDirectoryQuery(draftDirectoryQuery);
-                                }}
-                              >
-                                {option.label}
-                              </FilterChip>
-                            ))}
-                          </FilterChipRow>
-                        </div>
                       </div>
                           {tab === "nearby" ? <div className="space-y-3"><div>{directorySelector}</div><NearbyDirectories getIdToken={getIdToken} />{exploreNetworkAction}</div> : (
                             <>
@@ -4669,7 +4629,7 @@ export default function ConnectPageClient() {
                                     />
                                   ) : (
                                     (() => {
-                                      const closeMatches = isAdvisorTab || searchFilterMode === "mail"
+                                      const closeMatches = isAdvisorTab
                                         ? []
                                         : findClosePeopleMatches(trimmedQuery, knownDirectoryPeopleRef.current);
                                       return (
