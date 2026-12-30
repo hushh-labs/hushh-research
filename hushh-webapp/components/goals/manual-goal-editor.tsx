@@ -10,7 +10,7 @@ import { HelperText } from "@/components/app-ui/typography";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { TaskSurfaceBody, TaskSurfaceFooter } from "@hushh/morphy/ui/task-surfaces";
 import { Bell, Calendar, Check, Pencil, Plus, Trash2 } from "@/components/icons";
-import { MAX_GOAL_STEPS, type GoalCheckinConfig } from "@/lib/goals/goal-model";
+import { MAX_GOAL_STEPS, type GoalCheckinConfig, type GoalStatus } from "@/lib/goals/goal-model";
 import {
   GOAL_DATE_PRESETS,
   GOAL_VISUAL_TYPES,
@@ -67,6 +67,7 @@ function parsePositiveNumber(raw: string): number | null {
 export function ManualGoalEditor({
   initial,
   isEditing: isEditingProp,
+  goalStatus = "active",
   linkedTasks,
   saving,
   error,
@@ -75,6 +76,7 @@ export function ManualGoalEditor({
 }: {
   initial: GoalPlanInput & { currentProgress?: number | null };
   isEditing?: boolean;
+  goalStatus?: GoalStatus;
   linkedTasks?: ReadonlyArray<TodoItem>;
   saving: boolean;
   error: string | null;
@@ -743,7 +745,7 @@ export function ManualGoalEditor({
                 ))}
               </ul>
 
-              {editingPlan && planTaskIds.length + addedPlanSteps.length < MAX_GOAL_STEPS ? (
+              {editingPlan && goalStatus === "active" && planTaskIds.length + addedPlanSteps.length < MAX_GOAL_STEPS ? (
                 <div className="flex items-center gap-2 pt-1">
                   <Input
                     aria-label="Add step"
@@ -770,6 +772,12 @@ export function ManualGoalEditor({
                     Add step
                   </Button>
                 </div>
+              ) : editingPlan ? (
+                <HelperText className="pt-1 text-xs">
+                  {goalStatus === "active"
+                    ? `You can add up to ${MAX_GOAL_STEPS} steps here (existing steps remain editable). Add more steps from the Goal detail page.`
+                    : "Existing steps can be renamed or removed here. Resume or reopen this goal to add new steps."}
+                </HelperText>
               ) : null}
             </div>
           ) : null}

@@ -1746,6 +1746,7 @@ function OwnerGoalsWorkspace({
             key={draftSheet.shown.id}
             initial={draftSheet.shown.initial}
             isEditing={Boolean(draftSheet.shown.goal)}
+            goalStatus={draftSheet.shown.goal?.status ?? "active"}
             linkedTasks={draftSheet.shown.goal ? linkedTasksForSelected : undefined}
             saving={saving || readbackPending}
             error={readbackPending ? null : error}

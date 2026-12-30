@@ -268,11 +268,19 @@ export function resolveGoalMetrics(
     const remaining = Math.max(0, rawTarget - current);
     const ratio = goal.status === "completed" ? 1 : Math.max(0, Math.min(1, current / rawTarget));
     const pct = Math.round(ratio * 100);
-    const metricLabel = currency
-      ? `${formatGoalCurrency(current, currency)} of ${formatGoalCurrency(rawTarget, currency)}`
+    const targetLabel = currency
+      ? formatGoalCurrency(rawTarget, currency)
       : unit
-        ? `${formatGoalValue(current)} of ${formatGoalValue(rawTarget, unit)}`
-        : `${formatGoalValue(current)} of ${formatGoalValue(rawTarget)}`;
+        ? formatGoalValue(rawTarget, unit)
+        : formatGoalValue(rawTarget);
+    const metricLabel =
+      goal.status === "completed"
+        ? `Goal completed · Target ${targetLabel}`
+        : currency
+          ? `${formatGoalCurrency(current, currency)} of ${targetLabel}`
+          : unit
+            ? `${formatGoalValue(current)} of ${targetLabel}`
+            : `${formatGoalValue(current)} of ${targetLabel}`;
     const remainingLabel = currency
       ? formatGoalCurrency(remaining, currency)
       : formatGoalValue(remaining, unit);
