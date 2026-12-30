@@ -9,6 +9,7 @@ import {
   AgentBarSurface,
   useRetainedAgentBarFrame,
 } from "./agent-bar-surface";
+import { SiriVoiceNotice } from "@/components/agent/siri-voice-notice";
 import { useAgentDockSurface } from "./agent-dock";
 import { useNativeDockPort } from "./native-dock-port";
 import { AgentVoiceWaveform } from "@/components/agent/agent-voice-waveform";
@@ -140,6 +141,7 @@ export function CommandAgentBar({
       }
     >
       <div data-agent-bar-extras className={cn("pointer-events-none", BOTTOM_CHROME_COLUMN_CLASSNAME)}>
+        {!dock?.composerVisible && !dock?.suppressed && <SiriVoiceNotice />}
         <LocationCommandCard />
         {working && view.transcript && !collapsed ? (
           <p

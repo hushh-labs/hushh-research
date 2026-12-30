@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
+import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
 import { useAuth } from "@/hooks/use-auth";
 import {
   OneVoiceInvocationBridge,
@@ -20,7 +21,6 @@ import {
   type AgentConversationOutcome,
 } from "@/lib/agent/agent-voice-settings";
 import { ROUTES } from "@/lib/navigation/routes";
-import { snapKaiBottomChromeVisible } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import {
   buildSiriOneVoiceLoginRoute,
   resolveSiriOneVoiceHandoffState,
@@ -66,12 +66,23 @@ export function SiriOneVoiceHandoff(): null {
     timeoutRef.current = null;
   }, []);
 
+  useEffect(() => () => {
+    if (useAgentVoiceState.getState().siriNotice)
+      useAgentVoiceState.setState({ siriNotice: null });
+  }, [pathname, user?.uid]);
+
   const complete = useCallback(
     async (
       invocation: PendingOneVoiceInvocation,
       outcome: OneVoiceInvocationOutcome,
+      reason?: AgentConversationOutcome["reason"] | "voice_disabled",
     ) => {
       clearTimeoutIfNeeded();
+      if (outcome === "expired" || outcome === "handoff_timeout") {
+        useAgentVoiceState.setState({ siriNotice: "expired" });
+      } else if (outcome === "failed") {
+        useAgentVoiceState.setState({ siriNotice: reason ?? "failed" });
+      }
       if (claimedRef.current?.id === invocation.id) {
         claimedRef.current = null;
         setOwnerRevision((current) => current + 1);
@@ -173,18 +184,25 @@ export function SiriOneVoiceHandoff(): null {
           }).catch(() => ({ reported: false }));
           if (claimedRef.current !== invocation) return;
           if (!appOwned.reported) {
-            snapKaiBottomChromeVisible();
             await complete(invocation, "handoff_timeout");
             return;
           }
         }
-        await complete(invocation, outcome.outcome);
+        await complete(invocation, outcome.outcome, outcome.reason);
       })();
     };
     window.addEventListener(AGENT_CONVERSATION_OUTCOME_EVENT, onOutcome);
     return () =>
       window.removeEventListener(AGENT_CONVERSATION_OUTCOME_EVENT, onOutcome);
   }, [complete]);
+
+  useEffect(() => {
+    if (!pending || claimedRef.current || claimingRef.current) return;
+    const remaining = Math.min(pending.handoffDeadlineAt, pending.expiresAt) - Date.now();
+    if (remaining <= 0) return;
+    const timer = setTimeout(() => setOwnerRevision((current) => current + 1), remaining);
+    return () => clearTimeout(timer);
+  }, [pending, ownerRevision]);
 
   const currentState = useEffectEvent((pending: PendingOneVoiceInvocation) =>
     resolveSiriOneVoiceHandoffState({
@@ -206,12 +224,8 @@ export function SiriOneVoiceHandoff(): null {
   useEffect(() => {
     if (!pending || claimedRef.current || claimingRef.current?.id === pending.id) return;
     const state = currentState(pending);
-    if (state === "expired") {
-      void complete(pending, "expired");
-      return;
-    }
-    if (state === "handoff_timeout") {
-      void complete(pending, "handoff_timeout");
+    if (state === "expired" || state === "handoff_timeout") {
+      void complete(pending, state);
       return;
     }
     if (
@@ -238,11 +252,12 @@ export function SiriOneVoiceHandoff(): null {
       return;
     }
     if (state === "voice_disabled") {
-      void complete(pending, "failed");
+      void complete(pending, "failed", state);
       return;
     }
     if (state !== "dispatch") return;
 
+    useAgentVoiceState.setState({ siriNotice: null });
     claimingRef.current = pending;
     setPending(null);
     void OneVoiceInvocationBridge.claimInvocation({ id: pending.id }).then(
@@ -252,23 +267,28 @@ export function SiriOneVoiceHandoff(): null {
           return;
         }
         claimingRef.current = null;
+        const latest = currentState(pending);
         if (!claimed) {
+          if (latest === "expired" || latest === "handoff_timeout") void complete(pending, latest);
           setPending((current) => current?.id === pending.id ? null : current);
           void refreshPending(pending.id);
           return;
         }
-        const latest = currentState(pending);
+        if (latest === "voice_disabled") {
+          void complete(pending, "failed", latest);
+          return;
+        }
         if (latest !== "dispatch") {
-          void complete(pending, latest === "expired" || latest === "handoff_timeout" ? latest : "cancelled");
+          const timedOut = latest === "expired" || latest === "handoff_timeout";
+          void complete(pending, timedOut ? latest : "cancelled");
           return;
         }
         claimedRef.current = pending;
         timeoutRef.current = setTimeout(() => {
           if (claimedRef.current !== pending) return;
-          snapKaiBottomChromeVisible();
           void complete(pending, "handoff_timeout");
           cancelAgentConversationRequest({ source: pending.source, requestId: pending.id });
-        }, pending.handoffDeadlineAt - Date.now());
+        }, Math.min(pending.handoffDeadlineAt, pending.expiresAt) - Date.now());
         logLifecycle("dispatched", pending);
         requestAgentConversation({ source: pending.source, requestId: pending.id });
       },

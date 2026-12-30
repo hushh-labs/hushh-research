@@ -34,6 +34,7 @@ import {
   markAgentConversationOwnerReady,
   type AgentConversationRequest,
   type AgentConversationCancellation,
+  type AgentConversationOutcome,
 } from "@/lib/agent/agent-voice-settings";
 import {
   appInteractionCoordinator,
@@ -407,7 +408,7 @@ function useCommandController(enabled = true) {
       processingRef.current ||
       ["working", "gate", "recovery"].includes(viewRef.current.phase)
     )
-      return;
+      return "busy" as const;
     if (!latest.current.isVaultUnlocked || !latest.current.vaultOwnerToken) {
       setUnlockOpen(true);
       return;
@@ -440,15 +441,17 @@ function useCommandController(enabled = true) {
           setElapsedMs(event.elapsedMs);
         },
       );
-      if (generation !== captureGeneration.current) return;
+      if (generation !== captureGeneration.current) return "busy" as const;
       recordingRef.current = "recording";
       setRecording("recording");
       capture.haptic("ready");
       setView({ phase: "idle", message: "" });
       useAgentVoiceState.getState().setStatus("listening");
+      return;
     } catch (error) {
-      if (generation !== captureGeneration.current) return;
+      if (generation !== captureGeneration.current) return "busy" as const;
       cancelCapture();
+      setCollapsed(false);
       // A capture failure has no command to resume. Keep the fresh microphone
       // gesture reachable, including after the first OS permission grant.
       setView({
@@ -458,6 +461,7 @@ function useCommandController(enabled = true) {
           "The microphone could not start. Try recording again.",
         ),
       });
+      return "shown" as const;
     }
   }, [cancelCapture, capture, command, enabled, run]);
   const startRef = useRef(startCapture);
@@ -467,46 +471,49 @@ function useCommandController(enabled = true) {
     const request = (event: Event) => {
       const value =
         (event as CustomEvent<AgentConversationRequest>).detail || {};
-      const accepted = () => {
-        if (value.requestId && pendingExternalRequest.current !== value) return;
-        pendingExternalRequest.current = null;
+      const source = value.source || "agent_chat";
+      const siriStart = source === "siri_app_shortcut" && !value.initialRequestText;
+      const reply = (reason?: AgentConversationOutcome["reason"]) => {
         if (value.requestId)
           acknowledgeAgentConversation({
-            source: value.source || "agent_chat",
+            source,
             requestId: value.requestId,
-            outcome: "accepted",
+            outcome: reason ? "failed" : "accepted",
+            ...(siriStart && reason && { reason }),
           });
       };
-      const generation = captureGeneration.current;
+      if (siriStart && recordingRef.current) {
+        reply(recordingRef.current === "recording" ? undefined : "busy");
+        return;
+      }
       if (
         pendingExternalRequest.current ||
         (value.initialRequestText &&
           (recordingRef.current || processingRef.current))
       ) {
-        if (value.requestId)
-          acknowledgeAgentConversation({
-            source: value.source || "agent_chat",
-            requestId: value.requestId,
-            outcome: "failed",
-          });
-        return; // One microphone/task owner; keep the current capture visible.
+        reply("busy");
+        return;
       }
+      const generation = captureGeneration.current;
       if (value.requestId) pendingExternalRequest.current = value;
-      const work = value.initialRequestText
-        ? command.submit(value.initialRequestText, value.requestId, accepted)
-        : recordingRef.current
-          ? finishRef.current()
-          : startRef.current().then(accepted);
-      void work.catch((error) => {
+      const settle = (reason?: AgentConversationOutcome["reason"]) => {
         if (value.requestId && pendingExternalRequest.current !== value) return;
         pendingExternalRequest.current = null;
-        if (value.requestId)
-          acknowledgeAgentConversation({
-            source: value.source || "agent_chat",
-            requestId: value.requestId,
-            outcome: "failed",
-          });
-        if (generation === captureGeneration.current) report(error);
+        reply(reason);
+      };
+      const work = value.initialRequestText
+        ? command.submit(value.initialRequestText, value.requestId, () => settle())
+        : recordingRef.current
+          ? finishRef.current()
+          : startRef.current().then((reason) => settle(siriStart ? reason : undefined));
+      void work.catch((error) => {
+        if (value.requestId && pendingExternalRequest.current !== value) return;
+        const current = generation === captureGeneration.current;
+        settle(current ? "shown" : "busy");
+        if (current) {
+          setCollapsed(false);
+          report(error);
+        }
       });
     };
     const stop = () => {
