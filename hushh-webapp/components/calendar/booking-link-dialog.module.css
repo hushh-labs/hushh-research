@@ -27,9 +27,9 @@
 .note, .error { margin: 0; font-size: var(--profile-type-description-size, 13px); line-height: var(--profile-type-description-line, 19px); }
 .note { color: var(--app-secondary-label); }
 .error { color: var(--app-destructive); overflow-wrap: anywhere; }
-.actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; padding-top: .15rem; }
-.actions button { min-height: 44px; }
-@media (max-width: 480px) { .dialog { width: calc(100vw - 1rem); padding-bottom: max(1.25rem, env(safe-area-inset-bottom)); } .choice span { padding: 0 .2rem; font-size: 14px; } .actions button { flex: 1 1 0; } }
+.actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: fit-content; max-width: 100%; margin-inline-start: auto; gap: .5rem; padding-top: .15rem; }
+.actions button { width: 100%; min-height: 44px; }
+@media (max-width: 480px) { .dialog { width: calc(100vw - 1rem); padding-bottom: max(1.25rem, env(safe-area-inset-bottom)); } .choice span { padding: 0 .2rem; font-size: 14px; } .actions { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .choice span { transition: none; } }
 
 .ready { display: grid; min-width: 0; gap: .95rem; text-align: center; animation: link-enter 180ms ease-out; }
