@@ -1155,37 +1155,42 @@ class TimedADKAgent(ADKAgent):
                     get_usage_allowance_service,
                 )
 
-                reserve = await get_usage_allowance_service().reserve_turn(
-                    user_id=timing.usage_owner_id,
-                    surface="text_chat",
-                    project=(
-                        timing.billing_project
-                        if timing.billing_project != "unavailable"
-                        else "unknown"
-                    ),
-                    model=(
-                        timing.model_id if timing.model_id != "unavailable" else "gemini-helium"
-                    ),
-                    billing_lane=timing.billing_lane,
-                    owner_byok=timing.billing_lane == "owner_byok",
-                    require_verified_phone=bool(
-                        state.get("temp:hussh:usage_require_verified_phone", False)
-                    ),
-                )
-                if not reserve.admitted:
-                    err_event = (
-                        ONE_HIGH_DEMAND_RUN_ERROR
-                        if reserve.code == ONE_HIGH_DEMAND_CODE
-                        else ONE_ALLOWANCE_EXHAUSTED_RUN_ERROR
-                        if reserve.code == ONE_ALLOWANCE_EXHAUSTED_CODE
-                        else ONE_HIGH_DEMAND_RUN_ERROR
+                try:
+                    reserve = await get_usage_allowance_service().reserve_turn(
+                        user_id=timing.usage_owner_id,
+                        surface="text_chat",
+                        project=(
+                            timing.billing_project
+                            if timing.billing_project != "unavailable"
+                            else "unknown"
+                        ),
+                        model=(
+                            timing.model_id if timing.model_id != "unavailable" else "gemini-helium"
+                        ),
+                        billing_lane=timing.billing_lane,
+                        owner_byok=timing.billing_lane == "owner_byok",
+                        require_verified_phone=bool(
+                            state.get("temp:hussh:usage_require_verified_phone", False)
+                        ),
                     )
-                    timing.observe(err_event)
-                    yield err_event
-                    return
-                timing.usage_reservation_id = reserve.reservation_id
-                timing.billing_lane = reserve.billing_lane
-                timing.billing_sku = reserve.sku
+                except Exception:  # noqa: BLE001 - missing tables/storage faults must never block user turns
+                    logger.warning("one_agent_chat_usage_reserve_failed")
+                    reserve = None
+                if reserve is not None:
+                    if not reserve.admitted:
+                        err_event = (
+                            ONE_HIGH_DEMAND_RUN_ERROR
+                            if reserve.code == ONE_HIGH_DEMAND_CODE
+                            else ONE_ALLOWANCE_EXHAUSTED_RUN_ERROR
+                            if reserve.code == ONE_ALLOWANCE_EXHAUSTED_CODE
+                            else ONE_HIGH_DEMAND_RUN_ERROR
+                        )
+                        timing.observe(err_event)
+                        yield err_event
+                        return
+                    timing.usage_reservation_id = reserve.reservation_id
+                    timing.billing_lane = reserve.billing_lane
+                    timing.billing_sku = reserve.sku
             if new_user_turn:
                 owner = str(state.get("hussh:user_id") or "")
                 if owner and not owner.startswith(_ANONYMOUS_OWNER_PREFIX):

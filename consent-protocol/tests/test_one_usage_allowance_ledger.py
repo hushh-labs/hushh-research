@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Tests for migration 510, reconciled usage allowance ledger, phone gate, and Live Voice guards."""
+"""Tests for parked migration 991, reconciled usage allowance ledger, phone gate, and Live Voice guards."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -12,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from ag_ui.core import EventType, RunAgentInput, UserMessage
+from ag_ui.core import EventType, RunAgentInput, RunFinishedEvent, UserMessage
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -36,13 +37,17 @@ from hushh_mcp.one_voice.session import (
 )
 from hushh_mcp.one_voice.tickets import TicketClaims
 from hushh_mcp.services.one_usage_allowance_service import (
+    DEFAULT_SPILLOVER_24H_CEILING_USD,
+    DEFAULT_SPILLOVER_HOURLY_SPIKE_USD,
     MICROUSD_PER_USD,
     ONE_VOICE_ALREADY_ACTIVE_CODE,
     PHONE_NOT_UNIQUE_CODE,
     PHONE_NOT_VERIFIED_CODE,
     OneUsageAllowanceService,
     SpilloverAlertEvent,
+    UsageConfig,
     estimate_live_voice_cost_microusd,
+    has_active_server_sos_incident,
     set_usage_allowance_service,
     verify_unique_phone_for_allocation,
 )
@@ -81,7 +86,7 @@ def _isolated_usage_service():
     set_usage_allowance_service(None)
 
 
-def test_migration_510_schema_and_deletion_guard_contract() -> None:
+def test_migration_991_schema_and_deletion_guard_contract() -> None:
     sql_path = ROOT / "db" / "migrations" / "parked" / "991_one_usage_allowance_ledger.sql"
     assert sql_path.is_file()
     ddl = sql_path.read_text(encoding="utf-8")
@@ -100,10 +105,64 @@ def test_migration_510_schema_and_deletion_guard_contract() -> None:
 
 
 @pytest.mark.asyncio
+async def test_safe_rollout_defaults_and_neutral_unconfigured_spillover_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Defaults must stay safe (observe/false) with neutral unconfigured spillover ceiling."""
+    for key in (
+        "ONE_USAGE_ENFORCEMENT_MODE",
+        "ONE_USAGE_PHONE_GATE_ENABLED",
+        "ONE_SPILLOVER_24H_CEILING_USD",
+        "ONE_SPILLOVER_HOURLY_SPIKE_USD",
+        "ONE_MONTHLY_ALLOWANCE_USD",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    assert DEFAULT_SPILLOVER_24H_CEILING_USD == 0.0
+    assert DEFAULT_SPILLOVER_HOURLY_SPIKE_USD == 0.0
+
+    cfg = UsageConfig.from_environment()
+    assert cfg.enforcement_mode == "observe"
+    assert cfg.phone_gate_enabled is False
+    assert cfg.spillover_24h_ceiling_microusd == 0
+    assert cfg.spillover_hourly_spike_microusd == 0
+
+    # With unconfigured ceiling (0.0), spillover guard never trips or emits threshold alerts.
+    alerts: list[SpilloverAlertEvent] = []
+    svc = OneUsageAllowanceService(use_memory=True, alert_observer=alerts.append)
+    svc.settle_turn_sync(
+        user_id="observe-user",
+        surface="text_chat",
+        project="hushh-pda",
+        model="gemini-helium",
+        billing_lane="payg_spillover",
+        actual_microusd=500 * MICROUSD_PER_USD,
+    )
+    guard = svc.evaluate_spillover_guard()
+    assert guard.ceiling_microusd == 0
+    assert guard.ceiling_tripped is False
+    assert alerts == []
+
+    # In default observe mode, even an exhausted user is NOT blocked on reserve_turn.
+    monkeypatch.setenv("ONE_MONTHLY_ALLOWANCE_USD", "0.01")
+    res = await svc.reserve_turn(
+        user_id="observe-user",
+        surface="text_chat",
+        project="hushh-pda",
+        model="gemini-helium",
+        billing_lane="payg_spillover",
+    )
+    assert res.admitted is True
+    assert res.bypass_reason == "observe_mode"
+
+
+@pytest.mark.asyncio
 async def test_monthly_allowance_atomic_reserve_settle_idempotency_and_rollover(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ONE_MONTHLY_ALLOWANCE_USD", "15.0")
+    monkeypatch.setenv("ONE_USAGE_ENFORCEMENT_MODE", "enforce")
+    monkeypatch.setenv("ONE_USAGE_PHONE_GATE_ENABLED", "true")
     now = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
     svc = OneUsageAllowanceService(use_memory=True, clock=lambda: now)
     verified = _FakeIdentity(
@@ -167,6 +226,7 @@ def test_concurrent_reservations_cannot_overspend_monthly_allowance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ONE_MONTHLY_ALLOWANCE_USD", "0.10")  # $0.10 = 100_000 microUSD
+    monkeypatch.setenv("ONE_USAGE_ENFORCEMENT_MODE", "enforce")
     monkeypatch.setenv("ONE_USAGE_PHONE_GATE_ENABLED", "false")
     svc = OneUsageAllowanceService(use_memory=True)
 
@@ -199,6 +259,7 @@ async def test_catastrophic_24h_spillover_ceiling_pauses_only_payg_and_emits_ale
     monkeypatch.setenv("ONE_MONTHLY_ALLOWANCE_USD", "10000.0")
     monkeypatch.setenv("ONE_SPILLOVER_24H_CEILING_USD", "100.0")
     monkeypatch.setenv("ONE_SPILLOVER_HOURLY_SPIKE_USD", "40.0")
+    monkeypatch.setenv("ONE_USAGE_ENFORCEMENT_MODE", "enforce")
     monkeypatch.setenv("ONE_USAGE_PHONE_GATE_ENABLED", "false")
     alerts: list[SpilloverAlertEvent] = []
     t0 = datetime(2026, 12, 30, 15, 0, tzinfo=UTC)
@@ -362,6 +423,7 @@ def test_personal_agent_provision_route_blocks_duplicate_phone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
+    monkeypatch.setenv("ONE_USAGE_PHONE_GATE_ENABLED", "true")
     monkeypatch.delenv("REVIEWER_UID", raising=False)
     monkeypatch.delenv("HUSSH_TEST_BYPASS_PHONE_GATE", raising=False)
     dup_identity = _FakeIdentity(
@@ -375,6 +437,16 @@ def test_personal_agent_provision_route_blocks_duplicate_phone(
     resp = TestClient(app).post("/api/one/personal-agent/provision", json={})
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == PHONE_NOT_UNIQUE_CODE
+
+    # When phone gate is disabled (default safe rollout), unverified callers are still
+    # blocked by the pre-existing provision phone check and never receive a synthetic phone.
+    monkeypatch.setenv("ONE_USAGE_PHONE_GATE_ENABLED", "false")
+    unverified_identity = _FakeIdentity({"uid-unv": {"phone_verified": False}})
+    monkeypatch.setattr(pa, "ActorIdentityService", lambda: unverified_identity)
+    app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "uid-unv"}
+    resp_unv = TestClient(app).post("/api/one/personal-agent/provision", json={})
+    assert resp_unv.status_code == 409
+    assert resp_unv.json()["detail"]["code"] == PHONE_NOT_VERIFIED_CODE
 
 
 @pytest.mark.asyncio
@@ -418,7 +490,8 @@ async def test_turn_timing_reconciles_gsu_vs_payg_and_enforces_high_demand(
     assert bucket["sku"] == "vertex.gemini-helium.payg_spillover.text"
     assert bucket["incrementalPaygUsd"] > 0
 
-    # When 24h ceiling trips, TimedADKAgent yields ONE_HIGH_DEMAND on payg_spillover.
+    # When 24h ceiling trips in enforce mode, TimedADKAgent yields ONE_HIGH_DEMAND on payg_spillover.
+    monkeypatch.setenv("ONE_USAGE_ENFORCEMENT_MODE", "enforce")
     monkeypatch.setenv("ONE_SPILLOVER_24H_CEILING_USD", "0.01")
     agent = TimedADKAgent.__new__(TimedADKAgent)
     agent.head = HEAD_ONE
@@ -609,22 +682,25 @@ async def test_live_voice_meters_both_input_and_output_audio_rapid_drain_and_eme
 
 
 @pytest.mark.asyncio
-async def test_live_voice_emergency_never_blocked_when_allowance_exhausted(
+async def test_live_voice_sos_exemption_is_strictly_server_derived_and_rejects_client_bypass(
     monkeypatch: pytest.MonkeyPatch,
     _isolated_usage_service: OneUsageAllowanceService,
     active_account_lifecycle,
 ) -> None:
+    """Negative + positive proof: client emergency flags NEVER bypass limits; server SOS does."""
     from hushh_mcp.services import owner_placement_guard
 
     monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: True)
     monkeypatch.setenv("ONE_VOICE_LIVE_ENABLED", "true")
     monkeypatch.setenv("VERTEX_LIVE_MODEL_ID", "gemini-live-2.5-flash-native-audio")
     monkeypatch.setenv("VERTEX_LIVE_LOCATION", "us-central1")
+    monkeypatch.setenv("ONE_USAGE_ENFORCEMENT_MODE", "enforce")
     monkeypatch.setenv("ONE_MONTHLY_ALLOWANCE_USD", "0.01")
+    monkeypatch.setenv("ONE_SPILLOVER_24H_CEILING_USD", "0.01")
     monkeypatch.setenv("ONE_USAGE_PHONE_GATE_ENABLED", "false")
     monkeypatch.setattr(voice_route, "_active_sessions", {})
 
-    # Exhaust user's allowance completely.
+    # Exhaust user's allowance AND trip spillover ceiling completely.
     _isolated_usage_service.settle_turn_sync(
         user_id="sos-user",
         surface="live_voice",
@@ -639,17 +715,350 @@ async def test_live_voice_emergency_never_blocked_when_allowance_exhausted(
     app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "sos-user"}
     client = TestClient(app)
 
-    # Ordinary voice request is cleanly refused with 429 ONE_ALLOWANCE_EXHAUSTED.
-    normal = client.post("/api/one/voice/sessions", json={"conversation_id": CONV_ID})
-    assert normal.status_code == 429
-    assert normal.json()["detail"]["code"] == ONE_ALLOWANCE_EXHAUSTED_CODE
+    # Server SOS lookup confirms NO active SOS incident.
+    monkeypatch.setattr(voice_route, "lookup_active_sos_incident", AsyncMock(return_value=False))
 
-    # Emergency SOS voice request is NEVER blocked!
-    emergency = client.post(
+    # NEGATIVE CONTROL 1: Client sends emergency=True on /sessions without server SOS -> BLOCKED!
+    # Spillover ceiling triggers 503 ONE_HIGH_DEMAND first.
+    spoofed_spillover = client.post(
         "/api/one/voice/sessions", json={"conversation_id": CONV_ID, "emergency": True}
     )
-    assert emergency.status_code == 200
-    assert emergency.json()["ticket"]
+    assert spoofed_spillover.status_code == 503
+    assert spoofed_spillover.json()["detail"]["code"] == ONE_HIGH_DEMAND_CODE
+
+    # Raise spillover ceiling so allowance exhaustion (429) is tested too.
+    monkeypatch.setenv("ONE_SPILLOVER_24H_CEILING_USD", "500.0")
+    spoofed_allowance = client.post(
+        "/api/one/voice/sessions", json={"conversation_id": CONV_ID, "emergency": True}
+    )
+    assert spoofed_allowance.status_code == 429
+    assert spoofed_allowance.json()["detail"]["code"] == ONE_ALLOWANCE_EXHAUSTED_CODE
+
+    # NEGATIVE CONTROL 2: Client connects to /live?ticket=...&emergency=true without server SOS -> BLOCKED!
+    claims = TicketClaims(
+        user_id="sos-user",
+        session_id="sess-spoof-live",
+        conversation_id=CONV_ID,
+        expires_at=9999999999,
+        nonce="n-spoof-live",
+    )
+    monkeypatch.setattr(voice_route, "consume_ticket", AsyncMock(return_value=claims))
+    with client.websocket_connect("/api/one/voice/live?ticket=synthetic&emergency=true") as ws:
+        frame = ws.receive_json()
+        assert frame["code"] == ONE_ALLOWANCE_EXHAUSTED_CODE
+        close_msg = ws.receive()
+        assert close_msg["code"] == protocol.CLOSE_ALLOWANCE_EXHAUSTED
+
+    # Spillover ceiling also blocks /live?emergency=true without server SOS.
+    monkeypatch.setenv("ONE_SPILLOVER_24H_CEILING_USD", "0.01")
+    with client.websocket_connect("/api/one/voice/live?ticket=synthetic&emergency=true") as ws:
+        frame = ws.receive_json()
+        assert frame["code"] == ONE_HIGH_DEMAND_CODE
+        close_msg = ws.receive()
+        assert close_msg["code"] == protocol.CLOSE_HIGH_DEMAND
+
+    # NEGATIVE CONTROL 3: Client sending app_context screen_id="location_sos" inside VoiceSession
+    # does NOT grant SOS exemption!
+    fake_session = VoiceSession(
+        transport=FakeTransport([]),
+        config=OneVoiceLiveConfig(
+            enabled=True,
+            model_id="gemini-live-2.5-flash-native-audio",
+            location="us-central1",
+            vertex_project="hushh-pda",
+        ),
+        claims=claims,
+        verify_auth=AsyncMock(),
+        live_factory=lambda _m, _c: None,  # type: ignore[arg-type,return-value]
+    )
+    from hushh_mcp.one_voice.tools.base import EntityContext, ScreenContext, ToolContext
+
+    fake_session.ctx = ToolContext(
+        user_id="sos-user",
+        conversation_id=CONV_ID,
+        entities=EntityContext(),
+        screen=ScreenContext(screen_id="location_sos"),
+        vault_owner_token="synthetic-test-token",  # noqa: S106
+    )
+    assert fake_session.is_sos_exempt is False
+
+    # POSITIVE PROOF: When server-side SOS state confirms an active SOS incident,
+    # BOTH /sessions (with no client emergency field!) and /live admit cleanly AND still meter usage.
+    monkeypatch.setattr(voice_route, "lookup_active_sos_incident", AsyncMock(return_value=True))
+    admitted = client.post("/api/one/voice/sessions", json={"conversation_id": CONV_ID})
+    assert admitted.status_code == 200
+    assert admitted.json()["ticket"]
+
+    captured_kwargs: dict = {}
+
+    class _RecordingSession:
+        def __init__(self, **kwargs):
+            captured_kwargs.update(kwargs)
+            self.session_id = kwargs["claims"].session_id
+            self.is_sos_exempt = bool(kwargs.get("sos_exempt", False))
+
+        async def run(self):
+            # Verify SOS session usage telemetry is still recorded in reconciliation buckets.
+            await _isolated_usage_service.settle_turn(
+                user_id="sos-user",
+                surface="live_voice",
+                project="hushh-pda",
+                model="gemini-live-2.5-flash-native-audio",
+                billing_lane="live_voice_payg",
+                is_emergency=True,
+                audio_in_seconds=5.0,
+                audio_out_seconds=5.0,
+            )
+
+    monkeypatch.setattr(voice_route, "VoiceSession", _RecordingSession)
+    with client.websocket_connect("/api/one/voice/live?ticket=synthetic"):
+        pass
+    assert captured_kwargs.get("sos_exempt") is True
+    report = await _isolated_usage_service.get_reconciliation_report()
+    sos_buckets = [
+        b
+        for b in report["buckets"]
+        if b["billingLane"] == "live_voice_payg"
+        and b["model"] == "gemini-live-2.5-flash-native-audio"
+    ]
+    assert len(sos_buckets) == 1
+    assert sos_buckets[0]["turnsCount"] == 1
+    assert sos_buckets[0]["audioInSeconds"] == 5
+    assert sos_buckets[0]["audioOutSeconds"] == 5
+    assert sos_buckets[0]["incrementalPaygUsd"] > 0
+    assert any(
+        row.is_emergency is True and row.model == "gemini-live-2.5-flash-native-audio"
+        for row in _isolated_usage_service._memory._ledger.values()
+    )
+
+    # Direct server SOS lookup helper: True on active grant, False on empty, fail-closed on DB error.
+    class _ActiveSosDb:
+        def execute_raw(self, _sql, _params):
+            return SimpleNamespace(data=[{"active": 1}])
+
+    class _EmptySosDb:
+        def execute_raw(self, _sql, _params):
+            return SimpleNamespace(data=[])
+
+    class _BrokenSosDb:
+        def execute_raw(self, _sql, _params):
+            raise RuntimeError("database unavailable")
+
+    assert await has_active_server_sos_incident("sos-user", db=_ActiveSosDb()) is True
+    assert await has_active_server_sos_incident("sos-user", db=_EmptySosDb()) is False
+    assert await has_active_server_sos_incident("sos-user", db=_BrokenSosDb()) is False
+
+
+@pytest.mark.asyncio
+async def test_server_verified_sos_preempts_stale_non_sos_voice_session(
+    monkeypatch: pytest.MonkeyPatch,
+    _isolated_usage_service: OneUsageAllowanceService,
+    active_account_lifecycle,
+) -> None:
+    """Real active SOS preempts a stale non-SOS tab (preempted_by_sos) instead of 409/4031."""
+    from hushh_mcp.services import owner_placement_guard
+
+    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: True)
+    monkeypatch.setenv("ONE_VOICE_LIVE_ENABLED", "true")
+    monkeypatch.setenv("VERTEX_LIVE_MODEL_ID", "gemini-live-2.5-flash-native-audio")
+    monkeypatch.setenv("VERTEX_LIVE_LOCATION", "us-central1")
+    monkeypatch.setenv("ONE_USAGE_ENFORCEMENT_MODE", "enforce")
+
+    class _FakeActiveSession:
+        def __init__(self, session_id: str, *, sos_exempt: bool = False) -> None:
+            self.session_id = session_id
+            self.is_sos_exempt = sos_exempt
+            self.preempt_calls: list[tuple[int, str]] = []
+
+        async def preempt(self, *, code: int, reason: str) -> None:
+            self.preempt_calls.append((code, reason))
+
+    app = FastAPI()
+    app.include_router(voice_route.router)
+    app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "owner-preempt"}
+    client = TestClient(app)
+
+    # 1. Ordinary second tab (even if client lies with emergency=True) still gets 409 & 4031!
+    stale_1 = _FakeActiveSession("sess-normal-1", sos_exempt=False)
+    monkeypatch.setattr(voice_route, "_active_sessions", {"owner-preempt": stale_1})
+    _isolated_usage_service.acquire_voice_socket("owner-preempt", "sess-normal-1")
+    monkeypatch.setattr(voice_route, "lookup_active_sos_incident", AsyncMock(return_value=False))
+
+    blocked_http = client.post(
+        "/api/one/voice/sessions", json={"conversation_id": CONV_ID, "emergency": True}
+    )
+    assert blocked_http.status_code == 409
+    assert blocked_http.json()["detail"]["code"] == ONE_VOICE_ALREADY_ACTIVE_CODE
+    assert stale_1.preempt_calls == []
+
+    claims_normal = TicketClaims(
+        user_id="owner-preempt",
+        session_id="sess-normal-2",
+        conversation_id=CONV_ID,
+        expires_at=9999999999,
+        nonce="n-normal-2",
+    )
+    monkeypatch.setattr(voice_route, "consume_ticket", AsyncMock(return_value=claims_normal))
+    ws_normal = SimpleNamespace(
+        headers={}, accept=AsyncMock(), send_json=AsyncMock(), close=AsyncMock()
+    )
+    await voice_route.voice_live(ws_normal, ticket="synthetic")
+    assert ws_normal.send_json.call_args.args[0]["code"] == ONE_VOICE_ALREADY_ACTIVE_CODE
+    ws_normal.close.assert_awaited_once_with(code=protocol.CLOSE_CONCURRENT_SESSION)
+    assert stale_1.preempt_calls == []
+
+    # 2. Server-verified active SOS on /sessions preempts stale non-SOS session & mints ticket.
+    monkeypatch.setattr(voice_route, "lookup_active_sos_incident", AsyncMock(return_value=True))
+    admitted_http = client.post("/api/one/voice/sessions", json={"conversation_id": CONV_ID})
+    assert admitted_http.status_code == 200
+    assert admitted_http.json()["ticket"]
+    assert stale_1.preempt_calls == [(protocol.CLOSE_REPLACED, "preempted_by_sos")]
+    assert "owner-preempt" not in voice_route._active_sessions
+
+    # 3. Server-verified active SOS on /live preempts stale non-SOS session & admits the SOS call.
+    stale_2 = _FakeActiveSession("sess-stale-live", sos_exempt=False)
+    monkeypatch.setattr(voice_route, "_active_sessions", {"owner-preempt": stale_2})
+    _isolated_usage_service.acquire_voice_socket("owner-preempt", "sess-stale-live")
+    claims_sos = TicketClaims(
+        user_id="owner-preempt",
+        session_id="sess-sos-live",
+        conversation_id=CONV_ID,
+        expires_at=9999999999,
+        nonce="n-sos-live",
+    )
+    monkeypatch.setattr(voice_route, "consume_ticket", AsyncMock(return_value=claims_sos))
+    ran_sos = []
+
+    class _SosLiveSession:
+        def __init__(self, **kwargs):
+            self.session_id = kwargs["claims"].session_id
+            self.is_sos_exempt = bool(kwargs.get("sos_exempt", False))
+
+        async def run(self):
+            ran_sos.append((self.session_id, self.is_sos_exempt))
+
+    monkeypatch.setattr(voice_route, "VoiceSession", _SosLiveSession)
+    ws_sos = SimpleNamespace(
+        headers={}, accept=AsyncMock(), send_json=AsyncMock(), close=AsyncMock()
+    )
+    await voice_route.voice_live(ws_sos, ticket="synthetic")
+    assert stale_2.preempt_calls == [(protocol.CLOSE_REPLACED, "preempted_by_sos")]
+    assert ran_sos == [("sess-sos-live", True)]
+    ws_sos.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_missing_parked_991_tables_degrade_gracefully_across_all_usage_surfaces(
+    monkeypatch: pytest.MonkeyPatch,
+    active_account_lifecycle,
+) -> None:
+    """When parked migration 991 tables do not exist in Postgres (UAT/Prod), zero 500s or blocks."""
+    from hushh_mcp.services import owner_placement_guard
+
+    class _UndefinedTableError(Exception):
+        pgcode = "42P01"
+
+    class _MissingTablesDb:
+        def execute_raw(self, _sql, _params):
+            raise _UndefinedTableError(
+                'relation "public.one_usage_allowance_accounts" does not exist'
+            )
+
+    svc = OneUsageAllowanceService(db=_MissingTablesDb(), use_memory=False)
+    set_usage_allowance_service(svc)
+    monkeypatch.setenv("ONE_USAGE_RECONCILIATION_OPERATOR_UIDS", "ops-missing")
+    monkeypatch.setenv("ONE_USAGE_ENFORCEMENT_MODE", "observe")
+    monkeypatch.setenv("ONE_USAGE_PHONE_GATE_ENABLED", "false")
+    monkeypatch.delenv("ONE_SPILLOVER_24H_CEILING_USD", raising=False)
+
+    # 1. GET /api/one/usage/allowance -> 200 (never 500)
+    app = FastAPI()
+    app.include_router(usage_route.router)
+    app.dependency_overrides[require_firebase_auth_read_only] = lambda: "u-missing-1"
+    client = TestClient(app)
+    allowance_resp = client.get("/api/one/usage/allowance")
+    assert allowance_resp.status_code == 200
+    assert allowance_resp.json()["remainingPct"] == 100.0
+    assert allowance_resp.json()["exhausted"] is False
+
+    # 2. GET /api/one/usage/reconciliation -> 200 (never 500)
+    app.dependency_overrides[require_firebase_auth_read_only] = lambda: "ops-missing"
+    recon_resp = client.get("/api/one/usage/reconciliation")
+    assert recon_resp.status_code == 200
+    assert recon_resp.json()["buckets"] == []
+
+    # 3. reserve_turn & settle_turn -> succeed gracefully via memory fallback
+    reserved = await svc.reserve_turn(
+        user_id="u-missing-1",
+        surface="text_chat",
+        project="hushh-pda",
+        model="gemini-helium",
+        billing_lane="gsu_dedicated",
+    )
+    assert reserved.admitted is True
+    assert reserved.reservation_id is not None
+
+    settled = await svc.settle_turn(
+        reservation_id=reserved.reservation_id,
+        user_id="u-missing-1",
+        surface="text_chat",
+        project="hushh-pda",
+        model="gemini-helium",
+        billing_lane="gsu_dedicated",
+        prompt_tokens=1000,
+        output_tokens=200,
+    )
+    assert settled is not None
+    assert settled.settled_microusd > 0
+
+    # 4. POST /api/one/voice/sessions -> 200 even under enforce mode with missing tables
+    monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: True)
+    monkeypatch.setenv("ONE_VOICE_LIVE_ENABLED", "true")
+    monkeypatch.setenv("VERTEX_LIVE_MODEL_ID", "gemini-live-2.5-flash-native-audio")
+    monkeypatch.setenv("VERTEX_LIVE_LOCATION", "us-central1")
+    monkeypatch.setattr(voice_route, "_active_sessions", {})
+    voice_app = FastAPI()
+    voice_app.include_router(voice_route.router)
+    voice_app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "u-missing-1"}
+    voice_resp = TestClient(voice_app).post(
+        "/api/one/voice/sessions", json={"conversation_id": CONV_ID}
+    )
+    assert voice_resp.status_code == 200
+    assert voice_resp.json()["ticket"]
+
+    # 5. ADK TimedADKAgent.run + TurnTiming.log() -> never fails or blocks user turn
+    class _FakeBaseADK:
+        async def run(self, _input):
+            yield RunFinishedEvent(thread_id="t-missing", run_id="r-missing")
+
+    class _TestTimedAgent(TimedADKAgent):
+        pass
+
+    monkeypatch.setattr(
+        TimedADKAgent.__bases__[0],
+        "run",
+        lambda self, input_data: _FakeBaseADK().run(input_data),
+    )
+    agent = _TestTimedAgent.__new__(_TestTimedAgent)
+    agent.head = HEAD_ONE
+    agent._active_executions = {}
+    agent._execution_lock = asyncio.Lock()
+    run_input = RunAgentInput(
+        thread_id="t-missing",
+        run_id="r-missing",
+        messages=[UserMessage(id="m-missing", content="hello")],
+        state={
+            "hussh:user_id": "u-missing-1",
+            "temp:hussh:usage_enforced": True,
+            "temp:hussh:usage_billing_lane": "gsu_dedicated",
+        },
+        tools=[],
+        context=[],
+        forwarded_props={},
+    )
+    events = [ev async for ev in agent.run(run_input)]
+    assert len(events) == 1
+    assert events[0].type == EventType.RUN_FINISHED
 
 
 def test_usage_allowance_and_reconciliation_routes(
@@ -657,6 +1066,7 @@ def test_usage_allowance_and_reconciliation_routes(
     _isolated_usage_service: OneUsageAllowanceService,
 ) -> None:
     monkeypatch.setenv("ONE_MONTHLY_ALLOWANCE_USD", "15.0")
+    monkeypatch.setenv("ONE_SPILLOVER_24H_CEILING_USD", "250.0")
     monkeypatch.setenv("ONE_USAGE_RECONCILIATION_OPERATOR_UIDS", "ops-1")
     monkeypatch.setenv("ONE_USAGE_PHONE_GATE_ENABLED", "false")
 
@@ -687,9 +1097,9 @@ def test_usage_allowance_and_reconciliation_routes(
     forbidden = client.get("/api/one/usage/reconciliation")
     assert forbidden.status_code == 403
 
-    # Authorized operator receives reconciled buckets.
+    # Authorized operator receives reconciled buckets with configured ceiling.
     app.dependency_overrides[require_firebase_auth_read_only] = lambda: "ops-1"
     ok = client.get("/api/one/usage/reconciliation")
     assert ok.status_code == 200
     assert ok.json()["buckets"][0]["billingLane"] == "gsu_dedicated"
-    assert ok.json()["spilloverGuard"]["ceilingUsd"] == 7500.0
+    assert ok.json()["spilloverGuard"]["ceilingUsd"] == 250.0

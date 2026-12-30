@@ -100,7 +100,7 @@ CREATE TABLE IF NOT EXISTS public.one_usage_spillover_alerts (
         )
     ),
     rolling_24h_microusd BIGINT NOT NULL CHECK (rolling_24h_microusd >= 0),
-    ceiling_microusd BIGINT NOT NULL CHECK (ceiling_microusd > 0),
+    ceiling_microusd BIGINT NOT NULL CHECK (ceiling_microusd >= 0),
     hourly_burn_microusd BIGINT NOT NULL DEFAULT 0 CHECK (hourly_burn_microusd >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

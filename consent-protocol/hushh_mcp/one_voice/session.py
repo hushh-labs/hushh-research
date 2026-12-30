@@ -143,16 +143,6 @@ READ_CLOSE_TIMEOUT_SECONDS = 1.0
 PCM16_16K_BYTES_PER_SECOND = 32_000
 PCM16_24K_BYTES_PER_SECOND = 48_000
 USAGE_FLUSH_INTERVAL_SECONDS = 15.0
-_EMERGENCY_TOOLS: frozenset[str] = frozenset(
-    {
-        "trigger_save_my_soul",
-        "report_save_my_soul_delivery",
-        "stop_save_my_soul",
-        "add_emergency_contact",
-        "remove_emergency_contact",
-    }
-)
-_EMERGENCY_SCREENS: frozenset[str] = frozenset({"location_sos", "location_emergency_contacts"})
 _NOT_SUCCESS = {
     "rejected",
     "unsupported",
@@ -429,7 +419,7 @@ class VoiceSession:
         pending: PendingActionStore | None = None,
         clock: Callable[[], float] = time.monotonic,
         mail_delivery_status: Callable[..., Awaitable[dict[str, Any] | None]] | None = None,
-        emergency: bool = False,
+        sos_exempt: bool = False,
     ) -> None:
         self.transport = transport
         self.config = config
@@ -530,7 +520,8 @@ class VoiceSession:
         self._settled_provider_text_out = 0
         self._last_usage_flush_at = self.started_at
         self._rapid_drain_warned = False
-        self._emergency_active = bool(emergency)
+        # Strictly server-verified SOS exemption; never populated from client hints.
+        self._sos_exempt = bool(sos_exempt)
         self.dropped_audio_frames = 0
         self.client_steps: dict[str, dict[str, Any]] = {}
         # Review cards this session opened, by the delivery_ref their Send
@@ -836,6 +827,31 @@ class VoiceSession:
             int((self.clock() - started) * 1000),
             self._provider_tags(),
         )
+
+    @property
+    def is_sos_exempt(self) -> bool:
+        """True only when server-verified active SOS state exempts this session from limits."""
+        return self._is_sos_exempt()
+
+    async def preempt(
+        self,
+        *,
+        code: int = protocol.CLOSE_REPLACED,
+        reason: str = "preempted_by_sos",
+    ) -> None:
+        """Cleanly close this session when preempted by a server-verified active SOS session."""
+        if self._closed:
+            return
+        try:
+            await self._send(
+                protocol.error(
+                    reason,
+                    "Your voice session moved to an active Save My Soul emergency session.",
+                )
+            )
+        except Exception:  # noqa: BLE001 - stale socket notice is best effort
+            pass
+        await self._close(code, reason)
 
     async def _close(self, code: int, reason: str) -> None:
         if self._closed:
@@ -1164,15 +1180,15 @@ class VoiceSession:
         except Exception:  # noqa: BLE001 - ledger writes are best effort at close
             logger.warning("one_voice.session.close_record_failed")
 
-    def _is_emergency_active(self) -> bool:
-        if self._emergency_active:
+    def _is_sos_exempt(self) -> bool:
+        """True ONLY when backed by server-verified active SOS state (never client hints)."""
+        if self._sos_exempt:
             return True
         if self._ctx is None:
             return False
-        if getattr(self._ctx, "sos_incident", None) is not None:
-            return True
-        screen_id = str(getattr(self._ctx.screen, "screen_id", "") or "").strip().lower()
-        return screen_id in _EMERGENCY_SCREENS
+        # ``ctx.sos_incident`` is written exclusively server-side by ``tools/sos.py``
+        # after real SOS grants are verified active or created, and cleared when stopped.
+        return getattr(self._ctx, "sos_incident", None) is not None
 
     async def _flush_usage_ledger(self, *, final: bool = False) -> None:
         """Settle incremental bidirectional Live Voice usage (audio + text I/O)."""
@@ -1215,7 +1231,7 @@ class VoiceSession:
         audio_out_s = delta_out_bytes / PCM16_24K_BYTES_PER_SECOND
         text_in_tok = max(delta_prov_text_in, (delta_text_in_chars + 3) // 4)
         text_out_tok = max(delta_prov_text_out, (delta_text_out_chars + 3) // 4)
-        emergency = self._is_emergency_active()
+        sos_exempt = self._is_sos_exempt()
         try:
             from hushh_mcp.services.one_usage_allowance_service import (
                 ALLOWANCE_EXHAUSTED_PUBLIC_MESSAGE,
@@ -1223,6 +1239,7 @@ class VoiceSession:
                 ONE_ALLOWANCE_EXHAUSTED_CODE,
                 ONE_HIGH_DEMAND_CODE,
                 RAPID_VOICE_DRAIN_PUBLIC_MESSAGE,
+                UsageConfig,
                 get_usage_allowance_service,
             )
 
@@ -1233,7 +1250,7 @@ class VoiceSession:
                 model=self.config.model_id or "gemini-live",
                 billing_lane="live_voice_payg",
                 provider=self.config.provider,
-                is_emergency=emergency,
+                is_emergency=sos_exempt,
                 prompt_tokens=text_in_tok,
                 output_tokens=text_out_tok,
                 audio_in_seconds=audio_in_s,
@@ -1241,6 +1258,7 @@ class VoiceSession:
                 audio_in_tokens=delta_prov_audio_in,
                 audio_out_tokens=delta_prov_audio_out,
             )
+            enforcement_mode = UsageConfig.from_environment().enforcement_mode
         except Exception:  # noqa: BLE001 - metering failures must never crash an active call
             logger.warning("one_voice.usage_settle_failed")
             return
@@ -1256,8 +1274,9 @@ class VoiceSession:
                     high_demand=settlement.high_demand_active,
                 )
             )
-        if emergency:
-            # Safety and SOS flows are never blocked or terminated by usage limits.
+        if sos_exempt or enforcement_mode != "enforce":
+            # Server-verified SOS sessions and observe-mode rollouts record full
+            # telemetry without terminating the active call.
             return
         if settlement.high_demand_active:
             await self._send(protocol.error(ONE_HIGH_DEMAND_CODE, HIGH_DEMAND_PUBLIC_MESSAGE))
@@ -3614,8 +3633,6 @@ class VoiceSession:
         self, call: dict[str, Any], *, rejection: Rejected | None = None
     ) -> None:
         name = str(call.get("name") or "")
-        if name in _EMERGENCY_TOOLS:
-            self._emergency_active = True
         call_id = call.get("id")
         args = dict(call.get("args") or {})
         origin_turn_id = self.turn.turn_id

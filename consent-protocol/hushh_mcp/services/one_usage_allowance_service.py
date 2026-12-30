@@ -3,8 +3,8 @@
 """Reconciled usage ledger, unified monthly allowance, phone gate, and 24h PAYG guard.
 
 Implements the production-scale economics and abuse controls for One:
-1. Generous recurring calendar-month free allowance per verified user
-   (configurable via ``ONE_MONTHLY_ALLOWANCE_USD``, default ``$15.00`` USD),
+1. Generous recurring calendar-month included allowance per verified user
+   (configured via ``ONE_MONTHLY_ALLOWANCE_USD`` in deployment config),
    tracked atomically via pre-turn reserve + post-turn settlement across both
    text chat and Live Voice.
 2. Exact billing reconciliation keyed by
@@ -12,14 +12,16 @@ Implements the production-scale economics and abuse controls for One:
    Helium GSU (``gsu_dedicated``), incremental text PAYG overflow
    (``payg_spillover``), Live Voice I/O (``live_voice_payg``), and
    owner-funded keys (``owner_byok``) so internal logs match cloud bills.
-3. Upfront unique verified phone number gate before Private Agent allocation
-   or starter allowance consumption, preserving governed reviewer/test bypasses
-   and never blocking emergency/SOS safety flows.
+3. Upfront unique verified phone number gate for new Private Agent allocation
+   (opt-in via ``ONE_USAGE_PHONE_GATE_ENABLED``, defaulting to ``false``),
+   preserving governed reviewer/test bypasses and never blocking server-verified
+   emergency/SOS safety flows.
 4. Catastrophic rolling 24-hour global incremental PAYG spillover ceiling
-   (``ONE_SPILLOVER_24H_CEILING_USD``, default ``$7,500/24h``) with structured
-   alerts at 50%/75%/90%/100% + hourly burn-rate spikes that pauses ONLY
-   runaway PAYG overflow (``ONE_HIGH_DEMAND``) while keeping reserved Helium
-   GSU traffic flowing cleanly.
+   (configured via ``ONE_SPILLOVER_24H_CEILING_USD`` in private deployment
+   config; ``0.0`` / unset disables the global ceiling) with structured alerts
+   at 50%/75%/90%/100% + hourly burn-rate spikes that pauses ONLY runaway PAYG
+   overflow (``ONE_HIGH_DEMAND``) when ``ONE_USAGE_ENFORCEMENT_MODE=enforce``
+   (default ``observe``) while keeping reserved Helium GSU traffic flowing cleanly.
 """
 
 from __future__ import annotations
@@ -49,9 +51,11 @@ PHONE_NOT_VERIFIED_CODE = "PHONE_NOT_VERIFIED"
 PHONE_NOT_UNIQUE_CODE = "PHONE_NOT_UNIQUE"
 ONE_VOICE_ALREADY_ACTIVE_CODE = "ONE_VOICE_ALREADY_ACTIVE"
 
-DEFAULT_MONTHLY_ALLOWANCE_USD = 15.0
-DEFAULT_SPILLOVER_24H_CEILING_USD = 7500.0
-DEFAULT_SPILLOVER_HOURLY_SPIKE_USD = 600.0
+# Neutral placeholder defaults; real production thresholds are configured
+# strictly via private deployment environment variables.
+DEFAULT_MONTHLY_ALLOWANCE_USD = 10.0
+DEFAULT_SPILLOVER_24H_CEILING_USD = 0.0  # 0.0 = disabled unless set in private deployment config
+DEFAULT_SPILLOVER_HOURLY_SPIKE_USD = 0.0  # 0.0 = disabled unless set in private deployment config
 DEFAULT_VOICE_RAPID_DRAIN_WINDOW_MINUTES = 15
 DEFAULT_VOICE_RAPID_DRAIN_PCT = 15.0
 DEFAULT_TEXT_RESERVE_MICROUSD = 50_000  # $0.05 optimistic pre-turn reserve
@@ -135,32 +139,37 @@ class UsageConfig:
     voice_rapid_drain_window_minutes: int
     voice_rapid_drain_pct: float
     phone_gate_enabled: bool
-    enforcement_mode: Literal["enforce", "shadow"]
+    enforcement_mode: Literal["observe", "enforce"]
     default_text_billing_lane: BillingLane
 
     @classmethod
     def from_environment(cls) -> UsageConfig:
         monthly_usd = _positive_float("ONE_MONTHLY_ALLOWANCE_USD", DEFAULT_MONTHLY_ALLOWANCE_USD)
-        ceiling_usd = _positive_float(
+        ceiling_usd = _non_negative_float(
             "ONE_SPILLOVER_24H_CEILING_USD", DEFAULT_SPILLOVER_24H_CEILING_USD
         )
-        hourly_spike_usd = _positive_float(
+        hourly_spike_default = (
+            max(1.0, ceiling_usd / 12.0)
+            if ceiling_usd > 0.0
+            else DEFAULT_SPILLOVER_HOURLY_SPIKE_USD
+        )
+        hourly_spike_usd = _non_negative_float(
             "ONE_SPILLOVER_HOURLY_SPIKE_USD",
-            min(DEFAULT_SPILLOVER_HOURLY_SPIKE_USD, max(50.0, ceiling_usd / 12.0)),
+            hourly_spike_default,
         )
         drain_window = _positive_int(
             "ONE_VOICE_RAPID_DRAIN_WINDOW_MINUTES", DEFAULT_VOICE_RAPID_DRAIN_WINDOW_MINUTES
         )
         drain_pct = _positive_float("ONE_VOICE_RAPID_DRAIN_PCT", DEFAULT_VOICE_RAPID_DRAIN_PCT)
-        phone_gate_raw = str(os.getenv("ONE_USAGE_PHONE_GATE_ENABLED") or "true").strip().lower()
-        phone_gate = phone_gate_raw not in _FALSE_VALUES
-        mode_raw = str(os.getenv("ONE_USAGE_ENFORCEMENT_MODE") or "enforce").strip().lower()
-        mode: Literal["enforce", "shadow"] = "shadow" if mode_raw == "shadow" else "enforce"
+        phone_gate_raw = str(os.getenv("ONE_USAGE_PHONE_GATE_ENABLED") or "false").strip().lower()
+        phone_gate = phone_gate_raw in _TRUE_VALUES
+        mode_raw = str(os.getenv("ONE_USAGE_ENFORCEMENT_MODE") or "observe").strip().lower()
+        mode: Literal["observe", "enforce"] = "enforce" if mode_raw == "enforce" else "observe"
         default_lane = resolve_default_text_billing_lane()
         return cls(
             monthly_allowance_microusd=max(1, round(monthly_usd * MICROUSD_PER_USD)),
-            spillover_24h_ceiling_microusd=max(1, round(ceiling_usd * MICROUSD_PER_USD)),
-            spillover_hourly_spike_microusd=max(1, round(hourly_spike_usd * MICROUSD_PER_USD)),
+            spillover_24h_ceiling_microusd=max(0, round(ceiling_usd * MICROUSD_PER_USD)),
+            spillover_hourly_spike_microusd=max(0, round(hourly_spike_usd * MICROUSD_PER_USD)),
             voice_rapid_drain_window_minutes=drain_window,
             voice_rapid_drain_pct=min(100.0, max(1.0, drain_pct)),
             phone_gate_enabled=phone_gate,
@@ -243,6 +252,82 @@ def _positive_float(env_name: str, default: float) -> float:
         return parsed if math.isfinite(parsed) and parsed > 0 else default
     except ValueError:
         return default
+
+
+def _non_negative_float(env_name: str, default: float) -> float:
+    raw = str(os.getenv(env_name) or "").strip()
+    if not raw:
+        return default
+    try:
+        parsed = float(raw)
+        return parsed if math.isfinite(parsed) and parsed >= 0 else default
+    except ValueError:
+        return default
+
+
+def _is_missing_usage_table_error(exc: BaseException) -> bool:
+    """Return True when Postgres reports that parked migration 991 tables do not exist yet."""
+    for candidate in (exc, getattr(exc, "orig", None), getattr(exc, "__cause__", None)):
+        if candidate is None:
+            continue
+        code = str(getattr(candidate, "pgcode", None) or getattr(candidate, "sqlstate", None) or "")
+        if code == "42P01":
+            return True
+        cls_name = type(candidate).__name__
+        if cls_name in {"UndefinedTable", "UndefinedTableError"}:
+            return True
+        msg = str(candidate).lower()
+        if ("does not exist" in msg or "no such table" in msg) and (
+            "one_usage_" in msg or "relation" in msg
+        ):
+            return True
+    return False
+
+
+async def has_active_server_sos_incident(user_id: str, *, db: Any = None) -> bool:
+    """Return True ONLY when server-side SOS records confirm an active incident for ``user_id``.
+
+    Strictly server-derived: never consults client request flags or UI hints, and
+    fails closed to ``False`` when no active SOS incident exists or the database
+    is unavailable.
+    """
+    uid = str(user_id or "").strip()
+    if not uid:
+        return False
+    if db is None and os.getenv("PYTEST_CURRENT_TEST"):
+        return False
+
+    def _query_sync() -> bool:
+        client = db
+        if client is None:
+            from db.db_client import get_db
+
+            client = get_db()
+        result = client.execute_raw(
+            """
+            SELECT 1 AS active
+            FROM public.one_location_share_grants
+            WHERE owner_user_id = :owner_user_id
+              AND status = 'active'
+              AND (expires_at IS NULL OR expires_at > NOW())
+              AND (
+                COALESCE(metadata->>'share_kind', '') = 'sos'
+                OR (
+                  COALESCE(metadata->>'share_kind', '') = ''
+                  AND COALESCE(metadata->>'reason', '') IN ('sos', 'sos_panic')
+                )
+                OR COALESCE(metadata->>'reason', '') = 'emergency_override'
+              )
+            LIMIT 1
+            """,
+            {"owner_user_id": uid},
+        )
+        return bool(getattr(result, "data", None))
+
+    try:
+        return bool(await asyncio.to_thread(_query_sync))
+    except Exception:  # noqa: BLE001 - fail closed: never grant SOS exemption on storage error
+        return False
 
 
 def _positive_int(env_name: str, default: int) -> int:
@@ -743,6 +828,7 @@ class _InMemoryLedgerBackend:
         estimated_microusd: int,
         is_emergency: bool,
         phone_verified_at: datetime | None,
+        skip_balance_check: bool = False,
     ) -> tuple[bool, str | None, int, int, int]:
         period = month_period_start(now)
         reservation_id = f"res_{uuid.uuid4().hex}"
@@ -753,11 +839,9 @@ class _InMemoryLedgerBackend:
                 acc.phone_verified_at = phone_verified_at
             used = acc.settled_microusd + acc.reserved_microusd
             remaining = max(0, acc.allowance_microusd - used)
-            if billing_lane == "owner_byok":
+            if billing_lane == "owner_byok" or is_emergency or skip_balance_check:
+                # Never block owner BYOK, server-verified SOS, or post-hoc settlement rows.
                 reserve_amt = 0
-            elif is_emergency:
-                # Never block emergency / SOS flows, even if remaining == 0.
-                reserve_amt = min(max(0, estimated_microusd), remaining)
             else:
                 if remaining <= 0:
                     return False, None, 0, 0, acc.allowance_microusd
@@ -965,11 +1049,17 @@ class _InMemoryLedgerBackend:
             return rows
 
     def acquire_voice_socket(
-        self, user_id: str, session_id: str, *, ttl_seconds: float, now_mono: float
+        self,
+        user_id: str,
+        session_id: str,
+        *,
+        ttl_seconds: float,
+        now_mono: float,
+        force_preempt: bool = False,
     ) -> bool:
         with self._lock:
             existing = self._active_voice_sockets.get(user_id)
-            if existing is not None:
+            if existing is not None and not force_preempt:
                 existing_sid, expires_at = existing
                 if existing_sid != session_id and expires_at > now_mono:
                     return False
@@ -990,9 +1080,13 @@ class _InMemoryLedgerBackend:
             if existing is not None and existing[0] == session_id:
                 self._active_voice_sockets.pop(user_id, None)
 
+    def force_release_voice_socket(self, user_id: str) -> None:
+        with self._lock:
+            self._active_voice_sockets.pop(user_id, None)
+
 
 class _PostgresLedgerBackend:
-    """Atomic Postgres backend over migration 510 tables."""
+    """Atomic Postgres backend over parked migration 991 tables."""
 
     def __init__(self, db: Any) -> None:
         self._db = db
@@ -1089,11 +1183,12 @@ class _PostgresLedgerBackend:
         estimated_microusd: int,
         is_emergency: bool,
         phone_verified_at: datetime | None,
+        skip_balance_check: bool = False,
     ) -> tuple[bool, str | None, int, int, int]:
         period = month_period_start(now)
         self.ensure_account(user_id, period, allowance_microusd)
         reservation_id = f"res_{uuid.uuid4().hex}"
-        if billing_lane == "owner_byok" or is_emergency:
+        if billing_lane == "owner_byok" or is_emergency or skip_balance_check:
             row = self._one(
                 """
                 SELECT allowance_microusd, reserved_microusd, settled_microusd
@@ -1540,13 +1635,18 @@ class OneUsageAllowanceService:
         backend = self._resolve_backend()
         try:
             return fn(backend)
-        except Exception as exc:  # noqa: BLE001 - never break runtime if migration 510 is pending
-            if isinstance(backend, _PostgresLedgerBackend) and self._db is None:
+        except Exception as exc:  # noqa: BLE001 - never break runtime if parked migration 991 is pending
+            if isinstance(backend, _PostgresLedgerBackend) and (
+                _is_missing_usage_table_error(exc) or self._db is None
+            ):
                 if not self._postgres_fallback_warned:
                     self._postgres_fallback_warned = True
-                    logger.warning(
-                        "one_usage.ledger_query_fallback_memory err=%s", type(exc).__name__
+                    event_name = (
+                        "one_usage.ledger_tables_missing_fallback_memory"
+                        if _is_missing_usage_table_error(exc)
+                        else "one_usage.ledger_query_fallback_memory"
                     )
+                    logger.warning("%s err=%s", event_name, type(exc).__name__)
                 return fn(self._memory)
             raise
 
@@ -1556,8 +1656,9 @@ class OneUsageAllowanceService:
         cfg = UsageConfig.from_environment()
         rolling_24h, rolling_1h = self._run_with_fallback(lambda b: b.rolling_payg_spend(ts))
         ceiling = cfg.spillover_24h_ceiling_microusd
-        utilization_pct = round((rolling_24h / ceiling) * 100.0, 2) if ceiling > 0 else 0.0
-        ceiling_tripped = rolling_24h >= ceiling
+        ceiling_enabled = ceiling > 0
+        utilization_pct = round((rolling_24h / ceiling) * 100.0, 2) if ceiling_enabled else 0.0
+        ceiling_tripped = ceiling_enabled and rolling_24h >= ceiling
 
         day_key = ts.date().isoformat()
         hour_key = ts.strftime("%Y-%m-%dT%H")
@@ -1573,15 +1674,19 @@ class OneUsageAllowanceService:
                 ],
             ]
         ] = []
-        if utilization_pct >= 50.0:
-            candidates.append((f"{day_key}:threshold_50", "threshold_50"))
-        if utilization_pct >= 75.0:
-            candidates.append((f"{day_key}:threshold_75", "threshold_75"))
-        if utilization_pct >= 90.0:
-            candidates.append((f"{day_key}:threshold_90", "threshold_90"))
-        if ceiling_tripped:
-            candidates.append((f"{day_key}:ceiling_tripped", "ceiling_tripped"))
-        if rolling_1h >= cfg.spillover_hourly_spike_microusd:
+        if ceiling_enabled:
+            if utilization_pct >= 50.0:
+                candidates.append((f"{day_key}:threshold_50", "threshold_50"))
+            if utilization_pct >= 75.0:
+                candidates.append((f"{day_key}:threshold_75", "threshold_75"))
+            if utilization_pct >= 90.0:
+                candidates.append((f"{day_key}:threshold_90", "threshold_90"))
+            if ceiling_tripped:
+                candidates.append((f"{day_key}:ceiling_tripped", "ceiling_tripped"))
+        if (
+            cfg.spillover_hourly_spike_microusd > 0
+            and rolling_1h >= cfg.spillover_hourly_spike_microusd
+        ):
             candidates.append((f"{hour_key}:hourly_burn_spike", "hourly_burn_spike"))
 
         emitted: list[SpilloverAlertEvent] = []
@@ -1758,6 +1863,11 @@ class OneUsageAllowanceService:
                 message=ALLOWANCE_EXHAUSTED_PUBLIC_MESSAGE,
                 retryable=False,
             )
+        bypass: str | None = None
+        if is_emergency:
+            bypass = "sos_exempt"
+        elif not admitted:
+            bypass = "observe_mode"
         return ReserveResult(
             admitted=True,
             reservation_id=res_id,
@@ -1766,7 +1876,7 @@ class OneUsageAllowanceService:
             reserved_microusd=reserved,
             remaining_microusd=remaining,
             allowance_microusd=allow,
-            bypass_reason="emergency_safety" if is_emergency else None,
+            bypass_reason=bypass,
         )
 
     def settle_turn_sync(
@@ -1817,8 +1927,9 @@ class OneUsageAllowanceService:
                     billing_lane=lane,
                     sku=sku,
                     estimated_microusd=0,
-                    is_emergency=True,
+                    is_emergency=is_emergency,
                     phone_verified_at=None,
+                    skip_balance_check=True,
                 )
             )
             if not res_id:
@@ -2026,12 +2137,21 @@ class OneUsageAllowanceService:
     # --- Single active Live Voice socket guard (bounded TTL lease) -----------
 
     def acquire_voice_socket(
-        self, user_id: str, session_id: str, *, ttl_seconds: float = 120.0
+        self,
+        user_id: str,
+        session_id: str,
+        *,
+        ttl_seconds: float = 120.0,
+        force_preempt: bool = False,
     ) -> bool:
         import time
 
         return self._memory.acquire_voice_socket(
-            user_id, session_id, ttl_seconds=ttl_seconds, now_mono=time.monotonic()
+            user_id,
+            session_id,
+            ttl_seconds=ttl_seconds,
+            now_mono=time.monotonic(),
+            force_preempt=force_preempt,
         )
 
     def heartbeat_voice_socket(
@@ -2045,6 +2165,9 @@ class OneUsageAllowanceService:
 
     def release_voice_socket(self, user_id: str, session_id: str) -> None:
         self._memory.release_voice_socket(user_id, session_id)
+
+    def force_release_voice_socket(self, user_id: str) -> None:
+        self._memory.force_release_voice_socket(user_id)
 
     def reset_for_tests(self) -> None:
         self._memory.reset()

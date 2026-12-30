@@ -177,6 +177,7 @@ describe("OneUsageAllowanceMeter and ONE_HIGH_DEMAND handling", () => {
     expect(voiceErrorTitle({ code: "ONE_HIGH_DEMAND" })).toBe("High demand right now");
     expect(voiceErrorTitle({ code: "ONE_VOICE_ALREADY_ACTIVE" })).toBe("Voice is active elsewhere");
     expect(voiceErrorTitle({ code: "ONE_ALLOWANCE_EXHAUSTED" })).toBe("Monthly allowance reached");
+    expect(voiceErrorTitle({ code: "preempted_by_sos" })).toBe("Voice moved to Save My Soul");
 
     const parsed = parseServerFrame(
       JSON.stringify({
