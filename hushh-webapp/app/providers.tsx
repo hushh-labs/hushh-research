@@ -1179,6 +1179,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
             style={topShellRouteStyle}
             data-top-shell-profile={topShellRouteProfile.id}
             data-app-shell-root="true"
+            data-app-inline-container={shellPlatform === "web" || undefined}
             data-app-inline-measure={shellPlatform === "web" ? routeLayout.inlineMeasure : undefined}
             data-app-chat-active={isCanonicalChatRoute || undefined}
             data-app-shell-offset-mode={signedInShellContentOffset.mode}

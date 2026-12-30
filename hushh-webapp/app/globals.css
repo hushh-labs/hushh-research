@@ -5041,8 +5041,14 @@ html[data-top-shell-has-extension="true"] [data-connect-page] {
 
 /* The top frame includes padding. Measure the page column before the scroll
  * gutter so both visible frames share the dock edges at compact widths. */
-[data-app-inline-measure="bottom-chrome"] {
+[data-app-inline-container] {
   container-type: inline-size;
+}
+
+/* Set on the few elements that read these widths, never on the page frame: every
+ * element inside a frame inherits them, so each tab switch restyled every tab. */
+:where([data-app-inline-measure="bottom-chrome"])
+  :is(.app-top-shell-frame, .app-top-shell-rail, .agent-chat-header, [data-app-measured]) {
   --app-workspace-content-max-width: var(--app-bottom-shell-max-width);
   --app-workspace-frame-max-width: calc(
     var(--app-workspace-content-max-width) + 2 * var(--app-bottom-shell-inline-inset)
@@ -5058,7 +5064,7 @@ html[data-top-shell-has-extension="true"] [data-connect-page] {
 }
 
 :where([data-app-inline-measure="bottom-chrome"]) .app-page-shell[data-app-shell-width] {
-  width: var(--app-workspace-content-width);
+  width: min(var(--app-bottom-shell-max-width), calc(100cqi - 2 * var(--app-bottom-shell-inline-inset)));
   max-width: 100%;
   padding-inline: 0;
 }
@@ -9512,7 +9518,7 @@ html[data-accent="gold"] .dark .kai-bottom-nav-pill {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .kai-bottom-nav-pill [role="radio"]:not([aria-checked="true"]):hover {
+  .kai-bottom-nav-pill [role="radio"]:not([aria-checked="true"], :active):hover {
     color: var(--foreground) !important;
   }
   .kai-bottom-nav-pill [role="radio"]:not([aria-checked="true"]):hover svg {
@@ -13431,7 +13437,7 @@ html.native-ios [data-agent-settled-row="true"] {
 
 :where([data-app-inline-measure="bottom-chrome"])
   [data-agent-chat-route="root"] .agent-chat-transcript-column {
-  width: var(--app-workspace-content-width);
+  width: min(var(--app-bottom-shell-max-width), calc(100cqi - 2 * var(--app-bottom-shell-inline-inset)));
   max-width: 100%;
 }
 
