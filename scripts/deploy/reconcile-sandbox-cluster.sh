@@ -894,7 +894,7 @@ spec:
             - name: HUSSH_POD_MODE
               value: "1"
             - name: SENTINEL_CONTEXT_CACHE_ENABLED
-              value: "1"
+              value: "${HUSSH_SENTINEL_CONTEXT_CACHE_ENABLED:-0}"
             - name: ONE_CHAT_TASKS_ENABLED
               value: "${CHAT_TASKS_ENABLED}"
             - name: HUSSH_PUPPY_SANDBOX_RELAY_ENABLED
