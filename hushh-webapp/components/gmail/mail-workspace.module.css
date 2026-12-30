@@ -262,6 +262,14 @@
 .places :is(a, button, input, textarea, [tabindex]) { scroll-margin-block-end: calc(var(--bottom-chrome-stack-height, var(--app-bottom-shell-height, 160px)) + 12px); }
 .place { min-width: 0; overflow-x: clip; }
 .place[hidden] { display: none; }
+.page { position: relative; min-height: inherit; }
+/* A still copy of a page, or rows on their way, while the page slides past. */
+.copy { position: absolute; inset: 0; padding-inline: inherit; pointer-events: none; }
+.copy[hidden] { display: none; }
+.copy, .copy * { animation: none !important; transition: none !important; }
+.copy > :first-child:not(:empty) + .waiting { display: none; }
+.waiting { display: grid; gap: 8px; }
+.waiting > span { height: 64px; border-radius: var(--mail-radius-card, 18px); background: var(--app-card-surface-default-solid); }
 
 .navigation {
   --type-agent-tab-label-size: 14px;

@@ -1565,6 +1565,8 @@ function MailPageContent({
             ) : null}
             <MailPlaces
               value={workspace}
+              onPlace={setWorkspace}
+              copies={privateMailbox && mailSession && !pendingMail ? JSON.stringify([mailSession.owner, mailSession.readableLanes.map(lane => lane.mailbox.credentialId)]) : null}
               mail={pendingMail ? <>
                   <MailInboxCopy owner={pendingMail.owner} boxes={pendingMail.displayAccounts?.map(boxOf) ?? []} place={mailPlace} onPlace={setWorkspace} />
                   {pendingMail.inventoryFailed && mailPlace !== "overview" && mailPlace !== "followups" ? privateMailState : null}

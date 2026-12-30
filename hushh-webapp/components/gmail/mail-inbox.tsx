@@ -907,7 +907,7 @@ function ScopedInbox({ owner = null, unlockGen, revision, boxes: given, section 
           snoozed={list.displayOnly ? undefined : { count: snoozed.length, onOpen: () => setShowSnoozed(true) }}
           compact={{ on: view === "compact", onChange: (on) => setView(on ? "compact" : "expanded") }}
           hidden={{ on: hidePreviews, onChange: setHidePreviews }}
-          compose={<MailComposeButton boxes={boxes} onCompose={onCompose} className={styles.compose} />}
+          compose={opened ? null : <MailComposeButton boxes={boxes} onCompose={onCompose} className={styles.compose} />}
           tools={kind === "draft" ? null : <MailControl label="Select" icon={CheckCircle2} disabled={!pickable.length || changingMany} onClick={() => { bulk.close(); setChosen(NONE_CHOSEN); }} />}
           choosing={chosen ? <>
             {pickedHere.length === pickable.length && !chosen.beyond.length && (state.hasNext || page > 0) && reaching !== "unable" ? (
