@@ -1241,7 +1241,7 @@ describe("named Circle flows", () => {
     expect(await screen.findByText("Same Name")).toBeTruthy();
     expect(onLoad).not.toHaveBeenCalled();
     fireEvent.click(
-      screen.getByTestId("one-location-circle-members-load-more"),
+      screen.getByRole("button", { name: "Show more" }),
     );
     await waitFor(() =>
       expect(screen.getAllByText("Same Name")).toHaveLength(2),

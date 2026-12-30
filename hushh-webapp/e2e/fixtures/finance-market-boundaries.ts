@@ -85,6 +85,7 @@ const newsPage: KaiMarketNewsPage = {
 
 export function useAuth() { const user = isNewsFixture() ? { uid: "market-news-layout" } : null; return { user, userId: user?.uid ?? null, loading: false }; }
 export function useVault() { return { vaultKey: null, vaultOwnerToken: null }; }
+export { useAuth as useOptionalAuth, useVault as useOptionalVault };
 export function useStaleResource() {
   const [data, setData] = useState(isNewsFixture() ? newsPage : payload);
   useEffect(() => {

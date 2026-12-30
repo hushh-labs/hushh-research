@@ -1,7 +1,9 @@
 import { createContext, useContext } from "react";
 import { publishValidatedAuthSessionOwner } from "../../lib/auth/session-owner";
 
-if (new URLSearchParams(location.search).has("members")) publishValidatedAuthSessionOwner("alice");
+const params = new URLSearchParams(location.search);
+const detailWorkspace = location.pathname === "/circle-chat-fixture" && params.has("workspace");
+if (params.has("members") || detailWorkspace) publishValidatedAuthSessionOwner("alice");
 
 export const useAuth = () => ({ user: { uid: "alice" }, userId: "alice" });
 export const app = { name: "circle-layout-fixture", options: {} };
@@ -11,14 +13,20 @@ export async function prepareRecaptchaVerifier(): Promise<never> { return getRec
 export function resetRecaptcha() {}
 export const VaultContext = createContext({ vaultOwnerToken: "fixture", vaultKey: "fixture", isVaultUnlocked: true });
 export const useVault = () => useContext(VaultContext);
-const weekendCircle = { id: "circle", name: "Weekend friends", kind: "friends", role: "owner", memberCount: 2, memberLimit: 20 };
+const fixtureCircle = {
+  id: "circle", name: detailWorkspace ? "Business Circle" : "Weekend friends", kind: "friends",
+  role: "owner", memberCount: detailWorkspace ? 6 : 2, memberLimit: 20,
+};
 export const OneLocationService = {
   listCircles: async () => [
-    weekendCircle,
-    ...(new URLSearchParams(location.search).has("switch") ? [{ ...weekendCircle, id: "work", name: "Work" }] : []),
+    fixtureCircle,
+    ...(new URLSearchParams(location.search).has("switch") ? [{ ...fixtureCircle, id: "work", name: "Work" }] : []),
   ],
+  createNamedCircleInviteCode: async ({ circleId, rotate }: { circleId: string; rotate?: boolean }) => ({
+    id: "invite-code", circleId, code: rotate ? "ABCD-2345-6789" : "2345-6789-ABCD", expiresAt: "2099-01-01T00:00:00Z",
+  }),
   getCircleOverview: async () => ({
-    ...weekendCircle,
+    ...fixtureCircle,
     activeInviteCode: null,
     viewerCapabilities: { canInviteMembers: true, canViewInviteCode: true, canRotateInviteCode: true,
       canManageCircle: true, canModerateInvites: true, canDeleteCircle: true, canLeaveCircle: false },
@@ -44,7 +52,7 @@ const history: FixtureMessage[] = Array.from({ length: 45 }, (_, index) => ({
   senderName: "A member with a long display name", createdAt: "2026-10-02T10:00:00Z",
   text: index === 44 ? "LongText".repeat(100) : `Message ${index + 1} with a friendly reply.`, image: index === 44,
 }));
-if (new URLSearchParams(location.search).has("workspace")) {
+if (params.has("workspace") || params.has("thread")) {
   history.splice(0, history.length,
     { id: "hello", sequence: 1, senderUserId: "bob", senderName: "Kushal Trivedi", createdAt: "2026-10-02T10:00:00Z", text: "Hey everyone! Great to have us all here.", image: false },
     { id: "reply", sequence: 2, senderUserId: "alice", senderName: "Neelesh Meena", createdAt: "2026-10-02T10:01:00Z", text: "Absolutely. Looking forward to connecting!", image: false },

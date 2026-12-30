@@ -1,10 +1,12 @@
-import { createContext } from "react";
-
-export { useVault } from "./bottom-shell-boundaries";
+import { createContext, useContext } from "react";
 
 // Synthetic unlocked session and directory ports. The complete Messages
 // workspace still renders production People/Circles panes and shared chrome.
-export const VaultContext = createContext({ vaultOwnerToken: "fixture", vaultKey: "ab".repeat(32), isVaultUnlocked: document.documentElement.dataset.command === "location-preview" });
+export const VaultContext = createContext({ vaultOwnerToken: "fixture", vaultKey: "ab".repeat(32), isVaultUnlocked: true });
+export function useVault() {
+  return useContext(VaultContext);
+}
+
 export const OneLocationService = {
   listCircles: async () => [
     { id: "circle", name: "Weekend friends", kind: "friends", role: "owner", memberCount: 2 },

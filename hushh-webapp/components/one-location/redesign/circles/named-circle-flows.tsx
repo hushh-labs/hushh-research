@@ -3176,7 +3176,7 @@ export function CircleDetailFlow({
                       <Button
                         type="button"
                         variant="outline"
-                        size="standard"
+                        size="action"
                         className="border border-[#D1D1D6] bg-white text-foreground dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)]"
                         disabled={busy}
                         onClick={() => void copyInviteCode(inviteCode.code)}
@@ -3186,7 +3186,7 @@ export function CircleDetailFlow({
                       </Button>
                       <Button
                         type="button"
-                        size="standard"
+                        size="action"
                         disabled={busy}
                         onClick={() =>
                           void onShareCode(circle, inviteCode.code)
@@ -3202,7 +3202,7 @@ export function CircleDetailFlow({
                         <Button
                           type="button"
                           variant="text"
-                          size="standard"
+                          size="action"
                           disabled={busy}
                           onClick={() => setReplaceCodeConfirmOpen(true)}
                         >

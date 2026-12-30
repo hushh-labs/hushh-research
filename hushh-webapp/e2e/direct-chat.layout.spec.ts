@@ -8,6 +8,7 @@ import { proveMessagesInboxBack, proveMessagesBackLayers } from "./fixtures/mess
 import { registerMessagesPresentationCases } from "./fixtures/messages-presentation-cases";
 import { registerMessagesReactionCases } from "./fixtures/messages-reaction-cases";
 import { registerMessagesVoiceCases } from "./fixtures/messages-voice-cases";
+import { registerMessagesMotionCases } from "./fixtures/messages-motion-cases";
 import emojiCatalogue from "../lib/circle-chat/emoji-reactions.generated.json";
 
 test.afterEach(async ({ page }, testInfo) => {
@@ -1540,6 +1541,7 @@ test("Enter preserves composition and mobile newlines while desktop Enter sends"
 registerMessagesReactionCases({ mount, fixture, holdMessage });
 
 registerMessagesVoiceCases({ mount, fixture });
+registerMessagesMotionCases({ mount, fixture });
 
 test("preserves reply sending and editing with a short phone keyboard", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 }); await mount(page);
@@ -1672,6 +1674,7 @@ for (const width of [390, 1440]) test(`visited conversations stay readable durin
   await page.getByRole("button", { name: /^Maya Rao/ }).click();
   await expect(page.getByRole("heading", { name: "Maya Rao", exact: true })).toBeVisible();
   await expect(page.locator('[data-chat-message="maya-79"]')).toBeVisible();
+  await expect(page.getByRole("status", { name: "Loading message history" })).toHaveCount(0);
   await expect(page.getByText("Loading messages…", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Connecting…", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Message Maya Rao" })).toBeDisabled();
@@ -1939,7 +1942,7 @@ for (const width of [390, 1280]) for (const dark of [false, true]) {
 for (const width of [390, 1280]) for (const dark of [false, true]) {
   test(`location inbox preview follows stopped sharing at ${width}px in ${dark ? "dark" : "light"}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    const errors = await mount(page, dark, false, true, "location-preview");
+    const errors = await mount(page, dark, false, true);
     await fixture(page, "fixture.locationPreview('active')");
     await expect(page.getByText("You: Shared location", { exact: true })).toBeVisible();
     await fixture(page, "fixture.locationPreview('revoked')");

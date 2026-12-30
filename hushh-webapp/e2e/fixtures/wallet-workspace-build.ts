@@ -59,6 +59,7 @@ export async function buildWalletWorkspaceFixture(root: string) {
       build: {
         outDir,
         emptyOutDir: false,
+        rolldownOptions: { output: { codeSplitting: false } },
         lib: {
           entry: path.join(root, "e2e/fixtures/wallet-workspace.tsx"),
           name: "Fixture",
