@@ -5161,19 +5161,19 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         }} />
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem disabled={sending || hasUnconfirmedSend} onSelect={() => startReply(message)}>
-                                          <ArrowBendUpLeft className="h-[18px] w-[18px] shrink-0 text-[color:var(--chat-muted)]" aria-hidden="true" />
+                                          <ArrowBendUpLeft className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
                                           <span>Reply</span>
                                         </DropdownMenuItem>
                                         {openMessageMenu === message.id && directMessagePlainText(message.content)?.trim() ? (
                                           <DropdownMenuItem data-voice-control-id="messages-people-copy-text" onSelect={() => { void copyMessageText(message); }}>
-                                            <Copy className="h-[18px] w-[18px] shrink-0 text-[color:var(--chat-muted)]" aria-hidden="true" />
+                                            <Copy className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
                                             <span>Copy text</span>
                                           </DropdownMenuItem>
                                         ) : null}
                                         {directMessagePlainText(message.content) !== null &&
                                           (Boolean(message.content.trim()) || Boolean(message.attachment)) ? (
                                           <DropdownMenuItem disabled={!isCurrentRead || pendingSelection || blockingLayer} onSelect={() => startForwarding(message)}>
-                                            <Share2 className="h-[18px] w-[18px] shrink-0 text-[color:var(--chat-muted)]" aria-hidden="true" />
+                                            <Share2 className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
                                             <span>Forward</span>
                                           </DropdownMenuItem>
                                         ) : null}
@@ -5181,28 +5181,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         <DropdownMenuItem onSelect={() => toggleStarMessage(message.id)}>
                                           <Star
                                             weight={starredMessageSet.has(message.id) ? "fill" : "regular"}
-                                            className="h-[18px] w-[18px] shrink-0 text-[color:var(--chat-muted)]"
+                                            className="h-[18px] w-[18px] shrink-0 text-muted-foreground"
                                             aria-hidden="true"
                                           />
                                           <span>{starredMessageSet.has(message.id) ? "Unstar" : "Star"}</span>
                                         </DropdownMenuItem>
                                         <DropdownMenuItem onSelect={() => togglePinMessage(message.id)}>
                                           {bookmarks.pinnedMessageId === message.id ? (
-                                            <PinOff className="h-[18px] w-[18px] shrink-0 text-[color:var(--chat-muted)]" aria-hidden="true" />
+                                            <PinOff className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
                                           ) : (
-                                            <Pin className="h-[18px] w-[18px] shrink-0 text-[color:var(--chat-muted)]" aria-hidden="true" />
+                                            <Pin className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
                                           )}
                                           <span>{bookmarks.pinnedMessageId === message.id ? "Unpin" : "Pin"}</span>
                                         </DropdownMenuItem>
                                         {canEditDirectMessage(message) ? (
                                           <DropdownMenuItem onSelect={() => startEditing(message)}>
-                                            <Pencil className="h-[18px] w-[18px] shrink-0 text-[color:var(--chat-muted)]" aria-hidden="true" />
+                                            <Pencil className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
                                             <span>Edit</span>
                                           </DropdownMenuItem>
                                         ) : null}
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem onSelect={() => openMessageDialog("info")}>
-                                          <Info className="h-[18px] w-[18px] shrink-0 text-[color:var(--chat-muted)]" aria-hidden="true" />
+                                          <Info className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
                                           <span>Message info</span>
                                         </DropdownMenuItem>
                                       </>

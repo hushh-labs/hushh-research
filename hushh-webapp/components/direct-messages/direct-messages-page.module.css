@@ -1474,8 +1474,9 @@ article[data-actions-visible="true"] .messageActions { display: flex; }
   max-width: calc(100vw - 24px);
   padding: 8px;
   border-radius: 12px;
-  border: 1px solid var(--chat-line);
-  background: var(--chat-surface);
+  border: 1px solid var(--app-glass-border);
+  background: var(--popover);
+  color: var(--popover-foreground);
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
   max-height: var(--radix-dropdown-menu-content-available-height);
   overflow-y: auto;
@@ -2589,7 +2590,7 @@ article[data-message-role] .messageActions .messageActionButton {
   min-height: var(--messages-control-size);
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: clamp(4px, 2vw, 12px);
   padding: 0 4px;
 }
 .recordingMeter {
@@ -2597,7 +2598,7 @@ article[data-message-role] .messageActions .messageActionButton {
   flex: 1;
   min-width: 0;
   align-items: center;
-  gap: 10px;
+  gap: clamp(6px, 2vw, 10px);
 }
 .recordingStatus {
   display: inline-flex;
@@ -2633,21 +2634,40 @@ article[data-message-role] .messageActions .messageActionButton {
   font-variant-numeric: tabular-nums;
 }
 .recordingWaveform {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
   flex: 1;
-  min-width: 48px;
+  min-width: 0;
   height: 24px;
   align-items: center;
-  gap: 3px;
-  overflow: hidden;
+  gap: clamp(1px, 0.6vw, 3px);
 }
 .recordingWaveBar {
-  flex: 1;
-  min-width: 2px;
+  width: 100%;
+  min-width: 0;
   height: 24px;
   border-radius: 999px;
   transform-origin: center;
   background: color-mix(in srgb, var(--chat-accent, #007aff) 70%, transparent);
+}
+@media (max-width: 420px) {
+  .recordingControls {
+    gap: 4px;
+    padding: 0;
+  }
+  .recordingMeter {
+    gap: 6px;
+  }
+  .recordingStatus {
+    gap: 5px;
+    font-size: 13px;
+  }
+  .recordingActionGroup {
+    gap: 4px;
+  }
+  .recordingWaveform {
+    gap: 1px;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .recordingWaveBar {
