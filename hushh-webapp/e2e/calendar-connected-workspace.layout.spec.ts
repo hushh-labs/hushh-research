@@ -149,8 +149,58 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`free-weekday-${width}-${theme}.png`) });
     await all.click();
     await expect(free.locator("[data-opening]")).toHaveCount(2);
+    await expect(free.locator("[data-opening-list]")).toBeVisible();
+    await expect(free.getByRole("slider")).toHaveCount(0);
+    const later = free.locator("[data-opening]").last();
+    await later.click();
+    const start = (await later.getAttribute("data-opening"))!;
+    const book = free.getByRole("button", { name: "Schedule meeting" });
+    await expect(book).toHaveAttribute("data-book-start", start);
+    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`list-${width}-${theme}.png`) });
+    await free.getByRole("button", { name: "View Orbit" }).click();
+    const orbit = free.getByRole("slider", { name: "Free opening" });
+    await expect(orbit).toHaveAttribute("aria-valuenow", "2");
+    await expect(free.locator("[data-opening-list]")).toHaveCount(0);
+    await expect(book).toHaveAttribute("data-book-start", start);
+    await orbit.press("ArrowLeft");
+    await expect(orbit).toHaveAttribute("aria-valuenow", "1");
+    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`orbit-${width}-${theme}.png`) });
+    await free.getByRole("button", { name: "View list" }).click();
+    await expect(free.locator("[data-opening]").first()).toHaveAttribute("aria-pressed", "true");
+    const first = Number(await free.locator("[data-opening]").first().getAttribute("data-opening"));
+    await book.click();
+    const booking = page.getByRole("dialog", { name: "Schedule meeting", exact: true });
+    const local = (ms: number) => page.evaluate(value => {
+      const time = new Date(value);
+      return [time.getHours(), time.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
+    }, ms);
+    await expect(booking.getByLabel("Start", { exact: true })).toHaveValue(await local(first));
+    await expect(booking.getByLabel("End", { exact: true })).toHaveValue(await local(first + 30 * 60_000));
+    await booking.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(booking).toBeHidden();
+    await free.getByRole("button", { name: "Next day" }).click();
+    await expect(page.locator('[data-calendar-day-strip] [data-date="2026-10-18"]').first()).toHaveAttribute("aria-pressed", "true");
+    await expect(free.getByRole("button", { name: "All hours" })).toHaveAttribute("aria-pressed", "true");
+    await free.getByRole("button", { name: "Previous day" }).click();
+    await expect(free.locator("[data-opening]")).toHaveCount(2);
+    await free.getByRole("button", { name: "View Orbit" }).click();
+    await free.getByRole("button", { name: "Back to schedule" }).click();
+    await page.getByRole("button", { name: "Find free time" }).click();
+    await expect(free.getByRole("slider")).toHaveCount(0);
     await expect(free.getByRole("button", { name: "Weekday hours" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    const home = page.locator("[data-calendar-today]");
+    await expect(home).toContainText("14");
+    await home.scrollIntoViewIfNeeded();
+    expect((await home.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const dayStrip = page.locator("[data-calendar-day-strip]");
+    expect(await dayStrip.locator("button[data-date] span").evaluateAll(nodes =>
+      nodes.some(node => getComputedStyle(node, "::after").content === '""'))).toBe(false);
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`today-${width}-${theme}.png`) });
+    await home.click();
+    await expect(page.getByRole("heading", { name: "Today's schedule" })).toBeVisible();
+    await expect(home).toHaveCount(0);
+    await expect(free).toHaveCount(0);
     expect(unexpectedRequests).toEqual([]);
     expect(errors).toEqual([]);
   });
@@ -483,6 +533,16 @@ for (const width of [320, 375, 390, 1440]) {
     expect(Math.abs(windowBox.y + windowBox.height / 2 - page.viewportSize()!.height / 2)).toBeLessThanOrEqual(2);
     await expect(detail.getByText(/^\d+ guests?$/)).toBeVisible();
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-window-${testInfo.project.name}-${width}.png`) });
+    const guests = detail.getByRole("button", { name: /^\d+ guests?/ });
+    await guests.click();
+    await expect(guests).toHaveAttribute("aria-expanded", "true");
+    await expect(detail.getByText("Organizer", { exact: true })).toBeVisible();
+    const prep = detail.getByRole("button", { name: "Prep brief" });
+    await prep.click();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await expect(detail.getByLabel("Invitation prep brief")).toBeVisible();
+    await prep.click();
+    await expect(detail.getByLabel("Invitation prep brief")).toHaveCount(0);
     await detail.getByRole("button", { name: "Close", exact: true }).click();
     // Offer another time is one screen: suggested times, date and time, who is free, the day, and one button at the bottom.
     await card.getByRole("button", { name: /^Offer / }).click();
@@ -591,7 +651,7 @@ test("invitation titles retain source spacing and wrap within the card", async (
 });
 
 for (const width of [390, 820, 1200]) {
-  test(`Calendar canvas, free time and meeting brief at ${width}px`, async ({ page }) => {
+  test(`Calendar canvas, free time and meeting brief at ${width}px`, async ({ page }, testInfo) => {
     const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, true);
     for (const dark of [false, true]) {
       await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
@@ -621,9 +681,17 @@ for (const width of [390, 820, 1200]) {
         await expect(page.getByRole("group", { name: "Meeting length" })).toBeVisible();
         await page.getByRole("button", { name: /^QA Design Review/ }).click();
         const dialog = page.getByRole("dialog");
-        await dialog.getByRole("button", { name: "Prep brief" }).click();
+        const brief = dialog.getByRole("button", { name: "Prep brief" });
+        await expect(brief).toHaveAttribute("aria-expanded", "false");
+        await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath(`details-${width}-${dark}.png`) });
+        await brief.click();
+        await expect(dialog).toHaveCount(1);
+        await expect(brief).toHaveAttribute("aria-expanded", "true");
         await expect(dialog.getByLabel("Meeting brief")).toBeVisible();
         await expect(dialog.getByRole("button", { name: /connect|allow access/i })).toHaveCount(0);
+        await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath(`brief-${width}-${dark}.png`) });
+        await brief.click();
+        await expect(dialog.getByLabel("Meeting brief")).toBeHidden();
         await dialog.getByRole("button", { name: "Close meeting details" }).click();
         await expect(dialog).toHaveCount(0);
         // SwipeViews retains the Schedule pane between theme passes.
@@ -855,6 +923,9 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
     const confirmed = () => calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm")).length;
     expect(confirmed()).toBe(0);
     const no = going.getByRole("radio", { name: "No", exact: true });
+    await going.getByRole("radio", { name: "Yes" }).press("ArrowRight");
+    await expect(no).toBeFocused();
+    expect(confirmed()).toBe(0);
     await no.click();
     await expect(no).toHaveAttribute("aria-checked", "true");
     await expect(no).toBeEnabled();
