@@ -157,7 +157,7 @@ async def test_reset_tap_issues_a_device_step_and_the_server_stamp_settles_it(
     session, task, card = await _card(transport, fake, pending)
 
     assert card["tier"] == "tap"
-    assert "keep your sign-in and vault" in card["summary"]
+    assert "keep your sign-in and phone" in card["summary"]
     assert transport.frames("tool.result")[-1]["status"] == "confirmation_required"
 
     await _tap(transport, card)

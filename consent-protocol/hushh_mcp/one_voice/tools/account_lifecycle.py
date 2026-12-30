@@ -61,8 +61,8 @@ ClientStatus = Literal[
 ]
 
 RESET_SUMMARY = (
-    "reset your Hussh account: keep your sign-in and vault, clear your personal setup "
-    "and data, and start onboarding again"
+    "reset your Hussh account: keep your sign-in and phone, permanently erase your vault "
+    "and everything else, and start onboarding again"
 )
 DELETE_SUMMARY = (
     "permanently delete your Hussh account, its Memory, connections and shares. "
@@ -364,7 +364,7 @@ TOOLS: tuple[ToolSpec, ...] = (
         output_model=ResetAccountResult,
         description=(
             "Reset the person's own Hussh account after they tap Confirm: keeps their sign-in "
-            "and vault, clears personal setup and data, and restarts onboarding. Use only for a "
+            "and phone, erases the vault and everything else, restarts onboarding. Use only for a "
             "clear request to reset or start the account over -- not for 'start over' about a "
             "draft or this conversation, and never as a substitute for deleting. A spoken yes "
             "cannot arm it. It returns reset_step_issued, which means the device is running the "
