@@ -315,8 +315,8 @@ def test_cloud_cutoff_only_acts_on_its_own_disposable_project(
     assert cutoff.handle("/budget", budget(499.99)) == 204
     assert calls == []
     assert cutoff.handle("/budget", budget(500)) == 503
-    assert calls == ["DELETE"] * 6 + ["PUT"]
+    assert calls == ["DELETE"] * 8 + ["PUT"]
     assert cutoff.handle("/budget", budget(501)) == 204
     monkeypatch.setattr(cutoff.time, "time", lambda: 100)
     assert cutoff.handle("/deadline", b"") == 204
-    assert calls == (["DELETE"] * 6 + ["PUT"]) * 3
+    assert calls == (["DELETE"] * 8 + ["PUT"]) * 3

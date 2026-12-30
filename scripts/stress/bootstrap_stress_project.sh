@@ -29,10 +29,10 @@ EDGE_IMAGE="${STRESS_EDGE_IMAGE:-}"
 # Limit concurrent capacity independently of delayed billing reports.
 BACKEND_MAX_INSTANCES="${STRESS_BACKEND_MAX_INSTANCES:-20}"
 EDGE_MAX_INSTANCES="${STRESS_EDGE_MAX_INSTANCES:-12}"
-STUB_MAX_INSTANCES="${STRESS_STUB_MAX_INSTANCES:-10}"
+STUB_MAX_INSTANCES="${STRESS_STUB_MAX_INSTANCES:-12}"
 SQL_INSTANCE_NAME="hussh-stress-pg"
 SQL_TIER="${STRESS_SQL_TIER:-db-custom-4-16384}"
-GKE_CLUSTER_NAME="hussh-one-sandbox-stress"
+GKE_CLUSTER_NAME="hussh-stress-sandbox"
 TASKS_QUEUE_NAME="hussh-sandbox-schedules-stress"
 
 usage() {
@@ -298,7 +298,7 @@ run_gcloud tasks queues create "${TASKS_QUEUE_NAME}" \
   --max-concurrent-dispatches=300
 
 # 6. Stubbed streaming Helium + Live Voice responder on Cloud Run (zero Vertex AI spend).
-run_gcloud run deploy stub-model-responder \
+run_gcloud run deploy hussh-stress-stub \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
   --image="${STUB_IMAGE}" \

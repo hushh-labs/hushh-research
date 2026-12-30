@@ -20,11 +20,11 @@ MODE="delete" # "scale-down" | "delete"
 EXECUTE="false"
 
 SQL_INSTANCE_NAME="hussh-stress-pg"
-GKE_CLUSTER_NAME="hussh-one-sandbox-stress"
 TASKS_QUEUE_NAME="hussh-sandbox-schedules-stress"
 RUN_SERVICES=(
   "sandbox-edge-gateway-stress"
   "consent-protocol-stress"
+  "hussh-stress-stub"
   "stub-model-responder"
 )
 
@@ -180,10 +180,12 @@ run_gcloud_idempotent tasks queues delete "${TASKS_QUEUE_NAME}" \
   --location="${REGION}" \
   --quiet
 
-run_gcloud_idempotent container clusters delete "${GKE_CLUSTER_NAME}" \
-  --project="${PROJECT_ID}" \
-  --region="${REGION}" \
-  --quiet
+for cluster in hussh-stress-sandbox hussh-one-sandbox-stress; do
+  run_gcloud_idempotent container clusters delete "${cluster}" \
+    --project="${PROJECT_ID}" \
+    --region="${REGION}" \
+    --quiet
+done
 
 run_gcloud_idempotent sql instances patch "${SQL_INSTANCE_NAME}" \
   --project="${PROJECT_ID}" \

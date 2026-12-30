@@ -96,6 +96,7 @@ def generate_synthetic_owners(
     *,
     run_id: str,
     signing_key: str | None = None,
+    offset: int = 0,
 ) -> list[SyntheticOwner]:
     """Generate ``count`` deterministic synthetic owners scoped to ``run_id``."""
     if count < 1:
@@ -106,7 +107,7 @@ def generate_synthetic_owners(
         else secrets.token_bytes(32)
     )
     owners: list[SyntheticOwner] = []
-    for idx in range(count):
+    for idx in range(offset, offset + count):
         owner_id = f"stress-owner-{idx + 1:04d}"
         token = _derive_synthetic_token(owner_id, run_id=run_id, signing_key=key_bytes)
         owners.append(
