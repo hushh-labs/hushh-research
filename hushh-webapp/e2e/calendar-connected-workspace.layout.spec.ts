@@ -637,6 +637,10 @@ test("Booking link durations stay in one row and page without changing the selec
     await options.last().press("ArrowRight");
     await expect(options.first()).toBeChecked();
     await expect(options.first()).toBeInViewport({ ratio: .99 });
+    await options.first().press("ArrowLeft");
+    await expect(options.last()).toBeChecked();
+    await expect(options.last()).toBeInViewport({ ratio: .99 });
+    await options.last().press("ArrowRight");
     await options.first().press("ArrowRight");
     await expect(options.nth(1)).toBeChecked();
   }
