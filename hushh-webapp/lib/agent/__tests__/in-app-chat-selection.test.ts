@@ -59,6 +59,15 @@ describe("Chat selection in one browser tab", () => {
     expect(window.sessionStorage.getItem(key)).toBeNull();
   });
 
+  it("persists 32-hex server session ids across reload and isolates them by owner", async () => {
+    const hexId = "0b1f6c1e3d4a4c8b9a516f2e7d8c9b0a";
+    const chat = await reload();
+    chat.rememberInAppChat("owner-a", hexId);
+    const unlocked = await reload();
+    expect(unlocked.selectedInAppChat("owner-a")).toBe(hexId);
+    expect(unlocked.selectedInAppChat("owner-b")).toBeNull();
+  });
+
   it("keeps navigation working without browser storage", async () => {
     const chat = await reload();
     const denied = () => { throw new DOMException("Unavailable", "SecurityError"); };

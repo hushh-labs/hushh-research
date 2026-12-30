@@ -65,6 +65,7 @@ Non-owned surfaces:
 12. Main EPICs and their board updates use the same `For humans` and `For coding agents` split. Every PR in the workstream links to the EPIC with `Refs: #<epic>`; update the board when a PR lands or scope moves.
 13. Before and after broad cleanups, run `board_ops.py audit-state` and resolve drift deliberately.
 14. For duplicate board tasks, preserve scope and traceability in the canonical issue before removing the duplicate project item with `board_ops.py remove-task`. Use the description when comments are disallowed; do not mark duplicates as `Done`.
+15. For every plan and EPIC, give the best case, worst case, most likely cause of delay and history used. Follow the [estimate rules](../../instructions.md#estimate-plans-and-epics) when scope changes and score the result at completion.
 
 ## Handoff Rules
 

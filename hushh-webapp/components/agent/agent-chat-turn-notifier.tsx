@@ -18,7 +18,7 @@
 // vault reveals nothing.
 
 import { useEffect, useRef } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Capacitor } from "@capacitor/core";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
@@ -29,7 +29,7 @@ import {
   clearWatchedAgentTurns,
   decideAgentTurnNotice,
   detachAttachedAgentTurns,
-  isAgentConversationId,
+  isDurableAgentConversationId,
   listWatchedAgentTurns,
   markWatchedAgentTurnForeground,
   requestOpenAgentConversation,
@@ -64,7 +64,9 @@ export function AgentChatTurnNotifier(): null {
   const { userId: ownerId } = useAuth();
   const { vaultKey, getVaultOwnerToken } = useVault();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
+  const requestedConversation = searchParams?.get(AGENT_CONVERSATION_QUERY) ?? null;
 
   const pathnameRef = useRef(pathname);
   const ownerRef = useRef(ownerId);
@@ -207,15 +209,14 @@ export function AgentChatTurnNotifier(): null {
   // A push tap lands on `/?conversation=<id>`. Select it through the chat's own
   // owner-checked load (which waits for unlock), then drop the parameter.
   useEffect(() => {
-    if (pathname !== ROUTES.HOME || !ownerId || typeof window === "undefined") return;
-    const requested = new URLSearchParams(window.location.search).get(AGENT_CONVERSATION_QUERY);
-    if (requested === null) return;
-    if (isAgentConversationId(requested)) {
+    if (pathname !== ROUTES.HOME || !ownerId || requestedConversation === null) return;
+    const requested = requestedConversation.trim();
+    if (isDurableAgentConversationId(requested)) {
       rememberInAppChat(ownerId, requested);
       requestOpenAgentConversation(ownerId, requested);
     }
     router.replace(ROUTES.HOME, { scroll: false });
-  }, [ownerId, pathname, router]);
+  }, [ownerId, pathname, requestedConversation, router]);
 
   return null;
 }

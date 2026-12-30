@@ -28,16 +28,15 @@ class TestUtcAwareDatetimes:
         assert now_ms > 1_700_000_000_000, "now_ms looks wrong -- may be local epoch offset"
 
     def test_vault_keys_service_now_ms_matches_utc(self):
-        """VaultKeysService._now_ms must agree with datetime.now(tz=timezone.utc) within 500 ms."""
+        """VaultKeysService._now_ms must fall between the UTC readings bracketing this call."""
         import time
 
         from hushh_mcp.services.vault_keys_service import VaultKeysService
 
-        utc_now_ms = int(time.time() * 1000)
+        before_ms = time.time_ns() // 1_000_000
         svc_now_ms = VaultKeysService._now_ms()
-        assert abs(svc_now_ms - utc_now_ms) < 500, (
-            f"VaultKeysService._now_ms() drifts from UTC by {abs(svc_now_ms - utc_now_ms)} ms"
-        )
+        after_ms = time.time_ns() // 1_000_000
+        assert before_ms <= svc_now_ms <= after_ms
 
     async def test_investors_create_uses_utc(self, monkeypatch):
         """create_investor must stamp records with a UTC ISO string, not local time.

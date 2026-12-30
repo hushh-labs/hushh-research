@@ -24,7 +24,7 @@ async def test_timed_out_managed_files_admission_joins_actual_database_read(monk
     from threading import get_ident
 
     started, release, exited = Event(), Event(), Event()
-    timeout_cancelled = observe_owner_supervisor_timeout(monkeypatch)
+    timeout_cancelled = observe_owner_supervisor_timeout(monkeypatch, started)
     loop = asyncio.get_running_loop()
 
     def read():
@@ -40,8 +40,8 @@ async def test_timed_out_managed_files_admission_joins_actual_database_read(monk
     guard = _worker_guard(admission, loop, get_ident(), join_on_timeout=True, timeout=0.01)
     worker = asyncio.create_task(asyncio.to_thread(guard))
     try:
-        assert await asyncio.to_thread(started.wait, 1)
-        assert await asyncio.to_thread(timeout_cancelled.wait, 1)
+        await asyncio.wait_for(timeout_cancelled.wait(), 5)
+        assert started.is_set()
         await asyncio.sleep(0.05)
         assert not worker.done() and not exited.is_set()
     finally:
