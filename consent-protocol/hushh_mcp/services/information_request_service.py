@@ -22,6 +22,7 @@ from hushh_mcp.consent.scope_labels import human_scope_label
 from hushh_mcp.consent.scope_sensitivity import scope_sensitivity
 from hushh_mcp.consent.share_collapse import collapse_covered_shares, share_order_key
 from hushh_mcp.services.consent_center_service import requester_identity_metadata
+from hushh_mcp.services.consent_commerce_ports import ConsentRequestNotPending
 from hushh_mcp.services.consent_db import ConsentDBService
 from hushh_mcp.services.consent_request_links import build_consent_request_url
 from hushh_mcp.services.person_profile_service import PersonProfileService, requester_principal
@@ -153,6 +154,14 @@ def _iso_any(value: Any) -> str | None:
     return _iso_ms(value) or str(value)
 
 
+def _replacement_reason(status: dict[str, Any] | None) -> dict[str, str]:
+    if status and status.get("action") == "REVOKED":
+        metadata = ConsentDBService._parse_metadata(status.get("metadata"))
+        if metadata.get("superseded_by_request_id"):
+            return {"reason": "A newer request replaced this one."}
+    return {}
+
+
 def _field_progress(events: list[dict[str, Any]], now_ms: int) -> dict[str, Any]:
     """One field's state from its ordered ledger rows (oldest first).
 
@@ -251,7 +260,8 @@ def build_request_progress(
     fields = []
     states = []
     for item in items:
-        state = _field_progress(by_request.get(str(item["request_id"]), []), now_ms)
+        events = by_request.get(str(item["request_id"]), [])
+        state = _field_progress(events, now_ms)
         states.append(state)
         fields.append(
             {
@@ -261,6 +271,7 @@ def build_request_progress(
                     str(item.get("scope") or ""), [item.get("sensitivity")]
                 ),
                 "status": state["status"],
+                **_replacement_reason(events[-1] if events else None),
             }
         )
     cancelled = bundle.get("cancelled_at") is not None
@@ -941,8 +952,8 @@ class InformationRequestService:
         from hushh_mcp.consent.model_processing import grant_processing_projection
 
         output = []
-        now_ms = int(time.time() * 1000)
         ledger_rows, notifications = await self._progress_rows(bundle, items)
+        now_ms = int(time.time() * 1000)
         latest: dict[str, dict[str, Any]] = {}
         for row in sorted(ledger_rows, key=lambda row: _int_or_none(row.get("issued_at")) or 0):
             latest[str(row.get("request_id") or "")] = row
@@ -968,6 +979,7 @@ class InformationRequestService:
                     "requestId": item["request_id"],
                     "scopeRef": item["scope_ref"],
                     **access,
+                    **_replacement_reason(status),
                     # The same name the request card and progress use.
                     "label": human_scope_label(str(item.get("scope") or ""), item.get("label")),
                     # C7: the continuation admission strips values by this.
@@ -1511,30 +1523,35 @@ class InformationRequestService:
                         connection=conn,
                     ).cancel(requester_user_id=requester_user_id, bundle_id=bundle_id)
         for item, status in pending:
-            await self._consent.insert_event(
-                user_id=str(bundle["subject_user_id"]),
-                agent_id=str(bundle["requester_principal"]),
-                scope=str(status.get("scope") or item.get("scope") or ""),
-                # The requester withdrew; the owner never decided. A denial
-                # here would tell the owner they refused something they did
-                # not see, so the ledger says what happened.
-                action="CANCELLED",
-                request_id=str(item["request_id"]),
-                metadata={
-                    # The requester's name and picture travel with the row so
-                    # the owner's history never headlines a withdrawal with
-                    # the raw principal id.
-                    **requester_identity_metadata(status.get("metadata")),
-                    "cancelled_by_requester": True,
-                    **(
-                        {"upfront_price_reviewed": True}
-                        if (status.get("metadata") or {}).get("upfront_price_reviewed") is True
-                        else {}
-                    ),
-                    "bundle_id": bundle_id,
-                },
-                **({"connection": self._connection} if self._connection is not None else {}),
-            )
+            try:
+                await self._consent.insert_event(
+                    user_id=str(bundle["subject_user_id"]),
+                    agent_id=str(bundle["requester_principal"]),
+                    scope=str(status.get("scope") or item.get("scope") or ""),
+                    # The requester withdrew; the owner never decided. A denial
+                    # here would tell the owner they refused something they did
+                    # not see, so the ledger says what happened.
+                    action="CANCELLED",
+                    request_id=str(item["request_id"]),
+                    metadata={
+                        # The requester's name and picture travel with the row so
+                        # the owner's history never headlines a withdrawal with
+                        # the raw principal id.
+                        **requester_identity_metadata(status.get("metadata")),
+                        "cancelled_by_requester": True,
+                        **(
+                            {"upfront_price_reviewed": True}
+                            if (status.get("metadata") or {}).get("upfront_price_reviewed") is True
+                            else {}
+                        ),
+                        "bundle_id": bundle_id,
+                    },
+                    **({"connection": self._connection} if self._connection is not None else {}),
+                )
+            except ConsentRequestNotPending as exc:
+                raise InformationRequestError(
+                    "This information request is no longer pending.", status_code=409
+                ) from exc
         await self._rows(
             "UPDATE one_information_request_bundles SET cancelled_at = COALESCE(cancelled_at, NOW()) WHERE bundle_id = CAST(:bundle AS UUID) RETURNING bundle_id",
             {"bundle": bundle_id},
@@ -1578,24 +1595,27 @@ class InformationRequestService:
 
     async def exports(self, *, requester_user_id: str, bundle_id: str) -> dict[str, Any]:
         bundle, items = await self._bundle(requester_user_id, bundle_id)
-        exports = []
-        now_ms = int(time.time() * 1000)
+        candidates = []
+        replacement: dict[str, str] = {}
         for item in items:
             status = await self._request_status(
                 str(bundle["subject_user_id"]), str(item["request_id"])
             )
-            if str((status or {}).get("action") or "") != "CONSENT_GRANTED" or not (
-                status or {}
-            ).get("token_id"):
+            if (
+                not status
+                or status.get("action") != "CONSENT_GRANTED"
+                or not status.get("token_id")
+            ):
+                replacement = replacement or _replacement_reason(status)
                 continue
             encrypted = await self._consent.get_consent_export(str(status["token_id"]))
-            if _bound_person_export(
+            if encrypted and _bound_person_export(
                 bundle=bundle,
                 bundle_id=bundle_id,
                 item=item,
                 status=status,
                 encrypted=encrypted,
-                now_ms=now_ms,
+                now_ms=int(time.time() * 1000),
             ):
                 # This is the connector-facing encrypted package only. Internal
                 # token, owner, grant, app, and storage identifiers never cross
@@ -1629,14 +1649,23 @@ class InformationRequestService:
                     export_revision=encrypted.get("export_revision"),
                     grant_metadata=status.get("metadata"),
                 )
-                exports.append(
-                    {
-                        "requestId": item["request_id"],
-                        "scopeRef": item["scope_ref"],
-                        "encryptedExport": client_export,
-                    }
+                deadline = min(
+                    int(status["expires_at"]), int(encrypted["envelope_aad"]["expires_at_ms"])
                 )
-        return {"bundleId": bundle_id, "exports": exports}
+                candidates.append(
+                    (
+                        deadline,
+                        {
+                            "requestId": item["request_id"],
+                            "scopeRef": item["scope_ref"],
+                            "encryptedExport": client_export,
+                        },
+                    )
+                )
+        # A later item or its read receipt can outlast a previously checked grant.
+        now_ms = int(time.time() * 1000)
+        exports = [entry for deadline, entry in candidates if deadline > now_ms]
+        return {"bundleId": bundle_id, "exports": exports, **({} if exports else replacement)}
 
 
 __all__ = ["InformationRequestError", "InformationRequestService"]
