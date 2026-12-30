@@ -84,7 +84,7 @@ export function CalendarInsightsView({
   historyChecking: boolean; canLoadEarlier: boolean; earlierBusy: boolean; emptyText: string;
   /** Set while the full list is open and holds more than one page. */
   paging: PastPaging | null; onPage: (page: number) => void;
-  onQuery: (value: string) => void; onToggleAll: () => void; onLoadEarlier: () => void;
+  onQuery: (value: string) => void; onToggleAll: () => void;
   onViewRequest: (id: string) => void; onMarkDone: (id: string) => void; onOpenFollowups: () => void;
   onOpenNotes: () => void; onOpenRecordings: () => void; onOpenMeeting: (row: PastRow) => void;
   banner?: ReactNode;
