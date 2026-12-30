@@ -179,8 +179,13 @@ import {
   executeVerifiedAccountDeletion,
   isHandledAccountDeletionOutcome,
   resolveDeleteAccountAuth,
-  revokeVaultBanksBeforeErasure,
 } from "@/lib/flows/delete-account";
+import {
+  finishAccountResetOnDevice,
+  prepareAccountReset,
+  requestAccountReset,
+  type ConfirmedReset,
+} from "@/lib/flows/reset-account";
 import { buildLoginRouteWithAuthSessionNotice } from "@/lib/auth/session-invalidation";
 import {
   normalizeInternalRouteHref,
@@ -240,13 +245,13 @@ import { DisplayNameEditor } from "@/components/profile/display-name-editor";
 import { NativeDisplayNameEditor } from "@/components/profile/native-display-name-editor";
 import { NativePhoneVerificationFlow } from "@/components/profile/native-phone-verification-flow";
 import { useAccountPhoneBinding } from "@/components/profile/use-account-phone-binding";
-import { AccountService } from "@/lib/services/account-service";
 import {
   AccountResetNotConfirmedError,
   classifyDeletionError,
   lifecycleOutcomeToVoice,
   marketplaceOutcomeToVoice,
   resetErrorMessage,
+  resetFollowUpMessage,
   resolveMarketplaceTarget,
   resolveResetOutcome,
   supportOutcomeToVoice,
@@ -291,7 +296,6 @@ import { loadProfilePkmMetadataForVaultState } from "@/lib/profile/profile-pkm-m
 import { applySlicePosture } from "@/lib/personal-knowledge-model/slice-publishing";
 import { formatMaskedPhoneNumber } from "@/lib/services/phone-display";
 import type { DomainManifest } from "@/lib/personal-knowledge-model/manifest";
-import { UserLocalStateService } from "@/lib/services/user-local-state-service";
 import { VaultService, type VaultWrapper } from "@/lib/services/vault-service";
 import type { VaultMethod } from "@/lib/services/vault-method-service";
 import {
@@ -616,14 +620,22 @@ const ProfilePageContent = memo(function ProfilePageContent({
   const cloudCleanupRequired = cloudCleanupProvider !== null;
   useEffect(() => { setCloudCleanupProvider(null); }, [applicationOwnerId]);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  // Null operation: the confirmation is open while the server ties it to this vault.
+  const [resetConfirm, setResetConfirm] = useState<{ operationId: string | null } | null>(null);
+  const showResetConfirm = resetConfirm !== null;
+  const canConfirmReset = resetConfirm?.operationId != null;
+  const resetPreparation = useRef<object | null>(null);
+  const closeResetConfirm = useCallback(() => {
+    resetPreparation.current = null;
+    setResetConfirm(null);
+  }, []);
   const [isResetting, setIsResetting] = useState(false);
   const accountPreparation = useRef(new AccountConfirmationPreparation());
   const dismissAccountConfirmation = useCallback(() => {
     if (isDeleting || isResetting) return;
     accountPreparation.current.invalidate();
-    setShowDeleteConfirm(false); setShowResetConfirm(false);
-  }, [isDeleting, isResetting]);
+    setShowDeleteConfirm(false); closeResetConfirm();
+  }, [closeResetConfirm, isDeleting, isResetting]);
   const phoneNavigationGuard = useRef<(() => boolean) | null>(null);
   const bindPhoneNavigationGuard = useCallback((guard: (() => boolean) | null) => { phoneNavigationGuard.current = guard; }, []);
   const closeNativeProfile = useCallback(() => {
@@ -874,9 +886,9 @@ const ProfilePageContent = memo(function ProfilePageContent({
     const preparation = accountPreparation.current;
     preparation.invalidate();
     accountPreparationOwner.current = nativeDetailOwner;
-    setShowDeleteConfirm(false); setShowResetConfirm(false);
+    setShowDeleteConfirm(false); closeResetConfirm();
     return () => { preparation.invalidate(); accountPreparationOwner.current = null; };
-  }, [nativeDetailOwner]);
+  }, [closeResetConfirm, nativeDetailOwner]);
   const supportOwner = useRef<string | null>(nativeDetailOwner);
   const supportDraftOwner = useRef(nativeDetailOwner);
   useLayoutEffect(() => {
@@ -1918,17 +1930,95 @@ const ProfilePageContent = memo(function ProfilePageContent({
         accountPreparationOwner.current === visitOwner && snapshotVaultSessionEpoch() === epoch,
       checkVault: () => VaultService.checkVault(owner!.ownerId), vaultKnown: setHasVault,
       canMutate: () => vaultAccess.canMutateSecureData && !!getVaultOwnerToken(),
-      confirm: () => { setShowDeleteConfirm(kind === "delete"); setShowResetConfirm(kind === "reset"); },
+      confirm: () => {
+        setShowDeleteConfirm(kind === "delete");
+        if (kind === "reset") void openResetConfirm();
+        else closeResetConfirm();
+      },
       unlock: () => requestVaultUnlock(kind === "delete" ? "delete_account" : "reset_account"),
     });
   };
   const handleDeleteClick = () => prepareAccountConfirmation("delete");
+
+  // The operation is taken when the confirmation opens, so what is erased is the
+  // vault this person was looking at, never one created before a late tap.
+  const openResetConfirm = async () => {
+    const owner = snapshotValidatedAuthSessionPrincipal();
+    if (!user || !owner || owner.firebaseUid !== user.uid) return;
+    const preparation = {};
+    resetPreparation.current = preparation;
+    setResetConfirm({ operationId: null });
+    const isCurrent = () => isValidatedAuthSessionOwnerCurrent(owner);
+    const isOpen = () => resetPreparation.current === preparation && isCurrent();
+    try {
+      const resolution = await resolveDeleteAccountAuth({
+        userId: owner.ownerId,
+        owner,
+        existingVaultOwnerToken: getVaultOwnerToken(),
+      });
+      if (!isOpen()) return;
+      if (resolution.kind === "needs_unlock") {
+        askToUnlockForReset();
+        return;
+      }
+      setHasVault(resolution.hasVault);
+      const prepared = await prepareAccountReset({
+        userId: owner.ownerId,
+        vaultOwnerToken: resolution.token,
+        isCurrent,
+      });
+      if (prepared.kind === "already_reset") {
+        if (!isCurrent()) return;
+        closeResetConfirm();
+        const followUp = await finishReset(owner.ownerId, isCurrent, prepared.confirmed);
+        morphyToast.success("Account reset. Create a new vault password.");
+        if (followUp) morphyToast.warning(followUp);
+        if (isCurrent()) router.replace(ROUTES.HOME);
+        return;
+      }
+      if (isOpen()) setResetConfirm({ operationId: prepared.operationId });
+    } catch (error) {
+      if (!isOpen()) return;
+      console.warn("Reset preparation refused:", error);
+      closeResetConfirm();
+      morphyToast.error(resetErrorMessage(error));
+    }
+  };
+  const openResetConfirmRef = useRef(openResetConfirm);
+  useEffect(() => { openResetConfirmRef.current = openResetConfirm; });
+
+  const askToUnlockForReset = () => {
+    morphyToast.info("Please unlock your vault first to reset your account.");
+    closeResetConfirm();
+    setVaultUnlockReason("reset_account");
+    setShowVaultUnlock(true);
+  };
+
+  /** What this device does once the server confirmed a reset. */
+  const finishReset = async (
+    ownerId: string,
+    isCurrent: () => boolean,
+    confirmed: ConfirmedReset,
+  ): Promise<string | null> => {
+    const device = await finishAccountResetOnDevice(ownerId, confirmed, { lockVault, isCurrent });
+    const followUp = resetFollowUpMessage(confirmed.result, device !== "leftovers");
+    if (!isCurrent() || device === "untouched") return followUp;
+    // Only the sign-in and phone are left. Home asks for a new vault
+    // password next, then every feature is set up again.
+    setOnboardingRequiredCookie(true);
+    setOnboardingFlowActiveCookie(true);
+    // The reset is done, so a failed refresh must not be shown as a failed reset.
+    await refreshPersonaState({ force: true }).catch(() => undefined);
+    return followUp;
+  };
 
   const handleResetAccount = async (): Promise<
     "reset" | "not_reset" | "unknown" | "needs_unlock" | "auth_failed"
   > => {
     const owner = snapshotValidatedAuthSessionPrincipal();
     if (!user || !owner || owner.firebaseUid !== user.uid) return "auth_failed";
+    const operationId = resetConfirm?.operationId;
+    if (!operationId) return "not_reset";
     const isCurrent = () => isValidatedAuthSessionOwnerCurrent(owner);
 
     setIsResetting(true);
@@ -1938,22 +2028,19 @@ const ProfilePageContent = memo(function ProfilePageContent({
       resolution = await resolveDeleteAccountAuth({
         userId: owner.ownerId,
         owner,
-        existingVaultOwnerToken: vaultOwnerToken ?? null,
+        existingVaultOwnerToken: getVaultOwnerToken(),
       });
     } catch (error) {
       console.error("Reset account auth error:", error);
       morphyToast.error("Failed to reset account. Please try again.");
       setIsResetting(false);
-      setShowResetConfirm(false);
+      closeResetConfirm();
       return "auth_failed";
     }
 
     if (resolution.kind === "needs_unlock") {
-      morphyToast.info("Please unlock your vault first to reset your account.");
       setIsResetting(false);
-      setShowResetConfirm(false);
-      setVaultUnlockReason("reset_account");
-      setShowVaultUnlock(true);
+      askToUnlockForReset();
       return "needs_unlock";
     }
 
@@ -1969,52 +2056,40 @@ const ProfilePageContent = memo(function ProfilePageContent({
     // `committed` is set the moment the backend confirms, so a failure in the
     // local cleanup that follows is reported as a committed reset with a
     // failed refresh -- not as an unknown backend outcome.
-    const settlement = { committed: false };
+    const settlement: { committed: boolean; followUp: string | null } = {
+      committed: false,
+      followUp: null,
+    };
     try {
       await morphyToast
         .promise(
           (async () => {
-            await revokeVaultBanksBeforeErasure({
+            const confirmed = await requestAccountReset({
               userId: owner.ownerId,
               isCurrent,
+              operationId,
+              hasVault: resolution.hasVault,
               vaultKey,
               vaultOwnerToken: resolution.token,
             });
-            if (!isCurrent()) throw new Error("Account changed before reset.");
-            const result = await AccountService.resetAccount(resolution.token);
-            const resetOutcome = resolveResetOutcome(result);
+            const resetOutcome = resolveResetOutcome(confirmed.result);
             if (resetOutcome !== "reset") {
               throw new AccountResetNotConfirmedError(resetOutcome);
             }
             settlement.committed = true;
-
-            CacheSyncService.onAccountDeleted(owner.ownerId);
-            await UserLocalStateService.clearForUser(owner.ownerId, { deleteDurableReceipts: true });
-            if (!isCurrent()) return;
-            await refreshPersonaState({ force: true });
-            if (!isCurrent()) return;
-
-            // Reset returns the account to a fresh, just-onboarded state: keep
-            // the identity and vault, but re-run onboarding on the next visit.
-            setOnboardingRequiredCookie(true);
-            setOnboardingFlowActiveCookie(true);
+            settlement.followUp = await finishReset(owner.ownerId, isCurrent, confirmed);
           })(),
           {
             loading: "Resetting your account",
-            success: "Account reset. Restarting onboarding",
+            success: "Account reset. Create a new vault password.",
             error: (error: unknown) => resetErrorMessage(error),
             variant: "destructive",
           },
         )
         .unwrap();
 
-      if (isCurrent()) {
-        // The reset ended this unlock's access on the server. Lock before
-        // leaving, so setup opens with one clean unlock instead of failing
-        // requests; the chat home owns first-run setup.
-        lockVault();
-        router.replace(ROUTES.HOME);
-      }
+      if (settlement.followUp) morphyToast.warning(settlement.followUp);
+      if (isCurrent()) router.replace(ROUTES.HOME);
       return "reset";
     } catch (error) {
       console.error("Reset account error:", error);
@@ -2022,7 +2097,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
       return settlement.committed ? "reset" : "unknown";
     } finally {
       setIsResetting(false);
-      setShowResetConfirm(false);
+      closeResetConfirm();
     }
   };
 
@@ -2247,10 +2322,10 @@ const ProfilePageContent = memo(function ProfilePageContent({
   const deleteDialogTitle = DELETE_ACCOUNT_DIALOG_TITLE;
   const deleteDialogDescription = DELETE_ACCOUNT_DIALOG_DESCRIPTION;
 
-  const resetRowDescription = "Clears saved details. Keeps sign-in.";
+  const resetRowDescription = "Erases your vault and saved information.";
   const resetDialogTitle = "Reset account?";
   const resetDialogDescription =
-    "Clears saved details and setup progress. Your sign-in and vault stay.";
+    "Permanently deletes your vault, files, connected accounts and saved information. Your sign-in, phone number, accepted terms, coin balance and completed referrals stay. You'll create a new vault password next.";
 
   const handleVaultUnlockOpenChange = (open: boolean) => {
     setShowVaultUnlock(open);
@@ -2286,7 +2361,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
     vaultUnlockReason === "delete_account"
       ? "This permanently removes encrypted records."
       : vaultUnlockReason === "reset_account"
-        ? "Saved details reset. Account and vault stay."
+        ? "This permanently deletes your vault and everything in it."
         : vaultUnlockPrompt("to continue.");
 
   const displayedUnlockMethod = effectiveVaultMethod ?? vaultMethod;
@@ -5228,7 +5303,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
               return;
             }
             if (vaultUnlockReason === "reset_account") {
-              setTimeout(() => setShowResetConfirm(true), 300);
+              setTimeout(() => void openResetConfirmRef.current(), 300);
               setTimeout(() => {
                 vaultUnlockCompletingRef.current = false;
               }, 0);
@@ -5341,7 +5416,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
         </TaskAlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={showResetConfirm} onOpenChange={setShowResetConfirm}>
+      <AlertDialog open={showResetConfirm} onOpenChange={(open) => { if (!open && !isResetting) closeResetConfirm(); }}>
         <TaskAlertDialogContent taskSize="confirm"
           overlayClassName={
             isPanePresentation ? accountStyles.accountDialogOverlay : undefined
@@ -5370,7 +5445,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
                 event.preventDefault();
                 void handleResetAccount();
               }}
-              disabled={isResetting}
+              disabled={isResetting || !canConfirmReset}
             >
               {isResetting ? "Resetting" : "Reset account"}
             </AlertDialogAction>
@@ -5517,7 +5592,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
       { id: "account-confirmation-description", label: showDeleteConfirm ? deleteDialogDescription : resetDialogDescription,
         enabled: true, readOnly: true },
       { id: "account-confirmation-submit", label: showDeleteConfirm ? isDeleting ? "Deleting" : "Delete account" : isResetting ? "Resetting" : "Reset account",
-        enabled: !isDeleting && !isResetting, pending: isDeleting || isResetting, destructive: true },
+        enabled: !isDeleting && !isResetting && (showDeleteConfirm || canConfirmReset), pending: isDeleting || isResetting, destructive: true },
       { id: "account-confirmation-cancel", label: "Cancel", enabled: !isDeleting && !isResetting },
     ] }],
   } : undefined;

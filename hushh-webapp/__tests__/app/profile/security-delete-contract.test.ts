@@ -171,13 +171,9 @@ describe("profile security deletion contract", () => {
   it("offers a reset-account path that keeps the account and re-runs setup", () => {
     expect(profilePageSource).toContain("Reset account?");
     expect(profilePageSource).toContain(
-      "Clears saved details and setup progress. Your sign-in and vault stay.",
+      "Your sign-in, phone number, accepted terms, coin balance and completed referrals stay.",
     );
     expect(profilePageSource).toContain('"Reset account"');
-    expect(profilePageSource).toContain(
-      "AccountService.resetAccount(resolution.token)",
-    );
-    expect(profilePageSource).toMatch(/lockVault\(\);\s+router\.replace\(ROUTES\.HOME\)/);
     expect(profilePageSource).toContain("setOnboardingRequiredCookie(true)");
   });
 });
@@ -190,10 +186,8 @@ describe("profile lifecycle voice settlement contract", () => {
   // page consumes it rather than re-growing a bare `void` + "started".
 
   it("runs reset success cleanup only on a backend-confirmed reset", () => {
-    expect(profilePageSource).toContain(
-      "const result = await AccountService.resetAccount(resolution.token);",
-    );
-    expect(profilePageSource).toContain("const resetOutcome = resolveResetOutcome(result);");
+    expect(profilePageSource).toContain("const confirmed = await requestAccountReset({");
+    expect(profilePageSource).toContain("const resetOutcome = resolveResetOutcome(confirmed.result);");
     expect(profilePageSource).toContain("settlement.committed = true;");
     expect(profilePageSource).toContain("if (error instanceof AccountResetNotConfirmedError) return error.outcome;");
     expect(profilePageSource).toContain('return settlement.committed ? "reset" : "unknown";');
@@ -205,9 +199,21 @@ describe("profile lifecycle voice settlement contract", () => {
       profilePageSource.indexOf("const handleResetAccount = async ()"),
       profilePageSource.indexOf("const handleResetClick = async ()"),
     );
-    expect(resetBody.indexOf("resolveResetOutcome(result)")).toBeLessThan(
-      resetBody.indexOf("CacheSyncService.onAccountDeleted(owner.ownerId)"),
+    // Then the vault locks, before the device cleanup that can fail.
+    const finishBody = profilePageSource.slice(
+      profilePageSource.indexOf("const finishReset = async ("),
+      profilePageSource.indexOf("const handleResetAccount = async ()"),
     );
+    for (const [body, steps] of [
+      [resetBody, ["resolveResetOutcome(confirmed.result)", "finishReset(owner.ownerId", "router.replace(ROUTES.HOME)"]],
+      [finishBody, ["finishAccountResetOnDevice(ownerId, confirmed, { lockVault, isCurrent })", "setOnboardingRequiredCookie(true)"]],
+    ] as const) {
+      const order = steps.map((step) => body.indexOf(step));
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(order[0]).toBeGreaterThan(-1);
+    }
+    // The tap submits the operation taken when the confirmation opened.
+    expect(resetBody).not.toContain("prepareAccountReset(");
     expect(resetBody).toContain("error: (error: unknown) => resetErrorMessage(error)");
     expect(resetBody).not.toContain('error: "Failed to reset account. Please try again."');
   });

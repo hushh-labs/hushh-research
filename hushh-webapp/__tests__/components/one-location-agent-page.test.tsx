@@ -5607,6 +5607,14 @@ describe("OneLocationAgentPage", () => {
     vi.useRealTimers();
   });
 
+  it("still introduces Location on a first visit when the workspace fails to load", async () => {
+    window.localStorage.removeItem("one_location_onboarding_v2:user_a");
+    mockGetState.mockRejectedValue(new Error("Location is starting"));
+    render(<OneLocationAgentPage />);
+    await waitFor(() => expect(mockGetState).toHaveBeenCalled());
+    expect(await screen.findByTestId("one-location-onboarding-features")).toBeTruthy();
+  });
+
   it("never makes a location grant a condition of finishing the introduction", async () => {
     resumeReadyScreen("setup");
     const onSetupComplete = vi.fn();
