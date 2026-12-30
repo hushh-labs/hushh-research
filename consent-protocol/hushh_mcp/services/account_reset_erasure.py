@@ -58,7 +58,6 @@ RESET_RETAINED_TABLES: Mapping[str, str] = MappingProxyType(
         "one_referral_circle_selections": _REFERRAL,
         "one_referral_codes": _REFERRAL,
         "one_referral_completions": _REFERRAL,
-        "one_referral_display_handles": _REFERRAL,
         "one_referral_events": _REFERRAL,
         "one_referral_leaderboard_snapshot_entries": _REFERRAL,
         "one_referral_milestone_entitlements": _REFERRAL,
