@@ -58,6 +58,10 @@ FIRST_CHAT_ONBOARDING = json.dumps(
 )
 
 
+class _VaultGenerationChanged(Exception):
+    """The vault was created or replaced between reading setup state and writing it."""
+
+
 class VaultKeysService:
     """Service layer for multi-wrapper vault key operations."""
 
@@ -91,7 +95,7 @@ class VaultKeysService:
 
     def _user_entry_projection(self) -> str:
         columns = (
-            "user_id,vault_status,first_login_at,last_login_at,login_count,"
+            "user_id,vault_status,vault_key_hash,first_login_at,last_login_at,login_count,"
             "setup_completed,setup_skipped,setup_completed_at,"
             "nav_setup_completed_at,nav_setup_skipped_at,"
             "setup_capability_ids,setup_capability_declined_ids,setup_capabilities_updated_at,setup_state_updated_at,one_runtime_setup_choice,one_chat_onboarding,"
@@ -612,7 +616,16 @@ class VaultKeysService:
             expected_setup_state_updated_at,
         )
 
-    def _update_pre_vault_state_sync(
+    def _update_pre_vault_state_sync(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        """Write setup state, reading again when the vault changed underneath it."""
+        for _ in range(3):
+            try:
+                return self._write_pre_vault_state(*args, **kwargs)
+            except _VaultGenerationChanged:
+                continue
+        raise RuntimeError("Failed to update pre-vault state")
+
+    def _write_pre_vault_state(
         self,
         user_id: str,
         setup_completed: Optional[bool] = None,
@@ -652,12 +665,13 @@ class VaultKeysService:
         if not user_id_clean:
             raise ValueError("userId is required")
 
-        # A device that read its setup before a reset must not write it back.
-        if expected_setup_state_updated_at is not None:
-            from hushh_mcp.services.account_reset_proof import was_reset_after
-
-            if was_reset_after(self._get_db(), user_id_clean, expected_setup_state_updated_at):
-                raise ValueError("account reset since read")
+        # A device that read its setup before a reset must not write it back. The
+        # update below repeats this for a reset that lands after this check.
+        seen_at = expected_setup_state_updated_at
+        if seen_at is not None:
+            self._refuse_setup_from_before_reset(user_id_clean, seen_at)
+        else:
+            seen_at = current["setupStateUpdatedAt"] or 0
 
         next_completed = (
             setup_completed if setup_completed is not None else current["setupCompleted"]
@@ -847,8 +861,18 @@ class VaultKeysService:
                 }
             )
         if set(update_payload) <= {"updated_at", "setup_state_updated_at"}:
+            # Nothing to write, but an answer read before a reset is still wrong.
+            self._refuse_setup_from_before_reset(user_id_clean, seen_at)
             return current
+        # A reset clears the vault key on this same row, so the database compares the
+        # vault this write was based on and applies the write as one step.
+        read_hash = row.get("vault_key_hash")
         update_query = db.table("vault_keys").update(update_payload).eq("user_id", user_id_clean)
+        update_query = (
+            update_query.is_("vault_key_hash", None)
+            if read_hash is None
+            else update_query.eq("vault_key_hash", read_hash)
+        )
         if completing:
             update_query = (
                 update_query.is_("setup_completed", None)
@@ -876,6 +900,9 @@ class VaultKeysService:
             )
         updated = update_query.execute()
         if not updated.data:
+            self._refuse_setup_from_before_reset(user_id_clean, seen_at)
+            if self._read_vault_key_hash(user_id_clean) != read_hash:
+                raise _VaultGenerationChanged
             if enroll_initial_contacts:
                 latest = self._get_pre_vault_state_sync(user_id_clean)
                 if (
@@ -902,6 +929,24 @@ class VaultKeysService:
         if completing:
             self._sync_referral_qualification(user_id_clean)
         return result
+
+    def _refuse_setup_from_before_reset(self, user_id: str, seen_at_ms: int) -> None:
+        from hushh_mcp.services.account_reset_proof import was_reset_after
+
+        if was_reset_after(self._get_db(), user_id, seen_at_ms):
+            raise ValueError("account reset since read")
+
+    def _read_vault_key_hash(self, user_id: str) -> Optional[str]:
+        rows = (
+            self._get_db()
+            .table("vault_keys")
+            .select("vault_key_hash")
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        return rows[0].get("vault_key_hash") if rows else None
 
     @staticmethod
     def _sync_referral_qualification(user_id: str) -> None:
@@ -1374,6 +1419,11 @@ class VaultKeysService:
                 {"user_id": user_id_clean},
             ).fetchone()
             if existing_vault is not None:
+                from hushh_mcp.services.account_reset_proof import was_vault_erased
+
+                # Read under the row lock, so a reset that just finished counts too.
+                if was_vault_erased(conn, user_id_clean, vault_key_hash_clean):
+                    raise ValueError("account reset since read")
 
                 def row_get(row: Any, key: str) -> Any:
                     if isinstance(row, dict):

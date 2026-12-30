@@ -110,6 +110,13 @@ def _check_client_version_or_raise(http_request: Request) -> None:
         )
 
 
+def _account_reset_since_read() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={"error": "Your account was reset.", "code": "ACCOUNT_RESET_SINCE_READ"},
+    )
+
+
 def _raise_database_http_exception(exc: Exception) -> None:
     if exc.__class__.__name__ == "DatabaseUnavailableError":
         status_code = getattr(exc, "status_code", 503)
@@ -639,10 +646,7 @@ async def vault_pre_vault_state(
         )
     except ValueError as exc:
         if str(exc) == "account reset since read":
-            raise HTTPException(
-                status_code=409,
-                detail={"error": "Your account was reset.", "code": "ACCOUNT_RESET_SINCE_READ"},
-            )
+            raise _account_reset_since_read()
         if str(exc) == "stale onboarding journey":
             raise HTTPException(
                 status_code=409,
@@ -739,6 +743,8 @@ async def vault_setup(
 
     except ValueError as e:
         message = str(e)
+        if message == "account reset since read":
+            raise _account_reset_since_read()
         if "Active vault already exists" in message:
             raise HTTPException(
                 status_code=409,
