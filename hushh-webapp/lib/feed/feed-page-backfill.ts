@@ -13,7 +13,11 @@
 import { AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT } from "@/lib/agent/agent-pkm-auto-save-policy";
 import { rewriteChatMemory } from "@/lib/agent/chat-memory-rewrite";
 import type { ChatMemorySession } from "@/lib/agent/chat-memory-runtime";
-import { loadMarkdownMemory, replaceChatMarkdownMemory } from "@/lib/pkm/markdown-memory";
+import {
+  asksBeforeSavingMemory,
+  loadMarkdownMemory,
+  replaceChatMarkdownMemory,
+} from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import {
   isMemoryV2Blank,
@@ -60,6 +64,18 @@ function markTried(userId: string, today: string): void {
   }
 }
 
+/** Forget this device's per-day Feed page backfill marker for one user. */
+export function forgetFeedPageBackfillState(userId: string): void {
+  if (!userId) return;
+  tried.delete(userId);
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(`${DAY_KEY}:${userId}`);
+  } catch {
+    // Browser storage may be unavailable.
+  }
+}
+
 function assertCurrent(session: ChatMemorySession): void {
   if (session.isCurrent && !session.isCurrent()) throw new DOMException("Memory session changed.", "AbortError");
 }
@@ -79,6 +95,7 @@ export async function ensureFeedPage(
   assertCurrent(session);
   if (!memory || !isMemoryV2Markdown(memory.markdown)) return "unsupported";
   if (isMemoryV2Blank(memory.markdown)) return "blank";
+  if (asksBeforeSavingMemory(session.userId)) return "skipped";
   const page = readMemoryV2Page(memory.markdown, MEMORY_V2_FEED_PAGE);
   if (page && (page.owner || memoryV2PageHasText(page.body))) return "present";
 
@@ -95,6 +112,7 @@ export async function ensureFeedPage(
     });
     options.signal?.throwIfAborted();
     assertCurrent(session);
+    if (asksBeforeSavingMemory(session.userId)) return "skipped";
     const proposed = omitCredentialsFromMemory(rewritten.markdown);
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const latest = attempt === 0 ? memory : await loadMarkdownMemory({ ...session, forceRefresh: true });

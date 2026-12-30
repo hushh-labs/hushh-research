@@ -233,8 +233,8 @@ export const INBOX_CATCH_UP_PROMPT =
 export const WEEK_PLAN_PROMPT =
   "My calendar is open for the next 7 days. Using what you know about my goals and plans, suggest how to use this week. Keep it short.";
 
-export function suggestionPrompt(card: { kind: "news" | "idea"; title: string; summary: string; url: string | null }): string {
+export function suggestionPrompt(card: { kind: "news" | "idea"; title: string; summary?: string; url: string | null }): string {
   return card.kind === "news"
-    ? `Tell me more about this story and why it matters to me: "${card.title}". ${card.summary}${card.url ? ` Source: ${card.url}` : ""}`
-    : `Help me act on this idea: "${card.title}". ${card.summary}`;
+    ? `Tell me more about this story and why it matters to me: "${card.title}".${card.url ? ` Source: ${card.url}` : ""}`
+    : `Help me act on this idea: "${card.title}".`;
 }

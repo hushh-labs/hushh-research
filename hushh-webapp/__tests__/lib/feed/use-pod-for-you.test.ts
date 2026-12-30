@@ -67,6 +67,18 @@ describe("usePodForYou", () => {
     again.unmount();
   });
 
+  it("clears the refresh cooldown when the vault locks so the next unlock refreshes immediately", async () => {
+    mocks.get.mockResolvedValue(stored);
+    const first = renderHook(() => usePodForYou({ userId: "owner-1", enabled: true }));
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalledTimes(1));
+    act(() => advanceVaultSessionEpoch());
+    first.unmount();
+
+    const second = renderHook(() => usePodForYou({ userId: "owner-1", enabled: true }));
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalledTimes(2));
+    second.unmount();
+  });
+
   it("keeps watching a run after one failed read", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

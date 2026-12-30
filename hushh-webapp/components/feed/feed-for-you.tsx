@@ -140,14 +140,23 @@ export function FeedForYou({ active }: { active: boolean }) {
   const calendar: ForYouCalendar = disconnected ? "not-connected"
     : savedEvents || (known && calendarStatus.connected) ? "connected" : "unknown";
   const reading = readingMemory || (unlocked && !disconnected && !current && !calendarStatus.error && !upcoming.error);
+  const rawToday = useMemo(
+    () => (events ? todayCalendarCards(events, now) : []),
+    [events, now],
+  );
+  const rawComingUp = useMemo(
+    () => (events ? upcomingCalendarCards(events, now) : []),
+    [events, now],
+  );
   const cards = useMemo(
-    () => !events ? [] : todayCalendarCards(events, now).filter((card) => !hidden.has(card.id)),
-    [events, now, hidden],
+    () => rawToday.filter((card) => !hidden.has(card.id)),
+    [rawToday, hidden],
   );
   const comingUp = useMemo(
-    () => !events ? [] : upcomingCalendarCards(events, now).filter((card) => !hidden.has(card.id)),
-    [events, now, hidden],
+    () => rawComingUp.filter((card) => !hidden.has(card.id)),
+    [rawComingUp, hidden],
   );
+  const weekClear = current && !upcoming.loading && !rawToday.length && !rawComingUp.length;
   const inbox = useMemo(
     () => (hidden.has("gmail:needs-reply") ? null : inboxSummary(nudges.nudges)),
     [nudges.nudges, hidden],
@@ -168,7 +177,7 @@ export function FeedForYou({ active }: { active: boolean }) {
       loading={reading && !last && !savedEvents}
       cards={cards}
       upcoming={comingUp}
-      weekClear={calendar === "connected" && events !== null && !cards.length && !comingUp.length}
+      weekClear={weekClear}
       inbox={inbox}
       suggestions={suggestions}
       picks={format === "v2"

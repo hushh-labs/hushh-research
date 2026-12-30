@@ -99,7 +99,7 @@ export function FeedForYouView(props: FeedForYouViewProps) {
           {todaysPicks.map((item) => (
             <PickCard key={item.id} card={item} onAsk={props.onAsk} onHide={props.onHide} />
           ))}
-          {preparing ? <PicksPreparing /> : null}
+          {preparing ? <PicksPreparing compact={earlier} /> : null}
         </section>
       ) : null}
       {earlier ? (
@@ -137,7 +137,7 @@ function CardHeader({ icon, label, source, hideLabel, onHide }: {
         {icon}
         {label}
       </span>
-      <span className={cn("min-w-0 flex-1 truncate text-xs", secondaryText)}>{source}</span>
+      <span className={cn("min-w-0 flex-1 break-words text-xs", secondaryText)}>{source}</span>
       <button
         type="button"
         aria-label={hideLabel}
@@ -300,7 +300,7 @@ function InboxCard({ inbox, onAsk, onHide, onOpenMail }: {
       <h3 className="text-[17px] font-semibold leading-snug text-[color:var(--app-label)]">{inboxTitle(inbox.count)}</h3>
       <ul className="space-y-1">
         {inbox.lines.map((line) => (
-          <li key={line.id} className={cn("truncate text-sm", secondaryText)}>
+          <li key={line.id} className={cn("break-words text-sm", secondaryText)}>
             <span className="font-medium text-[color:var(--app-label)]">{line.from}</span> · {line.subject}
           </li>
         ))}
@@ -382,12 +382,16 @@ export function madeBeforeToday(generatedAt: string | null | undefined, now: num
   return made.toDateString() !== new Date(now).toDateString() && made.getTime() < now;
 }
 
-function PicksPreparing() {
+function PicksPreparing({ compact = false }: { compact?: boolean }) {
   return (
     <div role="status" className={cn(card, "space-y-3 p-4")} data-testid="feed-for-you-picks-preparing">
-      <p className={cn("text-sm", secondaryText)}>One is picking news and ideas for you…</p>
-      <div className="h-5 w-3/4 animate-pulse rounded bg-[color:var(--app-separator)]" />
-      <div className="h-4 w-1/2 animate-pulse rounded bg-[color:var(--app-separator)]" />
+      <p className={cn("text-sm", secondaryText)}>One is picking news and ideas for you</p>
+      {compact ? null : (
+        <>
+          <div className="h-5 w-3/4 animate-pulse rounded bg-[color:var(--app-separator)]" />
+          <div className="h-4 w-1/2 animate-pulse rounded bg-[color:var(--app-separator)]" />
+        </>
+      )}
     </div>
   );
 }

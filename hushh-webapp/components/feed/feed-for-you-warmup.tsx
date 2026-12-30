@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { memo, useEffect } from "react";
 
 import { useAuth } from "@/hooks/use-auth";
 import { ensureFeedPage } from "@/lib/feed/feed-page-backfill";
@@ -24,7 +24,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * Feed has them before the owner looks. If the sandbox has no copy of memory.md,
  * send it and ask again. Renders nothing.
  */
-export function FeedForYouWarmup() {
+export const FeedForYouWarmup = memo(function FeedForYouWarmup() {
   const { userId } = useAuth();
   const { vaultKey, vaultOwnerToken } = useVault();
 
@@ -57,4 +57,4 @@ export function FeedForYouWarmup() {
   }, [userId, vaultKey, vaultOwnerToken]);
 
   return null;
-}
+});

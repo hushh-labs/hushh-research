@@ -30,6 +30,7 @@ subscribeVaultSessionEpoch(() => {
   const now = snapshotVaultUnlockGeneration();
   if (now === seenUnlock) return;
   seenUnlock = now;
+  lastRefresh.clear();
   lastSeen.clear();
 });
 

@@ -117,6 +117,11 @@ describe("FeedForYouView", () => {
     const card = screen.getByTestId("feed-for-you-inbox");
     expect(within(card).getByRole("heading", { name: "3 emails need your reply" })).toBeInTheDocument();
     expect(within(card).getByText("Priya")).toBeInTheDocument();
+    expect(within(card).getByText("From Gmail").className).toContain("break-words");
+    expect(within(card).getByText("From Gmail").className).not.toContain("truncate");
+    const inboxLine = within(card).getByText("Priya").closest("li")!;
+    expect(inboxLine.className).toContain("break-words");
+    expect(inboxLine.className).not.toContain("truncate");
     fireEvent.click(within(card).getByRole("button", { name: "Catch up with One" }));
     expect(props.onAsk).toHaveBeenCalledWith(INBOX_CATCH_UP_PROMPT);
     fireEvent.click(within(card).getByRole("button", { name: "Open Mail" }));
@@ -144,7 +149,11 @@ describe("FeedForYouView", () => {
     expect(props.onHide).toHaveBeenCalledWith("pick:n1");
     cleanup();
     renderView({ picks: { preparing: true, status: null } });
-    expect(screen.getByTestId("feed-for-you-picks-preparing")).toBeInTheDocument();
+    const preparingEl = screen.getByTestId("feed-for-you-picks-preparing");
+    expect(preparingEl).toBeInTheDocument();
+    expect(preparingEl.textContent).toContain("One is picking news and ideas for you");
+    expect(preparingEl.textContent).not.toMatch(/[….]$/);
+    expect(preparingEl.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
     expect(screen.queryByTestId("feed-for-you-caught-up")).toBeNull();
     cleanup();
     renderView({ picks: { preparing: false, status: "background_off" } });
@@ -160,7 +169,9 @@ describe("FeedForYouView", () => {
     expect(within(earlier).getByRole("heading", { name: "Earlier" })).toBeInTheDocument();
     expect(within(earlier).getByText("Yesterday's race")).toBeInTheDocument();
     const today = screen.getByTestId("feed-for-you-picks");
-    expect(within(today).getByTestId("feed-for-you-picks-preparing")).toBeInTheDocument();
+    const compactPreparing = within(today).getByTestId("feed-for-you-picks-preparing");
+    expect(compactPreparing).toBeInTheDocument();
+    expect(compactPreparing.querySelectorAll(".animate-pulse")).toHaveLength(0);
     expect(within(today).queryByText("Yesterday's race")).toBeNull();
     cleanup();
     renderView({ suggestions: [pick], picks: { preparing: false, status: "ready", generatedAt: new Date(now - 3_600_000).toISOString() } });

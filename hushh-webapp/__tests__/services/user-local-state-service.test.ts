@@ -134,6 +134,17 @@ describe("UserLocalStateService", () => {
     window.sessionStorage.clear();
   });
 
+  it.each([["sign-out", undefined], ["Reset and deletion", { deleteDurableReceipts: true }]])(
+    "clears the Feed page backfill marker on %s without affecting another user",
+    async (_when, options) => {
+      window.localStorage.setItem("hussh.feed.page.tried:uid-1", "2026-12-30");
+      window.localStorage.setItem("hussh.feed.page.tried:uid-2", "2026-12-30");
+      await UserLocalStateService.clearForUser("uid-1", options);
+      expect(window.localStorage.getItem("hussh.feed.page.tried:uid-1")).toBeNull();
+      expect(window.localStorage.getItem("hussh.feed.page.tried:uid-2")).toBe("2026-12-30");
+    },
+  );
+
   it("forgets the remembered location grant and the sealed last-known fix", async () => {
     // These two records are the only user-scoped local state that describes
     // where a person physically was: a sealed coordinate kept for 24h and a

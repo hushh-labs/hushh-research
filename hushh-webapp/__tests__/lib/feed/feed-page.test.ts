@@ -5,12 +5,22 @@ const mocks = vi.hoisted(() => ({
   load: vi.fn(),
   replace: vi.fn(),
   rewrite: vi.fn(),
+  asksBeforeSaving: vi.fn(),
 }));
 vi.mock("@/lib/pkm/memory-format", () => ({ resolveMemoryFormat: mocks.format }));
-vi.mock("@/lib/pkm/markdown-memory", () => ({ loadMarkdownMemory: mocks.load, replaceChatMarkdownMemory: mocks.replace }));
+vi.mock("@/lib/pkm/markdown-memory", () => ({
+  asksBeforeSavingMemory: mocks.asksBeforeSaving,
+  loadMarkdownMemory: mocks.load,
+  replaceChatMarkdownMemory: mocks.replace,
+}));
 vi.mock("@/lib/agent/chat-memory-rewrite", () => ({ rewriteChatMemory: mocks.rewrite }));
 
-import { ensureFeedPage, FEED_PAGE_NOTE, resetFeedPageBackfillForTests } from "@/lib/feed/feed-page-backfill";
+import {
+  ensureFeedPage,
+  FEED_PAGE_NOTE,
+  forgetFeedPageBackfillState,
+  resetFeedPageBackfillForTests,
+} from "@/lib/feed/feed-page-backfill";
 import {
   emptyMemoryV2, MEMORY_V2_FEED_PAGE, parseMemoryV2, readMemoryV2Page, spliceMemoryV2FeedPage, spliceMemoryV2Page,
   validateMemoryV2Rewrite,
@@ -85,6 +95,7 @@ describe("ensureFeedPage", () => {
     mocks.format.mockResolvedValue("v2");
     mocks.load.mockResolvedValue({ markdown: memory(), persisted: true, chatMemoryCheckpoint: null });
     mocks.replace.mockResolvedValue({ success: true });
+    mocks.asksBeforeSaving.mockReturnValue(false);
   });
 
   it("writes the feed page once, as an app save that changes nothing else", async () => {
@@ -120,6 +131,23 @@ describe("ensureFeedPage", () => {
     await expect(ensureFeedPage(session, { now: new Date("2026-12-29T10:00:00Z") })).resolves.toBe("failed");
     expect(mocks.rewrite).toHaveBeenCalledTimes(2);
     expect(mocks.replace).not.toHaveBeenCalled();
+  });
+
+  it("skips writing without marking tried when Ask before saving memory is enabled", async () => {
+    mocks.asksBeforeSaving.mockReturnValue(true);
+    await expect(ensureFeedPage(session, { now })).resolves.toBe("skipped");
+    expect(mocks.rewrite).not.toHaveBeenCalled();
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem("hussh.feed.page.tried:owner-1")).toBeNull();
+  });
+
+  it("clears only the departing user's local backfill marker on forgetFeedPageBackfillState", async () => {
+    mocks.rewrite.mockResolvedValue({ markdown: withFeed(memory()) });
+    await expect(ensureFeedPage(session, { now })).resolves.toBe("written");
+    window.localStorage.setItem("hussh.feed.page.tried:owner-2", "2026-12-28");
+    forgetFeedPageBackfillState("owner-1");
+    expect(window.localStorage.getItem("hussh.feed.page.tried:owner-1")).toBeNull();
+    expect(window.localStorage.getItem("hussh.feed.page.tried:owner-2")).toBe("2026-12-28");
   });
 });
 

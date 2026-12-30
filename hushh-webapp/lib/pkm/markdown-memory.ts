@@ -1424,7 +1424,10 @@ async function replaceMarkdownMemory(params: {
       deletedFactLabels = stored?.deletedFactLabels ?? deletedFactLabels;
       pwmClaims = stored?.pwmClaims ?? pwmClaims;
       chatMemoryCheckpoint = stored?.chatMemoryCheckpoint ?? chatMemoryCheckpoint;
-      if (params.revisionReason === "pod_background" && asksBeforeSavingMemory(params.userId))
+      if (
+        (params.revisionReason === "pod_background" || params.revisionReason === "app_feed") &&
+        asksBeforeSavingMemory(params.userId)
+      )
         throw new Error("MEMORY_REVIEW_REQUIRED");
       const currentMarkdown = stored?.markdown ?? seed;
       if ((params.expectedPersisted && !stored) || currentMarkdown !== params.expectedMarkdown ||
