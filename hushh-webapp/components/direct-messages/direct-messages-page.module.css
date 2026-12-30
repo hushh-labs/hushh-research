@@ -1406,9 +1406,6 @@ form.composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px a
   left: auto;
   right: 1.25rem;
 }
-.page[data-direct-message-composer-docked="true"] .latestControl {
-  bottom: max(5.25rem, calc(var(--direct-message-dock-height, 0px) + 0.75rem));
-}
 .latestControl {
   width: max-content;
   max-width: calc(100% - 2rem);
