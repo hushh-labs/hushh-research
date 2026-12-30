@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { ROUTES } from "@/lib/navigation/routes";
+import { PROFILE_CLAIM_ENTRY_SHOWN } from "@/lib/profile/profile-claim-entry";
 import {
   PROFILE_DISCOVERY_DECLINED_ID,
   PreVaultUserStateService,
@@ -199,7 +200,7 @@ export function usePublicProfileDiscoveryEntry(
   options?: PublicProfileDiscoveryEntryOptions,
 ) {
   const ignoreDismissed = options?.ignoreDismissed === true;
-  const enabled = options?.enabled !== false;
+  const enabled = PROFILE_CLAIM_ENTRY_SHOWN && options?.enabled !== false;
   const { user, userId: ownerId } = useAuth();
   const [open, setOpen] = useState(false);
   const [, setDismissTick] = useState(0);
