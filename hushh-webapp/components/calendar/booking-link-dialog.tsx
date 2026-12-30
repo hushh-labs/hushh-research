@@ -179,8 +179,21 @@ function DurationRow({ value, onChange }: { value: LinkDuration; onChange: (minu
   return <div className={styles.durations} data-no-route-swipe data-swipe-views-horizontal-scroll>
     <button type="button" className={styles.page} aria-label="Shorter durations" disabled={edges.start} onClick={() => page(-1)}><ChevronLeft aria-hidden size={18} /></button>
     <div ref={rail} className={styles.scrolling} data-swipe-views-horizontal-scroll>
-      {LINK_DURATIONS.map(minutes => <label key={minutes} className={styles.choice}>
+      {LINK_DURATIONS.map((minutes, index) => <label key={minutes} className={styles.choice}>
         <input type="radio" name={name} value={minutes} checked={value === minutes} onChange={() => onChange(minutes)}
+          onKeyDown={event => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1
+              : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+            if (!step) return;
+            // WebKit can stop at the end of a scrolled radio group.
+            event.preventDefault();
+            const choices = rail.current?.querySelectorAll<HTMLInputElement>("input");
+            if (!choices?.length) return;
+            const next = choices.item((index + step + choices.length) % choices.length);
+            next.focus({ preventScroll: true });
+            next.click();
+          }}
           onFocus={event => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })} />
         <span>{durationLabel(minutes)}</span>
       </label>)}
