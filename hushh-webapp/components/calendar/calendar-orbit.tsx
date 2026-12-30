@@ -23,8 +23,8 @@ const track = (element: HTMLElement, format: (v: number) => string): CompositorS
   ({ element, property: "transform", format });
 
 /** Each position denotes one confirmed free interval, never a minute on a continuous clock. */
-export function CalendarOrbit({ slots, index, onSelect, zone }: {
-  slots: ScheduleInterval[]; index: number; onSelect: (index: number) => void; zone: string;
+export function CalendarOrbit({ slots, index, onSelect, zone, disabled }: {
+  slots: ScheduleInterval[]; index: number; onSelect: (index: number) => void; zone: string; disabled: boolean;
 }) {
   const motion = useRef<SpringDriverHandle | null>(null);
   const drag = useRef<Drag | null>(null);
@@ -91,7 +91,7 @@ export function CalendarOrbit({ slots, index, onSelect, zone }: {
   }, [slot.start]);
 
   function begin(event: PointerEvent<HTMLDivElement>) {
-    if (!event.isPrimary || event.button !== 0 || !last) return;
+    if (disabled || !event.isPrimary || event.button !== 0 || !last) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const next: Drag = { id: event.pointerId, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2,
       radius: rect.width / 2, origin: index, angle: 0, moved: false, selected: index, tracker: createPointerVelocityTracker() };
@@ -106,7 +106,7 @@ export function CalendarOrbit({ slots, index, onSelect, zone }: {
   }
   function move(event: PointerEvent<HTMLDivElement>) {
     const d = drag.current;
-    if (!d || d.id !== event.pointerId || Math.hypot(event.clientX - d.x, event.clientY - d.y) < d.radius * 0.46) return;
+    if (disabled || !d || d.id !== event.pointerId || Math.hypot(event.clientX - d.x, event.clientY - d.y) < d.radius * 0.46) return;
     const a = pointerAngle(event, d);
     if ((!d.moved && Math.abs(a - d.angle) < 2) || Math.abs(a - d.angle) > 180) return;
     d.moved = true;
@@ -123,17 +123,19 @@ export function CalendarOrbit({ slots, index, onSelect, zone }: {
     if (!d || d.id !== event.pointerId) return;
     drag.current = null;
     event.currentTarget.classList.remove(styles.held!);
+    if (disabled) { travel(index * step - bound); return; }
     const cancelled = event.type !== "pointerup";
     const i = cancelled ? Math.min(last, d.origin) : !d.moved && d.tick != null ? Math.min(last, d.tick) : step ? Math.round((clamp(d.angle, bound) + bound) / step) : 0;
     onSelect(i);
     if (d.moved) travel(i * step - bound, false, cancelled ? 0 : clamp(d.tracker.velocityPxPerSec(event.timeStamp), 100));
   }
 
-  return <div className={styles.dial} role="slider" tabIndex={0}
+  return <div className={styles.dial} role="slider" tabIndex={disabled ? -1 : 0} aria-disabled={disabled}
     style={{ "--orbit-bound": `${bound}deg` } as CSSProperties}
     aria-label="Free opening" aria-valuemin={1} aria-valuemax={slots.length} aria-valuenow={index + 1}
     aria-valuetext={rangeLabel(slot.start, slot.end, zone)} data-no-route-swipe data-swipe-views-horizontal-scroll
     onKeyDown={event => {
+      if (disabled) return;
       const keys: Record<string, number> = { ArrowRight: index + 1, ArrowUp: index + 1, ArrowLeft: index - 1, ArrowDown: index - 1, Home: 0, End: last };
       const next = keys[event.key];
       if (next === undefined) return;

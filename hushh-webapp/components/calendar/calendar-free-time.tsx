@@ -146,14 +146,14 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
               {filter === "Weekday hours" ? "No openings in weekday hours, 9 am to 6 pm." : "No openings this long."}
             </p> : orbit ? <>
               <div className={styles.instrument}>
-                <CalendarOrbit key={slots.map(item => item.start).join(",")} slots={slots} index={index} zone={zone} onSelect={select} />
+                <CalendarOrbit key={slots.map(item => item.start).join(",")} slots={slots} index={index} zone={zone} disabled={disabled} onSelect={select} />
               </div>
               <div className={styles.stepper}>
-                <button type="button" aria-label="Earlier opening" disabled={index === 0} onClick={() => select(index - 1)}>
+                <button type="button" aria-label="Earlier opening" disabled={disabled || index === 0} onClick={() => select(index - 1)}>
                   <ChevronLeft size={17} aria-hidden />
                 </button>
                 <span><strong>{index + 1}</strong> of {slots.length}</span>
-                <button type="button" aria-label="Later opening" disabled={index === slots.length - 1} onClick={() => select(index + 1)}>
+                <button type="button" aria-label="Later opening" disabled={disabled || index === slots.length - 1} onClick={() => select(index + 1)}>
                   <ChevronRight size={17} aria-hidden />
                 </button>
               </div>

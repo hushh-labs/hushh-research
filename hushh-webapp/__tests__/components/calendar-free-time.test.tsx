@@ -8,8 +8,8 @@ function picker(date: string, zone: string) {
     disabled: false, live: true, error: null, loading: false, onDate: vi.fn(),
     onOpenEvent: vi.fn(), onOpenGroup: vi.fn(), onRetry: vi.fn(), onBook: vi.fn(),
   };
-  const card = (start: string, end: string, complete = true) =>
-    <FreeTime props={props} events={[]} complete={complete} accountId="work" scoped={[]} onBack={vi.fn()}
+  const card = (start: string, end: string, complete = true, disabled = false) =>
+    <FreeTime props={{ ...props, disabled }} events={[]} complete={complete} accountId="work" scoped={[]} onBack={vi.fn()}
       openings={[{ start_at: date + "T" + start + ":00Z", end_at: date + "T" + end + ":00Z" }]} />;
   return { card, book: props.onBook };
 }
@@ -33,6 +33,20 @@ describe("Free time card", () => {
     expect(book).toHaveBeenCalledWith({
       start: Date.parse("2026-10-21T10:00:00Z"), end: Date.parse("2026-10-21T10:30:00Z"),
     }, "work", expect.any(HTMLButtonElement));
+  });
+
+  it("locks the dial and both steppers when booking is disabled", () => {
+    const { card } = picker("2026-10-21", "UTC");
+    const view = render(card("10:00", "11:30"));
+    fireEvent.click(screen.getByRole("button", { name: "View Orbit" }));
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowRight" });
+    view.rerender(card("10:00", "11:30", true, true));
+    const dial = screen.getByRole("slider");
+    expect(dial).toHaveAttribute("aria-disabled", "true");
+    fireEvent.keyDown(dial, { key: "End" });
+    expect(dial).toHaveAttribute("aria-valuenow", "2");
+    expect(screen.getByRole("button", { name: "Earlier opening" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Later opening" })).toBeDisabled();
   });
 
   it("clips a spanning window at midnight without losing the last slot", () => {
