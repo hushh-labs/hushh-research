@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, NotRequired, TypedDict, cast
+from urllib.parse import urlparse
 from uuid import UUID
 
 from sqlalchemy import text
@@ -42,7 +43,10 @@ from hushh_mcp.operons.location.policy import (
     normalize_duration_mode,
     normalize_source_platform,
 )
-from hushh_mcp.runtime_settings import get_core_security_settings
+from hushh_mcp.runtime_settings import (
+    get_app_runtime_settings,
+    get_core_security_settings,
+)
 from hushh_mcp.services import finance_advisor_directory as finance_directory
 from hushh_mcp.services.account_deletion_lifecycle_service import (
     AccountDeletionLifecycleService,
@@ -1250,21 +1254,87 @@ def _user_id(token_data: dict[str, Any]) -> str:
     return str(token_data.get("user_id") or "").strip()
 
 
+_CANONICAL_PRODUCTION_ORIGIN = "https://one.hussh.si"
+_PRODUCTION_ORIGIN_ALIASES = frozenset(
+    {
+        "https://one.hussh.si",
+        "https://one.hushh.si",
+        "https://one.hussh.ai",
+        "https://one.hushh.ai",
+    }
+)
+_TRUSTED_ONE_ORIGINS = frozenset(
+    {
+        *_PRODUCTION_ORIGIN_ALIASES,
+        "https://stage.one.hussh.si",
+        "https://stage.one.hushh.si",
+        "https://stage.one.hussh.ai",
+        "https://stage.one.hushh.ai",
+        "https://uat.one.hussh.si",
+        "https://uat.one.hushh.si",
+        "https://uat.one.hussh.ai",
+        "https://uat.one.hushh.ai",
+        "https://dev.one.hussh.si",
+        "https://dev.one.hushh.si",
+        "https://dev.one.hussh.ai",
+        "https://dev.one.hushh.ai",
+    }
+)
+
+
+def _trusted_one_origin(raw: str) -> str:
+    """Return a trusted, lane-specific HTTPS One origin from a value or CSV allowlist.
+
+    Rejects untrusted hosts, non-HTTPS schemes, userinfo, and non-default ports.
+    Accepts explicit default HTTPS `:443` (matching WHATWG URL normalization in
+    the web route), catches malformed URL/port syntax safely, canonicalizes
+    Production aliases onto https://one.hussh.si, and preserves Dev/UAT/Stage.
+    """
+    first = str(raw or "").split(",", 1)[0].strip().rstrip("/")
+    if not first:
+        return ""
+    candidate = first if "://" in first else f"https://{first}"
+    try:
+        parsed = urlparse(candidate)
+        port = parsed.port
+    except ValueError:
+        return ""
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or port not in (None, 443)
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return ""
+    origin = f"https://{parsed.hostname.lower()}"
+    if origin not in _TRUSTED_ONE_ORIGINS:
+        return ""
+    if origin in _PRODUCTION_ORIGIN_ALIASES:
+        return _CANONICAL_PRODUCTION_ORIGIN
+    return origin
+
+
 def _one_location_url(**query: str | None) -> str:
+    # Read APP_FRONTEND_ORIGIN through canonical runtime settings first: deployed
+    # Cloud Run backends inject APP_FRONTEND_ORIGIN rather than NEXT_PUBLIC_APP_URL.
+    # Always resolve onto a trusted lane-specific HTTPS One origin (falling back to
+    # canonical production https://one.hussh.si when unconfigured) so email and
+    # notification links never emit relative paths or untrusted hosts.
     base = (
-        (
+        _trusted_one_origin(get_app_runtime_settings().app_frontend_origin)
+        or _trusted_one_origin(
             os.getenv("NEXT_PUBLIC_APP_URL")
             or os.getenv("APP_PUBLIC_URL")
             or os.getenv("FRONTEND_BASE_URL")
             or ""
         )
-        .strip()
-        .rstrip("/")
+        or _CANONICAL_PRODUCTION_ORIGIN
     )
     params = [f"{key}={value}" for key, value in query.items() if str(value or "").strip()]
     suffix = f"?{'&'.join(params)}" if params else ""
     path = f"/one/location{suffix}"
-    return f"{base}{path}" if base else path
+    return f"{base}{path}"
 
 
 def _activity_since(range_key: str) -> datetime | None:

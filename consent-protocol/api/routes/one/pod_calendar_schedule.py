@@ -36,6 +36,7 @@ from api.routes.one.pod_todo_sources import (
     register_calendar_read,
 )
 from api.utils.private_no_store import PrivateNoStoreRoute
+from hushh_mcp.services.calendar_invitations import own_attendee
 from hushh_mcp.services.calendar_read_runtime import (
     lookup_event_digest,
     remember_event_digest,
@@ -138,6 +139,23 @@ def _sources(items: Any, keys: tuple[str, ...] = _SOURCE_KEYS) -> list[dict[str,
         for item in items
         if isinstance(item, dict) and isinstance(item.get("id"), str)
     ]
+
+
+def _schedule_copy(item: dict[str, Any], account_email: str) -> dict[str, Any]:
+    """Match the same guest as an RSVP before showing the owner's answer or guest list."""
+    # Google marks the source calendar's attendee as self. Only on the primary calendar
+    # can an older login without a recorded address rely on that flag.
+    if not item.get("attendees") or (not account_email and item.get("calendar_id") == "primary"):
+        return item
+    own = own_attendee(item, account_email)
+    return {
+        **item,
+        "attendees": [
+            {**guest, "self": guest is own}
+            for guest in item["attendees"]
+            if isinstance(guest, dict)
+        ],
+    }
 
 
 def _event(item: dict[str, Any], owner: str, account: str) -> dict[str, Any]:
@@ -248,7 +266,7 @@ async def run_schedule_today(
             raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
         shaped_events = []
         for item in events:
-            shaped = _event(item, owner, held.account_subject)
+            shaped = _event(_schedule_copy(item, held.account_email), owner, held.account_subject)
             shaped_events.append(shaped)
             if (
                 isinstance(item, dict)
@@ -348,7 +366,10 @@ async def run_schedule_event(ref: ScheduleEvent, **door: Any) -> dict[str, Any]:
             try:
                 raw_event = await get_event_fn(user_id=owner, calendar_id=cal_id, event_id=ev_id)
                 if isinstance(raw_event, dict):
-                    candidate = {**raw_event, "calendar_id": raw_event.get("calendar_id") or cal_id}
+                    candidate = _schedule_copy(
+                        {**raw_event, "calendar_id": raw_event.get("calendar_id") or cal_id},
+                        held.account_email,
+                    )
                     shaped_candidate = _event(candidate, owner, held.account_subject)
                     if shaped_candidate["id"] == ref.id:
                         matched_item = candidate
@@ -365,7 +386,8 @@ async def run_schedule_event(ref: ScheduleEvent, **door: Any) -> dict[str, Any]:
             events = result.get("events")
             if not isinstance(events, list):
                 raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
-            for item in events:
+            for raw in events:
+                item = _schedule_copy(raw, held.account_email)
                 shaped = _event(item, owner, held.account_subject)
                 if (
                     isinstance(item, dict)

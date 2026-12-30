@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { locationOnboardingProgressKey } from "@/lib/one-location/onboarding-storage";
 import type { OneLocationOnboardingScreen } from "@/components/one-location/onboarding/one-location-onboarding-steps";
 
 function readScreen(key: string | null): OneLocationOnboardingScreen {
@@ -24,9 +25,7 @@ export function useLocationOnboardingProgress(
   userId: string | null | undefined,
   mode: "setup" | "workspace",
 ) {
-  const key = userId
-    ? `one_location_onboarding_progress_v1:${mode}:${userId}`
-    : null;
+  const key = userId ? locationOnboardingProgressKey(userId, mode) : null;
   const [entry, setEntry] = useState(() => ({ key, screen: readScreen(key) }));
   // Reset during render so an account change cannot render the previous
   // account's screen or overwrite its checkpoint with an initialization effect.

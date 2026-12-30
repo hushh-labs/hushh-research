@@ -580,6 +580,9 @@ DELETE,GET /api/one/sandbox/claims/{lease_id}
 GET /api/one/u/{hushh_id}/diagnostics/model
 GET /api/one/u/{hushh_id}/info
 GET /api/one/u/{hushh_id}/memory/status
+GET /api/one/usage
+GET /api/one/usage/allowance
+GET /api/one/usage/reconciliation
 POST /api/pkm/domains/{domain}/repair-manifest-paths
 POST /api/pkm/reconcile/{user_id}
 POST /api/pkm/upgrade/runs/{run_id}/complete

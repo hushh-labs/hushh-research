@@ -161,4 +161,4 @@ export const CIRCLE_PROCEED_TO_SMS_CLASSNAME =
  * Circle handoff CTA and is centered beneath the roster.
  */
 export const CIRCLE_LEAVE_ACTION_CLASSNAME =
-  "ui-text-button-label h-11 min-h-11 w-full max-w-[320px] rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive";
+  "ui-text-button-label h-11 min-h-11 w-full max-w-[320px] rounded-full border border-transparent text-destructive hover:border-[color:var(--app-destructive-border)] hover:bg-[color:var(--app-destructive-tint)] hover:text-[color:var(--app-destructive-deep)] dark:hover:text-[color:var(--app-destructive-bright)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-[color:var(--app-destructive-border)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-destructive-tint)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[color:var(--app-destructive-deep)] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:text-[color:var(--app-destructive-bright)]";

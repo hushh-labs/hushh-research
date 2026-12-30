@@ -2510,7 +2510,7 @@ describe("OneLocationAgentPage", () => {
     ).toBeTruthy();
     expect(
       within(actions).getByRole("button", {
-        name: "Save My Soul alert - Send your live location to emergency contacts.",
+        name: "Emergency contact - Send your live location to emergency contacts.",
       }),
     ).toBeTruthy();
     expect(within(actions).getByText("Ask for location")).toBeTruthy();
@@ -2518,9 +2518,9 @@ describe("OneLocationAgentPage", () => {
     const retiredActionLabel = ["Their", "Location"].join(" ");
     expect(actions.textContent).not.toContain(retiredActionLabel);
     expect(within(actions).queryByText("Confirm Arrival")).toBeNull();
-    expect(within(actions).getAllByText(/Save My Soul alert/).length).toBeGreaterThanOrEqual(1);
+    expect(within(actions).getAllByText(/Emergency contact/).length).toBeGreaterThanOrEqual(1);
     const sosRow = screen.getByRole("button", {
-      name: "Save My Soul alert - Send your live location to emergency contacts.",
+      name: "Emergency contact - Send your live location to emergency contacts.",
     });
     expect(sosRow).toHaveClass("min-h-[68px]", "py-2.5");
     expect(sosRow).toHaveClass("bg-[color:var(--app-primary-surface)]");
@@ -4916,7 +4916,7 @@ describe("OneLocationAgentPage", () => {
     mockGetState.mockResolvedValue({ ...locationState(), ownerGrants: [] });
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    fireEvent.click(screen.getByRole("button", { name: "Save My Soul alert - Send your live location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "Emergency contact - Send your live location to emergency contacts." }));
     const hold = await screen.findByRole("button", { name: /^Press and hold for two seconds/ });
     await waitFor(() => expect(hold).toBeEnabled());
     const callsBeforeSend = mockGetSmsRecipientRoster.mock.calls.length;
@@ -4953,7 +4953,7 @@ describe("OneLocationAgentPage", () => {
     mockStoreEnvelope.mockReturnValueOnce(new Promise((resolve) => { finishPublication = resolve; }));
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    fireEvent.click(screen.getByRole("button", { name: "Save My Soul alert - Send your live location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "Emergency contact - Send your live location to emergency contacts." }));
     const hold = await screen.findByRole("button", { name: /^Press and hold for two seconds/ });
     await waitFor(() => expect(hold).toBeEnabled());
     fireEvent.keyDown(hold, { key: " ", code: "Space" });
@@ -5000,7 +5000,7 @@ describe("OneLocationAgentPage", () => {
     }
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    fireEvent.click(screen.getByRole("button", { name: "Save My Soul alert - Send your live location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "Emergency contact - Send your live location to emergency contacts." }));
     const hold = await screen.findByRole("button", { name: /^Press and hold for two seconds/ });
     await waitFor(() => expect(hold).not.toBeDisabled());
     fireEvent.keyDown(hold, { key: " ", code: "Space" });
@@ -5032,7 +5032,7 @@ describe("OneLocationAgentPage", () => {
     mockSendSosEmails.mockReturnValueOnce(new Promise((resolve) => { finishEmail = resolve; }));
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    fireEvent.click(screen.getByRole("button", { name: "Save My Soul alert - Send your live location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "Emergency contact - Send your live location to emergency contacts." }));
     const hold = await screen.findByRole("button", { name: /^Press and hold for two seconds/ });
     await waitFor(() => expect(hold).toBeEnabled());
     fireEvent.keyDown(hold, { key: " ", code: "Space" });
@@ -5069,7 +5069,7 @@ describe("OneLocationAgentPage", () => {
     mockStoreEnvelope.mockClear();
     mockSendSosEmails.mockClear();
 
-    fireEvent.click(screen.getByRole("button", { name: "Save My Soul alert - Send your live location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "Emergency contact - Send your live location to emergency contacts." }));
     const hold = await screen.findByRole("button", { name: /^Press and hold for two seconds/ });
     await waitFor(() => expect(hold).toBeEnabled());
     fireEvent.keyDown(hold, { key: " ", code: "Space" });
@@ -5100,7 +5100,7 @@ describe("OneLocationAgentPage", () => {
     await skipLocationEntryFlow();
     mockCaptureCurrentPosition.mockClear();
     mockRequestLocationPermission.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "Save My Soul alert - Send your live location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "Emergency contact - Send your live location to emergency contacts." }));
     expect(await screen.findByRole("heading", { name: "Save My Soul alert", level: 1 })).toBeTruthy();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
     expect(mockCaptureCurrentPosition).not.toHaveBeenCalled();
@@ -5123,7 +5123,7 @@ describe("OneLocationAgentPage", () => {
     mockGetPermissionState.mockImplementationOnce(() => new Promise((resolve) => { releasePassive = resolve; }));
     mockCaptureCurrentPosition.mockClear();
     const writesBefore = mockStoreEnvelope.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "Save My Soul alert - Send your live location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "Emergency contact - Send your live location to emergency contacts." }));
     const hold = await screen.findByRole("button", { name: /^Press and hold for two seconds/ });
     await waitFor(() => expect(hold.hasAttribute("disabled")).toBe(false));
     expect(mockCaptureCurrentPosition).not.toHaveBeenCalled();
@@ -5171,7 +5171,7 @@ describe("OneLocationAgentPage", () => {
 
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    fireEvent.click(screen.getByRole("button", { name: "Save My Soul alert - Send your live location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "Emergency contact - Send your live location to emergency contacts." }));
     await screen.findByRole("button", { name: "Stop Save My Soul alert" });
 
     const aliceOnly = await prepareStop();
@@ -5203,7 +5203,7 @@ describe("OneLocationAgentPage", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Save My Soul alert - Send your live location to emergency contacts.",
+        name: "Emergency contact - Send your live location to emergency contacts.",
       }),
     );
 
@@ -5256,7 +5256,7 @@ describe("OneLocationAgentPage", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Save My Soul alert - Send your live location to emergency contacts.",
+        name: "Emergency contact - Send your live location to emergency contacts.",
       }),
     );
 
@@ -5605,6 +5605,14 @@ describe("OneLocationAgentPage", () => {
 
     resolveCompletion?.();
     vi.useRealTimers();
+  });
+
+  it("still introduces Location on a first visit when the workspace fails to load", async () => {
+    window.localStorage.removeItem("one_location_onboarding_v2:user_a");
+    mockGetState.mockRejectedValue(new Error("Location is starting"));
+    render(<OneLocationAgentPage />);
+    await waitFor(() => expect(mockGetState).toHaveBeenCalled());
+    expect(await screen.findByTestId("one-location-onboarding-features")).toBeTruthy();
   });
 
   it("never makes a location grant a condition of finishing the introduction", async () => {
@@ -11149,7 +11157,8 @@ describe("OneLocationAgentPage", () => {
     expect(mockRevokeGrant).not.toHaveBeenCalled();
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain("Stop sharing with Ankit Kumar Singh?");
-    expect(dialog.textContent).toContain("exact spot");
+    expect(dialog.textContent).not.toContain("will immediately stop seeing");
+    expect(dialog.textContent).not.toContain("Scheduled to end");
 
     // Cancelling keeps sharing intact.
     fireEvent.click(within(dialog).getByRole("button", { name: /Keep sharing/i }));

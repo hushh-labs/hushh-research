@@ -100,6 +100,7 @@ import {
   isStaleNavigation,
   localCloseReason,
 } from "@/lib/one-voice/session-reducer";
+import { dispatchOneUsageNotice } from "@/lib/agent/use-one-usage-allowance";
 import {
   dispatchServerFrame,
   useVoiceSessionState,
@@ -1306,6 +1307,14 @@ export function VoiceSessionProvider({
             session.playback.flush();
             session.playback.fenceTurn(frame.turn_id);
           }
+          return;
+        case "usage.notice":
+          dispatchOneUsageNotice({
+            remainingPct: frame.remaining_pct,
+            rapidVoiceDrain: frame.rapid_voice_drain,
+            highDemand: Boolean(frame.high_demand),
+            message: frame.message,
+          });
           return;
         case "error":
           if (frame.code === "turn_busy") {

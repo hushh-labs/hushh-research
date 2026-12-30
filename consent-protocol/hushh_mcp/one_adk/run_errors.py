@@ -26,6 +26,8 @@ TEXT_CONTENT_FILTERED_CODE = "TEXT_CONTENT_FILTERED"
 CALL_LIMIT_CODE = "AGENT_RUNTIME_LLM_CALL_LIMIT"
 EMPTY_RESPONSE_CODE = "AGENT_RUNTIME_EMPTY_RESPONSE"
 UNFINISHED_WORK_CODE = "AGENT_RUNTIME_UNFINISHED_WORK"
+ONE_HIGH_DEMAND_CODE = "ONE_HIGH_DEMAND"
+ONE_ALLOWANCE_EXHAUSTED_CODE = "ONE_ALLOWANCE_EXHAUSTED"
 RETRYABLE_METADATA = {"retryable": True}
 
 SERVER_RESTARTING_RUN_ERROR = RunErrorEvent(
@@ -61,6 +63,22 @@ TEXT_CONTENT_FILTERED_RUN_ERROR = RunErrorEvent(
     code=TEXT_CONTENT_FILTERED_CODE,
     metadata={"retryable": False},
 )
+ONE_HIGH_DEMAND_RUN_ERROR = RunErrorEvent(
+    message=(
+        "One is experiencing high demand right now. Try again shortly, "
+        "or connect your own AI key to continue uninterrupted."
+    ),
+    code=ONE_HIGH_DEMAND_CODE,
+    metadata=RETRYABLE_METADATA,
+)
+ONE_ALLOWANCE_EXHAUSTED_RUN_ERROR = RunErrorEvent(
+    message=(
+        "You have used this month's included One allowance. "
+        "Connect your own AI key to keep going right away, or wait for your monthly reset."
+    ),
+    code=ONE_ALLOWANCE_EXHAUSTED_CODE,
+    metadata={"retryable": False},
+)
 _AUTHORITY_ENDED_MESSAGES = frozenset(
     {
         "Managed Azure processing policy changed",
@@ -78,6 +96,8 @@ _AUTHORED = {
         TEXT_AUTHORITY_ENDED_RUN_ERROR,
         TEXT_CONTENT_FILTERED_RUN_ERROR,
         CALL_LIMIT_RUN_ERROR,
+        ONE_HIGH_DEMAND_RUN_ERROR,
+        ONE_ALLOWANCE_EXHAUSTED_RUN_ERROR,
     )
 }
 # The installed bridge turns an exception raised by the ADK run into one of
@@ -291,11 +311,15 @@ def error_class(code: Any) -> str:
         return "database"
     if code.startswith("AGENT_RUNTIME_"):
         return "runtime"
-    if code in {"MODEL_ERROR", MODEL_CAPACITY_CODE, MODEL_UNAVAILABLE_CODE}:
+    if code in {"MODEL_ERROR", MODEL_CAPACITY_CODE, MODEL_UNAVAILABLE_CODE, ONE_HIGH_DEMAND_CODE}:
         return "model"
     if code == SERVER_RESTARTING_CODE:
         return "shutdown"
-    if code in {TEXT_AUTHORITY_ENDED_CODE, TEXT_CONTENT_FILTERED_CODE}:
+    if code in {
+        TEXT_AUTHORITY_ENDED_CODE,
+        TEXT_CONTENT_FILTERED_CODE,
+        ONE_ALLOWANCE_EXHAUSTED_CODE,
+    }:
         return "refusal"
     return "other"
 
@@ -319,6 +343,8 @@ _KNOWN_ERROR_CODES = frozenset(
         TEXT_AUTHORITY_ENDED_CODE,
         TEXT_CONTENT_FILTERED_CODE,
         CALL_LIMIT_CODE,
+        ONE_HIGH_DEMAND_CODE,
+        ONE_ALLOWANCE_EXHAUSTED_CODE,
     }
 )
 

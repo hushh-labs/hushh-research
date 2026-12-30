@@ -13,7 +13,10 @@ from threading import Lock
 from typing import Callable, Literal
 
 from hushh_mcp.operons.agent_sandbox.tamper_evident_audit import TamperEvidentAuditLedger
-from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import ClaimDeletion
+from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
+    ClaimDeletion,
+    deterministic_sandbox_claim_name,
+)
 from hushh_mcp.services.compute_backend import is_owner_cloud_target
 
 SANDBOX_INVITE_REQUIRED = "SANDBOX_INVITE_REQUIRED"
@@ -61,6 +64,7 @@ class SandboxLeaseRecord:
     state: Literal["CLAIMED_ACTIVE", "DESTROYED_TOMBSTONED"]
     nvme_ephemeral_key: bytearray = field(repr=False)
     created_at_s: int
+    generation: int = 1
     destroyed_at_s: int | None = None
     claim_namespace: str | None = None
     claim_uid: str | None = None
@@ -183,6 +187,7 @@ class VirginSandboxLeaseManager:
         self._tombstoned_instances: set[str] = set()
         self._leases: dict[str, SandboxLeaseRecord] = {}
         self._active_by_instance: dict[str, str] = {}
+        self._owner_generations: dict[str, int] = {}
 
     def register_virgin_instance(self, sandbox_instance_id: str) -> None:
         """Register one freshly provisioned virgin sandbox pod into the warm pool."""
@@ -232,8 +237,10 @@ class VirginSandboxLeaseManager:
                 f"{SC4_SINGLE_USE_VIOLATION}: instance {instance_id} already dirty"
             )
         now_s = int(self._clock_s())
+        generation = self._owner_generations.get(owner_id, 0) + 1
+        self._owner_generations[owner_id] = generation
         lease_id = f"lease_{secrets.token_hex(12)}"
-        claim_name = f"claim-{lease_id[-12:]}"
+        claim_name = deterministic_sandbox_claim_name("hussh-one-warm-pool", owner_id, generation)
         nvme_key = bytearray(os.urandom(32))
         record = SandboxLeaseRecord(
             lease_id=lease_id,
@@ -245,6 +252,7 @@ class VirginSandboxLeaseManager:
             state="CLAIMED_ACTIVE",
             nvme_ephemeral_key=nvme_key,
             created_at_s=now_s,
+            generation=generation,
         )
         self._leases[lease_id] = record
         self._active_by_instance[instance_id] = lease_id

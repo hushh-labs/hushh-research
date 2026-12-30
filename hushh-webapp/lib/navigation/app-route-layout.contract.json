@@ -4042,7 +4042,7 @@
         {
           "href": "/one/finance/import",
           "expected": {
-            "href": "/one/setup",
+            "href": "/one/setup/finance",
             "mode": "push",
             "transitionMode": "full"
           }

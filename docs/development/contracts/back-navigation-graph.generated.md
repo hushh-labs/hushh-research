@@ -252,7 +252,7 @@ flowchart TD
   r_consents -->|push| r_one
   r_one_finance -->|push, +14 cases| r_one
   r_one_finance_news -->|push| r_one_finance
-  r_one_finance_import -->|push, +3 cases| r_one_setup
+  r_one_finance_import -->|push, +3 cases| r_one_setup_finance
   r_one_setup_kai -->|push| r_one_setup
   r_one_setup_gmail -->|push| r_one_setup
   r_one_setup_calendar -->|push| r_one_setup

@@ -229,7 +229,7 @@ export function KaiMarketHubPage() {
           titleVisuallyHidden
         />
         <NativeFinanceReactOnly>
-          <TopBarRouteExtension width="agent">
+          <TopBarRouteExtension width="agent" className="pb-0">
             <div data-top-chrome-collapse-consumer="">
               <TopShellTabs
                 tabSet={{ ...FINANCE_TAB_DEFINITION, activeValue: visibleTab }}
@@ -240,6 +240,7 @@ export function KaiMarketHubPage() {
         </NativeFinanceReactOnly>
       </AppPageHeaderRegion>
       <KaiMarketHomeProvider>
+      <div data-top-extension-tight="true" className="min-w-0">
       <SwipeViews
         tabSetId={FINANCE_TAB_DEFINITION.id}
         activeValue={visibleTab}
@@ -250,7 +251,6 @@ export function KaiMarketHubPage() {
         holdHeightDuringTransition={false}
         panelInset="page"
         viewportMinHeight="fill"
-        className="mt-[var(--page-header-section-gap)]"
       >
         <div className={`w-full min-w-0 max-w-full ${marketBriefingStyles.typography} ${financeStyles.workspace}`}>
           <AppPageContentRegion>
@@ -283,6 +283,7 @@ export function KaiMarketHubPage() {
           </AppPageContentRegion>
         </div>
       </SwipeViews>
+      </div>
       </KaiMarketHomeProvider>
     </AppPageShell></NativeFinanceRoute>
   );

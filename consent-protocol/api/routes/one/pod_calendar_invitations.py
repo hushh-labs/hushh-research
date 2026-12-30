@@ -143,12 +143,13 @@ class InvitationReply(InvitationRef):
     response_status: Literal["accepted", "declined", "tentative"]
     reason: str = Field(default="", max_length=500)
     accept_conflicts: StrictBool = False
+    # Compatibility with older clients. The current provider answer governs every reply.
     allow_change: StrictBool = False
     expected_account_email: str | None = Field(default=None, max_length=512)
 
 
 class MeetingReply(BaseModel):
-    """The owner's answer on a meeting opened from the Schedule. It can be changed at any time."""
+    """The owner's first reply or a final answer after Maybe, from the Schedule."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -671,7 +672,6 @@ async def run_invitation_reply(reply: InvitationReply, **door: Any) -> dict[str,
             time_zone=reply.time_zone,
             reason=reply.reason,
             accept_conflicts=reply.accept_conflicts,
-            allow_change=reply.allow_change,
             expected_account_email=reply.expected_account_email,
         )
         await _admit_act(door)
@@ -703,7 +703,7 @@ async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
         # The Schedule read that showed this meeting already named it; read the day only if not.
         ids = lookup_event_digest(**known)
         if ids is None:
-            # A declined meeting stays answerable, so the day is read with hidden invitations.
+            # Resolve from the same full day the Schedule used, then check the live answer.
             day = await schedule.today(
                 user_id=owner,
                 date=reply.date,
@@ -725,7 +725,6 @@ async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
             time_zone=reply.time_zone,
             # The meeting is already on the owner's calendar; any clash is shown on their day.
             accept_conflicts=True,
-            allow_change=True,
         )
         await _admit_act(door)
         await read_login(calendar.connections.require_current)

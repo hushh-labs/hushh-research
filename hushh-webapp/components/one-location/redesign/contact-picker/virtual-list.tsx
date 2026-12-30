@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { measureElement, useVirtualizer } from "@tanstack/react-virtual";
 
 import {
@@ -36,6 +36,8 @@ export function VirtualContactList<T>({
   presentation = "grouped",
   scrollClassName,
   itemClassName,
+  shellClassName,
+  insetSeparators = false,
   getItemRole,
   scrollMode = "internal",
 }: {
@@ -63,6 +65,10 @@ export function VirtualContactList<T>({
   scrollClassName?: string;
   /** Per-row wrapper classes in `cards` presentation. */
   itemClassName?: string;
+  /** Optional class override on the grouped card shell (`ContactGroup`). */
+  shellClassName?: string;
+  /** Align row separators to the 68px standard person-row text start. */
+  insetSeparators?: boolean;
   /**
    * Overrides one row's ARIA role.
    *
@@ -141,85 +147,91 @@ export function VirtualContactList<T>({
     },
   });
 
-  // Stable component identity keeps the scroller, focus and observers mounted
-  // through selection changes and the virtualizer's own scroll updates.
-  const Shell = asCards ? Fragment : ContactGroup;
+  const wrapShell = (content: ReactNode) =>
+    asCards ? content : <ContactGroup className={shellClassName}>{content}</ContactGroup>;
+
+  const insetSeparatorClassName =
+    "relative after:pointer-events-none after:absolute after:bottom-0 after:left-[62px] after:right-3.5 after:h-px after:bg-[color:var(--app-separator)] after:content-[''] last:after:hidden";
 
   if (!virtualize) {
-    return (
-      <Shell>
-        <div
-          ref={scrollRef}
-          data-testid={testId}
-          data-no-auto-fade="true"
-          aria-label={ariaLabel}
-          role={ariaLabel ? "list" : undefined}
-          className={asCards ? scrollClassName : undefined}
-        >
-          {items.map((item) => (
-            <div
-              key={getKey(item)}
-              role={getItemRole?.(item) ?? (ariaLabel ? "listitem" : undefined)}
-              className={asCards ? itemClassName : undefined}
-            >
-              {renderItem(item)}
-            </div>
-          ))}
-        </div>
-      </Shell>
-    );
-  }
-
-  return (
-    <Shell>
+    return wrapShell(
       <div
         ref={scrollRef}
         data-testid={testId}
-        data-virtualized="true"
-        // Windowed rows mount during scrolling. Page-enter's mutation observer
-        // must not tween/clear their transforms: those are the row offsets.
-        // The surrounding group can still enter as one stable surface.
         data-no-auto-fade="true"
         aria-label={ariaLabel}
         role={ariaLabel ? "list" : undefined}
-        className={cn(
-          scrollMode === "page" ? "overflow-visible" : "overflow-y-auto overscroll-contain",
-          // Momentum scrolling in the Capacitor webview; without it a long
-          // roster scrolls with a dead, non-native feel on iOS.
-          "[-webkit-overflow-scrolling:touch]",
-          scrollMode === "internal" && (asCards ? scrollClassName : maxHeightClassName),
-        )}
+        className={asCards ? scrollClassName : undefined}
       >
-        <div
-          style={{ height: virtualizer.getTotalSize(), position: "relative", width: "100%" }}
-        >
-          {virtualizer.getVirtualItems().map((virtualItem) => {
-            const item = items[virtualItem.index] as T;
-            return (
-              <div
-                key={virtualItem.key}
-                // Measured rather than assumed: a name that wraps to two lines
-                // is taller than the estimate, and an unmeasured window drifts
-                // out of register with its own scrollbar over 100 rows.
-                ref={virtualizer.measureElement}
-                data-index={virtualItem.index}
-                role={
-                  getItemRole?.(item) ?? (ariaLabel ? "listitem" : undefined)
-                }
-                className={cn(
-                  "absolute left-0 top-0 w-full",
-                  asCards
-                    ? itemClassName
+        {items.map((item) => (
+          <div
+            key={getKey(item)}
+            role={getItemRole?.(item) ?? (ariaLabel ? "listitem" : undefined)}
+            className={
+              asCards
+                ? itemClassName
+                : insetSeparators
+                  ? insetSeparatorClassName
+                  : undefined
+            }
+          >
+            {renderItem(item)}
+          </div>
+        ))}
+      </div>,
+    );
+  }
+
+  return wrapShell(
+    <div
+      ref={scrollRef}
+      data-testid={testId}
+      data-virtualized="true"
+      // Windowed rows mount during scrolling. Page-enter's mutation observer
+      // must not tween/clear their transforms: those are the row offsets.
+      // The surrounding group can still enter as one stable surface.
+      data-no-auto-fade="true"
+      aria-label={ariaLabel}
+      role={ariaLabel ? "list" : undefined}
+      className={cn(
+        scrollMode === "page" ? "overflow-visible" : "overflow-y-auto overscroll-contain",
+        // Momentum scrolling in the Capacitor webview; without it a long
+        // roster scrolls with a dead, non-native feel on iOS.
+        "[-webkit-overflow-scrolling:touch]",
+        scrollMode === "internal" && (asCards ? scrollClassName : maxHeightClassName),
+      )}
+    >
+      <div
+        style={{ height: virtualizer.getTotalSize(), position: "relative", width: "100%" }}
+      >
+        {virtualizer.getVirtualItems().map((virtualItem) => {
+          const item = items[virtualItem.index] as T;
+          return (
+            <div
+              key={virtualItem.key}
+              // Measured rather than assumed: a name that wraps to two lines
+              // is taller than the estimate, and an unmeasured window drifts
+              // out of register with its own scrollbar over 100 rows.
+              ref={virtualizer.measureElement}
+              data-index={virtualItem.index}
+              role={
+                getItemRole?.(item) ?? (ariaLabel ? "listitem" : undefined)
+              }
+              className={cn(
+                "absolute left-0 top-0 w-full",
+                asCards
+                  ? itemClassName
+                  : insetSeparators
+                    ? insetSeparatorClassName
                     : "border-b border-[color:var(--app-separator)] last:border-b-0",
-                )}
-                style={{ transform: `translateY(${virtualItem.start - scrollMargin}px)` }}
-              >
-                {renderItem(item)}
-              </div>
-            );
-          })}
-        </div>
+              )}
+              style={{ transform: `translateY(${virtualItem.start - scrollMargin}px)` }}
+            >
+              {renderItem(item)}
+            </div>
+          );
+        })}
       </div>
-    </Shell>
+    </div>,
   );
 }

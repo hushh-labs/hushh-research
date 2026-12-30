@@ -1,3 +1,4 @@
+import { canReplyToInvitation } from "./calendar-event-status";
 import { privateGoogleAccounts } from "@/lib/services/private-google-connections";
 import { ApiService } from "@/lib/services/api-service";
 import { EmailDeliveryError, EmailDeliveryService, type EmailDraft } from "@/lib/services/email-delivery-service";
@@ -36,7 +37,7 @@ export type ReplyContext = {
 
 export const MAX_REASON = MAX_CALENDAR_DECLINE_REASON_LENGTH;
 
-const FINAL = ["accepted", "declined", "tentative"] as const;
+const ANSWERS = ["accepted", "declined", "tentative"] as const;
 const PROPOSED = "\n\nProposed time:";
 /** A closing the writer added on its own, with an optional name line, at the end of a passage. */
 const CLOSING = /\n+(?:best regards|kind regards|warm regards|best|regards|thank you|thanks|many thanks|sincerely)[ \t]*[,.!]?(?:\n[^\n]{0,80})?\s*$/i;
@@ -59,21 +60,28 @@ export function signedBody(body: string, ownerName?: string | null): string {
 }
 
 function validated(result: CalendarAttendanceResult): CalendarAttendanceResult {
-  if (!result || ![...FINAL, "failed", "unknown"].includes(result.calendar) || !["sent", "not_sent", "failed", "unknown"].includes(result.email)
+  if (!result || ![...ANSWERS, "failed", "unknown"].includes(result.calendar) || !["sent", "not_sent", "failed", "unknown"].includes(result.email)
     || (result.hold !== undefined && result.hold !== null && typeof result.hold.state !== "string")) {
     throw new GoogleCalendarError("Calendar did not confirm the outcome. Check the invitation before retrying.", "calendar_invalid_response", 502);
   }
   return result;
 }
 
+function requireReply(ctx: ReplyContext, response: (typeof ANSWERS)[number]) {
+  if (!canReplyToInvitation(ctx.event.response_status, response)) {
+    throw new GoogleCalendarError("You already answered this invitation.", "calendar_invitation_already_responded", 409);
+  }
+}
+
 /** A private agent's Calendar answer. A clash is refused until the owner has said they accept it. */
 export async function answerPrivately(ctx: ReplyContext, answer: { response: "accepted" | "declined" | "tentative"; reason?: string; acceptConflicts?: boolean }): Promise<CalendarAttendanceResult> {
+  requireReply(ctx, answer.response);
   const reason = (answer.reason ?? "").trim();
   const response = await ApiService.ownerPodRequest("actions/calendar/invitation-response", {
     method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       id: ctx.event.id, ...invitationAccountField(ctx.accountId), time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, response_status: answer.response,
-      ...(FINAL.some(status => status === ctx.event.response_status) ? { allow_change: true } : {}),
+      ...(ctx.event.response_status === "tentative" ? { allow_change: true } : {}),
       ...(reason ? { reason } : {}), ...(answer.acceptConflicts ? { accept_conflicts: true } : {}),
       ...(ctx.expectedAccountEmail ? { expected_account_email: ctx.expectedAccountEmail } : {}),
     }),
@@ -123,7 +131,8 @@ function eventTerms(ctx: ReplyContext) {
 
 /** Shared: what accepting would do, including any clash, as the hub sees it now. */
 export async function reviewAccept(ctx: ReplyContext): Promise<CalendarAttendanceReview> {
-  return GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), allowChange: FINAL.some(status => status === ctx.event.response_status), responseStatus: "accepted" });
+  requireReply(ctx, "accepted");
+  return GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), allowChange: ctx.event.response_status === "tentative", responseStatus: "accepted" });
 }
 
 /** Shared: the one-time confirmation of a review. */
@@ -135,14 +144,16 @@ export async function confirmReview(ctx: ReplyContext, review: CalendarAttendanc
 /** Decline on Calendar only, with no email: a shared owner by review and confirmation, a private agent directly. */
 export async function declineWithoutEmail(ctx: ReplyContext, reason = ""): Promise<CalendarAttendanceResult> {
   if (ctx.custody === "private") return answerPrivately(ctx, { response: "declined", reason });
-  const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), allowChange: FINAL.some(status => status === ctx.event.response_status), responseStatus: "declined", declineReason: reason.trim() });
+  requireReply(ctx, "declined");
+  const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), allowChange: ctx.event.response_status === "tentative", responseStatus: "declined", declineReason: reason.trim() });
   return confirmReview(ctx, review, "rsvp");
 }
 
 /** Mark an invitation as tentative (`Maybe`) on Calendar for the matching account. */
 export async function answerTentative(ctx: ReplyContext): Promise<CalendarAttendanceResult> {
   if (ctx.custody === "private") return answerPrivately(ctx, { response: "tentative" });
-  const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), allowChange: FINAL.some(status => status === ctx.event.response_status), responseStatus: "tentative" });
+  requireReply(ctx, "tentative");
+  const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), responseStatus: "tentative" });
   return confirmReview(ctx, review, "rsvp");
 }
 

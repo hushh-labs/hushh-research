@@ -1809,6 +1809,7 @@ tests/test_consumer_consent_replay_postgres.py
 
 tests/test_phone_transfer_postgres.py
 tests/test_phone_linked_deletion_postgres.py
+tests/test_account_reset_postgres.py
 
 tests/test_phone_transfer_authority.py
 tests/test_phone_bootstrap.py
@@ -2110,3 +2111,11 @@ tests/test_token.py
 tests/test_token_testing_bypass_removed.py
 tests/test_trusted_device_service.py
 tests/test_vault.py
+
+# Superintelligence Memory Core 5-KPI gate, offline Memory/Goals/Telemetry E2E,
+# and KGP PR #7 security hardening (secret-oracle recall screening, sealed monotonic
+# random-salt wiki keyring + crash-safe wake migration, durable erase-wins file
+# tombstones, atomic private reclassification with grant pinning, pinned hot digest).
+tests/test_superintelligence_memory_wiki_kpis.py
+tests/one_adk/test_superintelligence_memory_goals_telemetry_e2e.py
+tests/test_kgp_memory_core_pr7_hardening.py

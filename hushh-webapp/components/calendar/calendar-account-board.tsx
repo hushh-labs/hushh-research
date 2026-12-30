@@ -23,7 +23,7 @@ import { CacheService } from "@/lib/services/cache-service";
 import { ROUTES } from "@/lib/navigation/routes";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
-import { isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
+import { canReplyToInvitation, isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
 import { boardOccasionKind, isCountedBoardEvent } from "@/lib/calendar/calendar-board-event";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import type { GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
@@ -32,7 +32,7 @@ import { calendarEventPeople, calendarHusshPerson, verifiedCalendarAccountPhoto,
 import type { CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import { type CalendarBoardConflict, type CalendarBoardDay, type CalendarBoardRange, type CalendarEventSummary, type CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { CalendarOverlapCard, overlapClusters } from "./calendar-overlap-cards";
-import { answerMeeting, ownsMeeting, removeMeeting } from "@/lib/calendar/calendar-meeting-reply";
+import { ownsMeeting, removeMeeting } from "@/lib/calendar/calendar-meeting-reply";
 import { forgetMeeting, rememberMeetings } from "@/lib/calendar/calendar-reminders";
 import { safeMeetingUrl as meetingLink } from "@/lib/calendar/calendar-url";
 import { CalendarConflictPanel } from "./calendar-conflict-panel";
@@ -595,9 +595,11 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     return { userId, accountId, accountEmail, event, date, zone, getIdToken, getVaultOwnerToken };
   };
   const showReply = (event: CalendarEventSummary, answer: "accepted" | "declined" | "tentative") => {
+    // A day read started before confirmation must not restore or cache the old RSVP.
+    request.current += 1;
     const { accountId, accountEmail } = targetOf(event);
     setSnapshot(previous => previous.key !== viewKey || !previous.value ? previous
-      : { ...previous, value: applyReply(previous.value, { accountId, eventId: event.id || "", email: accountEmail, answer }) });
+      : { ...previous, value: applyReply(previous.value, { accountId, calendarId: event.calendar_id || "primary", eventId: event.id || "", email: accountEmail, answer }) });
     if (answer === "declined") rememberMeetings(userId, [], [occurrenceKey(event)]);
   };
   const settleChange = () => {
@@ -624,38 +626,17 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     if (busy || actionBusy || !live) return;
     setActionBusy(true);
     const done: string[] = [];
-    const declinedTargets: { event: CalendarEventSummary; previous: "accepted" | "tentative" }[] = [];
     try {
       // One at a time: each is a separate change in Google, and a failure stops before the next.
       for (const other of others) {
-        const prevStatus = responseStatus(other, targetOf(other).accountEmail);
         const outcome = await dropMeeting(other, "Kept another meeting");
         const suffix = other.recurring_event_id ? " for this date only" : "";
         done.push(`${other.title || "Meeting"} ${outcome === "cancelled" ? "cancelled" : "declined"}${suffix}`);
-        if (outcome === "declined" && (prevStatus === "accepted" || prevStatus === "tentative")) {
-          declinedTargets.push({ event: other, previous: prevStatus });
-        }
       }
       const message = `Kept ${kept.title || "meeting"}; ${done.join(", ")}.`;
       setOverlapConfirmation({
         id: `${occurrenceKey(kept)}:${Date.now()}`,
         message,
-        onUndo: declinedTargets.length === others.length ? () => {
-          setOverlapConfirmation(null);
-          void (async () => {
-            try {
-              for (const item of declinedTargets) {
-                await answerMeeting(targetOf(item.event), item.previous);
-                showReply(item.event, item.previous);
-              }
-              morphyToast.success("Restored declined meeting.", { className: presentationStyles.toast });
-            } catch (failure) {
-              changeFailed(failure);
-            } finally {
-              settleChange();
-            }
-          })();
-        } : undefined,
       });
     } catch (failure) {
       changeFailed(failure, done);
@@ -681,7 +662,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const canRemove = (event: CalendarEventSummary) => {
     const { accountEmail } = targetOf(event);
     return Boolean(event.id && event.start?.dateTime) && !isCalendarEventEnded(event, now, zone) && event.status !== "cancelled" &&
-      (ownsMeeting(event, accountEmail) || event.can_decline === true);
+      (ownsMeeting(event, accountEmail) || (event.can_decline === true && canReplyToInvitation(calendarResponse(event, accountEmail), "declined")));
   };
   const editMeeting = (event: CalendarEventSummary, details: { description: string; location: string; attendees: string[] }, button: HTMLButtonElement) => {
     if (!live || !event.id || !event.start?.dateTime || !event.end?.dateTime) return;
@@ -763,7 +744,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         onSelect={setScope}
         manage={{ onAddAccount, onDisconnect: onDisconnectAccount, onReconnect: onReconnectAccount, busy: busy || !connectionLive || actionBusy }} />
       <NativeCalendarReactOnly>
-        <TopBarRouteExtension width="agent">
+        <TopBarRouteExtension width="agent" className="pb-0">
           <div data-top-chrome-collapse-consumer="">
             <TopShellTabs disabled={busy || actionBusy} tabSet={{ id: "calendar", label: "Calendar sections", queryParam: null, activeValue: tab,
               tabs: BOARD_TABS }} onValueChange={selectTab} />

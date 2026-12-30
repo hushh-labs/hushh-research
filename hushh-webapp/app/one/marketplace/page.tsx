@@ -972,6 +972,7 @@ function OneMarketplacePageImpl() {
   return (
     <PkmSettingsShell
       shellWidth="agent"
+      tightTopExtension
       eyebrow="One / Marketplace"
       title="Information Marketplace"
       description="Private sharing always needs approval."
@@ -988,7 +989,7 @@ function OneMarketplacePageImpl() {
         </Button>
       }
     >
-      <TopBarRouteExtension width="agent">
+      <TopBarRouteExtension width="agent" className="pb-0">
         <div
           data-top-chrome-collapse-consumer=""
           className="mx-auto w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))]"

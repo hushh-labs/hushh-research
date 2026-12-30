@@ -566,7 +566,13 @@ function SecretsListBody({
   );
 
   return (
-    <div className="space-y-3" data-profile-type-scale="page" aria-label="Secrets vault" data-testid="unified-pkm-vault">
+    <div
+      className="space-y-3"
+      data-profile-type-scale="page"
+      aria-label="Secrets vault"
+      data-testid="unified-pkm-vault"
+      data-top-extension-tight={useTopBarExtension ? "true" : undefined}
+    >
       {singleList ? (
         <div className="space-y-2" data-testid="vault-section-switcher">
           {searchAndAddRow}
@@ -587,11 +593,11 @@ function SecretsListBody({
           </div>
         </div>
       ) : useTopBarExtension ? (
-        <TopBarRouteExtension width="agent">
+        <TopBarRouteExtension width="agent" className="pb-0">
           <div
             data-testid="vault-section-switcher"
             data-top-chrome-collapse-consumer=""
-            className="space-y-1.5"
+            className="space-y-1"
           >
             <TopShellTabs
               tabSet={{

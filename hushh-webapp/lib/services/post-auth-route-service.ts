@@ -215,6 +215,7 @@ export class PostAuthRouteService {
       phoneVerified,
       hasVault: remoteState.hasVault,
       setupResolved,
+      phoneMandateExempt: remoteState.phoneMandateExempt,
       hostname: params.hostname ?? (typeof window === "undefined" ? null : window.location.hostname),
       allowNativeRouteAuditBypass: params.allowNativeRouteAuditBypass,
     });

@@ -16,8 +16,7 @@ export function ConnectionStatusBadge({ verified, interactive = true, className,
   className?: string;
   iconClassName?: string;
 }) {
-  const label = verified ? "Verified Advisor" : "Via contacts";
-  const description = verified ? CONNECTION_BADGE_DESCRIPTIONS.advisor : CONNECTION_BADGE_DESCRIPTIONS.contacts;
+  const label = verified ? "Verified Advisor" : "From contacts";
   const Icon = verified ? BadgeCheck : ContactsBookIcon;
   const badgeClassName = cn("inline-grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground", className);
   const glyph = <Icon aria-hidden="true" className={cn("size-4", verified && "text-[color:var(--app-success,#16a34a)]", iconClassName)} />;
@@ -47,16 +46,15 @@ export function ConnectionStatusBadge({ verified, interactive = true, className,
         )}
       </TooltipTrigger>
       {/* Opens below the icon, so it never covers the row above it; Radix still
-          flips it up when the icon sits at the very bottom of the screen. The
-          advisor badge is self-explanatory, so its tooltip is only its name. */}
+          flips it up when the icon sits at the very bottom of the screen. Both
+          badges stay concise on a single line. */}
       <TooltipContent
         side="bottom"
         sideOffset={6}
         collisionPadding={12}
         className="max-w-[min(14rem,calc(100vw_-_1.5rem))] text-left"
       >
-        <span className="block font-semibold">{label}</span>
-        {verified ? null : <span className="mt-0.5 block">{description}</span>}
+        <span className="block whitespace-nowrap font-semibold">{label}</span>
       </TooltipContent>
     </Tooltip>
   );

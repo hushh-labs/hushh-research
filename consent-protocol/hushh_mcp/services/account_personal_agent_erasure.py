@@ -4,6 +4,7 @@ The account service retains transaction ownership and compatibility entrypoints.
 Missing or uncertain cloud receipts refuse erasure; no cloud resources are deleted here.
 """
 
+import logging
 from collections.abc import Mapping
 from typing import Any, Callable
 
@@ -12,6 +13,8 @@ from sqlalchemy import text
 from hushh_mcp.services.byoc_setup_intent import is_untouched_intent
 from hushh_mcp.services.hosted_ace_placement import has_hosted_ace_evidence
 from hushh_mcp.services.personal_agent_standby_guard import standby_present
+
+logger = logging.getLogger(__name__)
 
 _USER_CLOUD_COORDINATE_FIELDS = (
     "user_cloud_project",
@@ -132,48 +135,63 @@ def collect_pooled_ace_hushh_ids(registry: Mapping[str, Any] | None) -> list[str
     return found
 
 
-async def purge_pooled_ace_storage_prefixes_best_effort(hushh_ids: list[str]) -> int:
-    """Best-effort post-commit purge of encrypted ACE owner prefixes from the Hub storage gateway store."""
+async def purge_pooled_ace_storage_prefixes(hushh_ids: list[str]) -> int:
+    """Purge encrypted ACE owner prefixes from the Hub storage gateway store.
+
+    Raises unless every prefix is listed empty afterwards.
+    """
     if not hushh_ids:
         return 0
+    from api.routes.one.pod_prefix_storage_gateway import (
+        _READ_ADMISSION_CACHE,
+        _list_prefix_items,
+        _resolve_store,
+    )
+    from hushh_mcp.services.pod_capability_broker import validated_pod_prefix
+
+    for hid in hushh_ids:
+        stale_keys = [key for key in list(_READ_ADMISSION_CACHE) if key[1] == hid]
+        for key in stale_keys:
+            _READ_ADMISSION_CACHE.pop(key, None)
+
+    store = _resolve_store()
+    if store is None:
+        raise RuntimeError("pod storage is unavailable")
+    deleted = 0
+    for hid in hushh_ids:
+        prefix = validated_pod_prefix(hid)
+        base = prefix.rstrip("/") + "/"
+
+        async def list_page(cursor: str, prefix: str = prefix) -> tuple[list[str], str]:
+            return await _list_prefix_items(
+                store,
+                pod_prefix=prefix,
+                target_prefix=prefix.rstrip("/"),
+                cursor=cursor,
+                limit=200,
+            )
+
+        all_rels: list[str] = []
+        cursor = ""
+        for _ in range(50):
+            items, cursor = await list_page(cursor)
+            all_rels.extend(items)
+            if not cursor:
+                break
+        for rel in all_rels:
+            if await store.delete(f"{base}{rel}"):
+                deleted += 1
+        if all_rels and (await list_page(""))[0]:
+            raise RuntimeError("pod storage still holds objects")
+    return deleted
+
+
+async def purge_pooled_ace_storage_prefixes_best_effort(hushh_ids: list[str]) -> int:
+    """Purge after a deletion, whose tombstone already blocks reads."""
     try:
-        from api.routes.one.pod_prefix_storage_gateway import (
-            _READ_ADMISSION_CACHE,
-            _list_prefix_items,
-            _resolve_store,
-        )
-        from hushh_mcp.services.pod_capability_broker import validated_pod_prefix
-
-        for hid in hushh_ids:
-            stale_keys = [key for key in list(_READ_ADMISSION_CACHE) if key[1] == hid]
-            for key in stale_keys:
-                _READ_ADMISSION_CACHE.pop(key, None)
-
-        store = _resolve_store()
-        if store is None:
-            return 0
-        deleted = 0
-        for hid in hushh_ids:
-            prefix = validated_pod_prefix(hid)
-            base = prefix.rstrip("/") + "/"
-            all_rels: list[str] = []
-            cursor = ""
-            for _ in range(50):
-                items, cursor = await _list_prefix_items(
-                    store,
-                    pod_prefix=prefix,
-                    target_prefix=prefix.rstrip("/"),
-                    cursor=cursor,
-                    limit=200,
-                )
-                all_rels.extend(items)
-                if not cursor:
-                    break
-            for rel in all_rels:
-                if await store.delete(f"{base}{rel}"):
-                    deleted += 1
-        return deleted
-    except Exception:  # noqa: BLE001 - post-commit object purge is best-effort; tombstone already blocks reads
+        return await purge_pooled_ace_storage_prefixes(hushh_ids)
+    except Exception as exc:  # noqa: BLE001 - a failed purge cannot undo the erasure
+        logger.warning("account_deletion.agent_purge_failed error_type=%s", type(exc).__name__)
         return 0
 
 

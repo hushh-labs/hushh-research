@@ -62,6 +62,8 @@ export function TaskEditorDialog({
   const id = useId();
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const timeInputRef = useRef<HTMLInputElement | null>(null);
+  const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
 
   const todayIso = useMemo(() => addDaysIso(0), []);
   const tomorrowIso = useMemo(() => addDaysIso(1), []);
@@ -75,6 +77,8 @@ export function TaskEditorDialog({
   );
   const [linkedGoalId, setLinkedGoalId] = useState<string>(initialGoalId ?? "__none__");
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useBackLayer(ROUTES.ONE_GOALS, open ? 3 : 0, () => {
     if (!saving) onClose();
@@ -86,7 +90,15 @@ export function TaskEditorDialog({
       { value: "__none__", label: "None" },
       ...goals
         .filter((goal) => goal.status !== "deleted")
-        .map((goal) => ({ value: goal.id, label: goal.title })),
+        .map((goal) => ({
+          value: goal.id,
+          label:
+            goal.status === "archived"
+              ? `${goal.title} (Paused)`
+              : goal.status === "completed"
+                ? `${goal.title} (Completed)`
+                : goal.title,
+        })),
     ],
     [goals],
   );
@@ -95,7 +107,7 @@ export function TaskEditorDialog({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || deleting || confirmDelete) return;
     const cleanTitle = title.trim();
     if (!cleanTitle) {
       setValidationError("Enter a task name.");
@@ -258,19 +270,67 @@ export function TaskEditorDialog({
               </div>
 
               {task && onDelete ? (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => {
-                    void onDelete(task).then((ok) => {
-                      if (ok) onClose();
-                    });
-                  }}
-                  className="flex min-h-[48px] w-full items-center gap-2 py-1.5 text-left text-sm font-medium text-destructive transition-opacity hover:opacity-80 disabled:opacity-50"
-                >
-                  <Trash2 className="size-4 shrink-0" aria-hidden="true" />
-                  <span>Delete task</span>
-                </button>
+                confirmDelete ? (
+                  <div
+                    role="region"
+                    aria-labelledby={`${id}-delete-prompt`}
+                    className="space-y-2.5 rounded-[12px] border border-destructive/30 bg-destructive/5 p-3"
+                  >
+                    <p
+                      id={`${id}-delete-prompt`}
+                      className="break-words [overflow-wrap:anywhere] text-sm font-medium text-foreground"
+                    >
+                      Delete &ldquo;{task.title}&rdquo;?
+                    </p>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <ActionButton
+                        ref={cancelDeleteRef}
+                        type="button"
+                        size="compact"
+                        variant="secondary"
+                        disabled={saving || deleting}
+                        className="rounded-[6px]"
+                        onClick={() => {
+                          setConfirmDelete(false);
+                          requestAnimationFrame(() => deleteTriggerRef.current?.focus());
+                        }}
+                      >
+                        Cancel
+                      </ActionButton>
+                      <ActionButton
+                        type="button"
+                        size="compact"
+                        variant="destructive"
+                        disabled={saving || deleting}
+                        className="rounded-[6px] bg-red-700 text-white hover:bg-red-800 dark:bg-red-700 dark:text-white dark:hover:bg-red-600"
+                        onClick={() => {
+                          setDeleting(true);
+                          void onDelete(task)
+                            .then((ok) => {
+                              if (ok) onClose();
+                            })
+                            .finally(() => setDeleting(false));
+                        }}
+                      >
+                        {deleting ? "Deleting…" : "Delete task"}
+                      </ActionButton>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    ref={deleteTriggerRef}
+                    type="button"
+                    disabled={saving || deleting}
+                    onClick={() => {
+                      setConfirmDelete(true);
+                      requestAnimationFrame(() => cancelDeleteRef.current?.focus());
+                    }}
+                    className="flex min-h-[48px] w-full items-center gap-2 py-1.5 text-left text-sm font-medium text-red-700 transition-opacity hover:opacity-80 disabled:opacity-50 dark:text-red-400"
+                  >
+                    <Trash2 className="size-4 shrink-0" aria-hidden="true" />
+                    <span>Delete task</span>
+                  </button>
+                )
               ) : null}
             </div>
           </fieldset>
@@ -291,10 +351,10 @@ export function TaskEditorDialog({
           <ActionButton
             type="submit"
             size="prominent"
-            disabled={saving || !title.trim()}
+            disabled={saving || deleting || confirmDelete || !title.trim()}
             className="w-full justify-center"
           >
-            {saving ? "Saving" : task ? "Save changes" : "Save task"}
+            {deleting ? "Deleting…" : saving ? "Saving…" : task ? "Save changes" : "Save task"}
           </ActionButton>
         </TaskSurfaceFooter>
       </form>

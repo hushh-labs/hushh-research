@@ -5190,6 +5190,12 @@ async function readChatHistoryPage(
       // Allow the chat-key handler to classify late refusals as stale.
       checkSession(reply.ok);
       return reply;
+    }).catch((error: unknown) => {
+      if (error instanceof OwnerPodEnrollmentError) {
+        checkSession();
+        throw new ChatEnrollmentRefusal(error);
+      }
+      throw error;
     });
     checkSession();
     if (result.ok) return result;
