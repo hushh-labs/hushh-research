@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { useId, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { DayArt } from "./calendar-day-art";
 import { clockLabel, rangeLabel, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
 import styles from "./calendar-opening-list.module.css";
@@ -27,6 +27,7 @@ function openingsByPeriod(slots: ScheduleInterval[], zone: string) {
 
 export function OpeningList({ slots, index, zone, disabled, onSelect }: PickerProps) {
   const groups = useMemo(() => openingsByPeriod(slots, zone), [slots, zone]);
+  const groupId = useId();
   const preferred = useRef(new Map<string, number>());
   const active = groups.findIndex(group => group.entries.includes(index));
   const current = groups[active];
@@ -69,8 +70,9 @@ export function OpeningList({ slots, index, zone, disabled, onSelect }: PickerPr
       {groups.length > 1 ? (
         <div className={styles.periods} data-count={groups.length} role="group" aria-label="Time of day">
           {groups.map(({ label, entries }, i) => (
-            <button type="button" key={label} aria-label={label} aria-description={entries.length + (entries.length === 1 ? " opening" : " openings")} disabled={disabled} aria-pressed={active === i}
+            <button type="button" key={label} aria-label={label} aria-describedby={groupId + i} disabled={disabled} aria-pressed={active === i}
               onClick={() => changeGroup(i)}>
+              <span id={groupId + i} hidden>{entries.length} {entries.length === 1 ? "opening" : "openings"}</span>
               <DayArt phase={label}/><span>{label} <i aria-hidden>{entries.length}</i></span>
             </button>
           ))}
