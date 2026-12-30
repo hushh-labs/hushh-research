@@ -84,6 +84,8 @@ export function ManualGoalEditor({
 }) {
   const id = useId();
   const dateInputRef = useRef<HTMLInputElement | null>(null);
+  const dateTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const typeButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const isEditing = isEditingProp ?? Boolean(initial.title);
 
   const initialVisualType = useMemo<GoalVisualType | null>(() => {
@@ -390,22 +392,43 @@ export function ManualGoalEditor({
 
           <div className="space-y-2.5">
             <Label className="text-sm font-semibold text-foreground">
-              Type <span className="text-destructive" aria-hidden="true">*</span>
+              Type
             </Label>
-            <div role="radiogroup" aria-label="Goal type" className="grid grid-cols-3 gap-2.5">
-              {GOAL_VISUAL_TYPES.map((typeMeta) => {
+            <div role="radiogroup" aria-label="Goal type" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {GOAL_VISUAL_TYPES.map((typeMeta, index) => {
                 const active = selectedType === typeMeta.id;
+                const tabStop = active || (selectedType === null && index === 0);
                 return (
                   <button
                     key={typeMeta.id}
+                    ref={(node) => {
+                      typeButtonRefs.current[index] = node;
+                    }}
                     type="button"
                     role="radio"
                     aria-checked={active}
+                    tabIndex={tabStop ? 0 : -1}
                     onClick={() => selectType(typeMeta.id)}
+                    onKeyDown={(event) => {
+                      let nextIndex: number | null = null;
+                      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                        nextIndex = (index + 1) % GOAL_VISUAL_TYPES.length;
+                      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                        nextIndex = (index - 1 + GOAL_VISUAL_TYPES.length) % GOAL_VISUAL_TYPES.length;
+                      }
+                      if (nextIndex !== null) {
+                        event.preventDefault();
+                        const nextMeta = GOAL_VISUAL_TYPES[nextIndex];
+                        if (nextMeta) {
+                          selectType(nextMeta.id);
+                          typeButtonRefs.current[nextIndex]?.focus();
+                        }
+                      }
+                    }}
                     className={cn(
-                      "flex h-11 items-center gap-2 rounded-[12px] border px-3.5 text-left text-sm font-medium transition-colors",
+                      "flex min-h-11 items-center gap-2 rounded-[12px] border px-3 py-2 text-left text-sm font-medium",
                       active
-                        ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                        ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-foreground"
                         : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
                     )}
                   >
@@ -414,11 +437,11 @@ export function ManualGoalEditor({
                       className={cn(
                         "size-4 shrink-0",
                         active
-                          ? "text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                          ? "text-foreground"
                           : "text-[color:var(--app-secondary-label)]",
                       )}
                     />
-                    <span className="truncate">{typeMeta.label}</span>
+                    <span className="min-w-0 break-words leading-snug">{typeMeta.label}</span>
                   </button>
                 );
               })}
@@ -427,9 +450,9 @@ export function ManualGoalEditor({
 
           <div className="space-y-2.5">
             <Label className="text-sm font-semibold text-foreground">
-              Target date <span className="text-destructive" aria-hidden="true">*</span>
+              Target date
             </Label>
-            <div className="grid grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               {GOAL_DATE_PRESETS.map((preset) => {
                 const presetIso = addDaysIso(preset.days);
                 const active = date === presetIso;
@@ -437,11 +460,12 @@ export function ManualGoalEditor({
                   <button
                     key={preset.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setDate(active ? "" : presetIso)}
                     className={cn(
-                      "inline-flex h-10 w-full items-center justify-center rounded-[10px] border px-2.5 text-xs font-medium transition-colors",
+                      "inline-flex min-h-11 w-full items-center justify-center rounded-[10px] border px-2.5 py-2 text-center text-xs font-medium leading-snug",
                       active
-                        ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                        ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-foreground"
                         : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
                     )}
                   >
@@ -450,17 +474,31 @@ export function ManualGoalEditor({
                 );
               })}
               <button
+                ref={dateTriggerRef}
                 type="button"
-                onClick={() => dateInputRef.current?.showPicker?.() ?? dateInputRef.current?.focus()}
+                aria-pressed={Boolean(date && !GOAL_DATE_PRESETS.some((p) => addDaysIso(p.days) === date))}
+                onClick={() => {
+                  const input = dateInputRef.current;
+                  if (!input) return;
+                  if (typeof input.showPicker === "function") {
+                    try {
+                      input.showPicker();
+                      return;
+                    } catch {
+                      // Fall back to focusing the native date input.
+                    }
+                  }
+                  input.focus();
+                }}
                 className={cn(
-                  "inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[10px] border px-2.5 text-xs font-medium transition-colors",
+                  "inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-[10px] border px-2.5 py-2 text-center text-xs font-medium leading-snug",
                   date && !GOAL_DATE_PRESETS.some((p) => addDaysIso(p.days) === date)
-                    ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                    ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-foreground"
                     : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
                 )}
               >
                 <Calendar className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">{date ? formatGoalDayMonth(date) : "Date"}</span>
+                <span className="break-words">{date ? formatGoalDayMonth(date) : "Date"}</span>
               </button>
               <Input
                 ref={dateInputRef}
@@ -468,7 +506,10 @@ export function ManualGoalEditor({
                 aria-label="Target date"
                 type="date"
                 value={date}
-                onChange={(event) => setDate(event.target.value)}
+                onChange={(event) => {
+                  setDate(event.target.value);
+                  dateTriggerRef.current?.focus();
+                }}
                 className="sr-only"
               />
             </div>
@@ -487,7 +528,7 @@ export function ManualGoalEditor({
                     size="sm"
                     align="end"
                     searchable="auto"
-                    className="h-8 w-auto min-w-[84px] shrink-0 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)]"
+                    className="h-8 w-auto min-w-[84px] shrink-0 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)]"
                   />
                 </div>
               ) : (
@@ -502,7 +543,7 @@ export function ManualGoalEditor({
                     placeholder="e.g. lessons, km, pages"
                     value={measureUnit}
                     onChange={(event) => setMeasureUnit(event.target.value)}
-                    className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)]"
+                    className="h-10 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)]"
                   />
                 </div>
               )}
@@ -521,7 +562,7 @@ export function ManualGoalEditor({
                     placeholder="0"
                     value={targetRaw}
                     onChange={(event) => setTargetRaw(event.target.value)}
-                    className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
+                    className="h-10 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
                   />
                 </div>
                 <div className="space-y-1">
@@ -537,7 +578,7 @@ export function ManualGoalEditor({
                     placeholder="0"
                     value={savedRaw}
                     onChange={(event) => setSavedRaw(event.target.value)}
-                    className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
+                    className="h-10 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
                   />
                 </div>
               </div>
@@ -686,7 +727,7 @@ export function ManualGoalEditor({
                         </>
                       ) : (
                         <>
-                          <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                          <span className="min-w-0 flex-1 break-words text-sm text-foreground">
                             {displayTitle}
                           </span>
                           <span className="shrink-0 text-xs text-[color:var(--app-secondary-label)]">
@@ -700,7 +741,7 @@ export function ManualGoalEditor({
 
                 {addedPlanSteps.map((step, index) => (
                   <li key={`new-${index}`} className="flex items-center gap-2 py-2">
-                    <span className="min-w-0 flex-1 truncate text-sm text-foreground">{step}</span>
+                    <span className="min-w-0 flex-1 break-words text-sm text-foreground">{step}</span>
                     <button
                       type="button"
                       aria-label={`Remove new step ${index + 1}`}

@@ -115,10 +115,7 @@ function GoalsTopTabBar({
 }) {
   return (
     <TopBarRouteExtension width="agent">
-      <div
-        data-top-chrome-collapse-consumer=""
-        className="bg-[color:var(--app-canvas-bg,var(--background))]/95 backdrop-blur-md"
-      >
+      <div data-top-chrome-collapse-consumer="">
         <TopShellTabs
           tabSet={{
             id: "goals",
@@ -196,10 +193,6 @@ function GoalsShell({
         dataState,
       }}
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none sticky top-0 z-10 -mx-4 -mt-[var(--app-top-bar-height,56px)] h-[var(--app-top-bar-height,56px)] bg-[color:var(--app-canvas-bg,var(--background))]"
-      />
       {showTitleHeader ? (
         <AppPageHeaderRegion>
           <div className="min-w-0 [&_h1]:min-w-0 [&_h1]:break-words [&_h1]:[overflow-wrap:anywhere]">
