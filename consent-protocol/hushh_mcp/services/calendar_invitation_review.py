@@ -1,4 +1,4 @@
-"""One decision per pending series. Provider IDs stay on the owner side of the door."""
+"""One decision per answerable series. Provider IDs stay on the owner side of the door."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import time
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from hushh_mcp.services.calendar_invitations import event_bounds, own_attendee
+from hushh_mcp.services.calendar_invitations import ANSWERABLE, event_bounds, own_attendee
 from hushh_mcp.services.gmail_message_text import _html_to_text, _normalize
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 
@@ -179,25 +179,16 @@ async def mark_daily_blocks(schedule, events, user_id, binding, email):
 async def review_invitations(schedule, snapshot, user_id, binding):
     events = snapshot["events"]
     zone = snapshot["time_zone"]
-    pending = {}
-    for event in events:
-        if event["response_status"] == "needsAction":
-            key = (event["calendar_id"], event.get("recurring_event_id") or event["id"])
-            pending.setdefault(key, []).append(event)
-
-    await load_masters(
-        schedule,
-        [
-            items
-            for items in pending.values()
-            if items[0].get("recurring_event_id") and not items[0]["start"].get("date")
-        ],
-        user_id,
-        binding,
-        snapshot["account_email"],
-    )
+    # Read each timed series once even if a single occurrence received a different answer.
+    answerable = [e for e in events if e["response_status"] in ANSWERABLE]
+    timed = {}
+    for event in answerable:
+        series = event.get("recurring_event_id")
+        if series and not event["start"].get("date"):
+            timed.setdefault((event["calendar_id"], series), []).append(event)
+    await load_masters(schedule, list(timed.values()), user_id, binding, snapshot["account_email"])
     owner = getattr(schedule.calendar.connections, "owner", schedule.calendar.connections)
-    if pending and callable(getattr(owner, "calendar_accounts_status", None)):
+    if answerable and callable(getattr(owner, "calendar_accounts_status", None)):
         from hushh_mcp.services.calendar_account_board_service import CalendarAccountBoardService
 
         invited = getattr(schedule.calendar.connections, "account_id", "default")
@@ -210,7 +201,7 @@ async def review_invitations(schedule, snapshot, user_id, binding):
                 },
                 invited_account_id=invited,
                 time_zone=zone,
-                review_events=[event for group in pending.values() for event in group],
+                review_events=answerable,
             )
             if invited not in coverage["connected_account_ids"] or any(
                 a["status"] != "checked" for a in coverage["accounts"]
@@ -219,8 +210,17 @@ async def review_invitations(schedule, snapshot, user_id, binding):
         except GoogleConnectionError:
             snapshot["complete"] = False
     await schedule.calendar._check_read_binding(user_id, binding)
+    groups = {}
+    for event in answerable:
+        # A Maybe on one date never authorizes changing an unanswered or final series.
+        status = event["response_status"]
+        series = event.get("recurring_event_id")
+        if status == "tentative" and not event.get("master_revision"):
+            series = None
+        key = (event["calendar_id"], series or event["id"], status)
+        groups.setdefault(key, []).append(event)
     rows = []
-    for items in pending.values():
+    for items in groups.values():
         first = items[0]
         master_id = first.get("recurring_event_id")
         label = recurrence_label(first.get("recurrence")) if master_id else "Once"
@@ -259,6 +259,7 @@ async def review_invitations(schedule, snapshot, user_id, binding):
             daily_block=block,
             attendee_count=len(names),
         )
+        # Keep existing pending reviews valid, but always sign a distinct revision for Maybe.
         first["review_revision"] = digest(
             first["review_ref"],
             first.get("etag"),
@@ -271,18 +272,22 @@ async def review_invitations(schedule, snapshot, user_id, binding):
             names,
             snapshot["complete"],
             len(items),
+            *(("tentative",) if first["response_status"] == "tentative" else ()),
         )
         rows.append(first)
     for event in events:
-        if event["response_status"] != "needsAction":
+        if event["response_status"] not in ANSWERABLE:
             event["next_time"] = when(event, zone)
             rows.append(event)
     rows.sort(key=lambda e: event_bounds(e, zone)[0])
-    return {**snapshot, "events": rows, "pending_count": len(pending)}
+    pending = sum(item["response_status"] == "needsAction" for item in rows)
+    return {**snapshot, "events": rows, "pending_count": pending}
 
 
 async def load_masters(schedule, recurring, user_id, binding, email):
     async def hydrate(items):
+        for occurrence in items:
+            occurrence.pop("master_revision", None)
         first = items[0]
         master_id = first.get("recurring_event_id")
         if not master_id:
@@ -305,7 +310,7 @@ async def load_masters(schedule, recurring, user_id, binding, email):
             or master.get("recurring_event_id")
         ):
             return
-        mine = own_attendee(master, email)
+        mine = (own_attendee(master, email) or {}).get("response_status")
         # Only a fresh, unconditional daily rule establishes clutter. COUNT,
         # UNTIL, exceptions and unfamiliar patterns remain busy.
         rules = master["recurrence"]
@@ -318,7 +323,11 @@ async def load_masters(schedule, recurring, user_id, binding, email):
             if unbounded and occurrence["start"].get("date"):
                 occurrence["_daily_block"] = True
             occurrence["recurrence"] = master["recurrence"]
-            if mine and mine.get("response_status") == "needsAction" and master.get("etag"):
+            # All-day blocks are hydrated before the invitation list projects the owner's answer.
+            answer = occurrence.get("response_status") or (
+                own_attendee(occurrence, email) or {}
+            ).get("response_status")
+            if answer == mine and mine in ANSWERABLE and master.get("etag"):
                 occurrence["master_revision"] = digest(master["etag"])
 
     if callable(getattr(schedule.calendar, "get_event", None)):
@@ -371,14 +380,14 @@ async def series_review(schedule, owner, account, snapshot, *, single=False):
     With ``single`` an invitation to one date is signed as well, for the Inbox. Series come first,
     so the tab never loses one to it.
 
-    The same proof a chat card carries, for the window this list was read in. Only a pending
-    series whose master was read is signed. A row changes nothing: the owner's tap sends it back
+    The same proof a chat card carries, for the window this list was read in. Only a pending or
+    tentative series whose master was read is signed. The owner's tap sends the row back
     to the batch door, which reads the series again before it writes.
     """
     pending = [
         event
         for event in snapshot.get("events") or []
-        if event.get("response_status") == "needsAction"
+        if event.get("response_status") in ANSWERABLE
         and (event.get("series_available") or (single and not event.get("recurring_event_id")))
         and event.get("can_respond")
         and event.get("review_revision")
