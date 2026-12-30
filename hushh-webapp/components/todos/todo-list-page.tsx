@@ -71,7 +71,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { TodoScheduledRunDetail, TodoTaskDetail } from "./todo-task-detail";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
-import { accessEnded, planningDisplay } from "@/lib/goals/planning-display";
+import { accessEnded, onSavedCopy, planningDisplay } from "@/lib/goals/planning-display";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 
 import {
@@ -172,7 +172,7 @@ function OwnerTodoListPage({
   const requestedGoal = readGoalLinkId(requestedGoalRaw);
   const goalScoped = requestedGoalRaw !== null;
   const display = useMemo(() => userId ? planningDisplay(userId, "tasks") : null, [userId]);
-  const [previous] = useState(() => isVaultUnlocked && vaultKey && vaultOwnerToken
+  const [previous, setPrevious] = useState(() => isVaultUnlocked && vaultKey && vaultOwnerToken
     ? display?.peek() ?? null : null);
   const [scopeGoal, setScopeGoal] = useState<Goal | null>(() =>
     previous?.goals.find(goal => goal.id === requestedGoal) ?? null);
@@ -227,6 +227,15 @@ function OwnerTodoListPage({
   const itemsScope = `${userId ?? ""}:${epoch}:${requestedGoal ?? ""}`;
   const itemsLoaded = loadedScope === itemsScope;
   const confirmed = writeReady && itemsLoaded && !itemsLoadError;
+  const painted = useRef(previous !== null);
+  painted.current = previous !== null;
+  const missingCopy = writeReady && !previous && !itemsLoaded;
+  useEffect(() => missingCopy && display ? onSavedCopy(display, (saved) => {
+    setPrevious(saved);
+    setTasks(saved.tasks);
+    setLoadedGoals(saved.goals);
+    setScopeGoal(saved.goals.find(goal => goal.id === requestedGoal) ?? null);
+  }) : undefined, [display, missingCopy, requestedGoal]);
   const waitingForFirstCopy = writeReady && (!itemsLoaded || itemsLoading) && !previous && !choicesLoaded;
   const coldPrivateAllowed = Boolean(userId && !writeReady && !explicitlyLocked);
   const [coldPodState, setColdPodState] = useState<{
@@ -368,12 +377,12 @@ function OwnerTodoListPage({
       trackRouteReadinessCompleted({
         routeId: "one_todos",
         result: "success",
-        renderPath: previous ? "background_refresh" : "cold_loader",
+        renderPath: painted.current ? "background_refresh" : "cold_loader",
         cacheTier: "secure_device",
         resourceClass: "pkm_projection",
         durationMs: Math.max(0, performance.now() - startedAt),
-        blockingLoaderShown: !previous,
-        staleRendered: !!previous,
+        blockingLoaderShown: !painted.current,
+        staleRendered: !!painted.current,
       });
     } catch (cause) {
       if (revision !== itemsLoadRevision.current || !isVaultSessionEpochCurrent(epoch)) return;
@@ -389,12 +398,12 @@ function OwnerTodoListPage({
       trackRouteReadinessCompleted({
         routeId: "one_todos",
         result: "error",
-        renderPath: previous ? "background_refresh" : "cold_loader",
+        renderPath: painted.current ? "background_refresh" : "cold_loader",
         cacheTier: "secure_device",
         resourceClass: "pkm_projection",
         durationMs: Math.max(0, performance.now() - startedAt),
-        blockingLoaderShown: !previous,
-        staleRendered: !!previous,
+        blockingLoaderShown: !painted.current,
+        staleRendered: !!painted.current,
       });
       morphyToast.error("Your list couldn’t load. Try refreshing the page.");
     } finally {
@@ -403,7 +412,7 @@ function OwnerTodoListPage({
         setItemsLoading(false);
       }
     }
-  }, [isVaultUnlocked, userId, vaultKey, vaultOwnerToken, requestedGoal, display, epoch, itemsScope, previous]);
+  }, [isVaultUnlocked, userId, vaultKey, vaultOwnerToken, requestedGoal, display, epoch, itemsScope]);
 
   useEffect(() => {
     void loadItems();

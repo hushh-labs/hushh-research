@@ -25,7 +25,7 @@ import {
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { HelperText } from "@/components/app-ui/typography";
 import { cn } from "@/lib/utils";
-import { planningDisplay, accessEnded } from "@/lib/goals/planning-display";
+import { planningDisplay, accessEnded, onSavedCopy } from "@/lib/goals/planning-display";
 import { useAuth } from "@/hooks/use-auth";
 import type { Goal, GoalEntryKind, GoalStatus, GoalZoneId } from "@/lib/goals/goal-model";
 import { GOAL_ZONES } from "@/lib/goals/goal-playbooks";
@@ -556,6 +556,8 @@ function OwnerGoalsWorkspace({
     }
     return null;
   }, [credentials, display]);
+  useEffect(() => workspace || loadError ? undefined : onSavedCopy(display, (saved) => setWorkspace((now) => now ?? saved)),
+    [display, loadError, workspace]);
 
   useEffect(() => {
     void reload();
@@ -1072,7 +1074,7 @@ function OwnerGoalsWorkspace({
         </SurfaceCard>
       ) : null}
 
-      {!workspace && !loadError ? <HelperText role="status">Loading your goals…</HelperText> : null}
+      {!workspace && !loadError ? <HelperText role="status">Loading your goals</HelperText> : null}
 
       {selected && selectedMetrics && selectedVisualType && selectedTypeMeta ? (
         <div className="space-y-5" data-goal-detail-ios="true">

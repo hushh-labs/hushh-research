@@ -47,6 +47,14 @@ export function planningDisplay(owner: string, screen: Screen) {
   };
 }
 
+/** After an app restart the sealed copy can arrive just after the screen mounts. Paint it then, unless the live answer won. */
+export function onSavedCopy(display: ReturnType<typeof planningDisplay>, paint: (saved: Display) => void): () => void {
+  return CacheService.getInstance().subscribe(() => {
+    const saved = display.peek();
+    if (saved) paint(saved);
+  });
+}
+
 export function accessEnded(error: unknown) {
   return error != null && typeof error === "object" && "status" in error &&
     (error.status === 401 || error.status === 403 || error.status === 410);
