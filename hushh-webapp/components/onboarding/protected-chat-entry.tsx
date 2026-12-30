@@ -89,7 +89,8 @@ export function ProtectedChatEntry({ children, returnTo }: { children: ReactNode
         }
         return;
       }
-      if (incomplete) {
+      // Starting over after a reset goes straight to the new vault.
+      if (incomplete && !state.phoneMandateExempt) {
         const cached = AccountIdentityService.peekCachedIdentity(owner);
         const identity = cached?.isStale
           ? await AccountIdentityService.refreshCurrentUserIdentity(principal, { force: true, requireSuccess: true })
