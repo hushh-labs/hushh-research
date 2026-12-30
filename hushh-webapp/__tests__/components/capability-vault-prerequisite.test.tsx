@@ -147,7 +147,7 @@ describe("CapabilityVaultPrerequisite", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Complete vault setup" }));
 
-    expect(await screen.findByText("Opening Location…")).toBeTruthy();
+    expect(await screen.findByText("Opening Location")).toBeTruthy();
     expect(vaultMocks.checkVault).toHaveBeenCalledTimes(1);
 
     vaultMocks.vaultOwnerToken = "owner-token";

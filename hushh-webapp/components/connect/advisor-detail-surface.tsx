@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
+import { useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
+import { snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@hushh/morphy/ui/button";
@@ -37,18 +39,22 @@ export function AdvisorDetailSurface({
   onOpenChange: (open: boolean) => void;
   getIdToken: () => Promise<string | null>;
 }) {
-  const [profile, setProfile] = useState<AdvisorProfile | null>(null);
+  const userId = useSyncExternalStore(subscribeAuthSessionGeneration, () => snapshotValidatedAuthSessionOwner()?.userId ?? null, () => null);
+  const [read, setRead] = useState<{ crd: string | number; profile: AdvisorProfile } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const crd = card?.crd ?? null;
+  const live = read && read.crd === crd ? read.profile : null;
+  // Who was opened nearby hints at a place, so this stays in memory only.
+  const profile = useUnlockedDisplay(userId, crd ? `advisor:${crd}` : null, live);
 
   useEffect(() => {
     if (!open || !crd) return;
     const controller = new AbortController();
     let cancelled = false;
 
-    setProfile(null);
+    setRead(null);
     setError(null);
     setLoading(true);
 
@@ -61,7 +67,7 @@ export function AdvisorDetailSurface({
           crd,
           signal: controller.signal,
         });
-        if (!cancelled) setProfile(next);
+        if (!cancelled) setRead({ crd, profile: next });
       } catch (caught) {
         if (cancelled || controller.signal.aborted) return;
         setError(
@@ -109,7 +115,7 @@ export function AdvisorDetailSurface({
       }
     >
       <div className="space-y-7">
-        {loading ? (
+        {loading && !profile ? (
           <div className="grid grid-cols-3 gap-4">
             <Skeleton className="h-12" />
             <Skeleton className="h-12" />

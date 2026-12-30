@@ -305,7 +305,7 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
         </>
       ) : (
         <span className={styles.recordingStatusLabel}>
-          {phase === "starting" ? "Starting…" : phase === "finishing" ? "Finishing…" : "Pausing…"}
+          {phase === "starting" ? "Starting" : phase === "finishing" ? "Finishing" : "Pausing"}
         </span>
       )}
     </span>

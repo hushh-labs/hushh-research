@@ -176,7 +176,7 @@ describe("One Location — People actions stay reachable and single-flight", () 
     // mid-action is not a disabled control, it is a missing one.
     expect(findContactsControl).toContain('disabled={vm.busy === "contactSync"}');
     expect(findContactsControl).toContain('aria-busy={vm.busy === "contactSync" || undefined}');
-    expect(findContactsControl).toContain('"Finding contacts…"');
+    expect(findContactsControl).toContain('"Finding contacts"');
   });
 
   it("refuses a second tap rather than queueing it, in both presentations", () => {
@@ -233,7 +233,7 @@ describe("Connect — no dead Scopes viewer", () => {
     // disabled: nothing to act on, and mostly the internal handle string.
     // Match the rendered label expression, not the bare word — the source
     // still explains in a comment why the control is gone.
-    expect(CONNECT_SOURCE).not.toMatch(/\?\s*"Loading…"\s*:\s*"Scopes"/);
+    expect(CONNECT_SOURCE).not.toMatch(/\?\s*"Loading"\s*:\s*"Scopes"/);
     expect(CONNECT_SOURCE).not.toMatch(/>\s*Scopes\s*</);
     expect(CONNECT_SOURCE).not.toContain("viewInformationScopes");
     expect(CONNECT_SOURCE).not.toContain("informationScopeDraft");

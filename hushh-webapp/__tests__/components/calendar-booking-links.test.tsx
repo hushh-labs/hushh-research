@@ -183,7 +183,7 @@ it("flips months without ever blanking the calendar, and reads a month only once
   const before = fetchMock.mock.calls.length;
   fireEvent.click(screen.getByRole("button", { name: "Next month" }));
   // At once: the next month's heading and grid are on screen and the old month is never replaced by a status line.
-  expect(screen.queryByText("Checking availability…")).toBeNull();
+  expect(screen.queryByText("Checking availability")).toBeNull();
   expect(screen.getByLabelText("2027-02-02")).toBeDisabled();
   expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
   await waitFor(() => expect(screen.getByLabelText("2027-02-02")).toBeEnabled());

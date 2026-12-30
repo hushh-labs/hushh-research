@@ -19,7 +19,7 @@
  */
 import { snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { getLocalItem, removeLocalItem, setLocalItem } from "@/lib/utils/session-storage";
-import { CacheService, displayCopyPrefix, isScreenCopy } from "@/lib/services/cache-service";
+import { CacheService, displayCopyPrefix, isScreenCopy, unlockedCopyPrefix } from "@/lib/services/cache-service";
 import { reviveWalletPresentations } from "@/lib/services/wallet-presentation-resource";
 import { deleteEncryptedOwnerUiRecords, readEncryptedOwnerUiRecord, settlePendingOwnerUiPurge, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
 import { markVisit } from "@/lib/progress/refresh-activity";
@@ -94,6 +94,7 @@ function watchOwner(ownerId: string, generation: number): void {
     session?.stop();
     const cache = CacheService.getInstance();
     cache.invalidatePattern(displayCopyPrefix(ownerId));
+    cache.invalidatePattern(unlockedCopyPrefix(ownerId));
     void deleteEncryptedOwnerUiRecords(ownerId, NAMESPACE + DISPLAY).catch(() => false);
     cache.invalidatePattern(`kai_market_home_${ownerId}_`);
     cache.invalidatePattern(`kai_market_news_${ownerId}_`);

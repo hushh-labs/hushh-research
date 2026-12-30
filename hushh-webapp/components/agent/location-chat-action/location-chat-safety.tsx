@@ -372,7 +372,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   const rosterSummary = rosterNames.length > 5 ? `You have ${rosterNames.length} emergency contacts.`
     : rosterNames.length ? `Your emergency contacts are ${rosterNames.join(", ")}.` : "You have no named emergency contacts.";
   const contactEditLabel = contactEdit?.remove ? "Remove contact" : "Add contact";
-  const contactText = !directory || !review ? "Checking your emergency contacts…" : contactEdit
+  const contactText = !directory || !review ? "Checking your emergency contacts" : contactEdit
     ? `${contactEdit.remove ? "Remove" : "Add"} ${contactEdit.name} ${contactEdit.remove ? "from" : "to"} your emergency contacts? Tap ${contactEditLabel} to confirm, or Cancel.`
     : contactPrompt || `${rosterSummary} Reply “add” or “remove” followed by a name.`;
   /** Adding a contact can be answered in the owner's own words, which One reads. */
@@ -503,12 +503,12 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     ? permissionIssue === "denied" || permissionIssue === "services-off"
       ? formatChatLocationPermissionBlock(permissionIssue, { canAutoResume: false })
       : `${error}${action === "sos_review" && ready.length && !paused && !active ? " Tap Try again to retry." : ""}`
-    : "") || (action === "sms_contacts" ? closed ? "Cancelled." : busyKey ? "Updating emergency contacts…" : contactText : delivery ? [
+    : "") || (action === "sms_contacts" ? closed ? "Cancelled." : busyKey ? "Updating emergency contacts" : contactText : delivery ? [
     ...deliveryFacts(delivery).map(({ label, value }) => `${label}: ${value}.`),
     delivery.error,
     active ? "Tap Stop Save My Soul alert below when you are safe." : undefined,
-  ].filter(Boolean).join(" ") : closed ? "Cancelled." : !review ? "Checking your Save My Soul (SMS) alert…"
-    : busyKey ? "Working on your Save My Soul (SMS) request…"
+  ].filter(Boolean).join(" ") : closed ? "Cancelled." : !review ? "Checking your Save My Soul (SMS) alert"
+    : busyKey ? "Working on your Save My Soul (SMS) request"
       : action === "sos_stop" ? active ? "Stop your active Save My Soul (SMS) alert and its location shares? Tap Stop Save My Soul alert to confirm, or Cancel." : "You have no active Save My Soul (SMS) alert."
         : active ? "Your Save My Soul (SMS) alert is already active."
           : !ready.length ? "No emergency contacts are set up in your Save My Soul (SMS) Circle yet, so no alert will be sent. Add an emergency contact first, or dial 112 for immediate help."
@@ -646,7 +646,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     phase: "result", title: "SMS", status, facts: delivery ? deliveryFacts(delivery) : undefined,
   }} /> : null;
   if (!review && !editing) return <LocationChatActionCard model={{
-    phase: "recovery", title: "SMS", description: error ?? "Checking for an SMS alert…",
+    phase: "recovery", title: "SMS", description: error ?? "Checking for an SMS alert",
     actions: error ? [{ id: "retry", label: "Try again", variant: "primary" }, { id: "cancel", label: "Cancel" }] : [{ id: "cancel", label: "Cancel" }],
   }} onRecover={(id) => { if (id === "retry") retry(); else close(); }} />;
   if (action === "sos_stop" && !active) return <LocationChatActionCard model={{
@@ -695,7 +695,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       />
       {delivery ? <LocationChatActionCard model={{
         phase: "result", title: "Alert delivery", facts: deliveryFacts(delivery),
-        status: checkingEmail ? "Confirming delivery…" : undefined,
+        status: checkingEmail ? "Confirming delivery" : undefined,
         error: delivery.error || undefined,
       }} /> : null}
     </div> : null}
@@ -709,7 +709,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       recipientSubtitle={(person) => person.maskedPhone || (isSosShareReadyRecipient(person) ? "Ready for SMS" : "Location receiving unavailable")}
       isRecipientShareReady={isSosShareReadyRecipient}
     /> : null}
-    {editing && (!directory || !review) && !error ? <p role="status">Loading emergency contacts…</p> : null}
+    {editing && (!directory || !review) && !error ? <p role="status">Loading emergency contacts</p> : null}
     {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
     {status ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
     <div className="flex flex-wrap justify-end gap-2">

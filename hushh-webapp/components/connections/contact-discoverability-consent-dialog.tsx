@@ -55,7 +55,7 @@ export function ContactDiscoverabilityConsentDialog({
             role="status"
           >
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            Checking your current choice...
+            Checking your current choice
           </div>
         ) : error && !ready ? (
           <div className="space-y-3">

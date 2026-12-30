@@ -15,6 +15,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Check, Copy, KycAgentIcon, LockedRowIcon, MoreHorizontal, WalletAgentIcon } from "@/components/icons";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -242,8 +243,9 @@ export function SecretItemsPanel({
     </div>
   ) : null;
 
+  const list = useLongList(items.length, `${testId}:${vault ? "vault" : "card"}`);
   const summaries = new Map(vault?.summaries.map((summary) => [summary.id, summary]));
-  const rows = items.map((item, index) => {
+  const rows = items.slice(0, list.count).map((item, index) => {
     const summary = summaries.get(item.id);
     const passkey = summary?.kind === "passkey";
     const value = locked ? undefined : revealed[item.id];
@@ -284,7 +286,6 @@ export function SecretItemsPanel({
         <li key={item.id} data-testid="secret-row">
           <SettingsRow
             title={<span data-testid="secret-label">{item.label}</span>}
-            textOverflow="truncate"
             description={policy ? [
               hint,
               protectedFill ? "Protected fill" : "Vault-only",
@@ -371,15 +372,16 @@ export function SecretItemsPanel({
             <SettingsRow title={vault.emptyLabel} />
           )}
         </SettingsGroup>
+        <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
         {offerButtons}
       </section>
     );
   }
   return (
     <section aria-label={title} className={cn(SURFACE, "motion-step-enter flex flex-col gap-3")} data-testid={testId}>
-      <header className="flex h-6 items-center gap-2">
+      <header className="flex min-h-6 items-center gap-2">
         <LockedRowIcon size={20} aria-hidden="true" className="shrink-0" />
-        <p className="text-sm font-semibold leading-6" role="status">
+        <p className="min-w-0 break-words text-sm font-semibold leading-6" role="status">
           {title}
         </p>
       </header>
@@ -391,6 +393,7 @@ export function SecretItemsPanel({
           No saved keys or ID numbers yet. When you share a sensitive key or document ID in chat, One offers to lock it here.
         </p>
       )}
+      <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
       {offerButtons}
     </section>
   );

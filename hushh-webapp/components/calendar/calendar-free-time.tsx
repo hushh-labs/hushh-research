@@ -174,7 +174,7 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
           </button>}
         </footer>}
       </> : <div className={styles.empty}>
-        <p role="status">{past ? "Choose today or a later date." : checking ? "Checking free time…" :
+        <p role="status">{past ? "Choose today or a later date." : checking ? "Checking free time" :
           "Availability is incomplete until every account is checked."}</p>
         {past ? <button type="button" onClick={() => navigate(today)}>Go to today</button> :
           !checking ? <button type="button" onClick={props.onRetry}>Retry check</button> : null}

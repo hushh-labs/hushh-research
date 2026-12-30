@@ -225,6 +225,26 @@ describe("holdTranscriptAnchor", () => {
     expect(resolveTranscriptRevealTopInset(transcript)).toBe(68);
   });
 
+  it("places an instant hold on its first frame while a tab slides in, and later changes after it", () => {
+    const layout = { scrollHeight: 3_000, clientHeight: 800 };
+    const finish = beginMotion();
+    let writes: number[] = [];
+    try {
+      ({ writes } = hold(transcriptWith(layout)));
+      expect(writes).toEqual([2_200]);
+      // Rows get their real height in the same frame: still before the paint.
+      layout.scrollHeight = 3_100;
+      layoutChanged();
+      expect(writes).toEqual([2_200, 2_300]);
+      layout.scrollHeight = 3_200;
+      layoutChanged();
+      expect(writes).toEqual([2_200, 2_300]);
+    } finally {
+      finish();
+    }
+    expect(writes).toEqual([2_200, 2_300, 2_400]);
+  });
+
   it("glides once on the first settled layout and yields pending corrections to the reader", () => {
     const layout = { scrollHeight: 3_000, clientHeight: 800 };
     const transcript = transcriptWith(layout);
@@ -457,7 +477,7 @@ describe("chat workspace send path", () => {
     expect(source).not.toContain("initialBottomPinHoldUntilRef");
     expect(source).toContain("anchorTranscript(() => element.scrollHeight - element.clientHeight);");
     // A returning tab re-applies the held anchor before its first paint.
-    expect(source).toContain("if (target && !transcriptAnchorReleaseRef.current) anchorTranscript(target);");
+    expect(source).toContain("if (target && !transcriptAnchorReleaseRef.current && !transcriptPlaceHeldRef.current) {");
     expect(source).toContain('turnSettleRevealPhaseRef.current = "armed";');
     expect(source).toContain("advanceTurnSettleReveal(turnSettleRevealPhaseRef.current, transcriptTurnLive)");
   });

@@ -240,6 +240,10 @@ export class MarketNewsSnapshotChangedError extends Error {}
 export const HushhKeychain = {};
 export const auth = { currentUser: user };
 export const app = {};
+export const prepareRecaptchaVerifier = async () => {
+  throw new Error('Phone verification is disabled in this fixture');
+};
+export const resetRecaptcha = () => undefined;
 export const RecaptchaVerifier = class {};
 
 export const useConsentPendingSummaryCount = () => null;

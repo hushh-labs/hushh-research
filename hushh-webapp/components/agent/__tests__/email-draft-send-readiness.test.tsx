@@ -117,7 +117,7 @@ describe("Email draft send readiness", () => {
     expect(EmailDeliveryService.prepare).not.toHaveBeenCalled();
 
     rerender(card(true));
-    expect(screen.getByRole("button", { name: "Waiting for Google…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Waiting for Google" })).toBeDisabled();
     expect(screen.getByTestId("one-email-draft-send")).toBeDisabled();
 
     // Google's window closed: the card re-reads the connector and clears the notice.

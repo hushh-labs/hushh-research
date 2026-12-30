@@ -159,7 +159,7 @@ describe("login terminal-session notice", () => {
     mocks.search = "auth_notice=account_deletion_requested";
     render(<LoginPage />);
 
-    expect(screen.getByRole("status")).toHaveTextContent("Deleting your account…");
+    expect(screen.getByRole("status")).toHaveTextContent("Deleting your account");
     await waitFor(() => expect(mocks.historyReplace).toHaveBeenCalled());
     expect(mocks.toastInfo).not.toHaveBeenCalled();
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
@@ -255,7 +255,7 @@ it("retires the outer deletion notice once signed-in recovery or Start fresh mou
   mocks.optionalAuth = null;
   mocks.search = "auth_notice=account_deletion_requested";
   const view = render(<LoginPage />);
-  expect(screen.getByRole("status")).toHaveTextContent("Deleting your account…");
+  expect(screen.getByRole("status")).toHaveTextContent("Deleting your account");
   mocks.optionalAuth = { user: { uid: "fresh-user" }, accountRegistration: { status: "deleted_ready_to_start_fresh" } };
   view.rerender(<LoginPage />);
   expect(screen.queryByRole("status")).toBeNull();

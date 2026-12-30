@@ -55,19 +55,19 @@ export function ContactRow({
       />
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-start gap-1.5">
-          <MediumRowLabel as="span" data-location-type-role="row-title" className="min-w-0 truncate">
+          <MediumRowLabel as="span" data-location-type-role="row-title" className="min-w-0 break-words">
             {label}
           </MediumRowLabel>
         </span>
         {completed ? (
           <StatusText
             as="span"
-            className="block truncate text-[color:var(--app-success)]"
+            className="block break-words text-[color:var(--app-success)]"
           >
             Already shared in this check-in
           </StatusText>
         ) : !ready ? (
-          <RowDescription as="span" className="block truncate">
+          <RowDescription as="span" className="block break-words">
             Hasn't set up sharing yet
           </RowDescription>
         ) : null}

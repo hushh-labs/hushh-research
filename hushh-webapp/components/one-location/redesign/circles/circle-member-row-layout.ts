@@ -73,12 +73,11 @@ export const CIRCLE_MEMBER_STACKED_ACTION_CLASSNAME =
 
 export const CIRCLE_MEMBER_AVATAR_CLASSNAME = "h-10 w-10 shrink-0";
 
-/** Names stay on one line. The full identity remains in the DOM and title. */
 export const CIRCLE_MEMBER_NAME_ROW_CLASSNAME =
   "min-w-0 text-[14px] font-medium leading-[21px] text-foreground";
 
 export const CIRCLE_MEMBER_NAME_CLASSNAME =
-  "block min-w-0 truncate";
+  "block min-w-0 break-words";
 
 export const CIRCLE_MEMBER_SECONDARY_CLASSNAME =
   "whitespace-normal [overflow-wrap:anywhere]";

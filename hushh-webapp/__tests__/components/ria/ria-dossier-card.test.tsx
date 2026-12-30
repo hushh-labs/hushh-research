@@ -239,7 +239,7 @@ describe("RiaProfileSection dossier row", () => {
     async (status) => {
       await renderWithDossier({ status });
       await waitFor(() =>
-        expect(screen.getByText("Preparing your dossier…")).toBeTruthy(),
+        expect(screen.getByText("Preparing your dossier")).toBeTruthy(),
       );
       expect(screen.queryByTestId("ria-dossier-toggle")).toBeNull();
       expect(screen.queryByTestId("ria-dossier-retry")).toBeNull();
@@ -302,13 +302,13 @@ describe("RiaProfileSection dossier row", () => {
 
     expect(mocks.riaService.retryDossier).toHaveBeenCalledWith("tok");
     await waitFor(() =>
-      expect(screen.getByText("Preparing your dossier…")).toBeTruthy(),
+      expect(screen.getByText("Preparing your dossier")).toBeTruthy(),
     );
     expect(screen.queryByText("Couldn't build it.")).toBeNull();
   });
 
   // The read is also what revives a poll the backend lost when its Cloud Run
-  // instance went idle, so a card left on "Preparing…" must keep reading.
+  // instance went idle, so a card left on "Preparing" must keep reading.
   it("keeps reading while the scan is in flight, and stops once it lands", async () => {
     vi.useFakeTimers();
     try {

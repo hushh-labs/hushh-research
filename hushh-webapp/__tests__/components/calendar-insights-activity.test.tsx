@@ -338,8 +338,8 @@ describe("Calendar Insights page", () => {
     mocks.mail.mockReturnValue(new Promise(() => undefined));
     workspace({ followupsAvailable: true });
     const heading = screen.getByRole("button", { name: "Tasks for you" });
-    expect(heading.closest("[data-calendar-summary]")).toHaveTextContent("Tasks for you" + "Checking…");
-    expect(heading.closest("[data-calendar-summary]")!.querySelector('[role="status"]')).toBeNull();
+    expect(heading.closest("[data-calendar-summary]")).toHaveTextContent("Tasks for you" + "Checking");
+    expect(heading.closest("[data-calendar-summary]")!.querySelector('[role="status"]')).toHaveTextContent(/^Checking$/);
   });
 
   it("does not claim there is nothing to do while Mail is still catching up", async () => {

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -38,6 +39,7 @@ import { oneTypeClass } from "@hushh/morphy/tokens/one-typography";
 import { ApiService } from "@/lib/services/api-service";
 import { snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { MediumRowLabel, SectionLabel } from "@/components/app-ui/typography";
@@ -68,15 +70,15 @@ const repeatLabels: Record<ScheduledTask["repeat"], string> = {
 };
 
 const controlLabels: Record<ScheduleControl, { pending: string; success: string }> = {
-  pause: { pending: "Pausing task…", success: "Task paused" },
-  resume: { pending: "Scheduling task…", success: "Task scheduled" },
-  cancel: { pending: "Cancelling task…", success: "Task cancelled" },
-  skip_next: { pending: "Skipping next run…", success: "Next run skipped" },
-  run_now: { pending: "Requesting a run…", success: "Run requested" },
-  reschedule_next: { pending: "Changing the next run…", success: "Next run time updated" },
-  skip_occurrence: { pending: "Skipping the selected run…", success: "Run skipped" },
-  reschedule_occurrence: { pending: "Moving the selected run…", success: "Run time updated" },
-  approve_again: { pending: "Approving…", success: "Approved" },
+  pause: { pending: "Pausing task", success: "Task paused" },
+  resume: { pending: "Scheduling task", success: "Task scheduled" },
+  cancel: { pending: "Cancelling task", success: "Task cancelled" },
+  skip_next: { pending: "Skipping next run", success: "Next run skipped" },
+  run_now: { pending: "Requesting a run", success: "Run requested" },
+  reschedule_next: { pending: "Changing the next run", success: "Next run time updated" },
+  skip_occurrence: { pending: "Skipping the selected run", success: "Run skipped" },
+  reschedule_occurrence: { pending: "Moving the selected run", success: "Run time updated" },
+  approve_again: { pending: "Approving", success: "Approved" },
 };
 
 export function runSummary(run: ScheduledRun): string {
@@ -116,6 +118,8 @@ export function useScheduledTasksModel(
   const [busy, setBusy] = useState("");
   const [placementMessage, setPlacementMessage] = useState("");
   const [readRevision, setReadRevision] = useState(0);
+  // The last list stays while a new read runs. Its controls wait for the live client.
+  const savedStatus = useSealedDisplay(visible ? ownerId : null, "scheduled-work", review?.status);
   const active = useRef(false);
   const work = useRef<AbortController | null>(null);
   const close = () => {
@@ -269,7 +273,7 @@ export function useScheduledTasksModel(
     setReview(null);
     setReadRevision(value => value + 1);
   };
-  return { open, changeOpen, close, client: review?.client, status: review?.status ?? null, message, checking, busy, placementMessage, control, refresh };
+  return { open, changeOpen, close, client: review?.client, status: review?.status ?? (message || placementMessage ? null : savedStatus), message, checking, busy, placementMessage, control, refresh };
 }
 
 function OwnerScheduledTasksPanel({ ownerId }: { ownerId: string }) {
@@ -330,7 +334,7 @@ export function ScheduledRunActions({ task, model }: {
   model: ReturnType<typeof useScheduledTasksModel>;
 }) {
   const { busy, checking, client, control, status } = model;
-  const disabled = checking || Boolean(busy);
+  const disabled = checking || Boolean(busy) || !client;
   const scheduled = task.state === "scheduled" && !task.run_now_pending;
   const recurring = scheduled && task.repeat !== "once" &&
     (task.capability === FILE_ORGANIZATION_TEMPLATE || task.capability === ONE_TASK_TEMPLATE);
@@ -415,11 +419,12 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
   onOpen?: (id: string) => void;
 }) {
   const [creating, setCreating] = useState(false);
-  if (!areScheduledTasksAvailable()) return null;
   const { open, changeOpen, close, client, status, message, checking, busy, placementMessage, refresh } = model;
-  const title = inTasks ? "Scheduled work" : "Scheduled tasks";
   const ordered = [...(status?.tasks ?? [])].sort((a, b) => a.next_run_at - b.next_run_at);
   const tasks = preferredScheduledTasks(ordered, selectedId);
+  const list = useLongList(tasks.length, `${inline ? "inline" : open ? "open" : "closed"}:${selectedId ?? ""}`);
+  if (!areScheduledTasksAvailable()) return null;
+  const title = inTasks ? "Scheduled work" : "Scheduled tasks";
   const canScheduleFile = inline && status?.available && status.templates.includes(FILE_ORGANIZATION_TEMPLATE);
   const canScheduleAgent = areScheduledTasksAvailable() &&
     status?.available && status.templates.includes(ONE_TASK_TEMPLATE);
@@ -464,7 +469,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
 
   const rows = tasks.length > 0 && (
     <ul className="divide-y divide-border/60" aria-busy={checking}>
-      {tasks.map(task => (
+      {tasks.slice(0, list.count).map(task => (
         <li key={task.id}>
           {onOpen ? (
             <button
@@ -502,7 +507,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
       {placementMessage && <p role="status" className="text-sm text-muted-foreground">{placementMessage}</p>}
       {checking && !status && (
         <p role="status" className="text-sm text-muted-foreground">
-          Loading scheduled work...
+          Loading scheduled work
         </p>
       )}
       {status && !status.available && (
@@ -519,6 +524,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
         <p role="status" className="text-sm text-muted-foreground">This scheduled task wasn’t found.</p>
       ) : null}
       {inline && rows ? <SurfaceInset className="p-0">{rows}</SurfaceInset> : rows}
+      <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
     </>
   );
   const creationDialog = (creating && canScheduleAgent && client && status && (
@@ -552,8 +558,8 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
           variant="pill"
           aria-label={title}
           title={title}
-          className="h-11 min-w-11 shrink-0 !border-transparent !bg-transparent !p-0 !shadow-none hover:!bg-transparent"
-          contentClassName="h-8 min-w-8 gap-1.5 rounded-full border border-black/[0.06] bg-black/[0.04] px-0 text-foreground/85 backdrop-blur-md shadow-[inset_0_1px_2px_rgba(0,0,0,0.02)] transition-colors duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-black/[0.07] [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:text-foreground dark:border-white/[0.08] dark:bg-white/[0.06] dark:[@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-white/[0.11] min-[520px]:px-3"
+          className="h-auto min-h-11 min-w-11 shrink-0 !border-transparent !bg-transparent !p-0 !shadow-none hover:!bg-transparent"
+          contentClassName="h-auto min-h-8 min-w-8 gap-1.5 rounded-full border border-black/[0.06] bg-black/[0.04] px-0 text-foreground/85 backdrop-blur-md shadow-[inset_0_1px_2px_rgba(0,0,0,0.02)] transition-colors duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-black/[0.07] [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:text-foreground dark:border-white/[0.08] dark:bg-white/[0.06] dark:[@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-white/[0.11] min-[520px]:px-3"
           rippleClassName="inset-[6px] rounded-full min-[520px]:inset-x-0"
           data-voice-control-id={inTasks ? undefined : "one_scheduled_tasks"}
         >

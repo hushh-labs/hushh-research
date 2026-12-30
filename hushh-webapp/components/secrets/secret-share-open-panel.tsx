@@ -270,7 +270,7 @@ export function SecretShareOpenPanel({ shareId }: { shareId: string }) {
             disabled={busy || hasKey !== true}
             onClick={() => void handleReveal()}
           >
-            {busy ? "Decrypting…" : "Reveal shared secret"}
+            {busy ? "Decrypting" : "Reveal shared secret"}
           </Button>
         </div>
       )}

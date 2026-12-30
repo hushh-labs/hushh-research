@@ -131,7 +131,7 @@ export function HostedDocumentReader({ session, requestId }: { session: Document
   const announced = useRef(new Set<string>());
   return <section className="min-w-0 space-y-4" aria-label="Protected documents">
     <HelperText>The owner can see access activity and approximate network country when available. Downloaded copies cannot be recalled.</HelperText>
-    {busy ? <HelperText role="status">Opening protected copy…</HelperText> : null}
+    {busy ? <HelperText role="status">Opening protected copy</HelperText> : null}
     {error ? <HelperText role="alert">{error}</HelperText> : null}
     {error?.includes("supported browser") && protectedDocumentUrl(requestId) ? <Button asChild size="compact"><a href={protectedDocumentUrl(requestId)!} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Open protected link in browser</a></Button> : null}
     {error?.includes("key") ? <Button data-voice-control-id="document-hosting-recovery-request" size="compact" disabled={busy} onClick={() => {

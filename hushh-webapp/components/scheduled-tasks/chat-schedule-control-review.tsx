@@ -25,7 +25,7 @@ const CANCELLABLE_STATES = new Set<ScheduledTask["state"]>([
   "needs_review",
 ]);
 
-const CONTROL_PROGRESS = { pause: "Pausing…", resume: "Resuming…", cancel: "Cancelling…" } as const;
+const CONTROL_PROGRESS = { pause: "Pausing", resume: "Resuming", cancel: "Cancelling" } as const;
 type ControlOperation = keyof typeof CONTROL_PROGRESS;
 
 export function ChatScheduleControlReview({
@@ -167,7 +167,7 @@ export function ChatScheduleControlReview({
   }
 
   return <section aria-label={label} className="my-3 max-w-xl space-y-2 text-sm">
-    {error ? <p role="alert">{error}</p> : !status ? <p role="status">Checking scheduled runs…</p> :
+    {error ? <p role="alert">{error}</p> : !status ? <p role="status">Checking scheduled runs</p> :
       task && viewing ? <>
         <p className="font-medium">{task.title}</p>
         <ScheduledRunInformation task={task} renderResult={renderResult} />

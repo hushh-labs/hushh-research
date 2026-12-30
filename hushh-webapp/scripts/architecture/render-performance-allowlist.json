@@ -5,7 +5,7 @@
       "lib/ui/page-marks.ts": 1
     },
     "root-custom-property-write": {
-      "components/app-ui/app-bottom-shell.tsx": 6,
+      "components/app-ui/app-bottom-shell.tsx": 4,
       "components/navbar.tsx": 1
     },
     "transition-geometric": {

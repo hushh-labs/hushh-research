@@ -218,6 +218,7 @@ export const HushhKeychain = {
 // Mutations are outside this fixture; keep their cold resource imports out of
 // its synthetic auth/PKM/Plaid boundaries and reject an unexpected write.
 export const CacheSyncService = {
+  availableScopesCacheKey: (userId: string) => `fixture-scopes:${userId}`,
   onFeedChanged(_userId: string): never {
     throw new Error("Feed mutations are not admitted in the read-only Connections layout fixture");
   },

@@ -443,7 +443,7 @@ function FeedNotificationCard({ userId }: { userId: string }) {
             role={isBusy ? "status" : undefined}
             className="text-[12px] font-medium leading-[16px] text-[color:var(--app-primary-label)]"
           >
-            {isBusy ? "Reconnecting notifications…" : message}
+            {isBusy ? "Reconnecting notifications" : message}
           </p>
           {isMultiLineDenied ? (
             <ol
@@ -469,7 +469,7 @@ function FeedNotificationCard({ userId }: { userId: string }) {
             disabled={isBusy}
             onClick={() => void enable()}
           >
-            {isBusy ? "Retrying…" : actionLabel}
+            {isBusy ? <span role="status">Retrying</span> : actionLabel}
           </Button>
         ) : null}
         <button

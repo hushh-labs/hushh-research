@@ -18,9 +18,8 @@ import { OnePresenceAvatar, resolveOnePresenceState } from "../../components/age
 import { DriveRecentSharing } from "../../components/agent/drive-background-search";
 import { AgentHistorySidebar } from "../../components/agent/agent-history-sidebar";
 import type { AgentChatConversation } from "../../lib/services/agent-chat-client";
+import { AgentGetAppPrompt } from "../../components/agent/agent-get-app-prompt";
 import { HistoryConnectorsPage } from "../../components/agent/history-connectors-page";
-// Standalone legacy drawer/provider coverage. Chat's actual footer destination
-// is verified with ProfilePane in profile-legal-connectors.layout.spec.ts.
 import { registerChatConnectorRecoveryHost } from "../../lib/agent/drive-oauth-chat-recovery";
 import { ProfileConnectorsSection } from "../../components/profile/profile-connectors-section";
 import { ShellActionSurface } from "../../components/app-ui/shell-action-surface";
@@ -236,6 +235,9 @@ function Fixture() {
   Object.assign(window, { __setHistoryGestureEnabled: setGestureEnabled });
   const [mode, setMode] = useState<ConnectionsDrawerMode>("chats");
   const [external, setExternal] = useState(false);
+  const [getAppOpen, setGetAppOpen] = useState(false);
+  const legacy = document.documentElement.dataset.legacySharedConnectors === "true";
+  const offerGetApp = !legacy && !document.documentElement.classList.contains("native-ios");
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState(1);
   const [oneProfileOpen, setOneProfileOpen] = useState(false);
@@ -332,10 +334,12 @@ function Fixture() {
             hideCloseButton={false}
             mode="mobile"
             className="h-full w-full"
-            onOpenConnectors={trigger => { triggerRef.current = trigger; setMode("connections"); }}
+            onOpenConnectors={legacy ? trigger => { triggerRef.current = trigger; setMode("connections"); } : undefined}
+            onGetApp={offerGetApp ? () => { changeOpen(false); setGetAppOpen(true); } : undefined}
+            getAppOpen={getAppOpen}
           />
         }
-        connections={
+        connections={legacy ? (
           <HistoryConnectorsPage
             native={false}
             owner="fixture-owner"
@@ -345,8 +349,10 @@ function Fixture() {
             onClose={() => changeOpen(false)}
             onExternalModalChange={setExternal}
           />
-        }
+        ) : null}
       />
+      {offerGetApp && <AgentGetAppPrompt open={getAppOpen} onOpenChange={setGetAppOpen}
+        presentation="sheet" returnFocusRef={triggerRef} />}
       <section ref={transcriptRef} inert={open} data-gesture-body className="flex min-h-0 flex-1 touch-pan-y flex-col p-4">
         <ChatConnectCards />
         <p>Conversation one</p>
@@ -366,14 +372,18 @@ function Fixture() {
 const root = createRoot(document.getElementById("root")!);
 root.render(<Fixture />);
 // Profile's shipped Connectors section inside its shipped reading-width shell.
-Object.assign(window, {
-  __renderConnectorsSettingsPage: () => root.render(
+function ConnectorsSettingsPage() {
+  const [connector, setConnector] = useState<string | null>(null);
+  return (
     <AppPageShell as="main" width="reading" fitContent>
       <SettingsPresentationProvider density="compact">
-        <ProfileConnectorsSection connectorId={null} onConnectorChange={() => undefined} />
+        <ProfileConnectorsSection connectorId={connector} onConnectorChange={setConnector} />
       </SettingsPresentationProvider>
     </AppPageShell>
-  ),
+  );
+}
+Object.assign(window, {
+  __renderConnectorsSettingsPage: () => root.render(<ConnectorsSettingsPage />),
 });
 // The Gmail callback's settlement, built from the same exported helpers the
 // real /one/profile/gmail/oauth/return page uses.

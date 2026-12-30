@@ -304,7 +304,7 @@ export function StockQuoteHeader({
             flash === "down" && "bg-rose-500/15 text-rose-700 dark:text-rose-300",
           )}
         >
-          {usable(price) ? formatNativeCurrency(price, currency) : loading ? "Loading quote…" : "Unavailable"}
+          {usable(price) ? formatNativeCurrency(price, currency) : loading ? "Loading quote" : "Unavailable"}
         </p>
         {usable(price) && typeof change === "number" && Number.isFinite(change) ? (
           <p

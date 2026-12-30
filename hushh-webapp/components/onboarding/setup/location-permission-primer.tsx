@@ -105,7 +105,7 @@ export function LocationPermissionPrimerGate({
             onClick={() => void allow()}
             data-testid="location-permission-primer-allow"
           >
-            {phase === "asking" ? "Waiting…" : "Allow"}
+            {phase === "asking" ? "Waiting" : "Allow"}
           </Button>
           <Button
             type="button"

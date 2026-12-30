@@ -171,7 +171,7 @@ export function RedeemAction({ wallet, redeem, "data-voice-control-id": voiceCon
       {shown ? <Button data-consent-role="compact-action" type="button" size="standard" data-voice-control-id={voiceControlId}
         disabled={busy || refreshing || wallet.failed || !data || data.live.held || (newRedemption && (redeemAmount < 1 || Boolean(cashOutBlocked) || !fresh)) || Boolean(unsettled && !unsettled.clientRequestId && !retryIntent)}
         onClick={() => void redeem.redeem()}>
-        {busy ? "Sending…" : refreshing || awaitingWallet ? "Updating balance…" : !newRedemption ? "Check transfer" : `Redeem ${money(redeemAmount)}`}
+        {busy ? "Sending" : refreshing || awaitingWallet ? "Updating balance" : !newRedemption ? "Check transfer" : `Redeem ${money(redeemAmount)}`}
       </Button> : null}
       {scopeLine ? <HelperText className="profile-account-note tabular-nums">{scopeLine}</HelperText> : null}
       {reason ? <div><HelperText role={openTransferUnreadable ? "status" : undefined} className="profile-account-note">{reason}</HelperText>

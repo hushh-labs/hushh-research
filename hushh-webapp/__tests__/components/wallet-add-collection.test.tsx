@@ -113,10 +113,9 @@ describe("Wallet Add collection", () => {
     try {
       const host = screen.getByTestId("deck-host");
       const collection = screen.getByTestId("wallet-add-collection");
-      const stack = screen.getByTestId("wallet-add-stack");
       collection.style.transform = "none";
       Object.defineProperty(host, "clientWidth", { configurable: true, value: 360 });
-      const observer = observers.find(candidate => candidate.targets.includes(stack))!;
+      const observer = observers.find(candidate => candidate.targets.includes(host))!;
       const before = collection.style.getPropertyValue("--wallet-deck-max-width");
       act(() => { observer.notify(); observer.notify(); });
       // Writing here resizes observed ancestors during the same delivery and
@@ -131,6 +130,72 @@ describe("Wallet Add collection", () => {
       expect(collection.style.getPropertyValue("--wallet-deck-max-width")).toBe("360.00px");
     } finally {
       view.unmount();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("RANK #4: observes only host parent and chrome (never stack or DOM ancestors) and skips sub-0.5px max-width rewrites", () => {
+    vi.useFakeTimers();
+    const observers: Array<{ notify: () => void; targets: Element[] }> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      entry: (typeof observers)[number];
+      constructor(notify: () => void) { this.entry = { notify, targets: [] }; observers.push(this.entry); }
+      observe(target: Element) { this.entry.targets.push(target); }
+      disconnect() {}
+      unobserve() {}
+    });
+    const chrome = document.createElement("div");
+    chrome.setAttribute("data-app-bottom-shell", "true");
+    vi.spyOn(chrome, "getBoundingClientRect").mockReturnValue({
+      top: 800,
+      bottom: 844,
+      left: 0,
+      right: 390,
+      width: 390,
+      height: 44,
+      x: 0,
+      y: 800,
+      toJSON: () => ({}),
+    } as DOMRect);
+    document.body.appendChild(chrome);
+    const view = render(
+      <div data-testid="outer-ancestor">
+        <div data-testid="deck-host">
+          <WalletAddCollection {...props} cards={cards.slice(0, 3)} scrollReveal />
+        </div>
+      </div>,
+    );
+    try {
+      const outer = screen.getByTestId("outer-ancestor");
+      const host = screen.getByTestId("deck-host");
+      const collection = screen.getByTestId("wallet-add-collection");
+      const stack = screen.getByTestId("wallet-add-stack");
+      const observer = observers.find(candidate => candidate.targets.includes(host));
+      expect(observer).toBeDefined();
+      expect(observer!.targets).toContain(host);
+      expect(observer!.targets).toContain(chrome);
+      expect(observer!.targets).not.toContain(stack);
+      expect(observer!.targets).not.toContain(collection);
+      expect(observer!.targets).not.toContain(outer);
+      expect(observer!.targets).not.toContain(document.body);
+      expect(observer!.targets).not.toContain(document.documentElement);
+
+      Object.defineProperty(host, "clientWidth", { configurable: true, value: 360 });
+      act(() => { observer!.notify(); vi.advanceTimersByTime(20); });
+      expect(collection.style.getPropertyValue("--wallet-deck-max-width")).toBe("360.00px");
+
+      const setPropSpy = vi.spyOn(collection.style, "setProperty");
+      Object.defineProperty(host, "clientWidth", { configurable: true, value: 360.3 });
+      act(() => { observer!.notify(); vi.advanceTimersByTime(20); });
+      expect(setPropSpy).not.toHaveBeenCalled();
+
+      Object.defineProperty(host, "clientWidth", { configurable: true, value: 361 });
+      act(() => { observer!.notify(); vi.advanceTimersByTime(20); });
+      expect(setPropSpy).toHaveBeenCalledWith("--wallet-deck-max-width", "361.00px");
+    } finally {
+      view.unmount();
+      chrome.remove();
       vi.unstubAllGlobals();
       vi.useRealTimers();
     }

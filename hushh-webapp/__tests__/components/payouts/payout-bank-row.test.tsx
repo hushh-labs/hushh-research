@@ -210,7 +210,7 @@ describe("document payout account", () => {
     state.token = "second-owner";
     rerender(<DocumentPayoutAccountCard />);
     expect(screen.queryByText("Bank linked")).toBeNull();
-    expect(screen.getByText("Checking…")).toBeVisible();
+    expect(screen.getByText("Checking")).toBeVisible();
     await act(async () => { resolveSecond({ account: null }); });
     await waitFor(() => expect(screen.getByRole("button", { name: "Link bank" })).toBeEnabled());
   });
@@ -435,7 +435,7 @@ describe("payout bank rows", () => {
     expect(await screen.findByText("In review")).toBeVisible();
     // Nothing to verify while Stripe reviews, so the step opens the bank row's Manage.
     act(() => { actions.current!.verifyDetails(); });
-    expect(screen.getByRole("button", { name: /^Manage bank/ })).toHaveTextContent("Opening…");
+    expect(screen.getByRole("button", { name: /^Manage bank/ })).toHaveTextContent("Opening");
     // A second tap while it opens does nothing, as on the row.
     act(() => { actions.current!.manageBank(); });
     await waitFor(() => expect(state.popup.location.replace).toHaveBeenCalledExactlyOnceWith("https://stripe.com/express/acct_owner/login_token"));

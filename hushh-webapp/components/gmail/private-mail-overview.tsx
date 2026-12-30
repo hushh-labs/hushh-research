@@ -644,7 +644,7 @@ export function PrivateMailOverview({
         <p role="status" className={styles.note}>
           One could not read your saved choices. Items you put away may appear again.
           <button type="button" className={styles.link} disabled={session.decisionsRetrying} onClick={session.retryChoices}>
-            {session.decisionsRetrying ? "Trying again…" : "Try again"}
+            {session.decisionsRetrying ? "Trying again" : "Try again"}
           </button>
         </p>
       ) : null}
@@ -694,7 +694,7 @@ export function PrivateMailOverview({
             <AlertDialogCancel size="action" disabled={deleteBusy}>Cancel</AlertDialogCancel>
             <Button type="button" size="flow" variant="destructive" onClick={() => void moveToTrash()}
               disabled={deleteBusy || !deleteTarget || trashBlocked.has(deleteTarget.evidence.sourceId)}>
-              {deleteBusy ? "Moving to Trash…" : "Move to Trash"}
+              {deleteBusy ? "Moving to Trash" : "Move to Trash"}
             </Button>
           </AlertDialogFooter>
         </TaskAlertDialogContent>

@@ -412,7 +412,7 @@ test.describe("connect sticky header", () => {
               background-color: #ffffff;
             }
           </style><link rel="stylesheet" href="fixture.css"></head><body>
-            <div data-app-shell-root="true" style="--top-inset:0px;--top-systembar-row-gap:4px;--top-bar-h:56px;--top-tabs-total:0px;--top-fade-active:22px;--top-shell-reserved-height:60px;--top-shell-extension-h:0px;--app-top-content-offset:92px;">
+            <div data-app-shell-root="true" style="--top-inset:0px;--top-systembar-row-gap:4px;--top-bar-h:56px;--top-tabs-total:0px;--top-fade-active:22px;--top-shell-reserved-height:60px;--app-top-content-offset:92px;">
               <div data-app-top-bar style="position:fixed;inset-inline:0;top:0;z-index:50;height:var(--top-shell-reserved-height);">
                 <div data-testid="top-bar-route-extension" style="position:absolute;inset-inline:0;top:var(--top-shell-reserved-height);">
                   <div data-top-bar-extension-content="true" class="pt-1 w-full">

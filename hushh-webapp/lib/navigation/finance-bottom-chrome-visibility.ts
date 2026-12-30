@@ -136,6 +136,11 @@ export function onContentScroll(y: number, maxScrollY?: number): void {
   onScroll(clampedY, maxScrollY);
 }
 
+/** Rows above changed height: the next gesture measures from here, and nothing moves now. */
+export function followKaiBottomChromeLayoutShift(y: number, maxScrollY?: number): void {
+  if (state.initialized) state.lastY = clampScrollToBounds(y, maxScrollY);
+}
+
 const handleScroll = () => {
   const metrics = readActiveScrollMetrics();
   onContentScroll(metrics.y, metrics.maxScrollY);

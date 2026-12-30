@@ -188,7 +188,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
       </div>
     ) : null;
   };
-  const status = !asking ? "" : found?.failed ? "Couldn’t load suggestions." : !found ? "Searching…"
+  const status = !asking ? "" : found?.failed ? "Couldn’t load suggestions." : !found ? "Searching"
     : [
       found.missed.length ? `Couldn’t search ${found.missed.map(nameOf).join(" or ")}.` : "",
       nothing ? `No emails found.${isPlainSearch(typed) ? " Search looks for whole words." : ""}` : "",

@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
+import { useSealedDisplay, useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Guards vault data: sealed screen copies come back only to their owner, only as old, and never after a lock or a removal. */
@@ -86,6 +86,28 @@ describe("last copies", () => {
       expect(offline.result.current).toBeNull();
     } finally {
       offline.unmount();
+      publishValidatedAuthSessionOwner(null);
+    }
+  });
+
+  it("keeps an unlocked-only display off the device and ends it with the unlock", async () => {
+    const owner = "owner-a";
+    publishValidatedAuthSessionOwner(owner);
+    const mount = (live: string[] | null) => renderHook(
+      ({ value }) => useUnlockedDisplay(owner, "circles", value), { initialProps: { value: live } },
+    );
+    await startLastCopies(owner, "key-a");
+    mount(["family"]).unmount();
+    await flush();
+    expect(copies()).toHaveLength(0);
+    const again = mount(null);
+    try {
+      expect(again.result.current).toEqual(["family"]);
+      act(() => advanceVaultSessionEpoch());
+      await act(() => startLastCopies(owner, "key-a"));
+      expect(again.result.current).toBeNull();
+    } finally {
+      again.unmount();
       publishValidatedAuthSessionOwner(null);
     }
   });

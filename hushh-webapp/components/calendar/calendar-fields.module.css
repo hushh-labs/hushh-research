@@ -3,12 +3,12 @@
 .control { position: relative; min-width: 0; }
 /* Many guests scroll inside the box, so the dialog does not keep growing. */
 .box { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; max-height: 158px; overflow-y: auto; overscroll-behavior: contain; padding: 4px 44px 4px 12px; border: 1px solid var(--app-separator); border-radius: 22px; background: var(--app-secondary-surface); cursor: text; }
-.picker .box input { flex: 1; min-width: 140px; min-height: 34px; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--app-label); font-size: 14px; font-weight: 400; text-overflow: ellipsis; }
+.picker .box input { flex: 1; min-width: 140px; min-height: 34px; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--app-label); font-size: 14px; font-weight: 400; }
 .arrow { position: absolute; right: 2px; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: transparent; color: var(--app-secondary-label); }
 .arrow svg { width: 18px; height: 18px; }
 
 .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 2px 2px 3px; border: 1px solid var(--app-separator); border-radius: 999px; background: var(--app-card-surface-default-solid); color: var(--app-label); font-size: 14px; line-height: 20px; }
-.chip > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip > span:nth-child(2) { min-width: 0; white-space: normal; overflow-wrap: break-word; }
 .chip button { position: relative; display: grid; flex: none; place-items: center; width: 28px; height: 28px; border: 0; background: transparent; color: var(--app-secondary-label); }
 /* A 44px touch area around a small mark, without growing the chip. */
 .chip button::after { content: ""; position: absolute; inset: -8px; }

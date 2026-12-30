@@ -38,7 +38,7 @@ function MemoryWorkspace() {
     soul: model, homeSearchQuery: "", setHomeSearchQuery() {},
     metadata: {}, bootstrapLoading: false, bootstrapError: null,
     memoryCards: [], memoryCardsLoading: false, memoryCardsLoadError: null,
-    categories: [], trimmedQuery: "", searchResults: [],
+    categories: [], sharingCategories: [], trimmedQuery: "", searchResults: [],
     matchedCategories: [], visibleMetadataDomains: [], sharingManifests: {},
     sharingManifestsLoading: false, sharingActionKey: null, ownerId: "synthetic-owner",
     exportBusy: false, exportStatus: null, exportError: null,

@@ -25,7 +25,7 @@ describe("Memory route admission", () => {
     route.pathname = "/one/pkm/location/";
     view.rerender(<PkmNaturalPanel view="location" />);
     expect(screen.queryByTestId("memory-workspace")).toBeNull();
-    expect(screen.getByText("Opening Memory…")).toBeInTheDocument();
+    expect(screen.getByText("Opening Memory")).toBeInTheDocument();
   });
 
   it("redirects legacy /one/pkm/recent links cleanly to /one/pkm", () => {

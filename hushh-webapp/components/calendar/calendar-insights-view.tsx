@@ -92,10 +92,10 @@ export function CalendarInsightsView({
   period: TaskPeriod; onPeriod: (value: TaskPeriod) => void; onOpenTasks: () => void;
   onLoadMore?: () => void; onClearFilters?: () => void;
 }) {
-  const meetings = (count: number) => count === 0 ? (filesChecking ? "Checking…" : "No meetings yet") : noun(count, "meeting");
+  const meetings = (count: number) => count === 0 ? (filesChecking ? "Checking" : "No meetings yet") : noun(count, "meeting");
   const taskTitle = openCount ? `${noun(openCount, "task")} for you` : followupsChecking ? "Tasks for you" : "No open tasks";
   const dueLabel = dueToday ? `${dueToday} due today` : "Nothing due today";
-  const taskDetail = !followupsChecking ? dueLabel : openCount ? `${dueToday} due today · Checking for more…` : "Checking…";
+  const taskDetail = !followupsChecking ? dueLabel : openCount ? `${dueToday} due today · Checking for more` : "Checking";
   const canToggle = total > 0 || canLoadEarlier;
   const pastTop = useRef<HTMLElement | null>(null);
   // The list changes under the reader's thumb on every page: bring its top back into view.
@@ -132,12 +132,12 @@ export function CalendarInsightsView({
         <button type="button" className={styles.tile} data-kind="notes" onClick={onOpenNotes} aria-label={`Notes, ${meetings(notesCount)}`}>
           <CalendarNotesIllustration />
           <span className={styles.tileTitle}>Notes</span>
-          <span className={styles.tileCount}>{meetings(notesCount)}</span>
+          <span role={filesChecking ? "status" : undefined} className={styles.tileCount}>{meetings(notesCount)}</span>
         </button>
         <button type="button" className={styles.tile} data-kind="recordings" onClick={onOpenRecordings} aria-label={`Recordings, ${meetings(recordingsCount)}`}>
           <CalendarRecordingsIllustration />
           <span className={styles.tileTitle}>Recordings</span>
-          <span className={styles.tileCount}>{meetings(recordingsCount)}</span>
+          <span role={filesChecking ? "status" : undefined} className={styles.tileCount}>{meetings(recordingsCount)}</span>
         </button>
       </div>
     <section className={styles.past} aria-labelledby="insights-past-meetings" ref={pastTop}>
@@ -153,7 +153,7 @@ export function CalendarInsightsView({
         {FILTERS.map(value => <button type="button" key={value} aria-pressed={value === filter}
           onClick={() => onFilter(value)}>{value}</button>)}
       </div>
-      {historyChecking && !total ? <p className={styles.status} role="status">Checking past meetings…</p> : null}
+      {historyChecking && !total ? <p className={styles.status} role="status">Checking past meetings</p> : null}
       {!historyChecking && !total ? (
         <div className={styles.emptyBox}>
           <p className={styles.status}>{emptyText}</p>
@@ -170,7 +170,7 @@ export function CalendarInsightsView({
       </div>)}
       {onLoadMore && (shown < total || canLoadEarlier) ? (
         <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary} ${styles.loadMoreBtn}`} disabled={earlierBusy} onClick={onLoadMore}>
-          {earlierBusy ? "Checking…" : shown < total ? `Load more (${total - shown} remaining)` : "Load earlier meetings"}
+          {earlierBusy ? <span role="status">Checking</span> : shown < total ? `Load more (${total - shown} remaining)` : "Load earlier meetings"}
         </MorphyButton>
       ) : paging ? <nav className={styles.pager} aria-label="Past meetings pages">
         <p className={styles.pagerCount} role="status">Showing {paging.from}–{paging.to} of {total} {total === 1 ? "meeting" : "meetings"}</p>

@@ -150,7 +150,7 @@ export function SecretFragmentLinkShare({
           disabled={disabled || busy}
           onClick={() => void handleCreateLink()}
         >
-          {busy ? "Creating…" : "Create private link"}
+          {busy ? "Creating" : "Create private link"}
         </Button>
         <Button
           type="button"
@@ -179,7 +179,7 @@ export function SecretFragmentLinkShare({
                 key={share.share_id}
                 className="flex items-center justify-between gap-2 px-3 py-2"
               >
-                <span className="truncate text-muted-foreground">
+                <span className="break-words text-muted-foreground">
                   {labelStatus} · {share.view_count}/{share.max_views} views
                 </span>
                 {share.status === "active" ? (

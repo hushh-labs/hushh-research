@@ -393,7 +393,7 @@ export function VaultLockGuard({ children }: VaultLockGuardProps) {
   // Auth validation is the outer security boundary. A cached in-memory vault
   // must never bypass it while a foreground/deletion check is in progress.
   if (authLoading) {
-    return sessionHold("session", "Checking session...");
+    return sessionHold("session", "Checking session");
   }
 
   // An ordinary network/backend outage cannot prove that a remotely deleted
@@ -411,7 +411,7 @@ export function VaultLockGuard({ children }: VaultLockGuardProps) {
 
   if (isVaultUnlocked) {
     if (ownerTokenStatus === "renewing") {
-      return sessionHold("reconnect", "Reconnecting securely...");
+      return sessionHold("reconnect", "Reconnecting securely");
     }
     if (ownerTokenStatus !== "valid") {
       return renderSessionGate(<SessionVerificationRecovery
@@ -432,10 +432,10 @@ export function VaultLockGuard({ children }: VaultLockGuardProps) {
       holdRouteForNativeTest ||
       (isNativePlatform && !nativeAuthGraceElapsed)
     ) {
-      return <HushhLoader stage="session" label="Restoring reviewer session..." />;
+      return <HushhLoader stage="session" label="Restoring reviewer session" />;
     }
     return (
-      <HushhLoader stage="redirect" label="Redirecting to login..." holdThroughNavigation />
+      <HushhLoader stage="redirect" label="Redirecting to login" holdThroughNavigation />
     );
   }
 
@@ -453,7 +453,7 @@ export function VaultLockGuard({ children }: VaultLockGuardProps) {
   }
 
   if (hasVault === null) {
-    return <HushhLoader stage="vault" label="Checking vault..." />;
+    return <HushhLoader stage="vault" label="Checking vault" />;
   }
 
   if (hasVault === false) {
@@ -465,7 +465,7 @@ export function VaultLockGuard({ children }: VaultLockGuardProps) {
     if (bootstrapState === "vault_error" || bootstrapState === "auth_error") {
       // Fall through to passphrase-only unlock dialog below.
     } else {
-      return <HushhLoader stage="vault" label="Preparing vault access…" />;
+      return <HushhLoader stage="vault" label="Preparing vault access" />;
     }
   }
 

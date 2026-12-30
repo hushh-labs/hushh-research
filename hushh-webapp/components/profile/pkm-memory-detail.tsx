@@ -45,7 +45,7 @@ export type MemorySharingPosture = "private" | "consent_required" | null;
 function sharingRowValue(state: MemorySharingState): string {
   switch (state) {
     case "loading":
-      return "Checking…";
+      return "Checking";
     case "shared":
       return "Shared";
     case "unavailable":
@@ -164,7 +164,7 @@ export function PkmMemoryDetail({
           onClick={() => changeSharingOpen(true)}
           ariaLabel="Open sharing settings"
           trailing={
-            <span data-pkm-helper="true" className="flex items-center gap-1 text-[15px] text-muted-foreground">
+            <span role="status" data-pkm-helper="true" className="flex items-center gap-1 whitespace-nowrap text-[15px] text-muted-foreground">
               {sharingRowValue(sharingState)}
               <ChevronRight className="h-4 w-4 text-muted-foreground/60" aria-hidden />
             </span>
@@ -319,7 +319,7 @@ export function PkmMemoryDetail({
           {sharingBusy ? (
             <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-              Updating sharing choices…
+              Updating sharing choices
             </p>
           ) : null}
           {sharingError ? <p className="text-sm text-destructive">{sharingError}</p> : null}

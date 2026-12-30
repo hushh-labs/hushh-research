@@ -75,15 +75,23 @@
   width: 100%;
   border: 0;
   border-radius: 999px;
-  background: var(--app-accent);
-  color: var(--app-accent-fg, #ffffff);
+  background: color-mix(in srgb, var(--app-accent) 80%, #000);
+  color: #ffffff;
   font-size: var(--one-type-caption-size);
   line-height: 18px;
   font-weight: 550;
   padding: 14px 24px;
 }
 .primary:hover:not(:disabled) {
-  background: var(--app-accent-hover, color-mix(in srgb, var(--app-accent) 88%, #000));
+  background: color-mix(in srgb, var(--app-accent) 72%, #000);
+}
+:global(html[data-accent="gold"].dark) .primary {
+  background: var(--app-accent);
+  color: var(--app-accent-fg);
+}
+:global(html[data-accent="gold"].dark) .primary:hover:not(:disabled) {
+  background: var(--app-accent-hover);
+  color: var(--app-accent-fg);
 }
 .utility,
 .skipDemo {
@@ -503,14 +511,22 @@
 }
 .surface .primaryCta {
   width: 100%;
-  background: var(--app-accent);
-  color: var(--app-accent-fg, #ffffff);
+  background: color-mix(in srgb, var(--app-accent) 80%, #000);
+  color: #ffffff;
   box-shadow: none;
 }
 .surface .primaryCta:hover:not(:disabled) {
-  background: var(--app-accent-hover, color-mix(in srgb, var(--app-accent) 88%, #000));
-  color: var(--app-accent-fg, #ffffff);
+  background: color-mix(in srgb, var(--app-accent) 72%, #000);
+  color: #ffffff;
   box-shadow: none;
+}
+:global(html[data-accent="gold"].dark) .surface .primaryCta {
+  background: var(--app-accent);
+  color: var(--app-accent-fg);
+}
+:global(html[data-accent="gold"].dark) .surface .primaryCta:hover:not(:disabled) {
+  background: var(--app-accent-hover);
+  color: var(--app-accent-fg);
 }
 .surface .primaryCta:focus-visible {
   outline: 2px solid var(--app-accent);

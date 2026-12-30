@@ -116,7 +116,7 @@ function LostVaultDeleteJourney({
             role="status"
             className="type-footnote text-center text-[color:var(--app-secondary-label)]"
           >
-            Checking your options…
+            Checking your options
           </p>
         ) : flow.stage === "review" ? (
           <div className="space-y-3">
@@ -207,7 +207,7 @@ function LostVaultDeleteJourney({
                   onClick={() => void flow.sendCode()}
                 >
                   {flow.busy
-                    ? "Please wait…"
+                    ? "Please wait"
                     : flow.resendSeconds > 0
                       ? `Send another code in ${flow.resendSeconds}s`
                       : flow.verificationId
@@ -296,7 +296,7 @@ function LostVaultDeleteJourney({
             role="status"
             className="type-footnote text-center text-[color:var(--app-secondary-label)]"
           >
-            Deleting your account…
+            Deleting your account
           </p>
         ) : flow.stage === "ready" ? (
           <div className="space-y-3 text-center">

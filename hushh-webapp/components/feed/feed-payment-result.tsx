@@ -66,7 +66,7 @@ export function FeedPaymentResult({ selection, isCurrent }: { selection: FeedPay
   if (!token) return <><Button variant="secondary" onClick={() => setUnlock(true)}>Unlock to view</Button>
     {user && unlock ? <VaultUnlockDialog user={user} open onOpenChange={setUnlock} onSuccess={() => setUnlock(false)} allowVaultCreation={false} title="Unlock your vault" description="View this receipt securely." /> : null}</>;
   if (!owner || visible?.failed) return <div className="space-y-2"><p role="status" className="text-sm text-muted-foreground">Receipt unavailable</p><Button variant="ghost" onClick={() => setRetry(value => value + 1)}>Try again</Button></div>;
-  if (!visible?.receipt) return <p role="status" className="text-sm text-muted-foreground">Checking receipt…</p>;
+  if (!visible?.receipt) return <p role="status" className="text-sm text-muted-foreground">Checking receipt</p>;
   const { earning, payment } = visible.receipt;
   if (earning) return <div className="space-y-3"><p className="text-sm">Recorded receipt</p><EarningReceiptSections receipt={earning} openItem={() => undefined} /></div>;
   return <SettingsGroup>

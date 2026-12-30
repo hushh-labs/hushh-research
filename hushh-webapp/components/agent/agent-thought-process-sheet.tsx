@@ -135,7 +135,7 @@ function ThoughtProcessBody({
             className="text-[14px] leading-6 text-foreground/90"
           />
         ) : (
-          <p className="text-sm text-muted-foreground">Thinking through your request…</p>
+          <p className="text-sm text-muted-foreground">Thinking through your request</p>
         )}
       </div>
     </div>
@@ -218,12 +218,12 @@ export function AgentThoughtProcessSheet({
             isStreaming={isStreaming}
             scrollerRef={scrollerRef}
             titleSlot={
-              <SheetTitle className="truncate text-[15px] font-semibold leading-5 text-foreground">
+              <SheetTitle className="break-words text-[15px] font-semibold leading-5 text-foreground">
                 Thought process
               </SheetTitle>
             }
             descriptionSlot={
-              <SheetDescription className="truncate text-xs leading-4 text-muted-foreground">
+              <SheetDescription className="break-words text-xs leading-4 text-muted-foreground">
                 {subtitle}
               </SheetDescription>
             }
@@ -255,12 +255,12 @@ export function AgentThoughtProcessSheet({
           isStreaming={isStreaming}
           scrollerRef={scrollerRef}
           titleSlot={
-            <SheetTitle className="truncate text-[15px] font-semibold leading-5 text-foreground">
+            <SheetTitle className="break-words text-[15px] font-semibold leading-5 text-foreground">
               Thought process
             </SheetTitle>
           }
           descriptionSlot={
-            <SheetDescription className="truncate text-xs leading-4 text-muted-foreground">
+            <SheetDescription className="break-words text-xs leading-4 text-muted-foreground">
               {subtitle}
             </SheetDescription>
           }

@@ -82,7 +82,7 @@ export function useNativePayouts(active: boolean) {
   };
   const data = wallet.data;
   const rootRows: NativeDrawerRow[] = [
-    { id: "payout-coins", label: data ? coins(data.live.balanceCoins) : "hussh Coins", detail: data ? coinSummary(data.live, redeem.liveRedeemEnabled, accountState) : wallet.loading ? "Loading…" : "Balance unavailable",
+    { id: "payout-coins", label: data ? coins(data.live.balanceCoins) : "hussh Coins", detail: data ? coinSummary(data.live, redeem.liveRedeemEnabled, accountState) : wallet.loading ? "Loading" : "Balance unavailable",
       enabled: !wallet.loading, chevron: true, artworkId: "account-wallet", ...(data?.live.amountCents ? { trailing: money(data.live.amountCents) } : {}) },
   ];
   bind("payout-coins", () => change(value => ({ ...value, panel: "activity", filter: "coins", mode: "live", activityPage: 0 })));
@@ -100,7 +100,7 @@ export function useNativePayouts(active: boolean) {
   }
   if (bank.shown) {
     rootRows.push({ id: "payout-bank", label: bank.linked ? "Bank linked" : "Payout bank", detail: bank.resource.failed ? "Bank status unavailable" : bank.bankCheckUnavailable ? "Bank check unavailable" : bank.bankLabel ?? (bank.stripeMode === "test" ? "Test payouts" : "US payouts"),
-      trailing: bank.resource.loading ? "Checking…" : bank.busyAction ? "Opening…" : bank.retryBankCheck ? "Retry" : bank.label,
+      trailing: bank.resource.loading ? "Checking" : bank.busyAction ? "Opening" : bank.retryBankCheck ? "Retry" : bank.label,
       enabled: !bank.resource.loading && !bank.busyAction, chevron: true, artworkId: "payouts" });
     bind("payout-bank", payoutBankActions(bank).manageBank);
     if (bank.verification && bank.verification.state !== "none") {
@@ -115,12 +115,12 @@ export function useNativePayouts(active: boolean) {
   }
   const redeemRows: NativeDrawerRow[] = [];
   const shown = redeem.redeemAmount >= 1 || !redeem.newRedemption || redeem.busy || redeem.refreshing;
-  if (redeem.sandboxEnabled) redeemRows.push(read("payout-test-balance", "Test balance", data ? `${coins(data.sandbox.availableCoins)} · Your real hussh Coins stay unchanged.` : "Loading…"));
+  if (redeem.sandboxEnabled) redeemRows.push(read("payout-test-balance", "Test balance", data ? `${coins(data.sandbox.availableCoins)} · Your real hussh Coins stay unchanged.` : "Loading"));
   if ((redeem.liveRedeemEnabled || redeem.sandboxEnabled) && shown) {
     const blocked = redeem.busy || redeem.refreshing || wallet.failed || !data || redeem.held ||
       (redeem.liveRedeemEnabled ? redeem.newRedemption && (redeem.redeemAmount < 1 || !!redeem.cashOutBlocked || !redeem.fresh)
         : !redeem.retryIntent && !redeem.unsettled && data.sandbox.availableCoins < 1) || !!(redeem.unsettled && !redeem.unsettled.clientRequestId && !redeem.retryIntent);
-    redeemRows.push({ id: "payout-redeem", label: redeem.busy ? "Checking…" : redeem.refreshing || redeem.awaitingWallet ? "Updating balance…" : !redeem.newRedemption ? redeem.sandboxEnabled ? "Check test redemption" : "Check transfer" : `${redeem.sandboxEnabled ? "Test redeem" : "Redeem"} ${money(redeem.redeemAmount)}`, enabled: !blocked, pending: redeem.busy });
+    redeemRows.push({ id: "payout-redeem", label: redeem.busy ? "Checking" : redeem.refreshing || redeem.awaitingWallet ? "Updating balance" : !redeem.newRedemption ? redeem.sandboxEnabled ? "Check test redemption" : "Check transfer" : `${redeem.sandboxEnabled ? "Test redeem" : "Redeem"} ${money(redeem.redeemAmount)}`, enabled: !blocked, pending: redeem.busy });
     bind("payout-redeem", async () => { if (!blocked) await redeem.redeem(); });
   }
   if (redeem.cashOutBlocked) redeemRows.push(read("payout-blocked", redeem.cashOutBlocked));
@@ -136,7 +136,7 @@ export function useNativePayouts(active: boolean) {
       [item.createdAt ? new Date(item.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null, money(item.amountCoins)].filter(Boolean).join(" · ")));
   }
   const activityRows: NativeDrawerRow[] = [];
-  if (activity.loading) activityRows.push(read("payout-activity-loading", "Loading activity…"));
+  if (activity.loading) activityRows.push(read("payout-activity-loading", "Loading activity"));
   if (activity.failed) {
     const outdated = activity.error instanceof Error && activity.error.name === "PayoutContractError";
     activityRows.push({ id: "payout-activity-retry", label: outdated ? "Update the app to read activity" : activity.initialized ? "Couldn't update activity · Retry" : "Couldn't load activity · Retry", enabled: !outdated, readOnly: outdated }); bind("payout-activity-retry", activity.retry);
@@ -169,7 +169,7 @@ export function useNativePayouts(active: boolean) {
       activityRows.push({ id: "payout-next", label: "Next activity", enabled: true });
       bind("payout-next", () => change(value => ({ ...value, activityPage: activityPage + 1 })));
     } else if (activity.hasMore) {
-      activityRows.push({ id: "payout-more", label: activity.loadingMore ? "Loading…" : activity.moreFailed ? "Couldn't load more · Retry" : "Load more", enabled: !activity.loadingMore, pending: activity.loadingMore }); bind("payout-more", activity.loadMore);
+      activityRows.push({ id: "payout-more", label: activity.loadingMore ? "Loading" : activity.moreFailed ? "Couldn't load more · Retry" : "Load more", enabled: !activity.loadingMore, pending: activity.loadingMore }); bind("payout-more", activity.loadMore);
     }
     pages.push({ id: "payout-activity", title: "Activity", sections: [{ id: "payout-activity-filters", rows: controls }, { id: "payout-activity-items", rows: activityRows }] });
   } else if (local.panel === "stripe") {
@@ -188,7 +188,7 @@ export function useNativePayouts(active: boolean) {
     const header = item ? receiptHeader(item, selection.test) : null;
     const rows = item ? [read(`${pageId}-status`, header!.description), ...projectNativePayoutReceipt(item, `${pageId}-body`, actions,
       id => openReceipt(id, selection.test), takeStep, id => local.receipts.length < NATIVE_PAYOUT_RECEIPT_PAGES.length && !local.receipts.some(value => value.id === id))] :
-      [read(`${pageId}-loading`, receipt.missing ? "This activity isn't available." : receipt.failed ? "Couldn't load this receipt." : "Loading receipt…")];
+      [read(`${pageId}-loading`, receipt.missing ? "This activity isn't available." : receipt.failed ? "Couldn't load this receipt." : "Loading receipt")];
     if (index === local.receipts.length - 1 && receipt.failed && !receipt.missing) {
       rows.push({ id: `${pageId}-retry`, label: "Retry receipt", enabled: true }); bind(`${pageId}-retry`, receipt.retry);
     }

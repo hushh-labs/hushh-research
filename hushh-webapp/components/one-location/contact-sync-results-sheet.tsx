@@ -168,8 +168,8 @@ export function ContactSyncResultsSheet({
             >
               <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
               {googleSync.phase === "authorizing"
-                ? "Waiting for Google…"
-                : "Syncing contacts…"}
+                ? "Waiting for Google"
+                : "Syncing contacts"}
             </p>
           ) : null}
           <div className="mt-6 flex flex-wrap gap-2">

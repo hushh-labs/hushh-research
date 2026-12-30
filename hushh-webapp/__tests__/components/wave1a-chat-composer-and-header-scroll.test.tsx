@@ -192,6 +192,28 @@ describe("Wave 1A chat composer clickability & header scroll-up expansion", () =
     }
   });
 
+  it("holds the header when earlier messages push the position down mid scroll", () => {
+    const section = document.createElement("section");
+    section.dataset.oneChatSplitSection = "true";
+    const scroller = document.createElement("div");
+    section.append(scroller);
+    document.body.appendChild(section);
+    try {
+      const compact = () => section.style.getPropertyValue("--one-header-compact");
+      const sync = AgentChatWorkspaceModule.syncHeaderScrollCompaction;
+      sync(scroller, { reset: true, scrollTop: 400 });
+      sync(scroller, { scrollTop: 120 });
+      expect(compact()).toBe("0.0000");
+      sync(scroller, { scrollTop: 3100, layoutShift: true });
+      expect(compact()).toBe("0.0000");
+      // The next real gesture measures from the new position.
+      sync(scroller, { scrollTop: 3148 });
+      expect(compact()).toBe("0.5000");
+    } finally {
+      section.remove();
+    }
+  });
+
   it("keeps the draft header on ID assignment but measures a history switch", () => {
     const section = document.createElement("section");
     section.dataset.oneChatSplitSection = "true";

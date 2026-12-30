@@ -130,7 +130,7 @@ function UpgradeFailed({
         onClick={() => void onRetry()}
         data-testid="azure-upgrade-retry"
       >
-        {retrying ? "Opening Microsoft sign-in…" : AZURE_UPDATE_COPY.retry}
+        {retrying ? "Opening Microsoft sign-in" : AZURE_UPDATE_COPY.retry}
       </Button>
     </div>
   );
@@ -201,7 +201,7 @@ export function AzureUpgradeProgress({
       </div>
     );
   }
-  if (!job) return <HushhLoader label="Checking your update…" variant="inline" />;
+  if (!job) return <HushhLoader label="Checking your update" variant="inline" />;
   if (job.status === "recorded" || job.status === "failed" || job.stale) {
     return <SettledJobOutcome outcome={settledOutcome} onRetry={onRetry} retrying={retrying} />;
   }

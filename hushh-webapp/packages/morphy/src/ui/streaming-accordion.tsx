@@ -179,7 +179,7 @@ export function StreamingAccordion({
   defaultExpanded = false,
   autoCollapseOnComplete = true,
   bodyClassName,
-  emptyStreamingMessage = "Preparing stream...",
+  emptyStreamingMessage = "Preparing stream",
   surface = "card",
 }: StreamingAccordionProps) {
 
@@ -473,7 +473,7 @@ export function StreamingAccordion({
             >
               {isEmpty ? (
                 <p className="text-muted-foreground text-sm italic">
-                  {isStreaming ? emptyStreamingMessage : "Waiting for AI response..."}
+                  {isStreaming ? emptyStreamingMessage : "Waiting for AI response"}
                 </p>
               ) : (
                 <div

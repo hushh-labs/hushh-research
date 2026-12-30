@@ -129,7 +129,7 @@ describe("background One copies in the existing file flow", () => {
     state.copyStatus.mockClear();
     render(<BackgroundDocumentFilesBody session={session} requestId="request" />);
     expect(screen.getByText("Original.file")).toBeVisible();
-    expect(screen.queryByText("Checking One copy…")).not.toBeInTheDocument();
+    expect(screen.queryByText("Checking One copy")).not.toBeInTheDocument();
     await flush(); expect(state.copyStatus).not.toHaveBeenCalled();
     const bytes = new Uint8Array([1, 2, 3]); state.copyContent.mockResolvedValue(bytes);
     state.copyStatus.mockResolvedValue({ requestId: "request", actorRole: "recipient", status: "revoked", files: [] });

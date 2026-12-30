@@ -41,7 +41,7 @@ export function useNativePayments(enabled: boolean, native: boolean, owner: stri
   const answerRows: NativeDrawerRow[] = [];
   if (answerReturn) {
     if (answer.status.data?.payouts === false) answerRows.push(read("answer-disabled", "Answer payout setup opens once paid answers are switched on here. Approving still records the price; nothing is charged or paid out until then."));
-    else answerRows.push(action("answer-manage", answer.action.busy || answer.hosted.hostedPending ? "Checking payout setup…" : "Manage answer payouts", answer.manage, !answer.status.user || answer.action.busy || answer.hosted.hostedPending),
+    else answerRows.push(action("answer-manage", answer.action.busy || answer.hosted.hostedPending ? "Checking payout setup" : "Manage answer payouts", answer.manage, !answer.status.user || answer.action.busy || answer.hosted.hostedPending),
       read("answer-fees", "Answer earnings deduct Hushh’s 3% fee and Stripe’s actual processing fee. Stripe verifies your identity and bank; you do not need a separate company."));
     if (answer.status.data?.stripeMode) answerRows.push(read("answer-mode", answer.status.data.stripeMode === "test" ? "Test payout setup. No real money moves." : "Live answer payout setup."));
     if (answer.action.message || answer.status.error) answerRows.push(read("answer-message", answer.action.message || answer.status.error!));

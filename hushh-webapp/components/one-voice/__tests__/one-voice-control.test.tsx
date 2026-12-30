@@ -394,7 +394,7 @@ describe("OneVoiceControl", () => {
         "open",
       );
       expect(screen.getByTestId("one-voice-sos-publishing")).toHaveTextContent(
-        "Sending your position…",
+        "Sending your position",
       );
       expect(document.body.textContent).not.toContain("Done");
       expect(document.body.textContent).not.toContain("step_SECRET");

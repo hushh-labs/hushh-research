@@ -700,6 +700,8 @@ describe("Location-v2 memory-only real end-to-end contracts", () => {
   it("reuses OneLocationStateResource in memory for useUnseenLocationShareCount without bespoke drifting keys, survives silent renewal, and clears on lock/sign-out", async () => {
     const storageSetSpy = vi.spyOn(Storage.prototype, "setItem");
     try {
+      vi.useFakeTimers();
+      vi.setSystemTime(Date.parse("2026-12-30T09:00:00.000Z"));
       const activeState = makeLocationState({
         receivedGrants: [
           {
@@ -711,7 +713,7 @@ describe("Location-v2 memory-only real end-to-end contracts", () => {
             capabilityScopes: [],
             durationHours: 1,
             status: "active",
-            expiresAt: "2026-12-21T10:00:00.000Z",
+            expiresAt: "2026-12-30T10:00:00.000Z",
           },
         ],
         requests: [

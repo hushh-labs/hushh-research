@@ -34,8 +34,8 @@ export function holdingTableColumns(
         return <div className={cn("flex w-40 min-w-0 items-center gap-2", holding.pending_delete && "opacity-60")}>
           <SymbolAvatar symbol={holding.symbol} name={holding.name} isCash={holding.is_cash_equivalent} size="sm" loading="eager" />
           <div className="min-w-0">
-            <span className={cn("block truncate font-semibold", holding.pending_delete && "line-through")}>{holding.symbol}</span>
-            <span title={holding.name} className="block truncate text-xs text-muted-foreground">{holding.name || "Unnamed security"}</span>
+            <span className={cn("block whitespace-normal break-words font-semibold", holding.pending_delete && "line-through")}>{holding.symbol}</span>
+            <span title={holding.name} className="block whitespace-normal break-words text-xs text-muted-foreground">{holding.name || "Unnamed security"}</span>
             {holding.entries && holding.entries.length > 1 ? <span className="block text-xs text-muted-foreground">{holding.entries.length} entries</span> : null}
             {holding.is_cash_equivalent ? <span className="text-xs text-emerald-600 dark:text-emerald-400">Cash</span> : null}
             {holding.pending_delete ? <span className="text-xs text-rose-600 dark:text-rose-400">Pending delete</span> : null}

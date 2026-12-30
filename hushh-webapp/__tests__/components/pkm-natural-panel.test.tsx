@@ -41,10 +41,6 @@ vi.mock("@/lib/agent/agent-pkm-memory", async (importOriginal) => {
 
 vi.mock("@/lib/observability/client", () => ({ trackEvent }));
 
-// The document/wiki hub has its own persistence/session behavior suite.
-vi.mock("@/components/profile/memory-knowledge-hub", () => ({
-  MemoryKnowledgeHub: () => <div>Memory knowledge hub</div>,
-}));
 vi.mock("@/components/profile/use-soul-memory-model", () => ({ useSoulMemoryModel: () => ({}) }));
 const openRuntime = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/agent/chat-memory-owner", () => ({ ownerChatMemory: openRuntime }));
@@ -94,10 +90,9 @@ it("retains the sharing expansion state through a renderer handoff with one Back
     return <>
       <button onClick={() => owner.setSection("sharing")}>Open sharing</button>
       <output data-testid="sharing-state">{owner.section || "closed"}</output>
-      {show && <PkmSavedSharing owner={owner} userId="reviewer" active domains={[]} sharingManifests={{}}
-        sharingManifestsLoading={false} retrySharing={() => {}} sharingActionKey={null} isVaultUnlocked
-        exportBusy={false} exportStatus={null} exportError={null} handleExportMemory={async () => {}}
-        updateSharingBundles={async () => {}} />}
+      {show && <PkmSavedSharing domains={[]} sharingManifests={{}} sharingManifestsLoading={false}
+        retrySharing={() => {}} isVaultUnlocked exportBusy={false} exportStatus={null} exportError={null}
+        handleExportMemory={async () => {}} />}
     </>;
   }
   const view = render(<RetainedSharing show={false} />);
@@ -494,19 +489,19 @@ describe("PkmNaturalPanel — Memory redesign", () => {
 
   async function openCategoryLeaf(categoryTitle: string, sectionButtonName: string, leafButtonName: string) {
     const rendered = render(<PkmNaturalPanel view="home" />);
-    fireEvent.click(await screen.findByRole("button", { name: `Open category: ${categoryTitle}` }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^Open category: ${categoryTitle}`) }));
     fireEvent.click(await screen.findByRole("button", { name: sectionButtonName }));
     fireEvent.click(await screen.findByRole("button", { name: leafButtonName }));
     return rendered;
   }
 
-  it("renders streamlined Memory home with Wiki, Core files, and Scopes without legacy Saved/Add tabs or Live memory", () => {
+  it("renders the Sharing list without a second wiki link or the legacy Saved/Add tabs or Live memory", () => {
     render(<PkmNaturalPanel />);
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByRole("searchbox")).toBeNull();
     expect(screen.queryByText("Recently learned")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Live memory" })).toBeNull();
-    expect(screen.getByText("Memory knowledge hub")).toBeVisible();
+    expect(screen.queryByText("Personal wiki")).toBeNull();
   });
 
   it("does not announce an empty Memory while metadata is still loading", async () => {
@@ -515,7 +510,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
       () => new Promise(resolve => { finish = resolve; }),
     );
     render(<PkmNaturalPanel view="home" />);
-    await screen.findByText("Opening Memory…");
+    await screen.findByText("Opening Memory");
     expect(screen.queryByText("One hasn’t saved anything yet.")).toBeNull();
     await act(async () => finish(baseMetadata()));
     await screen.findByTestId("memory-categories");
@@ -528,10 +523,10 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     );
     render(<PkmNaturalPanel view="home" />);
     expect(await screen.findByTestId("memory-category-financial")).toBeEnabled();
-    expect(screen.queryByText("Opening Memory…")).toBeNull();
+    expect(screen.queryByText("Opening Memory")).toBeNull();
   });
 
-  it("shows Memory knowledge hub and Scopes categories without home search or Recently learned rows", async () => {
+  it("shows Scopes categories without home search or Recently learned rows", async () => {
     await openMainScreen();
 
     expect(screen.queryByRole("searchbox", { name: "Search Memory" })).toBeNull();
@@ -561,12 +556,12 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     await waitFor(() =>
       expect(screen.getByTestId("memory-category-financial")).toHaveTextContent("2 memories · Ask first"),
     );
-    expect(screen.getByRole("link", { name: "View payments and earnings" })).toHaveAttribute("href", "/one?profile_pane=1&profile_panel=payouts");
-    expect(screen.getByRole("button", { name: "Download Memory" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Earnings.*View payments and earnings$/ })).toHaveAttribute("href", "/one?profile_pane=1&profile_panel=payouts");
+    expect(screen.getByRole("button", { name: /^Export my memory/ })).toBeTruthy();
     expect(screen.getByText("Readable file. Keep it private.")).toBeTruthy();
-    expect(screen.getAllByText("Download Memory")).toHaveLength(1);
+    expect(screen.getAllByText("Export my memory")).toHaveLength(1);
     expect(screen.queryByText("Your copy")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open category: Financial" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open category: Financial/ }));
     await screen.findByRole("button", { name: "Set sharing price for Financial · Profile" });
     await waitFor(() =>
       expect(
@@ -578,6 +573,67 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     expect(await screen.findByRole("region", { name: "Sharing and price for Financial" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Set sharing price for Financial · Profile" })).toBeVisible();
     expect(screen.queryByText("Whole bundle price")).toBeNull();
+  });
+
+  it("lists every category once, A to Z, with who can read it now, then Earnings and Export", async () => {
+    const metadata = baseMetadata();
+    metadata.domains.reverse();
+    vi.mocked(PersonalKnowledgeModelService.getMetadata).mockResolvedValue(metadata as never);
+    // Work has nothing saved but already has sharing choices, so it stays listed.
+    vi.mocked(PersonalKnowledgeModelService.getDomainManifest).mockImplementation(async (_id, domain) => {
+      const manifest = financialManifest(domain === "financial" ? "consent_required" : "private");
+      return (domain === "preferences" ? { domain, scope_registry: [] } : { ...manifest, domain }) as never;
+    });
+    const grant = (id: string, scope: string, counterpart_type: string, counterpart_id: string) =>
+      ({ id, kind: "active_grant", status: "active", action: "CONSENT_GRANTED", scope, counterpart_type, counterpart_id, counterpart_label: counterpart_id });
+    let finishGrants!: (value: unknown) => void;
+    vi.mocked(ConsentCenterService.getCenter).mockImplementationOnce(() => new Promise((resolve) => { finishGrants = resolve as never; }));
+    render(<PkmNaturalPanel />);
+    const list = await screen.findByTestId("memory-categories");
+    await screen.findByTestId("memory-category-work");
+    expect(within(list).getAllByRole("button").map((row) => row.getAttribute("aria-label"))).toEqual([
+      "Open category: Financial", "Open category: Preferences", "Open category: Work",
+    ]);
+    // Grants are not known yet: no row may claim to be private.
+    expect(within(list).queryByText("Private")).toBeNull();
+
+    await act(async () => finishGrants({ active_grants: [
+      grant("a", "attr.financial.profile.*", "investor", "person-a"),
+      grant("b", "attr.financial.accounts.*", "investor", "person-a"),
+      grant("c", "attr.financial.*", "person", "person-b"),
+      grant("d", "attr.preferences.*", "developer", "app-a"),
+      grant("e", "attr.work.*", "self", "owner"),
+    ] }));
+    expect(within(list).getAllByRole("button").map((row) => row.getAttribute("aria-label"))).toEqual([
+      "Open category: Financial, 2 people", "Open category: Preferences, 1 app", "Open category: Work, Private",
+    ]);
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.getAllByText("Financial")).toHaveLength(1);
+    const end = screen.getByTestId("memory-export-group");
+    expect(list.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(end).toHaveTextContent(/^Earnings.*Export my memory/);
+  });
+
+  it("keeps the state empty and offers a retry when grants cannot be checked", async () => {
+    vi.mocked(PersonalKnowledgeModelService.getDomainManifest).mockImplementation(async (_id, domain) => ({ domain, scope_registry: [] }) as never);
+    vi.mocked(ConsentCenterService.getCenter).mockRejectedValueOnce(new Error("consent unavailable"));
+    const list = await openMainScreen();
+    const retry = await screen.findByRole("button", { name: "Retry sharing settings" });
+    expect(within(list).queryByText("Private")).toBeNull();
+    fireEvent.click(retry);
+    expect((await within(list).findAllByText("Private")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Retry sharing settings" })).toBeNull();
+  });
+
+  it("opens Location's sharing choices together with its details, with their retry", async () => {
+    setupLocation({ saved_places: { locations: [{ id: "home-a", label: "Home", address: "Synthetic address" }] } });
+    render(<PkmNaturalPanel view="location" />);
+    expect(await screen.findByText("Synthetic address")).toBeVisible();
+    const retry = await screen.findByRole("button", { name: "Retry sharing settings" });
+    vi.mocked(PersonalKnowledgeModelService.getDomainManifest).mockResolvedValue({ ...financialManifest("private"), domain: "location" } as never);
+    fireEvent.click(retry);
+    expect(await screen.findByRole("switch", { name: "Ask before sharing Profile" })).toBeVisible();
+    expect(screen.getByText("Synthetic address")).toBeVisible();
   });
 
   it("starts the owner runtime on unlock and reads live tokens across page changes", async () => {
@@ -600,6 +656,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     vi.mocked(PersonalKnowledgeModelService.getDomainManifest).mockImplementation(async (_id, domain) =>
       domain === "financial" ? { ...manifest, scope_registry: [scope] } as never : null);
     await openMainScreen();
+    fireEvent.click(screen.getByRole("button", { name: /^Open category: Financial/ }));
     expect(await screen.findByRole("switch", { name: "Ask before sharing Profile" })).toHaveAttribute("aria-checked", "false");
   });
 
@@ -618,9 +675,10 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     projection.status = "idle";
     projection.revision++;
     view.rerender(<PkmNaturalPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Open category: Financial/ }));
     const section = await screen.findByRole("button", { name: "Open Profile" });
     expect(metadata).toHaveBeenCalledWith("reviewer", true, "memory-only-owner-token");
-    expect(screen.getByTestId("memory-group-profile")).toHaveTextContent("2 items · Private");
+    expect(screen.getByTestId("memory-group-profile")).toHaveTextContent("1 item · Private");
     expect(screen.getByRole("button", { name: "Set sharing price for Financial · Profile" })).toBeVisible();
     fireEvent.click(section);
     expect(await screen.findByRole("button", { name: "Open memory: Risk Profile" })).toBeVisible();
@@ -653,6 +711,11 @@ describe("PkmNaturalPanel — Memory redesign", () => {
       return { success: true, manifest: { ...manifest } } as never;
     });
     await openMainScreen();
+    expect(screen.queryByRole("switch")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Open category: Financial/ }));
+    // The saved details have opened too, so the rows have their final shape.
+    await screen.findByTestId("memory-group-profile");
+    replace.mockClear();
     // The write publishes a result and then revalidates all manifests.
     const toggle = async (name: string) => {
       const control = await screen.findByRole("switch", { name });
@@ -688,7 +751,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     await screen.findByRole("button", { name: "Retry sharing settings" });
     expect(screen.queryByRole("switch", { name: "Ask before sharing Profile" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open Profile" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Download Memory" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Export my memory/ })).toBeEnabled();
   });
 
   it("lists only consumer-visible, non-empty categories with correct counts", async () => {
@@ -730,7 +793,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
 
   it("opens a category into nested levels and Back walks up one level", async () => {
     await openMainScreen();
-    fireEvent.click(screen.getByRole("button", { name: "Open category: Financial" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open category: Financial/ }));
 
     expect(await screen.findByRole("heading", { name: "Financial" })).toBeTruthy();
     // Immediate children only — groups with a chevron, not flattened leaves.
@@ -752,7 +815,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     expect(screen.getByTestId("memory-group-accounts")).toBeTruthy();
     expect(navigate).not.toHaveBeenCalled();
     act(() => { navigateTopShellBack({ pathname: "/one/pkm", navigate }); });
-    expect(await screen.findByRole("button", { name: "Open category: Financial" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /^Open category: Financial/ })).toBeTruthy();
     expect(navigate).not.toHaveBeenCalled();
     act(() => { navigateTopShellBack({ pathname: "/one/pkm", navigate }); });
     expect(navigate).toHaveBeenCalledWith({ href: "/one", mode: "push", transitionMode: "full" });
@@ -802,7 +865,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
 
     cleanup();
     await openMainScreen();
-    fireEvent.click(screen.getByRole("button", { name: "Open category: Financial" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open category: Financial/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Open Accounts" }));
     fireEvent.click(await screen.findByRole("button", { name: "Open memory: Primary Bank" }));
     const meta2 = await screen.findByTestId("memory-detail-meta");
@@ -899,7 +962,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     let finish!: (value: { saved: boolean; filename: string; empty: boolean }) => void;
     const download = vi.spyOn(PkmExportService, "downloadMemoryExport").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const view = render(<PkmNaturalPanel />);
-    fireEvent.click(await screen.findByRole("button", { name: "Download Memory" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Export my memory/ }));
     await waitFor(() => expect(finish).toBeTypeOf("function"));
     authState.sessionVerificationRequired = true;
     view.rerender(<PkmNaturalPanel />);
@@ -910,7 +973,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     expect(activityReports("pkm.export_memory")[0].phase).toBe("started");
     authState.sessionVerificationRequired = false;
     view.rerender(<PkmNaturalPanel />);
-    const retry = screen.getByRole("button", { name: "Download Memory" });
+    const retry = screen.getByRole("button", { name: /^Export my memory/ });
     expect(retry).toBeEnabled();
     download.mockResolvedValueOnce({ saved: true, filename: "current-export.md", empty: false });
     fireEvent.click(retry);

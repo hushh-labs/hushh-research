@@ -31,7 +31,7 @@ export function EmergencySmsNotificationToast({
       role="alert"
       aria-live="assertive"
       data-one-location-emergency-sms-alert
-      className="flex w-full flex-col gap-3 text-left text-white"
+      className="flex w-full flex-col gap-3 text-left text-white break-words"
     >
       <div className="flex items-start gap-3">
         <span className="relative mt-0.5 grid size-10 shrink-0 place-items-center rounded-full bg-white/15 ring-1 ring-inset ring-white/30">
@@ -50,15 +50,12 @@ export function EmergencySmsNotificationToast({
           <p className="mt-0.5 text-[15px] font-bold leading-5 text-white">
             {title}
           </p>
-          <p className="mt-1 line-clamp-3 text-[13px] leading-5 text-white">
+          <p className="mt-1 text-[13px] leading-5 text-white">
             {description}
           </p>
         </div>
       </div>
 
-      {/* Last-known location of the sender. Falls back to "Locating…" while a
-          reverse-geocode is pending and to raw coordinates when no street
-          address is available, so the card never depends on the lookup. */}
       {hasLocationLine ? (
         <div className="flex items-start gap-1.5 text-white/90">
           <Icon
@@ -74,7 +71,7 @@ export function EmergencySmsNotificationToast({
               aria-hidden="true"
             />
           ) : (
-            <p className="min-w-0 break-words text-[13px] leading-5 text-white/90">
+            <p className="min-w-0 text-[13px] leading-5 text-white/90">
               {address ?? coordinatesFallback}
             </p>
           )}

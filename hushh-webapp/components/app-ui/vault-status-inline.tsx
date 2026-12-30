@@ -115,7 +115,7 @@ export function VaultStatusInline({
   }
 
   // A read that failed used to fall through to the spinner below and stay
-  // there. Name the fault instead: an endless "Checking…" is indistinguishable
+  // there. Name the fault instead: an endless "Checking" is indistinguishable
   // from a slow network, and the person has no way to know to try again.
   if (availability.vaultCheckFailed) {
     return (
@@ -140,7 +140,7 @@ export function VaultStatusInline({
       )}
     >
       <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-      Checking…
+      Checking
     </p>
   );
 }

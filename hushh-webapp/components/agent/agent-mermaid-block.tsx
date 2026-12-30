@@ -161,7 +161,7 @@ export const AgentMermaidBlock = memo(function AgentMermaidBlock({
           data-agent-mermaid-placeholder
           className="p-4 text-[13px] leading-5 text-[color:var(--agent-md-muted)]"
         >
-          Preparing diagram...
+          Preparing diagram
         </div>
       ) : showSource || failed || !svg ? (
         <pre

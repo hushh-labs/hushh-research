@@ -293,7 +293,7 @@ describe("PrivatePuppyInferencePanel pairing flow", () => {
 
     const { rerender } = render(<PrivatePuppyInferencePanel />);
     fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
-    expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Checking" })).toBeDisabled();
 
     mocks.userId = "owner-2";
     rerender(<PrivatePuppyInferencePanel />);

@@ -92,7 +92,7 @@ describe("ProfileAvatarEditor", () => {
       );
     });
     expect(morphyToast.promiseText).toHaveBeenCalledWith(expect.any(Promise), {
-      loading: "Updating photo...",
+      loading: "Updating photo",
       success: "Profile photo updated.",
       error: expect.any(Function),
     });

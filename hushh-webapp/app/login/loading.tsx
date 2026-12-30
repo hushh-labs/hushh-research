@@ -7,5 +7,5 @@ import { HushhLoader } from "@/components/app-ui/hushh-loader";
  * stage held, which started the surface's exit between two steps of one boot.
  */
 export default function LoginLoading() {
-  return <HushhLoader stage="redirect" label="Opening sign in..." />;
+  return <HushhLoader stage="redirect" label="Opening sign in" />;
 }

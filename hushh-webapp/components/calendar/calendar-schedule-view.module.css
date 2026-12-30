@@ -69,7 +69,7 @@
 .brandTitle { --foundation-title1-size: var(--one-type-title-size); --foundation-title1-line: 24px; --foundation-title1-weight: 600; --foundation-title1-tracking: 0; margin: 0; color: var(--app-label, var(--s-ink)); }
 .scope { position: relative; min-width: 0; }
 .scopeTrigger { display: flex; align-items: center; justify-content: flex-end; gap: .45rem; min-height: 44px; max-width: min(46vw, 15rem); padding: 0 .65rem; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--app-label, var(--s-ink)); font-size: var(--one-type-label-size); }
-.scopeTrigger span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scopeTrigger span { min-width: 0; white-space: normal; overflow-wrap: break-word; }
 .scopeTrigger svg { width: 14px; height: 14px; flex: none; color: var(--s-muted); }
 .scopeMenu { width: min(22rem, calc(100vw - 2rem)); }
 .scopeOption { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 48px; }
@@ -156,11 +156,11 @@
 .rule { position: absolute; inset-inline: 0; height: 0; border-top: 1px solid var(--s-line); pointer-events: none; }
 .dayCol { position: relative; border-inline-start: 1px solid transparent; }
 .dayCol[data-selected="true"] { background: color-mix(in srgb, var(--s-selected) 7%, transparent); }
-.block { position: absolute; inset-inline: 3px; display: block; overflow: hidden; padding: 0; border: 0; border-inline-start: 2px solid var(--s-selected); border-radius: 5px; background: color-mix(in srgb, var(--s-selected) 14%, var(--s-paper)); color: var(--s-ink); text-align: start; }
+.block { position: absolute; inset-inline: 3px; display: block; overflow-y: auto; padding: 0; border: 0; border-inline-start: 2px solid var(--s-selected); border-radius: 5px; background: color-mix(in srgb, var(--s-selected) 14%, var(--s-paper)); color: var(--s-ink); text-align: start; }
 .block:hover { background: color-mix(in srgb, var(--s-selected) 24%, var(--s-paper)); }
-.chip { display: grid; gap: 1px; padding: 3px 5px; font-size: var(--one-type-action-size); line-height: 16px; }
-.chip strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
-.chip small { color: var(--s-muted); font-size: var(--one-type-action-size); font-variant-numeric: tabular-nums; }
+.chip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 3px 5px; font-size: var(--one-type-action-size); line-height: 16px; }
+.chip strong { white-space: normal; overflow-wrap: break-word; font-weight: 650; }
+.chip small { white-space: nowrap; color: var(--s-muted); font-size: var(--one-type-action-size); font-variant-numeric: tabular-nums; }
 .emptyWeek { margin: 0; padding: 1.2rem; color: var(--s-muted); text-align: center; }
 
 /* From One */

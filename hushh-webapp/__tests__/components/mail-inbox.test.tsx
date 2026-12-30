@@ -15,6 +15,8 @@ import { MailChangePermissionError, MailInboxNotAvailableError, MailOutcomeUnkno
 import { PRIVATE_MAIL_GRANTS_CHANGED } from "@/lib/services/private-google-connections";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
+import { isRefreshing, markVisit, subscribeRefreshing, trackRead } from "@/lib/progress/refresh-activity";
+import { CacheService } from "@/lib/services/cache-service";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const mail = vi.hoisted(() => ({ page: vi.fn(), receiptsSince: vi.fn(), act: vi.fn(), choose: vi.fn(), menu: vi.fn(), conversation: vi.fn(), conversationAhead: vi.fn(), folderCounts: vi.fn(), toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }) }));
@@ -1575,5 +1577,58 @@ describe("Reading and the view", () => {
     expect(row(/work subject 2,/)).toHaveFocus();
     fireEvent.keyDown(row(/work subject 2,/), { key: "ArrowUp" });
     expect(first).toHaveFocus();
+  });
+
+  it("keeps the refresh signal quiet when a revisit reads identical inbox rows at a newer timestamp", async () => {
+    const owner = "mail-refresh-owner";
+    const cache = CacheService.getInstance();
+    cache.clear();
+    publishValidatedAuthSessionOwner(owner);
+    const stop = subscribeRefreshing(() => {});
+    onTestFinished(() => {
+      stop();
+      cache.clear();
+      publishValidatedAuthSessionOwner(null);
+    });
+
+    const v1Rows = rowsOf("work", 2);
+    mail.page.mockImplementation(async () =>
+      trackRead(Promise.resolve({ items: v1Rows, next_cursor: null, total: 2, unread: 1 })),
+    );
+
+    const first = render(
+      <MailInbox owner={owner} boxes={[work]} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />,
+    );
+    await screen.findByText("work subject 1");
+    first.unmount();
+
+    const cacheKey = `mail_overview_${owner}_inbox_${work.account}:${work.connection}:inbox`;
+    const cached = cache.peek<Record<string, unknown>>(cacheKey)?.data;
+    expect(cached).toBeDefined();
+    expect(cached).toHaveProperty("checkedAt");
+    expect(cached).not.toHaveProperty("at");
+
+    // Advance Date.now so the second live sync writes a newer read timestamp with identical rows.
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5_000);
+    markVisit();
+    const second = render(
+      <MailInbox owner={owner} boxes={[work]} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />,
+    );
+    await waitFor(() => expect(mail.page.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(isRefreshing()).toBe(false);
+    second.unmount();
+
+    // A genuinely changed subject on the next visit still lights the refresh signal.
+    const v2Rows = [{ ...v1Rows[0]!, subject: "work subject updated" }, v1Rows[1]!];
+    mail.page.mockImplementation(async () =>
+      trackRead(Promise.resolve({ items: v2Rows, next_cursor: null, total: 2, unread: 1 })),
+    );
+    nowSpy.mockReturnValue(Date.now() + 10_000);
+    markVisit();
+    render(
+      <MailInbox owner={owner} boxes={[work]} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />,
+    );
+    await screen.findByText("work subject updated");
+    expect(isRefreshing()).toBe(true);
   });
 });

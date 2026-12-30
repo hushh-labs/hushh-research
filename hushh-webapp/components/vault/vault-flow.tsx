@@ -1662,7 +1662,7 @@ function OwnerVaultFlow({
   const signOutEscape = onSignOut ? (
     <div className="flex min-w-0 flex-col items-center justify-start gap-[var(--app-form-related-gap)] text-center type-footnote">
       {isSigningOut ? (
-        <span className="flex h-11 items-center font-semibold text-muted-foreground">Signing out...</span>
+        <span className="flex h-11 items-center font-semibold text-muted-foreground">Signing out</span>
       ) : (
         <>
           <span className="text-muted-foreground">Can&apos;t get in?</span>
@@ -1766,7 +1766,7 @@ function OwnerVaultFlow({
     >
       {isSigningOut ? (
         <span className="flex h-11 items-center justify-center type-footnote font-semibold text-muted-foreground">
-          Signing out...
+          Signing out
         </span>
       ) : (
         <div className="flex min-w-0 flex-col items-center justify-start gap-[var(--app-form-related-gap)] text-center type-footnote">
@@ -1833,7 +1833,7 @@ function OwnerVaultFlow({
     >
       {isSigningOut ? (
         <span className="flex h-11 items-center justify-center type-footnote font-semibold text-muted-foreground">
-          Signing out...
+          Signing out
         </span>
       ) : (
         <div className="flex min-w-0 flex-col items-center justify-start gap-[var(--app-form-related-gap)] text-center type-footnote">
@@ -2091,7 +2091,7 @@ function OwnerVaultFlow({
       primaryLabel,
       primaryEnabled,
       busy: isUnlocking,
-      busyLabel: step === "create" ? "Creating…" : step === "method" ? "Enabling…" : "Unlocking…",
+      busyLabel: step === "create" ? "Creating" : step === "method" ? "Enabling" : "Unlocking",
       showPasswordUnlock: step === "recovery" && !recoveryKey,
       showGeneratedUnlock,
       generatedUnlockLabel: generatedLabel,
@@ -2158,7 +2158,7 @@ function OwnerVaultFlow({
         stage="vault"
         label={
           isRestoringSession
-            ? "Restoring your session…"
+            ? "Restoring your session"
             : toInvestorLoading("VAULT")
         }
       />
@@ -2167,7 +2167,7 @@ function OwnerVaultFlow({
 
   if (showLostVaultDeletion && onSignOut && (step === "unlock" || (step === "recovery" && !recoveryKey))) {
     return (
-      <Suspense fallback={<HushhLoader label="Opening deletion options…" />}>
+      <Suspense fallback={<HushhLoader label="Opening deletion options" />}>
         <LostVaultDeletePanel user={user} onBack={() => setShowLostVaultDeletion(false)} />
       </Suspense>
     );
@@ -2399,7 +2399,7 @@ function OwnerVaultFlow({
               >
                 {isUnlocking ? (
                   <>
-                    <Icon icon={Loader2} size="md" className="mr-2 animate-spin" /> Creating...
+                    <Icon icon={Loader2} size="md" className="mr-2 animate-spin" /> Creating
                   </>
                 ) : (
                   "Create password"
@@ -2520,7 +2520,7 @@ function OwnerVaultFlow({
                   >
                     {isUnlocking ? (
                       <>
-                        <Icon icon={Loader2} size="sm" className="mr-2 animate-spin" /> Unlocking...
+                        <Icon icon={Loader2} size="sm" className="mr-2 animate-spin" /> Unlocking
                       </>
                     ) : (
                       "Unlock"
@@ -2541,14 +2541,14 @@ function OwnerVaultFlow({
                     {isUnlocking ? (
                       <span className="inline-flex items-center">
                         <Icon icon={Loader2} size="sm" className="mr-2 animate-spin" />
-                        Unlocking with {generatedUnlockLabel}…
+                        Unlocking with {generatedUnlockLabel}
                       </span>
                     ) : webPrfAutoPromptBlocked ? (
                       // Decision still pending: show a brief checking state
                       // rather than claiming we are already prompting.
                       <span className="inline-flex items-center">
                         <Icon icon={Loader2} size="sm" className="mr-2 animate-spin" />
-                        Checking your device...
+                        Checking your device
                       </span>
                     ) : (
                       `Unlock with ${generatedUnlockLabel}`
@@ -2603,7 +2603,7 @@ function OwnerVaultFlow({
                 >
                   {isUnlocking ? (
                     <>
-                      <Icon icon={Loader2} size="sm" className="mr-2 animate-spin" /> Unlocking...
+                      <Icon icon={Loader2} size="sm" className="mr-2 animate-spin" /> Unlocking
                     </>
                   ) : (
                     "Unlock"
@@ -2661,7 +2661,7 @@ function OwnerVaultFlow({
                   {isUnlocking ? (
                     <>
                       <Icon icon={Loader2} size="md" className="mr-2 animate-spin" />
-                      Enabling...
+                      Enabling
                     </>
                   ) : (
                     `Enable ${
@@ -2822,7 +2822,7 @@ function OwnerVaultFlow({
                 onClick={handleRecoveryKeyContinue}
                 disabled={isUnlocking || !passphrase || passphraseComposing}
               >
-                {isUnlocking ? "Opening..." : "I’ve saved my recovery key"}
+                {isUnlocking ? "Opening" : "I’ve saved my recovery key"}
                 {setupPresentation && !isUnlocking ? <Icon icon={ArrowRight} size="sm" className="ml-2" aria-hidden="true" /> : null}
               </Button>
             </div>

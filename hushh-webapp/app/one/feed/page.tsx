@@ -5,7 +5,7 @@ import { RouteSuspenseFallback } from "@/components/system/route-suspense-fallba
 
 export default function OneFeedPage() {
   return (
-    <Suspense fallback={<RouteSuspenseFallback label="Loading feed…" />}>
+    <Suspense fallback={<RouteSuspenseFallback label="Loading feed" />}>
       <FeedWithRecordDetail />
     </Suspense>
   );

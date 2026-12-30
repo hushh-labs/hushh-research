@@ -643,4 +643,51 @@ describe("ambient chrome", () => {
       expect(frames).toHaveBeenCalledTimes(1);
     } finally { stop(); root.classList.remove("kb-open", "dark"); }
   });
+
+  it("clears a stale light top surface immediately on a primed retained tab without a top mask and ignores voice edge glow", () => {
+    const root = document.documentElement;
+    root.dataset.ambientChromePrimed = "true";
+    root.setAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR, "light");
+
+    const retained = document.createElement("div");
+    retained.setAttribute("data-retained-tab-pane", "chat");
+    document.body.append(retained);
+
+    const stop = createAmbientChromeEngine();
+    try {
+      // No top AmbientChromeMask exists on Chat (/), so stale "light" must clear immediately.
+      expect(root.hasAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR)).toBe(false);
+
+      root.setAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR, "light");
+      requestAmbientChromeSample();
+      expect(root.hasAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR)).toBe(false);
+
+      // Even when a top mask exists, a bright rainbow voice glow overlay must be ignored.
+      const mask = document.createElement("div");
+      mask.setAttribute(AMBIENT_CHROME_MASK_ATTR, "top");
+      mask.getBoundingClientRect = () =>
+        ({ top: 0, bottom: 80, height: 80, width: window.innerWidth }) as DOMRect;
+      const glow = document.createElement("div");
+      glow.setAttribute("data-testid", "one-voice-edge-glow");
+      const pool = document.createElement("span");
+      pool.style.backgroundImage = "radial-gradient(closest-side, rgb(56, 189, 248) 0%, transparent 74%)";
+      pool.getBoundingClientRect = () =>
+        ({ top: 0, bottom: 120, height: 120, width: window.innerWidth }) as DOMRect;
+      glow.append(pool);
+      const darkCanvas = document.createElement("div");
+      darkCanvas.setAttribute("data-foundation-canvas", "true");
+      darkCanvas.style.backgroundColor = "rgb(10, 10, 12)";
+      document.body.append(mask, glow, darkCanvas);
+      Object.defineProperty(document, "elementsFromPoint", {
+        configurable: true,
+        value: () => [pool, glow],
+      });
+      flushAmbientChromeSampleSync();
+      expect(root.getAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR)).toBe("dark");
+    } finally {
+      stop();
+      delete root.dataset.ambientChromePrimed;
+      root.removeAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR);
+    }
+  });
 });

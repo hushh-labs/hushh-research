@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "firebase/auth";
 import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
 import type { CapabilityRead } from "@/lib/services/todo-capability-sources";
+import { CacheService } from "@/lib/services/cache-service";
 import { OneTodoPreview } from "@/components/agent/one-todo-preview";
 import { agentTodoInput, buildTodo, calendarTodoInput, type TodoItem } from "@/lib/services/todo-list-pkm-service";
 
@@ -30,6 +31,7 @@ vi.mock("@/lib/profile/gmail-connector-store", () => ({ useGmailConnectorStatus:
 vi.mock("@/lib/auth/session-owner", async original => ({
   ...await original<typeof import("@/lib/auth/session-owner")>(),
   getAuthSessionGeneration: () => mocks.authGeneration,
+  snapshotValidatedAuthSessionOwner: () => ({ userId: "owner", generation: mocks.authGeneration }),
 }));
 vi.mock("@/lib/vault/session-epoch", () => ({
   subscribeVaultSessionEpoch: () => () => {},
@@ -53,6 +55,7 @@ const select = (title: string) => screen.getByRole("checkbox", { name: `Mark ${t
 describe("One profile To-do live-source parity", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    CacheService.getInstance().clear();
     mocks.epoch = 0;
     mocks.authGeneration = 0;
     mocks.unlockGeneration = 0;
@@ -86,6 +89,29 @@ describe("One profile To-do live-source parity", () => {
       expect(screen.queryByText(text)).not.toBeInTheDocument();
     }
     expect(screen.queryByRole("checkbox", { name: "Let One suggest tasks from summaries." })).not.toBeInTheDocument();
+  });
+
+  it("paints the last list at once when the tab opens again, then takes the new answer", async () => {
+    mocks.events = [event];
+    mocks.actionables = [actionable];
+    const view = render(<OneTodoPreview {...props()} />);
+    await screen.findByText("Review files");
+    view.unmount();
+    let answer = (_: { tasks: TodoItem[] }) => {};
+    mocks.load.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    const again = render(<OneTodoPreview {...props()} />);
+    expect(screen.getByText("Review files")).toBeVisible();
+    expect(screen.getByText(event.title)).toBeVisible();
+    expect(screen.queryByText("Loading your to-do list")).not.toBeInTheDocument();
+    expect(select("Review files")).toBeDisabled();
+    mocks.actionables = [];
+    await act(async () => answer({ tasks: [] }));
+    expect(screen.queryByText("Review files")).not.toBeInTheDocument();
+    again.unmount();
+    mocks.unlockGeneration = 1;
+    mocks.load.mockReturnValue(new Promise(() => undefined));
+    render(<OneTodoPreview {...props("other")} />);
+    expect(screen.queryByText(event.title)).not.toBeInTheDocument();
   });
 
   it("reconciles saved completion and deletion before showing live sources", async () => {

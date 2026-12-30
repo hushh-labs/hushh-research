@@ -394,7 +394,7 @@ describe("ReferralDashboardPage", () => {
       window.dispatchEvent(new Event("focus"));
       window.dispatchEvent(new Event("focus"));
     });
-    expect(screen.queryByText("Loading your referrals…")).toBeNull();
+    expect(screen.queryByText("Loading your referrals")).toBeNull();
     expect(screen.getByText("2,450")).toBeInTheDocument();
     expect(mocks.getSummary).toHaveBeenCalledTimes(2);
     expect(mocks.getPoints).toHaveBeenCalledTimes(2);
@@ -407,7 +407,7 @@ describe("ReferralDashboardPage", () => {
     expect(await screen.findByText("100 coins")).toBeInTheDocument();
     const navigate = ({ href }: { href: string }) => mocks.push(href);
     act(() => { navigateTopShellBack({ pathname: "/one/referrals", navigate }); });
-    expect(screen.getByText("Loading your referrals…")).toBeInTheDocument();
+    expect(screen.getByText("Loading your referrals")).toBeInTheDocument();
     expect(mocks.push).not.toHaveBeenCalled();
     act(() => { navigateTopShellBack({ pathname: "/one/referrals", navigate }); });
     expect(mocks.push).toHaveBeenCalledWith("/one");

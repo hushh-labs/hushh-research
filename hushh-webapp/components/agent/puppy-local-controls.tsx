@@ -39,7 +39,7 @@ export function PuppyLocalControls({ active, connected, currentModel, pill, onDe
               )}
             />
           )}
-          <span className="min-w-0 truncate">{pill.label}</span>
+          <span className="min-w-0 break-words">{pill.label}</span>
         </span>
         </> : null}
         {connected ? (

@@ -111,7 +111,7 @@ describe("People request management", () => {
 
 
   it("disables cancellation while the selected request is being withdrawn", () => {
-    expect(actions).toContain('title={cancelBusy ? "Cancelling…" : "Cancel request"}');
+    expect(actions).toContain('title={cancelBusy ? "Cancelling" : "Cancel request"}');
     expect(actions).toContain("disabled={cancelBusy}");
     expect(actions).toContain("withdrawingRequestId === pendingRequest?.id");
   });

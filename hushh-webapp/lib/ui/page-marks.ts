@@ -3,7 +3,7 @@
 
 /**
  * Which screens and panes are in the page right now, written once as
- * `data-mark-<name>` on <html> and <body>.
+ * `data-mark-<name>` on <html> and mirrored to <body> for body selectors.
  *
  * Shared chrome is styled by what the page contains. Asking that with
  * `html:has(...)` made the browser re-check the whole document on every change:
@@ -50,6 +50,9 @@ export const PAGE_MARKS = {
 /** Runs inline before the first paint, so it may not use anything outside itself. */
 export function startPageMarks(marks: Record<string, string>): void {
   const names = Object.keys(marks);
+  // These frequent tab changes have only html and :root consumers.
+  const rootOnly = ["chat-active", "chat-dock", "chat-portrait", "feed", "profile-type-page"];
+  const bodyNames = names.filter((name) => !rootOnly.includes(name));
   const any = names.map((name) => marks[name]).join(",");
   const attributes = Array.from(new Set((any.match(/\[[\w-]+/g) || []).map((part) => part.slice(1))));
   // Elements a mark asks about from below: "inside a hidden tab", "in an open dock".
@@ -67,7 +70,7 @@ export function startPageMarks(marks: Record<string, string>): void {
     const value = names.filter((name) => found.some((element) => element.matches(marks[name] as string)));
     for (const element of [document.documentElement, document.body]) {
       if (!element) continue;
-      for (const name of names) {
+      for (const name of element === document.body ? bodyNames : names) {
         const on = value.includes(name);
         if (element.hasAttribute("data-mark-" + name) !== on) element.toggleAttribute("data-mark-" + name, on);
       }

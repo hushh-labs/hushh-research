@@ -34,7 +34,7 @@ function PausedGmailSetupRedirect() {
     router.replace(ROUTES.ONE_SETUP);
   }, [router]);
 
-  return <RouteLoadingState label="Opening setup…" />;
+  return <RouteLoadingState label="Opening setup" />;
 }
 
 function EnabledGmailOnboardingSetup() {
@@ -50,7 +50,7 @@ function EnabledGmailOnboardingSetup() {
   });
 
   if (!coordinator.isReady) {
-    return <SetupCapabilityLoading label="Preparing Mail setup…" />;
+    return <SetupCapabilityLoading label="Preparing Mail setup" />;
   }
 
   return (

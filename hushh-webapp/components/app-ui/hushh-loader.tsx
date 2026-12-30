@@ -76,7 +76,7 @@ function BootStageHold({
 }
 
 export function HushhLoader({
-  label = "Loading…",
+  label = "Loading",
   variant = "page",
   className,
   labelClassName,
@@ -99,8 +99,16 @@ export function HushhLoader({
 
   if (variant === "compact") {
     return (
-      <span className={cn(loaderVariants({ variant }), className)} aria-hidden="true">
-        …
+      <span
+        role="status"
+        aria-label={label}
+        aria-busy="true"
+        className={cn(loaderVariants({ variant }), "inline-flex items-center justify-center", className)}
+      >
+        <span
+          aria-hidden="true"
+          className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
+        />
       </span>
     );
   }

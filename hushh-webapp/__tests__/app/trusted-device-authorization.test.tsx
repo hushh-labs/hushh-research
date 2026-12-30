@@ -78,7 +78,7 @@ it("shows the same first text as the server when sign-in settles before hydratio
 it("does not end enrollment before auth restoration completes", () => {
   mocks.loading = true;
   render(<Page />);
-  expect(screen.getByText("Checking your account…")).toBeTruthy();
+  expect(screen.getByText("Checking your account")).toBeTruthy();
   expect(mocks.navigate).not.toHaveBeenCalled();
 });
 it("does not send a failed enrollment to an external redirect", () => {

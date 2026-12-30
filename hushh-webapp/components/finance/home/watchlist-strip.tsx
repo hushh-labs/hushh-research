@@ -39,13 +39,13 @@ export function WatchlistStrip({ items }: WatchlistStripProps) {
               variant="none"
               effect="glass"
               preset="compact"
-              className="w-[182px] shrink-0"
+              className="w-max min-w-[182px] shrink-0"
             >
               <CardContent className="space-y-2 p-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold">{item.symbol}</p>
-                    <p className="truncate text-one-caption text-muted-foreground">{item.company_name}</p>
+                <div className="flex max-w-[158px] flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-[1_1_5rem] break-words">
+                    <p className="text-sm font-semibold">{item.symbol}</p>
+                    <p className="text-one-caption text-muted-foreground">{item.company_name}</p>
                   </div>
                   <span
                     className="rounded-full bg-background/70 px-2 py-1 text-one-caption font-bold uppercase tracking-wide text-foreground/80"

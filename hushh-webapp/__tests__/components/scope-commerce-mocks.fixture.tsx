@@ -7,7 +7,7 @@ export const unavailable = () => ({ ...readiness(), enabled: false, platform: { 
 export const balanceAccount = () => ({ enabled: true, readiness: readiness(), currency: "USD", balance: { available_cents: 1, reserved_cents: 0 },
   earnings: { pending_cents: 0, available_cents: 0 }, seller: { onboarded: false, eligible: false, country: "US" },
   payout: { minimum_net_cents: 50 }, funding_lots: [] });
-import type { ReactNode, ButtonHTMLAttributes } from "react";
+import { cloneElement, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
 
 const mocks = vi.hoisted(() => ({
   user: { uid: "owner", getIdToken: vi.fn(async () => "owner-token") } as { uid: string; getIdToken: () => Promise<string> } | null,
@@ -45,7 +45,11 @@ vi.mock("@/components/ui/button", async () => {
 });
 vi.mock("@/components/app-ui/settings-ui", () => ({
   SettingsGroup: ({ title, children }: { title: string; children: ReactNode }) => <section aria-label={title}>{children}</section>,
-  SettingsRow: ({ title, description }: { title: ReactNode; description?: ReactNode }) => <div><span>{title}</span>{description ? <span>{description}</span> : null}</div>,
+  SettingsRow: ({ title, description, asChild, children }: { title: ReactNode; description?: ReactNode; asChild?: boolean; children?: ReactNode }) => {
+    const content = <><span>{title}</span> {description ? <span>{description}</span> : null}</>;
+    // As in the real row, a link child becomes the row and holds its text.
+    return asChild ? cloneElement(children as ReactElement<{ children?: ReactNode }>, {}, content) : <div>{content}</div>;
+  },
 }));
 
 export { mocks };

@@ -180,7 +180,7 @@ export function AddBillSheet({
         <Field label="Kind of bill" htmlFor={`${baseId}-kind`}>
           <MorphyCombobox
             id={`${baseId}-kind`}
-            searchPlaceholder="Search bill type..."
+            searchPlaceholder="Search bill type"
             className={fieldClass}
             value={icon}
             onValueChange={setIcon}
@@ -200,7 +200,7 @@ export function AddBillSheet({
             <Field label="Currency" htmlFor={`${baseId}-currency`}>
               <MorphyCombobox
                 id={`${baseId}-currency`}
-                searchPlaceholder="Search currency..."
+                searchPlaceholder="Search currency"
                 align="end"
                 className={fieldClass}
                 value={currency}

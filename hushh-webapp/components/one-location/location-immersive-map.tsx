@@ -3735,7 +3735,7 @@ export function LocationImmersiveMap({
         : `Location sharing with ${privateShareCount} people`;
 
   const privateShareHint = !privateShareCountKnown
-    ? "Checking your active shares…"
+    ? "Checking your active shares"
     : privateShareCount > 0
       ? // Nothing. The row expands to the names, which is what a person opens
         // it for; a line about the lifetime of a share they can see listed
@@ -4212,13 +4212,13 @@ export function LocationImmersiveMap({
                     activeShareCount === 1 ? "person" : "people"
                   }.`}
                   aria-expanded={sharingPopoverOpen}
-                  className="pointer-events-auto press-scale flex min-w-0 shrink items-center gap-1.5 truncate rounded-full border border-[var(--app-accent-border)] bg-background/85 px-3 py-1.5 text-[12px] font-semibold text-[var(--app-accent-deep)] shadow-lg backdrop-blur-md transition-colors hover:bg-background/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-accent)] focus-visible:ring-offset-2 dark:text-[var(--app-accent-bright)]"
+                  className="pointer-events-auto press-scale flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--app-accent-border)] bg-background/85 px-3 py-1.5 text-[12px] font-semibold text-[var(--app-accent-deep)] shadow-lg backdrop-blur-md transition-colors hover:bg-background/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-accent)] focus-visible:ring-offset-2 dark:text-[var(--app-accent-bright)]"
                 >
                   <span
                     className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--app-accent)] motion-safe:animate-pulse"
                     aria-hidden="true"
                   />
-                  <span data-location-type-role="compact-action" className="truncate">
+                  <span data-location-type-role="compact-action">
                     Sharing with {activeShareCount}
                   </span>
                   <span data-location-type-role="status" className="sr-only" role="status" aria-live="polite">
@@ -4394,7 +4394,7 @@ export function LocationImmersiveMap({
                   staleClockMs,
                 )}
               />
-              <span data-location-type-role="row-description" className="truncate text-foreground">You are here</span>
+              <span data-location-type-role="row-description" className="break-words text-foreground">You are here</span>
             </span>
           ) : null}
           {!activeCheckInLabel && displayedPlaceFocus ? (
@@ -4409,7 +4409,7 @@ export function LocationImmersiveMap({
                 }}
                 aria-hidden="true"
               />
-              <span data-location-type-role="row-description" className="truncate text-foreground">
+              <span data-location-type-role="row-description" className="break-words text-foreground">
                 Selected: {displayedPlaceFocus.label}
               </span>
             </span>
@@ -4446,7 +4446,7 @@ export function LocationImmersiveMap({
           {isCheckInSurface ? (
             <>
               <p data-location-type-role="row-title" className="relative text-[17px] font-semibold leading-[22px] text-foreground">
-                Finding places near you…
+                Finding places near you
               </p>
               <p data-location-type-role="row-description" className="relative -mt-1.5 text-sm font-normal leading-5 text-muted-foreground">
                 Getting the map and nearby places ready.
@@ -4454,7 +4454,7 @@ export function LocationImmersiveMap({
             </>
           ) : (
             <p data-location-type-role="row-title" className="relative text-sm font-medium text-muted-foreground">
-              Loading your map…
+              Loading your map
             </p>
           )}
           {loadingOverlaySlow ? (
@@ -4665,7 +4665,7 @@ export function LocationImmersiveMap({
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
-                  <span data-location-type-role="row-title" className="truncate text-sm font-semibold">
+                  <span data-location-type-role="row-title" className="break-words text-sm font-semibold">
                     {peopleDrawerLabel}
                   </span>
                   {demoMode ? (
@@ -4748,10 +4748,10 @@ export function LocationImmersiveMap({
                                   {personInitials(attendee.displayName)}
                                 </span>
                                 <span className="min-w-0 flex-1">
-                                  <span data-location-type-role="row-title" className="block truncate text-sm font-medium group-hover/nearby-person:text-[color:var(--app-accent)]">
+                                  <span data-location-type-role="row-title" className="block break-words text-sm font-medium group-hover/nearby-person:text-[color:var(--app-accent)]">
                                     {attendee.displayName}
                                   </span>
-                                  <span data-location-type-role="row-description" className="block truncate text-xs text-muted-foreground">
+                                  <span data-location-type-role="row-description" className="block break-words text-xs text-muted-foreground">
                                     {nearbyRelationshipLabel(attendee)}
                                   </span>
                                 </span>
@@ -4858,7 +4858,7 @@ export function LocationImmersiveMap({
                     data-testid="one-location-map-selection"
                   >
                     <div className="min-w-0">
-                      <p data-location-type-role="row-title" className="truncate text-sm font-medium">
+                      <p data-location-type-role="row-title" className="break-words text-sm font-medium">
                         {selected.label}
                       </p>
                       {/* The self marker is already labelled "You"; captioning it
@@ -4930,10 +4930,10 @@ export function LocationImmersiveMap({
                         <UsersRound className="h-[18px] w-[18px]" />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span data-location-type-role="row-title" className="block truncate text-sm font-medium">
+                        <span data-location-type-role="row-title" className="block break-words text-sm font-medium">
                           {incomingShareLabel}
                         </span>
-                        <span data-location-type-role="row-description" className="block truncate text-xs text-muted-foreground">
+                        <span data-location-type-role="row-description" className="block break-words text-xs text-muted-foreground">
                           Tap to fit everyone on the map
                         </span>
                       </span>
@@ -4967,11 +4967,11 @@ export function LocationImmersiveMap({
                             <LocateFixed className="h-[18px] w-[18px]" />
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span data-location-type-role="row-title" className="block truncate text-sm font-medium">
+                            <span data-location-type-role="row-title" className="block break-words text-sm font-medium">
                               {privateShareLabel}
                             </span>
                             {privateShareHint ? (
-                              <span data-location-type-role="row-description" className="block truncate text-xs text-muted-foreground">
+                              <span role={!privateShareCountKnown ? "status" : undefined} data-location-type-role="row-description" className="block break-words text-xs text-muted-foreground">
                                 {privateShareHint}
                               </span>
                             ) : null}
@@ -5050,7 +5050,7 @@ export function LocationImmersiveMap({
                       className="min-w-0 flex-1 cursor-pointer"
                       htmlFor="one-location-map-ghost-toggle"
                     >
-                      <span data-location-type-role="row-title" className="block truncate text-sm font-medium">
+                      <span data-location-type-role="row-title" className="block break-words text-sm font-medium">
                         {isGhostMode && privateShareCount > 0 ? "Hidden on general map" : "Hide my location"}
                       </span>
                       <span data-location-type-role="row-description" className="block whitespace-normal leading-snug text-xs text-muted-foreground">
@@ -5108,7 +5108,7 @@ export function LocationImmersiveMap({
                         <UsersRound className="h-4 w-4 shrink-0" />
                         {/* Pressed state is already carried by the accent fill and
                           aria-pressed; the label need not say it too. */}
-                        <span data-location-type-role="utility-action" className="truncate">Demo</span>
+                        <span data-location-type-role="utility-action" className="break-words">Demo</span>
                       </Button>
                     ) : null}
                     {checkInActionAvailable ? (
@@ -5129,7 +5129,7 @@ export function LocationImmersiveMap({
                         data-testid="one-location-map-nearby-check-in"
                         onClick={openNearbyCheckIn}
                       >
-                        <span data-location-type-role="compact-action" className="truncate">
+                        <span data-location-type-role="compact-action" className="break-words">
                           {nearbyPresenceState.presence
                             ? "View check-in"
                             : "Check in"}

@@ -79,6 +79,7 @@ final class NativeProfileOwnedSheet: NSObject, UIAdaptivePresentationControllerD
     private var popupsRetired = false
     private var dismissing = false
     private var completions = [() -> Void]()
+    private var refreshCompletions = [() -> Void]()
     private weak var expectedPresenter: UIViewController?
     var coverage: (() -> Void)?
     // A retained sheet remains an interaction owner during an acknowledged
@@ -140,22 +141,30 @@ final class NativeProfileOwnedSheet: NSObject, UIAdaptivePresentationControllerD
             guard let self else { return }
             self.presenting = false
             self.presentationCompleted = true
+            self.host?.view.setNeedsLayout()
             self.host?.view.layoutIfNeeded()
             self.layoutPending = false
             HushhSessionPrivacyShield.shared.reassertCover()
             completion(self.presentationSettled)
             self.coverage?()
+            self.drainRefreshCompletions()
             self.dismissIfReady()
         }
         HushhSessionPrivacyShield.shared.reassertCover()
         return true
     }
-    func refresh() {
+    func refresh(completion: (() -> Void)? = nil) {
         // Host destruction can synchronously withdraw SwiftUI menu controls.
         // Reject their refresh before reading host during its exclusive release.
-        guard !retiring, let host else { return }
+        guard !retiring, let host else {
+            completion?()
+            drainRefreshCompletions()
+            return
+        }
+        if let completion { refreshCompletions.append(completion) }
         applyAppearance(host)
         layoutPending = true
+        if presenting { return }
         layoutGeneration += 1
         let generation = layoutGeneration
         DispatchQueue.main.async { [weak self, weak host] in
@@ -165,7 +174,14 @@ final class NativeProfileOwnedSheet: NSObject, UIAdaptivePresentationControllerD
             host.view.layoutIfNeeded()
             self.layoutPending = false
             self.coverage?()
+            self.drainRefreshCompletions()
         }
+    }
+    private func drainRefreshCompletions() {
+        guard !refreshCompletions.isEmpty else { return }
+        let callbacks = refreshCompletions
+        refreshCompletions.removeAll()
+        callbacks.forEach { $0() }
     }
     private func applyAppearance(_ host: UIViewController) {
         if let appearance = appearance() {
@@ -195,6 +211,7 @@ final class NativeProfileOwnedSheet: NSObject, UIAdaptivePresentationControllerD
         layoutPending = true
         presentationCompleted = false
         clear() // Conceal private fields before waiting for any UI completion.
+        drainRefreshCompletions()
         coverage?()
         dismissPopups { [self] in popupsRetired = true; dismissIfReady() }
     }

@@ -111,11 +111,11 @@ describe("SettingsRow", () => {
     expect(screen.queryByTestId("settings-row-description")).toBeNull();
   });
 
-  it("can keep navigation-row labels and descriptions to one responsive line", () => {
+  it("wraps long navigation labels and descriptions even for older compact callers", () => {
     const { container } = render(
       <SettingsRow
         title="A deliberately long navigation destination"
-        description="Supporting copy that must not make the row taller"
+        description="Supporting copy stays fully readable"
         textOverflow="truncate"
       />,
     );
@@ -124,10 +124,10 @@ describe("SettingsRow", () => {
     const description = container.querySelector(
       '[data-slot="settings-row-description"]',
     );
-    expect(title?.className).toContain("truncate");
-    expect(title?.className).toContain("whitespace-nowrap");
-    expect(description?.className).toContain("truncate");
-    expect(description?.className).toContain("whitespace-nowrap");
+    for (const label of [title, description]) {
+      expect(label?.className).toContain("break-words");
+      expect(label?.className).not.toContain("truncate");
+    }
   });
 
   it("uses the calm iPhone settings list label by default", () => {

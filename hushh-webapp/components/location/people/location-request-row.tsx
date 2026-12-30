@@ -35,8 +35,8 @@ export function RequestRow({
         size={36}
       />
       <div className="min-w-0 flex-1">
-        <p className="ui-text-row-label truncate">{name}</p>
-        <p className={cn(MUTED_TEXT, "truncate")}>{detail}</p>
+        <p className="ui-text-row-label break-words">{name}</p>
+        <p className={cn(MUTED_TEXT, "break-words")}>{detail}</p>
       </div>
       <div className="flex shrink-0 items-center gap-2">{actions}</div>
     </div>

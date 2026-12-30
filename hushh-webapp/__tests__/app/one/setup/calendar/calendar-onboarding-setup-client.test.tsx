@@ -56,7 +56,7 @@ describe("CalendarOnboardingSetupClient", () => {
   it("waits for setup readiness before opening Calendar", () => {
     mocks.isReady = false;
     render(<CalendarOnboardingSetupClient />);
-    expect(screen.getByText("Preparing Calendar setup…")).toBeTruthy();
+    expect(screen.getByText("Preparing Calendar setup")).toBeTruthy();
     expect(screen.queryByText("Calendar connection screen")).toBeNull();
   });
 });

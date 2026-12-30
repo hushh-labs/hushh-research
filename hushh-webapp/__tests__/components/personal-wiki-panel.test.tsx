@@ -1,7 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { files, session } from "../fixtures/files-workspace";
+import { router, files, session, filesReady } from "../fixtures/files-workspace";
 
+const handoff = vi.hoisted(() => ({ request: vi.fn(() => true) }));
+vi.mock("@/lib/agent/memory-edit-handoff", () => ({
+  requestMemoryEdit: handoff.request, subscribeMemoryEditSaved: () => () => undefined,
+}));
 vi.mock("@/lib/pkm/agent-core-markdown-files", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/pkm/agent-core-markdown-files")>();
   return {
@@ -104,9 +108,7 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
     const wikiFolderButton = await screen.findByRole("tab", {
       name: "Personal wiki",
     });
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "New folder" })).toBeEnabled(),
-    );
+    await filesReady();
 
     fireEvent.click(wikiFolderButton);
     const wikiView = await screen.findByTestId("files-personal-wiki-view");
@@ -291,15 +293,16 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
     expect(screen.queryByText("Travel Preferences")).toBeNull();
   });
 
-  it("opens Edit memory from the toolbar", async () => {
+  it("sends Update with One to the main Chat", async () => {
     render(<FilesWorkspace />);
     fireEvent.click(await screen.findByRole("tab", { name: /Personal wiki/i }));
-    const button = await screen.findByTestId("wiki-edit-memory-button");
-    await waitFor(() => expect(button).toBeEnabled());
+    await screen.findByText("Travel Preferences");
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Personal wiki options" }), { key: "Enter" });
+    const button = await screen.findByRole("menuitem", { name: "Update with One" });
+    await waitFor(() => expect(button).not.toHaveAttribute("data-disabled"));
     fireEvent.click(button);
-    expect(await screen.findByTestId("edit-memory-sheet")).toBeInTheDocument();
-    expect(unwindBackLayer("/one/files")).toBe(true);
-    await waitFor(() => expect(screen.queryByTestId("edit-memory-sheet")).toBeNull());
+    expect(handoff.request).toHaveBeenCalledWith(expect.objectContaining({ returnTo: "/one/files?folder=personal-wiki" }));
+    expect(router.push).toHaveBeenCalledWith("/");
   });
 
   it("hydrates Personal Wiki overview and note detail from encrypted IDB offline without skeleton hangs", async () => {

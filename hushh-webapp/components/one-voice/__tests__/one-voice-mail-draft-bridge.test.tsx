@@ -442,10 +442,10 @@ describe("OneVoiceMailDraftBridge", () => {
     render(<OneVoiceMailDraftBridge />);
     reviewStep();
     fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
-    expect(screen.getByTestId("one-voice-mail-delivery")).toHaveTextContent("Sending mail…");
+    expect(screen.getByTestId("one-voice-mail-delivery")).toHaveTextContent("Sending mail");
     const reviewWhileSending = reviewStep(reviewedPayload(2));
     expect(reviewWhileSending).toHaveBeenCalledExactlyOnceWith("failed", { reason: "stale_review" });
-    expect(screen.getByTestId("one-voice-mail-delivery")).toHaveTextContent("Sending mail…");
+    expect(screen.getByTestId("one-voice-mail-delivery")).toHaveTextContent("Sending mail");
     prepared.resolve({ actionId: "action-1", expiresAt: null, senderToken: "sender-1", senderLabel: "owner@example.com" });
   });
 
@@ -456,7 +456,7 @@ describe("OneVoiceMailDraftBridge", () => {
     render(<OneVoiceMailDraftBridge />);
     reviewStep();
     fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
-    expect(screen.getByTestId("one-voice-mail-delivery")).toHaveTextContent("Sending mail…");
+    expect(screen.getByTestId("one-voice-mail-delivery")).toHaveTextContent("Sending mail");
 
     const recovery = {
       ...reviewedPayload(2),

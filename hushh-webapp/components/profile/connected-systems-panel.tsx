@@ -364,12 +364,12 @@ function VerifiedProfileSummary({
             <div
               key={entry.label}
               className={cn(
-                "flex min-h-11 items-center justify-between gap-4 px-3 py-2.5 text-sm",
+                "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2.5 text-sm",
                 index > 0 && "border-t border-border/70",
               )}
             >
               <dt className="shrink-0 text-muted-foreground">{entry.label}</dt>
-              <dd className="min-w-0 truncate text-right font-medium text-foreground">
+              <dd className="min-w-0 max-w-full break-words font-medium text-foreground">
                 {entry.value}
               </dd>
             </div>
@@ -1577,7 +1577,7 @@ export function ConnectedSystemsPanel({
     const result = await runMutation(
       "create",
       {
-        loading: "Preparing CRM record review...",
+        loading: "Preparing CRM record review",
         success: "CRM record is ready for review.",
         error: "CRM record could not be prepared.",
       },
@@ -1705,7 +1705,7 @@ export function ConnectedSystemsPanel({
     const preparedIntent = await runMutation(
       "update",
       {
-        loading: "Preparing CRM update…",
+        loading: "Preparing CRM update",
         success: "CRM update is ready to apply.",
         error: "CRM update could not be prepared.",
       },
@@ -1758,7 +1758,7 @@ export function ConnectedSystemsPanel({
     const result = await runMutation(
       "update",
       {
-        loading: "Updating CRM record…",
+        loading: "Updating CRM record",
         success: `${customerName} record updated.`,
         error: `${customerName} record could not be updated.`,
       },
@@ -1798,7 +1798,7 @@ export function ConnectedSystemsPanel({
     const result = await runMutation(
       "delete",
       {
-        loading: "Preparing delete review...",
+        loading: "Preparing delete review",
         success: "Delete is ready for review.",
         error: "Delete could not be prepared.",
       },
@@ -1829,7 +1829,7 @@ export function ConnectedSystemsPanel({
           ? "create"
           : "update",
       {
-        loading: `Applying ${intent.action}…`,
+        loading: `Applying ${intent.action}`,
         success: `${customerName} record ${intent.action} completed.`,
         error: `${customerName} record ${intent.action} failed.`,
       },
@@ -1950,7 +1950,7 @@ export function ConnectedSystemsPanel({
       size: 156,
       cell: ({ row }) => (
         <span
-          className="block truncate font-medium text-foreground"
+          className="block break-words font-medium text-foreground"
           title={row.original.label}
         >
           {row.original.label}
@@ -1962,7 +1962,7 @@ export function ConnectedSystemsPanel({
       header: "Current value",
       cell: ({ row }) => (
         <span
-          className="block truncate text-foreground"
+          className="block break-words text-foreground"
           title={row.original.currentValue}
         >
           {row.original.currentValue}
@@ -2303,7 +2303,7 @@ export function ConnectedSystemsPanel({
               >
                 <Icon icon={RefreshCw} size="sm" className="mr-2" />
                 {busy === "lookup"
-                  ? `Checking ${readObjectType}…`
+                  ? `Checking ${readObjectType}`
                   : `Check for ${readObjectType}`}
               </Button>
             }
@@ -2386,9 +2386,9 @@ export function ConnectedSystemsPanel({
                     }
                   />
                   {busy === "lookup"
-                    ? "Finding your record..."
+                    ? "Finding your record"
                     : busy === "create"
-                      ? "Preparing review..."
+                      ? "Preparing review"
                       : supportsAction("read") && !shouldOfferCreate
                         ? "Find my record"
                         : "Create profile"}
@@ -2488,7 +2488,7 @@ export function ConnectedSystemsPanel({
           </div>
           {isFieldTableRefreshing ? (
             <SurfaceInset className="px-3.5 py-3 text-sm text-muted-foreground sm:px-4">
-              Refreshing the latest CRM fields…
+              Refreshing the latest CRM fields
             </SurfaceInset>
           ) : (
             renderCrmFieldTable()
@@ -2511,7 +2511,7 @@ export function ConnectedSystemsPanel({
                 size="sm"
                 className={busy === "update" ? "mr-2 animate-pulse" : "mr-2"}
               />
-              {busy === "update" ? "Updating..." : "Update record"}
+              {busy === "update" ? "Updating" : "Update record"}
             </Button>
           </div>
         </section>

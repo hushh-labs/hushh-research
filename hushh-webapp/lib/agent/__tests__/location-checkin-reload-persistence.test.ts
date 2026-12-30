@@ -637,7 +637,7 @@ describe("Location check-in reload persistence", () => {
         id: "srv-asst-revoke",
         conversation_id: CONV_ID,
         role: "assistant",
-        content: "Checking your active public links…",
+        content: "Checking your active public links",
         status: "complete",
         created_at: "2026-12-25T12:00:01Z",
         metadata: {

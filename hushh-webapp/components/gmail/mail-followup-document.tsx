@@ -64,7 +64,7 @@ export function MailFollowupDocument({
       </div>
       <div className={styles.footer}>
         <button type="button" className={styles.cta} disabled={busy} onClick={step.run}>
-          {busy ? "Working…" : step.label}
+          {busy ? "Working" : step.label}
         </button>
       </div>
     </div>

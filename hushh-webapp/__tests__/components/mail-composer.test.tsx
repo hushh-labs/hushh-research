@@ -176,7 +176,7 @@ describe("a reply", () => {
   it("goes to whom the email itself says, also when the owner wrote the last message", async () => {
     mail.blankReply.mockResolvedValue({ to: "desk@example.test", subject: "Re: Venue", replyAllCc: [] });
     show({ ...reply, to: "work@example.test" });
-    expect(field("To")).toHaveTextContent("Reading the email…");
+    expect(field("To")).toHaveTextContent("Reading the email");
     await waitFor(() => expect(goesTo()).toEqual(["desk@example.test"]));
   });
 
@@ -237,7 +237,7 @@ describe("a reply", () => {
     const send = button("Confirm and send");
     fireEvent.click(send);
     fireEvent.click(send);
-    fireEvent.click(await screen.findByRole("button", { name: "Sending…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sending" }));
     await act(async () => finish(savedAs));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
     expect(mail.sendReply).toHaveBeenCalledTimes(1);

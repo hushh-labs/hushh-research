@@ -59,7 +59,7 @@ export function DocumentRequestReviewRouter({ requestId, onChanged, counterpartL
     return () => { cancelled = true; };
   }, [requestId, userId, isVaultUnlocked, getVaultOwnerToken, retry]);
   if (!userId || !isVaultUnlocked) return <p role="status">Unlock your vault to review this request.</p>;
-  if (route === "loading") return <p role="status">Checking request type…</p>;
+  if (route === "loading") return <p role="status">Checking request type</p>;
   if (route === "error") return <div><p role="alert">This request could not be checked securely.</p><Button onClick={() => setRetry(value => value + 1)}>Try again</Button></div>;
   // The card tracks its own status after an action, so it must not be remounted
   // (and its Sharing/outcome panel reset) by a re-fetch here.
@@ -247,7 +247,7 @@ function CalendarMeetingReviewCard({ requestId, status: initialStatus, onChanged
   });
   return <section className="space-y-4 rounded-xl border p-4">
     <h3 className="font-semibold">Meeting file request</h3>
-    {busy && !preview ? <p role="status">Loading this meeting request…</p> : null}
+    {busy && !preview ? <p role="status">Loading this meeting request</p> : null}
     {preview ? <>
       <p><strong>{preview.meeting.title}</strong> · {preview.meeting.date}</p>
       <p>Requested: {meetingFilesPhrase(preview.meeting.requested_types)}</p>

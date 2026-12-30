@@ -168,14 +168,14 @@ export function AccountRegistrationRecoveryPanel({ user, recovery, onRetry, onSi
       {/* Pending labels must not re-announce the whole alert. */}
       <div aria-live="off" className="mt-6 flex flex-col gap-3">
         {review && <button className={PRIMARY} type="button" disabled={busy || uncertainReview === recovery}
-          onClick={() => void operate()}>{busy ? "Starting…" : "Start fresh"}</button>}
+          onClick={() => void operate()}>{busy ? "Starting" : "Start fresh"}</button>}
         {recovery.state === "fresh_identity_required" && providers.map(provider => <button key={provider.id} className={PRIMARY}
-          type="button" disabled={busy} onClick={() => void operate(provider.id)}>{busy ? "Verifying…" : provider.label}</button>)}
+          type="button" disabled={busy} onClick={() => void operate(provider.id)}>{busy ? "Verifying" : provider.label}</button>)}
         {recovery.state === "action_required" && <a className={`${PRIMARY} flex items-center justify-center`}
           href={`mailto:${LEGAL_CONTACT_EMAIL}`}>Email {LEGAL_CONTACT_EMAIL}</a>}
         {/* Only an unconfirmed attempt needs a re-check; every other state re-checks alone or needs another step. */}
         {needsCheck && <button className={SECONDARY} type="button" disabled={busy || checking} onClick={refresh}>
-          {checking ? "Checking…" : "Check again"}</button>}
+          {checking ? <span role="status">Checking</span> : "Check again"}</button>}
         <button className={signInElsewhere ? PRIMARY : SECONDARY} type="button" onClick={onSignOut}>Sign out</button>
       </div>
     </section>

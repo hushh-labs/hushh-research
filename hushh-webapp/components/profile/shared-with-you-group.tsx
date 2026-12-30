@@ -137,7 +137,7 @@ function SharedWithYouBody({ vaultOwnerToken, model, received }: { vaultOwnerTok
               <Button type="button" variant="muted" size="compact" onClick={model.refresh}>Try again</Button>
             </div>
           ) : shares === null ? (
-            <SettingsRow icon={SyncRowIcon} iconTone="capability" title="Checking what others share…" />
+            <SettingsRow icon={SyncRowIcon} iconTone="capability" title="Checking what others share" />
           ) : (
             <SettingsRow
               icon={ShareRowIcon}
@@ -199,7 +199,7 @@ function ReceivedDriveSharesBody({ vaultOwnerToken, model }: { vaultOwnerToken: 
   return <SettingsGroup title="Drive files shared with you" separatorInset testId="received-drive-files-group">
     {failed ? <div className="space-y-2 px-4 py-3"><HelperText role="status">Couldn’t load Drive files.</HelperText>
       <Button type="button" variant="muted" size="compact" onClick={model.refresh}>Try again</Button></div>
-      : shares === null ? <SettingsRow icon={SyncRowIcon} iconTone="capability" title="Checking Drive shares…" />
+      : shares === null ? <SettingsRow icon={SyncRowIcon} iconTone="capability" title="Checking Drive shares" />
         : shares.length === 0 ? <SettingsRow icon={ShareRowIcon} iconTone="capability" title="No Drive files shared yet" />
           : shares.map(share => <ReceivedDriveShare key={share.shareId} share={share} token={vaultOwnerToken} />)}
   </SettingsGroup>;

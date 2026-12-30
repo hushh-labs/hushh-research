@@ -62,7 +62,7 @@ export function PersonPicker({
             fromContacts={recipient.connectedFromContacts}
           />
           <span className="min-w-0 flex-1">
-            <span className="ui-text-row-label block truncate">
+            <span className="ui-text-row-label block break-words">
               {recipient.displayName}
             </span>
           </span>

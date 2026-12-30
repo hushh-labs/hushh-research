@@ -996,7 +996,7 @@ describe("receipt merchant logo", () => {
         });
       });
 
-    // External resolvingKeys replaces "Needs review" cleanly with "Checking details…".
+    // External resolvingKeys replaces "Needs review" cleanly with "Checking details".
     const { rerender } = render(
       <GmailRecentReceipts
         accountKey="resolve-account"
@@ -1007,7 +1007,7 @@ describe("receipt merchant logo", () => {
         autoEnrichActive={false}
       />,
     );
-    expect(screen.getByTestId("receipt-row-resolving")).toHaveTextContent("Checking details…");
+    expect(screen.getByTestId("receipt-row-resolving")).toHaveTextContent("Checking details");
     expect(screen.queryByText("Needs review")).not.toBeInTheDocument();
 
     // Clear external resolvingKeys -> "Needs review" returns.

@@ -15,6 +15,8 @@ import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/ag
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { ONE_LOCATION_STATE_CHANGED_EVENT } from "@/lib/one-location/one-location-state-events";
 
+// Every mock is reset between tests, the page's matchMedia too.
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 const paneOwner = vi.hoisted(() => ({ id: "alice", listCircles: vi.fn() }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: paneOwner.id }) }));
@@ -483,16 +485,16 @@ it("offers photo, video, and document choices from the circle attachment action"
   render(<CircleChat session={session} circleName="Family" initialOpen />);
   await screen.findByText("Incoming private message");
 
-  const attachmentAction = screen.getByRole("button", { name: "Attach photo, video, or document" });
-  fireEvent.keyDown(attachmentAction, { key: "Enter", code: "Enter" });
+  const attachmentAction = screen.getByRole("button", { name: "Add attachment" });
+  fireEvent.click(attachmentAction);
 
-  expect(await screen.findByRole("menuitem", { name: "Photo" })).toBeInTheDocument();
-  expect(screen.getByRole("menuitem", { name: "Video" })).toBeInTheDocument();
-  expect(screen.getByRole("menuitem", { name: "Document" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Photo" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Video" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Document" })).toBeInTheDocument();
   expect(screen.getByTestId("circle-attachment-video")).toHaveAttribute("accept", "video/mp4,video/webm");
   expect(screen.getByTestId("circle-attachment-document")).toHaveAttribute("accept", "application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,.pdf,.docx,.txt");
   const openDocument = vi.spyOn(screen.getByTestId("circle-attachment-document"), "click").mockImplementation(() => {});
-  fireEvent.click(screen.getByRole("menuitem", { name: "Document" }));
+  fireEvent.click(screen.getByRole("button", { name: "Document" }));
   expect(openDocument).toHaveBeenCalledOnce();
 });
 
@@ -597,7 +599,7 @@ it("shows the photo before preparation, retries identical ciphertext and reconci
   await attachPhoto();
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Our photo" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-  expect(screen.getByText("Sending…")).toBeInTheDocument();
+  expect(screen.getByText("Sending")).toBeInTheDocument();
   const photo = await screen.findByAltText("Image shared in circle");
   expect(photo).toHaveAttribute("src", "blob:local-photo");
   expect(api.send).not.toHaveBeenCalled();
@@ -605,7 +607,7 @@ it("shows the photo before preparation, retries identical ciphertext and reconci
   const id = api.prepare.mock.calls[0]![3].clientMessageId;
   const sealed = { clientMessageId: id, ciphertext: "sealed" };
   await act(async () => prepare(sealed));
-  await screen.findByText("Delivery unconfirmed");
+  await screen.findByText("Not confirmed");
   fireEvent.click(screen.getByRole("button", { name: "Retry message" }));
   await waitFor(() => expect(finishPost).toBeDefined());
   expect(api.prepare).toHaveBeenCalledTimes(1);
@@ -624,7 +626,7 @@ it("shows the photo before preparation, retries identical ciphertext and reconci
   expect(screen.getAllByAltText("Image shared in circle")).toHaveLength(2); // Transcript and the still-open viewer.
   expect(screen.getAllByAltText("Image shared in circle")[0]).toBe(photo);
   expect(screen.getByRole("dialog", { name: "Shared image" })).toBeInTheDocument();
-  expect(screen.queryByText("Sending…")).not.toBeInTheDocument();
+  expect(screen.queryByText("Sending")).not.toBeInTheDocument();
   expect(api.read).not.toHaveBeenCalled();
   await act(async () => finishPost(sent));
   expect(screen.getByLabelText("Seen by everyone")).toBeInTheDocument();
@@ -648,11 +650,31 @@ it("keeps a text message visible before sealing and after an uncertain delivery"
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "A message that must not disappear" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(screen.getByRole("log")).toHaveTextContent("A message that must not disappear"));
-  await screen.findByText("Delivery unconfirmed");
+  await screen.findByText("Not confirmed");
   expect(screen.getByRole("button", { name: "Retry message" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Retry message" }));
   await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2));
   expect(api.prepare).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the message on its way last and in one row, even when this device's clock is behind", async () => {
+  api.prepare.mockImplementation(async (_session, _text, _file, preview) => ({ clientMessageId: preview.clientMessageId }));
+  let finishPost!: (value: unknown) => void;
+  api.send.mockImplementationOnce(() => new Promise((resolve) => { finishPost = resolve; }));
+  api.messages.mockResolvedValue({ items: [{ ...message, createdAt: "2999-01-01T00:00:00Z" }], hasMore: false });
+  render(<CircleChat session={session} circleName="Family" initialOpen />);
+  await screen.findByText("Incoming private message");
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Mine is last" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  const row = screen.getByText("Mine is last").closest("li")!;
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  expect(screen.getByRole("log").querySelector("ol")!.lastElementChild).toBe(row);
+  await waitFor(() => expect(finishPost).toBeDefined());
+  api.open.mockResolvedValue({ text: "Mine is last", image: null });
+  await act(async () => finishPost({ ...message, id: "sent-last", clientMessageId: api.prepare.mock.calls[0]![3].clientMessageId,
+    sequence: 2, senderUserId: "alice", createdAt: "2026-10-02T10:05:00Z" }));
+  await waitFor(() => expect(row).toHaveAttribute("data-chat-message", "sent-last"));
+  expect(screen.getByRole("log").querySelector("ol")!.lastElementChild).toBe(row);
 });
 
 it("removes a definitely rejected photo and ignores preparation completing after a session change", async () => {
@@ -720,7 +742,7 @@ it("does not resurrect a confirmed photo when history eviction precedes a delaye
   api.messages.mockResolvedValueOnce({ items: [sent], hasMore: false });
   const refresh = () => window.dispatchEvent(new CustomEvent("hushh:circle-chat-changed", { detail: { userId: session.userId, circleId: session.circleId } }));
   act(refresh);
-  await waitFor(() => expect(screen.queryByText("Sending…")).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByText("Sending")).not.toBeInTheDocument());
   api.messages.mockImplementation(async (_session, page) => {
     const after = page.after ?? 2;
     return { items: Array.from({ length: Math.min(40, 310 - after) }, (_, i) => ({ ...message, id: `m${after + i + 1}`, sequence: after + i + 1 })), hasMore: after + 40 < 310 };
@@ -731,7 +753,7 @@ it("does not resurrect a confirmed photo when history eviction precedes a delaye
   expect(screen.getByRole("list").children).toHaveLength(300);
   expect(document.querySelector('[data-chat-message="confirmed-photo"]')).not.toBeInTheDocument();
   await act(async () => rejectPost(new ApiError("Timed out", 504)));
-  expect(screen.queryByText("Delivery unconfirmed")).not.toBeInTheDocument();
+  expect(screen.queryByText("Not confirmed")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Retry message" })).not.toBeInTheDocument();
 }, 15_000);
 
@@ -1036,7 +1058,7 @@ it("shows authoritative receipts immediately when loading earlier messages", asy
 });
 
 it("does not send an empty draft through the desktop Enter shortcut", async () => {
-  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
   render(<CircleChat session={session} circleName="Family" initialOpen />);
   await screen.findByText("Incoming private message");
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter" });
@@ -1165,10 +1187,10 @@ it.each([
     await waitFor(() => expect(rejectPost).toBeDefined());
     const clientMessageId = api.prepare.mock.calls[0]![3].clientMessageId as string;
     expect(screen.getByRole("log")).toHaveTextContent(fileName);
-    expect(screen.getByText("Sending…")).toBeInTheDocument();
+    expect(screen.getByText("Sending")).toBeInTheDocument();
 
     await act(async () => rejectPost(new ApiError("Timed out", 504)));
-    await screen.findByText("Delivery unconfirmed");
+    await screen.findByText("Not confirmed");
     expect(screen.getByRole("button", { name: "Retry message" })).toBeInTheDocument();
     expect(screen.getByText(/Delivery is unconfirmed/)).toBeInTheDocument();
 
@@ -1193,13 +1215,13 @@ it.each([
     });
 
     await waitFor(() => {
-      expect(screen.queryByText("Delivery unconfirmed")).not.toBeInTheDocument();
+      expect(screen.queryByText("Not confirmed")).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Retry message" })).not.toBeInTheDocument();
     });
     expect(screen.getByRole("button", { name: "Send message" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Message" })).not.toHaveAttribute("readonly");
     expect(
-      screen.getByRole("button", { name: "Attach photo, video, or document" }),
+      screen.getByRole("button", { name: "Add attachment" }),
     ).toBeEnabled();
   },
 );

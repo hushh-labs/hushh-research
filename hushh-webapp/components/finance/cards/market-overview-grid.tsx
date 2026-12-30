@@ -81,7 +81,7 @@ export function MarketOverviewGrid({
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
       {metrics.map((metric) => {
         const actionable = Boolean(metric.detailPanel && onMetricSelect);
 
@@ -115,7 +115,7 @@ export function MarketOverviewGrid({
                     <Icon icon={metric.icon || FALLBACK_ICON[metric.tone]} size="sm" />
                   </span>
                   <div className="min-w-0">
-                    <span className="text-xs font-medium leading-5 text-muted-foreground">
+                    <span className="break-words text-xs font-medium leading-5 text-muted-foreground">
                       {metric.label}
                     </span>
                   </div>
@@ -139,13 +139,13 @@ export function MarketOverviewGrid({
                 {Array.isArray(metric.detailLines) && metric.detailLines.length ? (
                   <div className="space-y-1 pt-0.5">
                     {metric.detailLines.slice(0, 2).map((line) => (
-                      <p key={line} className="line-clamp-2 text-one-caption text-muted-foreground">
+                      <p key={line} className="break-words text-one-caption text-muted-foreground">
                         {line}
                       </p>
                     ))}
                   </div>
                 ) : metric.detail ? (
-                  <p className="line-clamp-2 text-one-caption text-muted-foreground">
+                  <p className="break-words text-one-caption text-muted-foreground">
                     {metric.detail}
                   </p>
                 ) : null}

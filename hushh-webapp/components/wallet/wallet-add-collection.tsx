@@ -123,8 +123,10 @@ export function WalletAddCollection({ cards, selectedCardId, onSelect, onAdd, on
       const cardHeight = fitWidth * 53.98 / 85.6;
       edgeStep = Math.max(12, Math.min(28, (room - cardHeight - detailsHeight - 8) / Math.max(1, visibleEdges)));
       foldedGap = detailsHeight + Math.max(0, Math.min(36, room - cardHeight - detailsHeight - visibleEdges * edgeStep - 8));
-      const nextWidth = `${fitWidth.toFixed(2)}px`;
-      if (collection.style.getPropertyValue("--wallet-deck-max-width") !== nextWidth) collection.style.setProperty("--wallet-deck-max-width", nextWidth);
+      const prevWidth = parseFloat(collection.style.getPropertyValue("--wallet-deck-max-width"));
+      if (!Number.isFinite(prevWidth) || Math.abs(fitWidth - prevWidth) >= 0.5) {
+        collection.style.setProperty("--wallet-deck-max-width", `${fitWidth.toFixed(2)}px`);
+      }
       schedule();
     };
     const update = () => {
@@ -161,10 +163,12 @@ export function WalletAddCollection({ cards, selectedCardId, onSelect, onAdd, on
         measureFit();
       });
     };
+    const collection = collectionRef.current;
+    const host = collection?.parentElement;
     const observer = new ResizeObserver(scheduleFit);
-    observer.observe(stack);
-    if (chrome) observer.observe(chrome);
-    ancestors.forEach(element => { observer.observe(element); element.addEventListener("scroll", schedule, { passive: true }); });
+    if (host) observer.observe(host);
+    if (chrome && chrome !== host) observer.observe(chrome);
+    ancestors.forEach(element => { element.addEventListener("scroll", schedule, { passive: true }); });
     reducedMotion.addEventListener("change", schedule);
     window.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", scheduleFit);
@@ -172,7 +176,6 @@ export function WalletAddCollection({ cards, selectedCardId, onSelect, onAdd, on
     // The entry transform changes visual bounds without a ResizeObserver
     // notification. Refit against the settled position, rather than retaining
     // a narrower cold-entry deck until the next tab/viewport change.
-    const collection = collectionRef.current;
     collection?.addEventListener("animationend", scheduleFit);
     // These only schedule a read of the ensuing native scroll position. They
     // never consume input or manufacture progress when the page did not move.

@@ -26,7 +26,7 @@ function LocationSetupReturn({ onReturn }: { onReturn: () => void }) {
     onReturn();
   }, [onReturn]);
 
-  return <SetupCapabilityLoading label="Returning to setup..." />;
+  return <SetupCapabilityLoading label="Returning to setup" />;
 }
 
 export function LocationOnboardingSetupClient() {
@@ -34,7 +34,7 @@ export function LocationOnboardingSetupClient() {
     return (
       <PausedCapabilityRedirect
         href={ROUTES.ONE_SETUP}
-        label="Opening setup…"
+        label="Opening setup"
       />
     );
   }
@@ -69,7 +69,7 @@ function EnabledLocationOnboardingSetup() {
   }, { enabled: coordinator.isReady && Boolean(auth.userId) });
 
   if (!coordinator.isReady)
-    return <SetupCapabilityLoading label="Preparing location setup…" />;
+    return <SetupCapabilityLoading label="Preparing location setup" />;
 
   if (coordinator.isAlreadyComplete) {
     return <LocationSetupReturn onReturn={coordinator.returnToSetup} />;
@@ -88,7 +88,7 @@ function EnabledLocationOnboardingSetup() {
             return result;
           }),
           { className: connectTypography.toast,
-            loading: "Finishing Location setup…",
+            loading: "Finishing Location setup",
             success: (result) => result.summary,
             error: "Location setup could not be saved. Please try again.",
           },
@@ -103,7 +103,7 @@ function EnabledLocationOnboardingSetup() {
             return result;
           }),
           { className: connectTypography.toast,
-            loading: "Skipping Location setup…",
+            loading: "Skipping Location setup",
             success: (result) => result.summary,
             error: "Location setup could not be updated. Please try again.",
           },

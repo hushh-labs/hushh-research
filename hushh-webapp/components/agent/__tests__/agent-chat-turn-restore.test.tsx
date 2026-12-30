@@ -203,9 +203,9 @@ describe("the chat header during a turn", () => {
     const finance = { id: "c", label: "Finance", activity: "Checking your finances" };
     const header = (activeToolCalls: typeof gmail[], statusText: string | null = "Thinking…") =>
       chatHeaderSubtitle({ isPuppySurface: false, activeToolCalls, statusText });
-    expect(header([gmail])).toBe("Checking your Gmail…");
-    expect(header([gmail, drive])).toBe("Searching Drive…");
-    expect(header([finance])).toBe("Checking your finances…");
+    expect(header([gmail])).toBe("Checking your Gmail");
+    expect(header([gmail, drive])).toBe("Searching Drive");
+    expect(header([finance])).toBe("Checking your finances");
     expect(header([])).toBe("Thinking…");
     expect(header([], "Writing…")).toBe("Writing…");
     expect(header([], "Ready")).toBe("Ready");
@@ -278,7 +278,7 @@ describe("the chat header during a turn", () => {
       activeToolCalls: [{ id: "a", label: "Gmail", activity: "Checking your Gmail" }],
       statusText: "Ready",
       nonDefaultModelLabel: hydrogenLabel,
-    })).toBe("Checking your Gmail…");
+    })).toBe("Checking your Gmail");
     expect(chatHeaderSubtitle({
       isPuppySurface: true,
       activeToolCalls: [],
@@ -654,7 +654,7 @@ describe("a turn whose stream was lost", () => {
       activeToolCalls: [{ id: "call-1", label: "Private Files", activity: "Checking Private Files" }],
       statusText: null,
     });
-    expect(running).toBe("Checking Private Files…");
+    expect(running).toBe("Checking Private Files");
 
     const settled = chatHeaderSubtitle({
       isPuppySurface: false,

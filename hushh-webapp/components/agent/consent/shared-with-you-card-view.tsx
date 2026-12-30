@@ -122,7 +122,7 @@ export function sharedDatesLine(sharedAt: string | null, accessEndsAt: string | 
 function statusLine(status: SharedWithYouCardStatus): { text: string; icon: "lock" | "shield" } {
   switch (status) {
     case "locked": return { text: "Locked on this device", icon: "lock" };
-    case "loading": return { text: "Opening on this device…", icon: "shield" };
+    case "loading": return { text: "Opening on this device", icon: "shield" };
     case "error": return { text: "Couldn’t open on this device", icon: "lock" };
     default: return { text: "Decrypted on this device", icon: "shield" };
   }
@@ -311,7 +311,7 @@ function SharedItem({ item, personName, status, onRetry, compact = false, useDet
                 <p className="text-[13px] font-medium leading-[18px] text-foreground tabular-nums">
                   {rows.length} {rows.length === 1 ? "field" : "fields"} ready on this device
                 </p>
-                <p className="truncate text-[12px] leading-[16px] text-muted-foreground">
+                <p className="break-words text-[12px] leading-[16px] text-muted-foreground">
                   {rows
                     .map((row) => row.label)
                     .filter((label): label is string => Boolean(label))
@@ -452,7 +452,7 @@ export function SharedWithYouCardView({
           {line.icon === "lock"
             ? <LockKeyhole className="size-3.5 shrink-0" aria-hidden="true" />
             : <ShieldCheck className="size-3.5 shrink-0 text-[color:var(--app-accent-deep)]" aria-hidden="true" />}
-          <span className="min-w-0 truncate">{line.text}</span>
+          <span className="min-w-0 break-words">{line.text}</span>
         </p>
         {body}
       </div>
@@ -473,7 +473,7 @@ export function SharedWithYouCardView({
       <header className="flex items-center gap-3 border-b border-border/50 px-4 py-3 sm:px-5">
         <ConnectionPersonAvatar personRef={person.personRef} photoUrl={person.photoUrl ?? null} label={name} size="list" />
         <div className="min-w-0 flex-1">
-          <h3 data-consent-role="row-title" className="truncate text-base font-semibold leading-6 tracking-[-0.015em] text-foreground">{name}</h3>
+          <h3 data-consent-role="row-title" className="break-words text-base font-semibold leading-6 tracking-[-0.015em] text-foreground">{name}</h3>
           <p data-consent-role="helper" className="text-xs leading-5 text-muted-foreground">Shared with you</p>
           {/* Its own line: a wrapped "Shared with you ·" left the dot orphaned at 393px. */}
           <p role="status" data-testid="shared-with-you-secure"
@@ -481,7 +481,7 @@ export function SharedWithYouCardView({
             {line.icon === "lock"
               ? <LockKeyhole className="size-3.5 shrink-0" aria-hidden="true" />
               : <ShieldCheck className="size-3.5 shrink-0 text-[color:var(--app-accent-deep)]" aria-hidden="true" />}
-            <span className="min-w-0 truncate">{line.text}</span>
+            <span className="min-w-0 break-words">{line.text}</span>
           </p>
         </div>
       </header>

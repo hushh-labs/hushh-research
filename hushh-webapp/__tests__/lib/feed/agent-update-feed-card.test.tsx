@@ -155,7 +155,7 @@ describe("the Feed's update card for an Azure agent", () => {
       await result.current?.actions.find((action) => action.key === "approve")?.run();
     });
     microsoftWindow.postMessage({ type: "azure-setup-started", kind: "upgrade", jobId: "job-9", operationId: OPERATION, releaseId: RELEASE });
-    await waitFor(() => expect(result.current?.description).toBe("Confirming the new version with your agent…"));
+    await waitFor(() => expect(result.current?.description).toBe("Confirming the new version with your agent"));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });
@@ -198,7 +198,7 @@ describe("the Feed's update card for an Azure agent", () => {
     });
     expect(azureUpdateCardBody({ kind: "updating", confirming: true }, OFFER, act)).toMatchObject({
       title: "Updating your agent",
-      description: "Confirming the new version with your agent…",
+      description: "Confirming the new version with your agent",
       actions: [],
     });
     expect(azureUpdateCardBody({ kind: "unconfirmed" }, OFFER, act)).toMatchObject({

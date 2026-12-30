@@ -227,7 +227,7 @@ function ScheduleCard() {
             >
               <span className={`h-[2.8em] w-[0.3em] shrink-0 rounded-full ${item.bar}`} />
               <div className="min-w-0">
-                <p className="truncate text-[1.25em] font-semibold leading-tight text-[color:var(--app-label)]">
+                <p className="break-words text-[1.25em] font-semibold leading-tight text-[color:var(--app-label)]">
                   {item.title}
                 </p>
                 <p className="mt-[0.15em] text-[0.95em] font-medium leading-tight tracking-tight text-[color:var(--app-secondary-label)]">

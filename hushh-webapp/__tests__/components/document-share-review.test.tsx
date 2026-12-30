@@ -723,7 +723,7 @@ describe("exact-file document review", () => {
     await screen.findByText("b@example.invalid");
     await waitFor(() => expect(state.prepare).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("Finding files…");
+    expect(screen.getByRole("status")).toHaveTextContent("Finding files");
     state.status.mockResolvedValue(initial());
     state.review.mockImplementation(async () => review());
     await poll();
@@ -923,7 +923,7 @@ describe("exact-file document review", () => {
       await screen.findByText("b@example.invalid");
       expect(screen.getByText("“Statements”")).toBeVisible();
       expect(screen.getAllByRole("status")).toHaveLength(1);
-      expect(screen.getByRole("status")).toHaveTextContent("Finding files…");
+      expect(screen.getByRole("status")).toHaveTextContent("Finding files");
       expect(screen.getByRole("button", { name: "Share files" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Decline" })).toBeEnabled();
       expect(screen.queryByText("Suggestions are not ready yet.")).toBeNull();
@@ -933,9 +933,9 @@ describe("exact-file document review", () => {
         screen.getByTestId("document-share-review").getAttribute("aria-busy"),
       ).toBeNull();
       await act(async () => seen.onStage?.("searching"));
-      expect(screen.getByRole("status")).toHaveTextContent("Searching Drive…");
+      expect(screen.getByRole("status")).toHaveTextContent("Searching Drive");
       await act(async () => seen.onStage?.("checking"));
-      expect(screen.getByRole("status")).toHaveTextContent("Checking coverage…");
+      expect(screen.getByRole("status")).toHaveTextContent("Checking coverage");
       state.status.mockResolvedValue(initial());
       state.review.mockImplementation(async () => review());
       await act(async () => result.resolve("review_ready"));
@@ -1150,7 +1150,7 @@ describe("exact-file document review", () => {
       state.decide.mockReturnValueOnce(new Promise(() => undefined));
       fireEvent.click(await screen.findByRole("button", { name: "Decline" }));
       await waitFor(() =>
-        expect(screen.getByRole("status")).toHaveTextContent("Declining…"),
+        expect(screen.getByRole("status")).toHaveTextContent("Declining"),
       );
       expect(screen.queryByText("Suggestions are not ready yet.")).toBeNull();
       expect(screen.queryByRole("button", { name: "Refresh suggestions" })).toBeNull();

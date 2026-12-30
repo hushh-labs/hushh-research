@@ -64,7 +64,7 @@ export function AcceptSheet({ clashes, unchecked, zone, busy, onConfirm, onClose
   return <Sheet title="Accept this invitation?" onClose={onClose} busy={busy}
     footer={<div className={styles.replyFooter}>
       <button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button>
-      <button type="button" className={styles.primary} disabled={busy} onClick={onConfirm}>{busy ? "Accepting…" : clear ? "Accept" : "Accept anyway"}</button>
+      <button type="button" className={styles.primary} disabled={busy} onClick={onConfirm}>{busy ? "Accepting" : clear ? "Accept" : "Accept anyway"}</button>
     </div>}>
     {timed.length
       ? <><p className={styles.sheetCopy}>{`You already have ${timed.length === 1 ? "this meeting" : "these meetings"} at that time.`}</p><ClashList clashes={timed} zone={zone} /></>
@@ -89,7 +89,7 @@ export function SeriesReplySheet({ event, response, incomplete, started, busy, o
   return <Sheet title={accepting ? "Accept invitation" : "Reply Maybe"} onClose={onClose} busy={busy}
     footer={<div className={styles.replyFooter}>
       <button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button>
-      <button type="button" className={styles.primary} disabled={busy || (scope === "series" && blocked)} onClick={() => onConfirm(scope)}>{busy ? "Sending…" : scope === "series" ? `${verb} whole series` : `${verb} this date`}</button>
+      <button type="button" className={styles.primary} disabled={busy || (scope === "series" && blocked)} onClick={() => onConfirm(scope)}>{busy ? "Sending" : scope === "series" ? `${verb} whole series` : `${verb} this date`}</button>
     </div>}>
     <p className={styles.sheetCopy}><strong>{event.title}</strong></p>
     <SeriesScope event={event} scope={scope} started={started} seriesDisabled={blocked} busy={busy} onScope={setScope} />
@@ -119,7 +119,7 @@ export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, pr
         </ProfileConnectorsLink>
         : problem?.action === "retry" ? <button type="button" className={styles.primary} disabled={busy} onClick={onRetry}>Try again</button>
         : problem ? <button type="button" className={styles.primary} onClick={onClose}>Done</button>
-        : <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : offer ? "Send proposal" : "Approve and send"}</button>}
+        : <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending" : offer ? "Send proposal" : "Approve and send"}</button>}
     </div>}>
     <dl className={styles.envelope}>
       {draft.senderLabel ? <div><dt>From</dt><dd>{draft.senderLabel}</dd></div> : null}
@@ -138,7 +138,7 @@ export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, pr
 
 export function WithdrawSheet({ organizerFirst, label, busy, onWithdraw, onClose }: { organizerFirst: string; label: string; busy: boolean; onWithdraw: () => void; onClose: () => void }) {
   return <Sheet title="Withdraw offer?" onClose={onClose} busy={busy}
-    footer={<><button type="button" className={styles.primary} disabled={busy} onClick={onWithdraw}>{busy ? "Withdrawing…" : "Withdraw offer"}</button><button type="button" className={styles.link} disabled={busy} onClick={onClose}>Keep offer</button></>}>
+    footer={<><button type="button" className={styles.primary} disabled={busy} onClick={onWithdraw}>{busy ? "Withdrawing" : "Withdraw offer"}</button><button type="button" className={styles.link} disabled={busy} onClick={onClose}>Keep offer</button></>}>
     <p className={styles.sheetCopy}>{label}</p>
     <p className={styles.sheetCopy}>{`One will release this hold. ${organizerFirst}’s original invitation will still need a reply.`}</p>
   </Sheet>;

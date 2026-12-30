@@ -2447,7 +2447,7 @@ export function useFeedActionables({
         spinning: running,
         title: task.title,
         description: running
-          ? task.description || "Working in the background…"
+          ? task.description || "Working in the background"
           : task.error ||
             task.description ||
             "This background task needs attention.",

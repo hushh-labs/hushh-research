@@ -2524,6 +2524,7 @@ class DirectMessagesService:
         "hushh-wallet-card:v1:",
         "hushh-advisor-review:v1:",
         "hushh-finance:v1:",
+        "hushh-login-share:v1:",
     )
 
     def _attach_answer_request_presentations(

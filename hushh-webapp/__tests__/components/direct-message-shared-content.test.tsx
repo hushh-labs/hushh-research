@@ -350,7 +350,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     expect(getState).toHaveBeenCalledTimes(3);
     await act(async () => finishOld({ ownerGrants: [], receivedGrants: [] } as State));
     expect(screen.getByText("Active", { exact: true })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Retrying…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retrying" })).toBeNull();
   });
 
   it.each(["unavailable", "incomplete"])("never turns an %s consent projection into a pending request action", async state => {
@@ -895,7 +895,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
 
     // Applying a grant while locationState is still null must stay Checking, never flash Ended.
     fireEvent.click(screen.getByRole("button", { name: "Apply grant" }));
-    expect(screen.getByText("Checking live location share…")).toBeTruthy();
+    expect(screen.getByText("Checking live location share")).toBeTruthy();
     expect(screen.queryByText("Ended")).not.toBeInTheDocument();
 
     // Wait for forced reload triggered by null-base applyOwnerGrant and resolve stale initial load last.
@@ -1056,7 +1056,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
       expect(getCenter).toHaveBeenCalledTimes(2);
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       await waitFor(() => expect(retryStarted).toBe(true));
-      const retry = screen.getByRole("button", { name: "Retrying\u2026" });
+      const retry = screen.getByRole("button", { name: "Retrying" });
       expect(retry).toBeDisabled();
       fireEvent.click(retry);
       expect(getCenter).toHaveBeenCalledTimes(4);
