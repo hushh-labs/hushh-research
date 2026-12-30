@@ -706,7 +706,7 @@ export function EditHoldingModal({
             <Button
               type="button"
               onClick={handleSave}
-              className="h-12"
+              className="h-11"
             >
               <Save aria-hidden="true" />
               {isNewHolding ? "Add" : "Save Changes"}

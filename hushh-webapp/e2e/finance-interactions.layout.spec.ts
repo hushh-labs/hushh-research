@@ -407,11 +407,22 @@ test("finance swipe keeps a gap during drag and full-width settled cards", async
   await page.mouse.move(box.x + box.width * 0.8, box.y + 70);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.4, box.y + 70, { steps: 8 });
-  const a = (await first.boundingBox())!;
-  const b = (await second.boundingBox())!;
-  const v = (await viewport.boundingBox())!;
-  expect(Math.abs((b.x - (a.x + a.width)) - 24)).toBeLessThan(2);
-  expect(Math.abs(a.width - v.width)).toBeLessThan(2);
+  // Measure both panels and the viewport in one frame so Embla's in-flight drag
+  // motion cannot separate the two bounding reads across animation frames.
+  await expect(async () => {
+    const { a, b, v } = await fixture.evaluate((root) => {
+      const firstRect = root.querySelector('[data-testid="swipe-card-market"]')!.getBoundingClientRect();
+      const secondRect = root.querySelector('[data-testid="swipe-card-portfolio"]')!.getBoundingClientRect();
+      const viewportRect = root.querySelector('[data-swipe-views-root="true"]')!.getBoundingClientRect();
+      return {
+        a: { x: firstRect.x, width: firstRect.width },
+        b: { x: secondRect.x, width: secondRect.width },
+        v: { x: viewportRect.x, width: viewportRect.width },
+      };
+    });
+    expect(Math.abs((b.x - (a.x + a.width)) - 24)).toBeLessThan(2);
+    expect(Math.abs(a.width - v.width)).toBeLessThan(2);
+  }).toPass({ timeout: 2000 });
   await page.mouse.up();
   await fixture.getByRole("button", { name: "Swipe portfolio" }).click();
   await expect(async () => {
@@ -464,7 +475,7 @@ for (const width of [375, 393, 430]) {
     expect(geometry.left).toBeGreaterThanOrEqual(0);
     expect(geometry.right).toBeGreaterThanOrEqual(0);
     expect(geometry.height).toBeGreaterThanOrEqual(44);
-    const search = stocks.getByRole("searchbox", { name: "Search stocks" });
+    const search = stocks.getByRole("searchbox", { name: "Search US stocks" });
     await expect(search).toBeVisible();
     expect((await search.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     const sectors = page.getByTestId("sector-iphone-fixture");

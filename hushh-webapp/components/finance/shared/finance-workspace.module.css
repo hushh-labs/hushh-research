@@ -221,7 +221,7 @@
 @media (width < 900px) {
   .portfolioBriefingContent { gap: 7px; padding-block: 12px; }
   .portfolioSlideStage { flex: none; min-height: 7rem; height: auto; }
-  .portfolioSlideStage:not([data-portfolio-review-swipe]) { height: auto; }
+  .portfolioSlideStage:not([data-portfolio-review-swipe]) { min-height: 0; height: auto; }
   .portfolioSlideStage:not([data-portfolio-review-swipe]) .portfolioSlide { padding-block: 8px; }
   .portfolioScenarioSlide { row-gap: 4px; }
   .portfolioScenarioSlide .portfolioSlideTitle { grid-column: 1 / -1; }

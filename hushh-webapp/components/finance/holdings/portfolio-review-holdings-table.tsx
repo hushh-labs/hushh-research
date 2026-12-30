@@ -118,7 +118,7 @@ export const PortfolioReviewHoldingsTable = memo(function PortfolioReviewHolding
         <div className="flex justify-end">
           <ShellActionSurface
             variant="icon"
-            className="size-10 border-transparent bg-transparent shadow-none hover:bg-transparent"
+            className="size-11 border-transparent bg-transparent shadow-none hover:bg-transparent"
             contentClassName="size-8 rounded-full border border-border/70 bg-muted/70 text-foreground group-hover/shell-action:bg-muted"
             aria-label={"Manage entries for " + (position.symbol || "holding")}
             aria-haspopup="dialog"

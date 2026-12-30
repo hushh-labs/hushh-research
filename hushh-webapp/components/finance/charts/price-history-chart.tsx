@@ -279,7 +279,7 @@ export function PriceHistoryChart({
             aria-pressed={selectedRange === option}
             onClick={() => setUserSelectedRange(option)}
             className={cn(
-              "min-h-9 flex-1 rounded-lg px-3 py-1.5 text-center text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "min-h-11 flex-1 rounded-lg px-3 py-1.5 text-center text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               selectedRange === option
                 ? "bg-background text-foreground shadow-xs ring-1 ring-border/70"
                 : "text-muted-foreground hover:text-foreground",
