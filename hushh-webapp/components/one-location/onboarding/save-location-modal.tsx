@@ -1346,7 +1346,7 @@ export function SaveLocationModal({
         </>
       ) : unifiedOnboarding ? (
         <div
-          className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[color:var(--app-grouped-background)]"
+          className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[color:var(--app-grouped-background)] [.one-location-map-native_&]:bg-transparent"
           data-testid="one-location-onboarding-save-place-surface"
         >
           <header className="grid min-h-[72px] shrink-0 grid-cols-[minmax(64px,1fr)_minmax(120px,220px)_minmax(64px,1fr)] items-center gap-2 border-b border-border/60 bg-[color:var(--app-primary-surface)] px-4 pb-2 pt-[max(var(--app-safe-area-top-effective,0px),8px)] sm:px-6">
