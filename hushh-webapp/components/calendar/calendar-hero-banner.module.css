@@ -13,27 +13,21 @@
 
 .banner[data-calendar-hero-banner="schedule"] {
   --top: #d7f0ef; --sky: #ebf7ef; --floor: #c4ebe7;
-  --far: #afdcd5; --near: #8fcccb;
 }
 .banner[data-calendar-hero-banner="invitations"] {
   --top: #fce0d2; --sky: #fff2e2; --floor: #ffe7d9;
-  --far: #f9c5ac; --near: #edb9a4;
 }
 .banner[data-calendar-hero-banner="insights"] {
   --top: #deddfb; --sky: #f1edff; --floor: #e2e3fd;
-  --far: #c5c4ec; --near: #acaee4;
 }
 :global(.dark) .banner[data-calendar-hero-banner="schedule"] {
   --top: #203949; --sky: #213644; --floor: #1c3344;
-  --far: #405c65; --near: #53838d;
 }
 :global(.dark) .banner[data-calendar-hero-banner="invitations"] {
   --top: #483337; --sky: #3e3038; --floor: #3b2d37;
-  --far: #745259; --near: #8d6060;
 }
 :global(.dark) .banner[data-calendar-hero-banner="insights"] {
   --top: #2b2e53; --sky: #2d3051; --floor: #262b48;
-  --far: #534d82; --near: #6965a3;
 }
 
 .mast {
@@ -50,7 +44,7 @@
   background: linear-gradient(180deg, var(--top), var(--sky) 62%, var(--floor));
 }
 
-.art, .distance, .grain { position: absolute; z-index: -1; pointer-events: none; }
+.art { position: absolute; z-index: -1; pointer-events: none; }
 .art {
   inset: 0 auto 0 0;
   width: min(34%, 248px);
@@ -67,18 +61,6 @@
   max-width: none;
 }
 :global(.dark) .art > svg { filter: brightness(.86); }
-.distance {
-  bottom: 0;
-  right: 0;
-  width: 41%;
-  mask-image: linear-gradient(to left, #000, transparent);
-}
-.grain { inset: 0; width: 100%; height: 100%; opacity: .095; mix-blend-mode: multiply; }
-@media (prefers-reduced-motion: no-preference) {
-  .stars { animation: gleam 5s var(--morphy-spring-default-ease) infinite; }
-}
-@keyframes gleam { 0%, 60%, 100% { opacity: 1; } 78% { opacity: .42; } }
-
 /* Reserve the space for each control even while a calendar read is pending. */
 .summary { min-width: 0; text-align: start; overflow-wrap: anywhere; }
 .summary h2, .summary p {
@@ -173,7 +155,6 @@
   }
   .art { width: var(--picture); mask-image: linear-gradient(to right, #000 65%, transparent); }
   .art > svg { left: -14px; }
-  .distance { width: 46%; }
   .trailing { justify-self: start; }
   .trailingGroup { justify-content: flex-start; }
 }

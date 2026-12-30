@@ -1,30 +1,32 @@
-import { memo, useId } from "react";
+import { memo, useId, type ReactNode } from "react";
 import styles from "./calendar-hero-banner.module.css";
 
-// The artwork is part of the first render. Scope all paint and shape references
-// to this instance so retained tabs and separate Calendar views can coexist.
-function Grain({ id }: { id: string }) {
+// Inline on the first render. Each retained tab owns its gradient.
+function BannerDrawing({ id, children }: { id: string; children: ReactNode }) {
   return (
-    <svg aria-hidden="true" focusable="false" className={styles.grain}>
-      <defs>
-        <filter id={`${id}-noise`} x="0" y="0" width="100%" height="100%">
-          <feTurbulence type="fractalNoise" baseFrequency=".86" numOctaves="3" stitchTiles="stitch" />
-        </filter>
-        <pattern id={`${id}-tile`} patternUnits="userSpaceOnUse" width="64" height="64">
-          <rect width="64" height="64" filter={`url(#${id}-noise)`} />
-        </pattern>
-      </defs>
-      <rect width="100%" height="100%" fill={`url(#${id}-tile)`} />
-    </svg>
+    <div className={styles.art} aria-hidden="true">
+      <svg viewBox="0 0 360 200" width="360" height="200" focusable="false">
+        <defs>
+          <linearGradient id={id} x1="5%" y1="64%" x2="98%" y2="38%">
+            <stop stopColor="#ffda0b" />
+            <stop offset=".33" stopColor="#ffdf39" />
+            <stop offset=".78" stopColor="#ffc4d1" />
+            <stop offset="1" stopColor="#ffc4ec" />
+          </linearGradient>
+        </defs>
+        <g fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+          {children}
+        </g>
+      </svg>
+    </div>
   );
 }
 
 export const ScheduleBannerIllustration = memo(function ScheduleBannerIllustration() {
   const id = useId();
   return (
-    <>
-      <div className={styles.art} aria-hidden="true">
-        <svg viewBox="0 0 300 144" width="300" height="144" focusable="false">
+    <BannerDrawing id={id}>
+        <svg viewBox="0 0 300 144" width="360" height="200" stroke="none" fill="black" focusable="false">
           <defs>
             <linearGradient id={`${id}-sky`} x2="0" y2="1">
               <stop stopColor="#9bdce9" />
@@ -120,23 +122,15 @@ export const ScheduleBannerIllustration = memo(function ScheduleBannerIllustrati
           <use href={`#${id}-bird`} transform="translate(131 47) scale(.72)" />
           <use href={`#${id}-bird`} transform="translate(179 23) scale(1.15) rotate(8)" />
         </svg>
-      </div>
-      <svg viewBox="0 0 280 47" className={styles.distance} aria-hidden="true" focusable="false">
-        <path fill="var(--far)" d="M0 47Q38 28 62 31T123 36T189 22T233 17Q256 16 280 2V47Z" />
-        <path fill="var(--near)" opacity=".72" d="M77 47Q129 26 164 35T220 32Q253 19 280 23V47Z" />
-        <path d="M214 12q4 -2 7 2 1 -5 7 -6m9 1q3 -1 5 2 1 -4 5 -4" stroke="var(--near)" strokeWidth="1.5" strokeLinecap="round" fill="none" />
-      </svg>
-      <Grain id={id} />
-    </>
+    </BannerDrawing>
   );
 });
 
 export const InvitationsBannerIllustration = memo(function InvitationsBannerIllustration() {
   const id = useId();
   return (
-    <>
-      <div className={styles.art} aria-hidden="true">
-        <svg viewBox="0 0 300 144" width="300" height="144" focusable="false">
+    <BannerDrawing id={id}>
+        <svg viewBox="0 0 300 144" width="360" height="200" stroke="none" fill="black" focusable="false">
           <defs>
             <linearGradient id={`${id}-sky`} x2="0" y2="1">
               <stop stopColor="#ffd1b9" />
@@ -233,24 +227,15 @@ export const InvitationsBannerIllustration = memo(function InvitationsBannerIllu
           <use href={`#${id}-daisy`} transform="translate(147 118) rotate(23)" />
           <use href={`#${id}-daisy`} transform="translate(169 134) rotate(14) scale(.65)" />
         </svg>
-      </div>
-      <svg viewBox="0 0 280 47" className={styles.distance} aria-hidden="true" focusable="false">
-        <path fill="var(--far)" d="M0 47Q64 19 120 34Q153 38 200 23T280 11V47Z" />
-        <path fill="var(--near)" opacity=".72" d="M72 47Q127 28 172 39T242 29Q266 18 280 23V47Z" />
-        <path d="M142 34C179 15 201 36 218 24C236 13 215 6 215 17Q217 28 245 14" stroke="var(--near)" strokeWidth="1.5" strokeDasharray="3 4" strokeLinecap="round" fill="none" />
-        <path d="M239 14L255 7 250 19 247 15 243 17" fill="var(--near)" />
-      </svg>
-      <Grain id={id} />
-    </>
+    </BannerDrawing>
   );
 });
 
 export const InsightsBannerIllustration = memo(function InsightsBannerIllustration() {
   const id = useId();
   return (
-    <>
-      <div className={styles.art} aria-hidden="true">
-        <svg viewBox="0 0 300 144" width="300" height="144" focusable="false">
+    <BannerDrawing id={id}>
+        <svg viewBox="0 0 300 144" width="360" height="200" stroke="none" fill="black" focusable="false">
           <defs>
             <linearGradient id={`${id}-sky`} x1=".2" x2=".45" y2=".96">
               <stop stopColor="#46568f" />
@@ -367,17 +352,6 @@ export const InsightsBannerIllustration = memo(function InsightsBannerIllustrati
             <circle cx="72" cy="132" r="1.3" />
           </g>
         </svg>
-      </div>
-      <svg viewBox="0 0 280 47" className={styles.distance} aria-hidden="true" focusable="false">
-        <path fill="var(--far)" d="M0 47L83 32 115 36 158 20 194 30 229 19 259 22 280 7V47Z" />
-        <path fill="var(--near)" opacity=".67" d="M58 47L124 35 157 40 186 29 220 38 253 21 280 26V47Z" />
-        <g fill="var(--near)" className={styles.stars}>
-          <path d="M206 8l1 5 4 1 -4 1 -1 5 -1 -5 -4 -1 4 -1Z" />
-          <circle cx="243" cy="12" r="1.3" />
-          <circle cx="175" cy="9" r="1.6" />
-        </g>
-      </svg>
-      <Grain id={id} />
-    </>
+    </BannerDrawing>
   );
 });

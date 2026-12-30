@@ -740,18 +740,18 @@ for (const width of [390, 820, 1200]) {
         await expect(page.locator("[data-app-top-bar]")).toHaveCSS("background-color", canvas);
         await expect(page.locator("[data-app-shell-root]")).toHaveCSS("background-color", canvas);
         expect((await heroBanner.boundingBox())!.width).toBeLessThanOrEqual(880);
-        const artwork = heroBanner.locator('svg[viewBox="0 0 300 144"]');
+        const artwork = heroBanner.locator('svg[viewBox="0 0 360 200"]');
         await expect(artwork).toBeVisible();
         await expect(artwork).toHaveCSS("pointer-events", "none");
         await expect(heroBanner.locator("img, image")).toHaveCount(0);
         // Read both edges in one frame while the tab is sliding into place.
         const overlap = await heroBanner.evaluate(element => {
-          const art = element.querySelector('svg[viewBox="0 0 300 144"]')!.parentElement!;
+          const art = element.querySelector('svg[viewBox="0 0 360 200"]')!.parentElement!;
           const text = element.querySelector("[data-calendar-summary]")!;
           return art.getBoundingClientRect().right - text.getBoundingClientRect().left;
         });
         expect(overlap).toBeLessThanOrEqual(2);
-        await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`harbor-${tab}-${width}-${dark}.png`) });
+        await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`banner-${tab}-${width}-${dark}.png`) });
         if (tab !== "Schedule") continue;
         const hero = (await heroBanner.boundingBox())!;
         const selected = (await page.locator("button[data-date][aria-pressed=true]").boundingBox())!;
