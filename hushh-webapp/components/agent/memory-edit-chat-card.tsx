@@ -189,7 +189,7 @@ export function MemoryEditChatCard({
   const preparing = useRef<AbortController | null>(null);
   const input = useRef<HTMLTextAreaElement | null>(null);
 
-  // Leaving stops an unanswered request. A save already confirmed still finishes.
+  // Leaving Chat stops an unanswered request. A save already confirmed still finishes.
   useEffect(() => () => preparing.current?.abort(), []);
   useEffect(() => {
     if (card.current) reveal?.(card.current);
@@ -312,7 +312,11 @@ export function MemoryEditChatCard({
           state: "open",
         });
       } catch (error) {
-        if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+        // Leaving Chat stops the request. Say so for when the person comes back.
+        if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+          fail("I stopped when you left. Nothing changed.", () => void prepare(request));
+          return;
+        }
         fail(
           error instanceof MemoryEditError
             ? error.message

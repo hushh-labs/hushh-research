@@ -190,12 +190,12 @@ describe("MemoryFilesHome", () => {
     expect(screen.getByRole("button", { name: "Edit Files" })).toBeDisabled();
     cleanup();
     memoryState.loading = false;
-    sheet.props = null;
+    handoff.request.mockClear();
     memoryState.format = "v1";
     memoryState.pages = [];
     renderHome();
     expect(screen.queryByRole("button", { name: "Edit Files" })).toBeNull();
-    expect(sheet.props).toBeNull();
+    expect(handoff.request).not.toHaveBeenCalled();
   });
 
   it("opens memory files in the existing Personal wiki viewer", () => {

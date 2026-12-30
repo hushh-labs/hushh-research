@@ -1,13 +1,14 @@
-import { resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
+import { fixture as chat, resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
 import { Activity } from "react";
 import { beginMotion } from "@hushh/morphy/physics/motion-activity";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { __resetSettledChatWakeForTests } from "@/lib/agent/use-settled-chat-wake";
-import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { publishValidatedAuthSessionPrincipal, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { requestMemoryEdit } from "@/lib/agent/memory-edit-handoff";
 import { ApiService } from "@/lib/services/api-service";
 
 const wake = vi.hoisted(() => ({ value: {
@@ -203,4 +204,28 @@ it("shows the first start until the agent has answered once", async () => {
   wake.value = { ...settled, isChecking: true, livePresence: null };
   await openChat();
   expect(document.querySelector("[data-agent-chat-identity-pill]")!.getAttribute("data-agent-state")).toBe("starting");
+}, 20_000);
+
+it("opens memory editing from another screen once, in this chat, and Done takes the person back", async () => {
+  const { leave, back } = await openChat();
+  const ownerId = snapshotValidatedAuthSessionOwner()!.userId;
+  leave();
+  act(() => { expect(requestMemoryEdit({ ownerId, returnTo: "/one/files?tab=wiki" })).toBe(true); });
+  expect(screen.queryByTestId("memory-edit-chat-card")).toBeNull();
+  back();
+  const card = await screen.findByTestId("memory-edit-chat-card");
+  expect(screen.getByRole("region", { name: "Agent conversation history" })).toContainElement(card);
+  expect(card).toBeVisible();
+  // It joins no message and starts no turn.
+  expect(card.closest("[data-message-id]")).toBeNull();
+  leave();
+  back();
+  expect(await screen.findByTestId("memory-edit-chat-card")).toBe(card);
+  fireEvent.click(within(card).getByRole("button", { name: "Done" }));
+  expect(chat.router.push).toHaveBeenCalledWith("/one/files?tab=wiki");
+  expect(screen.queryByTestId("memory-edit-chat-card")).toBeNull();
+  leave();
+  back();
+  await pause();
+  expect(screen.queryByTestId("memory-edit-chat-card")).toBeNull();
 }, 20_000);
