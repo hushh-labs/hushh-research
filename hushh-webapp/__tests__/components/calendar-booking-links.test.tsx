@@ -918,3 +918,94 @@ it("tells a guest the link was revoked, with no way to retry it", async () => {
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Book Meeting" })).toBeNull();
 });
+
+it("restores a scrubbed public link only in its original page entry", async () => {
+  fetchMock.mockResolvedValue(response(page));
+  render(<CalendarBooker />);
+  await screen.findByLabelText(slot.date);
+  cleanup();
+  expect(window.location.hash).toBe("");
+  expect(JSON.stringify(history.state)).not.toContain("private");
+  render(<CalendarBooker />);
+  await screen.findByLabelText(slot.date);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  cleanup();
+  window.history.replaceState({}, "", "/calendar/book");
+  render(<CalendarBooker />);
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it("refreshes a completed booking with a public receipt read, never a second submission", async () => {
+  const code = "AbCdEf12_-.Zy9xWv87_-";
+  await confirmedReceipt({ receipt_code: code });
+  cleanup();
+  fetchMock.mockClear().mockResolvedValue(response({ ...page, booking: {
+    ...slot, title: event.title, manage_token: "manage", receipt_code: code, status: "confirmed",
+  }}));
+  render(<CalendarBooker />);
+  await screen.findByText("Meeting confirmed");
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock.mock.calls[0][1]).toMatchObject({
+    method: "GET", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store",
+    headers: { Authorization: "Booking " + code },
+  });
+  expect(window.location.href).not.toContain(code);
+  expect(JSON.stringify(history.state)).not.toContain(code);
+});
+
+it("does not restore an expired guest session and still accepts a new host link", async () => {
+  fetchMock.mockResolvedValue(response(page));
+  render(<CalendarBooker />);
+  await screen.findByLabelText(slot.date);
+  cleanup();
+  const future = Date.now() + 31 * 60000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(future);
+  try {
+    render(<CalendarBooker />);
+    await screen.findByRole("alert");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    cleanup();
+    window.history.replaceState(history.state, "", "/calendar/book#anotherHost");
+    render(<CalendarBooker />);
+    await screen.findByLabelText(slot.date);
+    expect(fetchMock.mock.calls.at(-1)?.[1].headers.Authorization).toBe("Booking anotherHost");
+  } finally { clock.mockRestore(); }
+});
+
+it("keeps direct guest links usable with storage blocked", async () => {
+  vi.stubGlobal("sessionStorage", { setItem() { throw new DOMException("Blocked"); } });
+  try {
+    fetchMock.mockResolvedValue(response(page));
+    render(<CalendarBooker />);
+    await screen.findByLabelText(slot.date);
+    expect(window.location.hash).toBe("");
+    cleanup();
+    render(<CalendarBooker />);
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("link")).toBeNull();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("forgets a cancelled receipt rather than replaying unusable credentials", async () => {
+  await confirmedReceipt({});
+  fetchMock.mockResolvedValueOnce(response({ status: "cancelled" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel meeting" }));
+  await screen.findByText(/meeting cancelled/i);
+  cleanup();
+  fetchMock.mockClear();
+  render(<CalendarBooker />);
+  await screen.findByRole("alert");
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("does not spend an availability request until the guest indicates a month", async () => {
+  const idle = vi.fn();
+  vi.stubGlobal("requestIdleCallback", idle);
+  fetchMock.mockResolvedValue(response(page));
+  render(<CalendarBooker />);
+  await screen.findByLabelText(slot.date);
+  expect(idle).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
