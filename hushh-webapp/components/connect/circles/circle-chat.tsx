@@ -390,7 +390,11 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   const pendingPrepend = useRef<{ id: string; offset: number } | null>(null);
   const rememberReadingPosition = (captureAnchor = loadingOlder) => {
     if (!visibleRef.current || !transcript.current) return;
-    readingPosition.current = transcript.current.scrollTop;
+    const element = transcript.current;
+    readingPosition.current = element.scrollTop;
+    if (element.scrollHeight - element.scrollTop - element.clientHeight > 24) {
+      atBottomRef.current = false;
+    }
     if (!captureAnchor) return;
     const viewportTop = transcript.current.getBoundingClientRect().top;
     const row = Array.from(messageList.current?.querySelectorAll<HTMLElement>("[data-chat-message]") ?? [])
@@ -541,7 +545,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     }
     setMessages(messagesRef.current);
     if (items.length && atBottomRef.current) requestAnimationFrame(() => {
-      if (active.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+      if (active.current && atBottomRef.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
     });
   }, [session.userId, accepts, clearOutgoingComposition]);
   const reactionSettled = useCallback((messageId: string, reactions?: NonNullable<OpenMessage["reactions"]>) => {
@@ -847,7 +851,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       local.clientMessageId ||= local.id;
       outgoingRef.current = local; setOutgoing(local);
       atBottomRef.current = true; setAtBottom(true);
-      requestAnimationFrame(() => { if (active.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight; });
+      requestAnimationFrame(() => { if (active.current && atBottomRef.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight; });
     }
     const attempt = { id: sealed?.clientMessageId ?? local?.clientMessageId ?? null, confirmed: false };
     sendAttempt.current = attempt;

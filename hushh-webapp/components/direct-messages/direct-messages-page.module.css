@@ -774,6 +774,9 @@ article[data-message-role] .messageActionButton:focus-visible {
   width: max-content;
   min-width: 10.75rem;
 }
+.messageMenu[data-state="closed"] {
+  pointer-events: none;
+}
 
 @media (max-width: 32rem) {
   /* Keep the hold-to-reveal action tray compact beside the bubble. */
@@ -1734,7 +1737,7 @@ article[data-message-role="peer"] .messageCluster {
 }
 .page[data-lane-swiping] { overflow: clip; }
 .page[data-lane-swiping] > .inbox { display: flex; grid-area: 1 / 1; }
-.page[data-lane-swiping] :global([data-circle-messages-pane]) { display: grid; grid-area: 1 / 1; }
+.page[data-lane-swiping] :global([data-circle-messages-pane]) { display: block; grid-area: 1 / 1; }
 .page[data-lane-swiping="people"] :global([data-circle-messages-pane]),
 .page[data-lane-swiping="circles"] > .inbox { visibility: hidden; pointer-events: none; }
 .page[data-lane-swiping="people"] :global([data-lane-list="circles"] > [data-lane-tabs] ~ *),
@@ -2699,6 +2702,7 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
   .page[data-chat-lane="people"]:not([data-chat-open="true"]) > .thread { display: none; }
   .page[data-chat-lane="people"][data-chat-open="true"] > .inbox { display: none; }
   .inbox { border-right: 0; width: 100%; max-width: 100%; overflow-x: clip; }
+  .page :global([data-lane-list="circles"]) { border-right: 0; }
   .threadHeaderContent { min-width: 0; }
   .backButton { display: inline-grid; }
   .threadProfileAction { display: contents; }
@@ -2756,8 +2760,9 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
   background: var(--chat-surface-3) !important;
 }
 /* Pressed fills keep crisp text contrast on both blue outgoing and neutral incoming pills. */
-.page[data-theme="light"] article[data-message-role="peer"] .messageBubble:active :is(.messageBubbleMeta, .deletedMessage) {
-  color: var(--chat-text);
+.page[data-theme="light"] article[data-message-role="peer"] .messageBubble:active :is(.messageBubbleMeta, .deletedMessage),
+.page[data-theme="light"] article[data-message-role] .messageBubble.deletedMessageBubble:active :is(.messageBubbleMeta, .deletedMessage) {
+  color: var(--chat-text) !important;
 }
 .page[data-theme="light"] .messageDateMarker {
   background: transparent;
@@ -2802,6 +2807,11 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
   .page .threadHeader, .page .threadHeaderContent { height: auto; min-height: var(--messages-stacked-header-size); }
   .page .threadHeaderContent { flex-wrap: wrap; align-content: center; gap: 0; padding: 4px 12px; }
   .page .threadHeaderActions { width: 100%; justify-content: flex-end; margin-left: 0; }
+}
+@media (max-width: 479px) {
+  .page > .thread .threadHeader, .page > .thread .threadHeaderContent { height: auto; min-height: var(--messages-stacked-header-size); }
+  .page > .thread .threadHeaderContent { flex-wrap: wrap; align-content: center; gap: 0; padding: 4px 12px; }
+  .page > .thread .threadHeaderActions { width: 100%; justify-content: flex-end; margin-left: 0; }
 }
 
 .photoDraftPreview { position: relative; display: inline-flex; flex-basis: auto; width: fit-content; max-width: 100%; }

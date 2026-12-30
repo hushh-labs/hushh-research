@@ -11,7 +11,7 @@ const sizes = [
 async function check(header: Locator, width: number) {
   const bounds = await header.evaluate(node => {
     const area = node.getBoundingClientRect();
-    const controls = [...node.querySelectorAll("button,a")].filter(control => getComputedStyle(control).display !== "none")
+    const controls = [...node.querySelectorAll("button,a")].filter(control => control.getClientRects().length > 0 && getComputedStyle(control).display !== "none")
       .map(control => { const box = control.getBoundingClientRect(); return { x: box.x, y: box.y, right: box.right, bottom: box.bottom }; });
     return { area: { x: area.x, y: area.y, right: area.right, bottom: area.bottom }, controls,
       pageWidth: document.documentElement.scrollWidth };
@@ -45,7 +45,7 @@ export function registerMessagesHeaderBreakpointCases(mount: MountMessages): voi
         await page.getByRole("button", { name: "Back to messages" }).click();
         await page.getByRole("tab", { name: "Circles 3" }).click();
       }
-      const header = pane === "Thread" ? page.getByRole("main").locator("header").first()
+      const header = pane === "Thread" ? page.locator("[data-direct-message-page] > section > header").first()
         : page.getByRole("complementary", { name: pane }).locator("header");
       for (const [width, height] of sizes) {
         await page.setViewportSize({ width, height });

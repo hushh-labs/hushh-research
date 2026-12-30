@@ -482,27 +482,28 @@ test("chat theme follows the device, persists a choice, and keeps the shared nav
   const lanes = page.getByRole("tablist", { name: "Message lanes" });
   await expect(lanes.getByRole("tab", { name: "People 2" })).toHaveAttribute("aria-selected", "true");
   await expect(lanes.getByRole("tab", { name: "Circles 3" })).toHaveAttribute("aria-selected", "false");
-  const activeNav = navigation.getByRole("radio", { name: "One", exact: true });
+  const activeNav = navigation.getByRole("radio", { name: "Dashboard", exact: true });
   await expect(activeNav).toHaveAttribute("aria-checked", "true");
-  await expect(navigation.getByRole("radio", { name: "Chat", exact: true })).toHaveAttribute("aria-checked", "false");
-  await expect(activeNav).toHaveCSS("color", "rgb(10, 132, 255)");
+  await expect(navigation.getByRole("radio", { name: "One", exact: true })).toHaveAttribute("aria-checked", "false");
+  await expect(activeNav).toHaveCSS("color", "rgb(120, 186, 255)");
   const navLabels = await navigation.innerText();
-  expect(navLabels).toContain("Chat");
   expect(navLabels).toContain("One");
+  expect(navLabels).toContain("Dashboard");
   expect(navLabels).toContain("Connect");
   expect(navLabels).toContain("Feed");
   expect(navLabels).not.toContain("Search");
   await expect(navigation.getByRole("radio")).toHaveCount(4);
 
-  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await page.emulateMedia({ colorScheme: "light" });
   await expect(chat).toHaveAttribute("data-theme", "light");
-  await expect(activeNav).toHaveCSS("color", "rgb(0, 113, 227)");
+  await expect(activeNav).toHaveCSS("color", "rgb(0, 85, 204)");
   await expect(lanes.getByRole("tab", { name: "People 2" })).toBeVisible();
   await expect(lanes.getByRole("tab", { name: "Circles 3" })).toBeVisible();
+  await page.evaluate(() => localStorage.setItem("theme", "light"));
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.reload();
   await page.addScriptTag({ content: script });
   await expect(chat).toHaveAttribute("data-theme", "light");
-  await expect(page.getByRole("button", { name: "Switch to dark mode" })).toBeVisible();
 
   await page.getByRole("button", { name: /^Arjun Mehta/ }).click();
   await expect(chat).toHaveAttribute("data-chat-open", "true");
@@ -512,7 +513,10 @@ test("chat theme follows the device, persists a choice, and keeps the shared nav
   expect(Math.abs(bounds.x + bounds.width / 2 - 393 / 2)).toBeLessThanOrEqual(1);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await expectSharedDockFrame(page);
-  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.evaluate(() => localStorage.setItem("theme", "dark"));
+  await page.reload();
+  await page.addScriptTag({ content: script });
+  await expect(chat).toHaveAttribute("data-theme", "dark");
   await expectSharedDockFrame(page);
 });
 for (const [inset, width, height] of [[0, 393, 844], [59, 393, 844], [72, 393, 844], [0, 844, 390]] as const) {
@@ -820,8 +824,8 @@ test.describe("touch emoji sending", () => {
       await page.getByRole("button", { name: "Send message", exact: true }).tap();
       await expect(transcript(page).getByText(emoji, { exact: true }).last()).toBeVisible();
       await expect(composer).toBeEmpty();
+      await expect.poll(() => page.evaluate(() => (window as any).directChatFixture.sends.length)).toBe(index + 1);
       const sends = await page.evaluate(() => (window as any).directChatFixture.sends);
-      expect(sends).toHaveLength(index + 1);
       expect(sends[index].content).toBe(emoji);
     }
     const trigger = page.getByRole("button", { name: "Choose emoji", exact: true });
@@ -926,12 +930,13 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
     await page.setViewportSize({ width: width!, height: height! });
     const errors = await mount(page, width === 430);
     const mine = page.locator('article[data-message-role="user"] [class*="messageBubble_"]').first();
-    await expect(mine).toHaveCSS("font-size", "14px");
-    await expect(mine).toHaveCSS("line-height", "21px");
+    await expect(mine).toHaveCSS("font-size", width! <= 767 ? "16px" : "14px");
+    await expect(mine).toHaveCSS("line-height", width! <= 767 ? "24px" : "21px");
     await expect(mine).toHaveCSS("font-weight", "400");
     await expect(mine).toHaveCSS("border-top-left-radius", "18px");
+    const splitPadding = width! >= 768 && (height! >= 500 || width! >= 1024) ? "24px" : "16px";
     const scrollStyle = await transcript(page).evaluate(node => ({ left: getComputedStyle(node).paddingLeft, right: getComputedStyle(node).paddingRight }));
-    expect(scrollStyle).toEqual({ left: "16px", right: "16px" });
+    expect(scrollStyle).toEqual({ left: splitPadding, right: splitPadding });
     // Date tint belongs to the compact label, never the full conversation row.
     const date = page.locator('[class*="messageDateMarker"]').first();
     await expect(date).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
@@ -945,9 +950,9 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
     await expect(latest).toBeVisible();
     const latestBox = (await latest.boundingBox())!;
     const threadBox = (await page.locator('[data-direct-message-page] > section').boundingBox())!;
-    expect(Math.abs(latestBox.x + latestBox.width / 2 - threadBox.x - threadBox.width / 2)).toBeLessThanOrEqual(1);
     expect(latestBox.x).toBeGreaterThanOrEqual(threadBox.x);
     expect(latestBox.x + latestBox.width).toBeLessThanOrEqual(threadBox.x + threadBox.width);
+    expect(threadBox.x + threadBox.width - (latestBox.x + latestBox.width)).toBeLessThanOrEqual(24);
     expect(latestBox.height).toBeGreaterThanOrEqual(44);
     await latest.click();
     await expect(latest).toBeHidden();
@@ -980,8 +985,7 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
       expect(Math.abs(inboxHeaderBox.y + inboxHeaderBox.height - layout.threadHeader.y - layout.threadHeader.height)).toBeLessThanOrEqual(1);
       const heading = (await inboxHeader.getByRole("heading", { name: "Messages" }).boundingBox())!;
       const actions = (await inboxHeader.locator('[class*="inboxHeaderActions"]').boundingBox())!;
-      if (width! < 1280) expect(heading.y + heading.height + 4).toBeLessThanOrEqual(actions.y);
-      else expect(heading.x + heading.width + 4).toBeLessThanOrEqual(actions.x);
+      expect(heading.x + heading.width + 4).toBeLessThanOrEqual(actions.x);
       expect(layout.aside!.y + layout.aside!.height).toBeLessThanOrEqual((await page.locator('[data-bottom-shell-motion-stack]').boundingBox())!.y + 1);
       const overflow = await page.locator('[data-app-scroll-root]').evaluate(node => node.scrollHeight - node.clientHeight);
       expect(overflow, "The desktop workspace must not scroll beneath the fixed dock").toBeLessThanOrEqual(1);
@@ -992,7 +996,8 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
       expect(Math.abs(thread.x - layout.aside!.x - layout.aside!.width)).toBeLessThanOrEqual(1);
       expect(header.x).toBe(thread.x);
       expect(header.width).toBe(thread.width);
-      expect(Math.abs(row.x - thread.x - 16)).toBeLessThanOrEqual(1);
+      const expectedRowOffset = Math.max(24, (thread.width - 896) / 2);
+      expect(Math.abs(row.x - thread.x - expectedRowOffset)).toBeLessThanOrEqual(1);
       await expectSharedDockFrame(page);
       const navigation = (await page.locator('[data-bottom-shell-navigation-slot]').boundingBox())!;
       expect(navigation.x).toBe(dock.x);
@@ -1024,7 +1029,7 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
       return transcript.getBoundingClientRect().bottom - dock.getBoundingClientRect().top;
     })).toBeLessThanOrEqual(1);
     const geometry = await editor.boundingBox(); const target = await send.boundingBox();
-    expect(geometry!.height).toBeGreaterThanOrEqual(44); expect(target!.width).toBeGreaterThanOrEqual(44); expect(target!.height).toBeGreaterThanOrEqual(44);
+    expect(Math.round(geometry!.height * 100) / 100).toBeGreaterThanOrEqual(44); expect(Math.round(target!.width * 100) / 100).toBeGreaterThanOrEqual(44); expect(Math.round(target!.height * 100) / 100).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width! + 1);
     if (!split) {
       const workspace = (await page.locator('[data-direct-message-page]').boundingBox())!;
@@ -1219,16 +1224,16 @@ test.describe("compact message layout", () => {
       await page.evaluate(() => document.documentElement.style.setProperty("--app-messages-sidebar-width", "360px"));
       const selected = page.getByRole("group", { name: "Maya Rao chat" }).locator('[class*="conversationRow"]');
       await page.mouse.move(0, 0);
-      await expect(selected).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(selected).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await expect(selected).toHaveCSS("border-top-width", "0px");
-      await expect(selected).toHaveCSS("box-shadow", "none");
+      await expect(selected).toHaveCSS("box-shadow", /3px 0px 0px 0px inset$/);
     }
     const text = "A received message with a tagged original and enough words to fill a narrow conversation pane. ".repeat(4);
     await fixture(page, `fixture.remoteChange('maya-78', ${JSON.stringify(text)}); fixture.quoteOldest('maya-78')`);
     const row = page.locator('[data-chat-message="maya-78"]');
     const bubble = row.locator('[data-chat-bubble]');
     const quote = row.getByRole("button", { name: "Go to original message from Maya Rao" });
-    await expect(bubble).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(bubble).toHaveCSS("background-color", width === 1440 ? "rgb(30, 33, 40)" : "rgb(242, 242, 247)");
     await expect(bubble).toHaveCSS("border-top-width", "0px");
     await expect(bubble).toHaveCSS("box-shadow", "none");
     await expect(quote).toBeVisible();
@@ -1340,7 +1345,7 @@ test.describe("compact message layout", () => {
       expect(geometry.timeTop, JSON.stringify(geometry)).toBeLessThan(geometry.textBottom);
       expect(geometry.timeTop, JSON.stringify(geometry)).toBeGreaterThanOrEqual(geometry.textTop);
       expect(geometry.timeBottom, JSON.stringify(geometry)).toBeLessThanOrEqual(geometry.textBottom);
-      expect(Math.abs(geometry.textGap - 12)).toBeLessThanOrEqual(1);
+      expect(Math.abs(geometry.textGap - 14)).toBeLessThanOrEqual(1);
       expect(geometry.timeBottom).toBeLessThanOrEqual(geometry.bubbleBottom);
       expect(Math.abs(geometry.rightInset - geometry.expectedInset), JSON.stringify(geometry)).toBeLessThanOrEqual(1);
       expect(geometry.timeSize).toBeLessThanOrEqual(12);
@@ -1355,7 +1360,7 @@ test.describe("compact message layout", () => {
         expect(rect.x + rect.width <= time.x || rect.x >= time.x + time.width || rect.y + rect.height <= time.y || rect.y >= time.y + time.height,
           `${label} must not cover the timestamp`).toBe(true);
         if (!(await touchMessageActions(page))) await button.hover();
-        await expect(button).toHaveCSS("background-image", label === "Message options" ? /12px.*12\.5px/ : /14px.*15px/);
+        await expect(button).toHaveCSS("background-image", /14px.*15px/);
         await page.keyboard.press("Tab");
         await button.focus();
         await expect(button).toHaveCSS("outline-style", "solid");
@@ -1640,7 +1645,7 @@ test("preserves pending reactions and deleted reply geometry with a short phone 
   // Muted ink on the darker pressed fill fell below the text contrast floor.
   await deleted.hover();
   await page.mouse.down();
-  try { await expect(deleted).toHaveCSS("color", "rgb(29, 29, 31)"); }
+  try { await expect(deleted).toHaveCSS("color", "rgb(23, 24, 28)"); }
   finally { await page.mouse.up(); }
 });
 

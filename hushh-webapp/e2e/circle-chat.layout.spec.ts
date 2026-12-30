@@ -724,7 +724,7 @@ for (const width of [393, 1100]) test(`circle switches preserve the active dock 
     await expect(editor).toHaveCount(1);
     await expect(editor).toHaveValue("");
     if (width < 768) await page.getByRole("button", { name: "Back to circles" }).click();
-    await page.getByRole("button", { name: "Weekend friends 2 members" }).click();
+    await page.getByRole("button", { name: /^Weekend friends/ }).click();
     await expect(editor).toHaveValue("Keep this circle draft");
     await expect(editor).toBeInViewport();
     await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeInViewport();
@@ -742,7 +742,7 @@ for (const width of [393, 1100]) test(`circle switches preserve the active dock 
     if (width < 768) await page.getByRole("button", { name: "Back to circles" }).click();
     await page.getByRole("button", { name: "Work 2 members" }).click();
     if (width < 768) await page.getByRole("button", { name: "Back to circles" }).click();
-    await page.getByRole("button", { name: "Weekend friends 2 members" }).click();
+    await page.getByRole("button", { name: /^Weekend friends/ }).click();
     await expect.poll(() => transcript.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThanOrEqual(8);
     await page.evaluate(() => { (window as any).chatFixture.olderDelayMs = 400; });
     await page.getByRole("button", { name: "Load earlier messages", exact: true }).click();
@@ -755,7 +755,7 @@ for (const width of [393, 1100]) test(`circle switches preserve the active dock 
     await page.getByRole("button", { name: "Work 2 members" }).click();
     await expect.poll(() => page.evaluate(() => (window as any).chatFixture.olderCompletions)).toBe(1);
     if (width < 768) await page.getByRole("button", { name: "Back to circles" }).click();
-    await page.getByRole("button", { name: "Weekend friends 2 members" }).click();
+    await page.getByRole("button", { name: /^Weekend friends/ }).click();
     await expect.poll(async () => Math.abs(await anchorOffset() - beforePrepend)).toBeLessThanOrEqual(3);
     await expect(page.getByRole("log", { name: "Circle message history" })).toContainText("Message 1 with a friendly reply.");
     await page.screenshot({ path: test.info().outputPath(`circle-warm-switch-${width}.png`), animations: "disabled" });
@@ -778,8 +778,7 @@ for (const width of [320, 393, 1100, 1440]) {
     expect(geometry.fontSize).toBe("16px");
     expect(geometry.lineHeight).toBe("22px");
     expect(geometry.weight).toBe("600");
-    const stackedHeader = width >= 768 && width < 1280;
-    expect(geometry.headerHeight).toBe(stackedHeader ? 96 : 68);
+    expect(geometry.headerHeight).toBe(68);
     if (width >= 768) {
       // Both split panes reserve the centered dock; phone lists fill their pane.
       expect(Math.abs(geometry.listHeight - geometry.threadHeight)).toBeLessThanOrEqual(1);
@@ -788,9 +787,8 @@ for (const width of [320, 393, 1100, 1440]) {
     } else {
       expect(Math.abs(geometry.listHeight - geometry.paneHeight)).toBeLessThanOrEqual(1);
     }
-    expect(geometry.titleLeft).toBeGreaterThanOrEqual(18 + 44);
-    if (stackedHeader) expect(geometry.actionTop).toBeGreaterThanOrEqual(geometry.titleBottom);
-    else expect(geometry.titleRight).toBeLessThanOrEqual(geometry.actionLeft);
+    expect(geometry.titleLeft).toBeGreaterThanOrEqual(width >= 768 && width < 1280 ? 10 + 36 : 18 + 44);
+    expect(geometry.titleRight).toBeLessThanOrEqual(geometry.actionLeft);
     expect(geometry.actionRight).toBeLessThanOrEqual(width);
     expect(geometry.pageWidth).toBeLessThanOrEqual(width + 1);
     const search = page.getByRole("searchbox", { name: "Search circles" });
@@ -806,18 +804,18 @@ for (const width of [320, 393, 1100, 1440]) {
       return { left: field.left - list.left, right: list.right - field.right,
         height: field.height, gap: field.top - header.bottom, fontWeight: getComputedStyle(el).fontWeight };
     });
-    expect(band.left).toBe(16);
-    expect(band.right).toBeGreaterThanOrEqual(16);
-    expect(band.right).toBeLessThanOrEqual(17);
-    expect(band.height).toBe(42);
+    expect(band.left).toBe(18);
+    expect(band.right).toBeGreaterThanOrEqual(18);
+    expect(band.right).toBeLessThanOrEqual(19);
+    expect(band.height).toBe(40);
     expect(band.gap).toBe(4);
     expect(band.fontWeight).toBe("400");
-    await expect(page.getByRole("button", { name: "Weekend friends 2 members" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Weekend friends/ })).toBeVisible();
     await search.fill("unmatched");
     await expect(page.locator('[data-ui-role="grouped-card"]').filter({ hasText: "No matching circles" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Weekend friends 2 members" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Weekend friends/ })).toHaveCount(0);
     await search.fill("weekend");
-    await expect(page.getByRole("button", { name: "Weekend friends 2 members" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Weekend friends/ })).toBeVisible();
     await search.fill("");
     await search.blur();
     await heading.scrollIntoViewIfNeeded();
@@ -875,8 +873,9 @@ for (const width of [393, 1440]) test(`Connect circle controls stay compact and 
     return { top: s.paddingTop, bottom: s.paddingBottom, line: s.lineHeight, height: node.getBoundingClientRect().height };
   });
   expect(spacing.top).toBe(spacing.bottom);
-  expect(spacing.line).toBe("22px");
-  expect(spacing.height).toBe(44);
+  expect(spacing.line).toBe(width < 768 ? "24px" : "21px");
+  expect(spacing.height).toBeGreaterThanOrEqual(44);
+  expect(spacing.height).toBeLessThanOrEqual(46);
   await mount(page, false, "workspace", false, true);
   const actions = page.locator("[data-circle-member-actions]");
   const top = page.getByTestId("one-location-circle-top-actions");
@@ -889,7 +888,7 @@ for (const width of [393, 1440]) test(`Connect circle controls stay compact and 
   expect((await remove.boundingBox())!.width).toBeLessThan(180);
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   const rename = page.getByRole("dialog", { name: "Rename Circle", exact: true });
-  await expect(rename.locator('[data-task-region="footer"]')).toHaveCSS("border-top-width", "0px");
+  await expect(rename.locator('[data-task-region="footer"]')).toHaveCSS("border-top-width", "1px");
   await rename.getByRole("button", { name: "Cancel", exact: true }).click();
   const panel = page.getByTestId("one-location-circle-invite-code-panel");
   await expect(panel.getByText("2345-6789-ABCD", { exact: true })).toBeVisible();

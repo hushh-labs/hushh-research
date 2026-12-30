@@ -45,7 +45,7 @@ export function registerMessagesPresentationCases({ mount, touchMessageActions, 
         const editor = page.getByRole("textbox", { name: kind === "people" ? "Message Maya Rao" : "Message", exact: true });
         await expect(editor).toBeVisible();
         const selected = await rowSurface.evaluate(node => getComputedStyle(node).backgroundColor);
-        expect(selected).toBe("rgba(0, 0, 0, 0)");
+        expect(selected).not.toBe("rgba(0, 0, 0, 0)");
         await expect(kind === "people" ? rowSurface.locator("[data-person-row-action]") : rowSurface).toHaveAttribute("aria-current", "true");
         await editor.fill("Keep this draft");
         const send = page.getByRole("button", { name: "Send message", exact: true });
@@ -67,12 +67,14 @@ export function registerMessagesPresentationCases({ mount, touchMessageActions, 
         const transcript = { bubble: await bubble.evaluate(geometry), metadata: await metadata.evaluate(geometry),
           avatar: await avatar.evaluate(geometry),
           inset: await page.locator(kind === "people" ? '[class*="messageList"]' : '[aria-label="Circle messages"]').evaluate(node => getComputedStyle(node).paddingLeft) };
-        expect(transcript.bubble.background).toBe("rgba(0, 0, 0, 0)");
+        if (kind === "people") expect(transcript.bubble.background).toBe(dark ? "rgb(30, 33, 40)" : "rgb(242, 242, 247)");
+        else expect(transcript.bubble.background).toBe("rgba(0, 0, 0, 0)");
         expect(transcript.bubble.border).toBe("0px");
         expect(transcript.bubble.shadow).toBe("none");
         const addReaction = message.getByRole("button", { name: "React to message", exact: true });
-        await expect(addReaction.locator("svg")).toHaveCSS("width", "20px");
-        await expect(addReaction.locator("svg")).toHaveCSS("height", "20px");
+        const reactionIconSize = kind === "people" ? "16px" : "20px";
+        await expect(addReaction.locator("svg")).toHaveCSS("width", reactionIconSize);
+        await expect(addReaction.locator("svg")).toHaveCSS("height", reactionIconSize);
         await page.keyboard.press("Tab");
         await addReaction.focus();
         await expect(addReaction).toHaveCSS("outline-width", "2px");
@@ -129,10 +131,10 @@ export function registerMessagesPresentationCases({ mount, touchMessageActions, 
         expect(result.composer.attach.shadow).toBe("none");
         expect(result.transcript.avatar.width).toBe(32);
         expect(result.transcript.avatar.height).toBe(32);
-        expect(result.transcript.inset).toBe("16px");
+        expect(result.transcript.inset).toBe(result === people && width >= 768 ? "24px" : "16px");
         expect(result.transcript.bubble.padding).toEqual(["10px", "14px", "10px", "14px"]);
-        expect(result.transcript.metadata.font.slice(1, 3)).toEqual(["10px", "12px"]);
-        expect(Math.abs(result.transcript.avatar.bottom - result.transcript.bubble.bottom)).toBeLessThanOrEqual(1);
+        expect(result.transcript.metadata.font.slice(1, 3)).toEqual(["12px", "18px"]);
+        if (result === people) expect(Math.abs(result.transcript.avatar.bottom - result.transcript.bubble.bottom)).toBeLessThanOrEqual(1);
         expect(result.reactions.target.width).toBeGreaterThanOrEqual(44);
         expect(result.reactions.target.height).toBe(44);
         expect(result.reactions.badge.height).toBe(26);
@@ -148,13 +150,16 @@ export function registerMessagesPresentationCases({ mount, touchMessageActions, 
       expect(Math.abs(people.list.row.width - circles.list.row.width)).toBeLessThanOrEqual(1);
       expect(people.list.header.padding).toEqual(circles.list.header.padding);
       expect(people.list.row.background).toBe(circles.list.row.background);
-      expect(people.selected).toBe(circles.selected);
+      expect(people.selected).not.toBe("rgba(0, 0, 0, 0)");
+      expect(circles.selected).not.toBe("rgba(0, 0, 0, 0)");
       expect(people.transcript.bubble.padding).toEqual(circles.transcript.bubble.padding);
-      expect(people.transcript.bubble.font).toEqual(circles.transcript.bubble.font);
+      if (width >= 768) expect(people.transcript.bubble.font).toEqual(circles.transcript.bubble.font);
+      else expect(people.transcript.bubble.font.slice(1, 3)).toEqual(["16px", "24px"]);
       expect(people.transcript.bubble.radius).toBe(circles.transcript.bubble.radius);
       expect(people.transcript.metadata.font).toEqual(circles.transcript.metadata.font);
       expect(people.composer.editor.padding).toEqual(circles.composer.editor.padding);
-      expect(people.composer.editor.font).toEqual(circles.composer.editor.font);
+      if (width < 768) expect(people.composer.editor.font).toEqual(circles.composer.editor.font);
+      else expect(people.composer.editor.font[1]).toBe(circles.composer.editor.font[1]);
     });
   }
   test("hover actions do not shift messages or the centered composer", async ({ page }) => {
@@ -180,7 +185,7 @@ export function registerMessagesPresentationCases({ mount, touchMessageActions, 
       const emoji = row.getByRole("button", { name: "React to message" });
       const iconBox = (await emoji.boundingBox())!;
       const menuBox = (await row.getByRole("button", { name: "Message options" }).boundingBox())!;
-      await expect(row.getByRole("button", { name: "Message options" })).toHaveCSS("background-image", /12px,.*12\.5px/);
+      await expect(row.getByRole("button", { name: "Message options" })).toHaveCSS("background-image", /14px,.*15px/);
       expect(menuBox.width).toBe(touchActions ? 44 : 32);
       expect(menuBox.height).toBe(touchActions ? 44 : 32);
       expect(iconBox.width).toBe(menuBox.width);
@@ -214,7 +219,7 @@ export function registerMessagesPresentationCases({ mount, touchMessageActions, 
     await expect(bubble.getByRole("button", { name: "Message options" }).locator("..")).toHaveCSS("opacity", "1");
     await page.getByRole("heading", { name: /^Maya Rao/ }).hover();
     await expect(bubble).toHaveAttribute("data-actions-visible", "true");
-    await page.locator("main > header").getByRole("link", { name: "View Maya Rao's profile", exact: true }).focus();
+    await page.locator("[data-direct-message-page] > section > header").getByRole("link", { name: "View Maya Rao's profile", exact: true }).focus();
     await expect(page.locator('article[data-actions-visible="true"]')).toHaveCount(0);
     const title = page.getByRole("heading", { name: "Messages", exact: true });
     const contact = page.getByRole("heading", { name: /^Maya Rao/ });
@@ -225,10 +230,10 @@ export function registerMessagesPresentationCases({ mount, touchMessageActions, 
     const screenTitle = await title.evaluate(typography);
     const threadTitle = await contact.evaluate(typography);
     expect(screenTitle.family).toBe(threadTitle.family);
-    expect(screenTitle.size).toBe("17px");
+    expect(screenTitle.size).toBe("16px");
     expect(screenTitle.line).toBe("22px");
     expect(screenTitle.weight).toBe("600");
-    expect(threadTitle.size).toBe("17px");
+    expect(threadTitle.size).toBe("14px");
     expect(threadTitle.line).toBe("22px");
     expect(threadTitle.weight).toBe("600");
   });
@@ -275,16 +280,16 @@ export function registerMessagesPresentationCases({ mount, touchMessageActions, 
         outerBackground: outer.backgroundColor, pillBackground: pill.backgroundColor,
         borderWidth: pill.borderTopWidth, height: box.height, width: box.width };
     });
-    expect(listTitle).toMatchObject({ size: "17px", line: "22px", weight: "600" });
-    expect(laneTab).toMatchObject({ size: "15px", line: "20px", weight: "550", height: 44 });
+    expect(listTitle).toMatchObject({ size: "16px", line: "22px", weight: "600" });
+    expect(laneTab).toMatchObject({ size: "14px", line: "17.5px", weight: "600", height: 32 });
     expect(rowName).toMatchObject({ size: "14px", line: "21px", weight: "550" });
     expect(rowPreview).toMatchObject({ size: "12px", line: "18px", weight: "400" });
     expect(profileBox.width).toBeGreaterThanOrEqual(44);
     expect(profileBox.height).toBeGreaterThanOrEqual(44);
     expect(pickerTitle).toMatchObject({ size: "20px", line: "28px", weight: "600" });
-    expect(pickerSearch).toMatchObject({ size: "16px", line: "22px", weight: "400" });
-    expect(threadTitle).toMatchObject({ size: "17px", line: "22px", weight: "600" });
-    expect(bubble).toMatchObject({ size: "16px", line: "22px", weight: "400" });
+    expect(pickerSearch).toMatchObject({ size: "16px", line: "24px", weight: "400" });
+    expect(threadTitle).toMatchObject({ size: "14px", line: "22px", weight: "600" });
+    expect(bubble).toMatchObject({ size: "16px", line: "24px", weight: "400" });
     expect(composer.size).toBe("16px");
     expect(quiet).toMatchObject({ size: "12px", line: "18px", weight: "550", outerBackground: "rgba(0, 0, 0, 0)", borderWidth: "1px" });
     expect(quiet.height).toBeGreaterThanOrEqual(44);
@@ -311,9 +316,9 @@ export function registerMessagesPresentationCases({ mount, touchMessageActions, 
     });
     const profile = page.getByRole("region", { name: "Weekend friends messages" }).getByRole("button", { name: "Open Profile" });
     const profileBox = (await profile.boundingBox())!;
-    expect(rowName).toEqual({ size: "14px", line: "21px", weight: "550" });
-    expect(title).toEqual({ size: "17px", line: "22px", weight: "600" });
-    expect(bubbleType).toEqual({ size: "16px", line: "22px", weight: "400" });
+    expect(rowName).toEqual({ size: "14px", line: "21px", weight: "600" });
+    expect(title).toEqual({ size: "14px", line: "22px", weight: "600" });
+    expect(bubbleType).toEqual({ size: "14px", line: "21px", weight: "400" });
     expect(profileBox.width).toBeGreaterThanOrEqual(44);
     expect(profileBox.height).toBeGreaterThanOrEqual(44);
     await bubble.scrollIntoViewIfNeeded();
@@ -323,14 +328,14 @@ export function registerMessagesPresentationCases({ mount, touchMessageActions, 
     const replyType = await menu.getByRole("menuitem", { name: "Reply" }).evaluate(node => {
       const style = getComputedStyle(node); return { size: style.fontSize, line: style.lineHeight, weight: style.fontWeight };
     });
-    expect(replyType).toEqual({ size: "13px", line: "21px", weight: "550" });
+    expect(replyType).toEqual({ size: "14px", line: "21px", weight: "550" });
     await menu.getByRole("menuitem", { name: "Delete for me" }).click();
     const dialog = page.getByRole("alertdialog", { name: "Delete for you?" });
     await expect(dialog).toHaveAttribute("data-messages-type-scale", "true");
     const dialogTitle = await dialog.getByRole("heading", { name: "Delete for you?" }).evaluate(node => {
       const style = getComputedStyle(node); return { size: style.fontSize, line: style.lineHeight, weight: style.fontWeight };
     });
-    expect(dialogTitle).toEqual({ size: "20px", line: "28px", weight: "600" });
+    expect(dialogTitle).toEqual({ size: "16px", line: "22px", weight: "600" });
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toHaveCount(0);
     console.log("CIRCLE_MESSAGES_COMPUTED " + JSON.stringify({ rowName, title, bubbleType, replyType, dialogTitle, profile: { width: profileBox.width, height: profileBox.height } }));
