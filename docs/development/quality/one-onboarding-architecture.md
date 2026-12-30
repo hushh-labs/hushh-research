@@ -551,6 +551,11 @@ the sign-in and phone. The device then clears its copies
 vault password. The records a reset keeps, with reasons, are
 `RESET_RETAINED_TABLES` in
 [`account_reset_erasure.py`](../../../consent-protocol/hushh_mcp/services/account_reset_erasure.py).
+A reset also erases the referrals the owner sent, their points and sign-up
+source, returns email choices to off, and removes unused coin wallets. It leaves
+another person's referral credit, a wallet that holds money, usage counters for
+the current window, and completion history, which the database keeps immutable
+until the account is deleted.
 
 An account that already opened a vault reports `phoneMandateExempt`, so a reset
 does not ask for the phone again. For accounts on the chat journey, creating a
