@@ -208,3 +208,21 @@ def test_wallet_artwork_survives_upload_and_docker_filters():
             assert not spec.match_file(relative.as_posix()), str(asset)
     broken = pathspec.GitIgnoreSpec.from_lines(["assets/"])
     assert all(broken.match_file(asset.relative_to(REPO_ROOT).as_posix()) for asset in assets)
+
+
+def test_first_run_artwork_reaches_the_web_image() -> None:
+    """The first run screens import this artwork, so a dropped file fails every web deploy."""
+    folder = "hushh-webapp/components/one-ui/assets"
+    assets = [path for path in (REPO_ROOT / folder).rglob("*") if path.is_file()]
+    assert assets, "Exercise the actual first run artwork"
+    lines = (REPO_ROOT / ".gcloudignore").read_text(encoding="utf-8").splitlines()
+    spec = pathspec.GitIgnoreSpec.from_lines(lines)
+    broken = pathspec.GitIgnoreSpec.from_lines([line for line in lines if folder not in line])
+    for asset in assets:
+        relative = asset.relative_to(REPO_ROOT)
+        # Uploaders prune excluded directories before inspecting their files.
+        for parent in relative.parents:
+            if parent.as_posix() != ".":
+                assert not spec.match_file(parent.as_posix() + "/"), str(parent)
+        assert not spec.match_file(relative.as_posix()), str(relative)
+        assert broken.match_file(relative.as_posix())

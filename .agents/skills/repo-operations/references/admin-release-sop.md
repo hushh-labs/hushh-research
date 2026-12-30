@@ -82,6 +82,15 @@ Only the live organization admins may do this, on `dev`, `uat` or `main`, always
 ./bin/hushh agents emergency-merge --pr <number> --sha <exact-head> --reason "<why it cannot wait>" --apply
 ```
 
+An owner starts this with one line: `Emergency merge PR <number>: <why it cannot wait>`. The agent then does the rest, in order:
+
+- **Verify live:** the signed-in person is an active organization admin, and the base branch ruleset (`<branch> owner validated merge`) lists `OrganizationAdmin` in `bypass_actors`. An empty list means the override is off. Stop and say so.
+- **Name the cause:** say in plain words what holds the PR. All checks green, a change request or an open conversation means this is the wrong door. Stop and use §3E.
+- **Plan:** read the full head SHA, run the first command, and show the plan with the failing checks.
+- **Ask:** "Merge PR <number> past <check>?" The opening line asks for the plan. Only a yes to this question allows `--apply`.
+- **Apply once:** if the head changed, plan again. If the answer from GitHub is unclear, read the PR and never repeat blindly.
+- **Report:** the landed commit, the full checks link and their result. On a real failure, propose a fix or a revert at once.
+
 1. The first command only prints the plan. The second checks the admin role, exact head, review group and reason again, posts the reason on the PR, merges that head, starts full checks and records the result on the PR.
 2. A coding agent may use it only when the owner names that PR in chat. An approved plan, a green check or an earlier approval is not enough.
 3. It never authorizes a deploy or a production release. Production still needs its own checks and request.
@@ -89,6 +98,27 @@ Only the live organization admins may do this, on `dev`, `uat` or `main`, always
 5. Fix or revert as soon as the full checks show a real failure, then close the issue.
 
 `authorization.org_admin_emergency_bypass` in `config/ci-governance.json` owns this rule. Preview and apply it from landed `main` with `python3 scripts/ci/apply-governance.py --org-admin-emergency-bypass [--apply]`. Setting it to `false` and applying again removes the override.
+
+### 3E. Owner guide: which door to use
+
+First find what holds the PR: `gh pr checks <number>` and `gh pr view <number> --json reviewDecision,mergeStateStatus`.
+
+| What holds it | Door | Who |
+| --- | --- | --- |
+| Nothing, and it is your own `dev` or `uat` PR | Merge queue | Its author |
+| Your own PR on a protected path or on `main` | `admin-merge` (§3C) | `pipeline-editors` |
+| A change request you disagree with | Reply on the PR, then ask the reviewer to look again or the other pipeline editor to decide. The one who decides approves the current head or dismisses the review with a written reason | `pipeline-editors` |
+| A check that is failed or stuck, and it cannot wait | Emergency merge (§3D) | Organization admins |
+| Only the iPhone check, and GitHub has no Mac | Wait, or the emergency merge with proof that the same content passed on a Mac | Organization admins |
+
+The emergency merge is for checks. Do not use it to settle a review: green checks mean the ordinary door is open once the review is settled.
+
+A review agent does not hold a pipeline editor's PR over look, structure or taste. It comments. It requests changes there only for a proven security hole, lost or exposed data, or a broken main flow.
+
+An owner only needs one line. The agent finds the steps here:
+
+- `What holds PR <number>?`
+- `Emergency merge PR <number>: <why it cannot wait>`
 
 ### 4. Establish deploy authority
 

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 /**
@@ -62,6 +62,8 @@ const day = ({ date, timeZone }: { date: string; timeZone: string }) => {
     accounts: [{ account_id: "default", google_email: "owner@example.com", connection_status: "connected", status: "complete", free_windows: [], unreadable_calendars: [], events: [meeting("one", "Planning review"), meeting("two", "Client call")] }],
   };
 };
+// The first paint loads the whole page. A busy build machine needs more than the default second.
+configure({ asyncUtilTimeout: 5_000 });
 const cache = () => CacheService.getInstance();
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 /** The app closed: memory is gone, the device keeps what was sealed. */

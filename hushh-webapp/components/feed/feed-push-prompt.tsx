@@ -21,6 +21,10 @@ import { Button } from "@hushh/morphy/ui/button";
 import { useExitPresence } from "@hushh/morphy/ui/hooks/use-exit-presence";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
+import {
+  resetOnePermissionPromptGate,
+  tryClaimOnePermissionPrompt,
+} from "@/lib/notifications/one-permission-prompt-gate";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -145,6 +149,7 @@ function markPermissionDialogSeen(key: string): void {
 /** Clears persisted notification permission dialog state for isolated tests. */
 export function resetOneAppNotificationPermissionPrompt(): void {
   promptedDialogKeys.clear();
+  resetOnePermissionPromptGate();
   if (typeof window !== "undefined") {
     try {
       for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
@@ -507,18 +512,27 @@ function PermissionDialogContent({ userId, pathname }: { userId: string; pathnam
       setDialogOpen(false);
       return;
     }
-    const openWhenSafe = () => {
+    const openWhenSafe = (): "opened" | "defer" | "blocked" => {
       if (isCanonicalHomeChat && isUserActivelyTyping()) {
-        return false;
+        return "defer";
+      }
+      const claim = tryClaimOnePermissionPrompt("push", userId, {
+        ownTestId: "one-notification-permission-dialog",
+      });
+      if (claim === "blocked_by_prompt") {
+        return "blocked";
+      }
+      if (claim === "blocked_by_dialog") {
+        return "defer";
       }
       setDialogOpen(true);
-      return true;
+      return "opened";
     };
 
     const delayMs = PERMISSION_DIALOG_SETTLE_MS;
     let retryTimer: number | null = null;
     const timer = window.setTimeout(() => {
-      if (!openWhenSafe()) {
+      if (openWhenSafe() === "defer") {
         retryTimer = window.setTimeout(() => {
           openWhenSafe();
         }, 5_000);
@@ -536,7 +550,7 @@ function PermissionDialogContent({ userId, pathname }: { userId: string; pathnam
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       window.removeEventListener(ONE_FIRST_REPLY_COMPLETED_EVENT, onFirstReply);
     };
-  }, [shouldOfferPermissionDialog, isCanonicalHomeChat]);
+  }, [shouldOfferPermissionDialog, isCanonicalHomeChat, userId]);
 
   const isLocationRoute =
     normalizedPath === ROUTES.ONE_LOCATION ||
