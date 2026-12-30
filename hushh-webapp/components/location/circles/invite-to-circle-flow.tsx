@@ -370,7 +370,6 @@ export function InviteToCircleFlow({
           vaultOwnerToken,
           inviteId: invite.id,
         });
-        morphyToast.success("Invite cancelled.");
         await load();
       } catch (caught) {
         morphyToast.error(

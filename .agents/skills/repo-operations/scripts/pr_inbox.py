@@ -15,8 +15,10 @@ import argparse
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 from typing import Any, Callable
 
@@ -421,6 +423,18 @@ def render_text(report: dict[str, Any], *, max_per_bucket: int = 12) -> str:
     return "\n".join(lines)
 
 
+def _security_line() -> str:
+    """Agents read the inbox before they claim work, so open advisories are shown here too."""
+    script = Path(__file__).resolve().parents[2] / "dependency-security-hygiene/scripts/open_advisories.py"
+    try:
+        done = subprocess.run([sys.executable, "-B", str(script), "--brief"], capture_output=True, text=True, timeout=20)
+        if done.returncode == 0 and done.stdout.strip():
+            return done.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return "Security: not checked. Run ./bin/hushh agents security."
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=DEFAULT_REPO, help="GitHub owner/name slug")
@@ -448,6 +462,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2))
     else:
         print(render_text(report))
+        print(_security_line())
     return 0
 
 

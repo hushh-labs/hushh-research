@@ -46,7 +46,7 @@ class SplashScreenContractTest {
         assertTrue(xml.contains("<layer-list"))
         assertTrue(xml.contains("@color/splash_background"))
         assertTrue(xml.contains("android:gravity=\"center\""))
-        assertTrue(xml.contains("android:src=\"@drawable/splash_mark\""))
+        assertTrue(xml.contains("android:width=\"96dp\"") && xml.contains("android:drawable=\"@drawable/splash_mark\""))
         assertFalse("launch_splash.xml must not use gravity=\"fill\"", xml.contains("gravity=\"fill\""))
 
         val iconXml = File("src/main/res/drawable/splash_screen_icon.xml").readText()

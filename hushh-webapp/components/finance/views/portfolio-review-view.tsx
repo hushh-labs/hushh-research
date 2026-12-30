@@ -1064,17 +1064,14 @@ export function PortfolioReviewView({
 
   // Handlers
   const handleDeleteHolding = useCallback((index: number) => {
-    let feedback: "removed" | "restored" | "marked" | null = null;
     setHoldings((prev) => {
       const target = prev[index];
       if (!target) return prev;
       const isUserAdded = Boolean((target as unknown as Record<string, unknown>).is_user_added);
       if (isUserAdded) {
-        feedback = "removed";
         return prev.filter((_, i) => i !== index);
       }
       const currentlyPendingDelete = Boolean(target.pending_delete);
-      feedback = currentlyPendingDelete ? "restored" : "marked";
       return prev.map((holding, i) =>
         i === index
           ? {
@@ -1084,13 +1081,6 @@ export function PortfolioReviewView({
           : holding,
       );
     });
-    if (feedback === "removed") {
-      toast.info("Added holding removed");
-    } else if (feedback === "restored") {
-      toast.info("Holding restored");
-    } else if (feedback === "marked") {
-      toast.info("Holding marked for removal");
-    }
   }, []);
 
   const handleEditHolding = useCallback(

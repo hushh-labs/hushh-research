@@ -30,6 +30,13 @@
   transition: none !important;
 }
 
+/* Out of sight everything stands still, and goes on from there when it is seen again. */
+.screen[data-paused] *,
+.screen[data-paused] *::before,
+.screen[data-paused] *::after {
+  animation-play-state: paused !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .screen *,
   .screen *::before,

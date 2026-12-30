@@ -72,6 +72,38 @@ must not recreate shell chrome, safe-area math, an icon well, or a list row.
    escape, recovery and the alternate unlock method belong in that same quiet
    action row.
 
+## Creative Screens
+
+Everyday screens use Morphy: chat, Feed, Connect, Finance, Profile, settings and
+every sheet, menu and form. First run and showcase screens may use their own
+look, so a designer can surprise people where it matters.
+
+**Free on a creative screen:** color, type, art, layout, and the timing of
+entrances, illustrations and loops.
+
+**Kept on every screen:**
+
+1. **Smooth.** It meets the [render performance charter](../mobile/render-performance-charter.md)
+   on a real iPhone and a real Android phone. Move `transform` and `opacity`.
+2. **Still when it should be.** Loops stop while the screen is hidden, and
+   reduced motion shows a still version.
+3. **Usable.** Buttons are real buttons or links with a 44 px target, focus moves
+   to the new page, and sign-in, consent and payment keep their shared controls.
+4. **Contained.** Styles live under one root class and change nothing outside it.
+5. **Light.** Art and code load with the screen that shows them.
+
+Moving between a creative screen and the rest of the app, and anything that
+follows a finger, still uses the shared spring.
+
+| Creative screen | Folder | Approved by |
+| --- | --- | --- |
+| Splash, intro pages and Login (Ink and Gold) | the `one-ui` component folder | Kushal, 29 Dec 2026 |
+
+To add one, add a row here in the same pull request. Kushal or Ankit approves it.
+The motion and color checks skip only the folders in this table. A reviewer asks
+for changes on a creative screen only for one of the five points above, never
+because it does not look like Morphy.
+
 ## Unified Mobile Header Guidelines
 
 The shared top shell owns navigation and the route declares its breadcrumb. Do

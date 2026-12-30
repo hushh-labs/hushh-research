@@ -2,17 +2,10 @@
 
 import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
 
-import {
-  TOP_CHROME_FALLBACK_TOP_CLASS,
-  useTopChromeClearancePx,
-} from "@/components/app-ui/use-top-chrome-clearance";
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
 import { IosPwaPushInstallSheet } from "@/components/feed/ios-pwa-push-install-sheet";
 import { Bell, BellOff, Loader2, X } from "@/components/icons";
-import { PROFILE_ICONS } from "@/components/icons/profile-icons";
-import { SettingsRow } from "@/components/profile/settings-ui";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,15 +18,19 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@hushh/morphy/ui/button";
+import { useExitPresence } from "@hushh/morphy/ui/hooks/use-exit-presence";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { normalizeBreadcrumbPathname } from "@/lib/navigation/back-navigation-graph";
-import { resolveTopShellBreadcrumb } from "@/lib/navigation/top-shell-breadcrumbs";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
+import {
+  resetOnePermissionPromptGate,
+  tryClaimOnePermissionPrompt,
+} from "@/lib/notifications/one-permission-prompt-gate";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 type BrowserPermission = NotificationPermission | "unsupported";
-export type FeedPushPromptContext = "app" | "settings" | "chat" | "location";
+export type FeedPushPromptContext = "app" | "settings" | "feed";
 export type FeedPushPromptReason = "alarm" | "quiet" | "denied" | "reconnect" | "default";
 
 const BANNER_DISMISS_PREFIX = "hushh:one-notification-banner-dismissed:v1:";
@@ -77,10 +74,9 @@ function subscribeBannerDismissal(listener: () => void) {
   };
 }
 
-function bannerDismissKey(userId: string | null | undefined, _reason?: FeedPushPromptReason): string {
-  // Stable per-user dismissal key so shifting permission states ("default" -> "denied")
-  // never resurrects a banner the user explicitly dismissed (Report 3 Fix 7 / F10 / I1).
-  return `${BANNER_DISMISS_PREFIX}${userId?.trim() || "signed-in"}`;
+function bannerDismissKey(userId: string): string {
+  // Retain prior per-owner dismissals across permission changes and upgrades.
+  return `${BANNER_DISMISS_PREFIX}${userId.trim()}`;
 }
 
 function isBannerDismissed(key: string): boolean {
@@ -153,6 +149,7 @@ function markPermissionDialogSeen(key: string): void {
 /** Clears persisted notification permission dialog state for isolated tests. */
 export function resetOneAppNotificationPermissionPrompt(): void {
   promptedDialogKeys.clear();
+  resetOnePermissionPromptGate();
   if (typeof window !== "undefined") {
     try {
       for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
@@ -215,7 +212,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
     (["native_alerts_disabled", "native_sound_disabled", "native_emergency_sound_disabled"].includes(
       deliveryDetail ?? "",
     ) ||
-      (context === "chat" &&
+      (context === "feed" &&
         ["native_chat_alerts_disabled", "native_chat_sound_disabled"].includes(deliveryDetail ?? "")));
 
   useEffect(() => {
@@ -343,51 +340,53 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
   };
 }
 
-export function FeedPushPrompt({
-  context = "settings",
-  dismissible = false,
-}: {
-  context?: FeedPushPromptContext;
-  dismissible?: boolean;
-} = {}) {
-  const { userId } = useAuth();
-  const model = useFeedPushPrompt(context);
-  const dismissKey = bannerDismissKey(userId, model?.reasonKey ?? "default");
+function usePromptVisibility(userId: string, model: ReturnType<typeof useFeedPushPrompt>) {
+  const dismissKey = bannerDismissKey(userId);
   const dismissed = useSyncExternalStore(
     subscribeBannerDismissal,
     () => isBannerDismissed(dismissKey),
     () => false,
   );
-  if (dismissible && dismissed) return null;
-  return (
-    <FeedPushPromptView
-      model={model}
-      onDismiss={dismissible ? () => dismissBanner(dismissKey) : undefined}
-    />
+  const promptKey = permissionDialogSeenKey(userId);
+  const hasSeenPrompt = useSyncExternalStore(
+    subscribePermissionDialogSeen,
+    () => hasSeenPermissionDialog(promptKey),
+    () => true,
   );
+  const shouldOfferPermissionDialog =
+    !dismissed &&
+    !hasSeenPrompt &&
+    !(typeof window !== "undefined" && window.__HUSHH_NATIVE_TEST__?.enabled) &&
+    Boolean(model?.permissionUndecidedConfirmed) &&
+    !model?.isRetryingPushRegistration &&
+    !model?.isRequestingPermission;
+  return { dismissKey, dismissed, promptKey, shouldOfferPermissionDialog };
 }
 
-export function FeedPushPromptView({
-  model,
-  variant = "inline",
-  onDismiss,
-  voiceControlId,
-  className,
-}: {
-  model: ReturnType<typeof useFeedPushPrompt>;
-  variant?: "inline" | "banner";
-  onDismiss?: () => void;
-  voiceControlId?: string;
-  className?: string;
-}) {
-  if (!model) return null;
+export function FeedPushPrompt() {
+  const { userId, isAuthenticated, loading, sessionVerificationRequired } = useAuth();
+  const { isVaultUnlocked } = useVault();
+  if (!userId || !isAuthenticated || loading || sessionVerificationRequired || !isVaultUnlocked) return null;
+  return <FeedNotificationCard key={userId} userId={userId} />;
+}
+
+function FeedNotificationCard({ userId }: { userId: string }) {
+  const generation = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, () => 0);
+  const model = useFeedPushPrompt("feed");
+  const { dismissKey, dismissed, shouldOfferPermissionDialog } = usePromptVisibility(userId, model);
+  const { target, rootRef, closing } = useExitPresence(model && !dismissed && !shouldOfferPermissionDialog ? true : null, {
+    scope: model ? generation : null,
+    preset: "fade",
+  });
+  if (!model) return dismissed ? null : <IosPwaPushInstallSheet userId={userId} />;
+  if (target === null) return null;
+  const onDismiss = () => dismissBanner(dismissKey);
   const {
     permission,
     quietNative,
     enable,
     isRetryingPushRegistration,
     isRequestingPermission,
-    context,
     message,
     actionLabel,
   } = model;
@@ -397,77 +396,28 @@ export function FeedPushPromptView({
     (permission === "denied" && Capacitor.isNativePlatform());
   const muted = permission === "denied" || quietNative;
   const Icon = muted ? BellOff : Bell;
-  const resolvedVoiceControlId =
-    voiceControlId ?? (context === "location" ? "one-location-notification-recovery" : undefined);
-
   const isBusy = isRetryingPushRegistration || isRequestingPermission;
 
-  if (context === "settings" && variant === "inline" && !onDismiss) {
-    return (
-      <SettingsRow
-        icon={muted ? PROFILE_ICONS.bellOff : PROFILE_ICONS.bell}
-        iconTone="capability"
-        title="Device alerts"
-        description={
-          <>
-            <span>Messages, shares, and requests</span>
-            {" · "}
-            <span role="status" data-profile-role="description">
-              {isBusy ? "Reconnecting notifications…" : message}
-            </span>
-          </>
-        }
-        trailing={
-          canAct ? (
-            <span className="inline-flex min-h-9 items-center">
-              <Button
-                data-profile-role="action"
-                type="button"
-                data-voice-control-id={resolvedVoiceControlId}
-                variant="none"
-                effect="fade"
-                size="sm"
-                className="h-11 min-h-11 min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 py-0 text-[12px] font-medium leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
-                disabled={isBusy}
-                onClick={() => void enable()}
-              >
-                {isBusy ? "Retrying…" : actionLabel}
-              </Button>
-            </span>
-          ) : undefined
-        }
-        className={className}
-        testId="feed-push-prompt"
-      />
-    );
-  }
-
   const isMultiLineDenied = permission === "denied" && !Capacitor.isNativePlatform();
-  const isFloatingBanner = variant === "banner";
 
   return (
     <div
-      role="status"
+      ref={rootRef}
+      inert={closing}
+      aria-hidden={closing || undefined}
       data-testid="feed-push-prompt"
-      data-notification-prompt-variant={variant}
+      data-notification-prompt-variant="inline"
       data-notification-prompt-busy={isBusy ? "true" : undefined}
       className={cn(
         "relative flex items-center gap-2",
-        isFloatingBanner
-          ? cn(
-              "max-w-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] shadow-[0_10px_28px_-10px_rgba(15,23,42,0.18),0_2px_6px_-1px_rgba(15,23,42,0.06)] backdrop-blur-xl [-webkit-backdrop-filter:blur(18px)_saturate(160%)] dark:shadow-[0_14px_34px_-10px_rgba(0,0,0,0.72),0_2px_8px_rgba(0,0,0,0.45)]",
-              isMultiLineDenied
-                ? "w-full max-w-md flex-wrap rounded-2xl px-3.5 py-2 sm:flex-nowrap"
-                : "h-[42px] w-fit flex-nowrap rounded-full pl-2 pr-1.5",
-            )
-          : "mb-2.5 w-full flex-wrap rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 py-1 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:flex-nowrap sm:gap-x-3 sm:px-3.5",
-        className,
+        closing && "pointer-events-none",
+        "mb-2.5 w-full flex-wrap rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 py-1 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:flex-nowrap sm:gap-x-3 sm:px-3.5",
       )}
     >
       <div
         className={cn(
           "flex min-w-0 gap-2",
-          isFloatingBanner && !isMultiLineDenied ? "items-center" : "min-w-[165px] flex-1",
+          "min-w-[165px] flex-1",
           isMultiLineDenied ? "items-start" : "items-center",
         )}
       >
@@ -490,10 +440,8 @@ export function FeedPushPromptView({
         <div className="min-w-0 flex-1">
           <p
             data-profile-role="description"
-            className={cn(
-              "text-[12px] font-medium leading-[16px] text-[color:var(--app-primary-label)]",
-              isFloatingBanner && !isMultiLineDenied && "truncate whitespace-nowrap",
-            )}
+            role={isBusy ? "status" : undefined}
+            className="text-[12px] font-medium leading-[16px] text-[color:var(--app-primary-label)]"
           >
             {isBusy ? "Reconnecting notifications…" : message}
           </p>
@@ -509,189 +457,51 @@ export function FeedPushPromptView({
           ) : null}
         </div>
       </div>
-      {canAct || onDismiss ? (
-        <div className={cn("flex shrink-0 items-center", isFloatingBanner ? "gap-0.5" : "ms-auto gap-1.5")}>
-          {isFloatingBanner && !isMultiLineDenied && canAct ? (
-            <span
-              aria-hidden="true"
-              className="mx-0.5 h-3.5 w-px shrink-0 bg-[color:var(--app-glass-border)]"
-            />
-          ) : null}
-          {canAct ? (
-            <Button
-              data-profile-role="action"
-              type="button"
-              data-voice-control-id={resolvedVoiceControlId}
-              variant="none"
-              effect="fade"
-              size="sm"
-              className={cn(
-                "h-11 min-h-11 shrink-0 justify-center rounded-full disabled:opacity-60",
-                isFloatingBanner
-                  ? "group -my-1 bg-transparent px-0 py-0 hover:bg-transparent"
-                  : "min-w-[64px] bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 py-0 text-[12px] font-semibold leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)]",
-              )}
-              disabled={isBusy}
-              onClick={() => void enable()}
-            >
-              {isFloatingBanner ? (
-                <span className="inline-flex h-7 items-center justify-center whitespace-nowrap rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3 text-[12px] font-semibold leading-none text-[color:var(--app-accent)] transition-colors group-hover:bg-[color:color-mix(in_srgb,var(--app-accent)_20%,transparent)]">
-                  {isBusy ? "Retrying…" : actionLabel}
-                </span>
-              ) : isBusy ? (
-                "Retrying…"
-              ) : (
-                actionLabel
-              )}
-            </Button>
-          ) : null}
-          {onDismiss ? (
-            <button
-              type="button"
-              aria-label="Dismiss notification prompt"
-              onClick={onDismiss}
-              className={cn(
-                "inline-flex size-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                isFloatingBanner
-                  ? "group -my-1 -mr-1.5 bg-transparent hover:text-[color:var(--app-primary-label)]"
-                  : "hover:bg-muted/70 hover:text-[color:var(--app-primary-label)]",
-              )}
-            >
-              {isFloatingBanner ? (
-                <span className="inline-flex size-7 items-center justify-center rounded-full transition-colors group-hover:bg-muted/70">
-                  <X aria-hidden="true" className="size-3.5" />
-                </span>
-              ) : (
-                <X aria-hidden="true" className="size-4" />
-              )}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      <div className="ms-auto flex shrink-0 items-center gap-1.5">
+        {canAct ? (
+          <Button
+            data-profile-role="action"
+            type="button"
+            variant="none"
+            effect="fade"
+            size="sm"
+            className="h-11 min-h-11 min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 py-0 text-[12px] font-semibold leading-[16px] text-[color:var(--app-accent)] hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
+            disabled={isBusy}
+            onClick={() => void enable()}
+          >
+            {isBusy ? "Retrying…" : actionLabel}
+          </Button>
+        ) : null}
+        <button
+          type="button"
+          aria-label="Dismiss notification prompt"
+          onClick={onDismiss}
+          className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <X aria-hidden="true" className="size-4" />
+        </button>
+      </div>
     </div>
   );
 }
 
-/** Routes where the global top notification banner is intentionally suppressed. */
-export function isOneNotificationBannerSuppressedRoute(
-  pathname: string | null | undefined,
-): boolean {
-  const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
-  return (
-    normalizedPath === ROUTES.HOME ||
-    normalizedPath === ROUTES.AGENT ||
-    normalizedPath.startsWith(`${ROUTES.AGENT}/`) ||
-    normalizedPath === ROUTES.ONE_HOME ||
-    normalizedPath === ROUTES.CONSENTS ||
-    normalizedPath.startsWith(`${ROUTES.CONSENTS}/`) ||
-    normalizedPath === "/one/consents" ||
-    normalizedPath.startsWith("/one/consents/") ||
-    normalizedPath === ROUTES.LEGACY_CONSENTS ||
-    normalizedPath.startsWith(`${ROUTES.LEGACY_CONSENTS}/`) ||
-    normalizedPath === ROUTES.ONE_LOCATION ||
-    normalizedPath.startsWith(`${ROUTES.ONE_LOCATION}/`) ||
-    normalizedPath === ROUTES.CONNECT ||
-    normalizedPath.startsWith(`${ROUTES.CONNECT}/`) ||
-    normalizedPath === "/connect" ||
-    normalizedPath.startsWith("/connect/") ||
-    normalizedPath === "/people" ||
-    normalizedPath.startsWith("/people/")
-  );
-}
-
-const AGENT_COLUMN_BANNER_CLASSNAME = "max-w-[var(--app-shell-agent)]";
-const READING_COLUMN_BANNER_CLASSNAME = "max-w-[var(--app-shell-reading)]";
-
-/**
- * The recovery strip sits in the same column as the page under it. Pages in the
- * shared agent column (Location, Mail, Calendar, Finance, Wallet, Files) get
- * that column, so the strip shares its edges with the tab strip and the cards.
- * Every other page keeps the narrower reading column.
- */
-function notificationBannerMeasureClassName(pathname: string | null | undefined): string {
-  const path = normalizeBreadcrumbPathname(normalizeStaticExportPathname(pathname ?? ""));
-  const width = resolveTopShellBreadcrumb(path, null, { setupDismissed: true })?.width;
-  return width === "agent" ? AGENT_COLUMN_BANNER_CLASSNAME : READING_COLUMN_BANNER_CLASSNAME;
-}
-
-/**
- * Global One-wide notification permission flow:
- * - Presents a one-time Apple-style generic permission dialog ("Allow notifications?")
- *   when OS permission is confirmed undecided, triggering the native OS prompt on tap.
- * - Falls back to a compact, single-line recovery strip on eligible signed-in surfaces.
- */
-export function OneAppNotificationBanner({
+/** Initial permission request only. Recovery belongs to Feed's Notifications tab. */
+export function OneNotificationPermissionDialog({
   enabled = true,
-  dialogEnabled = false,
   pathname,
-  maxWidthClassName,
-  className,
 }: {
   enabled?: boolean;
-  dialogEnabled?: boolean;
-  pathname?: string | null;
-  maxWidthClassName?: string;
-  className?: string;
+  pathname: string;
 }) {
-  const bannerAllowed = enabled && !isOneNotificationBannerSuppressedRoute(pathname);
-  if (!bannerAllowed && !dialogEnabled) return null;
-  return (
-    <OneAppNotificationBannerContent
-      bannerAllowed={bannerAllowed}
-      dialogEnabled={dialogEnabled}
-      pathname={pathname}
-      maxWidthClassName={maxWidthClassName ?? notificationBannerMeasureClassName(pathname)}
-      className={className}
-    />
-  );
+  const { userId, isAuthenticated, loading, sessionVerificationRequired } = useAuth();
+  const { isVaultUnlocked } = useVault();
+  if (!enabled || !userId || !isAuthenticated || loading || sessionVerificationRequired || !isVaultUnlocked) return null;
+  return <PermissionDialogContent key={userId} userId={userId} pathname={pathname} />;
 }
 
-function OneAppNotificationBannerContent({
-  bannerAllowed,
-  dialogEnabled,
-  pathname,
-  maxWidthClassName,
-  className,
-}: {
-  bannerAllowed: boolean;
-  dialogEnabled: boolean;
-  pathname?: string | null;
-  maxWidthClassName: string;
-  className?: string;
-}) {
-  const { isAuthenticated, loading: authLoading, sessionVerificationRequired, userId } = useAuth();
-  const { isVaultUnlocked } = useVault();
+function PermissionDialogContent({ userId, pathname }: { userId: string; pathname: string }) {
   const model = useFeedPushPrompt("app");
-
-  const dismissKey = bannerDismissKey(userId, model?.reasonKey ?? "default");
-  const dismissed = useSyncExternalStore(
-    subscribeBannerDismissal,
-    () => isBannerDismissed(dismissKey),
-    () => false,
-  );
-
-  const promptKey = permissionDialogSeenKey(userId);
-  const hasSeenPrompt = useSyncExternalStore(
-    subscribePermissionDialogSeen,
-    () => hasSeenPermissionDialog(promptKey),
-    () => true,
-  );
-
-  const isNativeTestHarness =
-    typeof window !== "undefined" && window.__HUSHH_NATIVE_TEST__?.enabled === true;
-
-  const isSessionReady =
-    isAuthenticated && !authLoading && !sessionVerificationRequired && isVaultUnlocked;
-
-  const shouldOfferPermissionDialog =
-    isSessionReady &&
-    dialogEnabled &&
-    !isNativeTestHarness &&
-    !hasSeenPrompt &&
-    Boolean(model?.permissionUndecidedConfirmed) &&
-    !model?.isRetryingPushRegistration &&
-    !model?.isRequestingPermission;
-
+  const { promptKey, shouldOfferPermissionDialog } = usePromptVisibility(userId, model);
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
@@ -702,18 +512,27 @@ function OneAppNotificationBannerContent({
       setDialogOpen(false);
       return;
     }
-    const openWhenSafe = () => {
+    const openWhenSafe = (): "opened" | "defer" | "blocked" => {
       if (isCanonicalHomeChat && isUserActivelyTyping()) {
-        return false;
+        return "defer";
+      }
+      const claim = tryClaimOnePermissionPrompt("push", userId, {
+        ownTestId: "one-notification-permission-dialog",
+      });
+      if (claim === "blocked_by_prompt") {
+        return "blocked";
+      }
+      if (claim === "blocked_by_dialog") {
+        return "defer";
       }
       setDialogOpen(true);
-      return true;
+      return "opened";
     };
 
     const delayMs = PERMISSION_DIALOG_SETTLE_MS;
     let retryTimer: number | null = null;
     const timer = window.setTimeout(() => {
-      if (!openWhenSafe()) {
+      if (openWhenSafe() === "defer") {
         retryTimer = window.setTimeout(() => {
           openWhenSafe();
         }, 5_000);
@@ -731,7 +550,7 @@ function OneAppNotificationBannerContent({
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       window.removeEventListener(ONE_FIRST_REPLY_COMPLETED_EVENT, onFirstReply);
     };
-  }, [shouldOfferPermissionDialog, isCanonicalHomeChat]);
+  }, [shouldOfferPermissionDialog, isCanonicalHomeChat, userId]);
 
   const isLocationRoute =
     normalizedPath === ROUTES.ONE_LOCATION ||
@@ -756,116 +575,59 @@ function OneAppNotificationBannerContent({
     return true;
   });
 
-  // Keep the banner mounted in place during retries so tapping Retry updates
-  // inline instead of unmounting and bouncing the entire page layout up/down.
-  const showCompactBanner =
-    isSessionReady &&
-    Boolean(model) &&
-    bannerAllowed &&
-    !dismissed &&
-    !dialogOpen &&
-    !shouldOfferPermissionDialog;
-
-  const topClearancePx = useTopChromeClearancePx(showCompactBanner, {
-    refreshKey: normalizedPath,
-  });
-
-  if (!isSessionReady) {
-    return null;
-  }
-  if (!model) {
-    return bannerAllowed ? (
-      <div
-        className={cn(
-          "one-app-notification-banner mx-auto w-full px-[var(--page-inline-gutter-standard)] pt-1 pb-0.5",
-          maxWidthClassName,
-          className,
-        )}
-      >
-        <IosPwaPushInstallSheet userId={userId} />
-      </div>
-    ) : null;
-  }
-
+  if (!model || !dialogOpen || !shouldOfferPermissionDialog) return null;
   return (
-    <>
-      {dialogOpen ? (
-        <AlertDialog
-          open={dialogOpen}
-          onOpenChange={(nextOpen) => {
-            if (!nextOpen) handleDismissDialog();
-          }}
-        >
-          <AlertDialogContent
-            size="sm"
-            data-testid="one-notification-permission-dialog"
-            className="w-[calc(100%-2rem)] max-w-[320px] gap-6 rounded-[24px] px-6 pt-7 pb-6 sm:max-w-[320px]"
+    <AlertDialog
+      open={dialogOpen}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) handleDismissDialog();
+      }}
+    >
+      <AlertDialogContent
+        size="sm"
+        data-testid="one-notification-permission-dialog"
+        className="w-[calc(100%-2rem)] max-w-[320px] gap-6 rounded-[24px] px-6 pt-7 pb-6 sm:max-w-[320px]"
+      >
+        <AlertDialogHeader className="gap-2 text-center sm:place-items-center sm:text-center">
+          <div
+            aria-hidden="true"
+            className="mx-auto mb-2 flex size-11 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]"
           >
-            <AlertDialogHeader className="gap-2 text-center sm:place-items-center sm:text-center">
-              <div
-                aria-hidden="true"
-                className="mx-auto mb-2 flex size-11 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]"
-              >
-                <Bell className="size-5" />
-              </div>
-              <AlertDialogTitle className="text-center tracking-[-0.5px] text-[color:var(--app-primary-label)]">
-                Allow notifications?
-              </AlertDialogTitle>
-              <AlertDialogDescription className="text-center text-[14px] leading-[1.35] text-[color:var(--app-secondary-label)]">
-                You can change this anytime in Settings.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter className="grid grid-cols-2 gap-3 sm:grid sm:grid-cols-2">
-              <AlertDialogCancel
-                variant="secondary"
-                size="action"
-                className="mt-0 w-full text-[14px] font-semibold"
-                onClick={handleDismissDialog}
-              >
-                Not now
-              </AlertDialogCancel>
-              <AlertDialogAction
-                variant="default"
-                size="action"
-                data-voice-control-id={
-                  isLocationRoute ? "one-location-notification-recovery" : undefined
-                }
-                className="w-full text-[14px] font-semibold"
-                disabled={model.isRetryingPushRegistration || model.isRequestingPermission}
-                onClick={(event) => {
-                  event.preventDefault();
-                  handleAllowFromDialog();
-                }}
-              >
-                Allow
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      ) : null}
-      {showCompactBanner && typeof document !== "undefined"
-        ? createPortal(
-            <div
-              data-testid="one-app-notification-banner"
-              style={topClearancePx !== null ? { top: `${topClearancePx}px` } : undefined}
-              className={cn(
-                "one-app-notification-banner pointer-events-none fixed inset-x-0 z-[60] mx-auto flex w-full justify-center px-[var(--page-inline-gutter-standard)]",
-                TOP_CHROME_FALLBACK_TOP_CLASS,
-                maxWidthClassName,
-                className,
-              )}
-            >
-              <FeedPushPromptView
-                model={model}
-                variant="banner"
-                voiceControlId={isLocationRoute ? "one-location-notification-recovery" : undefined}
-                onDismiss={() => dismissBanner(dismissKey)}
-                className="pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none"
-              />
-            </div>,
-            document.body,
-          )
-        : null}
-    </>
+            <Bell className="size-5" />
+          </div>
+          <AlertDialogTitle className="text-center tracking-[-0.5px] text-[color:var(--app-primary-label)]">
+            Allow notifications?
+          </AlertDialogTitle>
+          <AlertDialogDescription className="text-center text-[14px] leading-[1.35] text-[color:var(--app-secondary-label)]">
+            You can change this anytime in Settings.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter className="grid grid-cols-2 gap-3 sm:grid sm:grid-cols-2">
+          <AlertDialogCancel
+            variant="secondary"
+            size="action"
+            className="mt-0 w-full text-[14px] font-semibold"
+            onClick={handleDismissDialog}
+          >
+            Not now
+          </AlertDialogCancel>
+          <AlertDialogAction
+            variant="default"
+            size="action"
+            data-voice-control-id={
+              isLocationRoute ? "one-location-notification-recovery" : undefined
+            }
+            className="w-full text-[14px] font-semibold"
+            disabled={model.isRetryingPushRegistration || model.isRequestingPermission}
+            onClick={(event) => {
+              event.preventDefault();
+              handleAllowFromDialog();
+            }}
+          >
+            Allow
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

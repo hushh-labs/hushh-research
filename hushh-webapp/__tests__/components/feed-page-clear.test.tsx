@@ -257,7 +257,7 @@ describe("Feed history interactions", () => {
     view.rerender(<FeedPage />);
     expect(mocks.feedRowRender).toHaveBeenCalledWith("5", keep);
     keep();
-    expect(mocks.toastSuccess).toHaveBeenCalledWith("Kept in Feed");
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
   });
 
   describe("automatic history pagination", () => {
@@ -932,7 +932,7 @@ describe("Feed history interactions", () => {
     expect(mocks.toastSuccess).not.toHaveBeenCalledWith("Feed cleared");
   });
 
-  it("opens on activity without device notices and retires the old sound preference", async () => {
+  it("retires only the current owner’s old sound preference", async () => {
     const legacyKey = "hushh:feed-sound-enabled:feed-user";
     const otherKey = "hushh:feed-sound-enabled:other-owner";
     window.localStorage.setItem(legacyKey, "1");
@@ -941,7 +941,6 @@ describe("Feed history interactions", () => {
     const view = await renderAfterAutomaticRead();
     const contents = within(view.container.querySelector("main")!);
     expect(contents.getByText("row-5")).toBeVisible();
-    expect(contents.queryByText("Reconnect notifications")).not.toBeInTheDocument();
     expect(contents.queryByRole("button", { name: /Feed sound/i })).not.toBeInTheDocument();
     expect(window.localStorage.getItem(legacyKey)).toBeNull();
     expect(window.localStorage.getItem(otherKey)).toBe("1");

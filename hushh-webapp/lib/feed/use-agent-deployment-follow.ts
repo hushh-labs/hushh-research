@@ -223,6 +223,7 @@ export function __resetAgentDeploymentCacheForTests(): void {
 
 export function useAgentDeploymentFollow(options?: {
   enabled?: boolean;
+  paused?: boolean;
   userId?: string | null;
 }): {
   state: AgentDeploymentState | null;
@@ -254,6 +255,7 @@ export function useAgentDeploymentFollow(options?: {
   refresh: () => void;
 } {
   const enabled = options?.enabled ?? true;
+  const paused = options?.paused ?? false;
   const userId = options?.userId ?? null;
   const initialSnapshot = enabled ? readCachedDeploymentSnapshot(userId) : null;
   const [status, setStatus] = useState<Awaited<
@@ -345,7 +347,7 @@ export function useAgentDeploymentFollow(options?: {
       consecutiveFailuresRef.current = 0;
       startedAtRef.current = Date.now();
     }
-    if (!enabled) return;
+    if (!enabled || paused) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -555,7 +557,7 @@ export function useAgentDeploymentFollow(options?: {
     // deadline has no ceiling at all. `userId` is different in kind: a change
     // there means a different person, and that SHOULD start a fresh follow with
     // a fresh deadline and its own background-task card.
-  }, [enabled, userId, refreshRevision]);
+  }, [enabled, paused, userId, refreshRevision]);
 
   return {
     state,

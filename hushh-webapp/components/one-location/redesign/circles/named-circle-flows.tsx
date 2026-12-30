@@ -2529,7 +2529,6 @@ export function CircleDetailFlow({
     setCancellingInviteId(inviteId);
     try {
       await onCancelMemberInvite(inviteId);
-      toast.success("Circle invitation cancelled.", { className: connectTypography.toast });
       await loadEligibleConnections();
     } catch (error) {
       toast.error(

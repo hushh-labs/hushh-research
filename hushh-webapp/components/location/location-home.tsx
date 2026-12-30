@@ -944,7 +944,6 @@ export function LocationNeedsReviewScreen() {
             requestId: request.id,
           });
           OneLocationStateResource.mergeRequestStatus(workspace.userId, denied);
-          morphyToast.success("Request declined.");
         }
         await workspace.refresh({ invalidate: true });
       } catch (error) {

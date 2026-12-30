@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState } from "react";
+import { afterMotion } from "@hushh/morphy/physics/motion-activity";
 
 import { subscribeToDirectMessagesUpdated } from "@/lib/direct-messages/direct-message-events";
 import { FEED_STATE_CHANGED_EVENT } from "@/lib/feed/feed-events";
 import { FEED_LIVE_POLL_INTERVAL_MS } from "@/lib/feed/use-feed-live-refresh";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { markPeriodicTaskRan, registerPeriodicTask } from "@/lib/perf/idle-scheduler";
+import { DirectMessagesResourceService } from "@/lib/services/direct-messages-resource-service";
 import { DirectMessagesService } from "@/lib/services/direct-messages-service";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 
 type MessageCountUser = { uid: string; getIdToken: () => Promise<string> };
 
@@ -17,7 +20,7 @@ export function useDirectMessagesUnreadCount(
   ownerId: string | null,
 ): number | null {
   // A new session also fences an A -> B -> A account cycle using the same user object.
-  const session = useMemo(() => ({ user }), [user]);
+  const session = useMemo(() => ({ user, ownerId }), [user, ownerId]);
   const [snapshot, setSnapshot] = useState<{ session: typeof session; count: number } | null>(null);
   const taskId = `messages-unread:${useId()}`;
 
@@ -27,6 +30,8 @@ export function useDirectMessagesUnreadCount(
     let inFlight = false;
     let queued = false;
     let revision = 0;
+    let published: number | null = null;
+    let cancelPublication: (() => void) | undefined;
 
     const refresh = async (invalidateInFlight: boolean) => {
       if (inFlight) {
@@ -37,25 +42,47 @@ export function useDirectMessagesUnreadCount(
         return;
       }
       const requestedRevision = ++revision;
+      const generation = snapshotVaultUnlockGeneration();
+      const epoch = snapshotVaultSessionEpoch();
+      const lease = ownerId ? DirectMessagesResourceService.beginRequest(ownerId) : null;
+      const current = () => active && requestedRevision === revision;
       inFlight = true;
       try {
         const idToken = await user.getIdToken();
-        if (!active) return;
+        if (!current()) return;
         const count = await DirectMessagesService.unreadCount({ idToken });
-        if (active && requestedRevision === revision) {
+        if (!current()) return;
+        const publish = () => {
+          if (!current()) return;
+          // A mutation can discard the copy even when the count is unchanged.
+          if (ownerId && lease && isVaultSessionEpochCurrent(epoch) &&
+              DirectMessagesResourceService.peek(ownerId)?.unreadCount !== count) {
+            DirectMessagesResourceService.writeUnreadCount(ownerId, lease, count);
+          }
+          if (count === published) return;
+          published = count;
           setSnapshot({ session, count });
-        }
+        };
+        // Only a passive recount can wait. Initial reads and live changes are immediate.
+        // The unlock check covers that wait alone. On a first read it would drop the
+        // count of anyone who unlocks while it loads, and leave no badge until the next poll.
+        if (published === null || count === published || invalidateInFlight) publish();
+        else cancelPublication = afterMotion(() => {
+          if (isVaultUnlockGenerationCurrent(generation)) publish();
+        });
       } catch {
         // Keep the last verified count; an unavailable inbox is not empty.
       } finally {
         inFlight = false;
         if (active && queued) {
           queued = false;
-          void refreshVisible(false);
+          void refreshVisible(true);
         }
       }
     };
     const refreshVisible = (invalidateInFlight = false) => {
+      cancelPublication?.();
+      cancelPublication = undefined;
       if (document.visibilityState !== "visible" || appInteractionCoordinator.getLifecycleSnapshot().state !== "active") return;
       markPeriodicTaskRan(taskId);
       return refresh(invalidateInFlight);
@@ -82,6 +109,7 @@ export function useDirectMessagesUnreadCount(
 
     return () => {
       active = false;
+      cancelPublication?.();
       unsubscribe();
       unsubscribeLifecycle();
       unregister();
@@ -92,5 +120,6 @@ export function useDirectMessagesUnreadCount(
     };
   }, [ownerId, session, taskId, user]);
 
-  return snapshot?.session === session ? snapshot.count : null;
+  if (snapshot?.session === session) return snapshot.count;
+  return user && ownerId ? DirectMessagesResourceService.peek(ownerId)?.unreadCount ?? null : null;
 }

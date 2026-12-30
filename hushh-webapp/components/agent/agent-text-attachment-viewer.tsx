@@ -363,7 +363,7 @@ function TextAttachmentViewerBody({
 
   const copyAll = async () => {
     const copied = await copyToClipboard(text);
-    if (copied) toast.success("Copied the whole text.");
+    if (copied) toast.success("Copied.");
     else toast.error("Could not copy the text.");
   };
 

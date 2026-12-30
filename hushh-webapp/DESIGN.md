@@ -3,6 +3,7 @@
 Canonical visual system for `hushh-webapp` (`one.hussh.si`) and all `hussh.ai:morphy-one/v1` generative A2UI surfaces. Full governing standards live in `.agents/skills/frontend-design-system/references/`.
 
 - **Typeface:** Self-hosted variable `Google Sans Flex` (`100..1000`, optical sizing `auto`). `Plus Jakarta Sans` is reserved strictly for the `hussh` wordmark.
+- **Ink & Gold exception (`components/one-ui/`):** The Agent One Ink & Gold screens (Splash, Carousel 1-4, Login, and subsequent mapped screens) ship as isolated `.one-ui` surfaces with self-hosted `Plus Jakarta Sans` (400/600/700), their own fixed warm-paper palette (`#faf6f0`), and their own authored motion curves, exempt from `verify-accent-tokens.mjs` and `verify-motion-tokens.mjs`.
 - **Weight ladder:** `400` regular, `500` quiet emphasis, `600` headings / hero figures / controls (`700` wordmark only). Floor `11.5px`. `tabular-nums` on every numeric value. Natural sentence case (no uppercase shouting).
 - **Theme matrix:** `{Light (#f7f6f3 canvas, #ffffff card, #f1efe9 inset), Obsidian Dark (#0e0e10 canvas, #161619 card, #1f1f24 inset)} x {Molten Gold (#b88952 / #d4a66f), iOS Blue (#0071e3 / #3b9eff)}`.
 - **Density rhythm:** `8px` inside tight groups, `18 to 20px` between groups (`2x+` ratio), `18 to 20px` card padding.

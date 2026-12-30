@@ -15,12 +15,13 @@ import {
   isCrossControlSidePaneGhostClick,
   isDuplicateSidePaneClick,
   isPrimarySidePanePointerDown,
+  recentSidePanePointerToggle,
   recordSidePanePointerToggle,
 } from "@/components/app-ui/side-pane-surface";
 import headerStyles from "./profile-pane-header-controls.module.css";
-import { presentationMotionDuration, renderedDrawerOffset } from "@/components/app-ui/drawer-motion";
+import { renderedDrawerOffset } from "@/components/app-ui/drawer-motion";
 import { nativeShellOverlayBlocked, useNativeNavigationBlocked } from "@/lib/capacitor/native-navigation";
-import { runCompositorSpring, SPRING_PRESETS, type SpringDriverHandle } from "@hushh/morphy/physics/closed-form-spring";
+import { beginMotion, runCompositorSpring, SPRING_PRESETS, type SpringDriverHandle } from "@hushh/morphy/physics/closed-form-spring";
 import { afterNextPaint, claimSurfaceSpring, interruptSurfaceSpring, releaseSurfaceSpring, rubberBand } from "@hushh/morphy/physics/gesture-frame";
 import { useNativeFullWindowOverlayReady } from "@/lib/capacitor/native-presentation-regions";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
@@ -362,11 +363,12 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
   useNativeNavigationBlocked(open && isVaultUnlocked, "profile-pane");
   useNativeNavigationBlocked(previewing && !open && isVaultUnlocked, "profile-drag");
   const presentationReady = useNativeFullWindowOverlayReady(open && isVaultUnlocked);
+  const isPanePresented = open && isVaultUnlocked && presentationReady;
   useLayoutEffect(() => { if (open || !isVaultUnlocked) setPreviewing(false); }, [open, isVaultUnlocked]);
   const attachNativePanel = useNativePanelPresentation("profile", owner ?? null, panelRef, open && isVaultUnlocked);
   // The existing opening preview owns the same family before the modal mounts.
   // Negotiate clipping separately; this never adopts moving native actions.
-  const attachPreview = useNativePanelPresentation("profile", owner ?? null, previewRef, false, !open && isVaultUnlocked, true);
+  const attachPreview = useNativePanelPresentation("profile", owner ?? null, previewRef, false, !open && !isRetainedDomWarm && isVaultUnlocked, true);
   const attachPanel = useCallback((node: HTMLDivElement | null) => {
     semanticRef.current = node;
     attachNativePanel(node);
@@ -510,6 +512,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
     return () => {
       window.removeEventListener(PROFILE_PANE_PREVIEW_EVENT, onPreview);
       // A committed opening spring outlives this listener; it settles the pane itself.
+      if (dragOrigin === null && !spring) return;
       if (!committed || focusOwner.current.owner !== owner || !focusOwner.current.isVaultUnlocked) { stopSpring(); clear(); }
     };
   }, [open, owner, isVaultUnlocked, isRetainedDomWarm]);
@@ -537,31 +540,58 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
   ) {
     setHeldLocation(resolvedOpenLocation);
   }
-  useEffect(() => {
-    if (open || paneState.open) return;
-    if (
-      profilePaneLocationKey(heldLocation) ===
-      profilePaneLocationKey(PROFILE_PANE_ROOT_LOCATION)
-    ) {
+  const location = heldLocation;
+  const panePresentationKey = JSON.stringify([owner, pathname, open, isVaultUnlocked]);
+  const resetOnExit = !open && !paneState.open && location.panel !== null;
+  const wasPresented = useRef(isPanePresented);
+  useLayoutEffect(() => {
+    const changed = wasPresented.current !== isPanePresented;
+    wasPresented.current = isPanePresented;
+    const panel = panelRef.current;
+    if (!panel || (!changed && !resetOnExit)) return;
+    const settle = () => {
+      if (resetOnExit) setHeldLocation(PROFILE_PANE_ROOT_LOCATION);
+      panel.style.removeProperty("--profile-entry-offset");
+    };
+    if (prefersReducedMotion()) {
+      settle();
       return;
     }
-    const timer = window.setTimeout(() => {
-      setHeldLocation(PROFILE_PANE_ROOT_LOCATION);
-    }, presentationMotionDuration("--motion-side-pane-exit-duration", 190) + 20);
-    return () => window.clearTimeout(timer);
-  }, [open, paneState.open, heldLocation]);
-  const location = resolvedOpenLocation ?? heldLocation;
-  // Both header slots belong to the outer pane, not its sliding inner stack.
-  // Back keeps location-bound action authority without an artificial admission
-  // delay on each settings change. Content controls still wait for settlement.
-  const panePresentationKey = JSON.stringify([owner, pathname, open, isVaultUnlocked]);
-  useEffect(() => {
-    if (!open || !isVaultUnlocked) return;
-    const timer = window.setTimeout(() => {
-      panelRef.current?.style.removeProperty("--profile-entry-offset");
-    }, presentationMotionDuration("--motion-sheet-enter-duration", 300));
-    return () => window.clearTimeout(timer);
-  }, [panePresentationKey, open, isVaultUnlocked]);
+    // The ambient sampler already yields to Morphy springs. Include the
+    // retained pane's CSS slide so it cannot hit-test through moving layers.
+    const release = beginMotion();
+    const finish = () => {
+      cleanup();
+      settle();
+    };
+    const onEnd = (event: TransitionEvent) => {
+      if (event.target === panel && (event.propertyName === "translate" || event.propertyName === "transform")) finish();
+    };
+    const cleanup = () => {
+      panel.removeEventListener("transitionend", onEnd);
+      window.clearTimeout(fallback);
+      release();
+    };
+    panel.addEventListener("transitionend", onEnd);
+    // A gesture can replace the CSS transition before it emits transitionend.
+    const fallback = window.setTimeout(finish, 2 * SPRING_PRESETS.drawer.visualDuration * 1000);
+    return cleanup;
+  }, [isPanePresented, resetOnExit]);
+
+  const pendingFocus = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => () => pendingFocus.current?.(), [owner, isPanePresented, isVaultUnlocked]);
+  const focusPaneTarget = (target: HTMLElement) => {
+    const previous = document.activeElement;
+    const focus = () => {
+      if (document.activeElement !== previous && document.activeElement !== document.body) return;
+      if (target.isConnected && !target.closest("[inert], [hidden]") && !nativeShellOverlayBlocked("profile-pane")) {
+        target.focus({ preventScroll: true });
+      }
+    };
+    if (recentSidePanePointerToggle("right") && !prefersReducedMotion()) {
+      pendingFocus.current = afterNextPaint(focus);
+    } else focus();
+  };
   const canGoBack = canGoBackProfilePane(location);
   const panelTitle = location.panel
     ? location.panel === "net-worth-score"
@@ -610,15 +640,14 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
   // loads and manual relocks), so no sheet or focus trap covers unlock.
   if (!isVaultUnlocked) return null;
 
-  const isPanePresented = open && presentationReady;
 
   return (
     <>
-    {!open ? <>
+    {!open && !isRetainedDomWarm ? <>
       <div ref={previewScrimRef} data-profile-preview-scrim hidden aria-hidden inert className="pointer-events-none fixed inset-0 z-(--z-sheet-overlay) bg-[color:var(--app-scrim-color)] [backdrop-filter:var(--app-scrim-filter)]" />
       <div ref={attachPreview} hidden aria-hidden inert data-profile-preview
         className="pointer-events-none fixed inset-y-0 right-0 z-(--z-sheet) w-full overflow-hidden bg-background sm:w-[min(92vw,var(--app-side-pane-max-width))]">
-        <div className="border-b border-border/60 px-[var(--page-inline-gutter-standard)] pb-4 pt-[calc(1rem+env(safe-area-inset-top))] text-one-title font-semibold">Profile</div>
+        <div className="px-[var(--page-inline-gutter-standard)] pb-4 pt-[calc(1rem+env(safe-area-inset-top))] text-one-title font-semibold">Profile</div>
         <ProfilePaneShell />
       </div>
     </> : null}
@@ -640,17 +669,15 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
         event.preventDefault();
         // Name the modal before its content is ready; Close must not become
         // a permanently focused web fallback merely because it is first.
-        if (focusOwner.current.isVaultUnlocked && !nativeShellOverlayBlocked("profile-pane")) {
-          titleRef.current?.focus({ preventScroll: true });
-        }
+        if (focusOwner.current.isVaultUnlocked && titleRef.current) focusPaneTarget(titleRef.current);
       }}
       onCloseAutoFocus={(event) => {
         event.preventDefault();
         const target = returnFocusRef?.current;
         const current = focusOwner.current;
-        if (target && !current.open && current.isVaultUnlocked && target.owner === current.owner &&
-            target.target.isConnected && !target.target.closest("[inert], [hidden]") &&
-            !nativeShellOverlayBlocked("profile-pane")) target.target.focus({ preventScroll: true });
+        if (target && !current.open && current.isVaultUnlocked && target.owner === current.owner) {
+          focusPaneTarget(target.target);
+        }
       }}
     >
       <ProfilePaneDrag
@@ -665,7 +692,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
       />
       <div
         data-slot="sheet-header"
-        className={`profile-pane-header ${canGoBack ? "profile-pane-header--inner " : ""}flex shrink-0 flex-col gap-1.5 border-b border-border/60 pb-4 pl-[max(var(--page-inline-gutter-standard),calc(1rem+env(safe-area-inset-left)))] pr-[max(5rem,calc(var(--page-inline-gutter-standard)+4rem))] pt-[calc(1rem+env(safe-area-inset-top))] text-left`}
+        className={`profile-pane-header ${canGoBack ? "profile-pane-header--inner " : ""}flex shrink-0 flex-col gap-1.5 pb-4 pl-[max(var(--page-inline-gutter-standard),calc(1rem+env(safe-area-inset-left)))] pr-[max(5rem,calc(var(--page-inline-gutter-standard)+4rem))] pt-[calc(1rem+env(safe-area-inset-top))] text-left`}
       >
         <div className="flex min-w-0 items-center gap-2">
           {canGoBack ? (

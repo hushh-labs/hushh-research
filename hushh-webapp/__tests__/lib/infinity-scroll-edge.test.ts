@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -8,6 +9,7 @@ import {
   createInfinityScrollEdgeEngine,
   requestInfinityScrollScan,
   resolveInfinityMaskTarget,
+  scanInfinityScrollContainers,
   syncInfinityScrollElement,
 } from "@hushh/morphy/ui/infinity-scroll-edge";
 
@@ -33,6 +35,113 @@ function defineScrollGeometry(
 }
 
 describe("Infinity Display scroll-edge alpha mask engine", () => {
+  it("batches edge reads after long and restarted motion, including scroll and content changes", () => {
+    vi.useFakeTimers();
+    let resize!: (target: Element) => void;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = (target) => callback([{ target } as ResizeObserverEntry], this);
+      }
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    });
+    const host = document.createElement("div");
+    host.innerHTML = "<div data-infinity-scroll><p></p></div><div data-infinity-scroll></div>";
+    document.body.append(host);
+    const first = host.firstElementChild as HTMLElement;
+    const second = host.lastElementChild as HTMLElement;
+    const order: string[] = [];
+    let height = 600;
+    for (const el of [first, second]) {
+      Object.defineProperties(el, {
+        scrollTop: { get: () => { order.push("top"); return 0; } },
+        scrollHeight: { get: () => { order.push("height"); return height; } },
+        clientHeight: { get: () => { order.push("client"); return 600; } },
+      });
+    }
+    const dispose = createInfinityScrollEdgeEngine();
+    vi.advanceTimersByTime(32);
+    order.length = 0;
+    const scans = vi.spyOn(document, "querySelectorAll");
+    const styles = vi.spyOn(window, "getComputedStyle");
+    const setProperty = first.style.setProperty.bind(first.style);
+    const writes = vi.spyOn(first.style, "setProperty").mockImplementation((...args) => {
+      order.push("write");
+      setProperty(...args);
+    });
+    const counts = () => ({
+      scans: scans.mock.calls.length,
+      computedStyles: styles.mock.calls.length,
+      geometryReads: order.filter((op) => op !== "write").length,
+    });
+    const end = beginMotion();
+    let finish = () => {};
+    try {
+      first.dispatchEvent(new Event("scroll"));
+      resize(first.firstElementChild!);
+      scanInfinityScrollContainers();
+      window.dispatchEvent(new Event("resize"));
+      vi.advanceTimersByTime(200); // beyond afterMotion's starvation timeout
+      requestInfinityScrollScan();
+      vi.advanceTimersByTime(32);
+      end();
+      finish = beginMotion(); // another transition before the queued frame
+      vi.advanceTimersByTime(32);
+      const moving = counts();
+      order.length = 0;
+      scans.mockClear();
+      styles.mockClear();
+      height = 1200;
+      finish();
+      vi.advanceTimersByTime(32);
+      expect({ moving, settled: counts() }).toEqual({
+        moving: { scans: 0, computedStyles: 0, geometryReads: 0 },
+        settled: { scans: 1, computedStyles: 1, geometryReads: 6 },
+      });
+      expect(order.slice(0, 6)).toEqual(["top", "height", "client", "top", "height", "client"]);
+      expect(first.style.getPropertyValue("--infinity-bottom-edge")).toBe("1");
+      expect(second.style.getPropertyValue("--infinity-bottom-edge")).toBe("1");
+    } finally {
+      dispose();
+      end();
+      finish();
+      scans.mockRestore();
+      styles.mockRestore();
+      writes.mockRestore();
+      host.remove();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("coalesces discovery through movement and cancels a deferred scan on disposal", () => {
+    vi.useFakeTimers();
+    const stop = createInfinityScrollEdgeEngine();
+    const full = vi.spyOn(document, "querySelectorAll");
+    const end = beginMotion();
+    try {
+      requestInfinityScrollScan();
+      vi.advanceTimersByTime(32);
+      expect(full).not.toHaveBeenCalled();
+      requestInfinityScrollScan();
+      end();
+      vi.advanceTimersByTime(32);
+      expect(full).toHaveBeenCalledOnce();
+      const next = beginMotion();
+      requestInfinityScrollScan();
+      vi.advanceTimersByTime(32);
+      stop();
+      next();
+      vi.advanceTimersByTime(200);
+      expect(full).toHaveBeenCalledOnce();
+    } finally {
+      end();
+      full.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("scans only requested panes and coalesces full scans without losing a null fallback", () => {
     vi.useFakeTimers();
     const panes = [0, 1, 2].map(() => {
@@ -110,6 +219,43 @@ describe("Infinity Display scroll-edge alpha mask engine", () => {
     }
   });
 
+  it("follows a pane's list when loaded rows replace its placeholder", () => {
+    vi.useFakeTimers();
+    let resize: (element: Element) => void = () => {};
+    const observe = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = (target) => callback([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      observe = observe;
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    });
+    const scroller = document.createElement("div");
+    scroller.dataset.profilePaneScrollRoot = "true";
+    scroller.innerHTML = "<p></p>";
+    document.body.append(scroller);
+    defineScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 600, clientHeight: 600 });
+    const dispose = createInfinityScrollEdgeEngine();
+    try {
+      vi.advanceTimersByTime(32);
+      expect(scroller.style.getPropertyValue("--infinity-bottom-edge")).toBe("0");
+      const placeholder = scroller.firstElementChild!;
+      const rows = document.createElement("div");
+      placeholder.replaceWith(rows);
+      defineScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 1800, clientHeight: 600 });
+      resize(placeholder);
+      vi.advanceTimersByTime(32);
+      expect(scroller.style.getPropertyValue("--infinity-bottom-edge")).toBe("1");
+      expect(observe).toHaveBeenCalledWith(rows);
+    } finally {
+      dispose();
+      vi.unstubAllGlobals();
+      scroller.remove();
+      vi.useRealTimers();
+    }
+  });
+
   it("finds the destination after pointer release and fades the dock with remaining route travel", () => {
     vi.useFakeTimers();
     const host = document.createElement("div");
@@ -168,6 +314,8 @@ describe("Infinity Display scroll-edge alpha mask engine", () => {
     const split = document.createElement("section");
     split.dataset.oneChatSplitSection = "true";
     split.innerHTML = `
+      <header class="agent-chat-header"></header>
+      <form data-agent-chat-composer-form="embedded"></form>
       <div data-one-transcript-viewport="true"><div role="region"></div></div>
       <div data-testid="puppy-transcript" data-puppy-chat-viewport="true"></div>
       <div data-infinity-scroll="true"></div>`;
@@ -177,6 +325,8 @@ describe("Infinity Display scroll-edge alpha mask engine", () => {
     const dock = app.querySelector<HTMLElement>(".ambient-chrome-mask--bottom")!;
     app.append(split);
     document.body.append(app);
+    const header = split.querySelector<HTMLElement>("header")!;
+    const composer = split.querySelector<HTMLElement>("form")!;
     try {
       const scrollers = split.querySelectorAll<HTMLElement>('[role="region"], [data-testid], [data-infinity-scroll]');
       scrollers.forEach((node, index) => {
@@ -184,14 +334,16 @@ describe("Infinity Display scroll-edge alpha mask engine", () => {
         defineScrollGeometry(node, { scrollTop: index === 0 ? 600 : 0, scrollHeight: 1200, clientHeight: 600 });
         syncInfinityScrollElement(node);
       });
-      expect(split.style.getPropertyValue("--infinity-shell-top-edge")).toBe("1");
-      expect(split.style.getPropertyValue("--infinity-puppy-top-edge")).toBe("0");
+      expect(header.style.getPropertyValue("--infinity-shell-top-edge")).toBe("1");
+      expect(header.style.getPropertyValue("--infinity-puppy-top-edge")).toBe("0");
       expect(dock.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("0");
       split.dataset.agentSurfaceMode = "puppy";
       syncInfinityScrollElement(scrollers[1]!);
       syncInfinityScrollElement(scrollers[0]!);
       expect(dock.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("1");
-      expect(split.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("0");
+      expect(composer.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("0");
+      // On the section these would restyle every message on each frame.
+      expect(split.getAttribute("style")).toBeNull();
     } finally {
       app.remove();
     }

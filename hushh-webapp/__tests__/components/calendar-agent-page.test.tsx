@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as calendarPresentation from "@/components/calendar/native-calendar-workspace";
+import { CacheService } from "@/lib/services/cache-service";
 import { CalendarAgentPage } from "@/components/calendar/calendar-agent-page";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import nativeRoutes from "@/native-route-inventory.json";
@@ -29,6 +30,7 @@ const verifiedPrimary = {
 
 describe("CalendarAgentPage", () => {
   beforeEach(() => {
+    CacheService.getInstance().clear();
     vi.restoreAllMocks();
     vi.clearAllMocks();
     mocks.native = false;
@@ -672,7 +674,8 @@ describe("CalendarAgentPage", () => {
     let resolveStatus!: (value: unknown) => void;
     mocks.status.mockImplementationOnce(() => new Promise(resolve => { resolveStatus = resolve; }));
     render(<CalendarAgentPage />);
-    expect(screen.getByRole("status").textContent).toBe("Checking Calendar connection…");
+    // The last copy paints the Schedule at once, before the check answers.
+    expect(screen.getByText("Connected")).toBeTruthy();
     expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();
     await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(2));
     await act(async () => resolveStatus(connectedStatus));

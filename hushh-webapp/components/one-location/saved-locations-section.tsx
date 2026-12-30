@@ -46,6 +46,7 @@ import {
   findDuplicateSavedLocation,
   favoriteSavedLocation,
   loadSavedLocations,
+  peekSavedLocations,
   removeSavedLocation,
   sortSavedLocationsForDisplay,
   type SavedLocation,
@@ -54,6 +55,7 @@ import {
   updateSavedLocationAddress,
   LOCATION_PKM_DOMAIN,
 } from "@/lib/one-location/saved-locations";
+import { useVaultUnlockGeneration } from "@/lib/one-location/use-vault-unlock-generation";
 import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revision";
 import { useOneLocationMapPreferences } from "@/lib/one-location/use-one-location-map-preferences";
 import {
@@ -76,12 +78,30 @@ import { useVault } from "@/lib/vault/vault-context";
 import { takeReservedOfferPrefill } from "@/lib/pkm/reserved-offer";
 import { splitCheckInPlaceLabel } from "@/lib/one-location/check-in-place-label";
 
-type SavedLocationsSession = {
+type SavedLocationsDisplaySession = {
   userId: string | null;
   vaultKey: string | null;
-  vaultOwnerToken: string | null;
+  unlockGeneration: number;
 };
 const EMPTY_SAVED_LOCATIONS: SavedLocation[] = [];
+
+function peekSortedSavedLocations(
+  userId: string | null | undefined,
+  canDisplay: boolean,
+): SavedLocation[] | null {
+  if (!userId || !canDisplay) {
+    return null;
+  }
+  try {
+    if (typeof peekSavedLocations !== "function") {
+      return null;
+    }
+    const peeked = peekSavedLocations(userId);
+    return peeked ? sortSavedLocationsForDisplay(peeked) : null;
+  } catch {
+    return null;
+  }
+}
 
 export type SavedLocationInitialDraft = {
   label?: string;
@@ -131,6 +151,8 @@ export function SavedLocationsSection({
   const [nativePage, setNativePage] = useState(0);
   const { userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
+  const vaultUnlockGeneration = useVaultUnlockGeneration();
+  const hasVaultDisplayAccess = Boolean(isVaultUnlocked && vaultKey);
   const pkmChangeRevision = usePkmDomainChangeRevision(
     userId,
     LOCATION_PKM_DOMAIN,
@@ -142,17 +164,39 @@ export function SavedLocationsSection({
   } = useOneLocationMapPreferences({
     userId,
     vaultOwnerToken,
+    isVaultUnlocked,
   });
   const locationControl = useOneLocationControlState(userId);
   const [resuming, setResuming] = useState(false);
-  const [retainedLocations, setLocations] = useState<SavedLocation[]>([]);
-  const [locationsSession, setLocationsSession] = useState<SavedLocationsSession | null>(null);
-  // A completed load attempt does not establish ownership of retained data.
-  const locations = isVaultUnlocked && locationsSession?.userId === userId &&
-    locationsSession?.vaultKey === vaultKey && locationsSession?.vaultOwnerToken === vaultOwnerToken
-    ? retainedLocations : EMPTY_SAVED_LOCATIONS;
-  const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const initialPeekedRef = useRef<SavedLocation[] | null | undefined>(undefined);
+  if (initialPeekedRef.current === undefined) {
+    initialPeekedRef.current = peekSortedSavedLocations(userId, hasVaultDisplayAccess);
+  }
+  const [retainedLocations, setLocations] = useState<SavedLocation[]>(
+    () => initialPeekedRef.current ?? EMPTY_SAVED_LOCATIONS,
+  );
+  const [locationsSession, setLocationsSession] =
+    useState<SavedLocationsDisplaySession | null>(() =>
+      initialPeekedRef.current !== null
+        ? { userId, vaultKey, unlockGeneration: vaultUnlockGeneration }
+        : null,
+    );
+  // Display ownership is bound to user + vaultKey + unlock generation so silent
+  // vaultOwnerToken renewal preserves in-memory rows while vault lock or
+  // account switch clears immediately.
+  const locations =
+    hasVaultDisplayAccess &&
+    locationsSession?.userId === userId &&
+    locationsSession?.vaultKey === vaultKey &&
+    locationsSession?.unlockGeneration === vaultUnlockGeneration
+      ? retainedLocations
+      : EMPTY_SAVED_LOCATIONS;
+  const [loadedUserId, setLoadedUserId] = useState<string | null>(() =>
+    initialPeekedRef.current !== null && userId ? userId : null,
+  );
+  const [loading, setLoading] = useState<boolean>(() =>
+    Boolean(userId && hasVaultDisplayAccess && initialPeekedRef.current === null),
+  );
   const [loadError, setLoadError] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [favoritingId, setFavoritingId] = useState<string | null>(null);
@@ -199,7 +243,21 @@ export function SavedLocationsSection({
     label: string;
   } | null>(null);
 
-  const vaultSessionRef = useRef({ userId, vaultKey, vaultOwnerToken });
+  const vaultSessionRef = useRef({
+    userId,
+    vaultKey,
+    vaultOwnerToken,
+    unlockGeneration: vaultUnlockGeneration,
+  });
+  const locationsSessionRef = useRef<SavedLocationsDisplaySession | null>(
+    locationsSession,
+  );
+  const previousDisplaySessionRef = useRef({
+    userId,
+    isVaultUnlocked,
+    vaultKey,
+    unlockGeneration: vaultUnlockGeneration,
+  });
   const captureRequestIdRef = useRef(0);
   const addressResolutionIdRef = useRef(0);
   const reloadRequestIdRef = useRef(0);
@@ -242,13 +300,70 @@ export function SavedLocationsSection({
   // session changed mid-flight. Updated in an effect (not during render) to
   // satisfy the react-hooks/refs rule.
   useEffect(() => {
-    vaultSessionRef.current = { userId, vaultKey, vaultOwnerToken };
+    vaultSessionRef.current = {
+      userId,
+      vaultKey,
+      vaultOwnerToken,
+      unlockGeneration: vaultUnlockGeneration,
+    };
+  }, [userId, vaultKey, vaultOwnerToken, vaultUnlockGeneration]);
+
+  useEffect(() => {
+    locationsSessionRef.current = locationsSession;
+  }, [locationsSession]);
+
+  // Only reset painted in-memory places when the owner, unlock state, vault
+  // key, or unlock generation changes — never on initial warm mount and never
+  // across silent vaultOwnerToken renewals.
+  useEffect(() => {
+    const prev = previousDisplaySessionRef.current;
+    const changed =
+      prev.userId !== userId ||
+      prev.isVaultUnlocked !== isVaultUnlocked ||
+      prev.vaultKey !== vaultKey ||
+      prev.unlockGeneration !== vaultUnlockGeneration;
+    previousDisplaySessionRef.current = {
+      userId,
+      isVaultUnlocked,
+      vaultKey,
+      unlockGeneration: vaultUnlockGeneration,
+    };
+    if (!changed) return;
     resetPrivatePlaces();
     addressLookupsRef.current.clear();
     categoryLookupsRef.current.clear();
     setResolvedAddresses({});
     setResolvedCategories({});
-  }, [resetPrivatePlaces, userId, vaultKey, vaultOwnerToken]);
+    if (userId && isVaultUnlocked && vaultKey) {
+      const peeked = peekSortedSavedLocations(userId, true);
+      if (peeked !== null) {
+        const nextSession: SavedLocationsDisplaySession = {
+          userId,
+          vaultKey,
+          unlockGeneration: vaultUnlockGeneration,
+        };
+        locationsSessionRef.current = nextSession;
+        setLocations(peeked);
+        setLocationsSession(nextSession);
+        setLoadedUserId(userId);
+        setLoading(false);
+      } else {
+        locationsSessionRef.current = null;
+        setLoadedUserId(null);
+        setLoading(true);
+      }
+    } else {
+      locationsSessionRef.current = null;
+      setLoadedUserId(userId ?? null);
+      setLoading(false);
+    }
+  }, [
+    isVaultUnlocked,
+    resetPrivatePlaces,
+    userId,
+    vaultKey,
+    vaultUnlockGeneration,
+  ]);
 
   useEffect(() => {
     setRendererDisclosureAccepted(
@@ -260,17 +375,31 @@ export function SavedLocationsSection({
   const hasVaultAccess = Boolean(
     isVaultUnlocked && vaultKey && vaultOwnerToken,
   );
+  const isCurrentDisplaySession = useCallback(
+    (session: SavedLocationsDisplaySession) => {
+      const current = vaultSessionRef.current;
+      return (
+        current.userId === session.userId &&
+        current.vaultKey === session.vaultKey &&
+        current.unlockGeneration === session.unlockGeneration
+      );
+    },
+    [],
+  );
   const isCurrentVaultSession = useCallback(
     (session: {
       userId: string | null;
       vaultKey: string | null;
       vaultOwnerToken: string | null;
+      unlockGeneration?: number;
     }) => {
       const current = vaultSessionRef.current;
       return (
         current.userId === session.userId &&
         current.vaultKey === session.vaultKey &&
-        current.vaultOwnerToken === session.vaultOwnerToken
+        current.vaultOwnerToken === session.vaultOwnerToken &&
+        (session.unlockGeneration === undefined ||
+          current.unlockGeneration === session.unlockGeneration)
       );
     },
     [],
@@ -279,21 +408,43 @@ export function SavedLocationsSection({
   const reload = useCallback(async () => {
     const requestId = ++reloadRequestIdRef.current;
     if (!userId) {
+      locationsSessionRef.current = null;
       setLocations([]);
+      setLocationsSession(null);
       setLoadedUserId(null);
       setLoadError(null);
+      setLoading(false);
       return;
     }
-    if (!vaultKey || !vaultOwnerToken) {
+    if (!isVaultUnlocked || !vaultKey) {
+      locationsSessionRef.current = null;
       setLocations([]);
+      setLocationsSession(null);
       setLoadedUserId(userId);
       setLoadError(null);
+      setLoading(false);
+      return;
+    }
+    if (!vaultOwnerToken) {
+      // Vault remains unlocked while the owner token renews silently; keep
+      // already-painted places on screen until the renewed token arrives.
       return;
     }
 
-    setLoading(true);
+    const displaySession: SavedLocationsDisplaySession = {
+      userId,
+      vaultKey,
+      unlockGeneration: vaultUnlockGeneration,
+    };
+    const alreadyHasSessionData =
+      locationsSessionRef.current?.userId === displaySession.userId &&
+      locationsSessionRef.current?.vaultKey === displaySession.vaultKey &&
+      locationsSessionRef.current?.unlockGeneration ===
+        displaySession.unlockGeneration;
+    if (!alreadyHasSessionData) {
+      setLoading(true);
+    }
     setLoadError(null);
-    const session = { userId, vaultKey, vaultOwnerToken };
     try {
       const list = await loadSavedLocations({
         userId,
@@ -302,26 +453,35 @@ export function SavedLocationsSection({
       });
       if (
         requestId !== reloadRequestIdRef.current ||
-        !isCurrentVaultSession(session)
+        !isCurrentDisplaySession(displaySession)
       ) return;
-      setLocations(sortSavedLocationsForDisplay(list));
-      setLocationsSession(session);
+      const sorted = sortSavedLocationsForDisplay(list);
+      locationsSessionRef.current = displaySession;
+      setLocations(sorted);
+      setLocationsSession(displaySession);
     } catch {
       if (
         requestId !== reloadRequestIdRef.current ||
-        !isCurrentVaultSession(session)
+        !isCurrentDisplaySession(displaySession)
       ) return;
       setLoadError("Saved locations could not be loaded. Try again.");
     } finally {
       if (
         requestId === reloadRequestIdRef.current &&
-        isCurrentVaultSession(session)
+        isCurrentDisplaySession(displaySession)
       ) {
         setLoadedUserId(userId);
         setLoading(false);
       }
     }
-  }, [isCurrentVaultSession, userId, vaultKey, vaultOwnerToken]);
+  }, [
+    isCurrentDisplaySession,
+    isVaultUnlocked,
+    userId,
+    vaultKey,
+    vaultOwnerToken,
+    vaultUnlockGeneration,
+  ]);
 
   useEffect(() => {
     void reload();
@@ -339,7 +499,11 @@ export function SavedLocationsSection({
   // requiring a row click. These read-only results stay in the vault session.
   useEffect(() => {
     if (!hasVaultAccess || !userId || !vaultOwnerToken || loadedUserId !== userId) return;
-    const session = { userId, vaultKey, vaultOwnerToken };
+    const displaySession: SavedLocationsDisplaySession = {
+      userId,
+      vaultKey,
+      unlockGeneration: vaultUnlockGeneration,
+    };
     const pending = locations.filter((location) => {
       if (location.address || (location.savedFrom !== "check_in" && !location.placeName)) return false;
       const key = `${location.id}:${location.latitude}:${location.longitude}`;
@@ -350,7 +514,7 @@ export function SavedLocationsSection({
     // Bound provider traffic even when an owner has many older check-ins.
     const resolve = async () => {
       for (let location = pending.shift(); location; location = pending.shift()) {
-        if (!isCurrentVaultSession(session)) return;
+        if (!isCurrentDisplaySession(displaySession)) return;
         try {
           const place = await OneLocationService.reverseGeocode({
             vaultOwnerToken,
@@ -359,14 +523,14 @@ export function SavedLocationsSection({
           });
           const address = place.formattedAddress?.trim();
           if (!address) addressLookupsRef.current.delete(`${location.id}:${location.latitude}:${location.longitude}`);
-          if (isCurrentVaultSession(session)) {
+          if (isCurrentDisplaySession(displaySession)) {
             const id = location.id;
             setResolvedAddresses((current) => ({ ...current, [id]: address || null }));
           }
         } catch {
           // The saved label's address remains visible if provider recovery fails.
           addressLookupsRef.current.delete(`${location.id}:${location.latitude}:${location.longitude}`);
-          if (isCurrentVaultSession(session)) {
+          if (isCurrentDisplaySession(displaySession)) {
             const id = location.id;
             setResolvedAddresses((current) => ({ ...current, [id]: null }));
           }
@@ -374,7 +538,16 @@ export function SavedLocationsSection({
       }
     };
     void Promise.all([resolve(), resolve(), resolve()]);
-  }, [hasVaultAccess, isCurrentVaultSession, loadedUserId, locations, userId, vaultKey, vaultOwnerToken]);
+  }, [
+    hasVaultAccess,
+    isCurrentDisplaySession,
+    loadedUserId,
+    locations,
+    userId,
+    vaultKey,
+    vaultOwnerToken,
+    vaultUnlockGeneration,
+  ]);
 
   useEffect(() => {
     if (!hasVaultAccess) return;
@@ -416,20 +589,24 @@ export function SavedLocationsSection({
   }, [hasVaultAccess, refreshMapPreferences, reload]);
 
   useEffect(() => {
-    if (hasVaultAccess) return;
+    if (hasVaultDisplayAccess) return;
     resetPrivatePlaces();
-  }, [hasVaultAccess, resetPrivatePlaces]);
+  }, [hasVaultDisplayAccess, resetPrivatePlaces]);
 
   useEffect(() => {
     if (!hasVaultAccess || !userId || !vaultOwnerToken || loadedUserId !== userId ||
       !rendererDisclosureAccepted || locationControl.paused) return;
-    const session = { userId, vaultKey, vaultOwnerToken };
+    const displaySession: SavedLocationsDisplaySession = {
+      userId,
+      vaultKey,
+      unlockGeneration: vaultUnlockGeneration,
+    };
     let cancelled = false;
     const lookups = categoryLookupsRef.current;
     const requested = new Set<string>();
     const resolve = async () => {
       for (const location of locations) {
-        if (cancelled || !isCurrentVaultSession(session)) return;
+        if (cancelled || !isCurrentDisplaySession(displaySession)) return;
         if (location.savedFrom !== "check_in" || location.placeCategory || !location.placeId) continue;
         const key = `${location.id}:${location.placeId}`;
         if (lookups.has(key)) continue;
@@ -443,7 +620,7 @@ export function SavedLocationsSection({
           // Older records remain readable while their provider metadata is unavailable.
         }
         requested.delete(key);
-        if (cancelled || !isCurrentVaultSession(session)) return;
+        if (cancelled || !isCurrentDisplaySession(displaySession)) return;
         // Retry unavailable metadata on the next focus/online reconciliation.
         // A recognized "other" category remains a successful, deduplicated lookup.
         if (!category) lookups.delete(key);
@@ -455,8 +632,18 @@ export function SavedLocationsSection({
       cancelled = true;
       requested.forEach((key) => lookups.delete(key));
     };
-  }, [hasVaultAccess, isCurrentVaultSession, loadedUserId, locationControl.paused, locations,
-    rendererDisclosureAccepted, userId, vaultKey, vaultOwnerToken]);
+  }, [
+    hasVaultAccess,
+    isCurrentDisplaySession,
+    loadedUserId,
+    locationControl.paused,
+    locations,
+    rendererDisclosureAccepted,
+    userId,
+    vaultKey,
+    vaultOwnerToken,
+    vaultUnlockGeneration,
+  ]);
 
   useEffect(() => {
     if (!expandedId) return;
@@ -853,7 +1040,12 @@ export function SavedLocationsSection({
       }
 
       setSaveLocationSaving(true);
-      const session = { userId, vaultKey, vaultOwnerToken };
+      const session = { userId, vaultKey, vaultOwnerToken, unlockGeneration: vaultUnlockGeneration };
+      const displaySession: SavedLocationsDisplaySession = {
+        userId,
+        vaultKey,
+        unlockGeneration: vaultUnlockGeneration,
+      };
       try {
         const input = {
           category,
@@ -896,8 +1088,9 @@ export function SavedLocationsSection({
           selfPreviewEnabled: true,
         }));
         addressResolutionIdRef.current += 1;
+        locationsSessionRef.current = displaySession;
         setLocations(sortSavedLocationsForDisplay(next));
-        setLocationsSession(session);
+        setLocationsSession(displaySession);
         setSaveLocationModalOpen(false);
         setSaveLocationPoint(null);
         setEditingLocation(null);
@@ -927,6 +1120,7 @@ export function SavedLocationsSection({
       userId,
       vaultKey,
       vaultOwnerToken,
+      vaultUnlockGeneration,
     ],
   );
 
@@ -962,15 +1156,21 @@ export function SavedLocationsSection({
     async (id: string) => {
       if (!userId || !vaultKey || !vaultOwnerToken || removingId) return;
       setRemovingId(id);
-      const session = { userId, vaultKey, vaultOwnerToken };
+      const session = { userId, vaultKey, vaultOwnerToken, unlockGeneration: vaultUnlockGeneration };
+      const displaySession: SavedLocationsDisplaySession = {
+        userId,
+        vaultKey,
+        unlockGeneration: vaultUnlockGeneration,
+      };
       try {
         const next = await removeSavedLocation({
           context: { userId, vaultKey, vaultOwnerToken },
           id,
         });
         if (!isCurrentVaultSession(session)) return;
+        locationsSessionRef.current = displaySession;
         setLocations(sortSavedLocationsForDisplay(next));
-        setLocationsSession(session);
+        setLocationsSession(displaySession);
         toast.success("Saved location removed.", { className: connectTypography.toast });
       } catch {
         if (!isCurrentVaultSession(session)) return;
@@ -981,21 +1181,27 @@ export function SavedLocationsSection({
         }
       }
     },
-    [isCurrentVaultSession, removingId, userId, vaultKey, vaultOwnerToken],
+    [isCurrentVaultSession, removingId, userId, vaultKey, vaultOwnerToken, vaultUnlockGeneration],
   );
   useEffect(() => { handleRemoveRef.current = handleRemove; }, [handleRemove]);
 
   const handleFavorite = async (location: SavedLocation) => {
     if (!hasVaultAccess || !userId || !vaultKey || !vaultOwnerToken || favoritingId) return;
     setFavoritingId(location.id);
-    const session = { userId, vaultKey, vaultOwnerToken };
+    const context = { userId, vaultKey, vaultOwnerToken };
+    const session = { ...context, unlockGeneration: vaultUnlockGeneration };
+    const displaySession: SavedLocationsDisplaySession = {
+      userId,
+      vaultKey,
+      unlockGeneration: vaultUnlockGeneration,
+    };
     try {
-      const next = await favoriteSavedLocation({ context: session, id: location.id });
+      const next = await favoriteSavedLocation({ context, id: location.id });
       if (!isCurrentVaultSession(session)) return;
+      locationsSessionRef.current = displaySession;
       setLocations(sortSavedLocationsForDisplay(next));
-      setLocationsSession(session);
+      setLocationsSession(displaySession);
       setExpandedId(null);
-      toast.success("Added to favorites.", { className: connectTypography.toast });
     } catch {
       if (isCurrentVaultSession(session)) toast.error("Couldn't add to favorites. Try again.", { className: connectTypography.toast });
     } finally {
@@ -1007,7 +1213,12 @@ export function SavedLocationsSection({
     async (location: SavedLocation) => {
       if (!userId || !vaultKey || !vaultOwnerToken || repairingId) return;
       setRepairingId(location.id);
-      const session = { userId, vaultKey, vaultOwnerToken };
+      const session = { userId, vaultKey, vaultOwnerToken, unlockGeneration: vaultUnlockGeneration };
+      const displaySession: SavedLocationsDisplaySession = {
+        userId,
+        vaultKey,
+        unlockGeneration: vaultUnlockGeneration,
+      };
       try {
         const place = await OneLocationService.reverseGeocode({
           vaultOwnerToken,
@@ -1026,8 +1237,9 @@ export function SavedLocationsSection({
           address,
         });
         if (!isCurrentVaultSession(session)) return;
+        locationsSessionRef.current = displaySession;
         setLocations(sortSavedLocationsForDisplay(next));
-        setLocationsSession(session);
+        setLocationsSession(displaySession);
         toast.success("Address updated.", { className: connectTypography.toast });
       } catch {
         if (!isCurrentVaultSession(session)) return;
@@ -1038,7 +1250,7 @@ export function SavedLocationsSection({
         }
       }
     },
-    [isCurrentVaultSession, repairingId, userId, vaultKey, vaultOwnerToken],
+    [isCurrentVaultSession, repairingId, userId, vaultKey, vaultOwnerToken, vaultUnlockGeneration],
   );
 
   // Drag-to-pin confirm: adopt the owner-confirmed coordinate and address,
@@ -1101,7 +1313,7 @@ export function SavedLocationsSection({
     );
   }, [commitMapPreferences, vaultOwnerToken]);
 
-  if (!userId || loadedUserId !== userId) return null;
+  if (!userId) return null;
 
   const normalizedQuery =
     locations.length >= 3 ? searchQuery.trim().toLowerCase() : "";
@@ -1134,7 +1346,7 @@ export function SavedLocationsSection({
   ].filter(
     (group) =>
       group.key === "favorite" ||
-      (hasVaultAccess && (locations.length > 0 || (!loading && !loadError))),
+      (hasVaultDisplayAccess && (locations.length > 0 || (!loading && !loadError))),
   );
 
   const page = Math.min(nativePage, Math.max(0, Math.ceil(locations.length / 24) - 1));
@@ -1144,7 +1356,7 @@ export function SavedLocationsSection({
   const nativeSections = [
     { key: "add", rows: [{ key: "add-place", label: capturing ? "Finding location…" : "Add place", prominent: true, enabled: hasVaultAccess && !locationControl.paused && !capturing, pending: capturing, run: handleAdd },
       ...(showResume ? [{ key: "resume", label: "Resume", detail: pausedReason, enabled: !resuming, pending: resuming, run: handleResume }] : []),
-      ...(!hasVaultAccess ? [{ key: "locked", label: "Unlock your vault to view saved places" }] : []),
+      ...(!hasVaultDisplayAccess ? [{ key: "locked", label: "Unlock your vault to view saved places" }] : []),
       ...(loadError ? [{ key: "error", label: "Saved places unavailable", detail: loadError }, { key: "retry", label: "Retry", enabled: !loading, run: reload }] : []),
     ] },
     ...(!locations.length ? [{ key: "empty", rows: [{ key: "empty", label: loading ? "Loading saved places…" : "No saved places yet", detail: "Save home, work or a favorite place." }] }] : []),
@@ -1196,7 +1408,7 @@ export function SavedLocationsSection({
           busy={capturing}
           onRetry={() => void handleAdd()}
         />
-        {hasVaultAccess && locations.length >= 3 ? (
+        {hasVaultDisplayAccess && locations.length >= 3 ? (
           <label className="relative block">
             <Search
               className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[color:var(--app-tertiary-label)]"
@@ -1213,7 +1425,7 @@ export function SavedLocationsSection({
             />
           </label>
         ) : null}
-        {hasVaultAccess && locations.length > 0 && loadError ? (
+        {hasVaultDisplayAccess && locations.length > 0 && loadError ? (
           <div role="status" className="flex min-w-0 items-center justify-between gap-3">
             <p
               data-location-type-role="helper"
@@ -1274,18 +1486,16 @@ export function SavedLocationsSection({
             {group.key === "favorite" && hasVaultAccess && !locationControl.paused ? (() => {
               const favoritePlaces = locations.filter((location) => location.savedFrom !== "check_in");
               const hasHome = favoritePlaces.some((location) => location.category === "home");
-              const hasOffice = favoritePlaces.some(
+              const hasWork = favoritePlaces.some(
                 (location) =>
                   location.category === "work" ||
-                  (location.placeName || location.label).trim().toLowerCase() === "office",
-              );
-              const hasPalace = favoritePlaces.some(
-                (location) => (location.placeName || location.label).trim().toLowerCase() === "palace",
+                  ["work", "office"].includes(
+                    (location.placeName || location.label).trim().toLowerCase(),
+                  ),
               );
               const presets: Array<{ key: string; label: string; category: SavedLocationCategory; prefillLabel: string }> = [
                 ...(!hasHome ? [{ key: "home", label: "+ Home", category: "home" as const, prefillLabel: "Home" }] : []),
-                ...(!hasOffice ? [{ key: "office", label: "+ Office", category: "other" as const, prefillLabel: "Office" }] : []),
-                ...(!hasPalace ? [{ key: "palace", label: "+ Palace", category: "other" as const, prefillLabel: "Palace" }] : []),
+                ...(!hasWork ? [{ key: "work", label: "+ Work", category: "work" as const, prefillLabel: "Work" }] : []),
                 { key: "custom", label: "+ Custom place", category: "other" as const, prefillLabel: "" },
               ];
               return (
@@ -1314,7 +1524,7 @@ export function SavedLocationsSection({
             })() : null}
 
             <div className="overflow-hidden rounded-[16px] bg-[color:var(--app-primary-surface)] shadow-none">
-              {!hasVaultAccess ? (
+              {!hasVaultDisplayAccess ? (
                 <div className="flex min-h-[72px] items-center gap-3 px-4 py-3">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[color:var(--app-icon-tile-foreground)] text-white">
                     <ShieldCheck className="h-4 w-4" aria-hidden="true" />

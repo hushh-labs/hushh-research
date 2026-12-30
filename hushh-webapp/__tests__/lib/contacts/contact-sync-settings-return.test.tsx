@@ -197,9 +197,7 @@ describe("coming back from the OS settings app", () => {
     foreground();
 
     await waitFor(() => expect(mocks.syncSignals).toHaveBeenCalledTimes(1));
-    expect(mocks.toastSuccess).toHaveBeenCalledWith(
-      expect.stringContaining("Contact access is on"),
-    );
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
   });
 
   it("counts iOS limited access as a grant worth resuming on", async () => {

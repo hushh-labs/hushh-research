@@ -7,6 +7,7 @@ import {
   SystemBarsStyle,
   SystemBarType,
 } from "@capacitor/core";
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import { useTheme } from "next-themes";
 import {
   getNativeChromeCapabilities,
@@ -41,40 +42,68 @@ export function resolveNativeSystemBarStyle(
     : SystemBarsStyle.Light;
 }
 
+const TOP_PROBE = "--app-safe-area-top-probe";
+
 /**
- * measureSafeAreaInsetTop
- *
- * Reads the real env(safe-area-inset-top) value via a probe element and
- * writes it to --app-safe-area-top-probe on <html>. This sidesteps the
- * WebKit bug where env() values can transiently resolve to 0 during startup.
- *
- * `--top-inset` remains a derived CSS token in globals.css:
- * max(env(safe-area-inset-top), env(safe-area-max-inset-top), probe)
- *
- * This avoids hard-overwriting layout math from JS while still recovering
- * when WKWebView is late to commit safe-area values.
- *
- * Note: This sidesteps the WebKit bug where
- * env() assigned to a CSS custom-property at :root level can evaluate to 0
- * if the WKWebView hasn't committed its safe-area values by parse time.
- *
- * Called once on mount, and again after orientation changes.
+ * Observe env() itself. ResizeObserver supplies the laid-out height on initial
+ * delivery, late WKWebView commits and inset changes (including rotation).
+ * No insert/read/remove cycle or startup polling is needed.
  */
-function measureSafeAreaInsetTop() {
-  if (typeof document === "undefined") return;
+function observeSafeAreaInsetTop() {
+  if (typeof ResizeObserver === "undefined") return;
+  const style = document.documentElement.style;
+  const android = Capacitor.getPlatform() === "android";
+  // A native inset already supplied by the Android shell takes precedence.
+  if (android && style.getPropertyValue(TOP_PROBE)) return;
+
   const probe = document.createElement("div");
   probe.style.cssText =
-    "position:fixed;top:0;left:0;width:0;padding-top:env(safe-area-inset-top,0px);visibility:hidden;pointer-events:none;";
-  document.body.appendChild(probe);
-  // Force layout so the browser resolves env().
-  const px = probe.offsetHeight;
-  probe.remove();
-  // Keep the previous non-zero probe if we get a transient 0 during relayout.
-  const rootStyle = document.documentElement.style;
-  const previousProbe =
-    parseFloat(rootStyle.getPropertyValue("--app-safe-area-top-probe")) || 0;
-  const nextProbe = px > 0 ? px : previousProbe;
-  rootStyle.setProperty("--app-safe-area-top-probe", `${nextProbe}px`);
+    "position:fixed;top:0;left:0;width:1px;height:env(safe-area-inset-top,0px);visibility:hidden;pointer-events:none;";
+  let published = "";
+  let cancelPending: (() => void) | undefined;
+  const observer = new ResizeObserver(([entry]) => {
+    if (!entry || !probe.isConnected) return;
+    if (isMotionActive()) {
+      // Drop this delivery. Observing again requests one fresh size at rest.
+      observer.disconnect();
+      observeWhenIdle();
+      return;
+    }
+    const current = style.getPropertyValue(TOP_PROBE);
+    if (android && current && current !== published) {
+      observer.disconnect();
+      probe.remove();
+      return;
+    }
+    const px = Math.round(entry.contentRect.height);
+    // Keep the last good value across transient WebKit zeroes.
+    if (!px) return;
+    const next = `${px}px`;
+    if (next === current) return;
+    published = next;
+    style.setProperty(TOP_PROBE, next);
+  });
+
+  function observeWhenIdle() {
+    // afterMotion also wakes on its starvation timeout during a long drag.
+    if (isMotionActive()) {
+      cancelPending = afterMotion(observeWhenIdle);
+      return;
+    }
+    cancelPending = undefined;
+    if (!probe.isConnected) document.body.appendChild(probe);
+    observer.observe(probe);
+  }
+
+  observeWhenIdle();
+  return () => {
+    cancelPending?.();
+    observer.disconnect();
+    probe.remove();
+    if (android && published && style.getPropertyValue(TOP_PROBE) === published) {
+      style.removeProperty(TOP_PROBE);
+    }
+  };
 }
 
 /**
@@ -185,33 +214,7 @@ export function StatusBarManager() {
     return () => observer.disconnect();
   }, [mounted]);
 
-  // ── Measure env(safe-area-inset-top) and write --app-safe-area-top-probe ──
-  useEffect(() => {
-    // Initial measurements (extra ticks handle late WKWebView inset commits).
-    const raf = requestAnimationFrame(() => measureSafeAreaInsetTop());
-    const t1 = window.setTimeout(() => measureSafeAreaInsetTop(), 120);
-    const t2 = window.setTimeout(() => measureSafeAreaInsetTop(), 500);
-
-    // Re-measure on orientation / resize changes.
-    const onResize = () => measureSafeAreaInsetTop();
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") measureSafeAreaInsetTop();
-    };
-    window.addEventListener("resize", onResize, { passive: true });
-    window.addEventListener("orientationchange", onResize, { passive: true });
-    document.addEventListener("visibilitychange", onVisibility, {
-      passive: true,
-    });
-
-    return () => {
-      cancelAnimationFrame(raf);
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("orientationchange", onResize);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, []);
+  useEffect(observeSafeAreaInsetTop, []);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || !mounted) return;

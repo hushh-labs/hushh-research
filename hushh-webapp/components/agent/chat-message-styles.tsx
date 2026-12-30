@@ -100,8 +100,11 @@ export function OneChatTimeSeparator({
 export const CHAT_TRANSCRIPT_CLASSNAME =
   "agent-chat-transcript-scroll h-full w-full touch-pan-y overscroll-y-contain overflow-y-auto px-4 pt-[calc(var(--one-chat-top-bar-height,56px)+var(--agent-chat-header-safe-top,0px)+1.25rem)] scroll-pt-[calc(148px+var(--agent-chat-header-safe-top,0px))] md:scroll-pt-[max(calc(196px_+_var(--agent-chat-header-safe-top,0px)),calc(var(--agent-chat-header-height,67px)_+_1.5rem),calc(var(--top-shell-live-height,0px)_+_1rem))] [scrollbar-gutter:stable_both-edges] scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent sm:px-5 [--agent-chat-transcript-bottom-inset:calc(max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)_+_var(--agent-chat-composer-stack-height,4.5rem)))_+_var(--agent-chat-jump-slot)_+_2.5rem)] pb-[var(--agent-chat-transcript-bottom-inset)] scroll-pb-[var(--agent-chat-transcript-bottom-inset)] lg:px-6";
 
+// Stop the dock measurements and computed padding at the column. Only the
+// scrollport consumes them, so a growing composer need not restyle each row.
 export const CHAT_COLUMN_CLASSNAME =
-  "agent-chat-transcript-column mx-auto flex min-h-full w-full max-w-[var(--app-shell-agent)] flex-col gap-5 pt-2 md:pt-3";
+  "agent-chat-transcript-column mx-auto flex min-h-full w-full max-w-[var(--app-shell-agent)] flex-col gap-5 pt-2 md:pt-3 " +
+  "[--agent-chat-composer-stack-height:initial] [--agent-chat-native-occlusion:initial] [--agent-chat-transcript-bottom-inset:initial]";
 
 export function chatMessageWidth(isUser: boolean) {
   return isUser ? "min-w-0 max-w-[88%] sm:max-w-[min(76%,42rem)]" : "min-w-0 w-full max-w-[68ch]";

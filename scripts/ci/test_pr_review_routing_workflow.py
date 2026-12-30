@@ -4,7 +4,7 @@ import importlib.util
 import json
 import subprocess
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 import yaml
@@ -15,47 +15,33 @@ spec = importlib.util.spec_from_file_location("target_routing", ROOT / ROUTER)
 routing = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(routing)
 PREFIX = f"repos/{routing.REPO}/pulls/42"
+ROSTER = {"allowed-maintainers-to-approve": ["maintainer", "owner"], "pipeline-editors": ["owner"]}
 
 
-def test_only_base_sources_run_with_the_review_token():
+def test_only_main_code_can_reach_the_review_request_key():
+    """Guards the App key: no PR event, branch or fork may run the job that holds write access."""
     workflow = yaml.safe_load((ROOT / ".github/workflows/pr-review-routing.yml").read_text())
-    assert (workflow.get("on") or workflow[True]) == {
-        "pull_request": {
-            "branches": ["dev", "uat", "main"],
-            "types": ["opened", "synchronize", "reopened", "ready_for_review"],
-        }
-    }
-    assert workflow["permissions"] == {"contents": "read", "pull-requests": "write"}
-    assert workflow["concurrency"] == {
-        "group": "review-routing-${{ github.event.number }}", "cancel-in-progress": True,
-    }
+    assert set(workflow.get("on") or workflow[True]) == {"workflow_run", "schedule"}
     (job,) = workflow["jobs"].values()
-    assert job["runs-on"] == "ubuntu-24.04"
-    assert "permissions" not in job
-    assert " ".join(job["if"].split()) == (
-        "github.repository == 'hushh-labs/hushh-research' && !github.event.pull_request.draft"
-        " && github.event.pull_request.head.repo.full_name == github.repository"
-        " && !(contains(github.event.pull_request.requested_teams.*.slug, 'allowed-maintainers-to-approve')"
-        " && contains(github.event.pull_request.requested_teams.*.slug, 'pipeline-editors'))"
-    )
-    (step,) = job["steps"]
-    assert "uses" not in step
-    assert step["env"] == {
-        "BASE_SHA": "${{ github.event.pull_request.base.sha }}", "GH_TOKEN": "${{ github.token }}",
+    assert "github.ref == 'refs/heads/main'" in job["if"] and job["environment"] == "ci-security"
+    checkout = job["steps"][0]["with"]
+    assert checkout["ref"] == "${{ github.sha }}" and checkout["persist-credentials"] is False
+    minted = {}
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for name, item in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+            for step in item.get("steps") or []:
+                if "CI_TEAM_APP_PRIVATE_KEY" in json.dumps(step.get("with") or {}):
+                    assert item["environment"] == "ci-security"
+                    minted[path.name] = {k: v for k, v in step["with"].items() if k.startswith("permission-")}
+    assert minted == {
+        "deployment-security.yml": {"permission-members": "read"},
+        "pr-review-routing.yml": {"permission-members": "read", "permission-pull-requests": "write"},
     }
-    commands = step["run"]
-    assert "${{" not in commands and "checkout" not in commands and "head" not in commands
-    assert '[[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]' in commands
-    assert '"repos/hushh-labs/hushh-research/contents/$file?ref=$BASE_SHA" > "$file"' in commands
-    assert f"router={ROUTER}\n" in commands
-    assert commands.strip().endswith('python3 -I "$router" --pull-request-event --apply')
-    guard = commands.index('grep -q -- --pull-request-event "$router"')
-    assert guard < commands.index("exit 0") < commands.index('python3 -I "$router"')
 
 
 def pr(head="a", count=1, repo=routing.REPO):
     return {
-        "state": "open", "draft": False, "changed_files": count,
+        "number": 42, "state": "open", "draft": False, "changed_files": count, "user": {"login": "author"},
         "base": {"repo": {"full_name": routing.REPO}, "ref": "dev", "sha": "b" * 40},
         "head": {"repo": {"full_name": repo}, "sha": head * 40},
         "requested_teams": [{"slug": "other-team"}],
@@ -74,11 +60,10 @@ def test_paths_are_only_data_and_requests_are_idempotent(monkeypatch, name, team
     monkeypatch.setattr(routing.subprocess, "run", forbidden)
     monkeypatch.setattr(routing, "bounded_stdout", forbidden)
     live = pr()
-    event = {"number": 42, "pull_request": pr()}
 
     def read(path):
-        assert path == PREFIX
-        return live
+        assert path in {PREFIX, PREFIX + "/reviews?per_page=100"}
+        return live if path == PREFIX else []
 
     def write(path, method, body):
         assert (path, method, body) == (
@@ -88,7 +73,7 @@ def test_paths_are_only_data_and_requests_are_idempotent(monkeypatch, name, team
 
     for expected in (True, False):
         result = routing.route_target(
-            event, read=read, write=write, apply=True,
+            pr(), read=read, write=write, apply=True, teams=lambda: ROSTER,
             read_page=lambda _: [{"filename": name, "status": "added"}],
         )
         assert result["applied"] is expected
@@ -112,7 +97,7 @@ def test_incomplete_inventory_refuses_before_write(count, rows):
     write = Mock()
     with pytest.raises(routing.Refused):
         routing.route_target(
-            {"number": 42, "pull_request": pr(count=count)}, apply=True,
+            pr(count=count), apply=True,
             read=lambda _: pr(count=count), read_page=lambda _: rows, write=write,
         )
     write.assert_not_called()
@@ -122,22 +107,10 @@ def test_head_change_during_pagination_refuses_before_write():
     write = Mock()
     with pytest.raises(routing.Refused):
         routing.route_target(
-            {"number": 42, "pull_request": pr()}, apply=True, write=write,
+            pr(), apply=True, write=write,
             read=Mock(side_effect=[pr(), pr("c")]),
             read_page=lambda _: [{"filename": "docs/file", "status": "modified"}],
         )
-    write.assert_not_called()
-
-
-@pytest.mark.parametrize("repo", ["someone/fork", None])
-def test_fork_or_deleted_source_refuses_before_any_read(repo):
-    read, write = Mock(), Mock()
-    event = {"number": 42, "pull_request": pr(repo=repo)}
-    if repo is None:
-        event["pull_request"]["head"]["repo"] = None
-    with pytest.raises(routing.Refused):
-        routing.route_target(event, apply=True, read=read, write=write, read_page=Mock())
-    read.assert_not_called()
     write.assert_not_called()
 
 
@@ -147,38 +120,74 @@ def refused_write(status):
     return write
 
 
-def route_docs(write):
-    return routing.route_target(
-        {"number": 42, "pull_request": pr()}, apply=True, read=lambda _: pr(), write=write,
-        read_page=lambda _: [{"filename": "docs/file", "status": "modified"}],
-    )
+def route_docs(write, *, reviews=(), listed=None):
+    """Route one listed docs PR through the same entrypoint as the workflow."""
+    live = listed or pr()
+
+    def read(path):
+        return list(reviews) if "/reviews" in path else live
+    with patch.object(routing, "read_teams", return_value=ROSTER):
+        return routing.route_open(
+            "a" * 40, apply=True, read=read, read_prs=lambda _: [live], write=write,
+            read_page=lambda _: [{"filename": "docs/file", "status": "modified"}],
+        )
 
 
-@pytest.mark.parametrize("status", [403, 422])
-def test_token_without_team_access_reports_a_manual_request(status):
-    result = route_docs(refused_write(status))
-    assert result["manual"] is True and result["applied"] is False
+@pytest.mark.parametrize("repo", [routing.REPO, "someone/fork"])
+def test_ready_pull_requests_get_their_group_including_forks(repo):
+    """Guards group selection for the ordinary route, whoever owns the source branch."""
+    live = pr(repo=repo)
+
+    def write(path, method, body):
+        live["requested_teams"] += [{"slug": slug} for slug in body["team_reviewers"]]
+    results, failures = route_docs(write, listed=live)
+    assert not failures and results[0]["applied"]
+    assert {"slug": "allowed-maintainers-to-approve"} in live["requested_teams"]
 
 
-def test_other_write_failures_still_fail():
-    with pytest.raises(subprocess.CalledProcessError):
-        route_docs(refused_write(500))
+@pytest.mark.parametrize("login,state,commit,asks", [
+    ("maintainer", "APPROVED", "a", False), ("maintainer", "CHANGES_REQUESTED", "a", False),
+    ("maintainer", "APPROVED", "c", True), ("maintainer", "DISMISSED", "a", True),
+    ("outsider", "APPROVED", "a", True),
+])
+def test_only_an_eligible_current_head_review_stops_a_new_request(login, state, commit, asks):
+    """Guards review freshness: a stale, dismissed or ineligible review never replaces the group."""
+    write = Mock(side_effect=refused_write(403))
+    review = {"user": {"login": login}, "state": state, "commit_id": commit * 40}
+    route_docs(write, reviews=[review])
+    assert write.called is asks
 
 
-@pytest.mark.parametrize("event_name,code", [("pull_request", 0), ("pull_request_target", 1), ("push", 1)])
-def test_command_accepts_only_the_pull_request_event(monkeypatch, tmp_path, capsys, event_name, code):
-    payload = tmp_path / "event.json"
-    payload.write_text(json.dumps({"number": 42}))
-    monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
-    monkeypatch.setenv("GITHUB_REPOSITORY", routing.REPO)
-    monkeypatch.setenv("GITHUB_EVENT_PATH", str(payload))
-    monkeypatch.setattr("sys.argv", ["router", "--pull-request-event", "--apply"])
-    monkeypatch.setattr(routing, "route_target", lambda *a, **k: {
-        "pr": 42, "head": "a" * 40, "team": "pipeline-editors", "applied": False, "manual": True,
-    })
-    assert routing.main() == code
-    if code == 0:
-        assert "::warning::" in capsys.readouterr().out
+@pytest.mark.parametrize("status", [403, 422, 500])
+def test_a_refused_request_ends_red(monkeypatch, capsys, status):
+    """Guards visibility: a request GitHub refuses can never look routed."""
+    results, failures = route_docs(refused_write(status))
+    assert not results and len(failures) == 1
+    assert ("Pull requests: Read and write" in failures[0]) is (status != 500)
+    monkeypatch.setattr("sys.argv", ["router", "--open", "--apply"])
+    monkeypatch.setattr(routing, "route_open", lambda *a, **k: (results, failures))
+    assert routing.main() == 1 and "::error::" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("requested,refused", [
+    ([], True), (["allowed-maintainers-to-approve"], False), (["pipeline-editors"], False),
+])
+def test_admin_landing_refuses_without_its_group(monkeypatch, requested, refused):
+    """Guards admin routes: a PR nobody was asked to review cannot land through them."""
+    live = pr()
+    live["requested_teams"] = [{"slug": slug} for slug in requested]
+    monkeypatch.setattr(routing, "read_teams", lambda _: ROSTER)
+
+    def read(path):
+        if path.endswith("heads/main"):
+            return {"object": {"sha": "d" * 40}}
+        return [] if "/reviews" in path else live
+    call = lambda: routing.require_group(42, read=read, classify=lambda *_: "allowed-maintainers-to-approve")  # noqa: E731
+    if refused:
+        with pytest.raises(routing.Refused, match="review-route --pr 42 --apply"):
+            call()
+    else:
+        assert call() == "allowed-maintainers-to-approve"
 
 
 def test_focused_governance_also_exercises_the_router_when_only_its_script_changes():

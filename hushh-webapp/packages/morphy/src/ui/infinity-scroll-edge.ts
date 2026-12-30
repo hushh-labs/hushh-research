@@ -13,6 +13,8 @@
  *     and Android WebView.
  */
 
+import { afterMotion, isMotionActive } from "../physics/motion-activity";
+
 export const INFINITY_SCROLL_STAGE_ATTR = "data-infinity-scroll-stage";
 export const INFINITY_SCROLL_ACTIVE_ATTR = "data-infinity-scroll-active";
 export const INFINITY_SCROLL_SELF_ATTR = "data-infinity-scroll-self";
@@ -31,7 +33,10 @@ type CachedEdgeState = {
 
 const cachedStates = new WeakMap<HTMLElement, CachedEdgeState>();
 let activeScanRaf: number | null = null;
+let cancelDeferredScan: (() => void) | null = null;
 const pendingScanRoots = new Set<ParentNode | "activePane">();
+const pendingScrollers = new Set<HTMLElement>();
+const pendingResizes = new Set<HTMLElement>();
 let observedContainers = new WeakSet<HTMLElement>();
 let sharedResizeObserver: ResizeObserver | null = null;
 
@@ -150,11 +155,15 @@ export function resolveInfinityMaskTarget(
 }
 
 function registerForResize(scroller: HTMLElement): void {
-  if (!sharedResizeObserver || observedContainers.has(scroller)) return;
-  observedContainers.add(scroller);
-  sharedResizeObserver.observe(scroller);
+  if (!sharedResizeObserver) return;
+  if (!observedContainers.has(scroller)) {
+    observedContainers.add(scroller);
+    sharedResizeObserver.observe(scroller);
+  }
+  // Loaded content can replace the placeholder the scroller opened with.
   const firstChild = scroller.firstElementChild;
-  if (firstChild instanceof HTMLElement) {
+  if (firstChild instanceof HTMLElement && !observedContainers.has(firstChild)) {
+    observedContainers.add(firstChild);
     sharedResizeObserver.observe(firstChild);
     // A route's top spacer stays fixed when Suspense reveals taller content.
     // Observe both siblings once so either can change the scroll range.
@@ -186,6 +195,16 @@ function releaseDock(): void {
 }
 
 export function syncInfinityScrollElement(scroller: HTMLElement): void {
+  if (isMotionActive()) {
+    pendingScrollers.add(scroller);
+    scheduleInfinityScan();
+    return;
+  }
+  measureEdge(scroller)?.();
+}
+
+// Read all scroll ranges before a mask write can invalidate the next layout.
+function measureEdge(scroller: HTMLElement): (() => void) | undefined {
   if (!scroller.isConnected || !isScrollableElement(scroller)) return;
   const resolved = resolveInfinityMaskTarget(scroller);
   if (!resolved) {
@@ -193,7 +212,7 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
     // fullscreen Chat root delegates to the transcript and must not clear it.
     if (dockMask && scroller.dataset.appScrollRoot === "true" &&
         !scroller.closest("[hidden], [data-app-chat-active]")) {
-      releaseDock();
+      return releaseDock;
     }
     return;
   }
@@ -224,30 +243,39 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
   const bottom = formatEdgeProgress(bottomProgress);
   const active = top !== "0" || bottom !== "0";
 
+  return () => applyEdge(scroller, target, clientHeight, { top, bottom, active, selfStage });
+}
+
+/**
+ * Only the header and an embedded composer draw these. The value is inherited,
+ * so on the section it restyled every message of the chat on each frame.
+ */
+function writeChatEdge(split: HTMLElement, owner: "shell" | "puppy", top: string, bottom: string): void {
+  const write = (selector: string, name: string, value: string) => {
+    const element = split.querySelector<HTMLElement>(selector);
+    if (element && element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
+  };
+  write(":scope > .agent-chat-header", `--infinity-${owner}-top-edge`, top);
+  write('[data-agent-chat-composer-form="embedded"]', `--infinity-${owner}-bottom-edge`, bottom);
+}
+
+function applyEdge(
+  scroller: HTMLElement,
+  target: HTMLElement,
+  clientHeight: number,
+  state: CachedEdgeState,
+): void {
+  const { top, bottom, active, selfStage } = state;
   const syncShellEdgeChrome = () => {
     if (clientHeight <= 0) return;
     const chatSplit = target.closest<HTMLElement>('[data-one-chat-split-section="true"]');
     if (chatSplit) {
       // Both transcripts stay mounted. Their scroll positions are independent,
       // and scrolling a nested card must never change the header or dock veil.
-      if (target.dataset.oneTranscriptViewport === "true") {
-        if (chatSplit.style.getPropertyValue("--infinity-shell-top-edge") !== top) {
-          chatSplit.style.setProperty("--infinity-shell-top-edge", top);
-        }
-        if (chatSplit.style.getPropertyValue("--infinity-shell-bottom-edge") !== bottom) {
-          chatSplit.style.setProperty("--infinity-shell-bottom-edge", bottom);
-        }
-        if (chatSplit.dataset.agentSurfaceMode !== "puppy" && chatSplit.closest("[data-app-chat-active]")) {
-          syncDock(bottom);
-        }
-      } else if (target.dataset.puppyChatViewport === "true") {
-        if (chatSplit.style.getPropertyValue("--infinity-puppy-top-edge") !== top) {
-          chatSplit.style.setProperty("--infinity-puppy-top-edge", top);
-        }
-        if (chatSplit.style.getPropertyValue("--infinity-puppy-bottom-edge") !== bottom) {
-          chatSplit.style.setProperty("--infinity-puppy-bottom-edge", bottom);
-        }
-        if (chatSplit.dataset.agentSurfaceMode === "puppy" && chatSplit.closest("[data-app-chat-active]")) {
+      const puppy = target.dataset.puppyChatViewport === "true";
+      if (puppy || target.dataset.oneTranscriptViewport === "true") {
+        writeChatEdge(chatSplit, puppy ? "puppy" : "shell", top, bottom);
+        if ((chatSplit.dataset.agentSurfaceMode === "puppy") === puppy && chatSplit.closest("[data-app-chat-active]")) {
           syncDock(bottom);
         }
       }
@@ -277,7 +305,7 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
     return;
   }
 
-  cachedStates.set(target, { top, bottom, active, selfStage });
+  cachedStates.set(target, state);
   target.style.setProperty("--infinity-top-edge", top);
   target.style.setProperty("--infinity-bottom-edge", bottom);
   syncShellEdgeChrome();
@@ -314,10 +342,33 @@ const CANDIDATE_SCROLL_SELECTOR = [
 
 export function scanInfinityScrollContainers(root?: ParentNode | null): void {
   if (typeof document === "undefined") return;
-  const scope = root ?? document;
-  const nodes = scope.querySelectorAll<HTMLElement>(CANDIDATE_SCROLL_SELECTOR);
-  for (const node of nodes) {
-    syncInfinityScrollElement(node);
+  if (isMotionActive()) {
+    requestInfinityScrollScan(root);
+    return;
+  }
+  syncBatch(new Set((root ?? document).querySelectorAll<HTMLElement>(CANDIDATE_SCROLL_SELECTOR)));
+}
+
+function syncBatch(scrollers: Set<HTMLElement>): void {
+  const writes: Array<() => void> = [];
+  for (const scroller of scrollers) {
+    const write = measureEdge(scroller);
+    if (write) writes.push(write);
+  }
+  for (const write of writes) write();
+}
+
+function collectResizes(resizes: Set<HTMLElement>, scrollers: Set<HTMLElement>): void {
+  for (const el of resizes) {
+    if (!el.isConnected) {
+      sharedResizeObserver?.unobserve(el);
+      observedContainers.delete(el);
+      pendingScanRoots.add(document);
+    } else if (isScrollableElement(el)) {
+      scrollers.add(el);
+    } else if (el.parentElement) {
+      scrollers.add(el.parentElement);
+    }
   }
 }
 
@@ -326,22 +377,41 @@ export function requestInfinityScrollScan(root?: ParentNode | null): void {
   scheduleInfinityScan(root ?? document);
 }
 
-function scheduleInfinityScan(root: ParentNode | "activePane"): void {
+function scheduleInfinityScan(root?: ParentNode | "activePane"): void {
   if (typeof window === "undefined") return;
-  pendingScanRoots.add(root);
-  if (activeScanRaf !== null) return;
-  activeScanRaf = window.requestAnimationFrame(() => {
-    activeScanRaf = null;
-    // pointerup precedes click. Resolve the destination after the tab commit.
-    if (pendingScanRoots.delete("activePane") && !pendingScanRoots.has(document)) {
-      pendingScanRoots.add(document.querySelector("[data-retained-tab-pane]:not([hidden])") ?? document);
+  if (root) pendingScanRoots.add(root);
+  if (activeScanRaf !== null || cancelDeferredScan) return;
+  activeScanRaf = window.requestAnimationFrame(flushInfinityScan);
+}
+
+function flushInfinityScan(): void {
+  activeScanRaf = null;
+  // afterMotion can time out mid-gesture, or a new spring can start before
+  // this frame. Always recheck before discovery, style or geometry reads.
+  if (isMotionActive()) {
+    cancelDeferredScan = afterMotion(() => {
+      cancelDeferredScan = null;
+      scheduleInfinityScan();
+    });
+    return;
+  }
+
+  collectResizes(pendingResizes, pendingScrollers);
+  pendingResizes.clear();
+  // pointerup precedes click. Resolve the destination after the tab commit.
+  if (pendingScanRoots.delete("activePane") && !pendingScanRoots.has(document)) {
+    pendingScanRoots.add(document.querySelector("[data-retained-tab-pane]:not([hidden])") ?? document);
+  }
+  const roots = pendingScanRoots.has(document) ? [document] : pendingScanRoots;
+  for (const scope of roots) {
+    if (scope === "activePane") continue;
+    for (const node of scope.querySelectorAll<HTMLElement>(CANDIDATE_SCROLL_SELECTOR)) {
+      pendingScrollers.add(node);
     }
-    const roots = pendingScanRoots.has(document) ? [document] : Array.from(pendingScanRoots);
-    pendingScanRoots.clear();
-    for (const scope of roots) {
-      if (scope !== "activePane") scanInfinityScrollContainers(scope);
-    }
-  });
+  }
+  pendingScanRoots.clear();
+  syncBatch(pendingScrollers);
+  pendingScrollers.clear();
 }
 
 export function createInfinityScrollEdgeEngine(enabled = true): () => void {
@@ -352,18 +422,18 @@ export function createInfinityScrollEdgeEngine(enabled = true): () => void {
   observedContainers = new WeakSet<HTMLElement>();
   if (typeof ResizeObserver !== "undefined") {
     sharedResizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const el = entry.target;
-        if (!(el instanceof HTMLElement)) continue;
-        if (isScrollableElement(el)) {
-          syncInfinityScrollElement(el);
-        } else if (
-          el.parentElement instanceof HTMLElement &&
-          isScrollableElement(el.parentElement)
-        ) {
-          syncInfinityScrollElement(el.parentElement);
-        }
+      for (const { target } of entries) {
+        if (target instanceof HTMLElement) pendingResizes.add(target);
       }
+      if (isMotionActive()) {
+        scheduleInfinityScan();
+        return;
+      }
+      const scrollers = new Set<HTMLElement>();
+      collectResizes(pendingResizes, scrollers);
+      pendingResizes.clear();
+      if (pendingScanRoots.size) scheduleInfinityScan();
+      syncBatch(scrollers);
     });
   }
 
@@ -392,6 +462,7 @@ export function createInfinityScrollEdgeEngine(enabled = true): () => void {
     passive: true,
   });
   window.addEventListener("resize", onResize, { passive: true });
+  window.addEventListener("orientationchange", onResize, { passive: true });
   document.addEventListener("focusin", onInteractionSettle, { passive: true });
   document.addEventListener("pointerup", onInteractionSettle, { passive: true });
 
@@ -400,13 +471,18 @@ export function createInfinityScrollEdgeEngine(enabled = true): () => void {
   return () => {
     document.removeEventListener("scroll", onScrollCapture, true);
     window.removeEventListener("resize", onResize);
+    window.removeEventListener("orientationchange", onResize);
     document.removeEventListener("focusin", onInteractionSettle);
     document.removeEventListener("pointerup", onInteractionSettle);
     if (activeScanRaf !== null) {
       window.cancelAnimationFrame(activeScanRaf);
       activeScanRaf = null;
-      pendingScanRoots.clear();
     }
+    cancelDeferredScan?.();
+    cancelDeferredScan = null;
+    pendingScanRoots.clear();
+    pendingScrollers.clear();
+    pendingResizes.clear();
     releaseDock();
     sharedResizeObserver?.disconnect();
     sharedResizeObserver = null;

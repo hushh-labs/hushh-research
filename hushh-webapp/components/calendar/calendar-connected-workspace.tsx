@@ -73,6 +73,8 @@ type Props = {
   getVaultOwnerToken?: () => string | null;
   recoverVaultOwnerToken?: () => Promise<string | null>;
   connectionRevision?: number;
+  /** False while `status` is only the last copy. Background work waits for the live answer. */
+  connectionLive?: boolean;
 };
 
 /** First-party Calendar reviews use the signed-in owner's Google grant. */
@@ -95,17 +97,17 @@ export function CalendarConnectedWorkspace(props: Props) {
     if (!renewed) throw new Error("FOLLOWUPS_SESSION_UNAVAILABLE");
     return renewed;
   }, [props.userId, getVaultOwnerToken, getVaultKey, retryOwnerTokenRenewal]);
+  const liveAccountIds = props.connectionLive === false ? [] : props.status.accounts?.filter(account => account.connected).map(account => account.account_id)
+    ?? (props.status.connected ? ["default"] : []);
   useCalendarFollowupStartup({
     userId: props.userId,
-    accountIds: props.status.accounts?.filter(account => account.connected).map(account => account.account_id)
-      ?? (props.status.connected ? ["default"] : []),
+    accountIds: liveAccountIds,
     connectionRevision: props.connectionRevision ?? 0,
     getIdToken: props.getIdToken,
   });
   useCalendarSyncFeed({
     userId: props.userId,
-    accountIds: props.status.accounts?.filter(account => account.connected).map(account => account.account_id)
-      ?? (props.status.connected ? ["default"] : []),
+    accountIds: liveAccountIds,
     connectionRevision: props.connectionRevision ?? 0,
     getIdToken: props.getIdToken,
   });
@@ -505,7 +507,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAddAccount, owne
       </div> : null}</>
       <>{tab === "invitations" ? <>
         <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} />
-        <CalendarInvitationsBoard userId={userId} accountEmail={status.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={onConnect} onAddAccount={onAddAccount} ownerName={ownerName} onSchedule={value => { setDate(value); setTab("schedule"); }} onBusyChange={setSubmitting} />
+        <CalendarInvitationsBoard getVaultOwnerToken={getVaultOwnerToken} userId={userId} accountEmail={status.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={onConnect} onAddAccount={onAddAccount} ownerName={ownerName} onSchedule={value => { setDate(value); setTab("schedule"); }} onBusyChange={setSubmitting} />
       </> : null}</>
       <>{tab === "insights" ? (
         <CalendarInsights key={`${userId}:${calendarAccountKey}:${epoch}:${today}:${zone}`} userId={userId} account={status.accounts?.find(account => account.account_id === "default") || { account_id: "default", google_email: status.google_email || null, connected: status.connected, status: status.status, access_level: status.access_level ?? null, calendar_list_access: status.calendar_list_access ?? false, scope_csv: status.scope_csv }} today={today} zone={zone} connectionRevision={connectionRevision} getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAllowMeetingFiles={onAllowMeetingFiles} />

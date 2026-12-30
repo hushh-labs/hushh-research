@@ -448,6 +448,10 @@ _LOCATION_TYPED_FOLLOWUP = (
     "each request's sent time and status). If a tool failed or "
     "returned unavailable, state that plainly instead. Always refer to the emergency feature as "
     "SMS (Save My Soul) or Save My Soul in user-facing replies, never SOS. "
+    "When presenting circles from list_my_location_circles, always display each circle's "
+    "memberSummary (such as 'No emergency contacts yet', '1 emergency contact', 'Only you', "
+    "or 'N people'), never calling a solo-owner circle '1' or '1 member' and never counting "
+    "the owner as an emergency contact in SMS Circle. "
     "Match an existing action before offering navigation. Safety questions never send alerts. "
     "Report changes only after verified app receipts. Keep non-Location requests on their routes."
 )

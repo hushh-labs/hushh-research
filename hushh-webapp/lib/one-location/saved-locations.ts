@@ -570,6 +570,31 @@ export function findDuplicateSavedLocation(
   );
 }
 
+/**
+ * Synchronously peek already-decrypted saved places from the in-memory PKM
+ * domain cache for this unlocked session. Never touches device storage or
+ * network; returns `null` when cold so callers can distinguish unloaded from
+ * an empty saved-places list.
+ */
+export function peekSavedLocations(
+  userId: string | null | undefined,
+): SavedLocation[] | null {
+  if (!userId || typeof PkmDomainResourceService.peek !== "function") {
+    return null;
+  }
+  const snapshot = PkmDomainResourceService.peek({
+    userId,
+    domain: LOCATION_PKM_DOMAIN,
+  });
+  // `PkmDomainResourceService.peek()` returns `CacheSnapshot<PkmDomainResourceSnapshot>`.
+  // Unwrap `snapshot.data.data` (the Location domain record), not `snapshot.data`.
+  const domainData = snapshot?.data?.data;
+  if (!domainData || typeof domainData !== "object" || Array.isArray(domainData)) {
+    return null;
+  }
+  return locationsFromDomain(domainData);
+}
+
 /** Read saved places from the encrypted Location PKM domain. */
 export async function loadSavedLocations(
   context: SavedLocationVaultContext,
