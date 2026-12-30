@@ -118,6 +118,7 @@ export function ManualGoalEditor({
 
   const [title, setTitle] = useState(initial.title);
   const [selectedType, setSelectedType] = useState<GoalVisualType>(initialVisualType);
+  const [typeExplicitlySelected, setTypeExplicitlySelected] = useState(false);
   const [date, setDate] = useState(initial.targetDate ?? "");
   const [currency, setCurrency] = useState<SupportedCurrency>(initialCurrency);
   const [measureUnit, setMeasureUnit] = useState(initialMeasureUnit);
@@ -153,6 +154,12 @@ export function ManualGoalEditor({
   const showMetricPanel = Boolean(selectedType);
   const parsedTarget = parsePositiveNumber(targetRaw);
   const parsedSaved = parsePositiveNumber(savedRaw) ?? 0;
+  const invalidSaved =
+    savedRaw.trim().length > 0 &&
+    (!Number.isFinite(Number(savedRaw.trim())) || Number(savedRaw.trim()) < 0);
+  const invalidTarget =
+    targetRaw.trim().length > 0 &&
+    (!Number.isFinite(Number(targetRaw.trim())) || Number(targetRaw.trim()) <= 0);
 
   const requiresTarget =
     showMetricPanel &&
@@ -228,6 +235,7 @@ export function ManualGoalEditor({
 
   function selectType(nextType: GoalVisualType) {
     setSelectedType(nextType);
+    setTypeExplicitlySelected(true);
     const meta = GOAL_VISUAL_TYPE_META[nextType];
     if (!meta.isCurrency && (!measureUnit.trim() || selectedType === null || GOAL_VISUAL_TYPE_META[selectedType].isCurrency)) {
       setMeasureUnit(meta.defaultUnit);
@@ -256,7 +264,8 @@ export function ManualGoalEditor({
       ? Math.min(100, Math.max(0, Math.round((parsedSaved / parsedTarget) * 100)))
       : 0;
 
-  const canSubmit = !saving && Boolean(title.trim()) && !missingTarget;
+  const canSubmit =
+    !saving && Boolean(title.trim()) && !missingTarget && !invalidSaved && !invalidTarget;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -265,18 +274,22 @@ export function ManualGoalEditor({
       setInvalidTitle(true);
       return;
     }
-    if (missingTarget) return;
+    if (missingTarget || invalidSaved || invalidTarget) return;
 
     const cleanTitle = title.trim();
     const meta = selectedType ? GOAL_VISUAL_TYPE_META[selectedType] : null;
+    const explicitCustom = meta?.id === "custom" && (typeExplicitlySelected || isEditing);
     const category =
       meta && meta.id !== "custom"
         ? meta.label
-        : (initial.category?.trim() || null);
-    const matchedZone =
-      meta?.zoneId ??
-      GOAL_ZONES.find((z) => z.label.toLowerCase() === (category ?? "").toLowerCase())?.id ??
-      initial.zoneId;
+        : explicitCustom
+          ? "Custom"
+          : (initial.category?.trim() || null);
+    const matchedZone = explicitCustom
+      ? null
+      : (meta?.zoneId ??
+        GOAL_ZONES.find((z) => z.label.toLowerCase() === (category ?? "").toLowerCase())?.id ??
+        initial.zoneId);
 
     const effectiveUnit = isCurrencyPanel
       ? currency
@@ -472,7 +485,7 @@ export function ManualGoalEditor({
                     size="sm"
                     align="end"
                     searchable="auto"
-                    className="h-8 w-auto min-w-[84px] shrink-0 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)]"
+                    className="h-8 w-auto min-w-[84px] shrink-0 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)]"
                   />
                 </div>
               ) : (
@@ -487,7 +500,7 @@ export function ManualGoalEditor({
                     placeholder="e.g. lessons, km, pages"
                     value={measureUnit}
                     onChange={(event) => setMeasureUnit(event.target.value)}
-                    className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)]"
+                    className="h-10 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)]"
                   />
                 </div>
               )}
@@ -506,7 +519,7 @@ export function ManualGoalEditor({
                     placeholder="0"
                     value={targetRaw}
                     onChange={(event) => setTargetRaw(event.target.value)}
-                    className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
+                    className="h-10 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
                   />
                 </div>
                 <div className="space-y-1">
@@ -522,7 +535,7 @@ export function ManualGoalEditor({
                     placeholder="0"
                     value={savedRaw}
                     onChange={(event) => setSavedRaw(event.target.value)}
-                    className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
+                    className="h-10 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
                   />
                 </div>
               </div>
@@ -671,7 +684,7 @@ export function ManualGoalEditor({
                         </>
                       ) : (
                         <>
-                          <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                          <span className="min-w-0 flex-1 break-words text-sm text-foreground">
                             {displayTitle}
                           </span>
                           <span className="shrink-0 text-xs text-[color:var(--app-secondary-label)]">
@@ -685,7 +698,7 @@ export function ManualGoalEditor({
 
                 {addedPlanSteps.map((step, index) => (
                   <li key={`new-${index}`} className="flex items-center gap-2 py-2">
-                    <span className="min-w-0 flex-1 truncate text-sm text-foreground">{step}</span>
+                    <span className="min-w-0 flex-1 break-words text-sm text-foreground">{step}</span>
                     <button
                       type="button"
                       aria-label={`Remove new step ${index + 1}`}
@@ -795,6 +808,10 @@ export function ManualGoalEditor({
         {!title.trim() ? (
           <HelperText id={`${id}-name-error`} role="alert" className="w-full text-center text-destructive">
             Enter a goal name.
+          </HelperText>
+        ) : invalidTarget || invalidSaved ? (
+          <HelperText role="alert" className="w-full text-center text-destructive">
+            Enter 0 or a positive number.
           </HelperText>
         ) : missingTarget ? (
           <HelperText role="alert" className="w-full text-center text-destructive">

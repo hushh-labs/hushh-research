@@ -41,9 +41,18 @@ export function detectTitleNumberCorrection(
     return null;
   }
 
+const NON_UNIT_STOPWORDS = new Set([
+  "a", "an", "and", "at", "after", "before", "by", "every", "for", "from",
+  "in", "into", "of", "on", "or", "per", "since", "the", "through", "to",
+  "until", "with", "within",
+]);
+
   const nextWord = prevTokens[diffIndex + 1];
   const unit =
-    nextWord && /^[a-zA-Z%]+$/.test(nextWord) && nextWord === nextTokens[diffIndex + 1]
+    nextWord &&
+    /^[a-zA-Z%]+$/.test(nextWord) &&
+    nextWord === nextTokens[diffIndex + 1] &&
+    !NON_UNIT_STOPWORDS.has(nextWord.toLowerCase())
       ? nextWord
       : null;
 

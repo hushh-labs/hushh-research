@@ -29,7 +29,7 @@ import { HelperText } from "@/components/app-ui/typography";
 import { cn } from "@/lib/utils";
 import { planningDisplay, accessEnded, onSavedCopy } from "@/lib/goals/planning-display";
 import { useAuth } from "@/hooks/use-auth";
-import type { Goal, GoalEntryKind, GoalStatus, GoalZoneId } from "@/lib/goals/goal-model";
+import { localTodayIso, type Goal, type GoalEntryKind, type GoalStatus, type GoalZoneId } from "@/lib/goals/goal-model";
 import { GOAL_ZONES } from "@/lib/goals/goal-playbooks";
 import { propagateGoalTitleEdit } from "@/lib/goals/goal-edit-sync";
 import {
@@ -1229,12 +1229,12 @@ function OwnerGoalsWorkspace({
                                     >
                                       {formatShortGoalDate(goal.targetDate)}
                                     </time>
-                                  ) : goal.createdAt ? (
+                                  ) : goal.createdAt && Number.isFinite(Date.parse(goal.createdAt)) ? (
                                     <time
                                       className="mt-0.5 block text-xs text-[color:var(--app-secondary-label)]"
                                       dateTime={goal.createdAt}
                                     >
-                                      Added {formatShortGoalDate(goal.createdAt.slice(0, 10))}
+                                      Added {formatShortGoalDate(localTodayIso(new Date(goal.createdAt)))}
                                     </time>
                                   ) : null}
                                 </div>
@@ -1391,7 +1391,7 @@ function OwnerGoalsWorkspace({
                         <GoalTypeIconBadge type={visualType} size="sm" />
                         <div className="min-w-0 flex-[1_1_8rem] break-words">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="break-words text-[15px] font-semibold text-foreground/85">
+                            <span className="min-w-0 break-words [overflow-wrap:anywhere] text-[15px] font-semibold text-foreground/85">
                               {goal.title}
                             </span>
                             <span className="inline-flex items-center rounded-full bg-[color:var(--app-success-tint)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]">

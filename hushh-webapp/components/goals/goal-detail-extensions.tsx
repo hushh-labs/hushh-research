@@ -39,7 +39,8 @@ function formatEntryKindLabel(kind: GoalEntryKind): string {
 
 function formatEntryMeasurement(value: number, unit?: string): string {
   const trimmedUnit = unit?.trim();
-  const formatted = formatGoalValue(value);
+  const formatted =
+    value !== 0 && Math.abs(value) < 0.01 ? String(value) : formatGoalValue(value);
   if (!trimmedUnit) return formatted;
   return trimmedUnit === "%" ? `${formatted}%` : `${formatted} ${trimmedUnit}`;
 }
