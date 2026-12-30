@@ -270,16 +270,16 @@ export function TodoRow({
                   href={goalHref(parentGoal.id)}
                   data-profile-role="description"
                   aria-label={`Goal: ${parentGoal.title}`}
-                  className="inline-flex max-w-[220px] items-center gap-1.5 rounded-full bg-[color:var(--app-neutral-fill)] px-2 py-0.5 text-one-caption font-medium text-[color:var(--app-secondary-label)] transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                  className="inline-flex min-w-0 max-w-[min(100%,220px)] items-center gap-1.5 rounded-full bg-[color:var(--app-neutral-fill)] px-2 py-0.5 text-one-caption font-medium text-[color:var(--app-secondary-label)] transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
                 >
                   <span className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)]" aria-hidden="true" />
-                  <span className="truncate">{parentGoal.title}</span>
+                  <span className="min-w-0 break-words">{parentGoal.title}</span>
                 </Link>
               ) : null}
               {time ? (
                 <CaptionText
                   data-profile-role="description"
-                  className="inline-flex items-center gap-1 tabular-nums !text-[color:var(--app-secondary-label)]"
+                  className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums !text-[color:var(--app-secondary-label)]"
                 >
                   <Clock className="size-3.5" aria-hidden="true" />
                   {time}

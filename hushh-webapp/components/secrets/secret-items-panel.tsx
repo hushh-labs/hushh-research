@@ -286,7 +286,6 @@ export function SecretItemsPanel({
         <li key={item.id} data-testid="secret-row">
           <SettingsRow
             title={<span data-testid="secret-label">{item.label}</span>}
-            textOverflow="truncate"
             description={policy ? [
               hint,
               protectedFill ? "Protected fill" : "Vault-only",
@@ -380,9 +379,9 @@ export function SecretItemsPanel({
   }
   return (
     <section aria-label={title} className={cn(SURFACE, "motion-step-enter flex flex-col gap-3")} data-testid={testId}>
-      <header className="flex h-6 items-center gap-2">
+      <header className="flex min-h-6 items-center gap-2">
         <LockedRowIcon size={20} aria-hidden="true" className="shrink-0" />
-        <p className="text-sm font-semibold leading-6" role="status">
+        <p className="min-w-0 break-words text-sm font-semibold leading-6" role="status">
           {title}
         </p>
       </header>

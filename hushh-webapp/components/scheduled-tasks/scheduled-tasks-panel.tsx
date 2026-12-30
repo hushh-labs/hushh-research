@@ -70,15 +70,15 @@ const repeatLabels: Record<ScheduledTask["repeat"], string> = {
 };
 
 const controlLabels: Record<ScheduleControl, { pending: string; success: string }> = {
-  pause: { pending: "Pausing task…", success: "Task paused" },
-  resume: { pending: "Scheduling task…", success: "Task scheduled" },
-  cancel: { pending: "Cancelling task…", success: "Task cancelled" },
-  skip_next: { pending: "Skipping next run…", success: "Next run skipped" },
-  run_now: { pending: "Requesting a run…", success: "Run requested" },
-  reschedule_next: { pending: "Changing the next run…", success: "Next run time updated" },
-  skip_occurrence: { pending: "Skipping the selected run…", success: "Run skipped" },
-  reschedule_occurrence: { pending: "Moving the selected run…", success: "Run time updated" },
-  approve_again: { pending: "Approving…", success: "Approved" },
+  pause: { pending: "Pausing task", success: "Task paused" },
+  resume: { pending: "Scheduling task", success: "Task scheduled" },
+  cancel: { pending: "Cancelling task", success: "Task cancelled" },
+  skip_next: { pending: "Skipping next run", success: "Next run skipped" },
+  run_now: { pending: "Requesting a run", success: "Run requested" },
+  reschedule_next: { pending: "Changing the next run", success: "Next run time updated" },
+  skip_occurrence: { pending: "Skipping the selected run", success: "Run skipped" },
+  reschedule_occurrence: { pending: "Moving the selected run", success: "Run time updated" },
+  approve_again: { pending: "Approving", success: "Approved" },
 };
 
 export function runSummary(run: ScheduledRun): string {
@@ -558,8 +558,8 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
           variant="pill"
           aria-label={title}
           title={title}
-          className="h-11 min-w-11 shrink-0 !border-transparent !bg-transparent !p-0 !shadow-none hover:!bg-transparent"
-          contentClassName="h-8 min-w-8 gap-1.5 rounded-full border border-black/[0.06] bg-black/[0.04] px-0 text-foreground/85 backdrop-blur-md shadow-[inset_0_1px_2px_rgba(0,0,0,0.02)] transition-colors duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-black/[0.07] [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:text-foreground dark:border-white/[0.08] dark:bg-white/[0.06] dark:[@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-white/[0.11] min-[520px]:px-3"
+          className="h-auto min-h-11 min-w-11 shrink-0 !border-transparent !bg-transparent !p-0 !shadow-none hover:!bg-transparent"
+          contentClassName="h-auto min-h-8 min-w-8 gap-1.5 rounded-full border border-black/[0.06] bg-black/[0.04] px-0 text-foreground/85 backdrop-blur-md shadow-[inset_0_1px_2px_rgba(0,0,0,0.02)] transition-colors duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-black/[0.07] [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:text-foreground dark:border-white/[0.08] dark:bg-white/[0.06] dark:[@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-white/[0.11] min-[520px]:px-3"
           rippleClassName="inset-[6px] rounded-full min-[520px]:inset-x-0"
           data-voice-control-id={inTasks ? undefined : "one_scheduled_tasks"}
         >

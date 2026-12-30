@@ -381,11 +381,11 @@ function ColdPodGoalsWorkspace({
                 >
                   <GoalTypeIconBadge type={visualType} size="sm" />
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="min-w-0 flex-1 break-words text-sm font-semibold text-foreground">
+                    <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                      <span className="min-w-0 flex-[1_1_8rem] break-words text-sm font-semibold text-foreground">
                         {goal.title}
                       </span>
-                      <span className="shrink-0 text-xs text-[color:var(--app-secondary-label)]">
+                      <span className="ml-auto shrink-0 whitespace-nowrap text-xs text-[color:var(--app-secondary-label)]">
                         {statusLabel(goal)}
                       </span>
                     </div>
@@ -1204,8 +1204,8 @@ function OwnerGoalsWorkspace({
                           <div className="flex items-start gap-3">
                             <GoalTypeIconBadge type={visualType} size="sm" className="mt-0.5" />
                             <div className="min-w-0 flex-1 space-y-2">
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                                <div className="min-w-0 flex-[1_1_8rem] break-words">
                                   <span className="block break-words text-[15px] font-semibold leading-snug text-foreground">
                                     {goal.title}
                                   </span>
@@ -1213,7 +1213,7 @@ function OwnerGoalsWorkspace({
                                     {metrics.metricLabel}
                                   </span>
                                 </div>
-                                <div className="shrink-0 text-right">
+                                <div className="ml-auto shrink-0 whitespace-nowrap text-right">
                                   <span
                                     className={cn(
                                       "block text-sm font-semibold tabular-nums",
@@ -1312,8 +1312,8 @@ function OwnerGoalsWorkspace({
                         <div className="flex items-start gap-3">
                           <GoalTypeIconBadge type={visualType} size="sm" className="mt-0.5 opacity-80" />
                           <div className="min-w-0 flex-1 space-y-2">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                              <div className="min-w-0 flex-[1_1_8rem] break-words">
                                 <span className="block break-words text-[15px] font-semibold leading-snug text-foreground">
                                   {goal.title}
                                 </span>
@@ -1321,7 +1321,7 @@ function OwnerGoalsWorkspace({
                                   {metrics.metricLabel}
                                 </span>
                               </div>
-                              <div className="shrink-0 text-right">
+                              <div className="ml-auto shrink-0 whitespace-nowrap text-right">
                                 <div className="flex items-center justify-end gap-1.5">
                                   <span className="rounded-full bg-[color:var(--app-neutral-fill)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--app-secondary-label)]">
                                     Paused
@@ -1379,10 +1379,10 @@ function OwnerGoalsWorkspace({
                         key={goal.id}
                         type="button"
                         onClick={() => selectGoal(goal)}
-                        className="flex w-full items-center gap-3 p-4 text-left transition-colors first:rounded-t-[inherit] last:rounded-b-[inherit] hover:bg-[color:var(--app-neutral-fill)]/35 sm:px-5"
+                        className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-4 text-left transition-colors first:rounded-t-[inherit] last:rounded-b-[inherit] hover:bg-[color:var(--app-neutral-fill)]/35 sm:px-5"
                       >
                         <GoalTypeIconBadge type={visualType} size="sm" />
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0 flex-[1_1_8rem] break-words">
                           <span className="block break-words text-[15px] font-semibold text-foreground">
                             {goal.title}
                           </span>
@@ -1390,7 +1390,7 @@ function OwnerGoalsWorkspace({
                             {metrics.metricLabel}
                           </span>
                         </div>
-                        <span className="shrink-0 text-sm font-semibold tabular-nums text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]">
+                        <span className="ml-auto shrink-0 text-sm font-semibold tabular-nums text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]">
                           100%
                         </span>
                       </button>
@@ -1509,7 +1509,7 @@ function OwnerGoalsWorkspace({
                 {selected.targetDate || selectedMetrics.paceLabel ? (
                   <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-[color:var(--app-secondary-label)]">
                     {selected.targetDate ? (
-                      <time className="inline-flex items-center gap-1.5" dateTime={selected.targetDate}>
+                      <time className="inline-flex items-center gap-1.5 whitespace-nowrap" dateTime={selected.targetDate}>
                         <Calendar className="size-3.5 shrink-0" aria-hidden="true" />
                         {formatTargetDate(selected.targetDate)}
                       </time>

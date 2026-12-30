@@ -326,7 +326,7 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
                   initials={initialsFor(invite.inviterDisplayName)}
                   imageUrl={invite.inviterPhotoUrl}
                 />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-[1_1_8rem] break-words">
                   <p className="ui-text-row-label-emphasized">
                     {invite.circleName}
                   </p>
@@ -364,7 +364,7 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
             className="h-4 w-4 animate-spin motion-reduce:animate-none"
             aria-hidden
           />
-          <span className={MUTED_TEXT}>Loading your circles…</span>
+          <span className={MUTED_TEXT}>Loading your circles</span>
         </div>
       ) : null}
 
@@ -409,20 +409,20 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
                     )}
                   >
                     <AvatarBubble initials={initialsFor(circle.name)} />
-                    <span className="min-w-0 flex-1">
-                      <span className="ui-text-row-label-emphasized block truncate">
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+                      <span className="ui-text-row-label-emphasized block w-full min-w-0 break-words">
                         {circle.name}
                       </span>
-                      <span className={cn(MUTED_TEXT, "block")}>
+                      <span className={cn(MUTED_TEXT, "min-w-0 flex-[1_1_8rem]")}>
                         {circleKindLabel(circle.kind)} ·{" "}
-                        {circleMemberCountLabel(circle.memberCount)}
+                        {circleMemberCountLabel(circle.memberCount).replace(" ", "\u00a0")}
                       </span>
+                      {circle.role === "owner" ? (
+                        <StatusPill tone="neutral" className="shrink-0 whitespace-nowrap">
+                          Yours
+                        </StatusPill>
+                      ) : null}
                     </span>
-                    {circle.role === "owner" ? (
-                      <StatusPill tone="neutral" className="shrink-0">
-                        Yours
-                      </StatusPill>
-                    ) : null}
                     <ChevronRight
                       className="h-4 w-4 shrink-0 text-muted-foreground"
                       aria-hidden

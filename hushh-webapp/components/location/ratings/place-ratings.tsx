@@ -318,7 +318,7 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
             className="h-4 w-4 animate-spin motion-reduce:animate-none"
             aria-hidden
           />
-          <span className={MUTED_TEXT}>Loading your ratings…</span>
+          <span className={MUTED_TEXT}>Loading your ratings</span>
         </div>
       ) : null}
 
@@ -351,7 +351,7 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
                   key={visit.visitId}
                   className={cn(SUBCARD_SURFACE, "space-y-2 p-3")}
                 >
-                  <p id={labelId} className="ui-text-row-label-emphasized">
+                  <p id={labelId} className="ui-text-row-label-emphasized min-w-0 break-words">
                     How was {visit.placeLabel ?? "this place"}?
                   </p>
                   <StarRatingInput
@@ -367,12 +367,13 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
                   />
                   <Button
                     size="sm"
+                    aria-live="polite"
                     disabled={
                       !draft[visit.placeId] || busyPlaceId === visit.placeId
                     }
                     onClick={() => void rate(visit)}
                   >
-                    {busyPlaceId === visit.placeId ? "Saving…" : "Save rating"}
+                    {busyPlaceId === visit.placeId ? "Saving" : "Save rating"}
                   </Button>
                 </li>
               );
@@ -412,26 +413,27 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
               return (
                 <li
                   key={rating.id}
-                  className={cn(SUBCARD_SURFACE, "flex items-center gap-3 p-3.5")}
+                  className={cn(SUBCARD_SURFACE, "flex flex-wrap items-center gap-3 p-3.5")}
                   data-testid="place-rating"
                 >
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
                     <MapPin className="h-4 w-4" aria-hidden />
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="ui-text-row-label-emphasized truncate">
+                  <div className="min-w-0 flex-[1_1_8rem]">
+                    <p className="ui-text-row-label-emphasized break-words">
                       {rating.placeLabel}
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <StarRow rating={rating.rating} />
                       <span className={MUTED_TEXT}>
-                        {rating.rating} of 5{when ? ` · ${when}` : ""}
+                        <span className="whitespace-nowrap">{rating.rating} of 5</span>
+                        {when ? <span className="inline-block whitespace-nowrap"> · {when}</span> : null}
                         {!rating.countsTowardAverage ? " · not averaged" : ""}
                       </span>
                     </div>
                   </div>
                   {confirmDeletePlaceId === rating.placeId ? (
-                    <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label={`Confirm removing rating for ${rating.placeLabel}`}>
+                    <div className="ml-auto flex flex-wrap items-center gap-1.5" role="group" aria-label={`Confirm removing rating for ${rating.placeLabel}`}>
                       <Button
                         size="sm"
                         variant="destructive"

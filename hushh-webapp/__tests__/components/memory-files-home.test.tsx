@@ -212,7 +212,7 @@ describe("MemoryFilesHome", () => {
     memoryState.pages = [];
     renderHome();
     expect(screen.getByTestId("memory-entry-file-memory.md")).toBeTruthy();
-    expect(screen.getByText("Opening your memory…")).toBeTruthy();
+    expect(screen.getByText("Opening your memory")).toBeTruthy();
     expect(screen.queryByTestId("memory-folder-empty")).toBeNull();
     cleanup();
     memoryState.loading = false;

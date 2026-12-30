@@ -232,14 +232,14 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
                         {["Files", ...path].map((segment, index, all) => {
                           const last = index === all.length - 1;
                           return (
-                            <span key={`${index}:${segment}`} className="flex items-center gap-1.5">
+                            <span key={`${index}:${segment}`} className="flex min-w-0 items-center gap-1.5">
                               {index > 0 ? <span aria-hidden>/</span> : null}
                               {last ? (
-                                <span className="font-medium text-foreground" aria-current="page">{segment}</span>
+                                <span className="min-w-0 break-words font-medium text-foreground" aria-current="page">{segment}</span>
                               ) : (
                                 <button
                                   type="button"
-                                  className="inline-flex min-h-11 items-center px-1 hover:text-foreground"
+                                  className="min-h-11 min-w-0 break-words px-1 hover:text-foreground"
                                   onClick={() => setPath((current) => current.slice(0, index))}
                                 >
                                   {segment}
@@ -296,7 +296,7 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
               ) : null}
 
               {pagesPending ? (
-                <SurfaceInset className="px-4 py-4 text-sm text-muted-foreground">Opening your memory…</SurfaceInset>
+                <SurfaceInset role="status" className="px-4 py-4 text-sm text-muted-foreground">Opening your memory</SurfaceInset>
               ) : pagesFailed ? (
                 <SurfaceInset className="flex items-center justify-between gap-3 px-4 py-4 text-sm text-muted-foreground">
                   <span>Your memory couldn’t be opened.</span>

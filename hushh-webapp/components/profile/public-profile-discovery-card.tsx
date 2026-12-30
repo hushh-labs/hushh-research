@@ -467,13 +467,13 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
   return (
     <section className="mb-5 rounded-[var(--app-card-radius)] border border-border/70 bg-card p-4 sm:p-5" aria-labelledby="public-profile-discovery-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="max-w-2xl">
+        <div className="min-w-0 max-w-2xl break-words">
           <h2 id="public-profile-discovery-title" className="text-base font-semibold">Claim your public profile</h2>
           <p className="mt-1 text-sm leading-6 text-muted-foreground">
             Review the results and choose what to save privately.
           </p>
         </div>
-        {job ? <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium">{job.status === "ready" ? "Ready" : job.status === "failed" ? "Needs attention" : job.status === "needs_details" ? "Needs details" : "In progress"}</span> : null}
+        {job ? <span className="shrink-0 whitespace-nowrap rounded-full bg-muted px-3 py-1 text-xs font-medium">{job.status === "ready" ? "Ready" : job.status === "failed" ? "Needs attention" : job.status === "needs_details" ? "Needs details" : "In progress"}</span> : null}
       </div>
 
       {job ? (
@@ -487,7 +487,7 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
               <Input aria-label="Public profile URL" type="url" placeholder="Public profile URL (optional)" value={profileUrl} onChange={(event) => setProfileUrl(event.target.value)} />
               <Input aria-label="Employer" placeholder="Employer (optional)" value={employer} onChange={(event) => setEmployer(event.target.value)} />
               <Input aria-label="City" placeholder="City (optional)" value={city} onChange={(event) => setCity(event.target.value)} />
-              <Button type="button" variant="blue" effect="fill" disabled={starting || job.last_error_code === "scan_retry_limit"} onClick={() => void (async () => {
+              <Button type="button" variant="blue" effect="fill" className="h-auto min-w-0 whitespace-normal" loading={starting} disabled={job.last_error_code === "scan_retry_limit"} onClick={() => void (async () => {
                 if (!user) return;
                 setStarting(true);
                 setError(null);
@@ -504,7 +504,7 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
                 } finally {
                   setStarting(false);
                 }
-              })()}>{starting ? "Resuming…" : "Continue search"}</Button>
+              })()}>{starting ? "Resuming" : "Continue search"}</Button>
             </div>
           ) : null}
         </div>
@@ -533,12 +533,12 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
             <span>Send my verified phone number to the search provider to help match my profile (optional).</span>
           </label>
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" variant="blue" effect="fill" disabled={!consent || starting} onClick={() => void start()}>{starting ? "Starting…" : "Start search"}</Button>
+            <Button type="button" variant="blue" effect="fill" className="h-auto min-w-0 whitespace-normal" loading={starting} aria-live="polite" disabled={!consent} onClick={() => void start()}>{starting ? "Starting" : "Start search"}</Button>
             {onboarding ? <span className="text-xs text-muted-foreground">Setup can continue.</span> : null}
           </div>
         </div>
       )}
-      {error ? <p className="mt-3 text-sm text-destructive" role="alert">{error}</p> : null}
+      {error ? <p className="mt-3 break-words text-sm text-destructive" role="alert">{error}</p> : null}
     </section>
   );
 }

@@ -603,9 +603,9 @@ function ClientWorkspace({
 
       {loading ? (
         <RiaSurface className="p-4">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading client workspace...
+          <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            Loading client workspace
           </div>
         </RiaSurface>
       ) : null}
@@ -829,7 +829,7 @@ function ClientWorkspace({
                                 }}
                                 className="mt-1"
                               />
-                              <div className="space-y-1">
+                              <div className="min-w-0 space-y-1 break-words">
                                 <p className="text-sm font-medium text-foreground">{scope.label}</p>
                                 <p className="text-xs leading-5 text-muted-foreground">{scope.description}</p>
                               </div>
@@ -872,9 +872,9 @@ function ClientWorkspace({
                                     }}
                                     className="mt-1"
                                   />
-                                  <div className="space-y-1">
+                                  <div className="min-w-0 space-y-1 break-words">
                                     <div className="flex flex-wrap items-center gap-2">
-                                      <p className="text-sm font-medium text-foreground">
+                                      <p className="min-w-0 text-sm font-medium text-foreground">
                                         {branch.name}
                                         {branch.mask ? ` ••${branch.mask}` : ""}
                                       </p>
