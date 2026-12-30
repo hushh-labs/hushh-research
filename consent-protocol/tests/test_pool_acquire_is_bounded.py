@@ -160,19 +160,20 @@ async def test_a_connection_failure_is_not_blamed_on_pool_exhaustion():
     connect timeout and tell an operator to raise DB_POOL_MAX_SIZE — adding
     connection pressure to an instance that is already failing.
     """
-    pool, _ = _healthy(fail=TimeoutError("[Errno 60] Operation timed out"))
+    failure = TimeoutError("[Errno 60] Operation timed out")
+    pool, _ = _healthy(fail=failure)
 
     async def _use():
         async with pool.acquire():
             pytest.fail("should not have acquired")
 
-    exc, elapsed = await _outcome(_use())
+    exc, _ = await _outcome(_use())
 
-    assert isinstance(exc, TimeoutError), f"got {exc!r}"
+    # A pool deadline cannot produce the original connection exception.
+    assert exc is failure
     assert not isinstance(exc, DatabaseUnavailableError), (
         "a connect failure was misreported as pool exhaustion"
     )
-    assert elapsed < FAST_DEADLINE * 0.9, "should have failed immediately, not at the deadline"
 
 
 # --------------------------------------------------------------------------

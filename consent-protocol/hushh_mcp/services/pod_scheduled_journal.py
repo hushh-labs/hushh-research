@@ -7,7 +7,6 @@ import copy
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfoNotFoundError
 
@@ -17,7 +16,11 @@ from hushh_mcp.services.pod_action_proposals import (
     SETTLED_KIND,
     PodActionProposalStore,
 )
-from hushh_mcp.services.pod_background_prep import WAKE_BUDGET_RECORD_KIND
+from hushh_mcp.services.pod_background_prep import (
+    WAKE_BUDGET_RECORD_KIND,
+    _utc_day_key,
+    wake_budget_snapshot,
+)
 from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND, config_from_records
 from hushh_mcp.services.pod_log_replay import PodLogConflict, PodLogCursor
 from hushh_mcp.services.pod_scheduled_contracts import (
@@ -103,48 +106,6 @@ class ScheduledTaskJournal:
     def _require_background_access(self, records: list[dict]) -> None:
         if config_from_records(records, hushh_id=self.access.pod_id).session_only_lockdown:
             raise ScheduleRefused(LOCKDOWN_PAUSED)
-
-    def _count_wakes_for_day(self, records: list[dict], day_key: str) -> int:
-        prep_wakes = 0
-        scheduled_claims: set[tuple[str, str]] = set()
-        for record in records:
-            kind = record.get("kind")
-            payload = record.get("payload")
-            if not isinstance(payload, dict):
-                continue
-            if kind == WAKE_BUDGET_RECORD_KIND:
-                if (
-                    str(payload.get("hushh_id") or "") == self.access.pod_id
-                    and str(payload.get("day") or "") == day_key
-                ):
-                    prep_wakes += 1
-            elif kind == KIND and not payload.get("checkpoint"):
-                if (payload.get("owner_id"), payload.get("pod_id")) != (
-                    self.access.owner_id,
-                    self.access.pod_id,
-                ):
-                    continue
-                run = payload.get("last_run")
-                if not isinstance(run, dict) or run.get("state") != "running":
-                    continue
-                claim_id = str(run.get("claim_id") or "")
-                started_at = run.get("started_at")
-                if not claim_id or type(started_at) is not int:
-                    continue
-                claim_day = datetime.fromtimestamp(float(started_at), tz=UTC).strftime("%Y-%m-%d")
-                if claim_day == day_key:
-                    scheduled_claims.add((str(payload.get("id") or ""), claim_id))
-        return prep_wakes + len(scheduled_claims)
-
-    async def require_background_wake_budget(self) -> None:
-        await self.check()
-        records, _ = await self._read_history()
-        self._require_background_access(records)
-        cfg = config_from_records(records, hushh_id=self.access.pod_id)
-        day_key = datetime.fromtimestamp(float(self.clock()), tz=UTC).strftime("%Y-%m-%d")
-        if self._count_wakes_for_day(records, day_key) >= cfg.background_daily_wake_cap:
-            raise ScheduleRefused(WAKE_BUDGET_PAUSED)
-        await self.check()
 
     async def check_background(self) -> None:
         await self.check()
@@ -355,11 +316,24 @@ class ScheduledTaskJournal:
         *,
         authorize: Callable[[dict], Awaitable[None]] | None = None,
         background: bool = False,
+        charge_wake: bool = False,
     ) -> dict:
         async with self._lock:
             for _ in range(4):
                 rows, seq = await self.snapshot(background=background)
                 row = edit(rows)
+                # The running claim itself is the spend. Do not charge a skipped slot,
+                # replay, lease refresh, or a separate receipt ahead of the claim.
+                if charge_wake and row["state"] == "running":
+                    used, cfg, head = await wake_budget_snapshot(
+                        self.log,
+                        hushh_id=self.access.pod_id,
+                        day_key=_utc_day_key(row["last_run"]["started_at"]),
+                    )
+                    if head != seq:
+                        continue
+                    if used >= cfg.background_daily_wake_cap:
+                        raise ScheduleRefused(WAKE_BUDGET_PAUSED)
                 # Refuse an invalid/oversized projection before it poisons recovery.
                 try:
                     _ScheduleRecord.model_validate(row)

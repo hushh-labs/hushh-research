@@ -1399,36 +1399,52 @@ async def test_overall_timeout_releases_owner_even_when_child_delays_cancellatio
         body="Order total: USD 10.00",
     )
     release_child = asyncio.Event()
+    cancelling = asyncio.Event()
+    exited = asyncio.Event()
+    page_timeout = None
+    real_timeout = asyncio.timeout
+
+    def observe_deadline(delay):
+        nonlocal page_timeout
+        timer = real_timeout(delay)
+        if delay == live_receipts_module._DEADLINE_SECONDS and page_timeout is None:
+            page_timeout = timer
+        return timer
 
     async def stubborn_extractor(payload: dict, _user: str, _token: str) -> dict:
+        # Expire the actual outer scan deadline only after the child starts.
+        assert page_timeout is not None
+        page_timeout.reschedule(asyncio.get_running_loop().time())
         try:
             await release_child.wait()
         except asyncio.CancelledError:
+            cancelling.set()
             await release_child.wait()
+        finally:
+            exited.set()
         return _model_for(payload)
 
     service = _service([message])
     service._extractor = stubborn_extractor
-    monkeypatch.setattr(live_receipts_module, "_DEADLINE_SECONDS", 0.01)
     monkeypatch.setattr(live_receipts_module, "_CANCEL_DRAIN_SECONDS", 0.01)
-    # This proves the hard page deadline, not budget planning: let the
-    # stubborn child start so its delayed cancellation is still exercised.
-    monkeypatch.setattr(live_receipts_module, "_usable_seconds", lambda _deadline: None)
+    try:
+        async with asyncio.timeout(5):
+            with monkeypatch.context() as outer:
+                outer.setattr(asyncio, "timeout", observe_deadline)
+                with pytest.raises(GmailApiError) as caught:
+                    await _scan(service)
+            assert caught.value.code == "GMAIL_RECEIPT_SCAN_TIMEOUT"
+            assert page_timeout is not None and page_timeout.expired()
+            assert service._active_scans == {}
+            await cancelling.wait()
 
-    started_at = asyncio.get_running_loop().time()
-    with pytest.raises(GmailApiError) as caught:
-        await _scan(service)
-    elapsed = asyncio.get_running_loop().time() - started_at
-    assert caught.value.code == "GMAIL_RECEIPT_SCAN_TIMEOUT"
-    assert elapsed < 0.5
-    assert service._active_scans == {}
-
-    service._extractor = _extractor
-    monkeypatch.setattr(live_receipts_module, "_DEADLINE_SECONDS", 1.0)
-    result = await _scan(service)
-    assert result["returned_count"] == 1
-    release_child.set()
-    await asyncio.sleep(0)
+            service._extractor = _extractor
+            result = await _scan(service)
+            assert result["returned_count"] == 1
+            assert not exited.is_set()
+    finally:
+        release_child.set()
+    await asyncio.wait_for(exited.wait(), timeout=1)
 
 
 async def test_stale_receipt_scan_is_cancelled_and_retry_claims_a_new_lease(monkeypatch):

@@ -21,8 +21,6 @@ from tests.test_encrypted_adk_session_service import _Rows
 
 pytestmark = pytest.mark.asyncio
 
-_SLOW_DECODE_SECONDS = 0.2
-
 
 async def _service_with_chats(monkeypatch: pytest.MonkeyPatch, count: int):
     monkeypatch.setenv("APP_SIGNING_KEY", "a" * 32)
@@ -44,14 +42,18 @@ async def _service_with_chats(monkeypatch: pytest.MonkeyPatch, count: int):
     return service
 
 
-def _record_decode_threads(service, monkeypatch: pytest.MonkeyPatch, delay: float = 0.0):
+def _record_decode_threads(service, monkeypatch: pytest.MonkeyPatch, *, check_loop=False):
+    loop = asyncio.get_running_loop()
     threads: list[int] = []
     original = service._decode
 
     def decode(row, **kwargs):
         threads.append(threading.get_ident())
-        if delay:
-            time.sleep(delay)  # stands in for decrypt plus a full Session parse
+        if check_loop:
+            # Decoding can finish only if the event loop serves another callback.
+            served = threading.Event()
+            loop.call_soon_threadsafe(served.set)
+            assert served.wait(timeout=5), "event loop blocked during decode"
         return original(row, **kwargs)
 
     monkeypatch.setattr(service, "_decode", decode)
@@ -75,26 +77,10 @@ async def test_listing_decodes_in_a_worker_thread_with_the_same_results(monkeypa
 async def test_the_pod_keeps_serving_while_the_chat_list_opens(monkeypatch) -> None:
     """The live failure: every other request waited for the whole list to decode."""
     service = await _service_with_chats(monkeypatch, 3)
-    _record_decode_threads(service, monkeypatch, delay=_SLOW_DECODE_SECONDS)
-    gaps: list[float] = []
-    stop = asyncio.Event()
-
-    async def heartbeat() -> None:
-        last = time.perf_counter()
-        while not stop.is_set():
-            await asyncio.sleep(0.01)
-            now = time.perf_counter()
-            gaps.append(now - last)
-            last = now
-
-    beat = asyncio.create_task(heartbeat())
-    await asyncio.sleep(0.02)
+    threads = _record_decode_threads(service, monkeypatch, check_loop=True)
     await service.list_sessions(app_name="one", user_id="owner")
-    stop.set()
-    await beat
-
-    # Three slow decodes take about 0.6 s; the loop never waits for even one.
-    assert max(gaps) < _SLOW_DECODE_SECONDS, max(gaps)
+    assert len(threads) == 3
+    assert threading.get_ident() not in threads
 
 
 async def test_an_unreadable_chat_is_still_skipped_and_counted(monkeypatch, caplog) -> None:
@@ -174,27 +160,11 @@ async def test_pod_bounded_limit_decodes_only_window_and_preserves_older_main_of
 
     # 1. Cold bounded list(limit=5) finds older Main off the event loop and warms chat_role_cache.
     cold = make_service()
-    cold_threads = _record_decode_threads(cold, monkeypatch, delay=0.01)
-    gaps: list[float] = []
-    stop = asyncio.Event()
-
-    async def heartbeat() -> None:
-        last = time.perf_counter()
-        while not stop.is_set():
-            await asyncio.sleep(0.005)
-            now = time.perf_counter()
-            gaps.append(now - last)
-            last = now
-
-    beat = asyncio.create_task(heartbeat())
-    await asyncio.sleep(0.01)
+    cold_threads = _record_decode_threads(cold, monkeypatch, check_loop=True)
     owner = SimpleNamespace(owner="owner", sessions=cold, prepare_first_reply=lambda: None)
     cold_result = await pod_agent_chat.conversations("owner", limit=5, owner=owner)
-    stop.set()
-    await beat
 
-    assert threading.get_ident() not in cold_threads
-    assert max(gaps) < 0.12, max(gaps)
+    assert cold_threads and threading.get_ident() not in cold_threads
     assert cold_result["total_count"] == 26
     assert cold_result["focused_count"] == 25
     assert len(cold_result["conversations"]) == 5

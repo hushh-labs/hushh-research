@@ -527,7 +527,7 @@ describe("private Puppy relay", () => {
     top = 100;
     fireEvent.scroll(transcript);
     await act(async () => { control.token?.("Hello"); await new Promise((resolve) => setTimeout(resolve, 40)); });
-    expect(screen.getByText("Hello")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Hello")).toBeInTheDocument());
     expect(top).toBe(100);
 
     fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));

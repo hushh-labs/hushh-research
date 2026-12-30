@@ -17,7 +17,6 @@ Covers:
 from __future__ import annotations
 
 import asyncio
-import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -409,6 +408,7 @@ async def test_provider_adk_model_recovers_from_initial_stall_and_fails_fast_on_
     None
 ):
     attempts = 0
+    cancelled = asyncio.Event()
 
     async def _recover_stream(**_kwargs: Any):
         nonlocal attempts
@@ -417,7 +417,11 @@ async def test_provider_adk_model_recovers_from_initial_stall_and_fails_fast_on_
 
         async def _gen():
             if current == 1:
-                await asyncio.sleep(1.0)  # Dead socket on attempt 1
+                try:
+                    await asyncio.Event().wait()  # Only the idle watchdog can free this read.
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    raise
             yield SimpleNamespace(text="recovered cleanly", function_calls=(), usage=None)
 
         return _gen()
@@ -435,10 +439,10 @@ async def test_provider_adk_model_recovers_from_initial_stall_and_fails_fast_on_
         model="gemini-4-hydrogen",
         contents=[genai_types.Content(role="user", parts=[genai_types.Part(text="hello")])],
     )
-    t0 = time.monotonic()
-    outputs = [resp async for resp in model._generate_owned(client_recover, req, stream=True)]
+    async with asyncio.timeout(5):  # Deadlock guard if the watchdog disappears.
+        outputs = [resp async for resp in model._generate_owned(client_recover, req, stream=True)]
+    assert cancelled.is_set()
     assert attempts == 2
-    assert time.monotonic() - t0 < 0.5
     assert "recovered cleanly" in (outputs[-1].content.parts[0].text or "")
 
     # Mid-stream stall after partial content raises StreamIdleTimeoutError without duplicating text.
@@ -718,19 +722,28 @@ async def test_track_consent_access_parallelizes_lookups_and_fails_closed_on_tim
     state: dict[str, Any] = {consent_invocations_state_key(bid): ["inv-prev"] for bid in bundles}
     ctx = SimpleNamespace(state=state, invocation_id="inv-now", user_id="owner-1")
 
+    started: set[str] = set()
+    all_started = asyncio.Event()
+    cancelled = asyncio.Event()
+
     async def _parallel_lookup(_owner: str, bundle_id: str) -> dict[str, Any]:
+        started.add(bundle_id)
+        if len(started) == len(bundles):
+            all_started.set()
+        # No lookup may succeed until all four are in flight.
+        await all_started.wait()
         if bundle_id == bundles[3]:
-            await asyncio.sleep(0.5)  # Exceeds per-call timeout -> must fail closed
-        else:
-            await asyncio.sleep(0.05)
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
         return {"bundleId": bundle_id, "progress": {"outcome": "granted", "ended_at": None}}
 
-    t0 = time.monotonic()
-    await track_consent_access(ctx, lookup=_parallel_lookup, lookup_timeout_seconds=0.12)
-    elapsed = time.monotonic() - t0
-
-    # Parallel wall time stays close to single timeout (~0.12s) instead of serial 0.65s+.
-    assert elapsed < 0.28, f"Expected parallel lookups, took {elapsed:.3f}s"
+    async with asyncio.timeout(5):
+        await track_consent_access(ctx, lookup=_parallel_lookup, lookup_timeout_seconds=0.12)
+    assert started == set(bundles)
+    assert cancelled.is_set()
     # Timed-out bundle fails closed (redacted this turn) while healthy bundles stay live.
     assert bundles[3] in state.get(STATE_ENDED_CONSENT, {})
     for live_bid in bundles[:3]:
