@@ -58,8 +58,11 @@
 .mover { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-block: 8px; border-top: 1px solid var(--border); min-height: 48px; text-align: start; width: 100%; }
 .mover > .end, .bandHolding > .end { margin-inline-start: auto; white-space: nowrap; }
 .mover:first-child { border-top: 0; }
-.sheetSection { margin-top: 12px; font-size: 14px; line-height: 21px; font-weight: 600; }
-.sheetRow { min-height: 56px; border-radius: 10px; }
+.sheetSections { display: flex; flex-direction: column; gap: 18px; }
+.sheetGroup { display: flex; flex-direction: column; gap: 8px; }
+.sheetSection { margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; }
+.sheetList { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.sheetRow { min-height: 56px; padding-inline: 12px; border-radius: 0; }
 
 .tiles { display: flex; flex-wrap: wrap; gap: 12px; margin: 0; }
 .tiles dt { font-size: 12px; line-height: 18px; color: var(--muted-foreground); }
