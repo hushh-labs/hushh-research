@@ -162,6 +162,13 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
     await expect(orbit).toHaveAttribute("aria-valuenow", "2");
     await expect(free.locator("[data-opening-list]")).toHaveCount(0);
     await expect(book).toHaveAttribute("data-book-start", start);
+    const firstMark = orbit.locator('[data-tick="0"]');
+    const lastMark = orbit.locator('[data-tick="1"]');
+    await lastMark.dragTo(firstMark);
+    await expect(orbit).toHaveAttribute("aria-valuenow", "1");
+    await lastMark.click();
+    await expect(orbit).toHaveAttribute("aria-valuenow", "2");
+    await expect(book).toHaveAttribute("data-book-start", start);
     await orbit.press("ArrowLeft");
     await expect(orbit).toHaveAttribute("aria-valuenow", "1");
     await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`orbit-${width}-${theme}.png`) });
