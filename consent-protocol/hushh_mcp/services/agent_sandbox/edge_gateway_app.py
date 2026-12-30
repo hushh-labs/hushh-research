@@ -2962,11 +2962,114 @@ def create_sandbox_edge_gateway_app(
     return gateway
 
 
-def create_edge_gateway_from_env() -> FastAPI:
+def _parse_env_bool(name: str, *, default: bool = False) -> bool:
+    raw = (os.environ.get(name) or "").strip().lower()
+    if not raw:
+        return default
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be a boolean value (0/1/true/false), got {raw!r}")
+
+
+def _parse_env_positive_int(name: str, *, default: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a positive integer, got {raw!r}") from exc
+    if value < 1:
+        raise ValueError(f"{name} must be >= 1, got {value}")
+    return value
+
+
+def create_edge_gateway_from_env(
+    *,
+    lease_store: SandboxLeaseStore | None = None,
+) -> FastAPI:
     """Build production/Dev Cloud Run Sandbox Edge Gateway from environment configuration."""
     seed_raw = (os.environ.get("HUSSH_SANDBOX_IDENTITY_MASTER_KEY") or "").strip().encode("utf-8")
     if len(seed_raw) < 32:
         raise ValueError("HUSSH_SANDBOX_IDENTITY_MASTER_KEY must be at least 32 bytes")
+
+    require_shared_leases = _parse_env_bool(
+        "HUSSH_SANDBOX_GATEWAY_REQUIRE_SHARED_LEASES",
+        default=False,
+    )
+    max_instances = _parse_env_positive_int(
+        "HUSSH_SANDBOX_GATEWAY_MAX_INSTANCES",
+        default=1,
+    )
+    multi_replica_required = require_shared_leases or max_instances > 1
+    if lease_store is not None:
+        resolved_lease_store = lease_store
+        owns_lease_store = False
+    else:
+        try:
+            resolved_lease_store = create_sandbox_lease_store_from_env(
+                require_shared=multi_replica_required
+            )
+        except RuntimeError as exc:
+            raise RuntimeError(
+                "Refusing multi-replica sandbox edge gateway startup without "
+                "SANDBOX_LEASE_STORE_DSN "
+                f"(HUSSH_SANDBOX_GATEWAY_MAX_INSTANCES={max_instances}, "
+                "HUSSH_SANDBOX_GATEWAY_REQUIRE_SHARED_LEASES="
+                f"{'1' if require_shared_leases else '0'}): "
+                "process-local in-memory leases are unsafe across multiple instances."
+            ) from exc
+        owns_lease_store = True
+
+    sentinel_url = (os.environ.get("SENTINEL_CONTROL_URL") or "").strip()
+    sentinel_auth = (os.environ.get("SENTINEL_CONTROL_TOKEN") or "").strip()
+    sentinel_expected_replicas = _parse_env_positive_int(
+        "HUSSH_SENTINEL_EXPECTED_REPLICAS",
+        default=SentinelControlClient.DEFAULT_EXPECTED_REPLICAS,
+    )
+    # Safe rollout gate: Kubernetes EndpointSlice/Endpoints discovery requires read-only
+    # RBAC in hussh-sandbox-system and is therefore opt-in (default "0") at <=2 replicas.
+    # Scaling Sentinel past 2 replicas ALWAYS requires dynamic discovery or explicit static
+    # replica endpoints so retirement can never silently fall back to 2-replica ILB spread.
+    sentinel_dynamic_discovery = _parse_env_bool(
+        "HUSSH_SENTINEL_DYNAMIC_DISCOVERY",
+        default=False,
+    )
+    raw_static_endpoints = (os.environ.get("HUSSH_SENTINEL_CONTROL_ENDPOINTS") or "").strip()
+    sentinel_static_endpoints: tuple[str, ...] | None = (
+        tuple(
+            dict.fromkeys(
+                part.strip().rstrip("/") for part in raw_static_endpoints.split(",") if part.strip()
+            )
+        )
+        if raw_static_endpoints
+        else None
+    )
+    if sentinel_static_endpoints is not None and len(sentinel_static_endpoints) == 0:
+        sentinel_static_endpoints = None
+
+    if (
+        sentinel_url
+        and sentinel_auth
+        and sentinel_expected_replicas > SentinelControlClient.MAX_LEGACY_SPREAD_REPLICAS
+        and not sentinel_dynamic_discovery
+    ):
+        if not sentinel_static_endpoints:
+            raise RuntimeError(
+                f"Sentinel expected_replicas={sentinel_expected_replicas} "
+                f"(> {SentinelControlClient.MAX_LEGACY_SPREAD_REPLICAS}) requires "
+                "HUSSH_SENTINEL_DYNAMIC_DISCOVERY=1 (with EndpointSlice RBAC) or explicit "
+                "HUSSH_SENTINEL_CONTROL_ENDPOINTS; refusing legacy 2-replica retirement fallback."
+            )
+        if len(sentinel_static_endpoints) < sentinel_expected_replicas:
+            raise RuntimeError(
+                f"Sentinel expected_replicas={sentinel_expected_replicas} requires at least "
+                f"{sentinel_expected_replicas} explicit HUSSH_SENTINEL_CONTROL_ENDPOINTS "
+                f"(got {len(sentinel_static_endpoints)}) or HUSSH_SENTINEL_DYNAMIC_DISCOVERY=1."
+            )
+
     namespace = (os.environ.get("HUSSH_SANDBOX_NAMESPACE") or "hussh-agents").strip()
     warm_pool = (os.environ.get("HUSSH_SANDBOX_POOL") or "hussh-one-warm-pool").strip()
     api_server = (os.environ.get("HUSSH_K8S_API_SERVER") or "").strip()
@@ -2988,12 +3091,6 @@ def create_edge_gateway_from_env() -> FastAPI:
             namespace=namespace,
             on_demand_scale_pool=True,
         )
-    sentinel_url = (os.environ.get("SENTINEL_CONTROL_URL") or "").strip()
-    sentinel_auth = (os.environ.get("SENTINEL_CONTROL_TOKEN") or "").strip()
-    sentinel_discovery_flag = (
-        (os.environ.get("HUSSH_SENTINEL_DISCOVERY_ENABLED") or "true").strip().lower()
-    )
-    sentinel_discovery_enabled = sentinel_discovery_flag not in {"0", "false", "no"}
     sentinel_namespace = (
         os.environ.get("HUSSH_SENTINEL_NAMESPACE") or DEFAULT_SENTINEL_NAMESPACE
     ).strip()
@@ -3018,6 +3115,8 @@ def create_edge_gateway_from_env() -> FastAPI:
         SentinelControlClient(
             base_url=sentinel_url,
             control_token=sentinel_auth,
+            expected_replicas=sentinel_expected_replicas,
+            replica_endpoints=sentinel_static_endpoints,
             endpoint_provider=(
                 (
                     lambda: claim_client.list_sentinel_control_urls(
@@ -3027,7 +3126,7 @@ def create_edge_gateway_from_env() -> FastAPI:
                         scheme=sentinel_scheme,
                     )
                 )
-                if sentinel_discovery_enabled
+                if sentinel_dynamic_discovery
                 else None
             ),
             async_endpoint_provider=(
@@ -3039,7 +3138,7 @@ def create_edge_gateway_from_env() -> FastAPI:
                         scheme=sentinel_scheme,
                     )
                 )
-                if sentinel_discovery_enabled
+                if sentinel_dynamic_discovery
                 else None
             ),
         )
@@ -3049,7 +3148,6 @@ def create_edge_gateway_from_env() -> FastAPI:
     hub_url = (os.environ.get("HUSSH_HUB_URL") or "").strip()
     prefix_flag = (os.environ.get("HUSSH_SANDBOX_PREFIX_STORAGE_ENABLED") or "").strip().lower()
     enable_prefix_storage = prefix_flag in {"1", "true", "yes"} if prefix_flag else bool(hub_url)
-    lease_store = create_sandbox_lease_store_from_env()
     raw_safety_ttl = (os.environ.get("HUSSH_SANDBOX_CLAIM_SAFETY_TTL_SECONDS") or "").strip()
     claim_safety_ttl_s = int(raw_safety_ttl) if raw_safety_ttl else None
     max_concurrent_requests = int(
@@ -3067,8 +3165,8 @@ def create_edge_gateway_from_env() -> FastAPI:
         warm_pool_name=warm_pool,
         idle_timeout_s=float(os.environ.get("HUSSH_SANDBOX_IDLE_TIMEOUT_SECONDS") or "600"),
         claim_safety_ttl_s=claim_safety_ttl_s,
-        lease_store=lease_store,
-        owns_lease_store=True,
+        lease_store=resolved_lease_store,
+        owns_lease_store=owns_lease_store,
         max_concurrent_requests=max_concurrent_requests,
         max_concurrent_wakes=max_concurrent_wakes,
         health_poll_timeout_s=max(

@@ -1248,29 +1248,48 @@ async def test_sentinel_dynamic_broadcast_covers_hpa_replicas_and_fails_closed(
                 pass
 
 
+def _configure_minimal_edge_env(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    k8s_client_factory: Any | None = None,
+) -> None:
+    """Populate a clean baseline environment for ``create_edge_gateway_from_env`` tests."""
+    for key in (
+        "HUSSH_K8S_API_SERVER",
+        "HUSSH_SANDBOX_CLAIM_SAFETY_TTL_SECONDS",
+        "HUSSH_SENTINEL_DYNAMIC_DISCOVERY",
+        "HUSSH_SENTINEL_EXPECTED_REPLICAS",
+        "HUSSH_SENTINEL_CONTROL_ENDPOINTS",
+        "HUSSH_SANDBOX_GATEWAY_MAX_INSTANCES",
+        "HUSSH_SANDBOX_GATEWAY_REQUIRE_SHARED_LEASES",
+        "SANDBOX_LEASE_STORE_DSN",
+        "HUSSH_SANDBOX_LEASE_STORE_DSN",
+        "SENTINEL_CONTROL_URL",
+        "SENTINEL_CONTROL_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HUSSH_SANDBOX_IDENTITY_MASTER_KEY", "k" * 48)
+    factory = k8s_client_factory or (
+        lambda cls, **kw: cls(
+            api_server="https://k8s.example.invalid",
+            bearer_token=secrets.token_hex(8),
+            namespace=kw.get("namespace", "hussh-agents"),
+        )
+    )
+    monkeypatch.setattr(LiveK8sSandboxClaimClient, "from_incluster", classmethod(factory))
+
+
 def test_create_edge_gateway_from_env_wires_scale_config_and_sentinel_discovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("HUSSH_SANDBOX_IDENTITY_MASTER_KEY", "k" * 48)
+    _configure_minimal_edge_env(monkeypatch)
     monkeypatch.setenv("HUSSH_SANDBOX_IDLE_TIMEOUT_SECONDS", "300")
     monkeypatch.setenv("HUSSH_SANDBOX_GATEWAY_MAX_CONCURRENT_REQUESTS", "64")
     monkeypatch.setenv("HUSSH_SANDBOX_GATEWAY_MAX_CONCURRENT_WAKES", "32")
     monkeypatch.setenv("SANDBOX_LEASE_STORE_DSN", "postgresql://u:p@127.0.0.1:5432/postgres")
     monkeypatch.setenv("SENTINEL_CONTROL_URL", "http://10.48.0.10:8081")
     monkeypatch.setenv("SENTINEL_CONTROL_TOKEN", "sentinel-env-token-01")
-    monkeypatch.delenv("HUSSH_K8S_API_SERVER", raising=False)
-    monkeypatch.delenv("HUSSH_SANDBOX_CLAIM_SAFETY_TTL_SECONDS", raising=False)
-    monkeypatch.setattr(
-        LiveK8sSandboxClaimClient,
-        "from_incluster",
-        classmethod(
-            lambda cls, **kw: cls(
-                api_server="https://k8s.example.invalid",
-                bearer_token=secrets.token_hex(8),
-                namespace=kw.get("namespace", "hussh-agents"),
-            )
-        ),
-    )
+    monkeypatch.setenv("HUSSH_SENTINEL_DYNAMIC_DISCOVERY", "1")
 
     app = create_edge_gateway_from_env()
     mgr: SandboxEdgeGatewayManager = app.state.manager
@@ -1280,7 +1299,335 @@ def test_create_edge_gateway_from_env_wires_scale_config_and_sentinel_discovery(
     assert mgr.max_concurrent_wakes == 32
     assert isinstance(mgr.lease_store, PostgresSandboxLeaseStore)
     assert mgr.sentinel_control is not None
+    assert mgr.sentinel_control.uses_dynamic_discovery is True
     assert mgr.sentinel_control.has_direct_endpoints is True
+
+
+async def test_default_two_replica_env_uses_legacy_retirement_without_endpointslice_rbac(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default 2-replica env uses legacy ILB spread without needing EndpointSlice RBAC."""
+    token = "sentinel-legacy-2rep-token-01"
+    rep_a = SentinelProxyRuntime(
+        hmac_key=b"L" * 32,
+        control_token=token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        replica_id="sentinel-legacy-a",
+    )
+    rep_b = SentinelProxyRuntime(
+        hmac_key=b"L" * 32,
+        control_token=token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        replica_id="sentinel-legacy-b",
+    )
+    rep_a.start_background()
+    rep_b.start_background()
+
+    k8s_discovery_calls: list[str] = []
+
+    def _forbid_discovery(request: httpx.Request) -> httpx.Response:
+        k8s_discovery_calls.append(request.url.path)
+        return httpx.Response(403, json={"reason": "Forbidden"})
+
+    _configure_minimal_edge_env(
+        monkeypatch,
+        k8s_client_factory=lambda cls, **kw: cls(
+            api_server="https://k8s.example.invalid",
+            bearer_token=secrets.token_hex(8),
+            namespace=kw.get("namespace", "hussh-agents"),
+            async_transport=httpx.MockTransport(_forbid_discovery),
+            sync_transport=httpx.MockTransport(_forbid_discovery),
+        ),
+    )
+
+    # Simulate an alternating ILB across the 2 real Sentinel replicas.
+    ilb_targets = [
+        f"http://127.0.0.1:{rep_a.control_port}",
+        f"http://127.0.0.1:{rep_b.control_port}",
+    ]
+    call_idx = 0
+
+    async def _ilb_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_idx
+        target = ilb_targets[call_idx % 2]
+        call_idx += 1
+        async with httpx.AsyncClient(trust_env=False) as forwarder:
+            return await forwarder.request(
+                request.method,
+                f"{target}{request.url.raw_path.decode('ascii')}",
+                content=request.content,
+                headers={
+                    k: v
+                    for k, v in request.headers.items()
+                    if k.lower() not in {"host", "content-length", "connection"}
+                },
+            )
+
+    monkeypatch.setenv("SENTINEL_CONTROL_URL", "http://sentinel-ilb.internal:8081")
+    monkeypatch.setenv("SENTINEL_CONTROL_TOKEN", token)
+    # HUSSH_SENTINEL_DYNAMIC_DISCOVERY intentionally unset; expected_replicas defaults to 2.
+    app = create_edge_gateway_from_env()
+    mgr: SandboxEdgeGatewayManager = app.state.manager
+    try:
+        assert mgr.sentinel_control is not None
+        assert mgr.sentinel_control.expected_replicas == 2
+        assert mgr.sentinel_control.uses_dynamic_discovery is False
+        assert mgr.sentinel_control.has_direct_endpoints is False
+        mgr.sentinel_control._async_transport = httpx.MockTransport(_ilb_handler)
+
+        pod_ip = "10.120.1.9"
+        assert await mgr.sentinel_control.aset_lease_policy_with_ip(
+            lease_id="lease_legacy_2",
+            owner_id="owner_legacy",
+            pod_ip=pod_ip,
+            domain_rules={"*": "allow"},
+        )
+        assert rep_a.lease_for_ip(pod_ip) == ("lease_legacy_2", "owner_legacy")
+        assert rep_b.lease_for_ip(pod_ip) == ("lease_legacy_2", "owner_legacy")
+
+        assert await mgr.sentinel_control.adelete_lease("lease_legacy_2") is True
+        assert rep_a.lease_for_ip(pod_ip) is None
+        assert rep_b.lease_for_ip(pod_ip) is None
+        assert k8s_discovery_calls == []
+    finally:
+        await mgr.aclose()
+        rep_a.stop()
+        rep_b.stop()
+
+
+async def test_sentinel_dynamic_discovery_opt_in_discovers_and_fails_closed_on_403_and_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HUSSH_SENTINEL_DYNAMIC_DISCOVERY=1 discovers replicas via K8s and fails closed on 403/empty."""
+    token = "sentinel-dyn-optin-token-01"
+    replicas = [
+        SentinelProxyRuntime(
+            hmac_key=b"D" * 32,
+            control_token=token,
+            proxy_port=0,
+            control_port=0,
+            model_gateway_port=0,
+            replica_id=f"sentinel-dyn-{i}",
+        )
+        for i in range(3)
+    ]
+    for rep in replicas:
+        rep.start_background()
+
+    mode = ["ok_slice"]
+
+    def _k8s_handler(request: httpx.Request) -> httpx.Response:
+        if "/endpointslices" in request.url.path:
+            if mode[0] == "ok_slice":
+                return httpx.Response(
+                    200,
+                    json={
+                        "items": [
+                            {
+                                "ports": [{"name": "control", "port": rep.control_port}],
+                                "endpoints": [
+                                    {"addresses": ["127.0.0.1"], "conditions": {"ready": True}}
+                                ],
+                            }
+                            for rep in replicas
+                        ]
+                    },
+                )
+            if mode[0] == "forbidden":
+                return httpx.Response(403, json={"reason": "Forbidden"})
+            if mode[0] == "empty":
+                return httpx.Response(200, json={"items": []})
+            if mode[0] == "fallback_403":
+                return httpx.Response(404, json={"reason": "NotFound"})
+        if "/endpoints/" in request.url.path and mode[0] == "fallback_403":
+            return httpx.Response(403, json={"reason": "Forbidden"})
+        return httpx.Response(404, json={})
+
+    _configure_minimal_edge_env(
+        monkeypatch,
+        k8s_client_factory=lambda cls, **kw: cls(
+            api_server="https://k8s.example.invalid",
+            bearer_token=secrets.token_hex(8),
+            namespace=kw.get("namespace", "hussh-agents"),
+            async_transport=httpx.MockTransport(_k8s_handler),
+            sync_transport=httpx.MockTransport(_k8s_handler),
+        ),
+    )
+    monkeypatch.setenv("SENTINEL_CONTROL_URL", "http://10.48.0.10:8081")
+    monkeypatch.setenv("SENTINEL_CONTROL_TOKEN", token)
+    monkeypatch.setenv("HUSSH_SENTINEL_DYNAMIC_DISCOVERY", "1")
+    monkeypatch.setenv("HUSSH_SENTINEL_EXPECTED_REPLICAS", "3")
+
+    app = create_edge_gateway_from_env()
+    mgr: SandboxEdgeGatewayManager = app.state.manager
+    try:
+        assert mgr.sentinel_control is not None
+        assert mgr.sentinel_control.uses_dynamic_discovery is True
+        assert mgr.sentinel_control.has_direct_endpoints is True
+        assert mgr.sentinel_control.expected_replicas == 3
+
+        pod_ip = "10.120.2.15"
+        assert await mgr.sentinel_control.aset_lease_policy_with_ip(
+            lease_id="lease_dyn_3",
+            owner_id="owner_dyn",
+            pod_ip=pod_ip,
+            domain_rules={"*": "allow"},
+        )
+        for rep in replicas:
+            assert rep.lease_for_ip(pod_ip) == ("lease_dyn_3", "owner_dyn")
+
+        assert await mgr.sentinel_control.adelete_lease("lease_dyn_3") is True
+        for rep in replicas:
+            assert rep.lease_for_ip(pod_ip) is None
+
+        # HTTP 403 on EndpointSlice MUST fail closed for both async and sync retirement.
+        mode[0] = "forbidden"
+        with pytest.raises(RuntimeError, match="Sentinel retirement unconfirmed: discovery failed"):
+            await mgr.sentinel_control.adelete_lease("lease_dyn_403")
+        with pytest.raises(RuntimeError, match="Sentinel retirement unconfirmed: discovery failed"):
+            mgr.sentinel_control.delete_lease("lease_dyn_403")
+
+        # Empty discovery result MUST fail closed.
+        mode[0] = "empty"
+        with pytest.raises(
+            RuntimeError, match="Sentinel retirement unconfirmed: zero active endpoints"
+        ):
+            await mgr.sentinel_control.adelete_lease("lease_dyn_empty")
+        with pytest.raises(
+            RuntimeError, match="Sentinel retirement unconfirmed: zero active endpoints"
+        ):
+            mgr.sentinel_control.delete_lease("lease_dyn_empty")
+
+        # 404 on EndpointSlice + 403 on fallback core Endpoints MUST also fail closed.
+        mode[0] = "fallback_403"
+        with pytest.raises(RuntimeError, match="Sentinel retirement unconfirmed: discovery failed"):
+            await mgr.sentinel_control.adelete_lease("lease_dyn_ep_403")
+    finally:
+        await mgr.aclose()
+        for rep in replicas:
+            rep.stop()
+
+
+def test_sentinel_expected_replicas_gt_2_fails_closed_without_discovery_or_static_endpoints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scaling Sentinel past 2 replicas cannot silently fall back to legacy 2-replica spread."""
+    _configure_minimal_edge_env(monkeypatch)
+    scale_token = secrets.token_hex(12)
+    monkeypatch.setenv("SENTINEL_CONTROL_URL", "http://10.48.0.10:8081")
+    monkeypatch.setenv("SENTINEL_CONTROL_TOKEN", scale_token)
+    monkeypatch.setenv("HUSSH_SENTINEL_EXPECTED_REPLICAS", "3")
+
+    # 1. Dynamic discovery unset and no explicit endpoints -> FAILS CLOSED at startup.
+    with pytest.raises(RuntimeError, match="HUSSH_SENTINEL_DYNAMIC_DISCOVERY=1"):
+        create_edge_gateway_from_env()
+
+    # 2. Explicitly disabling dynamic discovery at >2 replicas without endpoints -> FAILS CLOSED.
+    monkeypatch.setenv("HUSSH_SENTINEL_DYNAMIC_DISCOVERY", "0")
+    with pytest.raises(RuntimeError, match="HUSSH_SENTINEL_DYNAMIC_DISCOVERY=1"):
+        create_edge_gateway_from_env()
+
+    # 3. Direct SentinelControlClient construction at expected_replicas > 2 -> FAILS CLOSED.
+    with pytest.raises(RuntimeError, match="HUSSH_SENTINEL_DYNAMIC_DISCOVERY=1"):
+        SentinelControlClient(
+            base_url="http://10.48.0.10:8081",
+            control_token=scale_token,
+            expected_replicas=3,
+        )
+
+    # 4. Fewer explicit static endpoints than expected_replicas -> FAILS CLOSED.
+    monkeypatch.setenv(
+        "HUSSH_SENTINEL_CONTROL_ENDPOINTS",
+        "http://10.48.1.10:8081,http://10.48.1.11:8081",
+    )
+    with pytest.raises(RuntimeError, match="requires at least 3 explicit"):
+        create_edge_gateway_from_env()
+
+    # 5. Full explicit static endpoints for all 3 replicas -> SUCCEEDS without K8s discovery.
+    monkeypatch.setenv(
+        "HUSSH_SENTINEL_CONTROL_ENDPOINTS",
+        "http://10.48.1.10:8081,http://10.48.1.11:8081,http://10.48.1.12:8081",
+    )
+    app_static = create_edge_gateway_from_env()
+    mgr_static: SandboxEdgeGatewayManager = app_static.state.manager
+    assert mgr_static.sentinel_control is not None
+    assert mgr_static.sentinel_control.expected_replicas == 3
+    assert mgr_static.sentinel_control.uses_dynamic_discovery is False
+    assert mgr_static.sentinel_control.has_direct_endpoints is True
+
+    # 6. Static endpoints also continue working at default 2 replicas without dynamic discovery.
+    monkeypatch.delenv("HUSSH_SENTINEL_EXPECTED_REPLICAS", raising=False)
+    monkeypatch.delenv("HUSSH_SENTINEL_DYNAMIC_DISCOVERY", raising=False)
+    monkeypatch.setenv(
+        "HUSSH_SENTINEL_CONTROL_ENDPOINTS",
+        "http://10.48.1.10:8081,http://10.48.1.11:8081",
+    )
+    app_static_2 = create_edge_gateway_from_env()
+    mgr_static_2: SandboxEdgeGatewayManager = app_static_2.state.manager
+    assert mgr_static_2.sentinel_control is not None
+    assert mgr_static_2.sentinel_control.expected_replicas == 2
+    assert mgr_static_2.sentinel_control.uses_dynamic_discovery is False
+    assert mgr_static_2.sentinel_control.has_direct_endpoints is True
+
+
+def test_multi_replica_gateway_refuses_startup_without_shared_lease_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Multi-replica gateway refuses in-memory fallback without SANDBOX_LEASE_STORE_DSN."""
+    _configure_minimal_edge_env(monkeypatch)
+
+    # 1. Single-instance default (unset max_instances & require_shared) -> smooth in-memory fallback.
+    app_single = create_edge_gateway_from_env()
+    mgr_single: SandboxEdgeGatewayManager = app_single.state.manager
+    assert isinstance(mgr_single.lease_store, InMemorySandboxLeaseStore)
+    assert mgr_single._owns_lease_store is True
+
+    # Explicit max_instances=1 also stays single-instance smooth.
+    monkeypatch.setenv("HUSSH_SANDBOX_GATEWAY_MAX_INSTANCES", "1")
+    app_single_1 = create_edge_gateway_from_env()
+    assert isinstance(app_single_1.state.manager.lease_store, InMemorySandboxLeaseStore)
+
+    # Direct env lease-store helper fails closed when require_shared=True without DSN.
+    with pytest.raises(RuntimeError, match="SANDBOX_LEASE_STORE_DSN"):
+        create_sandbox_lease_store_from_env(require_shared=True)
+
+    # 2. Multi-instance max_instances > 1 without SANDBOX_LEASE_STORE_DSN -> REFUSES startup.
+    monkeypatch.setenv("HUSSH_SANDBOX_GATEWAY_MAX_INSTANCES", "3")
+    with pytest.raises(RuntimeError, match="SANDBOX_LEASE_STORE_DSN"):
+        create_edge_gateway_from_env()
+
+    # Cannot bypass max_instances > 1 by setting REQUIRE_SHARED_LEASES=0 or blank DSN.
+    monkeypatch.setenv("HUSSH_SANDBOX_GATEWAY_REQUIRE_SHARED_LEASES", "0")
+    monkeypatch.setenv("SANDBOX_LEASE_STORE_DSN", "   ")
+    with pytest.raises(RuntimeError, match="SANDBOX_LEASE_STORE_DSN"):
+        create_edge_gateway_from_env()
+
+    # 3. Explicit REQUIRE_SHARED_LEASES=1 refuses startup even at max_instances=1.
+    monkeypatch.delenv("SANDBOX_LEASE_STORE_DSN", raising=False)
+    monkeypatch.setenv("HUSSH_SANDBOX_GATEWAY_MAX_INSTANCES", "1")
+    monkeypatch.setenv("HUSSH_SANDBOX_GATEWAY_REQUIRE_SHARED_LEASES", "1")
+    with pytest.raises(RuntimeError, match="SANDBOX_LEASE_STORE_DSN"):
+        create_edge_gateway_from_env()
+
+    # 4. Multi-replica startup SUCCEEDS when SANDBOX_LEASE_STORE_DSN is configured.
+    monkeypatch.setenv("HUSSH_SANDBOX_GATEWAY_MAX_INSTANCES", "3")
+    monkeypatch.setenv("SANDBOX_LEASE_STORE_DSN", "postgresql://u:p@127.0.0.1:5432/postgres")
+    app_pg = create_edge_gateway_from_env()
+    mgr_pg: SandboxEdgeGatewayManager = app_pg.state.manager
+    assert isinstance(mgr_pg.lease_store, PostgresSandboxLeaseStore)
+    assert mgr_pg._owns_lease_store is True
+
+    # 5. Multi-replica startup SUCCEEDS when an explicit lease_store is injected.
+    monkeypatch.delenv("SANDBOX_LEASE_STORE_DSN", raising=False)
+    injected_store = PostgresSandboxLeaseStore(pool=_FakeAsyncPgPool())
+    app_injected = create_edge_gateway_from_env(lease_store=injected_store)
+    mgr_injected: SandboxEdgeGatewayManager = app_injected.state.manager
+    assert mgr_injected.lease_store is injected_store
+    assert mgr_injected._owns_lease_store is False
 
 
 async def test_active_voice_websocket_renews_claim_ttl_and_high_demand_closes_with_1013(

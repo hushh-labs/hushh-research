@@ -885,12 +885,15 @@ class PostgresSandboxLeaseStore:
 def create_sandbox_lease_store_from_env(
     *,
     clock_s: Callable[[], float] | None = None,
+    require_shared: bool = False,
 ) -> SandboxLeaseStore:
-    """Instantiate PostgreSQL lease store when ``SANDBOX_LEASE_STORE_DSN`` is set, else in-memory."""
-    dsn = (
-        os.environ.get("SANDBOX_LEASE_STORE_DSN")
-        or os.environ.get("HUSSH_SANDBOX_LEASE_STORE_DSN")
-        or ""
+    """Instantiate PostgreSQL lease store when ``SANDBOX_LEASE_STORE_DSN`` is set, else in-memory.
+
+    When ``require_shared=True``, fails closed with ``RuntimeError`` instead of falling back
+    to process-local in-memory leases.
+    """
+    dsn = (os.environ.get("SANDBOX_LEASE_STORE_DSN") or "").strip() or (
+        os.environ.get("HUSSH_SANDBOX_LEASE_STORE_DSN") or ""
     ).strip()
     if dsn:
         raw_max = (os.environ.get("SANDBOX_LEASE_STORE_POOL_MAX_SIZE") or "").strip()
@@ -901,4 +904,9 @@ def create_sandbox_lease_store_from_env(
         except ValueError:
             max_size = DEFAULT_LEASE_STORE_POOL_MAX_SIZE
         return PostgresSandboxLeaseStore(dsn=dsn, max_size=max_size, clock_s=clock_s)
+    if require_shared:
+        raise RuntimeError(
+            "Shared PostgreSQL lease store (SANDBOX_LEASE_STORE_DSN) is required; "
+            "refusing process-local in-memory lease fallback."
+        )
     return InMemorySandboxLeaseStore(clock_s=clock_s)

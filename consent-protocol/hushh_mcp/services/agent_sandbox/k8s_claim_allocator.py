@@ -1025,6 +1025,7 @@ class SentinelControlClient:
 
     #: How many replicas must have answered, and how many tries it may take to reach them all.
     DEFAULT_EXPECTED_REPLICAS = 2
+    MAX_LEGACY_SPREAD_REPLICAS = 2
     DEFAULT_SPREAD_ATTEMPTS = 8
 
     def __init__(
@@ -1043,13 +1044,25 @@ class SentinelControlClient:
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self._token = str(control_token or "").strip()
-        configured = expected_replicas
-        if configured is None:
-            try:
-                configured = int(os.environ.get("HUSSH_SENTINEL_EXPECTED_REPLICAS", ""))
-            except ValueError:
-                configured = None
-        self._expected_replicas = max(1, configured or self.DEFAULT_EXPECTED_REPLICAS)
+        if expected_replicas is not None:
+            configured = max(1, int(expected_replicas))
+        else:
+            raw_expected = (os.environ.get("HUSSH_SENTINEL_EXPECTED_REPLICAS") or "").strip()
+            if raw_expected:
+                try:
+                    configured = int(raw_expected)
+                except ValueError as exc:
+                    raise ValueError(
+                        "HUSSH_SENTINEL_EXPECTED_REPLICAS must be a positive integer, "
+                        f"got {raw_expected!r}"
+                    ) from exc
+                if configured < 1:
+                    raise ValueError(
+                        f"HUSSH_SENTINEL_EXPECTED_REPLICAS must be >= 1, got {configured}"
+                    )
+            else:
+                configured = self.DEFAULT_EXPECTED_REPLICAS
+        self._expected_replicas = configured
         if spread_attempts is not None:
             self._spread_attempts = max(1, int(spread_attempts))
         else:
@@ -1058,16 +1071,36 @@ class SentinelControlClient:
         self._async_endpoint_provider = async_endpoint_provider
         if replica_endpoints is not None:
             self._static_endpoints: tuple[str, ...] | None = tuple(
-                str(u).strip().rstrip("/") for u in replica_endpoints if str(u).strip()
+                dict.fromkeys(
+                    str(u).strip().rstrip("/") for u in replica_endpoints if str(u).strip()
+                )
             )
         else:
             raw_env_eps = (os.environ.get("HUSSH_SENTINEL_CONTROL_ENDPOINTS") or "").strip()
             if raw_env_eps:
-                self._static_endpoints = tuple(
-                    part.strip().rstrip("/") for part in raw_env_eps.split(",") if part.strip()
+                parsed_eps = tuple(
+                    dict.fromkeys(
+                        part.strip().rstrip("/") for part in raw_env_eps.split(",") if part.strip()
+                    )
                 )
+                self._static_endpoints = parsed_eps if parsed_eps else None
             else:
                 self._static_endpoints = None
+        if self._expected_replicas > self.MAX_LEGACY_SPREAD_REPLICAS:
+            if not self.uses_dynamic_discovery:
+                if not self._static_endpoints:
+                    raise RuntimeError(
+                        f"Sentinel expected_replicas={self._expected_replicas} exceeds legacy "
+                        f"load-balanced spread limit ({self.MAX_LEGACY_SPREAD_REPLICAS}); "
+                        "enable HUSSH_SENTINEL_DYNAMIC_DISCOVERY=1 (with EndpointSlice RBAC) "
+                        "or configure explicit HUSSH_SENTINEL_CONTROL_ENDPOINTS."
+                    )
+                if len(self._static_endpoints) < self._expected_replicas:
+                    raise RuntimeError(
+                        f"Sentinel expected_replicas={self._expected_replicas} requires at least "
+                        f"{self._expected_replicas} explicit HUSSH_SENTINEL_CONTROL_ENDPOINTS "
+                        f"(got {len(self._static_endpoints)}) or HUSSH_SENTINEL_DYNAMIC_DISCOVERY=1."
+                    )
         self._timeout_s = max(1.0, float(timeout_s))
         self._async_transport = async_transport
         self._sync_transport = sync_transport
@@ -1077,12 +1110,16 @@ class SentinelControlClient:
         self._async_loop: asyncio.AbstractEventLoop | None = None
 
     @property
+    def expected_replicas(self) -> int:
+        return self._expected_replicas
+
+    @property
+    def uses_dynamic_discovery(self) -> bool:
+        return self._endpoint_provider is not None or self._async_endpoint_provider is not None
+
+    @property
     def has_direct_endpoints(self) -> bool:
-        return (
-            self._endpoint_provider is not None
-            or self._async_endpoint_provider is not None
-            or self._static_endpoints is not None
-        )
+        return self.uses_dynamic_discovery or self._static_endpoints is not None
 
     def _get_sync_client(self) -> httpx.Client:
         with self._sync_lock:
