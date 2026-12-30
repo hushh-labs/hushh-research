@@ -937,7 +937,7 @@ export function AnalysisSummaryView({
       <SurfaceCard className={compact ? "!bg-transparent shadow-none" : undefined}>
         <SurfaceCardContent className={compact ? "space-y-2 p-0" : "space-y-4 p-4"}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {compact ? null : <span className="text-sm font-semibold text-foreground">Plain-English Verdict</span>}
+            {compact ? null : <span className="text-sm font-semibold text-foreground">Verdict</span>}
             <div className="flex flex-wrap items-center gap-2">
               {!decisionPresentation.recommendationUnavailable && confidencePct !== null ? (
                 <span

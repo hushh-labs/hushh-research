@@ -152,18 +152,32 @@ it("shows a fully degraded saved run as review-only and preserves a partial HOLD
   expect(screen.queryByRole("button", { name: "Open MSFT analysis" })).toBeNull();
 });
 
-it("previews a report before export and closes its local layer before route Back", () => {
+it("exports the portfolio PDF directly on icon click and still unwinds report presentation on Back", () => {
   state.params = new URLSearchParams("tab=portfolio");
   const onExport = vi.fn();
-  const { unmount } = render(<PortfolioReportAction model={mapPortfolioToDashboardViewModel({ account_summary: { ending_value: 100 } })} source="Statement" period="October" onExport={onExport} />);
-  fireEvent.click(screen.getByRole("button", { name: "Share portfolio PDF" }));
-  expect(screen.getByRole("dialog")).toHaveTextContent("No value history is available");
-  expect(onExport).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Export PDF" }));
+  const model = mapPortfolioToDashboardViewModel({ account_summary: { ending_value: 100 } });
+  const { unmount } = render(
+    <PortfolioReportAction model={model} source="Statement" period="October" onExport={onExport} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Export portfolio PDF" }));
   expect(onExport).toHaveBeenCalledOnce();
-  act(() => { expect(unwindBackLayer("/one/finance", state.params)).toBe(true); });
   expect(screen.queryByRole("dialog")).toBeNull();
   unmount();
+
+  const change = vi.fn();
+  const reportPresentation = render(
+    <PortfolioReportAction
+      model={model}
+      source="Statement"
+      period="October"
+      onExport={onExport}
+      presentation={{ view: "report", change }}
+    />,
+  );
+  expect(screen.getByRole("dialog")).toHaveTextContent("No value history is available");
+  act(() => { expect(unwindBackLayer("/one/finance", state.params)).toBe(true); });
+  expect(change).toHaveBeenCalledWith(null);
+  reportPresentation.unmount();
   state.params = new URLSearchParams("tab=analysis");
 });
 

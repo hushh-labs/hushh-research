@@ -461,19 +461,19 @@ describe("top shell breadcrumbs", () => {
       hideBack: false,
       items: [
         { label: "Dashboard", href: "/one" },
-        { label: "Setup", href: "/one/setup" },
+        { label: "Setup", href: "/one/setup/finance" },
         { label: "Portfolio" },
       ],
     });
 
     expect(resolveTopShellBreadcrumb("/one/finance/import")).toEqual({
-      backHref: "/one/setup",
+      backHref: "/one/setup/finance",
       width: "agent",
       align: "center",
       hideBack: false,
       items: [
         { label: "Dashboard", href: "/one" },
-        { label: "Setup", href: "/one/setup" },
+        { label: "Setup", href: "/one/setup/finance" },
         { label: "Portfolio" },
       ],
     });
@@ -483,7 +483,7 @@ describe("top shell breadcrumbs", () => {
 
     expect(
       resolveTopShellBreadcrumb("/one/finance/import", unsafeParams)?.backHref,
-    ).toBe("/one/setup");
+    ).toBe("/one/setup/finance");
   });
 
   it("treats the PKM agent lab as a Memory surface", () => {
