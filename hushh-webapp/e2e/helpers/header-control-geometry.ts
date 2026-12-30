@@ -4,7 +4,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 export async function expectHeaderControl(control: Locator, heading: Locator, animated = false) {
   const target = (await control.boundingBox())!;
   const glyph = (await control.locator("svg").last().boundingBox())!;
-  for (const [actual, expected] of [[target.width, 44], [target.height, 44], [glyph.width, 22], [glyph.height, 22]])
+  for (const [actual, expected] of [[target.width, 44], [target.height, 44], [glyph.width, 22], [glyph.height, 22]] as const)
     expect(actual).toBeCloseTo(expected, 2);
   await expect.poll(() => control.evaluate((node) => getComputedStyle(node).color)).toBe(
     await heading.evaluate((node) => getComputedStyle(node).color),
@@ -12,7 +12,7 @@ export async function expectHeaderControl(control: Locator, heading: Locator, an
   if (animated) await expect(control.locator("svg").last()).toHaveCSS("opacity", "1");
 }
 
-/** Exercise the real Chats/Connectors controls and their existing focus contract. */
+/** Exercise the Chats close control and return focus to the opener. */
 export async function verifyChatHeaderControls(page: Page, theme: "light" | "dark") {
   await page.evaluate((theme) => document.documentElement.classList.toggle("dark", theme === "dark"), theme);
   await page.setViewportSize({ width: 390, height: 720 });
@@ -24,18 +24,6 @@ export async function verifyChatHeaderControls(page: Page, theme: "light" | "dar
   await expectHeaderControl(close, chats.locator("[data-agent-history-title]"), true);
   await close.click({ position: { x: 8, y: 22 } });
   await expect(chats).toHaveCount(0);
-  await expect(trigger).toBeFocused();
-  await trigger.click();
-  await page.getByRole("button", { name: "Open Connectors", exact: true }).click();
-  const connectors = page.getByRole("dialog", { name: "Connectors", exact: true });
-  const gmail = connectors.getByTestId("private-connector-row-gmail").getByRole("button", { name: /^Gmail\b/ });
-  await expect(gmail).toHaveAccessibleName(/^Gmail Connected/);
-  await gmail.click();
-  for (const label of ["Back to connectors", "Close connectors"])
-    await expectHeaderControl(connectors.getByRole("button", { name: label, exact: true }), connectors.locator("header h2"));
-  await connectors.getByRole("button", { name: "Back to connectors" }).click();
-  await expect(gmail).toBeFocused();
-  await connectors.getByRole("button", { name: "Close connectors" }).click();
   await expect(trigger).toBeFocused();
 }
 

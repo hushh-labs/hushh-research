@@ -6,7 +6,6 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { HUSHH_MARK_PATH } from "../lib/brand/hushh-mark";
-import { touchHeight } from "./helpers/touch-target";
 import {
   productFontStyle,
   stripAppFontFaces,
@@ -285,13 +284,19 @@ test.beforeEach(async ({ page }) => {
   await awaitProductFont(page);
 });
 
+async function openProfileConnectors(page: import("@playwright/test").Page) {
+  await page.evaluate(() => {
+    document.documentElement.dataset.privateConnectors = "true";
+    (window as unknown as { __renderConnectorsSettingsPage: () => void }).__renderConnectorsSettingsPage();
+  });
+}
+
 for (const width of [390, 1440])
   test(`Profile Connectors section keeps the reading width at ${width}px`, async ({ page }) => {
     // The shipped section uses Profile's reading-width shell. Keep this
     // bounded on desktop and viewport-wide without overflow on a phone.
     await page.setViewportSize({ width, height: 820 });
-    await page.evaluate(() => { document.documentElement.dataset.privateConnectors = "true"; });
-    await page.evaluate(() => (window as unknown as { __renderConnectorsSettingsPage: () => void }).__renderConnectorsSettingsPage());
+    await openProfileConnectors(page);
     const shell = page.locator('main[data-app-shell-width]');
     await expect(shell.getByRole("heading", { name: "Google Workspace", exact: true })).toBeVisible();
     await expect(shell.getByRole("button", { name: /^Gmail Connected/ })).toBeVisible();
@@ -325,10 +330,9 @@ for (const width of [320, 390, 1280])
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate(theme => {
         document.documentElement.classList.toggle("dark", theme === "dark");
-        Object.assign(document.documentElement.dataset, { privateConnectors: "true", privateCalendar: "read" });
+        document.documentElement.dataset.privateCalendar = "read";
       }, theme);
-      await page.getByRole("button", { name: "Open drawer", exact: true }).click();
-      await page.getByLabel("Open Connectors", { exact: true }).click();
+      await openProfileConnectors(page);
       await page.getByTestId("private-connector-row-calendar").getByRole("button").click();
       const detail = page.getByTestId("private-connector-detail-calendar");
       const accounts = detail.getByTestId("private-calendar-accounts-group");
@@ -626,7 +630,7 @@ for (const dark of [false, true])
   });
 
 for (const { width, native } of [...[390, 768, 1440].map(width => ({ width, native: false })), { width: 390, native: true }])
-  test(`chat sidebar keeps Connectors in a visible footer at ${width}px${native ? " with iOS safe area" : ""}`, async ({ page }, testInfo) => {
+  test(`chat sidebar keeps search and new chat reachable at ${width}px${native ? " with iOS safe area" : ""}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 640 });
     if (native) await page.evaluate(() => {
       document.documentElement.classList.add("native-ios");
@@ -637,26 +641,19 @@ for (const { width, native } of [...[390, 768, 1440].map(width => ({ width, nati
     await opener.click();
     const chats = page.getByRole("dialog", { name: "Agent chat history", exact: true });
     const search = chats.getByRole("searchbox", { name: "Search chats" });
-    const connectors = chats.getByRole("button", { name: "Open Connectors" });
     await expect(search).toBeVisible();
-    await expect(connectors).toBeVisible();
+    await expect(chats.getByRole("button", { name: "Get the app" })).toHaveCount(native ? 0 : 1);
     const reference = await profileFrame(page);
     await expect.poll(async () => (await chats.boundingBox())!.x).toBeCloseTo(reference.x, 0);
     const searchBox = (await search.boundingBox())!;
-    const connectorBox = (await connectors.boundingBox())!;
     const drawerBox = (await chats.boundingBox())!;
-    // Search and New Chat share the bottom control row. The Connectors
-    // footer must stay above both and clear the scrollable history.
     const newChat = chats.getByRole("button", { name: "Create new chat", exact: true });
     await expect(newChat).toBeVisible();
     const newBox = (await newChat.boundingBox())!;
-    expect(connectorBox.y).toBeGreaterThanOrEqual(drawerBox.y);
-    expect(connectorBox.y + connectorBox.height).toBeLessThanOrEqual(Math.min(searchBox.y, newBox.y));
     expect(searchBox.y + searchBox.height).toBeLessThanOrEqual(drawerBox.y + drawerBox.height + 1);
     expect(newBox.y + newBox.height).toBeLessThanOrEqual(drawerBox.y + drawerBox.height + 1);
     expect(newBox.x).toBeGreaterThanOrEqual(searchBox.x + searchBox.width);
     expect(Math.min(newBox.width, newBox.height) + 0.0001).toBeGreaterThanOrEqual(44);
-    expect(connectorBox.y + connectorBox.height).toBeLessThanOrEqual(drawerBox.y + drawerBox.height + 1);
     expect(await chats.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     // The drawer attaches to the opposite edge from Profile.
     const corners = await chats.evaluate((element) => {
@@ -978,258 +975,68 @@ test("chat sidebar scrim does not animate under reduced motion", async ({ page }
 });
 
 for (const width of [390, 768])
-  test(`chat sidebar runs over the fixed bottom bar with Connectors reachable at ${width}px`, async ({ page }) => {
-    // The bounded frame is still above fixed navigation, so its footer
-    // controls remain tappable and the gaps remain modal.
-    const barHeight = 88;
-    const height = 640;
-    await page.setViewportSize({ width, height });
-    await mountAppChrome(page, barHeight);
-    await page.getByRole("button", { name: "Open drawer", exact: true }).click();
+  test(`Get the app opens above the bottom bar and returns to Chat at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 640 });
+    await mountAppChrome(page, 88);
+    const opener = page.getByRole("button", { name: "Open drawer", exact: true });
+    await opener.click();
     const chats = page.getByRole("dialog", { name: "Agent chat history", exact: true });
-    const connectors = chats.getByRole("button", { name: "Open Connectors" });
-    await expect(connectors).toBeVisible();
-    const reference = await profileFrame(page);
-    await expect.poll(async () => (await chats.boundingBox())!.x).toBeCloseTo(reference.x, 0);
-    const drawerBox = (await chats.boundingBox())!;
-    const connectorBox = (await connectors.boundingBox())!;
-    expect(drawerBox.y + drawerBox.height).toBeCloseTo(reference.y + reference.height, 0);
-    // The footer control lives in the band the bar occupies, and wins the hit test.
-    expect(connectorBox.y + connectorBox.height).toBeGreaterThan(height - barHeight);
-    expect(connectorBox.y + connectorBox.height).toBeLessThanOrEqual(height);
-    expect(
-      await page.evaluate(
-        ([x, y]) => document.elementFromPoint(x, y)?.closest('[aria-label="Open Connectors"]') != null,
-        [connectorBox.x + connectorBox.width / 2, connectorBox.y + connectorBox.height / 2] as const,
-      ),
-    ).toBe(true);
-    await connectors.click();
-    await expect(page.getByRole("dialog", { name: "Connectors", exact: true })).toBeVisible();
+    const getApp = chats.getByRole("button", { name: "Get the app" });
+    await expect(getApp).toBeInViewport({ ratio: 1 });
+    await getApp.click();
+    const sheet = page.getByRole("dialog", { name: "Take One with you" });
+    await expect(sheet).toBeVisible();
+    await expect(chats).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expect(opener).toBeFocused();
+    await opener.press("Enter");
+    await expect(chats.getByRole("button", { name: "Create new chat" })).toBeFocused();
   });
 
 for (const theme of ["light", "dark"] as const)
   test(`chat sidebar closes from its own control and returns focus to the trigger in ${theme}`, async ({ page }) => {
-    await page.evaluate(() => { document.documentElement.dataset.privateConnectors = "true"; });
     await verifyChatHeaderControls(page, theme);
   });
 
-test("History keyboard focus follows connector detail and returns to its origin", async ({ page }) => {
-  await page.evaluate(() => { document.documentElement.dataset.privateConnectors = "true"; });
+test("Escape clears a history search before closing the drawer and returning focus", async ({ page }) => {
   const opener = page.getByRole("button", { name: "Open drawer", exact: true });
   await opener.press("Enter");
-  const openConnectors = page.getByRole("button", { name: "Open Connectors", exact: true });
-  await expect(openConnectors).toBeFocused();
-  await page.keyboard.press("Enter");
-  const drawer = page.getByRole("dialog", { name: "Connectors", exact: true });
-  const row = drawer.getByTestId("private-connector-row-gmail").getByRole("button", { name: /^Gmail\b/ });
-  await row.press("Enter");
-  await expect(drawer.getByRole("heading", { name: "Gmail", exact: true })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(row).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(openConnectors).toBeFocused();
-  // While Connectors fades out it is still the top layer, so it owns Escape.
-  await expect(drawer).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create new chat" })).toBeFocused();
+  const search = page.getByRole("searchbox", { name: "Search chats" });
+  await search.fill("Weekend");
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
 });
 
 for (const width of [320, 390, 768, 1440]) test.describe(() => {
   test.use({ hasTouch: width < 1024 });
-  test(`mounted drawer retains chat and wraps controls at ${width}px`, async ({
-    page,
-  }, testInfo) => {
+  test(`history retains the draft, search and stream across reopen at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 820 });
-    await page.evaluate(() => { document.documentElement.dataset.privateConnectors = "true"; });
     const draft = page.getByRole("textbox", { name: "Chat draft" });
     await draft.fill("Keep my unsent draft");
-    const handle = await draft.elementHandle();
-    await page
-      .getByRole("button", { name: "Open drawer", exact: true })
-      .click();
-    // Opening moves focus to Open Connectors after body entry. `fill` focuses
-    // the box and then inserts text in a separate step, so typing before that
-    // frame lands sent the text to the button about 1 run in 60 on WebKit and
-    // left the search empty. Wait for the drawer's own focus to settle first.
-    await expect(
-      page.getByLabel("Open Connectors", { exact: true }),
-    ).toBeFocused();
-    const chatSearch = page.getByRole("searchbox", { name: "Search chats" });
-    await chatSearch.fill("History filter");
-    await expect(chatSearch).toHaveValue("History filter");
-    await page.getByLabel("Open Connectors", { exact: true }).click();
-    const drawer = page.getByRole("dialog", { name: "Connectors", exact: true });
-    await expect(page.getByRole("dialog", { name: "Agent chat history", exact: true })).not.toBeVisible();
-    await expect(drawer).toHaveAttribute("data-slot", width < 640 ? "sheet-content" : "dialog-content");
-    if (width >= 640) {
-      expect((await drawer.boundingBox())!.width).toBeLessThanOrEqual(448);
-      await expect.poll(async () => {
-        const box = (await drawer.boundingBox())!;
-        return Math.abs(box.x + box.width / 2 - width / 2);
-      }).toBeLessThan(2);
-    } else {
-      await expect.poll(async () => {
-        const box = (await drawer.boundingBox())!;
-        return Math.abs(box.y + box.height - 820);
-      }).toBeLessThan(2);
-    }
-    const overlay = page.locator('[data-slot="dialog-overlay"], [data-slot="sheet-overlay"]').last();
-    await expect(overlay).toBeVisible();
-    expect(await overlay.evaluate((element) => getComputedStyle(element).backdropFilter)).toContain("blur(");
-    await expect(drawer.getByRole("heading", { name: "Google Workspace", exact: true })).toBeVisible();
-    for (const [connector, label, status, names] of [
-      ["gmail", "Gmail", "Connected", ["Add another account", "Disconnect mail-owner@synthetic.invalid"]],
-      ["drive", "Google Drive", "Not connected", ["Connect"]],
-    ] as const) {
-      const row = drawer.getByTestId(`private-connector-row-${connector}`).getByRole("button", { name: new RegExp(`^${label}\\b`) });
-      await expect(row).toHaveAccessibleName(new RegExp(`^${label} ${status}`));
-      await row.click();
-      const detail = drawer.getByTestId(`private-connector-detail-${connector}`);
-      await expect(drawer.getByRole("heading", { name: label, exact: true })).toBeFocused();
-      await expect(detail).toBeVisible();
-      await expect(detail.getByText("Connection", { exact: true })).toBeVisible();
-      if (connector === "drive") {
-        await expect(detail.getByText("Not connected", { exact: true })).toBeVisible();
-        await expect(drawer.getByRole("button", { name: "Retry Google Drive" })).toHaveCount(0);
-        await expect(drawer.getByRole("button", { name: "Choose files" })).toHaveCount(0);
-      }
-      if (connector === "drive" && width === 1440) {
-        await testInfo.attach("Drive connection details", {
-          body: await page.screenshot({ path: testInfo.outputPath("drive-connection-details.png") }),
-          contentType: "image/png",
-        });
-      }
-      for (const name of names) {
-        const button = drawer.getByRole("button", { name, exact: true });
-        await button.scrollIntoViewIfNeeded();
-        const bounds = (await button.boundingBox())!;
-        // A finger gets 44px even where the button is drawn smaller.
-        expect(await touchHeight(button)).toBeGreaterThanOrEqual(width < 1024 ? 44 : 28);
-        expect(bounds.x).toBeGreaterThanOrEqual(0);
-        expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1);
-      }
-      await drawer.getByRole("button", { name: "Back to connectors" }).click();
-      await expect(row).toBeFocused();
-    }
-    for (const name of ["Gmail", "Google Drive"]) {
-      const button = drawer.getByRole("button", { name: new RegExp(`^${name}\\b`) });
-      await button.scrollIntoViewIfNeeded();
-      const bounds = (await button.boundingBox())!;
-      expect(bounds.height + 0.0001).toBeGreaterThanOrEqual(44);
-      expect(bounds.x).toBeGreaterThanOrEqual(0);
-      expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1);
-    }
-    const overflow = await drawer.evaluate(element => {
-      const bounds = element.getBoundingClientRect();
-      return { scroll: element.scrollWidth, client: element.clientWidth,
-        children: [...element.querySelectorAll<HTMLElement>("*")].filter(child => {
-          const box = child.getBoundingClientRect();
-          return box.width > 0 && box.right > bounds.right + 1;
-        }).slice(0, 8).map(child => ({ tag: child.tagName, role: child.getAttribute("role"),
-          className: child.className, right: child.getBoundingClientRect().right - bounds.right })) };
-    });
-    expect(overflow.scroll, JSON.stringify(overflow)).toBeLessThanOrEqual(overflow.client + 1);
-    await testInfo.attach("mounted connections", {
-      body: await page.screenshot({
-        path: testInfo.outputPath("connections.png"),
-      }),
-      contentType: "image/png",
-    });
-    await drawer.getByRole("button", { name: "Close connectors" }).click();
-    await expect(drawer).not.toBeVisible();
-    await page.getByRole("button", { name: "Open drawer", exact: true }).click();
-    await expect(
-      page.getByRole("searchbox", { name: "Search chats" }),
-    ).toHaveValue("History filter");
-    // Escape is allowed during entry, before delayed body focus. An old
-    // connector dismissal cannot make this newly opened layer unclosable.
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Agent chat history", exact: true })).not.toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Open drawer", exact: true }),
-    ).toBeFocused();
-    expect(await handle!.evaluate((element) => element.isConnected)).toBe(true);
+    const opener = page.getByRole("button", { name: "Open drawer", exact: true });
+    const newChat = page.getByRole("button", { name: "Create new chat" });
+    const search = page.getByRole("searchbox", { name: "Search chats" });
+    await opener.click();
+    await expect(newChat).toBeFocused();
+    await search.fill("History filter");
+    await expect(search).toHaveValue("History filter");
+    await page.getByRole("button", { name: "Close chat history" }).click();
+    await expect(opener).toBeFocused();
+    await opener.click();
+    await expect(newChat).toBeFocused();
+    await expect(search).toHaveValue("History filter");
+    await newChat.press("Escape");
+    await expect(opener).toBeFocused();
     await expect(draft).toHaveValue("Keep my unsent draft");
-    await page
-      .getByRole("button", { name: "Advance synthetic stream" })
-      .click();
+    await page.getByRole("button", { name: "Advance synthetic stream" }).click();
     await expect(page.getByTestId("stream")).toHaveText("Streaming turn 2");
   });
 });
-
-for (const width of [320, 390, 1440])
-  test(`connectors remain scrollable with a short ${width}px viewport`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 440 });
-    await page.evaluate(() => { document.documentElement.dataset.privateConnectors = "true"; });
-    await page.getByRole("button", { name: "Open drawer", exact: true }).click();
-    await page.getByLabel("Open Connectors", { exact: true }).click();
-
-    const dialog = page.getByRole("dialog", { name: "Connectors", exact: true });
-    const scrollRegion = dialog.locator('[data-history-connectors-scroll]');
-    await expect(dialog.getByRole("banner").getByRole("heading", { name: "One access", exact: true })).toBeVisible();
-    await expect.poll(() => scrollRegion.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
-
-    const plaid = dialog.getByTestId("private-connector-row-plaid").getByRole("button", { name: /Plaid/ });
-    await plaid.scrollIntoViewIfNeeded();
-    await expect(plaid).toBeVisible();
-    const action = await plaid.boundingBox();
-    const bounds = await dialog.boundingBox();
-    expect(action).not.toBeNull();
-    expect(bounds).not.toBeNull();
-    expect(action!.y).toBeGreaterThanOrEqual(bounds!.y);
-    expect(action!.y + action!.height).toBeLessThanOrEqual(bounds!.y + bounds!.height + 1);
-    expect(action!.x).toBeGreaterThanOrEqual(0);
-    expect(action!.x + action!.width).toBeLessThanOrEqual(width + 1);
-  });
-
-for (const width of [390, 768, 1024]) {
-  test(`dismissing Connectors returns the next hamburger open to chat history at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 820 });
-    await page.evaluate(() => { document.documentElement.dataset.privateConnectors = "true"; });
-    const hamburger = page.getByRole("button", { name: "Open drawer", exact: true });
-    const connectors = page.getByRole("dialog", { name: "Connectors", exact: true });
-    const chats = page.getByRole("dialog", { name: "Agent chat history", exact: true });
-
-    // Mobile uses the bottom Sheet; desktop uses the centered Dialog. Exercise
-    // their actual dismissal targets after motion, then retain Escape coverage.
-    const settled = () =>
-      expect
-        .poll(() =>
-          page.evaluate(
-            () => document.getAnimations().filter((a) => a.playState === "running").length,
-          ),
-        )
-        .toBe(0);
-
-    await hamburger.click();
-    await page.getByLabel("Open Connectors", { exact: true }).click();
-    await expect(connectors).toBeVisible();
-    await settled();
-    if (width < 640) await connectors.getByRole("button", { name: "Close connectors", exact: true }).click();
-    else {
-      const bounds = (await connectors.boundingBox())!;
-      expect(bounds.x).toBeGreaterThan(0);
-      const x = bounds.x / 2;
-      expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[data-slot="dialog-overlay"]') != null, [x, 400])).toBe(true);
-      await page.mouse.click(x, 400);
-    }
-    await expect(connectors).not.toBeVisible();
-    await hamburger.click();
-    await expect(chats.getByRole("searchbox", { name: "Search chats" })).toBeVisible();
-
-    await page.getByLabel("Open Connectors", { exact: true }).click();
-    await expect(connectors).toBeVisible();
-    await settled();
-    await page.keyboard.press("Escape");
-    await expect(connectors).not.toBeVisible();
-    await expect(chats.getByRole("searchbox", { name: "Search chats" })).toBeVisible();
-    await expect(chats.getByRole("button", { name: "Open Connectors" })).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(chats).not.toBeVisible();
-    await hamburger.click();
-    await expect(chats.getByRole("searchbox", { name: "Search chats" })).toBeVisible();
-  });
-}
 
 /** Opts one page into the retired shared connector flows; see connector-custody-boundary. */
 const openLegacySharedConnectors = (page: import("@playwright/test").Page) =>
@@ -1855,8 +1662,7 @@ test("in-chat connects stay in place when pop-ups and tabs are refused", async (
 // One presence is seven long-lived video layers (one per pose) inside one
 // surface. These helpers read that structure; none of them touch pixels, so a
 // browser without H.264 still proves the layering, sizing and static fallback.
-const PRESENCE_POSES = ["connected", "connecting", "thinking", "working", "answering", "waiting", "milestone"] as const;
-type PresencePose = typeof PRESENCE_POSES[number];
+type PresencePose = "connected" | "connecting" | "thinking" | "working" | "answering" | "waiting" | "milestone";
 const PRESENCE_FILE: Record<PresencePose, string> = {
   connected: "idle", connecting: "connecting", thinking: "thinking",
   working: "working", answering: "answering", waiting: "waiting", milestone: "milestone",
@@ -1914,8 +1720,7 @@ async function servePresenceFile(route: import("@playwright/test").Route) {
 /** Counts, identity and look of a surface's layers, read in one browser round trip. */
 async function readPresence(surface: Locator) {
   return surface.evaluate(root => {
-    const layers = [...root.querySelectorAll<HTMLElement>("[data-one-presence-artwork]")];
-    const videos = layers.filter((layer): layer is HTMLVideoElement => layer instanceof HTMLVideoElement);
+    const videos = [...root.querySelectorAll<HTMLVideoElement>("video[data-one-presence-artwork]")];
     const current = root.querySelector<HTMLElement>('[data-one-presence-layer="current"]');
     const style = getComputedStyle(root);
     const box = root.getBoundingClientRect();
@@ -1923,9 +1728,12 @@ async function readPresence(surface: Locator) {
       state: root.getAttribute("data-one-presence-state"),
       alpha: root.getAttribute("data-one-presence-alpha"),
       shown: current?.getAttribute("data-one-presence-artwork") ?? null,
-      currentCount: root.querySelectorAll('[data-one-presence-layer="current"]').length,
-      videoCount: videos.length,
-      poses: videos.map(video => video.dataset.onePresenceArtwork),
+      painted: [...root.querySelectorAll<HTMLImageElement | HTMLVideoElement>("img, video")].some(layer => {
+        if (!layer.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+        return layer instanceof HTMLVideoElement
+          ? layer.readyState >= 2 && layer.videoWidth > 0
+          : layer.complete && layer.naturalWidth > 0;
+      }),
       background: style.backgroundColor, radius: style.borderTopLeftRadius, filter: style.filter,
       width: box.width, height: box.height,
       layers: videos.map(video => ({
@@ -1987,12 +1795,9 @@ test.describe("One profile artwork and animated presence", () => {
             expect(pixels.opaque).toBeGreaterThan(0);
             stills[index]!.add(pixels.hash);
           } else {
-            await expect.poll(async () => (await readPresence(surface)).videoCount).toBe(7);
             // The incoming layer fades in over ~180ms; wait until it is opaque.
             await expect.poll(async () => (await readPresence(surface)).layers.find(layer => layer.pose === pose)?.opacity).toBe("1");
             const read = await readPresence(surface);
-            expect(read.currentCount).toBe(1);
-            expect(read.poses).toEqual([...PRESENCE_POSES]);
             // No tile behind the mascot: the surface paints nothing and the white
             // of the clips is keyed out of the finished frame.
             expect(read.background, "no tile behind the mascot").toBe("rgba(0, 0, 0, 0)");
@@ -2072,9 +1877,7 @@ test.describe("One profile artwork and animated presence", () => {
         await expect(panel.locator('[data-one-presence-state="connected"] [data-one-presence-layer="current"]')).toBeVisible();
         expect(errors).toEqual([]);
       });
-      // Resizing and changing pose never remount a layer. This is the contract
-      // PR #10590 fixed: a video that is swapped or unmounted flashes blank.
-      test("keeps the same seven videos mounted across a resize and every pose", async ({ page, browserName }) => {
+      test("keeps artwork visible and stable across resizes and changes of pose", async ({ page, browserName }) => {
         test.setTimeout(60_000);
         const errors: string[] = [];
         page.on("pageerror", error => errors.push(error.message));
@@ -2091,33 +1894,22 @@ test.describe("One profile artwork and animated presence", () => {
         const panel = page.getByRole("dialog", { name: "One", exact: true });
         await expect(panel).toBeVisible();
         const surface = panel.locator("[data-one-presence-state]");
-        await expect.poll(async () => (await readPresence(surface)).videoCount).toBe(7);
-        const handles = await surface.locator("video").elementHandles();
-        const stillMounted = async () => {
-          for (const handle of handles) expect(await handle.evaluate(video => video.isConnected)).toBe(true);
-          expect(await surface.locator("video").count()).toBe(7);
-        };
         for (const width of [390, 1440]) {
           await page.setViewportSize({ width, height: 900 });
-          // The surface stays a square its own size and no layer is replaced by the resize.
           await expect.poll(async () => {
             const read = await readPresence(surface);
-            return { square: read.width > 0 && Math.abs(read.width - read.height) < 0.5, count: read.videoCount };
-          }).toEqual({ square: true, count: 7 });
-          await stillMounted();
+            return { square: read.width > 0 && Math.abs(read.width - read.height) < 0.5, painted: read.painted };
+          }).toEqual({ square: true, painted: true });
         }
         for (const pose of ["connected", "thinking", "working", "answering", "waiting", "connected"] as const) {
           const before = await readPresence(surface);
           await setPresencePose(page, pose);
           await expect.poll(async () => (await readPresence(surface)).shown).toBe(pose);
           const after = await readPresence(surface);
-          // No layout shift, one opaque top layer, and the surface never goes black.
           expect({ width: after.width, height: after.height }).toEqual({ width: before.width, height: before.height });
-          expect(after.currentCount).toBe(1);
+          expect(after.painted).toBe(true);
           expect(after.background).toBe("rgba(0, 0, 0, 0)");
           expectTransparentPresence(after, browserName);
-          for (const layer of after.layers) expect(layer.display).not.toBe("none");
-          await stillMounted();
         }
         expect(errors).toEqual([]);
       });
@@ -2168,7 +1960,7 @@ test.describe("One profile artwork and animated presence", () => {
     }
     const idle = page.getByTestId("one-presence-header").locator('video[data-one-presence-artwork="connected"]');
     // Sample the real clip every 50ms: whether it is held, where it is and how fast it plays.
-    const samples = await idle.evaluate(video => new Promise<Array<{ at: number; paused: boolean; time: number; rate: number }>>(resolve => {
+    const samples = await idle.evaluate((video: HTMLVideoElement) => new Promise<Array<{ at: number; paused: boolean; time: number; rate: number }>>(resolve => {
       const out: Array<{ at: number; paused: boolean; time: number; rate: number }> = [];
       const started = performance.now();
       const timer = setInterval(() => {
@@ -2204,9 +1996,10 @@ test.describe("One profile artwork and animated presence", () => {
       const { pathname } = new URL(request.url());
       if (pathname.startsWith("/one-presence/")) requested.push(pathname);
     });
-    // A slow network: the idle clip arrives late, so the poster is all there is to show.
+    let resume!: () => void;
+    const held = new Promise<void>(resolve => { resume = resolve; });
     await page.route(PRESENCE_VIDEO, async route => {
-      await new Promise(resolve => setTimeout(resolve, 2500));
+      await held;
       return servePresenceFile(route);
     });
     await page.route(/^http:\/\/localhost\/one-presence\/poster\/(?:compact\/)?[a-z]+\.png$/, servePresenceFile);
@@ -2214,12 +2007,18 @@ test.describe("One profile artwork and animated presence", () => {
     await page.goto("http://localhost/connections-fixture?one-profile=1");
     await page.addScriptTag({ content: script });
     await page.bringToFront();
-    const idle = page.getByTestId("one-presence-header").locator('video[data-one-presence-artwork="connected"]');
-    await expect(idle).toHaveAttribute("poster", "/one-presence/poster/compact/connected.png");
-    await expect.poll(() => requested).toContain("/one-presence/poster/compact/connected.png");
-    expect(await idle.evaluate((video: HTMLVideoElement) => video.readyState), "the clip is still on its way").toBeLessThan(2);
-    // The poster is the clip's own frame: the hand-over to the video moves nothing.
-    const difference = await page.evaluate(async () => {
+    const header = page.getByTestId("one-presence-header");
+    const still = header.locator("img[data-one-presence-still]");
+    try {
+      await expect(still).toBeVisible();
+      await expect(still).toHaveCSS("opacity", "1");
+      await still.evaluate((image: HTMLImageElement) => image.decode());
+      await expect.poll(() => requested.some(path => /\/idle\.(mov|webm)$/.test(path))).toBe(true);
+      expect(requested).not.toContain("/one-presence/poster/compact/connected.png");
+    } finally {
+      resume();
+    }
+    const difference = await still.evaluate(async (poster: HTMLImageElement) => {
       const draw = (source: CanvasImageSource) => {
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 64;
@@ -2228,16 +2027,16 @@ test.describe("One profile artwork and animated presence", () => {
         context.drawImage(source, 0, 0, 64, 64);
         return context.getImageData(0, 0, 64, 64).data;
       };
-      const poster = new Image();
-      poster.src = "/one-presence/poster/compact/connected.png";
-      await poster.decode();
       const video = document.createElement("video");
       video.muted = true; video.preload = "auto";
       video.src = document.querySelector('[data-one-presence-alpha="hevc"]')
         ? "/one-presence/video/alpha/idle.mov"
         : "/one-presence/video/alpha/idle.webm";
       document.body.appendChild(video);
-      await new Promise(resolve => { video.onloadeddata = resolve; });
+      await new Promise<void>((resolve, reject) => {
+        video.onloadeddata = () => resolve();
+        video.onerror = () => reject(new Error("Idle video did not load"));
+      });
       video.currentTime = 0;
       await new Promise(resolve => { video.onseeked = resolve; setTimeout(resolve, 1500); });
       await new Promise(resolve => setTimeout(resolve, 150));
@@ -2264,7 +2063,7 @@ test.describe("One profile artwork and animated presence", () => {
       await page.addScriptTag({ content: script });
       await page.bringToFront();
       const header = page.getByTestId("one-presence-header").locator("[data-one-presence-state]");
-      await expect.poll(async () => (await readPresence(header)).videoCount).toBe(7);
+      await expect(header.locator('video[data-one-presence-artwork="milestone"]')).toBeAttached();
       const count = () => page.evaluate(() => (window as unknown as { __milestonePlays: number }).__milestonePlays);
       await header.evaluate(root => {
         const w = window as unknown as { __milestonePlays: number };
@@ -2299,8 +2098,7 @@ test.describe("One profile artwork and animated presence", () => {
       await setPresencePose(page, "milestone");
       const playing = await readPresence(header);
       expect({ width: playing.width, height: playing.height }, "no layout shift").toEqual({ width: before.width, height: before.height });
-      expect(playing.currentCount).toBe(1);
-      expect(playing.layers.some(layer => layer.opacity === "1"), "never blank").toBe(true);
+      expect(playing.painted, "visible during the milestone transition").toBe(true);
       await expect.poll(async () => (await readPresence(header)).shown, { timeout: 10_000 }).toBe("connected");
       await page.waitForTimeout(1500);
       expect((await readPresence(header)).shown, "idle after the clip, even while the moment is reported").toBe("connected");
@@ -2331,11 +2129,11 @@ test.describe("One profile artwork and animated presence", () => {
     await page.addScriptTag({ content: script });
     await page.bringToFront();
     const header = page.getByTestId("one-presence-header").locator("[data-one-presence-state]");
-    await expect.poll(async () => (await readPresence(header)).videoCount).toBe(7);
+    await expect.poll(async () => (await readPresence(header)).painted).toBe(true);
     await setPresencePose(page, "milestone");
     await expect.poll(async () => (await readPresence(header)).shown, { timeout: 10_000 }).toBe("answering");
     const read = await readPresence(header);
-    expect(read.layers.some(layer => layer.opacity === "1"), "never blank").toBe(true);
+    expect(read.painted, "visible during fallback").toBe(true);
     await setPresencePose(page, "connected");
     await expect.poll(async () => (await readPresence(header)).shown).toBe("connected");
     expect(errors).toEqual([]);
@@ -2357,7 +2155,7 @@ test.describe("One profile artwork and animated presence", () => {
       for (const surface of surfaces) {
         await expect(surface).toHaveAttribute("data-one-presence-state", pose);
         await expect.poll(async () => (await readPresence(surface)).shown).toBe(pose);
-        expect((await readPresence(surface)).currentCount).toBe(1);
+        expect((await readPresence(surface)).painted).toBe(true);
       }
     }
     // Opening: the surface reports Connecting while the resting pose sits underneath.
@@ -2395,7 +2193,7 @@ test.describe("One profile artwork and animated presence", () => {
     await expect(poster).toHaveAttribute("src", "/one-presence/poster/working.png");
     await expect.poll(() => poster.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth >= image.getBoundingClientRect().width * devicePixelRatio)).toBe(true);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await expect.poll(async () => (await readPresence(profile)).videoCount).toBe(7);
+    await expect(profile.locator('video[data-one-presence-artwork="working"]')).toBeAttached();
     // Backgrounding the app pauses every layer, and foregrounding resumes the shown one.
     await page.evaluate(() => (window as any).__setOnePresenceLifecycle("background"));
     await expect.poll(async () => (await readPresence(profile)).layers.every(layer => layer.paused)).toBe(true);
@@ -2621,7 +2419,7 @@ test("Reset icon is one destructive red and keeps native geometry in the account
 });
 
 for (const width of [320, 390])
-  test(`History preserves full long titles at ${width}px`, async ({ page }) => {
+  test(`History wraps a shortened title without covering its actions at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 });
     const title = "Plan the next family holiday and discuss every booking " + "LongReservationReference".repeat(5);
     await page.evaluate(value => (window as unknown as { __seedChatHistory: (title: string) => void }).__seedChatHistory(value), title);
@@ -2633,7 +2431,8 @@ for (const width of [320, 390])
       new DOMMatrix(getComputedStyle(element).transform).m41)).toBeCloseTo(0, 1);
     const row = page.locator('[data-agent-history-row][data-state="active"]');
     const label = row.locator("[data-agent-history-row-title]");
-    await expect(label).toHaveText(title);
+    const preview = "Plan the next family holiday and discuss every…";
+    await expect(label).toHaveText(preview);
     const geometry = await label.evaluate(element => {
       const bounds = element.getBoundingClientRect();
       const range = document.createRange(); range.selectNodeContents(element);
@@ -2646,7 +2445,7 @@ for (const width of [320, 390])
       expect(line.x).toBeGreaterThanOrEqual(geometry.x - 1);
       expect(line.right).toBeLessThanOrEqual(geometry.right + 1);
     }
-    const actions = row.getByRole("button", { name: `Open actions for ${title}` });
+    const actions = row.getByRole("button", { name: `Open actions for ${preview}` });
     const box = (await actions.boundingBox())!;
     expect(box.width + 0.0001).toBeGreaterThanOrEqual(44);
     expect(box.height + 0.0001).toBeGreaterThanOrEqual(44);
