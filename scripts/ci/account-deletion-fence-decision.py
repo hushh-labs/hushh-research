@@ -21,6 +21,9 @@ LIFECYCLE_PREFIXES = (
     "deploy/account-deletion/",
     "consent-protocol/hushh_mcp/services/account_deletion_",
     "consent-protocol/db/migrations/",
+    # A reset erases what a deletion erases. A prefix, because releases before
+    # these files existed are still reproduced with this classifier.
+    "consent-protocol/hushh_mcp/services/account_reset_",
 )
 # Bind the 508 replay adapter to this train without rewriting historical lifecycle reports.
 ERASURE_ADOPTION_FILES = {
@@ -31,9 +34,6 @@ LIFECYCLE_FILES = {
     "consent-protocol/config/account-deletion-authority.json",
     "consent-protocol/api/routes/account.py",
     "consent-protocol/hushh_mcp/services/account_service.py",
-    "consent-protocol/hushh_mcp/services/account_reset_erasure.py",
-    "consent-protocol/hushh_mcp/services/account_reset_proof.py",
-    "consent-protocol/hushh_mcp/services/account_reset_cleanup.py",
     "consent-protocol/db/migrate.py",
     "consent-protocol/db/migration_authority.py",
     "consent-protocol/db/release_migration_manifest.json",
