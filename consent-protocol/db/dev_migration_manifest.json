@@ -15,8 +15,7 @@
     "pod_lifecycle_events",
     "pod_request_nonces",
     "personal_agent_standby_placements",
-    "shared_files_storage",
-    "sandbox_owner_leases"
+    "shared_files_storage"
   ],
   "ordered_migrations": [
     "900_personal_agent_registry.sql",
@@ -100,8 +99,7 @@
     "986_legacy_cloud_removal_resume.sql",
     "987_account_firebase_erasure.sql",
     "988_account_cloud_retirement.sql",
-    "989_pkm_answer_processing_runtime.sql",
-    "990_sandbox_owner_leases.sql"
+    "989_pkm_answer_processing_runtime.sql"
   ],
   "deferred_release_migrations": [
     {
