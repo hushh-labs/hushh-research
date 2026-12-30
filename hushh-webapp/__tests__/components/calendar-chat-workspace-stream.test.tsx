@@ -1,6 +1,7 @@
 import { fixture, resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { clearAgentChatHistoryCache } from "@/lib/agent/agent-chat-history-cache";
+import * as chatNavigation from "@/lib/agent/chat-navigation";
 import * as historyCache from "@/lib/agent/agent-chat-history-cache";
 import { requestOpenAgentConversation } from "@/lib/agent/agent-chat-turn-watch";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
@@ -471,10 +472,10 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     (turn as { forwardedProps?: { screenContext?: { waiting_card?: WaitingCard } } })?.forwardedProps?.screenContext?.waiting_card;
 
   /** Opens the real chat, sends one message, and answers it with these directives. */
-  async function plan(slots: Record<string, unknown>, refusal?: string, { payload = {}, directives, card = true, reads, hold: held, prompt = "Plan with Rowan and Menasri at 5" }: {
+  async function plan(slots: Record<string, unknown>, refusal?: string, { payload = {}, directives, card = true, reads, hold: held, stream, prompt = "Plan with Rowan and Menasri at 5" }: {
     payload?: Record<string, unknown>; directives?: Directive[]; card?: boolean;
     /** The server's reading of the second message. */
-    reads?: Reading; hold?: Promise<void>; prompt?: string;
+    reads?: Reading; hold?: Promise<void>; stream?: ReadableStream<Uint8Array>; prompt?: string;
   } = {}) {
     vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
     const turns: Array<Record<string, unknown>> = [];
@@ -489,6 +490,7 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
       if (path !== "agent-chat") return Response.json({});
       turns.push(JSON.parse(String(init?.body)));
       const turn = turns.length;
+      if (turn === 2 && stream) return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
       if (turn === 2) await held;
       const answer = turn === 2 && reads ? frame("client_directive", { id: "chat.answer_card", kind: "action", payload: {
         actionId: "chat.answer_card", slots: { cardId: reads.cardId ?? waitingCard(turns[1])?.card_id ?? "none",
@@ -524,6 +526,55 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
   }
 
   afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ["chat.start_new", "retry"], ["chat.switch_conversation", "retry"],
+    ["chat.start_new", "cancel"], ["chat.switch_conversation", "owner change"], ["chat.start_new", "vault lock"],
+  ] as const)("keeps %s retryable during a later stream until %s", async (actionId, outcome) => {
+    const open = vi.spyOn(chatNavigation, "openReviewedChat");
+    const info = vi.spyOn(morphyToast, "info");
+    const target = "24f2552b-73b3-4926-950f-ff0b895a9840";
+    const slots = actionId === "chat.start_new" ? { type: "chat.new" } : { type: "chat.switch", conversationId: target };
+    let channel!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { channel = controller; } });
+    const { turns, send, rerender } = await plan({}, undefined, {
+      card: false, stream, prompt: "Change chats", directives: [{ id: "switch", actionId, slots }],
+    });
+    const confirm = () => screen.getByTestId("specialist-directive-confirm");
+    const settled = () => waitFor(() => expect(screen.queryByRole("button", { name: "Stop One" })).toBeNull());
+    await screen.findByTestId("specialist-directive-confirm");
+    await settled();
+    await send("What else should I know?");
+    await waitFor(() => expect(turns).toHaveLength(2));
+    const push = (event: string, data: unknown) =>
+      channel.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+    act(() => {
+      push("start", { sessionId: turns[1]!.threadId });
+      push("message", { author: "one", content: { parts: [{ text: "Still answering" }] } });
+    });
+    await screen.findByText("Still answering", { exact: false });
+    expect(screen.getByRole("button", { name: "Stop One" })).toBeVisible();
+    await act(async () => { fireEvent.click(confirm()); });
+    expect(open).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith("Finish your current work before changing chats.");
+    expect(confirm()).toBeEnabled();
+    if (outcome === "cancel") fireEvent.click(screen.getByTestId("specialist-directive-cancel"));
+    act(() => { push("done", {}); channel.close(); });
+    await settled();
+    expect(open).not.toHaveBeenCalled();
+    if (outcome === "retry") {
+      const button = confirm();
+      await act(async () => { fireEvent.click(button); fireEvent.click(button); });
+      expect(open).toHaveBeenCalledOnce();
+      await expect(open.mock.results[0]!.value).resolves.toMatchObject({ status: "succeeded" });
+    } else if (outcome !== "cancel") {
+      if (outcome === "owner change") replaceOwner();
+      else lock();
+      await rerender();
+    }
+    await waitFor(() => expect(screen.queryByTestId("specialist-directive-confirm")).toBeNull());
+    expect(open).toHaveBeenCalledTimes(outcome === "retry" ? 1 : 0);
+  });
 
   it("sends once on the tap, says so, and picks the plan back up", async () => {
     const { turns, sent } = await plan({});

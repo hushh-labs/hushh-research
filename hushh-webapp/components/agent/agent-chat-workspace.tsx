@@ -8420,6 +8420,12 @@ export function AgentChatWorkspace({
   };
   const chatControlsRef = useRef(chatControls);
   chatControlsRef.current = chatControls;
+  const canChangeChat = () => chatChangeReady({
+    busy: chatControlsRef.current.busy,
+    conversationId: conversationIdRef.current,
+    hasDraft: Boolean(currentDraftRef.current.input || currentDraftRef.current.attachment),
+    queued: queuedPromptsRef.current.length,
+  });
 
   const offerRenameUndo = useCallback(
     (id: string, revision: string, current: () => boolean) => {
@@ -9562,11 +9568,16 @@ export function AgentChatWorkspace({
     let finished!: () => void;
     lastAppCardRunRef.current = new Promise<void>((resolve) => { finished = resolve; });
     updateRunningAppCards([...runningAppCardsRef.current, pending]);
+    let keepForRetry = false;
     try {
-      if (ahead) {
-        await ahead;
-        // It left the screen while it waited, so the tap no longer stands.
-        if (!isAppCardOpen(pending)) return "I didn’t run that action.";
+      if (ahead) await ahead;
+      if (!isAppCardOpen(pending)) return "I didn’t run that action.";
+      if (pending.event.actionId === "chat.start_new" || pending.event.actionId === "chat.switch_conversation") {
+        if (!cardChatOnScreen(pending.origin)) return "This review has expired.";
+        if (!canChangeChat()) {
+          keepForRetry = true;
+          return "Finish your current work before changing chats.";
+        }
       }
       const result = await pending.execute(selection);
       const ran = result.status === "succeeded" || result.status === "started";
@@ -9585,7 +9596,7 @@ export function AgentChatWorkspace({
       if (isAppCardOpen(pending)) addErrorMessage("The app could not complete the confirmed action.");
       return "The app could not complete the confirmed action.";
     } finally {
-      removeAppCard(pending);
+      if (!keepForRetry) removeAppCard(pending);
       updateRunningAppCards([...runningAppCardsRef.current].filter((card) => card !== pending));
       finished();
     }
@@ -10998,12 +11009,7 @@ export function AgentChatWorkspace({
 
       if (toolEvent.actionId === "chat.switch_conversation" || toolEvent.actionId === "chat.start_new") {
         const result = await openReviewedChat(chatNavigation(toolEvent.actionId, toolEvent.slots), {
-          ready: () => reviewIsCurrent() && chatChangeReady({
-            busy: chatControlsRef.current.busy,
-            conversationId: conversationIdRef.current,
-            hasDraft: Boolean(currentDraftRef.current.input || currentDraftRef.current.attachment),
-            queued: queuedPromptsRef.current.length,
-          }),
+          ready: () => reviewIsCurrent() && canChangeChat(),
           current: () => conversationIdRef.current,
           newDraft: (title) => {
             chatControlsRef.current.create();
@@ -19295,7 +19301,12 @@ export function AgentChatWorkspace({
         busy={runningAppCards.has(pending)}
         reviewPulse={reviewPulseState.active}
         reviewNudge={reviewPulseState.nudge}
-        onConfirm={async () => { await confirmAppActionCard(pending); }}
+        onConfirm={async () => {
+          const summary = await confirmAppActionCard(pending);
+          if (isAppCardOpen(pending) && cardChatOnScreen(pending.origin) && !runningAppCardsRef.current.has(pending)) {
+            toast.info(summary);
+          }
+        }}
         onCancel={() => {
           cancelAppActionCard(pending);
           noteCancelled(pending);
