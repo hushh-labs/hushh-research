@@ -733,7 +733,8 @@ for (const width of [390, 820, 1200]) {
         await expect(page.locator('[role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"]').first())
           .toHaveCSS("color", dark ? "rgb(145, 201, 255)" : "rgb(7, 85, 168)");
         await expect(banner.locator("h2")).toHaveCSS("font-size", "16px");
-        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(248, 250, 255)" : "rgb(23, 48, 66)");
+        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(248, 248, 251)" : "rgb(28, 35, 47)");
+        await expect(heroBanner.locator(":scope > div")).toHaveCSS("background-color", dark ? "rgb(27, 52, 43)" : "rgb(222, 244, 228)");
         await expect(banner.locator("p")).toHaveCSS("font-size", "14px");
         for (const line of ["h2", "p"]) await expect(banner.locator(line)).toHaveCSS("font-family", /Jakarta|Google Sans|sans-serif/i);
         const canvas = await page.locator("body").evaluate(body => getComputedStyle(body).backgroundColor);

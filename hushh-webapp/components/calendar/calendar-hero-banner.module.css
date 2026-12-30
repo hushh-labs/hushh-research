@@ -1,33 +1,22 @@
 .banner {
   container: calendar-banner / inline-size;
   min-width: 0;
-  color: #173042;
-  --banner-secondary: #495d6b;
-  --banner-link: #005db8;
+  color: #1c232f;
+  --banner-surface: #def4e4;
+  --banner-edge: #524b320d;
+  --banner-ink: #1d231e;
+  --banner-paper: #fffef9;
+  --banner-secondary: #515b6b;
+  --banner-link: #005cb6;
 }
 :global(.dark) .banner {
-  color: #f8faff;
-  --banner-secondary: #bcc9da;
-  --banner-link: #aedbff;
-}
-
-.banner[data-calendar-hero-banner="schedule"] {
-  --top: #d7f0ef; --sky: #ebf7ef; --floor: #c4ebe7;
-}
-.banner[data-calendar-hero-banner="invitations"] {
-  --top: #fce0d2; --sky: #fff2e2; --floor: #ffe7d9;
-}
-.banner[data-calendar-hero-banner="insights"] {
-  --top: #deddfb; --sky: #f1edff; --floor: #e2e3fd;
-}
-:global(.dark) .banner[data-calendar-hero-banner="schedule"] {
-  --top: #203949; --sky: #213644; --floor: #1c3344;
-}
-:global(.dark) .banner[data-calendar-hero-banner="invitations"] {
-  --top: #483337; --sky: #3e3038; --floor: #3b2d37;
-}
-:global(.dark) .banner[data-calendar-hero-banner="insights"] {
-  --top: #2b2e53; --sky: #2d3051; --floor: #262b48;
+  color: #f8f8fb;
+  --banner-surface: #1b342b;
+  --banner-edge: #fff1;
+  --banner-ink: #fcfaf4;
+  --banner-paper: #2a4137;
+  --banner-secondary: #c5c9d4;
+  --banner-link: #a5d1ff;
 }
 
 .mast {
@@ -37,7 +26,8 @@
   column-gap: clamp(15px, 3.6cqi, 30px);
   min-height: clamp(132px, 19cqi, 148px);
   padding: 12px clamp(18px, 3.6cqi, 28px) 12px clamp(16px, 3cqi, 24px);
-  background: linear-gradient(180deg, var(--top), var(--sky) 62%, var(--floor));
+  background: var(--banner-surface);
+  box-shadow: 0 0 0 1px var(--banner-edge);
   border-radius: 19px;
 }
 
