@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { CalendarDays, ChevronDown, ChevronRight, ChevronUp, Clock, Plus, RefreshCw } from "@/components/icons";
+import { CalendarAgentIcon, CalendarDays, ChevronDown, ChevronRight, ChevronUp, Clock, Plus, RefreshCw } from "@/components/icons";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
@@ -17,7 +17,7 @@ import type { BriefState } from "./use-schedule-brief";
 import type { CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary, CalendarOpening, GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { calendarDate, meetingProvider } from "./calendar-schedule-presentation";
 import { CalendarDateDialog, CalendarDateTrigger } from "./calendar-date-dialog";
-import { CalendarBannerCount, CalendarBannerHoliday, CalendarBannerSummary, CalendarBannerToday, CalendarHeroBanner } from "./calendar-hero-banner";
+import { CalendarBannerCount, CalendarBannerHoliday, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
 import heroStyles from "./calendar-hero-banner.module.css";
 import { CalendarDayTimeline, CalendarDayTimelineSkeleton } from "./calendar-day-timeline";
 import { CalendarOverlapCard, overlapClusters, type KeepMeeting } from "./calendar-overlap-cards";
@@ -338,7 +338,6 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
     <section ref={sheet} className={styles.sheet} aria-labelledby="schedule-heading">
       <CalendarHeroBanner kind="schedule"
         trailing={<h2 id="schedule-heading" className={heroStyles.trailingGroup}>
-          {away ? <CalendarBannerToday onClick={goToday} /> : null}
           <CalendarDateTrigger size="title" disabled={props.disabled} onClick={() => setPicking(true)}>
             <time dateTime={date.slice(0, 7)}>{dateText(date, { month: "short", year: "numeric" })}</time>
           </CalendarDateTrigger>
@@ -353,7 +352,13 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
         : period === "week" ? <WeekBoard date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} onOpenEvent={(event, trigger) => props.onOpenEvent(event, trigger)} onOpenGroup={props.onOpenGroup} /> : null}
       {period !== "free" ? <header className={styles.dateHeader}>
         <h2>{date === today ? "Today's schedule" : dateText(date, { weekday: "long", day: "numeric", month: "long" })}</h2>
-
+        {away ? <button type="button" className={styles.todayAction} data-calendar-today={today} onClick={goToday}>
+          <span className={styles.todayIcon} aria-hidden="true">
+            <CalendarAgentIcon size={32} color="currentColor" />
+            <span>{Number(today.slice(-2))}</span>
+          </span>
+          Today
+        </button> : null}
       </header> : null}
       {props.rangeError && !props.range ? <div className={styles.state} data-tone="warn" role="status"><p>Booked days could not be checked.</p></div> : null}
       {!board && period !== "free" ? addButton : null}

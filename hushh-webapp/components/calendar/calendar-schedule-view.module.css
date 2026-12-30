@@ -76,12 +76,30 @@
 .scopeOption strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .scopeOption small { display: block; color: var(--s-muted); }
 
-.dateHeader { display: flex; justify-content: flex-start; align-items: center; gap: .5rem 1rem; flex-wrap: wrap; padding-block: .75rem .5rem; }
+.dateHeader { display: flex; justify-content: space-between; align-items: center; min-height: 44px; gap: .5rem; }
 .dateHeader h2 {
+  min-width: 0; text-wrap: balance; overflow-wrap: anywhere;
   --foundation-title2-size: var(--one-type-title-size); --foundation-title2-line: 22px; --foundation-title2-weight: 700; --foundation-title2-tracking: 0;
   --foundation-title3-size: var(--one-type-title-size); --foundation-title3-line: 22px; --foundation-title3-weight: 700; --foundation-title3-tracking: 0;
   --foundation-headline-size: var(--one-type-title-size); --foundation-headline-line: 22px; --foundation-headline-weight: 700; --foundation-headline-tracking: 0;
   margin: 0; color: var(--s-ink); font-family: var(--font-app-body), Inter, sans-serif;
+}
+
+.dateHeader .todayAction {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px;
+  min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: transparent;
+  color: var(--app-accent-deep, var(--s-link)); font-size: var(--one-type-label-size, 14px);
+  font-weight: 600; line-height: 20px; cursor: pointer;
+}
+:global(.dark) .dateHeader .todayAction { color: var(--app-accent-bright, var(--s-link)); }
+.dateHeader .todayAction:hover { text-decoration: underline; text-underline-offset: 3px; }
+.dateHeader .todayAction:active { opacity: .65; }
+/* Centre the day below the binding of the 32px CalendarBlank icon. */
+.todayIcon { position: relative; display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; }
+.todayIcon svg { width: 100%; height: 100%; }
+.todayIcon span {
+  position: absolute; inset: 12px 0 6px; text-align: center; font-size: 12px; line-height: 14px;
+  font-variant-numeric: tabular-nums; font-weight: 700;
 }
 
 /* Day strip and month grid */
@@ -122,8 +140,8 @@
 .outside .number { color: var(--s-muted); font-weight: 450; }
 .past:not([aria-pressed="true"]) { opacity: .55; }
 .past:not([aria-pressed="true"]):hover { opacity: .9; }
-.month .booked .number::after, .openStrip .booked .number::after { content: ""; position: absolute; bottom: 2px; left: calc(50% - 2px); width: 4px; height: 4px; border-radius: 50%; background: var(--s-selected); }
-.openStrip .date[aria-pressed="true"] .number::after, .month .date[aria-pressed="true"] .number::after { background: currentColor; }
+.month .booked .number::after { content: ""; position: absolute; bottom: 2px; left: calc(50% - 2px); width: 4px; height: 4px; border-radius: 50%; background: var(--s-selected); }
+.month .date[aria-pressed="true"] .number::after { background: currentColor; }
 .monthDay { padding-block: 7px 10px; color: var(--s-muted); font-size: var(--one-type-caption-size); }
 
 /* Week board */
