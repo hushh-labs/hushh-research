@@ -2083,58 +2083,41 @@ def test_reset_account_requires_vault_owner_token():
     assert response.status_code == 401
 
 
-def test_reset_account_returns_reset_payload(monkeypatch):
-    async def _mock_reset(self, user_id: str):
-        assert user_id == "user_123"
-        return {
-            "success": True,
-            "account_deleted": False,
-            "account_reset": True,
-            "details": {"onboarding_reset": True},
-        }
+@pytest.mark.parametrize(
+    ("result", "status", "code"),
+    [
+        ({"success": True, "account_reset": True}, 200, None),
+        (
+            {"success": False, "error_code": PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE},
+            409,
+            PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE,
+        ),
+        ({"success": False, "error_code": "account_reset_failed"}, 500, "ACCOUNT_RESET_FAILED"),
+    ],
+)
+def test_reset_account_answers_with_a_code_the_app_can_act_on(monkeypatch, result, status, code):
+    async def _mock_reset(self, user_id, operation_id, *, bank_access_tokens):
+        assert (user_id, operation_id) == ("user_123", "operation")
+        assert bank_access_tokens == ["access-sandbox-1"]  # Anything malformed is dropped.
+        return result
 
     app = _build_app()
     app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "user_123"}
     monkeypatch.setattr(AccountService, "reset_account", _mock_reset)
 
-    client = TestClient(app)
-    response = client.post("/api/account/reset")
+    response = TestClient(app).post(
+        "/api/account/reset",
+        json={
+            "operation_id": "operation",
+            "confirmation": "erase_vault_and_data",
+            "bank_access_tokens": ["access-sandbox-1", "bad token", 7],
+        },
+    )
 
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["success"] is True
-    assert payload["account_deleted"] is False
-    assert payload["account_reset"] is True
-
-
-def test_reset_account_maps_failure_to_500(monkeypatch):
-    async def _mock_reset(self, user_id: str):
-        assert user_id == "user_123"
-        return {"success": False, "error": "account_reset_failed"}
-
-    app = _build_app()
-    app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "user_123"}
-    monkeypatch.setattr(AccountService, "reset_account", _mock_reset)
-
-    client = TestClient(app)
-    response = client.post("/api/account/reset")
-
-    assert response.status_code == 500
-    assert response.json()["detail"] == "Account reset failed"
-
-
-def test_reset_account_asks_for_the_owners_cloud_to_go_first(monkeypatch):
-    async def _mock_reset(self, user_id: str):
-        return {"success": False, "error_code": PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE}
-
-    app = _build_app()
-    app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "user_123"}
-    monkeypatch.setattr(AccountService, "reset_account", _mock_reset)
-
-    response = TestClient(app).post("/api/account/reset")
-
-    assert response.status_code == 409
-    assert response.json()["detail"]["code"] == PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE
+    assert response.status_code == status
+    assert response.headers["cache-control"] == "private, no-store"
+    if code:
+        assert response.json()["detail"]["code"] == code
 
 
 # --- Delete-order V2: the pod is deprovisioned FIRST, the row deleted LAST --------

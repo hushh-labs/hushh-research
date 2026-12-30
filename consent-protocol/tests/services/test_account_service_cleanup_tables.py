@@ -59,6 +59,15 @@ def _legacy_table_exists(_conn, table):
 def _without_private_agent(monkeypatch, service):
     """These doubles own no agent; its refusal and erasure have PostgreSQL tests."""
     monkeypatch.setattr(service, "_delete_personal_agent_state", lambda *_a, **_k: [])
+    # The proof and its receipt also have PostgreSQL tests.
+    from hushh_mcp.services import account_reset_proof as proof
+
+    monkeypatch.setattr(proof, "read_reset_receipt", lambda *_a: None)
+    monkeypatch.setattr(proof, "require_reset_proof", lambda *_a: None)
+    monkeypatch.setattr(proof, "read_recent_receipts", lambda *_a: [])
+
+
+RESET_OPERATION = "00000000-0000-4000-8000-000000000001"
 
 
 def _assert_wallet_grants_erased_before_sources(conn):
@@ -970,7 +979,7 @@ async def test_reset_account_clears_data_but_keeps_account_spine(monkeypatch):
     _without_private_agent(monkeypatch, service)
 
     with patch("hushh_mcp.services.account_service.get_db_connection", return_value=_db(conn)):
-        result = await service.reset_account(user_id)
+        result = await service.reset_account(user_id, RESET_OPERATION)
 
     assert result["success"] is True
     assert result["account_deleted"] is False
@@ -1209,7 +1218,7 @@ def test_owned_circle_cleanup_preserves_relationship_order(monkeypatch):
 async def test_reset_account_returns_failure_on_error(monkeypatch):
     service = AccountService()
 
-    def _boom(_conn, _user_id, _results):
+    def _boom(_conn, _user_id, _results, **_options):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(service, "_clear_user_data_tables", _boom)
@@ -1217,7 +1226,7 @@ async def test_reset_account_returns_failure_on_error(monkeypatch):
 
     conn = MagicMock()
     with patch("hushh_mcp.services.account_service.get_db_connection", return_value=_db(conn)):
-        result = await service.reset_account("user_reset_err")
+        result = await service.reset_account("user_reset_err", RESET_OPERATION)
 
     assert result["success"] is False
     assert result["account_reset"] is False
@@ -1454,7 +1463,7 @@ async def test_reset_account_demotes_system_circle_before_deleting_it(monkeypatc
     )
 
     with patch("hushh_mcp.services.account_service.get_db_connection", return_value=_db(conn)):
-        result = await service.reset_account("user_with_system_circle")
+        result = await service.reset_account("user_with_system_circle", RESET_OPERATION)
 
     assert result["success"] is True
     assert result["account_reset"] is True

@@ -2,16 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
-from unittest.mock import AsyncMock
+import time
 
+import httpx
 import pytest
+from fastapi import FastAPI
 
-from hushh_mcp.services import account_personal_agent_erasure as agent_erasure
+from api.routes import account as account_routes
+from api.routes.one.pod_prefix_storage_gateway import set_storage_gateway_overrides_for_tests
+from hushh_mcp.consent.token import issue_token
+from hushh_mcp.constants import ConsentScope
+from hushh_mcp.integrations.plaid import PlaidHttpClient
+from hushh_mcp.services import account_reset_cleanup as cleanup
+from hushh_mcp.services import account_reset_proof as proof
 from hushh_mcp.services.account_personal_agent_erasure import (
     PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE,
 )
 from hushh_mcp.services.account_service import AccountService
+from hushh_mcp.services.pod_commit_log import LocalObjectStore
+from hushh_mcp.services.pod_files.contracts import FilesRefused
+from hushh_mcp.services.shared_files import erasure, registry
 from hushh_mcp.services.vault_keys_service import VaultKeysService
 from tests.helpers.phone_conflict_browser import OWNERS, PHONE
 from tests.helpers.phone_transfer_postgres import database_url as database_url
@@ -28,7 +40,7 @@ POOLED = {
 
 
 @pytest.fixture
-async def account(db, monkeypatch):
+async def account(db, monkeypatch, tmp_path):
     """An established owner with a pooled agent and rows only a cascade reaches."""
     async with db.pool.acquire() as conn:
         await conn.execute("""
@@ -54,6 +66,12 @@ async def account(db, monkeypatch):
             run_id int REFERENCES a_capability_runs(id) ON DELETE RESTRICT);
           CREATE TABLE IF NOT EXISTS shared_history(id int,
             actor_user_id text REFERENCES actor_profiles(user_id) ON DELETE SET NULL);
+          CREATE TABLE IF NOT EXISTS personal_agent_deletion_tombstones(id bigserial PRIMARY KEY,
+            hushh_id text NOT NULL, external_agent_id text, status text NOT NULL,
+            created_at timestamptz DEFAULT now(), metadata jsonb);
+          CREATE TABLE IF NOT EXISTS consumer_mcp_connections(user_id text);
+          ALTER TABLE internal_access_events ADD COLUMN IF NOT EXISTS expires_at bigint;
+          TRUNCATE personal_agent_deletion_tombstones, consumer_mcp_connections;
           TRUNCATE vault_key_wrappers, calendar_event_index, a_capability_runs, shared_history,
             personal_agent_registry;
         """)
@@ -65,6 +83,7 @@ async def account(db, monkeypatch):
             await conn.execute("INSERT INTO a_capability_runs VALUES($1,$2)", number, uid)
             await conn.execute("INSERT INTO calendar_event_index VALUES($1,$2)", uid, number)
             await conn.execute("INSERT INTO shared_history VALUES($1,$2)", number, uid)
+            await conn.execute("INSERT INTO consumer_mcp_connections VALUES($1)", uid)
         await conn.execute(
             """INSERT INTO personal_agent_registry
                (user_id,hushh_id,status,backend,deployment_target,backend_metadata)
@@ -73,10 +92,70 @@ async def account(db, monkeypatch):
             OLD_AGENT,
             json.dumps(POOLED),
         )
-    purge = AsyncMock(return_value=1)
-    monkeypatch.setattr(agent_erasure, "purge_pooled_ace_storage_prefixes_best_effort", purge)
-    db.purge = purge
-    return db
+        # A real unlock stamped the first owner here; the second never opened a vault.
+        await conn.execute(
+            "UPDATE vault_keys SET environment_enrolled_at=now() WHERE user_id=$1", OWNER
+        )
+
+    async def pool():
+        return db.pool
+
+    monkeypatch.setattr(registry, "get_pool", pool)
+    db.store = LocalObjectStore(tmp_path)
+    await db.store.put(f"pods/{OLD_AGENT}/memory.enc", b"cipher")
+    set_storage_gateway_overrides_for_tests(store_factory=lambda: db.store)
+    db.banks_removed = []
+
+    async def remove_item(_self, path, payload):
+        db.banks_removed.append((path, payload["access_token"]))
+        return {}
+
+    monkeypatch.setattr(PlaidHttpClient, "post", remove_item)
+    yield db
+    set_storage_gateway_overrides_for_tests()
+
+
+async def _reset(owner=OWNER, **extra):
+    service = AccountService()
+    prepared = await asyncio.to_thread(service.prepare_reset, owner)
+    assert prepared["success"] is True, prepared
+    return await service.reset_account(owner, prepared["operation_id"], **extra)
+
+
+async def _sign_in(db, owner=OWNER):
+    """A client holding a real owner token, admitted by the real authorization."""
+    token = issue_token(owner, "self", ConsentScope.VAULT_OWNER)
+    async with db.pool.acquire() as conn:
+        await conn.execute(
+            """INSERT INTO internal_access_events
+               (token_id,user_id,agent_id,scope,action,issued_at,expires_at)
+               VALUES($1,$2,'self','vault.owner','CONSENT_GRANTED',$3,$4)""",
+            token.token,
+            owner,
+            token.issued_at,
+            token.expires_at,
+        )
+    app = FastAPI()
+    app.include_router(account_routes.router)
+    app.dependency_overrides[account_routes.require_firebase_auth_read_only] = lambda: owner
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test/api/account",
+        headers={"Authorization": f"Bearer {token.token}"},
+    )
+
+
+async def _agent(db, owner=OWNER):
+    async with db.pool.acquire() as conn:
+        return await conn.fetchrow("SELECT * FROM personal_agent_registry WHERE user_id=$1", owner)
+
+
+async def _assert_untouched(db):
+    for table in ("pkm_data", "vault_key_wrappers", "consumer_mcp_connections"):
+        assert OWNER in await _owners(db, table), table
+    assert (await _agent(db))["hushh_id"] == OLD_AGENT
+    assert await db.store.get(f"pods/{OLD_AGENT}/memory.enc") == b"cipher"
+    assert db.banks_removed == []
 
 
 async def _owners(db, table, column="user_id"):
@@ -86,11 +165,17 @@ async def _owners(db, table, column="user_id"):
 
 
 async def test_reset_leaves_only_the_sign_in_and_a_new_vault_to_create(account):
-    result = await AccountService().reset_account(OWNER)
+    result = await _reset()
     assert result["success"] is True and result["account_reset"] is True
 
     # RESTRICT between two attached tables must not stop either from clearing.
-    for table in ("vault_key_wrappers", "a_capability_runs", "calendar_event_index", "pkm_data"):
+    for table in (
+        "vault_key_wrappers",
+        "a_capability_runs",
+        "calendar_event_index",
+        "pkm_data",
+        "consumer_mcp_connections",
+    ):
         owners = await _owners(account, table)
         assert OWNER not in owners and OTHER in owners, table
     # Shared history another person still reads is not this owner's to erase.
@@ -146,7 +231,7 @@ async def test_reset_erases_what_the_owner_earned_but_never_a_friends_credit_or_
         await conn.execute("INSERT INTO hashcoin_wallets VALUES(1,$1),(2,$1)", OWNER)
         await conn.execute("INSERT INTO hashcoin_ledger_entries VALUES(2)")
 
-    assert (await AccountService().reset_account(OWNER))["success"] is True
+    assert (await _reset())["success"] is True
 
     async with account.pool.acquire() as conn:
         relationships = await conn.fetch("SELECT id FROM one_referral_relationships")
@@ -157,25 +242,196 @@ async def test_reset_erases_what_the_owner_earned_but_never_a_friends_credit_or_
     assert [row["wallet_id"] for row in wallets] == [2]
 
 
-async def test_reset_never_returns_to_the_old_private_agent(account):
-    assert (await AccountService().reset_account(OWNER))["success"] is True
+async def test_reset_does_not_invent_a_phone_exemption(account):
+    assert (await _reset(OTHER))["success"] is True
     async with account.pool.acquire() as conn:
-        row = await conn.fetchrow("SELECT * FROM personal_agent_registry WHERE user_id=$1", OWNER)
-    assert row["hushh_id"].startswith("ha1_") and row["hushh_id"] != OLD_AGENT
-    assert row["status"] == "unprovisioned" and row["backend"] is None
-    account.purge.assert_awaited_once_with([OLD_AGENT])
+        vault = await conn.fetchrow("SELECT * FROM vault_keys WHERE user_id=$1", OTHER)
+    assert VaultKeysService._serialize_user_entry(dict(vault))["phoneMandateExempt"] is False
 
 
-async def test_reset_refuses_and_keeps_everything_while_the_owners_cloud_runs(account):
+async def test_repeated_resets_never_return_to_an_earlier_private_agent(account):
+    seen = {OLD_AGENT}
+    for _ in range(3):  # The second and third run before any agent exists again.
+        assert (await _reset())["success"] is True
+        agent = await _agent(account)
+        assert agent["status"] == "unprovisioned" and agent["backend"] is None
+        assert agent["hushh_id"].startswith("ha1_") and agent["hushh_id"] not in seen
+        seen.add(agent["hushh_id"])
+    assert await account.store.get(f"pods/{OLD_AGENT}/memory.enc") is None
+
+
+async def test_failed_purge_is_reported_and_finished_by_the_cleanup_worker(account, monkeypatch):
+    async def unavailable(_key):
+        raise OSError("synthetic storage outage")
+
+    with monkeypatch.context() as outage:
+        outage.setattr(account.store, "delete", unavailable)
+        result = await _reset()
+    assert result["success"] is True and result["cleanup"]["private_agent"] == "pending"
+    assert await account.store.get(f"pods/{OLD_AGENT}/memory.enc") == b"cipher"
+
+    monkeypatch.setattr(cleanup, "_RETRY_SECONDS", -1)
+    await cleanup.drain_agent_storage_purges()
+    assert await account.store.get(f"pods/{OLD_AGENT}/memory.enc") is None
+    async with account.pool.acquire() as conn:
+        rows = await conn.fetch("SELECT hushh_id,status FROM personal_agent_deletion_tombstones")
+    assert [tuple(row) for row in rows] == [(OLD_AGENT, "storage_purged")]
+
+
+async def test_an_older_app_cannot_erase_the_vault(account):
+    async with await _sign_in(account) as client:
+        for body in (None, {}, {"operation_id": "x"}, {"confirmation": proof.RESET_CONFIRMATION}):
+            refused = await client.post("/reset", json=body)
+            assert refused.status_code == 409
+            assert refused.json()["detail"]["code"] == proof.RESET_CONFIRMATION_REQUIRED
+    await _assert_untouched(account)
+
+
+async def test_a_proof_works_once_for_one_owner_and_one_vault(account, monkeypatch):
+    async with await _sign_in(account) as client, await _sign_in(account, OTHER) as other:
+        prepared = (await client.post("/reset/prepare")).json()
+        body = {
+            "operation_id": prepared["operation_id"],
+            "confirmation": proof.RESET_CONFIRMATION,
+            "bank_access_tokens": ["access-sandbox-1"],
+        }
+        stolen = await other.post("/reset", json=body)
+        assert stolen.json()["detail"]["code"] == proof.RESET_CONFIRMATION_REQUIRED
+
+        with monkeypatch.context() as later:
+            later.setattr(proof, "_now_ms", lambda: prepared["expires_at"])
+            expired = await client.post("/reset", json=body)
+        assert expired.json()["detail"]["code"] == proof.RESET_CONFIRMATION_EXPIRED
+
+        async with account.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE vault_keys SET vault_key_hash='another-vault' WHERE user_id=$1", OWNER
+            )
+        changed = await client.post("/reset", json=body)
+        assert changed.json()["detail"]["code"] == proof.RESET_VAULT_CHANGED
+        await _assert_untouched(account)
+
+        body["operation_id"] = (await client.post("/reset/prepare")).json()["operation_id"]
+        first = await client.post("/reset", json=body)
+        assert first.status_code == 200 and first.json()["cleanup"]["banks"] == "complete"
+        assert account.banks_removed == [("/item/remove", "access-sandbox-1")]
+
+        # The erased vault's token is over, on this device and every other one.
+        assert (await client.post("/reset/prepare")).status_code == 401
+        receipt = await client.get(f"/reset/{body['operation_id']}")
+        assert receipt.json()["completed_at"] == first.json()["completed_at"]
+    assert OTHER in await _owners(account, "vault_key_wrappers")
+
+    # A late retry after a new vault exists returns the first outcome and erases nothing.
     async with account.pool.acquire() as conn:
         await conn.execute(
-            """UPDATE personal_agent_registry SET backend='gcp', deployment_target='user_gcp',
-               user_cloud_project='owner-project', backend_metadata='{}' WHERE user_id=$1""",
+            "UPDATE vault_keys SET vault_status='active',vault_key_hash='new' WHERE user_id=$1",
             OWNER,
         )
-    result = await AccountService().reset_account(OWNER)
-    assert result["success"] is False
-    assert result["error_code"] == PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE
-    assert OWNER in await _owners(account, "pkm_data")
+        await conn.execute("INSERT INTO vault_key_wrappers VALUES($1,'passphrase')", OWNER)
+    async with await _sign_in(account) as client:
+        replay = await client.post("/reset", json=body)
+    assert replay.json()["completed_at"] == first.json()["completed_at"]
     assert OWNER in await _owners(account, "vault_key_wrappers")
-    account.purge.assert_not_awaited()
+    assert len(account.banks_removed) == 1
+
+
+async def test_two_devices_confirming_together_reset_once(account):
+    service = AccountService()
+    operation = (await asyncio.to_thread(service.prepare_reset, OWNER))["operation_id"]
+    results = await asyncio.gather(*(service.reset_account(OWNER, operation) for _ in range(2)))
+    assert [result["success"] for result in results] == [True, True]
+    assert len({result["completed_at"] for result in results}) == 1
+    assert sum(1 for result in results if result.get("replayed")) == 1
+
+
+async def test_a_device_cannot_write_back_setup_it_read_before_the_reset(account):
+    read_at = int(time.time() * 1000) - 1
+    assert (await _reset())["success"] is True
+    service = VaultKeysService()
+    with pytest.raises(ValueError, match="account reset since read"):
+        await service.update_pre_vault_state(
+            user_id=OWNER, setup_completed=True, expected_setup_state_updated_at=read_at
+        )
+    async with account.pool.acquire() as conn:
+        row = await conn.fetchrow("SELECT * FROM vault_keys WHERE user_id=$1", OWNER)
+    assert row["setup_completed"] is False
+
+
+@pytest.mark.parametrize("cause", ["cloud", "upload"])
+async def test_a_refused_reset_keeps_files_banks_and_data(account, monkeypatch, cause):
+    async with account.pool.acquire() as conn:
+        await conn.execute(
+            """INSERT INTO shared_files_storage(user_id,bucket,prefix,writes)
+               VALUES($1,'synthetic-bucket',$2,$3::jsonb)""",
+            OWNER,
+            registry.owner_prefix(OWNER),
+            json.dumps({"op": {"state": "inflight"}} if cause == "upload" else {}),
+        )
+
+    async def settled(_row):
+        return None
+
+    async def never(*_args):
+        raise AssertionError("a refused reset must not erase stored files")
+
+    monkeypatch.setattr("hushh_mcp.services.shared_files.reconciliation.reconcile", settled)
+    monkeypatch.setattr(erasure, "erase_objects", never)
+    async with await _sign_in(account) as client:
+        prepared = (await client.post("/reset/prepare")).json()
+        if cause == "cloud":  # Set up after confirming, so only the reset can see it.
+            async with account.pool.acquire() as conn:
+                await conn.execute(
+                    """UPDATE personal_agent_registry SET backend='gcp',
+                       deployment_target='user_gcp', user_cloud_project='owner-project',
+                       backend_metadata='{}' WHERE user_id=$1""",
+                    OWNER,
+                )
+        refused = await client.post(
+            "/reset",
+            json={
+                "operation_id": prepared["operation_id"],
+                "confirmation": proof.RESET_CONFIRMATION,
+                "bank_access_tokens": ["access-sandbox-1"],
+            },
+        )
+        assert refused.status_code == 409
+        assert refused.json()["detail"]["code"] == (
+            PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE
+            if cause == "cloud"
+            else proof.RESET_FILES_PENDING
+        )
+        if cause == "cloud":  # And the next attempt is refused before confirming.
+            again = await client.post("/reset/prepare")
+            assert again.json()["detail"]["code"] == PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE
+    await _assert_untouched(account)
+    assert (await registry.resource(OWNER))["state"] == "active"
+
+
+async def test_files_are_erased_last_and_an_unfinished_batch_keeps_the_vault(account, monkeypatch):
+    async with account.pool.acquire() as conn:
+        await conn.execute(
+            """INSERT INTO shared_files_storage(user_id,bucket,prefix,bucket_admission)
+               VALUES($1,'synthetic-bucket',$2,'{}'::jsonb)""",
+            OWNER,
+            registry.owner_prefix(OWNER),
+        )
+
+    async def unfinished(*_args):
+        raise FilesRefused("FILES_ERASURE_IN_PROGRESS", 409)
+
+    async def finished(*_args):
+        # Still uncommitted here, so a failure now would keep every row.
+        assert OWNER in await _owners(account, "pkm_data")
+        return {}
+
+    monkeypatch.setattr(erasure, "GcsObjectStore", lambda _bucket: object())
+    monkeypatch.setattr(erasure, "erase_objects", unfinished)
+    first = await _reset(bank_access_tokens=["access-sandbox-1"])
+    assert first["success"] is False and first["error_code"] == proof.RESET_FILES_PENDING
+    await _assert_untouched(account)
+
+    monkeypatch.setattr(erasure, "erase_objects", finished)
+    assert (await _reset())["success"] is True
+    assert OWNER not in await _owners(account, "pkm_data")
+    assert OWNER not in await _owners(account, "shared_files_storage")
