@@ -21,22 +21,14 @@ from . import bucket_admission, registry
 from .erasure_objects import erase_objects
 
 
-def _has_unsettled_writes(row: dict[str, Any] | None) -> bool:
-    writes = row["writes"] if row else None
-    return bool(json.loads(writes) if isinstance(writes, str) else writes)
-
-
-async def erase(owner: str, *, refuse_unsettled: bool = False) -> dict[str, Any] | None:
-    """Erase the library. ``refuse_unsettled`` refuses a pending upload before the
-    fence, so a refused reset leaves the library usable; a deletion fences first."""
+async def erase(owner: str, *, library_id: str | None = None) -> dict[str, Any] | None:
+    """Erase the library. With ``library_id``, only that one: another is left alone."""
     from .reconciliation import reconcile  # noqa: PLC0415
 
     observed = await registry.resource(owner)
-    if observed:
+    if observed and library_id in {None, str(observed["library_id"])}:
         await reconcile(observed)
-        if refuse_unsettled and _has_unsettled_writes(await registry.resource(owner)):
-            raise FilesRefused("FILES_ERASURE_WAITING_FOR_WRITES", 409)
-    row = await registry.fence(owner)
+    row = await registry.fence(owner, library_id=library_id)
     if row is None:
         return None
     if row["user_id"] != owner or row["prefix"] != registry.owner_prefix(owner):
@@ -83,7 +75,6 @@ async def erase_if_present(
     user_id: str,
     *,
     backend_only: bool,
-    refuse_unsettled: bool = False,
     table_exists: Callable[[Connection, str], bool],
     connection_factory: Callable[[], AbstractContextManager[Connection]],
 ) -> dict[str, Any] | None:
@@ -111,7 +102,7 @@ async def erase_if_present(
             "account_deleted": False,
         }
     try:
-        await erase(user_id, refuse_unsettled=refuse_unsettled)
+        await erase(user_id)
     except FilesRefused as exc:
         return {
             "success": False,
