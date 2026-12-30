@@ -1,9 +1,15 @@
 /* Streamlined Profile Email updates panel aligned to Profile Account tokens
-   (--one-type-*, --account-*, --settings-row-px, --app-accent-*).
+   (--one-type-*, --account-*, --settings-row-px, --app-accent-*, --morphy-spring-*).
    Flat inset rows inside the parent SettingsGroup card — zero card-in-a-card
-   boxes, one shared horizontal rail, and compact native-feel controls. */
+   boxes, one shared horizontal rail, >=44px hit boxes on all interactive
+   controls, and concentric trigger radii derived from the 17px Account card. */
 
 .panel {
+  --email-row-inset: var(--settings-row-px, 12px);
+  --email-control-radius: max(
+    5px,
+    calc(var(--settings-group-radius, 17px) - var(--email-row-inset))
+  );
   display: block;
   width: 100%;
   font-family: var(--font-app-body);
@@ -16,15 +22,15 @@
 .alertRow,
 .saveRow {
   position: relative;
-  padding-inline: var(--settings-row-px, 16px);
+  padding-inline: var(--email-row-inset);
 }
 
 .insetDivider::before {
   content: "";
   position: absolute;
   top: 0;
-  left: var(--settings-row-px, 16px);
-  right: var(--settings-row-px, 16px);
+  left: var(--email-row-inset);
+  right: var(--email-row-inset);
   height: 1px;
   background: var(--account-hair, var(--app-separator));
   pointer-events: none;
@@ -35,7 +41,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 52px;
+  min-height: 54px;
   padding-block: 10px;
 }
 
@@ -54,6 +60,7 @@
   font-weight: var(--one-type-label-weight);
   line-height: var(--one-type-label-line);
   letter-spacing: var(--one-type-label-tracking);
+  cursor: pointer;
 }
 
 .rowDescription {
@@ -82,12 +89,12 @@
 }
 
 .section {
-  padding-block: 10px 12px;
+  padding-block: 8px 6px;
 }
 
 .sectionLabel {
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: 2px;
   color: var(--account-muted, var(--muted-foreground));
   font-family: var(--font-app-body);
   font-size: var(--one-type-caption-size);
@@ -99,11 +106,39 @@
 .chipGroup {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  column-gap: 6px;
+  row-gap: 0;
 }
 
+/* 44px minimum touch-target hit box with a compact 30px visual pill inside
+   so chips stay comfortable to tap on mobile without visual bloat. */
 .chip {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.chip:focus-visible {
+  outline: none;
+}
+
+.chip:focus-visible .chipPill {
+  outline: 2px solid var(--app-focus-ring, var(--app-accent-ring));
+  outline-offset: 2px;
+}
+
+.chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.chipPill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -119,42 +154,30 @@
   font-weight: var(--one-type-action-weight);
   line-height: var(--one-type-action-line);
   letter-spacing: var(--one-type-action-tracking);
-  cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease;
+  transition-property: background-color, border-color, color;
+  transition-duration: var(--morphy-spring-default-duration);
+  transition-timing-function: var(--morphy-spring-default-ease);
 }
 
-.chip:hover:not(:disabled) {
+.chip:hover:not(:disabled) .chipPill {
   border-color: color-mix(in srgb, var(--app-accent) 42%, var(--app-separator));
   color: var(--account-ink, var(--foreground));
 }
 
-.chip:focus-visible {
-  outline: 2px solid var(--app-focus-ring, var(--app-accent-ring));
-  outline-offset: 1px;
-}
-
-.chip:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.chipSelected {
+.chipPillSelected {
   border-color: var(--app-accent-border);
   background: var(--app-accent-surface);
   color: var(--app-accent-deep);
 }
 
-.chipSelected:hover:not(:disabled) {
+.chip:hover:not(:disabled) .chipPillSelected {
   border-color: var(--app-accent-border);
   background: var(--app-accent-surface-strong, var(--app-accent-surface));
   color: var(--app-accent-deep);
 }
 
-:global(.dark) .chipSelected,
-:global(.dark) .chipSelected:hover:not(:disabled) {
+:global(.dark) .chipPillSelected,
+:global(.dark) .chip:hover:not(:disabled) .chipPillSelected {
   color: var(--app-accent-bright);
 }
 
@@ -165,7 +188,8 @@
 }
 
 .helperCopy {
-  margin-top: 8px;
+  margin-top: 4px;
+  margin-bottom: 4px;
   color: var(--account-muted, var(--muted-foreground));
   font-family: var(--font-app-body);
   font-size: var(--one-type-caption-size);
@@ -180,8 +204,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  min-height: 50px;
-  padding-block: 9px;
+  min-height: 58px;
+  padding-block: 7px;
 }
 
 .controlLabel {
@@ -201,11 +225,11 @@
   width: auto !important;
   min-width: 132px;
   max-width: 100%;
-  height: 34px !important;
-  min-height: 34px !important;
+  height: 44px !important;
+  min-height: 44px !important;
   padding: 0 10px 0 11px !important;
   border: 1px solid color-mix(in srgb, var(--account-hair, var(--app-separator)) 85%, transparent) !important;
-  border-radius: 10px !important;
+  border-radius: var(--email-control-radius) !important;
   background: var(--app-neutral-fill, var(--app-secondary-surface)) !important;
   color: var(--account-ink, var(--foreground)) !important;
   font-family: var(--font-app-body) !important;
@@ -214,9 +238,9 @@
   line-height: 1 !important;
   letter-spacing: var(--one-type-action-tracking) !important;
   box-shadow: none !important;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
+  transition-property: background-color, border-color;
+  transition-duration: var(--morphy-spring-default-duration);
+  transition-timing-function: var(--morphy-spring-default-ease);
 }
 
 .selectTrigger:hover:not(:disabled) {
@@ -231,8 +255,8 @@
 }
 
 .selectItem {
-  min-height: 36px;
-  padding-block: 6px;
+  min-height: 44px;
+  padding-block: 8px;
   font-family: var(--font-app-body);
   font-size: var(--one-type-label-size);
   line-height: var(--one-type-label-line);
@@ -253,14 +277,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding-block: 10px;
+  min-height: 58px;
+  padding-block: 7px;
   background: color-mix(in srgb, var(--app-accent-surface) 38%, transparent);
 }
 
 .saveButton {
-  height: 32px !important;
-  min-height: 32px !important;
-  padding: 0 14px !important;
+  height: 44px !important;
+  min-height: 44px !important;
+  padding: 0 16px !important;
   border-radius: 9999px !important;
   background: var(--app-accent) !important;
   color: var(--app-accent-fg) !important;
@@ -277,6 +302,7 @@
 }
 
 .retryLink {
+  min-height: 44px !important;
   height: auto !important;
   padding-inline: 8px !important;
   color: var(--account-accent, var(--app-accent-deep)) !important;
@@ -284,21 +310,4 @@
   font-size: var(--one-type-action-size) !important;
   font-weight: var(--one-type-action-weight) !important;
   line-height: var(--one-type-action-line) !important;
-}
-
-@media (any-pointer: coarse) {
-  .chip {
-    min-height: 34px;
-    padding: 5px 12px;
-  }
-
-  .selectTrigger {
-    height: 36px !important;
-    min-height: 36px !important;
-  }
-
-  .saveButton {
-    height: 36px !important;
-    min-height: 36px !important;
-  }
 }

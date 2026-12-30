@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import {
@@ -70,9 +70,15 @@ const jsonResponse = (body: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
-function Harness({ embeddedInDisclosure = false }: { embeddedInDisclosure?: boolean }) {
-  const marketing = useMarketingPreference("owner-unified", "account");
-  const lifecycle = useLifecycleEmailPreference("owner-unified");
+function Harness({
+  ownerId = "owner-unified",
+  embeddedInDisclosure = false,
+}: {
+  ownerId?: string;
+  embeddedInDisclosure?: boolean;
+}) {
+  const marketing = useMarketingPreference(ownerId, "account");
+  const lifecycle = useLifecycleEmailPreference(ownerId);
   return (
     <UnifiedEmailPreferencesPanel
       marketing={marketing}
@@ -331,7 +337,7 @@ describe("UnifiedEmailPreferencesPanel (max 2 switches, strict #10554 opt-in)", 
     );
   });
 
-  it("omits duplicate Email updates heading and summary when embedded inside Profile disclosure", async () => {
+  it("omits duplicate Email updates heading and binds visible Allow email updates label when embedded", async () => {
     mocks.fetch.mockImplementation(async (url: string) => {
       if (url.includes("/api/one/lifecycle-email-preferences")) {
         return jsonResponse({
@@ -354,9 +360,12 @@ describe("UnifiedEmailPreferencesPanel (max 2 switches, strict #10554 opt-in)", 
 
     render(<Harness embeddedInDisclosure />);
 
-    const masterSwitch = await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    // Embedded switch is bound directly to the visible "Allow email updates" label
+    const masterSwitch = await screen.findByRole("switch", {
+      name: EMAIL_EMBEDDED_MASTER_TITLE,
+    });
     expect(masterSwitch).toBeChecked();
-    expect(screen.getByText(EMAIL_EMBEDDED_MASTER_TITLE)).toBeInTheDocument();
+    expect(screen.getByLabelText(EMAIL_EMBEDDED_MASTER_TITLE)).toBe(masterSwitch);
     // Never repeats the parent disclosure's "Email updates" heading or summary string
     expect(screen.queryByText(EMAIL_MASTER_TITLE)).toBeNull();
     expect(
@@ -366,5 +375,187 @@ describe("UnifiedEmailPreferencesPanel (max 2 switches, strict #10554 opt-in)", 
     expect(screen.getAllByRole("switch")).toHaveLength(2);
     expect(screen.getByRole("combobox", { name: "Email frequency" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Quiet hours time zone" })).toBeInTheDocument();
+  });
+
+  it("prevents a delayed background refresh from clobbering a newer local opt-out draft and hiding Save", async () => {
+    const ownerId = "owner-stale-refresh";
+    publishValidatedAuthSessionOwner(ownerId);
+
+    // 1. First mount populates the warm lifecycle cache with reminders enabled.
+    mocks.fetch.mockImplementation(async (url: string) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        return jsonResponse({
+          ...defaultLifecycle,
+          enabled: true,
+          actionRemindersEnabled: true,
+          revision: 2,
+        });
+      }
+      return jsonResponse(defaultMarketing);
+    });
+
+    const firstMount = render(<Harness ownerId={ownerId} />);
+    const firstSwitch = await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    expect(firstSwitch).toBeChecked();
+    firstMount.unmount();
+
+    // 2. Reopen panel while background GET is delayed; user immediately opts out.
+    let resolveDelayedLifecycleRefresh!: (res: Response) => void;
+    mocks.fetch.mockImplementation((url: string) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        return new Promise<Response>((resolve) => {
+          resolveDelayedLifecycleRefresh = resolve;
+        });
+      }
+      return Promise.resolve(jsonResponse(defaultMarketing));
+    });
+
+    render(<Harness ownerId={ownerId} />);
+    const reopenedSwitch = await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    expect(reopenedSwitch).toBeChecked();
+
+    fireEvent.click(reopenedSwitch);
+    expect(reopenedSwitch).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save email preferences" })).toBeInTheDocument();
+
+    // 3. Delayed background refresh resolves with older enabled=true payload.
+    await act(async () => {
+      resolveDelayedLifecycleRefresh(
+        jsonResponse({
+          ...defaultLifecycle,
+          enabled: true,
+          actionRemindersEnabled: true,
+          revision: 3,
+        }),
+      );
+    });
+
+    // Local opt-out draft and Save button must survive intact.
+    expect(screen.getByRole("switch", { name: EMAIL_MASTER_TITLE })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save email preferences" })).toBeInTheDocument();
+
+    // Submitting the surviving opt-out draft persists against the fresher revision 3.
+    mocks.fetch.mockResolvedValueOnce(
+      jsonResponse({
+        ...defaultLifecycle,
+        enabled: false,
+        actionRemindersEnabled: false,
+        revision: 4,
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save email preferences" }));
+    await screen.findByText("Email preferences saved.");
+    const patchCall = mocks.fetch.mock.calls.find(
+      ([url, options]) =>
+        url.includes("/api/one/lifecycle-email-preferences") && options?.method === "PATCH",
+    );
+    expect(patchCall).toBeDefined();
+    expect(JSON.parse(String(patchCall![1].body))).toMatchObject({
+      actionRemindersEnabled: false,
+      expectedRevision: 3,
+    });
+  });
+
+  it("keeps toggles responsive for mid-flight reversals during save and preserves the newer draft", async () => {
+    const ownerId = "owner-midflight-reversal";
+    publishValidatedAuthSessionOwner(ownerId);
+
+    render(<Harness ownerId={ownerId} />);
+    const masterSwitch = await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    fireEvent.click(masterSwitch);
+    expect(masterSwitch).toBeChecked();
+
+    let resolveLifecyclePatch: ((res: Response) => void) | null = null;
+    mocks.fetch.mockImplementation((url: string, options?: RequestInit) => {
+      if (url.includes("/api/one/lifecycle-email-preferences") && options?.method === "PATCH") {
+        return new Promise<Response>((resolve) => {
+          resolveLifecyclePatch = resolve;
+        });
+      }
+      return Promise.resolve(jsonResponse(defaultMarketing));
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save email preferences" }));
+    await waitFor(() => expect(resolveLifecyclePatch).not.toBeNull());
+    expect(screen.getByRole("button", { name: "Save email preferences" })).toBeDisabled();
+
+    // Switch stays interactive mid-flight so user can reverse back OFF immediately.
+    expect(masterSwitch).not.toBeDisabled();
+    fireEvent.click(masterSwitch);
+    expect(masterSwitch).not.toBeChecked();
+
+    await act(async () => {
+      resolveLifecyclePatch!(
+        jsonResponse({
+          ...defaultLifecycle,
+          enabled: true,
+          actionRemindersEnabled: true,
+          revision: 1,
+        }),
+      );
+    });
+
+    // Newer local OFF reversal survives and stays ready to save against revision 1;
+    // panel must NOT falsely announce saved while the reversal is unsaved.
+    expect(screen.getByRole("switch", { name: EMAIL_MASTER_TITLE })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save email preferences" })).toBeEnabled();
+    expect(screen.queryByText("Email preferences saved.")).toBeNull();
+
+    // Saving the mid-flight reversal commits OFF cleanly against revision 1.
+    mocks.fetch.mockImplementation(async (url: string, options?: RequestInit) => {
+      if (url.includes("/api/one/lifecycle-email-preferences") && options?.method === "PATCH") {
+        return jsonResponse({
+          ...defaultLifecycle,
+          enabled: false,
+          actionRemindersEnabled: false,
+          revision: 2,
+        });
+      }
+      return jsonResponse(defaultMarketing);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save email preferences" }));
+    await screen.findByText("Email preferences saved.");
+    const patchCalls = mocks.fetch.mock.calls.filter(
+      ([url, options]) =>
+        url.includes("/api/one/lifecycle-email-preferences") && options?.method === "PATCH",
+    );
+    expect(patchCalls).toHaveLength(2);
+    expect(JSON.parse(String(patchCalls[1][1].body))).toMatchObject({
+      actionRemindersEnabled: false,
+      expectedRevision: 1,
+    });
+  });
+
+  it("does not announce saved when one of two parallel writes fails", async () => {
+    const ownerId = "owner-partial-write";
+    publishValidatedAuthSessionOwner(ownerId);
+
+    render(<Harness ownerId={ownerId} />);
+    const masterSwitch = await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    fireEvent.click(masterSwitch);
+    fireEvent.click(screen.getByRole("button", { name: PRODUCT_UPDATES_TITLE }));
+
+    // Marketing PUT succeeds while Lifecycle PATCH fails.
+    mocks.fetch.mockImplementation(async (url: string, options?: RequestInit) => {
+      if (url.includes("/api/one/lifecycle-email-preferences") && options?.method === "PATCH") {
+        return jsonResponse({ detail: "Lifecycle write failed" }, 503);
+      }
+      if (!url.includes("/api/one/lifecycle-email-preferences") && options?.method === "PUT") {
+        return jsonResponse({
+          ...defaultMarketing,
+          enabled: true,
+          frequency: "weekly",
+          revision: 1,
+        });
+      }
+      return jsonResponse(defaultMarketing);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save email preferences" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Reminder email preferences are temporarily unavailable.",
+    );
+    expect(screen.queryByText("Email preferences saved.")).toBeNull();
   });
 });

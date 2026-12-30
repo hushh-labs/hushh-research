@@ -85,7 +85,13 @@ export function formatEmailPreferencesSummary(
   return `${loadedOffLabel} · ${unavailableLabel}`;
 }
 
-function InlineFrequencyPicker({ model }: { model: MarketingEmailModel }) {
+function InlineFrequencyPicker({
+  model,
+  onEdited,
+}: {
+  model: MarketingEmailModel;
+  onEdited: () => void;
+}) {
   const [menu, setMenu] = useState<{ pathname: string; query: Record<string, string> } | null>(
     null,
   );
@@ -115,10 +121,12 @@ function InlineFrequencyPicker({ model }: { model: MarketingEmailModel }) {
       <span className={styles.controlLabel}>Product news cadence</span>
       <Select
         value={model.frequencyDraft}
-        disabled={model.busy}
         open={menu !== null}
         onOpenChange={setMenuOpen}
-        onValueChange={(value) => model.edit(model.enabledDraft, value as EmailFrequency)}
+        onValueChange={(value) => {
+          onEdited();
+          model.edit(model.enabledDraft, value as EmailFrequency);
+        }}
       >
         <SelectTrigger
           aria-label="Email frequency"
@@ -143,7 +151,13 @@ function InlineFrequencyPicker({ model }: { model: MarketingEmailModel }) {
   );
 }
 
-function InlineQuietHoursTimeZonePicker({ model }: { model: LifecycleEmailModel }) {
+function InlineQuietHoursTimeZonePicker({
+  model,
+  onEdited,
+}: {
+  model: LifecycleEmailModel;
+  onEdited: () => void;
+}) {
   const [menu, setMenu] = useState<{ pathname: string; query: Record<string, string> } | null>(
     null,
   );
@@ -179,10 +193,12 @@ function InlineQuietHoursTimeZonePicker({ model }: { model: LifecycleEmailModel 
       <span className={styles.controlLabel}>Time zone</span>
       <Select
         value={selectedTz}
-        disabled={model.busy}
         open={menu !== null}
         onOpenChange={setMenuOpen}
-        onValueChange={(value) => model.edit({ timeZone: value })}
+        onValueChange={(value) => {
+          onEdited();
+          model.edit({ timeZone: value });
+        }}
       >
         <SelectTrigger
           aria-label="Quiet hours time zone"
@@ -206,7 +222,6 @@ interface CategoryChipProps {
   label: string;
   ariaLabel: string;
   selected: boolean;
-  disabled: boolean;
   onToggle: () => void;
 }
 
@@ -214,7 +229,6 @@ function CategoryChip({
   label,
   ariaLabel,
   selected,
-  disabled,
   onToggle,
 }: CategoryChipProps) {
   return (
@@ -222,12 +236,13 @@ function CategoryChip({
       type="button"
       aria-label={ariaLabel}
       aria-pressed={selected}
-      disabled={disabled}
       onClick={onToggle}
-      className={cn(styles.chip, selected && styles.chipSelected)}
+      className={styles.chip}
     >
-      {selected ? <Check className={styles.chipCheck} aria-hidden="true" /> : null}
-      <span>{label}</span>
+      <span className={cn(styles.chipPill, selected && styles.chipPillSelected)}>
+        {selected ? <Check className={styles.chipCheck} aria-hidden="true" /> : null}
+        <span>{label}</span>
+      </span>
     </button>
   );
 }
@@ -255,8 +270,13 @@ export function UnifiedEmailPreferencesPanel({
    *  eliminating the duplicate header/icon/summary row and aligning inner rows cleanly. */
   embeddedInDisclosure?: boolean;
 }) {
+  const masterLabelId = useId();
+  const masterSwitchId = useId();
   const masterDescId = useId();
+  const quietLabelId = useId();
+  const quietSwitchId = useId();
   const quietDescId = useId();
+  const [lastSaveSucceeded, setLastSaveSucceeded] = useState(false);
 
   const marketingLoaded = Boolean(marketing.value);
   const lifecycleLoaded = Boolean(lifecycle.value);
@@ -350,7 +370,10 @@ export function UnifiedEmailPreferencesPanel({
   const activeSaveError =
     (marketingLoaded ? marketing.error : null) ?? (lifecycleLoaded ? lifecycle.error : null);
 
+  const clearSavedState = () => setLastSaveSucceeded(false);
+
   const handleMasterToggle = (checked: boolean) => {
+    clearSavedState();
     if (checked) {
       // Strict #10554 opt-in: prefer Action reminders when lifecycle loaded;
       // fall back to Product news only if lifecycle endpoint is unavailable.
@@ -380,6 +403,7 @@ export function UnifiedEmailPreferencesPanel({
 
   const handleToggleActionReminders = () => {
     if (!lifecycleLoaded) return;
+    clearSavedState();
     const nextAction = !lifecycle.actionRemindersDraft;
     const stillHasReminders = nextAction || lifecycle.nudgesAndGuidesDraft;
     lifecycle.edit({
@@ -390,6 +414,7 @@ export function UnifiedEmailPreferencesPanel({
 
   const handleToggleNudges = () => {
     if (!lifecycleLoaded) return;
+    clearSavedState();
     const nextNudges = !lifecycle.nudgesAndGuidesDraft;
     const stillHasReminders = lifecycle.actionRemindersDraft || nextNudges;
     lifecycle.edit({
@@ -400,11 +425,13 @@ export function UnifiedEmailPreferencesPanel({
 
   const handleToggleProductNews = () => {
     if (!marketingLoaded) return;
+    clearSavedState();
     marketing.edit(!marketing.enabledDraft, marketing.frequencyDraft);
   };
 
   const handleSave = async () => {
     if (!hasAnyChanges || anyBusy) return;
+    setLastSaveSucceeded(false);
     const ops: Array<Promise<boolean>> = [];
     if (marketingLoaded && marketing.hasChanges) {
       ops.push(marketing.save(marketing.enabledDraft, marketing.frequencyToSave));
@@ -412,11 +439,18 @@ export function UnifiedEmailPreferencesPanel({
     if (lifecycleLoaded && lifecycle.hasChanges) {
       ops.push(lifecycle.save());
     }
-    await Promise.all(ops);
+    if (ops.length === 0) return;
+    const outcomes = await Promise.all(ops);
+    setLastSaveSucceeded(outcomes.every(Boolean));
   };
 
+  // Announce success only when every submitted write succeeded, no endpoint is
+  // in an error/unavailable state, and no newer mid-flight draft remains unsaved.
   const showSavedStatus =
-    (marketing.saved || lifecycle.saved) && !hasAnyChanges && !anyBusy;
+    lastSaveSucceeded &&
+    !activeSaveError &&
+    !hasAnyChanges &&
+    !anyBusy;
 
   const embeddedMasterDescription = anyEmailDraft
     ? "Choose what One can send. Unsubscribe anytime."
@@ -424,26 +458,31 @@ export function UnifiedEmailPreferencesPanel({
 
   const masterSwitch = (
     <Switch
+      id={embeddedInDisclosure ? masterSwitchId : undefined}
       size="ios"
       className="relative after:absolute after:inset-x-0 after:-inset-y-2"
       data-voice-control-id="one_email_updates_enabled"
-      aria-label={EMAIL_MASTER_TITLE}
+      aria-label={embeddedInDisclosure ? undefined : EMAIL_MASTER_TITLE}
+      aria-labelledby={embeddedInDisclosure ? masterLabelId : undefined}
       aria-describedby={masterDescId}
       checked={anyEmailDraft}
-      disabled={anyBusy}
       onCheckedChange={handleMasterToggle}
     />
   );
 
   const quietHoursSwitch = (
     <Switch
+      id={embeddedInDisclosure ? quietSwitchId : undefined}
       size="ios"
       className="relative after:absolute after:inset-x-0 after:-inset-y-2"
-      aria-label={QUIET_HOURS_TITLE}
+      aria-label={embeddedInDisclosure ? undefined : QUIET_HOURS_TITLE}
+      aria-labelledby={embeddedInDisclosure ? quietLabelId : undefined}
       aria-describedby={quietDescId}
       checked={lifecycle.quietHoursDraft}
-      disabled={anyBusy}
-      onCheckedChange={(value) => lifecycle.edit({ quietHoursEnabled: value })}
+      onCheckedChange={(value) => {
+        clearSavedState();
+        lifecycle.edit({ quietHoursEnabled: value });
+      }}
     />
   );
 
@@ -460,7 +499,13 @@ export function UnifiedEmailPreferencesPanel({
       {embeddedInDisclosure ? (
         <div className={styles.row}>
           <div className={styles.rowCopy}>
-            <span className={styles.rowTitle}>{EMAIL_EMBEDDED_MASTER_TITLE}</span>
+            <label
+              id={masterLabelId}
+              htmlFor={masterSwitchId}
+              className={styles.rowTitle}
+            >
+              {EMAIL_EMBEDDED_MASTER_TITLE}
+            </label>
             <span id={masterDescId} className={styles.rowDescription}>
               {embeddedMasterDescription}
             </span>
@@ -505,14 +550,12 @@ export function UnifiedEmailPreferencesPanel({
                     label="Action reminders"
                     ariaLabel={ACTION_REMINDERS_TITLE}
                     selected={lifecycle.actionRemindersDraft}
-                    disabled={anyBusy}
                     onToggle={handleToggleActionReminders}
                   />
                   <CategoryChip
                     label="Follow-ups & guides"
                     ariaLabel={NUDGES_AND_GUIDES_TITLE}
                     selected={lifecycle.nudgesAndGuidesDraft}
-                    disabled={anyBusy}
                     onToggle={handleToggleNudges}
                   />
                 </>
@@ -522,7 +565,6 @@ export function UnifiedEmailPreferencesPanel({
                   label="Product news"
                   ariaLabel={PRODUCT_UPDATES_TITLE}
                   selected={marketing.enabledDraft}
-                  disabled={anyBusy}
                   onToggle={handleToggleProductNews}
                 />
               ) : null}
@@ -535,7 +577,7 @@ export function UnifiedEmailPreferencesPanel({
             ) : null}
           </div>
           {marketingLoaded && marketing.enabledDraft ? (
-            <InlineFrequencyPicker model={marketing} />
+            <InlineFrequencyPicker model={marketing} onEdited={clearSavedState} />
           ) : null}
         </>
       ) : null}
@@ -545,7 +587,13 @@ export function UnifiedEmailPreferencesPanel({
           {embeddedInDisclosure ? (
             <div className={cn(styles.row, styles.insetDivider)}>
               <div className={styles.rowCopy}>
-                <span className={styles.rowTitle}>{QUIET_HOURS_TITLE}</span>
+                <label
+                  id={quietLabelId}
+                  htmlFor={quietSwitchId}
+                  className={styles.rowTitle}
+                >
+                  {QUIET_HOURS_TITLE}
+                </label>
                 <span id={quietDescId} className={styles.rowDescription}>
                   {QUIET_HOURS_DESCRIPTION}
                 </span>
@@ -562,7 +610,7 @@ export function UnifiedEmailPreferencesPanel({
             />
           )}
           {lifecycle.quietHoursDraft ? (
-            <InlineQuietHoursTimeZonePicker model={lifecycle} />
+            <InlineQuietHoursTimeZonePicker model={lifecycle} onEdited={clearSavedState} />
           ) : null}
         </>
       ) : null}

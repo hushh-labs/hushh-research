@@ -1254,34 +1254,82 @@ def _user_id(token_data: dict[str, Any]) -> str:
     return str(token_data.get("user_id") or "").strip()
 
 
-def _primary_public_origin(raw: str) -> str:
-    """Return the first valid HTTP(S) origin from a single value or CSV allowlist."""
+_CANONICAL_PRODUCTION_ORIGIN = "https://one.hussh.si"
+_PRODUCTION_ORIGIN_ALIASES = frozenset(
+    {
+        "https://one.hussh.si",
+        "https://one.hushh.si",
+        "https://one.hussh.ai",
+        "https://one.hushh.ai",
+    }
+)
+_TRUSTED_ONE_ORIGINS = frozenset(
+    {
+        *_PRODUCTION_ORIGIN_ALIASES,
+        "https://stage.one.hussh.si",
+        "https://stage.one.hushh.si",
+        "https://stage.one.hussh.ai",
+        "https://stage.one.hushh.ai",
+        "https://uat.one.hussh.si",
+        "https://uat.one.hushh.si",
+        "https://uat.one.hussh.ai",
+        "https://uat.one.hushh.ai",
+        "https://dev.one.hussh.si",
+        "https://dev.one.hushh.si",
+        "https://dev.one.hussh.ai",
+        "https://dev.one.hushh.ai",
+    }
+)
+
+
+def _trusted_one_origin(raw: str) -> str:
+    """Return a trusted, lane-specific HTTPS One origin from a value or CSV allowlist.
+
+    Rejects untrusted hosts, non-HTTPS schemes, userinfo, and custom ports.
+    Canonicalizes Production aliases onto https://one.hussh.si while preserving
+    configured Dev/UAT/Stage origins.
+    """
     first = str(raw or "").split(",", 1)[0].strip().rstrip("/")
     if not first:
         return ""
     candidate = first if "://" in first else f"https://{first}"
     parsed = urlparse(candidate)
-    if parsed.scheme in {"http", "https"} and parsed.netloc:
-        return f"{parsed.scheme}://{parsed.netloc}"
-    return ""
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.port is not None
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return ""
+    origin = f"https://{parsed.hostname.lower()}"
+    if origin not in _TRUSTED_ONE_ORIGINS:
+        return ""
+    if origin in _PRODUCTION_ORIGIN_ALIASES:
+        return _CANONICAL_PRODUCTION_ORIGIN
+    return origin
 
 
 def _one_location_url(**query: str | None) -> str:
     # Read APP_FRONTEND_ORIGIN through canonical runtime settings first: deployed
-    # Cloud Run backends inject APP_FRONTEND_ORIGIN rather than NEXT_PUBLIC_APP_URL,
-    # so without it SMS alert emails and notifications emitted bare relative paths.
-    base = _primary_public_origin(
-        get_app_runtime_settings().app_frontend_origin
-    ) or _primary_public_origin(
-        os.getenv("NEXT_PUBLIC_APP_URL")
-        or os.getenv("APP_PUBLIC_URL")
-        or os.getenv("FRONTEND_BASE_URL")
-        or ""
+    # Cloud Run backends inject APP_FRONTEND_ORIGIN rather than NEXT_PUBLIC_APP_URL.
+    # Always resolve onto a trusted lane-specific HTTPS One origin (falling back to
+    # canonical production https://one.hussh.si when unconfigured) so email and
+    # notification links never emit relative paths or untrusted hosts.
+    base = (
+        _trusted_one_origin(get_app_runtime_settings().app_frontend_origin)
+        or _trusted_one_origin(
+            os.getenv("NEXT_PUBLIC_APP_URL")
+            or os.getenv("APP_PUBLIC_URL")
+            or os.getenv("FRONTEND_BASE_URL")
+            or ""
+        )
+        or _CANONICAL_PRODUCTION_ORIGIN
     )
     params = [f"{key}={value}" for key, value in query.items() if str(value or "").strip()]
     suffix = f"?{'&'.join(params)}" if params else ""
     path = f"/one/location{suffix}"
-    return f"{base}{path}" if base else path
+    return f"{base}{path}"
 
 
 def _activity_since(range_key: str) -> datetime | None:
