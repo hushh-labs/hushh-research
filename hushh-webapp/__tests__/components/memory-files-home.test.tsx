@@ -23,12 +23,9 @@ vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ vaultKey: "vault-key", vaultOwnerToken: "vault-owner-token", getVaultOwnerToken: () => "vault-owner-token" }),
 }));
 
-const sheet = vi.hoisted(() => ({ props: null as null | { open: boolean; backRoute?: string; ownerId: string } }));
-vi.mock("@/components/files/edit-memory-sheet", () => ({
-  EditMemorySheet: (props: { open: boolean; backRoute?: string; ownerId: string }) => {
-    sheet.props = props;
-    return props.open ? <div role="dialog" aria-label="Update memory with One" /> : null;
-  },
+const handoff = vi.hoisted(() => ({ request: vi.fn(() => true) }));
+vi.mock("@/lib/agent/memory-edit-handoff", () => ({
+  requestMemoryEdit: handoff.request, subscribeMemoryEditSaved: () => () => undefined,
 }));
 
 const memoryState = vi.hoisted(() => ({
@@ -98,7 +95,7 @@ beforeEach(() => {
   search = "";
   asking.on = false;
   asking.save.mockReset();
-  sheet.props = null;
+  handoff.request.mockClear();
 });
 
 afterEach(() => cleanup());
@@ -176,13 +173,11 @@ describe("MemoryFilesHome", () => {
     expect(screen.getByTestId("memory-folder-empty").textContent).toBe("This folder is empty");
   });
 
-  it("offers Edit Files (the Personal wiki's Update with One chat) on Files, at the top and inside folders", () => {
+  it("sends Edit Files to the main Chat, at the top and inside folders", () => {
     const ownerId = renderHome();
-    const button = screen.getByRole("button", { name: "Edit Files" });
-    expect(sheet.props?.open).toBe(false);
-    fireEvent.click(button);
-    expect(screen.getByRole("dialog", { name: "Update memory with One" })).toBeTruthy();
-    expect(sheet.props).toMatchObject({ open: true, ownerId, backRoute: ROUTES.PKM });
+    fireEvent.click(screen.getByRole("button", { name: "Edit Files" }));
+    expect(handoff.request).toHaveBeenCalledWith({ ownerId, returnTo: expect.stringMatching(/^\//) });
+    expect(screen.queryByRole("dialog")).toBeNull();
     cleanup();
     renderHome();
     openFolder("career");

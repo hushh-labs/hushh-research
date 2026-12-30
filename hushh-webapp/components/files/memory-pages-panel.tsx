@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EditMemorySheet } from "@/components/files/edit-memory-sheet";
+import { useRouter } from "next/navigation";
+import { requestMemoryEdit } from "@/lib/agent/memory-edit-handoff";
+import { ROUTES } from "@/lib/navigation/routes";
 import { FilesMarkdownDocumentSheet, type FilesMarkdownDocumentTarget } from "@/components/files/files-markdown-document-sheet";
 import {
   ChevronDown, ChevronRight, Download, FileText, FolderLock, History, Loader2, Pencil, Upload,
@@ -71,6 +73,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
   initialPage?: string | null;
   onInitialSelectionConsumed?: () => void;
 }) {
+  const router = useRouter();
   const { vaultKey, vaultOwnerToken, getVaultOwnerToken } = useVault();
   const unlocked = Boolean(ownerId && vaultKey && vaultOwnerToken);
   const { pages, loading, failed, retry } = useMemoryPages({
@@ -79,7 +82,6 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [focusedFolder, setFocusedFolder] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
@@ -94,7 +96,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
   useEffect(() => {
     if (unlocked) return;
     job.current?.abort();
-    setTarget(null); setRevisions(null); setConfirmRestore(null); setHistoryOpen(false); setEditing(false); setOlderNotes(null);
+    setTarget(null); setRevisions(null); setConfirmRestore(null); setHistoryOpen(false); setOlderNotes(null);
   }, [unlocked]);
 
   const [uploads, setUploads] = useState<Record<string, string[]>>({});
@@ -344,8 +346,8 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
               if (chosen && !disabled) void uploadFile(chosen);
             }}
           />
-          <Button type="button" variant="outline" size="compact" disabled={disabled} aria-haspopup="dialog"
-            onClick={() => { setTarget(null); setEditing(true); }}>
+          <Button type="button" variant="outline" size="compact" disabled={disabled}
+            onClick={() => { setTarget(null); if (ownerId && requestMemoryEdit({ ownerId, returnTo: `${window.location.pathname}${window.location.search}` })) router.push(ROUTES.HOME); }}>
             <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
             Update with One
           </Button>
@@ -541,10 +543,6 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
         }}
       />
 
-      {ownerId && vaultKey ? (
-        <EditMemorySheet key={ownerId} open={editing} onOpenChange={setEditing} ownerId={ownerId}
-          vaultKey={vaultKey} getToken={getVaultOwnerToken} />
-      ) : null}
 
       <AlertDialog open={olderNotes !== null} onOpenChange={(next) => { if (!next) setOlderNotes(null); }}>
         <AlertDialogContent data-one-type-scale="16-14-12">
