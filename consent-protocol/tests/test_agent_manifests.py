@@ -54,17 +54,6 @@ def test_one_chat_keeps_tool_progress_in_activity_cards() -> None:
     assert "Do not announce a profile" in instruction
 
 
-def test_one_requires_a_source_and_year_for_financial_figures() -> None:
-    """A financial/tax figure answered without portfolio data must carry a named
-    source and the year it applies to, so a 401(k) limit or similar number is
-    never stated as current with nothing behind it."""
-    instruction = load("one").system_instruction
-    assert (
-        "name the source (google_search for the citation) and the year they apply to"
-        in instruction
-    )
-
-
 def test_one_requires_a_fresh_calendar_read_for_live_schedule_answers() -> None:
     """A confirmed reschedule must not be overwritten by earlier chat prose."""
     instruction = " ".join(load("one").system_instruction.split())

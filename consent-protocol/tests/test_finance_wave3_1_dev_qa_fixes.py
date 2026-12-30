@@ -163,3 +163,52 @@ def test_finance_skill_grounds_upload_and_stock_holding_checks() -> None:
     )
     assert validated["detail"] == "expanded"
     assert validated["ticker"] == "META"
+
+
+def _finance_skill_text() -> str:
+    skill_path = (
+        Path(__file__).resolve().parents[1]
+        / "hushh_mcp"
+        / "agents"
+        / "one"
+        / "skills"
+        / "finance-and-wallet"
+        / "SKILL.md"
+    )
+    return skill_path.read_text(encoding="utf-8")
+
+
+def test_finance_skill_sources_a_standalone_public_limit_question() -> None:
+    """A public figure such as a 401(k) contribution limit must carry a named
+    source and the year it applies to, with no portfolio or Plaid data in the
+    turn at all."""
+    content = _finance_skill_text()
+    assert (
+        "Name its source with `google_search` and the year it applies to; "
+        "never state it as current with no source and no date."
+    ) in content
+
+
+def test_finance_skill_still_sources_a_public_limit_next_to_a_portfolio_read() -> None:
+    """The citation rule for a public figure holds even when the same turn
+    also answers a personal portfolio or Plaid question, so reading
+    `read_portfolio_context` must never excuse skipping the public figure's
+    own source and year."""
+    content = _finance_skill_text()
+    assert (
+        "Source and date the public figure even when the same turn also answers "
+        "from `read_portfolio_context` or Plaid data for a different, personal "
+        "part of the reply"
+    ) in content
+
+
+def test_finance_skill_never_sources_the_owners_own_private_figures() -> None:
+    """A private figure from Plaid or a saved receipt must never be looked up
+    or cited externally; it is grounded only in the owner's own authorized
+    record, not something to verify online."""
+    content = _finance_skill_text()
+    assert (
+        "Never source or look up the owner's own private figures "
+        "(Plaid balances, portfolio holdings, receipt totals, account values) "
+        "externally."
+    ) in content
