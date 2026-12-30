@@ -45,6 +45,15 @@ describe("Free time card", () => {
     expect(screen.getByRole("slider")).toHaveAttribute("aria-valuemax", "2");
   });
 
+  it("skips the spring gap when the booking form would show a different end time", () => {
+    const { card } = picker("2027-03-14", "America/New_York");
+    const view = render(card("06:30", "07:30"));
+    fireEvent.click(screen.getByRole("button", { name: "All hours" }));
+    const available = view.container.querySelectorAll("[data-opening]");
+    expect(available).toHaveLength(1);
+    expect(available[0]).toHaveAttribute("data-opening", String(Date.parse("2027-03-14T07:00:00Z")));
+  });
+
   it("omits repeated wall times on a clock change even if only one occurrence is free", () => {
     const { card } = picker("2027-11-07", "America/New_York");
     const view = render(card("06:00", "07:30"));

@@ -51,8 +51,14 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
       const times = openingSlots(withinDay, duration, now, zone, allHours);
       // The booking form rejects repeated wall times. Check both sides of the
       // clock change even if just one occurrence is present in the free windows.
-      if (repeated <= 0) return times;
-      return times.filter(({ start }) => {
+      if (!repeated) return times;
+      // The form adds the duration to the local start time. A slot across an
+      // offset change would display a different end time on the next step.
+      const zoneClock = new Intl.DateTimeFormat("en", { timeZone: zone, timeZoneName: "longOffset" });
+      const offset = (ms: number) => zoneClock.formatToParts(ms).find(part => part.type === "timeZoneName")?.value;
+      return times.filter(({ start, end }) => {
+        if (offset(start) !== offset(end)) return false;
+        if (repeated < 0) return true;
         const time = clockLabel(start, zone);
         return time !== clockLabel(start - repeated, zone) && time !== clockLabel(start + repeated, zone);
       });
