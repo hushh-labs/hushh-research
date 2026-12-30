@@ -143,6 +143,30 @@ def test_compound_review_accepts_bounded_child_tokens_beyond_single_review_limit
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["accepted", "declined"])
+async def test_overlap_cannot_reopen_a_final_answer_for_decline(monkeypatch, answer):
+    from unittest.mock import AsyncMock
+
+    snapshot = _snapshot("accepted")
+    invitation = snapshot["accounts"][1]["events"][0]
+    invitation["can_decline"] = True
+    invitation["attendees"] = [{"email": "two@example.com", "response_status": answer}]
+    schedule = SimpleNamespace(_read_binding=AsyncMock(return_value=("owner",)), review=AsyncMock())
+    monkeypatch.setattr(conflict_module, "account_schedule", lambda *args: schedule)
+    board = SimpleNamespace(connections=object(), day=AsyncMock(return_value=snapshot))
+    pair = snapshot["conflicts"][0]
+    with pytest.raises(GoogleConnectionError, match="cannot be declined"):
+        await CalendarConflictService(board).review(
+            user_id="owner",
+            date="2026-10-21",
+            time_zone="UTC",
+            keep=pair["left"],
+            decline=[{**pair["right"], "message": "I cannot attend."}],
+        )
+    schedule.review.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_conflict_review_rejects_an_invitation_changed_during_mail_preparation(monkeypatch):
     snapshot = _snapshot("accepted")
     invitation = snapshot["accounts"][1]["events"][0]

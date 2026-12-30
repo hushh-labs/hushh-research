@@ -15,6 +15,7 @@ from hushh_mcp.services.calendar_account_board_service import (
     CalendarAccountBoardService,
     account_schedule,
 )
+from hushh_mcp.services.calendar_invitations import can_reply
 from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 
@@ -103,7 +104,7 @@ class CalendarConflictService:
         if kept_response == "declined":
             raise GoogleConnectionError("The chosen meeting was already declined", status_code=409)
         children = []
-        if kept_response == "needsAction" and kept_event.get("can_decline"):
+        if can_reply(kept_response, "accepted") and kept_event.get("can_decline"):
             accepted = await account_schedule(keep["account_id"], self.board.connections).review(
                 user_id=user_id,
                 event_id=keep["event_id"],
@@ -131,9 +132,8 @@ class CalendarConflictService:
         ]
         for choice in decline:
             account, event = _event(snapshot, choice)
-            if (
-                not event.get("can_decline")
-                or _response(event, account["google_email"]) == "declined"
+            if not event.get("can_decline") or not can_reply(
+                _response(event, account["google_email"]), "declined"
             ):
                 raise GoogleConnectionError(
                     "The selected invitation cannot be declined", status_code=403
