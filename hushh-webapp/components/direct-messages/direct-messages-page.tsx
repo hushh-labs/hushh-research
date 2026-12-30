@@ -462,11 +462,7 @@ function conversationPreview(conversation: InboxConversation): string {
             ? "Voice message"
             : latest.attachment.name || "Document"
       : "Attachment");
-  const preview = `${prefix}${bodyPreview}`.replace(/\s+/g, " ").trim();
-  const maxLength = 160;
-  return preview.length > maxLength
-    ? `${preview.slice(0, maxLength - 1).trimEnd()}…`
-    : preview;
+  return `${prefix}${bodyPreview}`.replace(/\s+/g, " ").trim();
 }
 
 function directMessageDraftScope(
@@ -3132,7 +3128,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       setChatDeleteRequest(value => value === request ? null : value);
       dispatchDirectMessagesUpdated({ userId, conversationId: request.conversation.id, messageId: null, source: "delete" });
     })();
-    const handle = morphyToast.promise(operation, { isCurrent: current, loading: "Deleting chat…", success: "Chat deleted", error: "Couldn’t delete this chat. Try again." });
+    const handle = morphyToast.promise(operation, { isCurrent: current, loading: "Deleting chat", success: "Chat deleted", error: "Couldn’t delete this chat. Try again." });
     const toastId = typeof handle === "string" || typeof handle === "number" ? handle : null;
     if (toastId !== null) chatDeleteToasts.current.add(toastId);
     void operation.catch(() => {}).finally(() => {
@@ -3665,7 +3661,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   ) : null}
                 </DropdownMenuContent>
               </DropdownMenu>
-              <span className="sr-only" role="status">{listRefreshing ? "Refreshing conversations…" : ""}</span>
+              <span className="sr-only" role="status">{listRefreshing ? "Refreshing conversations" : ""}</span>
               {profileAction}
             </div>
             </>
@@ -3783,7 +3779,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </div>
             ) : null}
             {listLoading && !listError && listItems.length === 0 ? (
-              <p className={styles.loading}>Loading conversations…</p>
+              <p role="status" className={styles.loading}>Loading conversations</p>
             ) : null}
             {listError && listItems.length === 0 ? (
               <div className={styles.errorState} role="alert">
@@ -3985,7 +3981,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             })}
             {normalizedInboxSearch && !isFilteredInbox ? <section aria-label="Connected people" className="px-3 py-2">
               {connectedPeople.length ? <h2 className="mb-2 text-xs text-muted-foreground">Connected people</h2> : null}
-              {connectedSearch.loading ? <p role="status" className="text-sm text-muted-foreground">Searching connections…</p> : null}
+              {connectedSearch.loading ? <p role="status" className="text-sm text-muted-foreground">Searching connections</p> : null}
               {connectedSearch.tooLong ? <p role="status" className="text-sm text-muted-foreground">Use up to 160 characters to find connected people.</p> : null}
               {connectedSearch.error ? <p role="status" className="text-sm text-muted-foreground">Connections could not be searched.</p> : null}
               {connectedPeople.map(person => {
@@ -4002,7 +3998,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 disabled={connectedSearch.loading} onClick={connectedSearch.loadMore}>{connectedSearch.error ? "Retry connection search" : "Load more connections"}</Button> : null}
             </section> : null}
             {listNextCursor ? <div className={styles.emptyInbox}>
-              {(isFilteredInbox ? filterPending : loadingInboxPage) ? <p role="status">{normalizedInboxSearch ? "Searching remaining chats…" : "Loading more chats…"}</p> : null}
+              {(isFilteredInbox ? filterPending : loadingInboxPage) ? <p role="status">{normalizedInboxSearch ? "Searching remaining chats" : "Loading more chats"}</p> : null}
               {!isFilteredInbox && inboxPageError ? <p role="status">{inboxPageError}</p> : null}
               <Button type="button" variant="none" effect="fade" className={cn(styles.newChatAction, quietStyles.action)}
                 disabled={isFilteredInbox ? filterPending : loadingInboxPage || refreshingInbox} onClick={() => { if (isFilteredInbox) void loadMoreFilteredInbox(); else void loadInboxPage(); }}>
@@ -4383,7 +4379,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     disabled={loadingOlder}
                     onClick={() => void loadOlderMessages()}
                   >
-                    {loadingOlder ? "Loading…" : normalizedMessageSearch ? "Search older messages" : "Load older messages"}
+                    {loadingOlder ? <span role="status">Loading</span> : normalizedMessageSearch ? "Search older messages" : "Load older messages"}
                   </Button>
                 ) : null}
                 {!pendingSelection && messages.length === 0 && thread.disconnectedNotice ? (
@@ -5115,7 +5111,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       </p>
                       <div className={styles.messageEditActions}>
                         <Button disabled={savingEdit} onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
-                        <Button variant="blue-gradient" disabled={savingEdit || !trimmedEdit || trimmedEdit === (editingMessage?.content ?? "").trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH || editingDisallowed} onClick={saveEdit}>{savingEdit ? "Saving…" : "Save"}</Button>
+                        <Button variant="blue-gradient" disabled={savingEdit || !trimmedEdit || trimmedEdit === (editingMessage?.content ?? "").trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH || editingDisallowed} onClick={saveEdit}>{savingEdit ? <span role="status">Saving</span> : "Save"}</Button>
                       </div>
                     </>;
                   })()}
@@ -5144,7 +5140,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   <AlertDialogFooter>
                     <AlertDialogCancel size="standard" disabled={deletingMessage}>No, keep it</AlertDialogCancel>
                     <AlertDialogAction size="standard" variant="destructive" disabled={deletingMessage} onClick={(event) => { event.preventDefault(); confirmDelete(); }}>
-                      {deletingMessage ? "Deleting…" : "Yes, delete"}
+                      {deletingMessage ? <span role="status">Deleting</span> : "Yes, delete"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </TaskAlertDialogContent>
@@ -5312,7 +5308,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           <AlertDialogFooter>
             <AlertDialogCancel size="standard" disabled={Boolean(deletingChat)}>Cancel</AlertDialogCancel>
             <AlertDialogAction size="standard" variant="destructive" disabled={Boolean(deletingChat)} onClick={event => { event.preventDefault(); confirmDeleteChat(); }}>
-              {deletingChat ? "Deleting…" : "Delete chat"}
+              {deletingChat ? <span role="status">Deleting</span> : "Delete chat"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </TaskAlertDialogContent>
@@ -5345,7 +5341,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 void confirmDeleteSelectedChats();
               }}
             >
-              {bulkActionBusy ? "Deleting…" : "Delete chats"}
+              {bulkActionBusy ? <span role="status">Deleting</span> : "Delete chats"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </TaskAlertDialogContent>
@@ -5359,7 +5355,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 setNewChatQuery(event.target.value); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false);
               }} />
             <div className={styles.newChatResults}>
-              {(newChatLoading || newChatMembershipLoading) && !visibleNewChatPeople.length ? <p role="status">Loading connections…</p> : null}
+              {(newChatLoading || newChatMembershipLoading) && !visibleNewChatPeople.length ? <p role="status">Loading connections</p> : null}
               {newChatError ? <p role="alert">Connections are unavailable. Try your search again.</p> : null}
               {!newChatError && newChatMembershipError ? (
                 <div className={styles.newChatEmpty}>

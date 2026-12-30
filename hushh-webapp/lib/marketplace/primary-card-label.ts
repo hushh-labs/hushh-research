@@ -23,7 +23,7 @@ export function resolveMarketplacePrimaryCardLabel({
     return kind === "investor" && currentPersona === "ria" ? "Open workspace" : "Demo";
   }
 
-  if (isActionLoading) return "Connecting...";
+  if (isActionLoading) return "Connecting";
 
   if (kind === "ria") {
     return currentPersona === "investor" ? "Request advisory" : "Send request";

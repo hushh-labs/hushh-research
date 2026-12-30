@@ -628,7 +628,7 @@ describe("DirectMessagesPage", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete chat", exact: true }));
     await waitFor(() => expect(mocks.deleteConversation).toHaveBeenCalledTimes(1));
     expect(group).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Deleting…" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Deleting" })).toBeDisabled();
     await act(async () => finish());
     await waitFor(() => expect(screen.queryByRole("group", { name: "Ankit Kumar Singh chat" })).not.toBeInTheDocument());
     expect(mocks.router.replace).toHaveBeenCalledWith("/one/messages", { scroll: false });
@@ -1899,7 +1899,7 @@ describe("DirectMessagesPage", () => {
     mocks.listConversations.mockImplementationOnce(() => new Promise(() => {}));
     renderConnectionThread();
     expect(screen.getByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeVisible();
-    expect(screen.queryByText("Loading conversations…")).toBeNull();
+    expect(screen.queryByText("Loading conversations")).toBeNull();
     expect(screen.getByRole("button", { name: "Chat options" })).toBeDisabled();
     expect(screen.getByRole("tab", { name: "People 1" })).toBeVisible();
   });
@@ -1916,7 +1916,7 @@ describe("DirectMessagesPage", () => {
     mocks.listConversations.mockImplementationOnce(() => new Promise(() => {}));
     renderConnectionThread();
     expect(screen.getByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeVisible();
-    expect(screen.queryByText("Loading conversations…")).toBeNull();
+    expect(screen.queryByText("Loading conversations")).toBeNull();
     expect(screen.getByRole("tab", { name: "People 1" })).toBeVisible();
   });
 
@@ -2440,7 +2440,7 @@ describe("DirectMessagesPage", () => {
     expect(mocks.getConversationMessages).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Search older messages" }));
     await waitFor(() => expect(mocks.getConversationMessages).toHaveBeenLastCalledWith({ idToken: "test-token", conversationId: "conversation-1", before: "older-page", limit: 60 }));
-    expect(screen.getByRole("button", { name: "Loading…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Loading" })).toBeDisabled();
     await act(async () => finish({ conversation: mocks.conversation, items: [older], canSend: true, nextBefore: "further-page" }));
     expect(screen.getByText("2 of 2 · loaded messages")).toBeVisible();
     expect(list.querySelector('[aria-current="true"]')).toHaveAttribute("data-chat-message", latest.id);
@@ -3550,14 +3550,14 @@ describe("DirectMessagesPage", () => {
     expect(screen.queryByRole("button", { name: "Refresh conversations", exact: true })).toBeNull();
     act(() => window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
-    expect(screen.getByText("Refreshing conversations…")).toBeInTheDocument();
+    expect(screen.getByText("Refreshing conversations")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "People 2 loaded, more available" })).toHaveTextContent("2+");
     expect(screen.getByRole("button", { name: "Loaded tail", exact: true })).toBeVisible();
     await act(async () => {
       if (outcome === "failure") fail(new Error("Synthetic refresh failure"));
       else finish({ items: [newest, mocks.conversation], unreadCount: 0, nextCursor: "new-head-page" });
     });
-    expect(screen.queryByText("Refreshing conversations…")).toBeNull();
+    expect(screen.queryByText("Refreshing conversations")).toBeNull();
     expect(screen.getByRole("button", { name: "Loaded tail", exact: true })).toBeVisible();
     expect(screen.getByRole("tab", { name: `People ${outcome === "success" ? 3 : 2} loaded, more available` })).toHaveTextContent(outcome === "success" ? "3+" : "2+");
   });
@@ -3578,11 +3578,11 @@ describe("DirectMessagesPage", () => {
     expect(screen.getByRole("tab", { name: "People count unavailable" })).toBeVisible();
     await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(3));
     await act(async () => finishOld({ items: [mocks.conversation], unreadCount: 0 }));
-    expect(screen.getByText("Refreshing conversations…")).toBeInTheDocument();
+    expect(screen.getByText("Refreshing conversations")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "People count unavailable" })).toBeVisible();
     const current = { ...mocks.conversation, id: "current-chat", peerDisplayName: "Current owner chat" };
     await act(async () => finishNew({ items: [current], unreadCount: 0 }));
-    expect(screen.queryByText("Refreshing conversations…")).toBeNull();
+    expect(screen.queryByText("Refreshing conversations")).toBeNull();
     expect(screen.getByRole("tab", { name: "People 1", exact: true })).toBeVisible();
     expect(screen.getByRole("button", { name: "Current owner chat", exact: true })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeNull();

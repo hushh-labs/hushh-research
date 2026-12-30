@@ -1244,7 +1244,7 @@ export default function MarketplacePage() {
                 onClick={() => void matchContacts()}
                 disabled={contactMatchLoading}
               >
-                {contactMatchLoading ? "Matching..." : "Contacts"}
+                {contactMatchLoading ? "Matching" : "Contacts"}
               </Button>
               <button
                 type="button"
@@ -1306,7 +1306,7 @@ export default function MarketplacePage() {
               {contactScanSummary || contactMatchError ? (
                 <p
                   className={cn(
-                    "mt-2 line-clamp-1 px-1 text-xs",
+                    "mt-2 min-w-0 break-words px-1 text-xs",
                     contactMatchError ? "text-red-500" : "text-muted-foreground"
                   )}
                 >
@@ -1324,7 +1324,7 @@ export default function MarketplacePage() {
                 <p className="text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
                   Contacts
                 </p>
-                <h3 className="mt-1 line-clamp-1 text-one-heading font-semibold text-foreground">
+                <h3 className="mt-1 min-w-0 break-words text-one-heading font-semibold text-foreground">
                   Already on Hussh
                 </h3>
               </div>
@@ -1353,10 +1353,10 @@ export default function MarketplacePage() {
                     riaSurface={isRiaConnectSurface}
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block line-clamp-1 text-one-heading font-semibold text-foreground">
+                    <span className="block min-w-0 break-words text-one-heading font-semibold text-foreground">
                       {match.display_name}
                     </span>
-                    <span className="block line-clamp-1 text-one-caption text-muted-foreground">
+                    <span className="block min-w-0 break-words text-one-caption text-muted-foreground">
                       {match.kind === "ria" ? "Advisor" : "Investor"}
                     </span>
                   </span>
@@ -1404,15 +1404,15 @@ export default function MarketplacePage() {
                         riaSurface={isRiaConnectSurface}
                       />
                       <div className="min-w-0 flex-1">
-                        <h3 className="break-words text-one-heading font-semibold text-foreground">
+                        <h3 className="min-w-0 break-words text-one-heading font-semibold text-foreground">
                           {formatMarketplaceDisplayName(lead.investor.display_name)}
                         </h3>
-                        <p className="mt-1 line-clamp-2 text-one-caption text-muted-foreground">
+                        <p className="mt-1 min-w-0 break-words text-one-caption text-muted-foreground">
                           {lead.investor.headline ||
                             lead.investor.strategy_summary ||
                             "Saved investor lead"}
                         </p>
-                        <p className="mt-2 line-clamp-1 text-one-caption text-muted-foreground">
+                        <p className="mt-2 min-w-0 break-words text-one-caption text-muted-foreground">
                           {[curationLabel, sourceLabel, lead.investor.location_hint]
                             .filter(Boolean)
                             .join(" - ") || "RIA Deck lead"}
@@ -1492,7 +1492,7 @@ export default function MarketplacePage() {
                       />
                       <div className="min-w-0 space-y-2.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-one-title font-semibold text-foreground">
+                          <h3 className="min-w-0 break-words text-one-title font-semibold text-foreground">
                             {swipeCard.title}
                           </h3>
                           {swipeCard.isTestProfile ? (
@@ -1507,20 +1507,20 @@ export default function MarketplacePage() {
                             </span>
                           ) : null}
                         </div>
-                        <p className="text-one-body text-foreground/78">{swipeCard.headline}</p>
+                        <p className="break-words text-one-body text-foreground/78">{swipeCard.headline}</p>
                       </div>
                     </div>
 
                     <div className="rounded-[var(--radius-md)] bg-background/50 p-5 dark:bg-white/5">
-                      <p className="text-one-body text-foreground/86">{swipeCard.summary}</p>
+                      <p className="break-words text-one-body text-foreground/86">{swipeCard.summary}</p>
                       <div className="mt-4 flex flex-wrap items-center gap-3 text-one-caption text-muted-foreground">
-                        <span className="inline-flex items-center gap-2.5">
+                        <span className="inline-flex min-w-0 items-center gap-2.5">
                           {swipeCard.kind === "ria" ? (
                             <Building2 className="h-4 w-4" />
                           ) : (
                             <MapPin className="h-4 w-4" />
                           )}
-                          {swipeCard.metaLine}
+                          <span className="min-w-0 break-words">{swipeCard.metaLine}</span>
                         </span>
                       </div>
                     </div>
@@ -1553,7 +1553,7 @@ export default function MarketplacePage() {
                       variant="blue-gradient"
                       effect="fill"
                       size="sm"
-                      className="justify-center"
+                      className="h-auto min-h-11 min-w-0 justify-center whitespace-normal"
                       onClick={() => performPrimaryCardAction(swipeCard)}
                       disabled={
                         (Boolean(discoveryCardUserId(swipeCard)) &&
@@ -1561,7 +1561,7 @@ export default function MarketplacePage() {
                         (Boolean(swipeCard.isTestProfile) && swipeCard.kind === "ria")
                       }
                     >
-                      <span className="truncate">
+                      <span className="min-w-0 break-words whitespace-normal">
                         {resolveMarketplacePrimaryCardLabel({
                           kind: swipeCard.kind,
                           isTestProfile: swipeCard.isTestProfile,
@@ -1647,7 +1647,7 @@ export default function MarketplacePage() {
                     />
                     <div className="min-w-0 flex-1 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="break-words text-one-heading font-semibold text-foreground">
+                        <h3 className="min-w-0 break-words text-one-heading font-semibold text-foreground">
                           {item.title}
                         </h3>
                         {item.isTestProfile ? (
@@ -1682,7 +1682,7 @@ export default function MarketplacePage() {
                     </p>
                     <p
                       data-testid="marketplace-client-card-meta"
-                      className="mt-auto min-h-[18px] pt-3 text-one-caption text-muted-foreground"
+                      className="mt-auto min-h-[18px] pt-3 break-words text-one-caption text-muted-foreground"
                     >
                       {item.metaLine}
                     </p>
@@ -1695,14 +1695,14 @@ export default function MarketplacePage() {
                     <ActionButton
                       variant={activeCards.length > 1 ? "secondary" : "default"}
                       size="action"
-                      className="h-11 min-h-11 min-w-0 justify-center whitespace-nowrap px-3"
+                      className="h-auto min-h-11 min-w-0 justify-center whitespace-normal px-3"
                       onClick={() => performPrimaryCardAction(item)}
                       disabled={
                         (Boolean(userId) && actionLoadingUserId === userId) ||
                         (Boolean(item.isTestProfile) && item.kind === "ria")
                       }
                     >
-                      <span className="min-w-0 truncate">
+                      <span className="min-w-0 break-words whitespace-normal">
                         {resolveMarketplacePrimaryCardLabel({
                           kind: item.kind,
                           isTestProfile: item.isTestProfile,
@@ -1720,10 +1720,10 @@ export default function MarketplacePage() {
                       variant="none"
                       effect="fade"
                       size="sm"
-                      className="h-11 min-h-11 min-w-0 justify-center whitespace-nowrap px-3"
+                      className="h-auto min-h-11 min-w-0 justify-center whitespace-normal px-3"
                       onClick={() => openDiscoveryProfile(item)}
                     >
-                      <span className="min-w-0 truncate">View details</span>
+                      <span className="min-w-0 break-words whitespace-normal">View details</span>
                       <ArrowUpRight className="ml-2 h-4 w-4 shrink-0" />
                     </Button>
                   </div>
@@ -1763,7 +1763,7 @@ export default function MarketplacePage() {
       >
         <div className="space-y-4">
           {selectedProfile?.kind === "ria" && selectedRiaLoading ? (
-            <p className="text-sm text-muted-foreground">Loading advisor details…</p>
+            <p className="text-sm text-muted-foreground">Loading advisor details</p>
           ) : null}
           {selectedProfile?.kind === "ria" && selectedRiaError ? (
             <RiaSurface className="border-red-500/20 bg-red-500/5 p-4">
@@ -1780,7 +1780,7 @@ export default function MarketplacePage() {
                   className="h-16 w-16"
                   riaSurface={isRiaConnectSurface}
                 />
-                <div className="space-y-2">
+                <div className="min-w-0 space-y-2 break-words">
                   {selectedInjectedRia ? (
                     <span className="inline-flex rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-one-caption font-semibold uppercase tracking-[0.16em] text-amber-700">
                       Test
@@ -1796,7 +1796,7 @@ export default function MarketplacePage() {
                 <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
                   Strategy summary
                 </p>
-                <p className="mt-3 text-sm leading-7 text-foreground">
+                <p className="mt-3 break-words text-sm leading-7 text-foreground">
                   {selectedAdvisor.strategy_summary ||
                     selectedAdvisor.strategy ||
                     selectedAdvisor.bio ||
@@ -1814,7 +1814,7 @@ export default function MarketplacePage() {
                     {selectedInjectedRia
                       ? "Demo"
                       : actionLoadingUserId === selectedAdvisor.user_id
-                        ? "Connecting..."
+                        ? "Connecting"
                         : "Request advisory"}
                   </ActionButton>
                 ) : null}
@@ -1847,7 +1847,7 @@ export default function MarketplacePage() {
                   className="h-16 w-16"
                   riaSurface={isRiaConnectSurface}
                 />
-                <div className="space-y-2">
+                <div className="min-w-0 space-y-2 break-words">
                   {selectedInvestorIsTest ? (
                     <span className="inline-flex rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-one-caption font-semibold uppercase tracking-[0.16em] text-amber-700">
                       Test
@@ -1875,7 +1875,7 @@ export default function MarketplacePage() {
                 <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
                   Fit summary
                 </p>
-                <p className="mt-3 text-sm leading-7 text-foreground">
+                <p className="mt-3 break-words text-sm leading-7 text-foreground">
                   {selectedInvestor.strategy_summary ||
                     (selectedInvestorConnectable
                       ? "This investor has opted into discovery and is available for a connection flow."
@@ -1883,7 +1883,7 @@ export default function MarketplacePage() {
                 </p>
               </RiaSurface>
 
-              <RiaSurface className="space-y-3 p-4">
+              <RiaSurface className="min-w-0 space-y-3 break-words p-4">
                 <div>
                   <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
                     Evidence
@@ -1961,7 +1961,7 @@ export default function MarketplacePage() {
                     ? "Open workspace"
                     : Boolean(selectedInvestorUserId) &&
                         actionLoadingUserId === selectedInvestorUserId
-                      ? "Connecting..."
+                      ? "Connecting"
                       : selectedInvestorConnectable
                         ? "Send request"
                         : selectedInvestorShortlistable

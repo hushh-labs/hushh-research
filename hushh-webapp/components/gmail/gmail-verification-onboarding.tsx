@@ -110,7 +110,7 @@ function GmailVerificationOnboardingSession({
     setProfileReady(true);
     setPasteOpen(false);
     onDetailsChange("");
-    toast.info("Saving your KYC details privately in the background…");
+    toast.info("Saving your KYC details privately in the background");
     void saveTask
       .then((result) => {
         if (!currentSessionRef.current) return;

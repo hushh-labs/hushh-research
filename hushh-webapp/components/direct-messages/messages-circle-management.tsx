@@ -282,7 +282,7 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
         onLoadEligibleConnectionsPage={ports.eligiblePage} onInviteConnections={ports.invite}
         onCancelMemberInvite={ports.cancelInvite} onLeave={ports.leave} onDelete={ports.delete} />
         : <CreateCircleFlowBody model={creation} />}
-      {finishing ? <p role="status" className="text-sm text-muted-foreground">Opening circle…</p> : null}
+      {finishing ? <p role="status" className="text-sm text-muted-foreground">Opening circle</p> : null}
       {completionError && creation.savedCircle ? <div>
         <p role="alert" className="text-sm text-destructive">{completionError}</p>
         <Button type="button" variant="plain" className="min-h-11" disabled={busy || finishing}

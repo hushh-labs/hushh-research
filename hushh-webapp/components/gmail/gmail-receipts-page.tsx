@@ -1006,7 +1006,7 @@ function MailPageContent({
             return Boolean(receiptAccountKey && (await withDeadline(receiptStoreVersion(owner, receiptAccountKey).catch(() => null), operationDeadline))?.revision);
           })(),
           {
-            loading: "Disconnecting Gmail...",
+            loading: "Disconnecting Gmail",
             success: (savedReceiptsRemain) => savedReceiptsRemain ? "Gmail disconnected. Saved receipts stay; reconnect to open the originals." : "Gmail disconnected.",
             error: (error) =>
               sanitizeGmailUserMessage(error, {
@@ -1368,7 +1368,7 @@ function MailPageContent({
     const followups = workspace === "followups";
     const shown = followups ? waiting : items.filter(ownerActs);
     return [{ key: followups ? "followups" : "attention", title: followups ? "Follow-ups" : "Needs your attention", rows: [
-      ...(mailBrief.brief.status === "loading" && !mailBrief.brief.data ? [{ key: "attention-loading", label: "Checking your recent mail…", pending: true }] : []),
+      ...(mailBrief.brief.status === "loading" && !mailBrief.brief.data ? [{ key: "attention-loading", label: "Checking your recent mail", pending: true }] : []),
       ...(mailBrief.brief.error && !mailBrief.brief.data ? [{ key: "attention-retry", label: "Couldn’t check your mail. Try again.", run: mailBrief.refresh }] : []),
       ...(mailBrief.live && mailBrief.brief.data && !(followups ? waiting.length : sharedNeedsOwner)
         ? [{ key: "attention-none", label: followups ? "Nothing is waiting on someone else." : "Nothing needs you right now." }] : []),

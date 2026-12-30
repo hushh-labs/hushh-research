@@ -136,6 +136,13 @@
   background: var(--app-card-surface-default-solid);
   font: inherit;
 }
+.action.mailboxTrigger { height: auto !important; }
+.mailboxTrigger .pill {
+  height: auto;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+}
 .wideAction > span:first-child,
 .wideAction .pill {
   width: 100%;
@@ -269,7 +276,7 @@
 .copy, .copy * { animation: none !important; transition: none !important; }
 .copy > :first-child:not(:empty) + .waiting { display: none; }
 .waiting { display: grid; gap: 8px; }
-.waiting > span { height: 64px; border-radius: var(--mail-radius-card, 18px); background: var(--app-card-surface-default-solid); }
+.waiting > span { height: 64px; border-radius: var(--mail-radius); background: var(--app-card-surface-default-solid); }
 
 .navigation {
   --type-agent-tab-label-size: 14px;

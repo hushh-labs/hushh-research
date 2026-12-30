@@ -23,8 +23,9 @@
   min-width: 0;
   min-height: 56px;
   flex: 1;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 2px 10px;
   padding-block: 8px;
   padding-inline: 14px 8px;
 }
@@ -38,25 +39,21 @@
 :global(.dark) .icon[data-tone="warning"] { color: var(--app-warning-bright); }
 .icon[data-tone="accent"] { background: var(--app-accent-tint); color: var(--app-accent); }
 .icon[data-tone="neutral"] { background: var(--app-neutral-fill); color: var(--app-secondary-label); }
-.text { display: grid; min-width: 0; flex: 1; }
+.text { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; flex: 1 1 7rem; }
 .title {
-  overflow: hidden;
   color: var(--app-label);
   font-size: var(--one-type-body-size);
   line-height: 20px;
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 /* Text wide, so the rest of the line still belongs to the row. */
 .open .titleButton { position: relative; z-index: 1; min-height: 0; max-width: 100%; justify-self: start; text-align: start; cursor: pointer; }
 .titleButton:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -1px; border-radius: var(--mail-radius-inner); }
 /* A full touch target that takes no room of its own. */
 @media (width < 768px) { .open .titleButton { padding-block: 9px 15px; margin-block: -9px -15px; } }
-.cover[aria-expanded="true"] ~ .text .title { overflow-wrap: anywhere; white-space: normal; }
-.note { overflow: hidden; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
-.time { padding-block: 5px; }
-.time { flex: none; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; font-variant-numeric: tabular-nums; }
+.note { color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; overflow-wrap: break-word; }
+.time { margin-inline-start: auto; padding-block: 5px; white-space: nowrap; flex: none; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; font-variant-numeric: tabular-nums; }
 .dismiss { display: grid; width: 44px; height: 44px; flex: none; place-items: center; color: var(--app-secondary-label); cursor: pointer; }
 .detail { padding-inline: 52px 16px; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; overflow-wrap: anywhere; }
 .detail p { margin: 0; }

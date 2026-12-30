@@ -1408,7 +1408,9 @@ describe("Connect — People", () => {
     const optionsTrigger = screen.getByRole("button", { name: "Options for Scoped Friend" });
     fireEvent.keyDown(optionsTrigger, { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Remove Scoped Friend from your connections?");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "Remove Scoped Friend from your connections? Information sharing stays active until it expires unless you stop it in Access",
+    );
     expect(mocks.routerPush).not.toHaveBeenCalled();
     expect(mocks.removeConnection).not.toHaveBeenCalled();
   });

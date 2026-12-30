@@ -31,7 +31,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { SegmentedTabs } from "@/components/profile/settings-ui";
-import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { SWIPE_PANEL_GAP, SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -1142,6 +1142,7 @@ export default function PkmAgentLabPageClient() {
           />
 
           <SwipeViews
+            panelGap={SWIPE_PANEL_GAP}
             tabSetId="pkm-agent-lab"
             activeValue={activeTab}
             options={pkmAgentLabTabOptions}

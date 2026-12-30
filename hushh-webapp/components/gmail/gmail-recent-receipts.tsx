@@ -280,7 +280,7 @@ function ReceiptResolveAction({
         {resolving ? (
           <>
             <Loader2 aria-hidden="true" className="mr-2 size-4 animate-spin" />
-            Checking details…
+            Checking details
           </>
         ) : error ? (
           "Try again"
@@ -1167,7 +1167,7 @@ export function GmailRecentReceipts({
         ) : null}
         {(detailLoading || (selectedReceiptAvailable && !receiptDetail && !detailError)) ? (
           <p className="text-[12px] leading-[18px] text-muted-foreground" role="status">
-            Opening the original receipt…
+            Opening the original receipt
           </p>
         ) : null}
         {detailError ? (
@@ -1234,7 +1234,7 @@ export function GmailRecentReceipts({
                       }}
                       className={`${mailStyles.rowName} inline-flex min-h-11 min-w-0 max-w-full items-center justify-end gap-1 rounded-full px-2 py-1 text-right text-foreground transition-colors hover:bg-foreground/[0.06]`}
                     >
-                      <span className="min-w-0 truncate [unicode-bidi:isolate]">
+                      <span className="min-w-0 break-words [unicode-bidi:isolate]">
                         {selectedRow?.category === "Other"
                           ? "Uncategorized"
                           : selectedRow?.category || (receiptDetail.category === "Other" ? "Uncategorized" : receiptDetail.category) || "Uncategorized"}
@@ -1300,10 +1300,10 @@ export function GmailRecentReceipts({
                 <ul className="divide-y divide-border/60">
                   {detailLineItems.map((lineItem, index) => (
                     <li
-                      className="flex items-baseline justify-between gap-3 py-2 text-[12px] leading-[18px] first:pt-0 last:pb-0"
+                      className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2 text-[12px] leading-[18px] first:pt-0 last:pb-0"
                       key={`${lineItem.description}:${index}`}
                     >
-                      <span className="min-w-0 break-words text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]">
+                      <span className="min-w-0 flex-[1_1_9rem] break-words text-foreground [unicode-bidi:isolate]">
                         {formatReceiptPassage(lineItem.description)}
                         {lineItem.quantity && lineItem.quantity !== 1 ? (
                           <span className="ml-1.5 text-xs text-muted-foreground">
@@ -1312,7 +1312,7 @@ export function GmailRecentReceipts({
                         ) : null}
                       </span>
                       {lineItem.amount_decimal ? (
-                        <span className="shrink-0 tabular-nums text-muted-foreground">
+                        <span className="ms-auto shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">
                           {receiptDetail.currency
                             ? formatReceiptAmount(
                                 receiptDetail.currency,
@@ -1348,7 +1348,7 @@ export function GmailRecentReceipts({
                         </span>
                       </div>
                       {event.detail || event.subject ? (
-                        <p className={`${mailStyles.support} line-clamp-2 break-words text-muted-foreground`}>
+                        <p className={`${mailStyles.support} break-words text-muted-foreground`}>
                           {formatReceiptPassage(event.detail || event.subject || "")}
                         </p>
                       ) : null}
@@ -1501,9 +1501,9 @@ function ReceiptDetailRow({
   if (!normalizedValue) return null;
 
   return (
-    <div className="grid grid-cols-[minmax(0,0.36fr)_minmax(0,0.64fr)] gap-3 py-3">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-3">
       <dt className={`${mailStyles.support} text-muted-foreground`}>{label}</dt>
-      <dd className={`min-w-0 break-words text-right text-[12px] leading-[18px] font-[550] text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]`}>
+      <dd className="ms-auto min-w-0 max-w-full break-words text-right text-[12px] leading-[18px] font-[550] text-foreground [unicode-bidi:isolate]">
         {normalizedValue}
       </dd>
     </div>

@@ -2870,6 +2870,9 @@ export default function ConnectPageClient() {
     });
   }, [connectionSearch.active, connectionSearch.items, connections]);
   const pendingRemoveConnection = pendingRemoveTarget?.ownerId === userId && pendingRemoveTarget?.generation === batchDraftGenerationRef.current ? pendingRemoveTarget.connection : null;
+  const removeDescription = pendingRemoveConnection
+    ? `Remove ${connectPersonName(pendingRemoveConnection, "this person")} from your connections? Information sharing stays active until it expires unless you stop it in Access`
+    : "";
   // Loaded, nothing to show, nothing failed: a new person with no network yet.
   const connectionsEmptyForNewPerson = connectionsLoaded && !connectionsRefreshError && !connectionsRefreshingFirstPage &&
     !connectionSearch.active && !connectionSearch.loading && !isAdvisorTab &&
@@ -5335,8 +5338,7 @@ export default function ConnectPageClient() {
             <AlertDialogHeader>
               <AlertDialogTitle>Remove connection</AlertDialogTitle>
               <AlertDialogDescription>
-                Remove {connectPersonName(pendingRemoveConnection ?? {}, "this person")}{" "}
-                from your connections?
+                {removeDescription}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className={cn(styles.actions, "group-data-[size=sm]/alert-dialog-content:grid-cols-1")}>
@@ -5463,7 +5465,7 @@ export default function ConnectPageClient() {
   });
   const connectionsModel: NativeConnectModel = {
     ...(pendingRemoveConnection ? { confirmation: {
-      title: "Remove connection", description: `Remove ${connectPersonName(pendingRemoveConnection)} from your connections?`,
+      title: "Remove connection", description: removeDescription,
       confirm: { key: `remove-confirm:${pendingRemoveConnection.connectionId}`, label: busyId === pendingRemoveId ? "Removing…" : "Remove", enabled: !busyId, destructive: true, run: () => handleRemove(pendingRemoveConnection) },
       cancel: () => { if (!busyId) setPendingRemoveTarget(null); },
     } } : {}),

@@ -106,7 +106,7 @@ function UpdateRow({ entry, now, busy, failure, onWhy, onDraft, onDraftIntent, o
           <>
             <p>{mail.line}</p>
             {mail.repeatCount ? <p data-testid="update-repeat">Repeated {mail.repeatCount} times</p> : null}
-            <MailOriginTag origin={mail.origin} wrap />
+            <MailOriginTag origin={mail.origin} />
             <div className={styles.actions}>
               {openThread ? (
                 <button type="button" className={brief.link} onClick={openThread} data-testid="update-view-email">
@@ -116,7 +116,7 @@ function UpdateRow({ entry, now, busy, failure, onWhy, onDraft, onDraftIntent, o
               {thank ? (
                 <button type="button" className={brief.link} disabled={busy} aria-busy={busy} onClick={() => onDraft(thank)} {...draftIntent(onDraftIntent, thank)} data-testid="update-action">
                   {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <PenLine aria-hidden="true" className="size-4" />}
-                  {busy ? "Preparing…" : `Thank ${firstName(mail.person)}`}
+                  {busy ? "Preparing" : `Thank ${firstName(mail.person)}`}
                 </button>
               ) : null}
               {badge ? (

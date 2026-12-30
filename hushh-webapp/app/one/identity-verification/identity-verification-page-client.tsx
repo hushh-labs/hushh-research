@@ -292,7 +292,7 @@ function VerificationPanel({
             onClick={checkStatus}
             data-voice-control-id="identity_verification_check_status"
           >
-            {checking ? "Checking…" : "Check status"}
+            {checking ? <span role="status">Checking</span> : "Check status"}
           </ActionButton>
         </div>
         {resetControl}
@@ -370,7 +370,7 @@ function VerificationPanel({
               disabled={loading || opening || !owner}
               data-voice-control-id="identity_verification_continue"
             >
-              {loading ? "Checking status…" : opening ? "Opening Stripe…" : action}
+              {loading || opening ? <span role="status">{loading ? "Checking status" : "Opening Stripe"}</span> : action}
               {!loading && !opening ? <ArrowUpRight className="size-4 shrink-0" aria-hidden /> : null}
             </ActionButton>
             <LeaveVerification>Skip for now</LeaveVerification>
@@ -409,7 +409,7 @@ function VerificationPanel({
             onClick={checkStatus}
             data-voice-control-id="identity_verification_check_status"
           >
-            {checking ? "Checking…" : "Check status"}
+            {checking ? <span role="status">Checking</span> : "Check status"}
           </ActionButton>
         ) : null}
         <LeaveVerification primary={verified && enabled}>
@@ -459,7 +459,7 @@ function UatResetControl({
         disabled={resetting}
         onClick={reset}
       >
-        {resetting ? "Resetting…" : "Reset verification"}
+        {resetting ? <span role="status">Resetting</span> : "Reset verification"}
       </ActionButton>
       {error ? <p role="alert" className={styles.error}>{error}</p> : null}
     </div>
