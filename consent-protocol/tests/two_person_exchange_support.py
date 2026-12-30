@@ -203,7 +203,9 @@ class Exchange:
         _acting.set(asker)
         found = await self.client.get(f"/api/one/information-requests/{bundle_id}")
         assert found.status_code == 200, found.text
-        return found.json()["items"][0]["status"]
+        status = found.json()["items"][0]["status"]
+        assert isinstance(status, str)
+        return status
 
     async def open(self, asker: str, bundle_id: str) -> httpx.Response:
         _acting.set(asker)
