@@ -1435,8 +1435,9 @@ class SandboxEdgeGatewayManager:
 
                 # The pod holds one signed model token for the life of its lease. Sentinel runs
                 # as several stateless replicas and each verifies that token from its signed
-                # expiry; move idle owners to a fresh lease before expiry, never evicting an
-                # active stream, voice session, or scheduled run.
+                # expiry; move idle owners to a fresh lease before expiry without interrupting
+                # active streams in the 300s window, and still rotate once hard-expired (<=30s)
+                # because the signed token dies on every Sentinel replica at expiry.
                 expiring_soon = (
                     existing.surrogate_expires_at_s > 0
                     and (existing.surrogate_expires_at_s - now_s) <= 300.0
@@ -1449,7 +1450,7 @@ class SandboxEdgeGatewayManager:
                 should_rotate_claim = (not has_inflight) and (
                     claim_hard_expired or (claim_expiring_soon and not claim_extended)
                 )
-                should_rotate_surrogate = (not has_inflight) and (hard_expired or expiring_soon)
+                should_rotate_surrogate = hard_expired or (expiring_soon and not has_inflight)
                 if should_rotate_claim or should_rotate_surrogate:
                     await self._retire_locked(existing)
                 else:

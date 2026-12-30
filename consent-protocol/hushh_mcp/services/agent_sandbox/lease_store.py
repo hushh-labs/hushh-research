@@ -511,8 +511,102 @@ def _row_to_stored_lease(row: Any) -> StoredOwnerLease:
     )
 
 
-_SELECT_COLUMNS = (
-    "hushh_id, generation, lease_id, claim_name, sandbox_name, pod_ip, pod_port, "
+_SQL_GET_LEASE = (
+    "SELECT hushh_id, generation, lease_id, claim_name, sandbox_name, pod_ip, pod_port, "
+    "pod_key_id, pod_public_key, state, gateway_instance_id, claimed_at, heartbeat_at, "
+    "last_activity_at, expires_at, claim_expires_at, surrogate_expires_at, "
+    "idle_timeout_seconds, claim_uid "
+    "FROM public.sandbox_owner_leases WHERE hushh_id = $1"
+)
+_SQL_LIST_ACTIVE_LEASES = (
+    "SELECT hushh_id, generation, lease_id, claim_name, sandbox_name, pod_ip, pod_port, "
+    "pod_key_id, pod_public_key, state, gateway_instance_id, claimed_at, heartbeat_at, "
+    "last_activity_at, expires_at, claim_expires_at, surrogate_expires_at, "
+    "idle_timeout_seconds, claim_uid "
+    "FROM public.sandbox_owner_leases WHERE state = 'active' AND expires_at > $1"
+)
+_SQL_LOCK_LEASE_FOR_UPDATE = (
+    "SELECT hushh_id, generation, lease_id, claim_name, sandbox_name, pod_ip, pod_port, "
+    "pod_key_id, pod_public_key, state, gateway_instance_id, claimed_at, heartbeat_at, "
+    "last_activity_at, expires_at, claim_expires_at, surrogate_expires_at, "
+    "idle_timeout_seconds, claim_uid "
+    "FROM public.sandbox_owner_leases WHERE hushh_id = $1 FOR UPDATE"
+)
+_SQL_INSERT_CLAIM_LEASE = (
+    "INSERT INTO public.sandbox_owner_leases ("
+    "  hushh_id, generation, lease_id, claim_name, sandbox_name, pod_ip, "
+    "  pod_port, pod_key_id, pod_public_key, state, gateway_instance_id, "
+    "  claimed_at, heartbeat_at, last_activity_at, expires_at, "
+    "  claim_expires_at, surrogate_expires_at, idle_timeout_seconds, "
+    "  claim_uid, updated_at"
+    ") VALUES ("
+    "  $1, 1, $2, $3, '', '', 8080, '', '', 'claiming', $4, "
+    "  $5, $5, $5, $6, NULL, NULL, $7, NULL, $5"
+    ") ON CONFLICT (hushh_id) DO NOTHING "
+    "RETURNING hushh_id, generation, lease_id, claim_name, sandbox_name, pod_ip, pod_port, "
+    "pod_key_id, pod_public_key, state, gateway_instance_id, claimed_at, heartbeat_at, "
+    "last_activity_at, expires_at, claim_expires_at, surrogate_expires_at, "
+    "idle_timeout_seconds, claim_uid"
+)
+_SQL_TAKEOVER_CLAIM_LEASE = (
+    "UPDATE public.sandbox_owner_leases "
+    "SET generation = $2, lease_id = $3, claim_name = $4, "
+    "    sandbox_name = '', pod_ip = '', pod_port = 8080, "
+    "    pod_key_id = '', pod_public_key = '', state = 'claiming', "
+    "    gateway_instance_id = $5, claimed_at = $6, heartbeat_at = $6, "
+    "    last_activity_at = $6, expires_at = $7, claim_expires_at = NULL, "
+    "    surrogate_expires_at = NULL, idle_timeout_seconds = $8, "
+    "    claim_uid = NULL, updated_at = $6 "
+    "WHERE hushh_id = $1 AND generation = $9 "
+    "RETURNING hushh_id, generation, lease_id, claim_name, sandbox_name, pod_ip, pod_port, "
+    "pod_key_id, pod_public_key, state, gateway_instance_id, claimed_at, heartbeat_at, "
+    "last_activity_at, expires_at, claim_expires_at, surrogate_expires_at, "
+    "idle_timeout_seconds, claim_uid"
+)
+_SQL_ACTIVATE_LEASE = (
+    "UPDATE public.sandbox_owner_leases "
+    "SET state = 'active', sandbox_name = $5, pod_ip = $6, pod_port = $7, "
+    "    pod_key_id = $8, pod_public_key = $9, claim_uid = $10, "
+    "    heartbeat_at = $11, last_activity_at = $11, "
+    "    expires_at = GREATEST(expires_at, $12), "
+    "    claim_expires_at = $13, surrogate_expires_at = $14, updated_at = $11 "
+    "WHERE hushh_id = $1 AND generation = $2 AND lease_id = $3 "
+    "  AND gateway_instance_id = $4 AND state = 'claiming' "
+    "RETURNING hushh_id, generation, lease_id, claim_name, sandbox_name, pod_ip, pod_port, "
+    "pod_key_id, pod_public_key, state, gateway_instance_id, claimed_at, heartbeat_at, "
+    "last_activity_at, expires_at, claim_expires_at, surrogate_expires_at, "
+    "idle_timeout_seconds, claim_uid"
+)
+_SQL_RENEW_LEASE = (
+    "UPDATE public.sandbox_owner_leases "
+    "SET heartbeat_at = $4, "
+    "    last_activity_at = CASE WHEN $5 THEN $4 ELSE last_activity_at END, "
+    "    expires_at = GREATEST(expires_at, $6), "
+    "    claim_expires_at = COALESCE($7, claim_expires_at), "
+    "    updated_at = $4 "
+    "WHERE hushh_id = $1 AND generation = $2 AND lease_id = $3 AND state = 'active' "
+    "RETURNING hushh_id, generation, lease_id, claim_name, sandbox_name, pod_ip, pod_port, "
+    "pod_key_id, pod_public_key, state, gateway_instance_id, claimed_at, heartbeat_at, "
+    "last_activity_at, expires_at, claim_expires_at, surrogate_expires_at, "
+    "idle_timeout_seconds, claim_uid"
+)
+_SQL_VERIFY_LEASE = (
+    "SELECT hushh_id, generation, lease_id, claim_name, sandbox_name, pod_ip, pod_port, "
+    "pod_key_id, pod_public_key, state, gateway_instance_id, claimed_at, heartbeat_at, "
+    "last_activity_at, expires_at, claim_expires_at, surrogate_expires_at, "
+    "idle_timeout_seconds, claim_uid "
+    "FROM public.sandbox_owner_leases "
+    "WHERE hushh_id = $1 AND generation = $2 AND lease_id = $3 "
+    "  AND state = 'active' AND expires_at > $4"
+)
+_SQL_BEGIN_RETIREMENT = (
+    "UPDATE public.sandbox_owner_leases "
+    "SET state = 'retiring', heartbeat_at = $4, "
+    "    expires_at = GREATEST(claimed_at, $5), updated_at = $4 "
+    "WHERE hushh_id = $1 AND generation = $2 "
+    "  AND ($3::text IS NULL OR lease_id = $3) "
+    "  AND state IN ('claiming', 'active', 'retiring') "
+    "RETURNING hushh_id, generation, lease_id, claim_name, sandbox_name, pod_ip, pod_port, "
     "pod_key_id, pod_public_key, state, gateway_instance_id, claimed_at, heartbeat_at, "
     "last_activity_at, expires_at, claim_expires_at, surrogate_expires_at, "
     "idle_timeout_seconds, claim_uid"
@@ -581,10 +675,7 @@ class PostgresSandboxLeaseStore:
         clean_id = str(hushh_id or "").strip()
         pool = await self._get_pool()
         async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                f"SELECT {_SELECT_COLUMNS} FROM public.sandbox_owner_leases WHERE hushh_id = $1",
-                clean_id,
-            )
+            row = await conn.fetchrow(_SQL_GET_LEASE, clean_id)
         return _row_to_stored_lease(row) if row is not None else None
 
     async def list_active_leases(
@@ -593,11 +684,7 @@ class PostgresSandboxLeaseStore:
         now_dt = _to_utc_dt(self.now_s() if now_epoch_s is None else float(now_epoch_s))
         pool = await self._get_pool()
         async with pool.acquire() as conn:
-            rows = await conn.fetch(
-                f"SELECT {_SELECT_COLUMNS} FROM public.sandbox_owner_leases "
-                "WHERE state = 'active' AND expires_at > $1",
-                now_dt,
-            )
+            rows = await conn.fetch(_SQL_LIST_ACTIVE_LEASES, now_dt)
         return [_row_to_stored_lease(r) for r in rows]
 
     async def try_acquire_claim(
@@ -622,25 +709,11 @@ class PostgresSandboxLeaseStore:
         async with pool.acquire() as conn:
             for _ in range(2):
                 async with conn.transaction():
-                    existing_row = await conn.fetchrow(
-                        f"SELECT {_SELECT_COLUMNS} FROM public.sandbox_owner_leases "
-                        "WHERE hushh_id = $1 FOR UPDATE",
-                        clean_id,
-                    )
+                    existing_row = await conn.fetchrow(_SQL_LOCK_LEASE_FOR_UPDATE, clean_id)
                     if existing_row is None:
                         claim_name = deterministic_sandbox_claim_name(warm_pool_name, clean_id, 1)
                         inserted = await conn.fetchrow(
-                            "INSERT INTO public.sandbox_owner_leases ("
-                            "  hushh_id, generation, lease_id, claim_name, sandbox_name, pod_ip, "
-                            "  pod_port, pod_key_id, pod_public_key, state, gateway_instance_id, "
-                            "  claimed_at, heartbeat_at, last_activity_at, expires_at, "
-                            "  claim_expires_at, surrogate_expires_at, idle_timeout_seconds, "
-                            "  claim_uid, updated_at"
-                            ") VALUES ("
-                            "  $1, 1, $2, $3, '', '', 8080, '', '', 'claiming', $4, "
-                            "  $5, $5, $5, $6, NULL, NULL, $7, NULL, $5"
-                            ") ON CONFLICT (hushh_id) DO NOTHING "
-                            f"RETURNING {_SELECT_COLUMNS}",
+                            _SQL_INSERT_CLAIM_LEASE,
                             clean_id,
                             lease_id,
                             claim_name,
@@ -667,16 +740,7 @@ class PostgresSandboxLeaseStore:
                         warm_pool_name, clean_id, next_gen
                     )
                     updated = await conn.fetchrow(
-                        "UPDATE public.sandbox_owner_leases "
-                        "SET generation = $2, lease_id = $3, claim_name = $4, "
-                        "    sandbox_name = '', pod_ip = '', pod_port = 8080, "
-                        "    pod_key_id = '', pod_public_key = '', state = 'claiming', "
-                        "    gateway_instance_id = $5, claimed_at = $6, heartbeat_at = $6, "
-                        "    last_activity_at = $6, expires_at = $7, claim_expires_at = NULL, "
-                        "    surrogate_expires_at = NULL, idle_timeout_seconds = $8, "
-                        "    claim_uid = NULL, updated_at = $6 "
-                        "WHERE hushh_id = $1 AND generation = $9 "
-                        f"RETURNING {_SELECT_COLUMNS}",
+                        _SQL_TAKEOVER_CLAIM_LEASE,
                         clean_id,
                         next_gen,
                         lease_id,
@@ -723,15 +787,7 @@ class PostgresSandboxLeaseStore:
         pool = await self._get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                "UPDATE public.sandbox_owner_leases "
-                "SET state = 'active', sandbox_name = $5, pod_ip = $6, pod_port = $7, "
-                "    pod_key_id = $8, pod_public_key = $9, claim_uid = $10, "
-                "    heartbeat_at = $11, last_activity_at = $11, "
-                "    expires_at = GREATEST(expires_at, $12), "
-                "    claim_expires_at = $13, surrogate_expires_at = $14, updated_at = $11 "
-                "WHERE hushh_id = $1 AND generation = $2 AND lease_id = $3 "
-                "  AND gateway_instance_id = $4 AND state = 'claiming' "
-                f"RETURNING {_SELECT_COLUMNS}",
+                _SQL_ACTIVATE_LEASE,
                 clean_id,
                 int(generation),
                 lease_id,
@@ -778,14 +834,7 @@ class PostgresSandboxLeaseStore:
         pool = await self._get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                "UPDATE public.sandbox_owner_leases "
-                "SET heartbeat_at = $4, "
-                "    last_activity_at = CASE WHEN $5 THEN $4 ELSE last_activity_at END, "
-                "    expires_at = GREATEST(expires_at, $6), "
-                "    claim_expires_at = COALESCE($7, claim_expires_at), "
-                "    updated_at = $4 "
-                "WHERE hushh_id = $1 AND generation = $2 AND lease_id = $3 AND state = 'active' "
-                f"RETURNING {_SELECT_COLUMNS}",
+                _SQL_RENEW_LEASE,
                 clean_id,
                 int(generation),
                 lease_id,
@@ -809,9 +858,7 @@ class PostgresSandboxLeaseStore:
         pool = await self._get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                f"SELECT {_SELECT_COLUMNS} FROM public.sandbox_owner_leases "
-                "WHERE hushh_id = $1 AND generation = $2 AND lease_id = $3 "
-                "  AND state = 'active' AND expires_at > $4",
+                _SQL_VERIFY_LEASE,
                 clean_id,
                 int(generation),
                 lease_id,
@@ -836,13 +883,7 @@ class PostgresSandboxLeaseStore:
         pool = await self._get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                "UPDATE public.sandbox_owner_leases "
-                "SET state = 'retiring', heartbeat_at = $4, "
-                "    expires_at = GREATEST(claimed_at, $5), updated_at = $4 "
-                "WHERE hushh_id = $1 AND generation = $2 "
-                "  AND ($3::text IS NULL OR lease_id = $3) "
-                "  AND state IN ('claiming', 'active', 'retiring') "
-                f"RETURNING {_SELECT_COLUMNS}",
+                _SQL_BEGIN_RETIREMENT,
                 clean_id,
                 int(generation),
                 lease_id,
