@@ -938,12 +938,18 @@ class StressSuiteRunner:
 
     async def run(self) -> StressScorecard:
         connector = aiohttp.TCPConnector(limit=0, ttl_dns_cache=300)
+        session_headers: dict[str, str] = {}
+        serverless_token = os.environ.get("STRESS_SERVERLESS_AUTH_TOKEN", "").strip()
+        if serverless_token:
+            session_headers["X-Serverless-Authorization"] = f"Bearer {serverless_token}"
         scenario_a: ScenarioAResult | None = None
         scenario_b: ScenarioBResult | None = None
         scenario_c: ScenarioCResult | None = None
         scenario_d: ScenarioDResult | None = None
 
-        async with aiohttp.ClientSession(connector=connector) as session:
+        async with aiohttp.ClientSession(
+            connector=connector, headers=session_headers or None
+        ) as session:
             if "A" in self.config.scenarios:
                 scenario_a = await self.run_scenario_a(session)
             if "B" in self.config.scenarios:
