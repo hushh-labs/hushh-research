@@ -29,6 +29,7 @@ import {
   reconcileThreadConversationRead,
   snapshotChatPreferenceReadSeq,
   subscribeChatPreferences,
+  syncConfirmedChatPreferencesFromReadList,
 } from "@/lib/direct-messages/chat-preference-queue";
 import { guardMessagePaste, guardMessageTyping, messageLengthLabel, messageLimitFeedback } from "@/lib/direct-messages/message-length";
 import { MessagesDraftService, MessageDraftSessionExpiredError } from "@/lib/services/messages-draft-service";
@@ -1305,6 +1306,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         if (generation !== inboxLoadGeneration.current) return;
         successfulInboxOwner.current = userId;
         const reconciledItems = reconcileChatPreferenceReadList(userId, readSeq, inbox.items);
+        syncConfirmedChatPreferencesFromReadList(userId, readSeq, reconciledItems);
         // Focus and metadata refresh the head without restarting an already
         // exhausted search or discarding the loaded tail's continuation.
         if (!preserveSnapshot) inboxCursors.current = new Set();
@@ -1410,6 +1412,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       }
       inboxCursors.current.add(cursor);
       const reconciledPageItems = reconcileChatPreferenceReadList(userId, readSeq, page.items);
+      syncConfirmedChatPreferencesFromReadList(userId, readSeq, reconciledPageItems);
       setInbox(current => current?.ownerId === userId && current.nextCursor === cursor ? {
         ...current,
         // A newer head/send preview wins over an older page duplicate.
@@ -2235,6 +2238,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     };
   }, []);
 
+  const filteredInboxControlsRef = useRef({
+    applyConfirmedPreference: applyConfirmedFilteredPreference,
+    refresh: refreshFilteredInbox,
+    isFiltered: isFilteredInbox,
+    filter: inboxFilter,
+    invalidateFilter: invalidateFilteredInbox,
+  });
+  filteredInboxControlsRef.current = {
+    applyConfirmedPreference: applyConfirmedFilteredPreference,
+    refresh: refreshFilteredInbox,
+    isFiltered: isFilteredInbox,
+    filter: inboxFilter,
+    invalidateFilter: invalidateFilteredInbox,
+  };
+
   const updateChatPreference = useCallback(
     (
       conversation: DirectMessageConversation,
@@ -2280,13 +2298,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 }
               : current,
           );
-          applyConfirmedFilteredPreference(conversationId, confirmedPatch);
+          const latestFilter = filteredInboxControlsRef.current;
+          latestFilter.applyConfirmedPreference(conversationId, confirmedPatch);
           setThread((current) =>
             current.conversation?.id === conversationId
               ? { ...current, conversation: { ...current.conversation, ...confirmedPatch } }
               : current,
           );
-          if (isFilteredInbox) void refreshFilteredInbox();
+          if (latestFilter.isFiltered) void latestFilter.refresh();
           CacheSyncService.onDirectMessagesMutated(ownerSnapshot);
         },
         onError: (error) => {
@@ -2296,7 +2315,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         },
       }).then(() => undefined);
     },
-    [applyConfirmedFilteredPreference, isFilteredInbox, refreshFilteredInbox, user, userId],
+    [user, userId],
   );
   const chatPeople = useMemo(
     () =>

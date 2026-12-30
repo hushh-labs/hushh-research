@@ -13,6 +13,7 @@ import {
   reconcileChatPreferenceReadList,
   snapshotChatPreferenceReadSeq,
   subscribeChatPreferences,
+  syncConfirmedChatPreferencesFromReadList,
 } from "./chat-preference-queue";
 
 export type DirectMessageInboxPreview = DirectMessageConversation & { latestMessageRemoval?: { messageId: string } };
@@ -68,6 +69,7 @@ type Lifetime = {
   live: boolean;
   request: AbortController | null;
   cursors: Set<string>;
+  removedIds: Set<string>;
   refreshQueued: boolean;
 };
 
@@ -145,13 +147,26 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
       if (page.nextCursor && (page.nextCursor === cursor || more && life.cursors.has(page.nextCursor))) {
         throw new Error("Repeated chat cursor");
       }
-      if (!more) life.cursors.clear();
+      if (!more) {
+        life.cursors.clear();
+        life.removedIds.clear();
+      }
       if (cursor) life.cursors.add(cursor);
-      const reconciledPageItems = reconcileChatPreferenceReadList(ownerId, readSeq, page.items)
-        .filter(item => matchesInboxFilter(filter, item));
+      const reconciledPageItems = reconcileChatPreferenceReadList(ownerId, readSeq, page.items);
+      syncConfirmedChatPreferencesFromReadList(ownerId, readSeq, reconciledPageItems);
+      const filteredPageItems = reconciledPageItems.filter(item => matchesInboxFilter(filter, item));
+      const latestBase = snapshot.current.scope === scope ? snapshot.current.items : previous.items;
       const nextItems = more
-        ? [...previous.items, ...reconciledPageItems.filter(item => !previous.items.some(existing => existing.id === item.id))]
-        : reconciledPageItems;
+        ? [
+            ...latestBase,
+            ...filteredPageItems.filter(
+              item => !latestBase.some(existing => existing.id === item.id) && !life.removedIds.has(item.id),
+            ),
+          ]
+        : filteredPageItems;
+      const latestCursor = more
+        ? page.nextCursor
+        : page.nextCursor;
       if (ownerId) {
         warmCache.current.set(filter, {
           ownerId,
@@ -159,7 +174,7 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
           authGeneration: getAuthSessionGeneration(),
           epoch: life.epoch,
           items: nextItems,
-          nextCursor: page.nextCursor,
+          nextCursor: latestCursor,
         });
       }
       trackCacheResourceResolved({
@@ -171,7 +186,7 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
         durationMs: Math.max(0, performance.now() - startedAt),
       });
       publish({ scope, items: nextItems,
-        nextCursor: page.nextCursor, pending: false, hydrated: true, error: null });
+        nextCursor: latestCursor, pending: false, hydrated: true, error: null });
     } catch {
       if (current()) {
         trackCacheResourceResolved({
@@ -204,7 +219,7 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
       publish({ scope, items: [], nextCursor: null, pending: false, hydrated: false, error: "Chat list unavailable. Sign in and try again." });
       return;
     }
-    const life: Lifetime = { scope, owner, epoch: snapshotVaultSessionEpoch(), live: true, request: null, cursors: new Set(), refreshQueued: false };
+    const life: Lifetime = { scope, owner, epoch: snapshotVaultSessionEpoch(), live: true, request: null, cursors: new Set(), removedIds: new Set(), refreshQueued: false };
     lifetime.current = life;
     const retire = () => {
       life.live = false; life.request?.abort(); life.request = null;
@@ -250,12 +265,17 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
    * rows without aborting any in-flight reads.
    */
   const applyConfirmedPreference = useCallback((conversationId: string, patch: ChatPreferencePatch) => {
-    if (!ownerId) return;
+    const activeLife = lifetime.current;
+    const owner = ownerId ?? activeLife?.owner.userId ?? null;
+    if (!owner) return;
+    if (activeLife && (!isValidatedAuthSessionOwnerCurrent(activeLife.owner) || !isVaultSessionEpochCurrent(activeLife.epoch))) {
+      return;
+    }
     const authGen = getAuthSessionGeneration();
     const epoch = snapshotVaultSessionEpoch();
     for (const [entryFilter, entry] of warmCache.current.entries()) {
       if (
-        entry.ownerId !== ownerId ||
+        entry.ownerId !== owner ||
         entry.credentialScope !== credentialScope ||
         entry.authGeneration !== authGen ||
         entry.epoch !== epoch
@@ -268,14 +288,18 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
         warmCache.current.set(entryFilter, { ...entry, items: patched.items });
       }
     }
+    const activeScope = latestScope.current;
     const current = snapshot.current;
-    if (current.scope === scope && filter !== "all") {
+    if (current.scope === activeScope && filter !== "all") {
       const patched = patchFilteredPreferenceItems(filter, current.items, conversationId, patch);
       if (patched.changed) {
+        if (activeLife && activeLife.scope === activeScope && !patched.items.some(item => item.id === conversationId)) {
+          activeLife.removedIds.add(conversationId);
+        }
         publish({ ...current, items: patched.items });
       }
     }
-  }, [ownerId, credentialScope, scope, filter, publish]);
+  }, [ownerId, credentialScope, filter, publish]);
   const forget = useCallback((id: string) => projectConfirmed(items => items.filter(item => item.id !== id)), [projectConfirmed]);
   const invalidateFilter = useCallback((target: DirectMessageInboxFilter) => {
     warmCache.current.delete(target);

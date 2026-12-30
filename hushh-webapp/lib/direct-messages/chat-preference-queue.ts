@@ -180,13 +180,57 @@ export function reconcileChatPreferenceRead<T extends { id: string } & ChatPrefe
 }
 
 /**
- * Reconcile a thread history conversation payload: keep newer confirmed saves
- * after `readSeq`, AND preserve confirmed preference fields when the history
- * response omits preference columns (`undefined`).
+ * Update confirmed preference values from an authoritative inbox or preferences
+ * GET response (including explicit `null`/`false` clears) for fields whose last
+ * local write settled at or before `readSeq`. Never call for thread-history
+ * responses, which omit preference columns and normalize them to defaults.
+ */
+export function syncConfirmedChatPreferencesFromRead<T extends { id: string } & ChatPreferencePatch>(
+  ownerId: string | null,
+  readSeq: number,
+  item: T,
+): void {
+  if (!ownerId) return;
+  const owner = snapshotValidatedAuthSessionOwner();
+  if (!owner || owner.userId !== ownerId) return;
+  const store = getStore(ownerId);
+  const settled = store.settledSeq.get(item.id);
+  const confirmed = store.confirmed.get(item.id) ?? {};
+  let touched = false;
+  for (const field of PREFERENCE_FIELDS) {
+    const value = item[field];
+    if (value === undefined) continue;
+    const fieldSettledSeq = settled?.[field] ?? 0;
+    if (fieldSettledSeq <= readSeq && confirmed[field] !== value) {
+      confirmed[field] = value as never;
+      touched = true;
+    }
+  }
+  if (touched) {
+    store.confirmed.set(item.id, confirmed);
+  }
+}
+
+export function syncConfirmedChatPreferencesFromReadList<T extends { id: string } & ChatPreferencePatch>(
+  ownerId: string | null,
+  readSeq: number,
+  items: T[],
+): void {
+  if (!ownerId || items.length === 0) return;
+  for (const item of items) {
+    syncConfirmedChatPreferencesFromRead(ownerId, readSeq, item);
+  }
+}
+
+/**
+ * Reconcile a thread history conversation payload. Thread history responses
+ * omit preference columns and normalize missing fields to `null`/`false`, so
+ * keep any confirmed preference value stored for this conversation regardless
+ * of `readSeq`. Explicit clears arrive via authoritative inbox/preferences reads.
  */
 export function reconcileThreadConversationRead<T extends { id: string } & ChatPreferencePatch>(
   ownerId: string | null,
-  readSeq: number,
+  _readSeq: number,
   conversation: T,
 ): T {
   if (!ownerId) return conversation;
@@ -194,13 +238,11 @@ export function reconcileThreadConversationRead<T extends { id: string } & ChatP
   if (!store) return conversation;
   const confirmed = store.confirmed.get(conversation.id);
   if (!confirmed) return conversation;
-  const settled = store.settledSeq.get(conversation.id);
   let next: T | null = null;
   for (const field of PREFERENCE_FIELDS) {
     const confirmedValue = confirmed[field];
     if (confirmedValue === undefined) continue;
-    const fieldSettledSeq = settled?.[field] ?? 0;
-    if (fieldSettledSeq > readSeq || conversation[field] === undefined) {
+    if (conversation[field] !== confirmedValue) {
       if (next === null) next = { ...conversation };
       (next as ChatPreferencePatch)[field] = confirmedValue as never;
     }
