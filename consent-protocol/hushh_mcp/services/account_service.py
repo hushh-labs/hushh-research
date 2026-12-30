@@ -23,6 +23,7 @@ from hushh_mcp.services.account_answer_erasure import guard_answer_erasure
 from hushh_mcp.services.account_connection_sharing_erasure import (
     CONNECTION_SHARING_ERASURE_TABLES,
     connection_sharing_erasure_queries,
+    erase_fragment_viewer,
 )
 from hushh_mcp.services.account_deletion_inventory_review import (
     ACCOUNT_ERASURE_SQL_LIMITS as _ACCOUNT_ERASURE_SQL_LIMITS,
@@ -1026,6 +1027,8 @@ class AccountService:
             raise ValueError(f"Unsafe or unsupported cleanup table requested: {table_name}")
         started = monotonic()
         try:
+            if table_name == "information_exchange_secret_shares":
+                erase_fragment_viewer(conn, user_id=params["user_id"])
             if table_name in {"pkm_domain_revision_segments", "pkm_domain_revisions"}:
                 # Bound both ciphertext and parent/FK work in the same atomic
                 # transaction. Advance over the existing keys so later batches
