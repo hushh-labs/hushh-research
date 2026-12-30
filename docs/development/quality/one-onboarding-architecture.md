@@ -544,11 +544,22 @@ is an explicit action; Gmail does not auto-save inferred memory.
 
 `handleResetAccount` in
 [`components/profile/profile-workspace-page.tsx`](../../../hushh-webapp/components/profile/profile-workspace-page.tsx)
-returns the account to the state right after sign-up. `AccountService.resetAccount`
-erases what a deletion erases, including the vault and private agent, and keeps
-the sign-in and phone. The device then clears its copies
-(`clearDeviceAfterAccountReset`), locks, and opens home, which asks for a new
-vault password. The records a reset keeps, with reasons, are
+returns the account to the state right after sign-up. Profile and Voice both use
+[`lib/flows/reset-account.ts`](../../../hushh-webapp/lib/flows/reset-account.ts):
+
+1. `POST /api/account/reset/prepare` runs every refusal check, erases nothing and
+   returns a five minute proof tied to the owner and the current vault.
+2. `POST /api/account/reset` needs that proof and the typed confirmation. An older
+   app that sends no body gets a `409`. The server checks again under the owner
+   lock, erases, commits, and only then disconnects banks and connected apps.
+3. After a lost response, `GET /api/account/reset/{operation_id}` returns the
+   receipt. Sending the same proof again returns that receipt and erases nothing.
+4. The device locks the vault first, then clears its copies. If a store or an
+   unlock key cannot be removed, the person is told and the next start retries.
+
+Home then asks for a new vault password. A reset erases what a deletion erases,
+including the vault and private agent, and keeps the sign-in and phone. The
+records a reset keeps, with reasons, are
 `RESET_RETAINED_TABLES` in
 [`account_reset_erasure.py`](../../../consent-protocol/hushh_mcp/services/account_reset_erasure.py).
 A reset also erases the referrals the owner sent, their points and sign-up
