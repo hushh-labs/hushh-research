@@ -2614,12 +2614,15 @@ body[data-mark-account-preview] nextjs-portal {
   );
   --app-side-pane-height: var(--app-side-pane-available-height);
   top: var(--app-side-pane-top-inset) !important;
-  right: var(--app-side-pane-right-inset) !important;
+  right: max(var(--app-side-pane-right-inset), var(--chat-pane-offset, 0px)) !important;
   bottom: var(--app-side-pane-bottom-inset) !important;
   left: auto !important;
   width: min(
     var(--app-side-pane-max-width),
-    calc(100vw - var(--app-side-pane-left-inset) - var(--app-side-pane-right-inset))
+    calc(
+      100vw - max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)) -
+        max(var(--app-side-pane-right-inset), var(--chat-pane-offset, 0px))
+    )
   ) !important;
   max-width: var(--app-side-pane-max-width) !important;
   height: var(--app-side-pane-height) !important;
@@ -2691,15 +2694,15 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
  * shared Profile material while matching the left sheet's entrance and exit. */
 [data-chat-detail-pane][data-app-side-pane] {
   right: auto !important;
-  left: var(--app-side-pane-left-inset) !important;
+  left: max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)) !important;
   border-left: 0 !important;
   border-right: 1px solid var(--profile-pane-card-border) !important;
   border-radius: 0 12px 12px 0 !important;
   box-shadow:
     12px 0 36px rgba(15, 23, 42, 0.12),
     2px 0 8px rgba(15, 23, 42, 0.05) !important;
-  --tw-enter-translate-x: calc(-100% - var(--app-side-pane-left-inset));
-  --tw-exit-translate-x: calc(-100% - var(--app-side-pane-left-inset));
+  --tw-enter-translate-x: calc(-100% - max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)));
+  --tw-exit-translate-x: calc(-100% - max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)));
 }
 
 /* Shared GPU-retained side-pane compositor transitions (identical left & right):
@@ -2738,7 +2741,7 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 
 [data-retained-side-pane="left"] {
   right: auto !important;
-  left: var(--app-side-pane-left-inset) !important;
+  left: max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)) !important;
   border-left: 0 !important;
   border-right: 1px solid var(--profile-pane-card-border) !important;
   border-radius: 0 12px 12px 0 !important;
@@ -2769,7 +2772,7 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 .dark [data-agent-history-drawer] {
   --agent-history-shadow-clearance: 48px;
   right: auto !important;
-  left: var(--app-side-pane-left-inset) !important;
+  left: max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)) !important;
   border-left: 0 !important;
   border-right: 1px solid var(--profile-pane-card-border) !important;
   border-radius: 0 12px 12px 0 !important;
@@ -2802,7 +2805,7 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 }
 
 [data-agent-history-drawer][data-state="closed"] {
-  translate: calc(-100% - var(--app-side-pane-left-inset) - var(--agent-history-shadow-clearance)) 0;
+  translate: calc(-100% - max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)) - var(--agent-history-shadow-clearance)) 0;
   /* Preserve mounted history while retiring visibility strictly AFTER the
      360ms exit glide finishes, mirroring Profile Pane's right-side exit. */
   visibility: hidden;
@@ -13559,6 +13562,14 @@ html.native-ios [data-agent-settled-row="true"] {
   scroll-padding-bottom: 1.5rem;
 }
 
+/* Pulls measure the closed frame. Keep its position live without passing
+   the dock offset down to every retained row. */
+@property --chat-pane-offset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* Compact Chat keeps the drawer controls aligned with the header and dock. */
 @media (width < 1024px) {
   :where([data-app-inline-measure="bottom-chrome"])
@@ -13570,7 +13581,18 @@ html.native-ios [data-agent-settled-row="true"] {
     );
   }
 
-  /* Never put the mark inside :where(): Safari then restyles twice as much of the page. */
+  :is(
+    [data-agent-history-drawer],
+    [data-chat-detail-pane][data-app-side-pane],
+    [data-native-panel-group="profile"],
+    [data-profile-preview]
+  ) {
+    --chat-pane-dock-gutter: max(
+      var(--app-bottom-shell-inline-inset),
+      calc((100vi - var(--app-bottom-shell-max-width)) / 2)
+    );
+  }
+
   :root[data-mark-chat-dock]:not([data-workspace-split-open="true"])
     :is(
       [data-agent-history-drawer],
@@ -13578,24 +13600,24 @@ html.native-ios [data-agent-settled-row="true"] {
       [data-native-panel-group="profile"],
       [data-profile-preview]
     ) {
-    --agent-chat-header-inline-gutter: max(
-      var(--app-bottom-shell-inline-inset),
-      calc((100vi - var(--app-bottom-shell-max-width)) / 2)
-    );
-    --app-side-pane-left-inset: max(
-      env(safe-area-inset-left, 0px),
-      var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
-    );
-    --app-side-pane-right-inset: max(
-      env(safe-area-inset-right, 0px),
-      var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
-    );
+    --chat-pane-offset: max(0px, var(--chat-pane-dock-gutter) - var(--app-side-pane-rail, 20px));
+
+    & :is(.profile-pane-header--inner, .profile-pane-close, .app-side-pane-close, [data-agent-history-header-layout="aligned"]) {
+      --agent-chat-header-inline-gutter: var(--chat-pane-dock-gutter);
+      --app-side-pane-left-inset: max(
+        env(safe-area-inset-left, 0px),
+        var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
+      );
+      --app-side-pane-right-inset: max(
+        env(safe-area-inset-right, 0px),
+        var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
+      );
+    }
   }
 
-  /* The right-edge gesture preview lands at the account pane's open edge. */
   :root[data-mark-chat-dock]:not([data-workspace-split-open="true"])
     [data-profile-preview] {
-    right: var(--app-side-pane-right-inset);
+    right: max(env(safe-area-inset-right, 0px), var(--chat-pane-offset, 0px));
   }
 }
 
@@ -13603,7 +13625,7 @@ html.native-ios [data-agent-settled-row="true"] {
 @media (min-width: 1024px) {
   :root[data-mark-chat-dock]:not([data-workspace-split-open="true"])
     :is([data-native-panel-group="profile"], [data-profile-preview], [data-agent-history-drawer], [data-chat-detail-pane][data-app-side-pane]) {
-    --app-side-pane-max-width: 430px;
+    max-width: 430px !important;
   }
 }
 
@@ -13904,9 +13926,6 @@ html.native-ios [data-agent-settled-row="true"] {
   }
 }
 @media (max-width: 767px) {
-  /* Mirror portrait Chat header's 8px inline gutter onto body-portalled side
-     drawers so they overlap the left hamburger and right Profile avatar at 0.0px
-     without restyling the entire document when data-mark-chat-portrait flips. */
   :root[data-mark-chat-portrait][data-mark-chat-portrait]
     :is(
       [data-agent-history-drawer],
@@ -13916,7 +13935,13 @@ html.native-ios [data-agent-settled-row="true"] {
       .profile-pane-sheet,
       [data-native-panel-group="profile"],
       [data-profile-preview]
-    ),
+    ) {
+    --chat-pane-offset: 0px;
+
+    & :is(.profile-pane-header--inner, .profile-pane-close, .app-side-pane-close, [data-agent-history-header-layout="aligned"]) {
+      --agent-chat-header-inline-gutter: 8px;
+    }
+  }
   .agent-chat-header[data-agent-header-layout="portrait"] {
     --agent-chat-header-inline-gutter: 8px;
   }

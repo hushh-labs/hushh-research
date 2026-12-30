@@ -31,15 +31,30 @@ const chat = { navigationHidden: false, agentBarHidden: true, retainedChatHeight
 
 it("leaves the page alone while Chat's message box grows, tells the notices, and catches up on leaving", () => {
   const view = (model: typeof chat) => <><div data-notice-frame="" data-testid="notices" /><AppBottomShell model={model} /></>;
-  const { rerender, getByTestId } = render(view(chat));
+  const { container, rerender, getByTestId } = render(view(chat));
   expect(published(root)).toBe("110px");
   const write = vi.spyOn(root.style, "setProperty");
   grow(157);
   grow(181);
   expect(write).not.toHaveBeenCalled();
   expect(published(getByTestId("notices"))).toBe("181px");
+  const observe = vi.spyOn(ResizeObserver.prototype, "observe");
+  const unobserve = vi.spyOn(ResizeObserver.prototype, "unobserve");
+  const shell = container.querySelector("[data-app-bottom-shell]");
   rerender(view({ ...chat, agentBarHidden: false }));
+  expect(unobserve).toHaveBeenCalledWith(shell);
+  expect(observe).toHaveBeenCalledWith(shell);
+  expect(write).not.toHaveBeenCalled();
+  grow(181);
   expect(published(root)).toBe("181px");
+
+  rerender(view(chat));
+  grow(220);
+  write.mockClear();
+  rerender(view({ ...chat, agentBarHidden: false }));
+  grow(181);
+  expect(write).not.toHaveBeenCalled();
+  expect(published(getByTestId("notices"))).toBe("181px");
 });
 
 it("still publishes every size where the page itself makes room", () => {

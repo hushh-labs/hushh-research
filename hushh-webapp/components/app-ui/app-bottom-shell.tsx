@@ -202,6 +202,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       }
     };
 
+    let measuredInChat = false;
     const measureAndPublish = (entries?: ResizeObserverEntry[]) => {
       const prev = measuredGeometryRef.current;
       let shellHeight = prev?.shellHeight ?? 0;
@@ -245,7 +246,10 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         Math.abs(prev.measuredAgentHeight - nextGeom.measuredAgentHeight) < 0.5 &&
         prev.navigationHeight === nextGeom.navigationHeight;
       measuredGeometryRef.current = nextGeom;
-      if (!unchanged || !prev) {
+      const scoped = chatOwnsItsClearance(modelRef.current);
+      const leavingChat = measuredInChat && !scoped;
+      measuredInChat = scoped;
+      if (!unchanged || leavingChat) {
         applyPublishedHeight();
       }
     };
@@ -258,12 +262,21 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       });
     };
 
-    applyHeightRef.current = applyPublishedHeight;
     scheduleRemeasureRef.current = scheduleRemeasure;
     measureAndPublish();
     const observer = new ResizeObserver((entries) => {
       measureAndPublish(entries);
     });
+    applyHeightRef.current = () => {
+      if (measuredInChat && !chatOwnsItsClearance(modelRef.current)) {
+        // The cached height belongs to the outgoing composer. Reobserve before
+        // paint even when the next bar happens to have the same height.
+        observer.unobserve(shell);
+        observer.observe(shell);
+        return;
+      }
+      applyPublishedHeight();
+    };
     observer.observe(shell);
     if (agentSlotRef.current) observer.observe(agentSlotRef.current);
     if (navigationSlotRef.current) observer.observe(navigationSlotRef.current);
@@ -317,8 +330,6 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
     };
   }, [hidden]);
 
-  // Apply cached clearance math synchronously on tab switch without forcing a
-  // getBoundingClientRect() layout reflow during the tap commit frame.
   useLayoutEffect(() => {
     applyHeightRef.current?.();
   }, [subtractAgentHeight, keepsPageHeight]);
