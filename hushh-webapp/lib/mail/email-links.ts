@@ -2,7 +2,7 @@ export type EmailTextPart =
   | { kind: "text"; text: string; start: number; end: number }
   | { kind: "link"; label: string; href: string; host: string; start: number; end: number };
 
-const QUERY_LABEL_LIMIT = 40;
+const LABEL_LIMIT = 40;
 
 const LINK =
   /\[([^\]\n]{1,300})\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)|<((?:https?:\/\/|mailto:)[^>\s]+)>|(https?:\/\/[^\s<>"'[\]]+|\bwww\.[^\s<>"'[\]]+)/gi;
@@ -36,7 +36,11 @@ function parse(address: string): URL | null {
   }
 }
 
-/** `host/path` without the scheme, `www.` or long tracking query. */
+/**
+ * Tracking paths can wrap letter by letter and make an email hard to read.
+ * Show the host alone when the full path would be too long. Keep the original
+ * address on the link for hover, long press and copy.
+ */
 export function linkLabel(address: string): string {
   const url = parse(address);
   if (!url) return address;
@@ -44,8 +48,7 @@ export function linkLabel(address: string): string {
   const host = url.hostname.replace(/^www\./, "");
   const path = url.pathname === "/" ? "" : url.pathname.replace(/\/$/, "");
   const shown = host + safeDecode(path);
-  const withQuery = shown + safeDecode(url.search);
-  return withQuery.length <= QUERY_LABEL_LIMIT ? withQuery : shown;
+  return shown.length <= LABEL_LIMIT ? shown : host;
 }
 
 function safeDecode(value: string): string {

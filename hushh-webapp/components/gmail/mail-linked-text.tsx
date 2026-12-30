@@ -39,7 +39,7 @@ function Piece({ part, text }: { part: EmailTextPart; text: string }) {
         href={part.href}
         target="_blank"
         rel="noopener noreferrer"
-        title={part.host || undefined}
+        title={part.host ? part.href : undefined}
       >
         <Label text={part.label} />
       </a>

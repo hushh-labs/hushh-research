@@ -249,6 +249,11 @@ function isSourceManagedMemoryPath(domain: string, pathSegments: readonly PkmPat
   return normalizeKey(domain) === "financial" && typeof root === "string" && PLAID_SOURCE_MANAGED_BRANCHES.has(normalizeKey(root));
 }
 
+// Preserve the original input to stable card IDs and signed memory documents.
+function documentText(text: string, limit: number): string {
+  return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}...` : text;
+}
+
 function primitiveValue(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value === "string") return compact(value);
@@ -335,6 +340,7 @@ function flattenCards(params: {
   pathSegments?: PkmPathSegment[];
   cards?: PkmMemoryCard[];
   visits?: { count: number };
+  forDisplay?: boolean;
 }): PkmMemoryCard[] {
   const pathSegments = params.pathSegments || [];
   if (isPrivateWalletArtworkBranch(params.domain, pathSegments.map(String).join("."))) return params.cards || [];
@@ -352,20 +358,22 @@ function flattenCards(params: {
   if (primitive) {
     const path = pathToString(pathSegments);
     if (!path || primitive.length === 0) return cards;
-    const kind = classifyCard(params.domain, path, primitive);
+    const bounded = documentText(primitive, 180);
+    const value = params.forDisplay ? primitive : bounded;
+    const kind = classifyCard(params.domain, path, bounded);
     const title = cardTitle({
       domain: params.domain,
       pathSegments,
-      value: primitive,
+      value,
     });
     const reservedOwner = pkmMemoryReservedOwner(params.domain, pathSegments);
     cards.push({
-      id: `${params.domain}:${stableId(`${path}:${primitive}`)}`,
+      id: `${params.domain}:${stableId(`${path}:${bounded}`)}`,
       domain: params.domain,
       domainTitle: params.domainTitle,
       title,
       detail: cardDetail(params.domainTitle, pathSegments),
-      value: primitive,
+      value,
       valueFingerprint: valueFingerprint(params.value),
       path,
       pathSegments: [...pathSegments],
@@ -375,7 +383,7 @@ function flattenCards(params: {
       kind,
       editable: !isSourceManagedMemoryPath(params.domain, pathSegments) && !reservedOwner,
       reservedOwner,
-      searchText: `${params.domain} ${params.domainTitle} ${path} ${title} ${primitive}`.toLowerCase(),
+      searchText: `${params.domain} ${params.domainTitle} ${path} ${title} ${value}`.toLowerCase(),
     });
     return cards;
   }
@@ -421,7 +429,7 @@ export function buildPkmMemoryCardsFromNode(params: {
   updatedAt: string | null;
   pathSegments: PkmPathSegment[];
 }): PkmMemoryCard[] {
-  return flattenCards(params);
+  return flattenCards({ ...params, forDisplay: true });
 }
 
 function tokens(value: string): Set<string> {
@@ -544,6 +552,7 @@ function domainInsight(params: {
   domain: DomainSummary | undefined;
   domainKey: string;
   cards: readonly PkmMemoryCard[];
+  forDisplay?: boolean;
 }): PkmDomainInsight {
   const domainTitle = params.domain?.displayName || titleize(params.domainKey);
   const highlights = [
@@ -553,7 +562,7 @@ function domainInsight(params: {
       .slice(0, 4),
     ...(params.domain?.readableHighlights || []),
   ]
-    .map(compact)
+    .map((item) => params.forDisplay ? compact(item) : documentText(compact(item), 120))
     .filter(Boolean)
     .filter((item, index, all) => all.indexOf(item) === index)
     .slice(0, 5);
@@ -579,6 +588,7 @@ export function buildPkmMemorySnapshot(params: {
   fullBlob: Record<string, unknown>;
   maxCards?: number;
   maxCardsPerDomain?: number;
+  forDisplay?: boolean;
 }): PkmMemorySnapshot {
   const maxCards = params.maxCards || DEFAULT_MAX_CARDS;
   const maxCardsPerDomain = params.maxCardsPerDomain || DEFAULT_MAX_CARDS_PER_DOMAIN;
@@ -598,6 +608,7 @@ export function buildPkmMemorySnapshot(params: {
       domain: domainKey,
       domainTitle,
       value: params.fullBlob?.[domainKey],
+      forDisplay: params.forDisplay,
       sourceLabel: domain?.readableSourceLabel || "Saved memory",
       updatedAt: domain?.readableUpdatedAt || domain?.lastUpdated || null,
     }).slice(0, maxCardsPerDomain);
@@ -626,6 +637,7 @@ export function buildPkmMemorySnapshot(params: {
       domain: domainsByKey.get(domainKey),
       domainKey,
       cards: cardsByDomain.get(domainKey) || [],
+      forDisplay: params.forDisplay,
     })
   );
 

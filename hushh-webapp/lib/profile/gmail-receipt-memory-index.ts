@@ -140,7 +140,7 @@ function indexIdentifiers(row: RecentReceiptRow): ReceiptIndexIdentifier[] {
     if (!IDENTIFIER_KINDS.has(item.kind)) continue; // payment references stay in the timeline
     const value = String(item.value ?? "").replace(/\s+/g, " ").trim();
     if (!value || value.length > MAX_IDENTIFIER_VALUE || !IDENTIFIER_VALUE.test(value)) {
-      continue; // never break-words a code into a different code
+      continue; // never truncate a code into a different code
     }
     const key = `${item.kind}:${value.toLowerCase()}`;
     if (seen.has(key)) continue;

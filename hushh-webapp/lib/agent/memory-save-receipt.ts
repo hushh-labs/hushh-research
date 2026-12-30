@@ -7,7 +7,10 @@ import type { ChatMemorySession } from "@/lib/agent/chat-memory-runtime";
 import { singleMemoryItem, undoMemoryItem } from "./memory-item-undo";
 import { parseMemoryV2 } from "@/lib/pkm/memory-v2";
 import { factKeyOf, pageStatements } from "@/lib/pkm/memory-v3";
-import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import {
+  isVaultSessionEpochCurrent, isVaultUnlockGenerationCurrent, snapshotVaultSessionEpoch,
+  snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch,
+} from "@/lib/vault/session-epoch";
 import { ROUTES } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
@@ -22,6 +25,9 @@ export const SAVED_TOAST = {
 let questions = 0;
 const MAX_SHOWN = 3;
 const TITLE_BUDGET = 72;
+const ASK_REVIEW = "Save this to memory?";
+const UNDO_REVIEW = "Undone";
+const REVIEW_TEXT = "max-h-[40dvh] overflow-y-auto whitespace-pre-wrap break-words";
 
 const statementsOf = (markdown: string): string[] => {
   const parsed = parseMemoryV2(markdown);
@@ -67,6 +73,7 @@ export function memoryToastTitle(
     return "Save wording update to memory?";
   }
   const suffixFor = (rest: number) => (rest > 0 ? ` (+${rest} more)` : "");
+  if (prefix.length + lines[0]!.length + suffixFor(lines.length - 1).length > TITLE_BUDGET) return ASK_REVIEW;
   const picked = [lines[0]!];
   for (let i = 1; i < lines.length; i += 1) {
     const candidate = [...picked, lines[i]!];
@@ -82,6 +89,7 @@ const toaster = () => import("sonner").then(({ toast }) => toast);
 const QUESTION = {
   toast: "flex-wrap!",
   content: "basis-full!",
+  description: REVIEW_TEXT,
   cancelButton: "m-0! flex-1! justify-center!",
   actionButton: "m-0! flex-1! justify-center!",
 };
@@ -92,18 +100,49 @@ export function askToSaveMemory(change: {
 }): () => void {
   let open = true;
   const id = `memory-question-${(questions += 1)}`;
-  void toaster().then((toast) => {
-    if (!open) return;
-    toast(memoryToastTitle("ask", change.previousMarkdown, change.markdown), {
-      id, position: MEMORY_POSITION, duration: Number.POSITIVE_INFINITY, classNames: QUESTION,
-      action: { label: "Save", onClick: () => change.answer(true) },
-      cancel: { label: "Don't save", onClick: () => change.answer(false) },
-    });
-  });
-  return () => {
+  const generation = snapshotVaultUnlockGeneration();
+  const current = () => open && isVaultUnlockGenerationCurrent(generation);
+  const close = () => {
     open = false;
+    unsubscribe();
+  };
+  const dismiss = () => {
+    close();
     void toaster().then((toast) => toast.dismiss(id));
   };
+  const unsubscribe = subscribeVaultSessionEpoch(() => {
+    if (!current()) dismiss();
+  });
+  const answer = (save: boolean) => {
+    if (!current()) return;
+    close();
+    change.answer(save);
+  };
+  void toaster().then((toast) => {
+    if (!current()) return;
+    const title = memoryToastTitle("ask", change.previousMarkdown, change.markdown);
+    const save = { label: "Save", onClick: () => answer(true) };
+    const options = {
+      id, position: MEMORY_POSITION, duration: Number.POSITIVE_INFINITY, classNames: QUESTION,
+      onDismiss: close,
+      cancel: { label: "Don't save", onClick: () => answer(false) },
+    } as const;
+    toast(title, {
+      ...options,
+      action: title !== ASK_REVIEW ? save : {
+        label: "Review",
+        onClick: (event) => {
+          if (!current()) return;
+          event?.preventDefault();
+          toast(title, {
+            ...options, action: save,
+            description: memoryChangeSummary(change.previousMarkdown, change.markdown, Infinity),
+          });
+        },
+      },
+    });
+  });
+  return dismiss;
 }
 
 type Receipt = {
@@ -115,23 +154,12 @@ type Receipt = {
 /** Specific user-initiated Undo confirmation naming the restored or reversed item when unambiguous. */
 export function memoryUndoneToastTitle(previousMarkdown: string, markdown: string): string {
   const item = singleMemoryItem(previousMarkdown, markdown);
-  const stripBullet = (line: string) => line.replace(/^[-*+]\s+/, "").trim();
-  if (item?.before && item.after) {
-    const prefix = "Undone: back to ";
-    const restored = stripBullet(item.before);
-    return `${prefix}${restored}.`;
-  }
-  if (!item?.before && item?.after) {
-    const prefix = "Undone: removed ";
-    const removed = stripBullet(item.after);
-    return `${prefix}${removed}.`;
-  }
-  if (item?.before && !item?.after) {
-    const prefix = "Undone: restored ";
-    const restored = stripBullet(item.before);
-    return `${prefix}${restored}.`;
-  }
-  return "Memory change undone.";
+  const line = item?.before || item?.after;
+  if (!item || !line) return "Memory change undone.";
+  const verb = item.before ? (item.after ? "back to" : "restored") : "removed";
+  const fact = line.replace(/^[-*+]\s+/, "").replace(/\s+/g, " ").trim();
+  const title = `Undone: ${verb} ${fact}.`;
+  return title.length <= TITLE_BUDGET ? title : UNDO_REVIEW;
 }
 
 export function memoryUndoAction(params: Receipt, onUndone?: () => void) {
@@ -147,7 +175,26 @@ export function memoryUndoAction(params: Receipt, onUndone?: () => void) {
     const toast = await toaster();
     if (undone && current()) {
       onUndone?.();
-      toast.success(memoryUndoneToastTitle(params.previousMarkdown, params.markdown), SAVED_TOAST);
+      if (!current()) return;
+      const title = memoryUndoneToastTitle(params.previousMarkdown, params.markdown);
+      toast.success(title, title !== UNDO_REVIEW ? SAVED_TOAST : {
+        ...SAVED_TOAST,
+        action: {
+          label: "Review",
+          onClick: () => {
+            if (!current()) return;
+            const id = toast(title, {
+              position: MEMORY_POSITION, classNames: { description: REVIEW_TEXT },
+              description: memoryChangeSummary(params.markdown, params.previousMarkdown, Infinity),
+              onDismiss: () => unsubscribe(), onAutoClose: () => unsubscribe(),
+            });
+            const unsubscribe = subscribeVaultSessionEpoch(() => {
+              unsubscribe();
+              toast.dismiss(id);
+            });
+          },
+        },
+      });
     } else {
       toast.error("Couldn’t undo this change. Check History in your Personal wiki.", SAVED_TOAST);
     }

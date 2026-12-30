@@ -187,9 +187,9 @@ export function buildReadablePkmMetadata(params: {
   targetEntityScope?: string | null;
   createdAt?: string | null;
 }): ReadablePkmMetadata {
-  const domainDisplayName =
-    normalizedText(params.domainDisplayName) ||
+  const name = normalizedText(params.domainDisplayName) ||
     humanizePath(normalizeToken(params.domainKey).replace(/\./g, " "), " ");
+  const domainDisplayName = name.length > 48 ? `${name.slice(0, 47).trimEnd()}…` : name;
   const sections = deriveSections({
     domainKey: params.domainKey,
     manifest: params.manifest,

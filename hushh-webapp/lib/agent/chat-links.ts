@@ -97,6 +97,12 @@ export function isBareChatLink(text: string, href: string): boolean {
   return label.length > 0 && label === stripScheme(href).toLowerCase();
 }
 
+const MAX_LABEL_CHARACTERS = 24;
+
+/**
+ * Long tracking paths can fill a chat bubble. Show the host alone when the
+ * label would be too long. The full URL stays available on hover and to copy.
+ */
 export function formatBareUrlLabel(href: string): { host: string; path: string } {
   let url: URL;
   try {
@@ -106,7 +112,7 @@ export function formatBareUrlLabel(href: string): { host: string; path: string }
   }
   const host = url.hostname.replace(/^www\./i, "");
   const path = decodeSafely(url.pathname).replace(/\/$/, "");
-  return { host, path };
+  return { host, path: host.length + path.length <= MAX_LABEL_CHARACTERS ? path : "" };
 }
 
 function decodeSafely(value: string): string {

@@ -161,7 +161,7 @@ describe("chat link policy", () => {
     ]);
     // Bare web URLs become compact chips that name the site; the email stays prose.
     expect(document.querySelectorAll("[data-agent-link-chip]")).toHaveLength(3);
-    expect(screen.getByRole("link", { name: "en.wikipedia.org/wiki/Lisbon_(disambiguation)" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "en.wikipedia.org" })).toHaveAttribute(
       "title",
       "https://en.wikipedia.org/wiki/Lisbon_(disambiguation)",
     );
@@ -175,10 +175,10 @@ describe("chat link policy", () => {
     expect(link).toHaveAttribute("title", "https://stanfordhealthcare.org/doctors/p/maya-patel.html");
   });
 
-  it("shows the full path of a bare URL without the query", () => {
+  it("omits queries and paths that make the label too long", () => {
     expect(
       formatBareUrlLabel("https://www.google.com/travel/flights/search?tfs=CBwQAhoo&hl=en-US"),
-    ).toEqual({ host: "google.com", path: "/travel/flights/search" });
+    ).toEqual({ host: "google.com", path: "" });
     expect(formatBareUrlLabel("https://example.com/")).toEqual({ host: "example.com", path: "" });
     expect(formatBareUrlLabel("https://example.com/?q=1")).toEqual({ host: "example.com", path: "" });
   });

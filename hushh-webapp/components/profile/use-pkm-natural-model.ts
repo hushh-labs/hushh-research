@@ -1280,6 +1280,7 @@ export function usePkmNaturalModel({
       const snapshot = buildPkmMemorySnapshot({
         metadata,
         fullBlob: loadedDomains,
+        forDisplay: true,
         maxCards: 400,
         maxCardsPerDomain: 80,
       });
