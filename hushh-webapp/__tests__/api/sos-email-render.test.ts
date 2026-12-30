@@ -101,16 +101,29 @@ describe("Save my Soul email", () => {
     ).toContain("is shared with you now");
   });
 
-  it("always uses SMS (Save My Soul) branding and never emits standalone SOS", () => {
+  it("always uses SMS (Save My Soul) branding and never emits SOS in any casing", () => {
     const withFix = renderSosEmail(base);
     const withoutFix = renderSosEmail({ ...base, latitude: null, longitude: null });
     for (const rendered of [withFix, withoutFix]) {
       expect(rendered.html).toContain("SMS (Save My Soul) Alert");
-      expect(rendered.html).not.toMatch(/\bSOS\b/);
-      expect(rendered.text).not.toMatch(/\bSOS\b/);
-      expect(rendered.subject).not.toMatch(/\bSOS\b/);
+      expect(rendered.html).toContain("SMS (Save My Soul) alert");
+      expect(rendered.html).not.toMatch(/\bsos\b/i);
+      expect(rendered.text).not.toMatch(/\bsos\b/i);
+      expect(rendered.subject).not.toMatch(/\bsos\b/i);
     }
     expect(withoutFix.text).toContain("SMS (Save My Soul) alert");
+  });
+
+  it("renders a unified single-body dark-mode-ready canvas with lowercase hussh footer", () => {
+    const { html } = renderSosEmail(base);
+    expect(html).toContain('class="one-shell"');
+    expect(html).toContain('class="one-footer one-gutter"');
+    expect(html).toContain('<meta name="color-scheme" content="light dark" />');
+    expect(html).toContain("@media (prefers-color-scheme: dark)");
+    expect(html).toContain("[data-ogsc]");
+    expect(html).toContain('hu<span class="one-sig-ssh" style="color:#b8894d;">ssh</span>');
+    expect(html).not.toContain("Hussh");
+    expect(html).not.toContain("one-card-outer");
   });
 });
 
@@ -120,13 +133,26 @@ describe("Save my Soul email and the age of the position", () => {
   // dangerous one if the person reading it is not told how old it is. An
   // unstamped twenty-minute-old coordinate presented as "now" sends help
   // confidently to the wrong place.
-  it("stamps a position that was not measured just now", () => {
+  it("stamps a position that was not measured just now and keeps the preheader and opening consistent", () => {
     const capturedAt = new Date(Date.now() - 20 * 60_000).toISOString();
     const { text, html } = renderSosEmail({ ...base, capturedAt });
 
     for (const body of [text, html]) {
       expect(body).toContain("measured 20 min ago");
+      expect(body).toContain("last known location");
     }
+
+    const preheaderMatch = html.match(
+      /<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">([\s\S]*?)<\/div>/,
+    );
+    expect(preheaderMatch).not.toBeNull();
+    const preheader = preheaderMatch![1];
+    expect(preheader).toContain("last known location");
+    expect(preheader).toContain("measured 20 min ago");
+    expect(preheader).not.toContain("live location");
+
+    expect(html).not.toContain("shared their live location with you");
+    expect(text).not.toContain("shared their live location with you");
   });
 
   it("says nothing extra when the position is current", () => {
@@ -138,6 +164,25 @@ describe("Save my Soul email and the age of the position", () => {
     for (const body of [text, html]) {
       expect(body).not.toContain("measured");
     }
+    const preheaderMatch = html.match(
+      /<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">([\s\S]*?)<\/div>/,
+    );
+    expect(preheaderMatch?.[1]).toContain("shared their live location");
+  });
+
+  it("constrains table layout and wraps 300-character unbroken notes and long names", () => {
+    const longNote = "X".repeat(300);
+    const longOwner = "VeryLongUnbrokenEmergencySenderName".repeat(3);
+    const { html } = renderSosEmail({
+      ...base,
+      ownerDisplayName: longOwner,
+      note: longNote,
+    });
+    expect(html).toContain("table-layout:fixed;");
+    expect(html).toContain("overflow-wrap:anywhere;");
+    expect(html).toContain("word-break:break-word;");
+    expect(html).toContain(longNote);
+    expect(html).toContain(longOwner);
   });
 
   it("says nothing extra when there is no timestamp at all", () => {
