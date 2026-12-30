@@ -16,7 +16,6 @@ import argparse
 import asyncio
 import base64
 import json
-import math
 import random
 import sys
 import time

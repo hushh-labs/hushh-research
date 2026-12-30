@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import asdict, dataclass, field
-from typing import Any
 
 # Hard qualification gate thresholds (Wave 35 + Wave 36 design)
 MAX_ALLOWED_DUPLICATE_LEASES = 0
