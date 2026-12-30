@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { CalendarAgentIcon, CalendarDays, ChevronDown, ChevronRight, ChevronUp, Clock, Plus, RefreshCw } from "@/components/icons";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -142,12 +142,12 @@ function BriefPanel({ state, clashes, confirmation, onDismissConfirmation, selec
 }
 
 /** Only the card's own arrows carry the open view through a day change. */
-function FreeTimeDisclosure({ date, available, add, children }: {
-  date: string;
+function FreeTimeDisclosure({ available, add, availability }: {
   available: boolean;
   add: ReactNode;
-  children: (close: () => void, navigate: (date: string) => void) => ReactNode;
+  availability: Omit<ComponentProps<typeof FreeTime>, "onBack" | "onNavigate">;
 }) {
+  const { date, onDate } = availability.props;
   const [openDate, setOpenDate] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const open = openDate === date;
@@ -172,7 +172,9 @@ function FreeTimeDisclosure({ date, available, add, children }: {
       </button>
       {add}
     </div>
-    {open ? <div className={styles.freeBelow} ref={reveal}>{children(close, setOpenDate)}</div> : null}
+    {open ? <div className={styles.freeBelow} ref={reveal}>
+      <FreeTime {...availability} onBack={close} onNavigate={day => { setOpenDate(day); onDate(day); }} />
+    </div> : null}
   </>;
 }
 
@@ -330,10 +332,8 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
             </section>}
         </> : null}
       {period === "free" ? <FreeTime {...availability} onBack={() => props.onPeriod("day")} /> :
-        <FreeTimeDisclosure date={date} key={`${today}:${props.scope}:${zone}:${period}`} available={Boolean(board)} add={addButton}>
-          {(close, keepOpen) => <FreeTime {...availability} onBack={close}
-            onNavigate={day => { keepOpen(day); props.onDate(day); }} />}
-        </FreeTimeDisclosure>}
+        <FreeTimeDisclosure key={`${today}:${props.scope}:${zone}:${period}`}
+          available={Boolean(board)} add={addButton} availability={availability} />}
       {period !== "free" && board ? <>
         {props.requests}
         <BriefPanel state={props.brief} clashes={clashes} confirmation={activeConfirmation} onDismissConfirmation={dismissConfirmation} selectedKey={selectedTopic} onSelect={key => setTopic({ key: props.briefKey, topic: key })} onAction={props.onBriefAction} busy={props.briefBusy || props.disabled} />
