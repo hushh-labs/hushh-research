@@ -816,10 +816,10 @@ export function AgentAttachmentLeadingControls({
           </button>
         ) : null}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14px] font-semibold leading-5 text-foreground">
+          <div className="min-w-0 whitespace-normal break-words text-[14px] font-semibold leading-5 text-foreground">
             Attach from Personal Wiki
           </div>
-          <div className="truncate text-[12px] leading-4 text-muted-foreground">
+          <div className="min-w-0 whitespace-normal break-words text-[12px] leading-4 text-muted-foreground">
             Memory and wiki notes
           </div>
         </div>
@@ -834,7 +834,7 @@ export function AgentAttachmentLeadingControls({
           type="search"
           data-testid="attach-wiki-search-input"
           aria-label="Search Personal Wiki"
-          placeholder="Search wiki..."
+          placeholder="Search wiki"
           value={wikiSearch}
           onChange={(event) => setWikiSearch(event.target.value)}
           onKeyDown={(event) => {
@@ -881,10 +881,10 @@ export function AgentAttachmentLeadingControls({
                 )}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[14px] font-medium leading-5 text-foreground">
+                <span className="block min-w-0 whitespace-normal break-words text-[14px] font-medium leading-5 text-foreground">
                   {meta.label}
                 </span>
-                <span className="block truncate text-[12px] leading-4 text-muted-foreground">
+                <span className="block min-w-0 whitespace-normal break-words text-[12px] leading-4 text-muted-foreground">
                   {meta.subtitle}
                 </span>
               </span>
@@ -894,13 +894,13 @@ export function AgentAttachmentLeadingControls({
         })}
 
         {wikiLoading && memoryFormat !== "v2" ? (
-          <div className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground">
+          <div role="status" className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-            <span>Loading wiki pages...</span>
+            <span>Loading wiki pages</span>
           </div>
         ) : wikiError && memoryFormat !== "v2" ? (
           <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs text-muted-foreground">
-            <span className="min-w-0 flex-1">{wikiError}</span>
+            <span className="min-w-0 flex-1 break-words">{wikiError}</span>
             <button
               type="button"
               onClick={() => void loadPersonalWikiPages()}
@@ -911,7 +911,7 @@ export function AgentAttachmentLeadingControls({
           </div>
         ) : filteredCoreWikiIds.length === 0 && filteredShownWikiPages.length === 0 ? (
           <div className="flex flex-col items-center gap-2 px-3 py-5 text-center text-xs text-muted-foreground">
-            <span>{`No wiki notes match “${wikiSearch.trim()}”.`}</span>
+            <span className="max-w-full break-words">{`No wiki notes match “${wikiSearch.trim()}”.`}</span>
             <button
               type="button"
               onClick={() => setWikiSearch("")}
@@ -940,10 +940,10 @@ export function AgentAttachmentLeadingControls({
                   )}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[14px] font-medium leading-5 text-foreground">
+                  <span className="block min-w-0 whitespace-normal break-words text-[14px] font-medium leading-5 text-foreground">
                     {page.title}
                   </span>
-                  <span className="block truncate text-[12px] leading-4 text-muted-foreground">
+                  <span className="block min-w-0 whitespace-normal break-words text-[12px] leading-4 text-muted-foreground">
                     {/* Where the page lives, never a line of what it says: a picker can be open in front of others. */}
                     {wikiFolderLabel(page.folder)}
                   </span>
@@ -971,23 +971,23 @@ export function AgentAttachmentLeadingControls({
           <MaterialRipple variant="none" effect="fade" disableHover />
         </button>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14px] font-semibold leading-5 text-foreground">
+          <div className="min-w-0 whitespace-normal break-words text-[14px] font-semibold leading-5 text-foreground">
             Attach from One Files
           </div>
-          <div className="truncate text-[12px] leading-4 text-muted-foreground">
+          <div className="min-w-0 whitespace-normal break-words text-[12px] leading-4 text-muted-foreground">
             Encrypted files attach without re-uploading
           </div>
         </div>
       </div>
 
       {oneFilesLoading ? (
-        <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+        <div role="status" className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-          <span>Loading encrypted files...</span>
+          <span>Loading encrypted files</span>
         </div>
       ) : oneFilesError ? (
         <div className="flex items-center justify-between gap-2 rounded-[14px] border border-destructive/20 bg-destructive/[0.06] px-3 py-3 text-xs text-foreground">
-          <p className="min-w-0 flex-1">{oneFilesError}</p>
+          <p className="min-w-0 flex-1 break-words">{oneFilesError}</p>
           <button
             type="button"
             onClick={() => void loadOneFilesEntries()}
@@ -1006,7 +1006,7 @@ export function AgentAttachmentLeadingControls({
             data-testid="attach-one-files-upload-cta"
             disabled={atLimit}
             onClick={() => void trackOperation(triggerDeviceFiles())}
-            className="h-9 gap-1.5 rounded-full px-3.5 text-xs font-medium text-foreground"
+            className="h-auto min-h-9 gap-1.5 rounded-full px-3.5 whitespace-normal text-xs font-medium text-foreground"
           >
             <FileUp className="size-3.5" aria-hidden="true" />
             <span>Upload from device</span>
@@ -1044,11 +1044,11 @@ export function AgentAttachmentLeadingControls({
                   <FileText className="size-[18px]" aria-hidden="true" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[14px] font-medium leading-5 text-foreground">
+                  <span className="block min-w-0 whitespace-normal break-words text-[14px] font-medium leading-5 text-foreground">
                     {entry.name}
                   </span>
-                  <span className="block truncate text-[12px] leading-4 text-muted-foreground">
-                    {formatAttachmentSize(entry.size)} in One Files
+                  <span className="block min-w-0 whitespace-normal break-words text-[12px] leading-4 text-muted-foreground">
+                    <span className="whitespace-nowrap">{formatAttachmentSize(entry.size)}</span> in One Files
                   </span>
                 </span>
                 <MaterialRipple variant="none" effect="fade" disableHover />
@@ -1253,10 +1253,10 @@ function AttachSourceRow({
         {icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[14.5px] font-medium leading-5 text-foreground">
+        <span className="block min-w-0 whitespace-normal break-words text-[14.5px] font-medium leading-5 text-foreground">
           {title}
         </span>
-        <span className="block truncate text-[12px] leading-4 text-muted-foreground">
+        <span className="block min-w-0 whitespace-normal break-words text-[12px] leading-4 text-muted-foreground">
           {subtitle}
         </span>
       </span>
@@ -1345,11 +1345,11 @@ export function ComposerAttachmentChip({
         </span>
       )}
       <div className="min-w-0 flex-1 text-left">
-        <div className="truncate text-[13px] font-medium leading-[17px] text-foreground">
+        <div className="min-w-0 whitespace-normal break-words text-[13px] font-medium leading-[17px] text-foreground">
           {title}
         </div>
         {subtitle ? (
-          <div className="flex items-center gap-1.5 truncate text-[11px] leading-[15px] text-muted-foreground">
+          <div className="flex items-center gap-1.5 min-w-0 whitespace-normal break-words text-[11px] leading-[15px] text-muted-foreground">
             {subtitle}
           </div>
         ) : null}
@@ -1489,24 +1489,24 @@ export function AgentAttachmentDraftTray({
         const subtitle = isBusy ? (
           <>
             <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
-            <span className="truncate">
+            <span role="status" className="min-w-0 whitespace-normal break-words">
               {item.status === "optimizing"
-                ? "Optimizing..."
+                ? "Optimizing"
                 : isWaking
-                  ? "Waking One..."
+                  ? "Waking One"
                   : `Encrypting ${item.progress}%`}
             </span>
           </>
         ) : isError ? (
           <span className="inline-flex min-w-0 items-center gap-1 text-destructive">
             <AlertCircle className="size-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{item.error ?? "Could not attach file"}</span>
+            <span className="min-w-0 whitespace-normal break-words">{item.error ?? "Could not attach file"}</span>
           </span>
         ) : (
           <>
             <Check className="size-3 shrink-0 text-emerald-500" aria-hidden="true" />
-            <span className="truncate">
-              {formatAttachmentSize(item.byteSize)} · {readyLabel}
+            <span className="min-w-0 whitespace-normal break-words">
+              <span className="whitespace-nowrap">{formatAttachmentSize(item.byteSize)}</span> · {readyLabel}
             </span>
           </>
         );
@@ -1530,7 +1530,7 @@ export function AgentAttachmentDraftTray({
             }
             progress={isBusy ? item.progress : null}
             tone={isError ? "error" : "default"}
-            className="shrink-0"
+            className="max-w-full shrink-0"
             href={!isError && referenceHref ? referenceHref : null}
             onClick={
               !referenceHref && onPreview && !isError && (item.file || item.fileId || item.inlineText)
@@ -1544,7 +1544,7 @@ export function AgentAttachmentDraftTray({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-6 px-1.5 text-[11px]"
+                  className="h-auto min-h-6 px-1.5 text-[11px]"
                   onClick={() => onRetry(item.localId)}
                 >
                   Retry
@@ -1558,7 +1558,7 @@ export function AgentAttachmentDraftTray({
                       aria-label={`Import ${item.name} to portfolio`}
                       title="Import statement directly into Finance portfolio"
                       onClick={() => onImportPortfolioFile?.(item.localId, item.file!)}
-                      className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-primary/12 px-2 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/20"
+                      className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded-full bg-primary/12 px-2 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/20"
                     >
                       <FileUp className="size-3" aria-hidden="true" />
                       <span>Portfolio</span>

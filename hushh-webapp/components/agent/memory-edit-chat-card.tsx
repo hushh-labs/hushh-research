@@ -136,7 +136,7 @@ function Proposal({
       </ul>
       {entry.note ? <p className="text-xs text-muted-foreground">{entry.note}</p> : null}
       {open ? (
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="ghost" size="compact" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
@@ -370,6 +370,7 @@ export function MemoryEditChatCard({
         <div className="flex flex-wrap gap-2 px-4 pb-3">
           {EXAMPLES.map((example) => (
             <Button key={example} type="button" variant="outline" size="compact"
+              className="h-auto max-w-full whitespace-normal py-1"
               onClick={() => {
                 setDraft(example);
                 input.current?.focus();
@@ -430,7 +431,7 @@ export function MemoryEditChatCard({
           {working ? (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-              {working === "reading" ? "Reading your memory…" : "Saving…"}
+              {working === "reading" ? "Reading your memory" : "Saving"}
             </p>
           ) : null}
       </div>
@@ -455,7 +456,7 @@ export function MemoryEditChatCard({
                 send();
               }
             }}
-            className="max-h-40 min-h-11 flex-1 resize-none text-sm"
+            className="max-h-40 min-h-11 min-w-0 flex-1 resize-none text-sm"
           />
           <Button
             type="submit"

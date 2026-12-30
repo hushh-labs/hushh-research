@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const runtime = vi.hoisted(() => ({
@@ -288,7 +288,7 @@ describe("Modular uniform + add menu, floating horizontal tray, and native tri-f
     expect(draftChips[0]).toHaveTextContent("cap-table.csv");
     expect(draftChips[0]).toHaveTextContent("64%");
     expect(draftChips[0]?.className).toContain("shrink-0");
-    expect(draftChips[1]).toHaveTextContent("Waking One...");
+    expect(within(draftChips[1]!).getByText("Waking One")).toBeInTheDocument();
     expect(draftChips[2]).toHaveTextContent("Encrypted 90d");
     await waitFor(() => expect(draftChips[0]?.className).toContain("rounded-[14px]"));
     expect(driveChip.className).toContain("rounded-[14px]");

@@ -351,10 +351,10 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
     return (
       <div
         data-testid={`action-log-run-${run.id}`}
-        className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left"
+        className="flex min-h-[52px] w-full flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 text-left"
       >
         {leading}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-[1_1_8rem]">
           <p className="break-words text-[13.5px] font-medium leading-[1.3] text-foreground">
             {run.title}
           </p>
@@ -366,7 +366,7 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
         </div>
         <span
           className={cn(
-            "shrink-0 whitespace-nowrap font-mono text-[11.5px] tabular-nums",
+            "ml-auto shrink-0 whitespace-nowrap font-mono text-[11.5px] tabular-nums",
             isRunning ? "font-medium text-[color:var(--app-accent)]" : "text-muted-foreground",
           )}
         >
@@ -382,11 +382,11 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((current) => !current)}
-        className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors duration-[120ms] hover:bg-foreground/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex min-h-[52px] w-full flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 text-left transition-colors duration-[120ms] hover:bg-foreground/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         {leading}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-[1_1_8rem]">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="min-w-0 break-words text-[13.5px] font-medium leading-[1.3] text-foreground">
               {run.title}
             </span>
@@ -405,7 +405,7 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
             </p>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           <span
             className={cn(
               "font-mono text-[11.5px] tabular-nums",
@@ -430,13 +430,13 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
           className="mb-3 ml-[30px] mr-3.5 space-y-2 pl-4 pt-0.5"
         >
           {run.substeps.map((sub: AgentActionSubstep) => (
-            <li key={sub.id} className="flex items-start justify-between gap-2 text-xs leading-snug">
-              <div className="flex min-w-0 items-start gap-2">
+            <li key={sub.id} className="flex flex-wrap items-start gap-x-2 gap-y-1 text-xs leading-snug">
+              <div className="flex min-w-0 flex-[1_1_8rem] items-start gap-2">
                 <span className="mt-0.5 shrink-0">
                   <SubstepStatusDot status={sub.status} />
                 </span>
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
                     <span className="font-medium text-foreground">{sub.label}</span>
                     {sub.toolBadge ? (
                       <span
@@ -457,7 +457,7 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
                   ) : null}
                 </div>
               </div>
-              <span className="shrink-0 whitespace-nowrap font-mono text-[10.5px] tabular-nums text-muted-foreground/80">
+              <span className="ml-auto shrink-0 whitespace-nowrap font-mono text-[10.5px] tabular-nums text-muted-foreground/80">
                 {formatDurationOrTime({
                   status: sub.status,
                   durationMs: sub.durationMs,
@@ -699,10 +699,10 @@ const OneActivityWorkspace = memo(function OneActivityWorkspace({
                     ) : (
                       <div
                         key={row.id}
-                        className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left"
+                        className="flex min-h-[52px] w-full flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 text-left"
                       >
                         <ActionLogIconWell brand={row.brand} icon={row.icon} />
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0 flex-[1_1_8rem]">
                           <p className="break-words text-[13.5px] font-medium leading-[1.3] text-foreground">
                             {row.title}
                           </p>
@@ -711,7 +711,7 @@ const OneActivityWorkspace = memo(function OneActivityWorkspace({
                           </p>
                         </div>
                         <time
-                          className="shrink-0 whitespace-nowrap font-mono text-[11.5px] tabular-nums text-muted-foreground"
+                          className="ml-auto shrink-0 whitespace-nowrap font-mono text-[11.5px] tabular-nums text-muted-foreground"
                           dateTime={new Date(row.atMs).toISOString()}
                         >
                           {activityTimeFormat.format(row.atMs)}
@@ -732,7 +732,7 @@ const OneActivityWorkspace = memo(function OneActivityWorkspace({
                   type="button"
                   disabled={loadingMore}
                   onClick={() => void handleLoadMore()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-50"
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-50"
                 >
                   {loadingMore ? (
                     <>

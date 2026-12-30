@@ -51,7 +51,7 @@ const SETUP_BOOTSTRAP_RETRY_MS = 300;
  * hits: the first paint fans out fourteen database-backed routes against a pool
  * of four, so calls queue behind an acquire timeout rather than failing. Measured
  * 2026-08-28, one load produced ten pool-acquire timeouts and a single call that
- * took 125 seconds. Without a bound here the person sits on "Checking setup..."
+ * took 125 seconds. Without a bound here the person sits on "Checking setup"
  * with no error and no way forward, which is how this shipped unnoticed: nothing
  * crashed.
  *
@@ -215,7 +215,7 @@ export function OnboardingJourneyGuard({
   // questionnaire route AND its portfolio-import terminal: completing the
   // questionnaire redirects to `/one/setup/finance/import`, and without that
   // route in the allowlist a root-resolved user was ejected to ONE_HOME
-  // ("Opening One…" → main dashboard) instead of reaching the import step.
+  // ("Opening One" → main dashboard) instead of reaching the import step.
   const isPostRootFinanceSetup =
     normalizedGuardPathname === ROUTES.ONE_SETUP_FINANCE ||
     normalizedGuardPathname === ROUTES.ONE_SETUP_FINANCE_IMPORT ||
@@ -522,12 +522,12 @@ export function OnboardingJourneyGuard({
           }
           label={
             shouldEjectSetupSurface
-              ? "Opening One..."
+              ? "Opening One"
               : redirecting
-                ? "Returning to setup..."
+                ? "Returning to setup"
                 : authLoading
-                  ? "Checking secure session..."
-                  : "Checking setup..."
+                  ? "Checking secure session"
+                  : "Checking setup"
           }
         />
       ) : null}

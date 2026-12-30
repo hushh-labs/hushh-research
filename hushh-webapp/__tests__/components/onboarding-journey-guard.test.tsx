@@ -235,7 +235,7 @@ describe("OnboardingJourneyGuard", () => {
     await waitFor(() => {
       expect(screen.getByText("setup hub")).toBeTruthy();
     });
-    expect(screen.queryByText("Checking setup...")).toBeNull();
+    expect(screen.queryByText("Checking setup")).toBeNull();
     expect(bootstrapStateMock).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
   });
@@ -247,7 +247,7 @@ describe("OnboardingJourneyGuard", () => {
     const view = <OnboardingJourneyGuard><div>sign-in gate</div></OnboardingJourneyGuard>;
     const container = document.createElement("div");
     container.innerHTML = renderToString(view);
-    expect(container.textContent).toBe("Checking secure session...");
+    expect(container.textContent).toBe("Checking secure session");
     authState.loading = false;
     const onRecoverableError = vi.fn();
     const root = await act(async () => hydrateRoot(container, view, { onRecoverableError }));
@@ -270,8 +270,8 @@ describe("OnboardingJourneyGuard", () => {
       </OnboardingJourneyGuard>,
     );
 
-    expect(screen.getByText("Checking secure session...")).toBeTruthy();
-    expect(screen.queryByText("Checking setup...")).toBeNull();
+    expect(screen.getByText("Checking secure session")).toBeTruthy();
+    expect(screen.queryByText("Checking setup")).toBeNull();
   });
 
   it("admits a returning user without a cold welcome fetch", async () => {
@@ -287,7 +287,7 @@ describe("OnboardingJourneyGuard", () => {
     );
 
     expect(await screen.findByText("one home")).toBeTruthy();
-    expect(screen.queryByText("Checking setup...")).toBeNull();
+    expect(screen.queryByText("Checking setup")).toBeNull();
     expect(bootstrapStateMock).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
   });
@@ -305,7 +305,7 @@ describe("OnboardingJourneyGuard", () => {
     );
 
     expect(screen.getByText("one home")).toBeTruthy();
-    expect(screen.queryByText("Checking setup...")).toBeNull();
+    expect(screen.queryByText("Checking setup")).toBeNull();
     expect(bootstrapStateMock).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
   });
@@ -369,7 +369,7 @@ describe("OnboardingJourneyGuard", () => {
     await waitFor(() => {
       expect(replace).toHaveBeenCalledWith("/?return_to=%2Fone");
     });
-    expect(screen.getByText("Returning to setup...")).toBeTruthy();
+    expect(screen.getByText("Returning to setup")).toBeTruthy();
   });
 
   it("keeps a direct PWM fragment out of setup return_to while binding the account", async () => {
@@ -605,7 +605,7 @@ describe("OnboardingJourneyGuard", () => {
     await waitFor(() => {
       expect(screen.getByText("setup hub")).toBeTruthy();
     });
-    expect(screen.queryByText("Checking setup...")).toBeNull();
+    expect(screen.queryByText("Checking setup")).toBeNull();
     expect(bootstrapStateMock).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
   });
