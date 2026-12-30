@@ -70,6 +70,8 @@ const SHEET_CONSUMERS = [
   "components/one-location/redesign/circles/circle-grow-actions.tsx",
   "components/one-location/redesign/circles/named-circle-flows.tsx",
   "components/profile/profile-avatar-editor.tsx",
+  "components/shopping/private-preference.tsx",
+  "components/shopping/product-search.tsx",
   "components/todos/todo-add-item-sheet.tsx",
   "components/todos/todo-task-sources.tsx",
   "components/ui/sidebar.tsx",
@@ -118,6 +120,8 @@ describe("the shared bottom sheet stays shared", () => {
       "components/one-location/nearby-check-in/nearby-check-in-sheet.tsx",
       "components/one-location/onboarding/onboarding-option-sheet.tsx",
       "components/one-location/onboarding/save-location-modal.tsx",
+      "components/shopping/private-preference.tsx",
+      "components/shopping/product-search.tsx",
     ]);
   });
 
