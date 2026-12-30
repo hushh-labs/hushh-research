@@ -1472,8 +1472,8 @@ article[data-actions-visible="true"] .messageActions { display: flex; }
   width: 240px;
   min-width: 240px;
   max-width: calc(100vw - 24px);
-  padding: 8px 0;
-  border-radius: 8px;
+  padding: 8px;
+  border-radius: 12px;
   border: 1px solid var(--chat-line);
   background: var(--chat-surface);
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
@@ -1485,10 +1485,10 @@ article[data-actions-visible="true"] .messageActions { display: flex; }
 }
 .messageMenu [role="menuitem"] {
   min-height: 48px;
-  height: 48px;
+  height: auto;
   gap: 16px;
-  padding: 0 16px;
-  border-radius: 0;
+  padding: 8px 12px;
+  border-radius: 6px;
   font-size: 16px;
   font-weight: 400;
   line-height: 21px;
@@ -2578,18 +2578,15 @@ article[data-message-role] .messageActions .messageActionButton {
 .fileMessageCard span { display: block; font-size: 12px; line-height: 18px; color: var(--chat-muted); }
 .fileMessageCard button { flex: none; display: grid; place-items: center; width: var(--messages-control-size); min-height: var(--messages-control-size); color: var(--chat-accent); text-decoration: none !important; }
 .fileMessageCard span { overflow-wrap: anywhere; }
-.attachButton[data-open="true"] {
+.attachButton[aria-expanded="true"] {
   background: var(--chat-blue-tint);
   color: var(--chat-accent-ink);
-}
-.attachButton[data-open="true"] > svg {
-  transform: rotate(45deg);
 }
 .recordingControls {
   display: flex;
   width: 100%;
   min-width: 0;
-  min-height: 40px;
+  min-height: var(--messages-control-size);
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -2627,10 +2624,6 @@ article[data-message-role] .messageActions .messageActionButton {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .recordingDot { animation: none; }
-  .recordingWaveBar { transition: none; }
-}
 .recordingStatusLabel {
   color: var(--chat-text);
   font-weight: 500;
@@ -2643,7 +2636,7 @@ article[data-message-role] .messageActions .messageActionButton {
   display: flex;
   flex: 1;
   min-width: 48px;
-  height: 26px;
+  height: 24px;
   align-items: center;
   gap: 3px;
   overflow: hidden;
@@ -2651,18 +2644,28 @@ article[data-message-role] .messageActions .messageActionButton {
 .recordingWaveBar {
   flex: 1;
   min-width: 2px;
+  height: 24px;
   border-radius: 999px;
+  transform-origin: center;
   background: color-mix(in srgb, var(--chat-accent, #007aff) 70%, transparent);
-  transition: height 150ms ease;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .recordingWaveBar {
+    transition: transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .recordingDot { animation: none; }
+  .recordingWaveBar { transition: none; }
 }
 .recordingDiscardButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
+  width: var(--messages-control-size);
+  height: var(--messages-control-size);
+  min-width: var(--messages-control-size);
+  min-height: var(--messages-control-size);
   flex-shrink: 0;
   padding: 0;
   border: 0;
@@ -2670,7 +2673,6 @@ article[data-message-role] .messageActions .messageActionButton {
   background: transparent;
   color: var(--app-destructive, #ff3b30);
   cursor: pointer;
-  transition: background-color 120ms ease;
 }
 .recordingDiscardButton:hover,
 .recordingDiscardButton:focus-visible {
@@ -2686,10 +2688,10 @@ article[data-message-role] .messageActions .messageActionButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
+  width: var(--messages-control-size);
+  height: var(--messages-control-size);
+  min-width: var(--messages-control-size);
+  min-height: var(--messages-control-size);
   flex-shrink: 0;
   padding: 0;
   border-radius: 999px;
@@ -2697,7 +2699,6 @@ article[data-message-role] .messageActions .messageActionButton {
   background: transparent;
   color: var(--app-destructive, #ff3b30);
   cursor: pointer;
-  transition: background-color 120ms ease;
 }
 .recordingPauseButton:hover:not(:disabled),
 .recordingPauseButton:focus-visible {
@@ -2711,10 +2712,10 @@ article[data-message-role] .messageActions .messageActionButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
+  width: var(--messages-control-size);
+  height: var(--messages-control-size);
+  min-width: var(--messages-control-size);
+  min-height: var(--messages-control-size);
   flex-shrink: 0;
   padding: 0;
   border: 0;
@@ -2722,13 +2723,9 @@ article[data-message-role] .messageActions .messageActionButton {
   background: var(--chat-outgoing, linear-gradient(180deg, #1a88ff, #007aff 58%, #006ee8));
   color: #ffffff;
   cursor: pointer;
-  transition: opacity 120ms ease, transform 120ms ease;
 }
 .recordingSendPill:hover:not(:disabled) {
   opacity: 0.92;
-}
-.recordingSendPill:active:not(:disabled) {
-  transform: scale(0.95);
 }
 .recordingSendPill:disabled {
   opacity: 0.45;

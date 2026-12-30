@@ -1,5 +1,6 @@
 "use client";
 
+import { DirectCallTrigger } from "./direct-calling-provider";
 import { afterMessagePaint } from "@/lib/direct-messages/after-message-paint";
 import { extractThreadMediaLinksDocs, formatAttachmentBytes, type ThreadMediaLinksDocs } from "@/lib/direct-messages/media-links-docs";
 import { DirectMessageInboxLocationPreview } from "./direct-message-inbox-location-preview";
@@ -4040,7 +4041,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => chooseLane("circles")}>
                     <UsersRound className="h-4 w-4" aria-hidden="true" />
-                    <span className="flex-1">New circle</span>
+                    <span className="flex-1">Circles</span>
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => {
@@ -4623,6 +4624,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         </button>
                       </label>
                     ) : null}
+                    <DirectCallTrigger conversationId={thread.conversation?.id ?? null}
+                      personRef={thread.peerPersonRef} peerName={selectedLabel}
+                      canCall={lane === "people" && canCompose && !recordingVoice && !blockingLayer}
+                      className={styles.headerAction ?? ""} />
                     <button
                       type="button"
                       className={styles.headerAction}
@@ -5790,9 +5795,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               {contactInfoMedia.media.length + contactInfoMedia.docs.length > 0 ? (
                 <div className={styles.contactInfoMediaStrip} aria-label="Recent shared media and documents">
                   {[
-                    ...contactInfoMedia.media.map((item) => ({ kind: "media" as const, id: item.id, item })),
-                    ...contactInfoMedia.docs.map((item) => ({ kind: "doc" as const, id: item.id, item })),
-                  ].slice(0, 4).map((entry) => (
+                    ...contactInfoMedia.media.map((item) => ({ kind: "media" as const, id: item.id, createdAt: item.createdAt, item })),
+                    ...contactInfoMedia.docs.map((item) => ({ kind: "doc" as const, id: item.id, createdAt: item.createdAt, item })),
+                  ]
+                    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+                    .slice(0, 4)
+                    .map((entry) => (
                     <button
                       key={entry.id}
                       type="button"

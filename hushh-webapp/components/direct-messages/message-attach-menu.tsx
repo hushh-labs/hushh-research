@@ -58,10 +58,10 @@ export function MessageAttachMenu({ buttonRef, busy = false, disabled, onPick, o
   const keepFocus = (event: Event) => { if (chose.current) event.preventDefault(); chose.current = false; };
 
   const trigger = (
-    <button ref={buttonRef} type="button" data-message-attach data-open={open ? "true" : undefined} className={styles.attachButton}
+    <button ref={buttonRef} type="button" data-message-attach className={styles.attachButton}
       aria-label="Add attachment" title="Add attachment" disabled={disabled || busy} aria-busy={busy}>
       {busy ? <Loader2 className="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-        : <Plus className="size-[22px] transition-transform duration-150" aria-hidden="true" />}
+        : <Plus className={`${menuMotion.plus} size-[22px]`} aria-hidden="true" />}
     </button>
   );
   const list = (
@@ -90,7 +90,7 @@ export function MessageAttachMenu({ buttonRef, busy = false, disabled, onPick, o
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent data-testid="message-attach-popover" aria-label="Add to message" side="top" align="start"
         sideOffset={10} swipeToDismiss={false} onCloseAutoFocus={keepFocus}
-        className={`${menuMotion.menu} max-h-(--radix-popover-content-available-height) w-[216px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-[12px] border border-[color:var(--chat-line,var(--app-glass-border))] bg-[color:var(--chat-surface,var(--popover))] p-[8px] text-[color:var(--chat-text,var(--foreground))] shadow-[0_2px_12px_rgba(0,0,0,0.12)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.45)] [contain:layout_style_paint]`}>
+        className={`${menuMotion.menu} max-h-(--radix-popover-content-available-height) w-[216px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-[12px] border border-[color:var(--app-glass-border)] bg-popover p-[8px] text-foreground shadow-[0_2px_12px_rgba(0,0,0,0.12)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.45)] [contain:layout_style_paint]`}>
         {list}
       </PopoverContent>
     </Popover>
@@ -102,9 +102,9 @@ function AttachRow({ title, hint, icon, iconColor, testId, voiceControlId, onCli
 }) {
   return (
     <button type="button" data-testid={testId} data-voice-control-id={voiceControlId} aria-label={title} title={hint} onClick={onClick}
-      className="relative flex h-[48px] w-full items-center gap-[14px] overflow-hidden rounded-[8px] px-[12px] text-left text-[15px] font-normal leading-[21px] text-[color:var(--chat-text,var(--foreground))] transition-colors duration-100 hover:bg-[color:var(--chat-surface-2)] active:bg-[color:var(--chat-surface-2)] active:duration-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--chat-accent,var(--app-accent))]/50">
+      className="relative flex min-h-[48px] w-full items-center gap-[14px] overflow-hidden rounded-[6px] px-[12px] py-2 text-left text-[15px] font-normal leading-[21px] text-foreground transition-colors hover:bg-foreground/[0.045] active:bg-foreground/[0.075] active:duration-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent)]/50">
       <span className="inline-flex shrink-0 items-center justify-center" style={{ color: iconColor }}>{icon}</span>
-      <span className="min-w-0 flex-1 truncate">{title}</span>
+      <span className="min-w-0 flex-1 break-words">{title}</span>
       <MaterialRipple variant="none" effect="fade" disableHover />
     </button>
   );

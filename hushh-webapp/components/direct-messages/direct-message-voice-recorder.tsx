@@ -10,10 +10,13 @@ import { morphyToast } from "@hushh/morphy/ui/morphy";
 import styles from "./direct-messages-page.module.css";
 
 const STARTUP_TIMEOUT_MS = 8_000;
-const INITIAL_WAVEFORM_BARS = [
-  0.25, 0.45, 0.7, 0.35, 0.6, 0.85, 0.5, 0.3, 0.65, 0.4, 0.75, 0.55,
-  0.3, 0.6, 0.45, 0.8, 0.4, 0.5, 0.35, 0.65, 0.5, 0.3, 0.4, 0.55,
-] as const;
+const WAVEFORM_BAR_COUNT = 24;
+const IDLE_WAVEFORM_LEVEL = 0.18;
+const WAVEFORM_LEVEL_INTERVAL_MS = 90;
+const INITIAL_WAVEFORM_BARS: readonly number[] = Array.from(
+  { length: WAVEFORM_BAR_COUNT },
+  () => IDLE_WAVEFORM_LEVEL,
+);
 
 export type VoicePermissionNotice = {
   message: string;
@@ -51,6 +54,7 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
   const busy = useRef(false);
   const finishing = useRef(false);
   const startedAt = useRef(0);
+  const lastLevelAt = useRef(0);
   const recorded = useRef<Uint8Array | null>(null);
   const recordedDuration = useRef(0);
   const remainingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -115,21 +119,15 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
   }, [disabled, cancel, clearPermissionNotice]);
   useEffect(() => {
     if (phase === "idle") {
+      lastLevelAt.current = 0;
       setLiveBars([...INITIAL_WAVEFORM_BARS]);
       return;
     }
     if (phase !== "recording") return;
     const timer = setInterval(() => setElapsed(Math.min(MAX_VOICE_MESSAGE_MS,
       recordedDuration.current + Date.now() - startedAt.current)), 1000);
-    const waveTimer = setInterval(() => {
-      setLiveBars((prev) => [
-        ...prev.slice(1),
-        Number((0.22 + Math.random() * 0.75).toFixed(2)),
-      ]);
-    }, 180);
     return () => {
       clearInterval(timer);
-      clearInterval(waveTimer);
     };
   }, [phase]);
 
@@ -263,7 +261,18 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
       const startupError = await Promise.race([
         recorder.start(crypto.randomUUID(), () => {
           if (active.current && current === generation.current) onLimit.current();
-        }, undefined, () => {
+        }, ({ level }) => {
+          if (!active.current || current !== generation.current) return;
+          if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+          const now = Date.now();
+          if (now - lastLevelAt.current < WAVEFORM_LEVEL_INTERVAL_MS) return;
+          lastLevelAt.current = now;
+          const clamped = level <= 0.01 ? IDLE_WAVEFORM_LEVEL : Math.min(1, IDLE_WAVEFORM_LEVEL + level * (1 - IDLE_WAVEFORM_LEVEL));
+          setLiveBars((prev) => {
+            if (prev.every((value) => value === clamped)) return prev;
+            return [...prev.slice(1), Number(clamped.toFixed(2))];
+          });
+        }, () => {
           if (!active.current || current !== generation.current) return;
           cancel();
           morphyToast.error("The microphone disconnected. Record your message again.");
@@ -332,7 +341,7 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
           <span
             key={idx}
             className={styles.recordingWaveBar}
-            style={{ height: `${Math.max(4, Math.round(bar * 24))}px` }}
+            style={{ transform: `scaleY(${bar})` }}
           />
         ))}
       </div>
