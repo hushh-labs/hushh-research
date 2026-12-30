@@ -162,7 +162,7 @@ describe("VaultLoginShareCard privacy, controls and copy", () => {
   });
 
   it("avoids N+1 share list fetches when VaultSharedLoginsSection mounts multiple SharedLoginCards", async () => {
-    const expiresAt = "2026-12-30T12:00:00Z";
+    const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
     mocks.listReceived.mockResolvedValue([
       { share_id: "r1", owner_user_id: "uid-ana", label_hint: "Netflix", status: "active", max_views: 1, view_count: 0, views_left: 1, expires_at: expiresAt },
       { share_id: "r2", owner_user_id: "uid-ana", label_hint: "Hulu", status: "active", max_views: 1, view_count: 0, views_left: 1, expires_at: expiresAt },
