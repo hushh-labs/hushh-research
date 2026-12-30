@@ -373,7 +373,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
   };
 
   return <Dialog modal open onOpenChange={open => { if (!open) close(); }}>
-    <DialogContent className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" onEscapeKeyDown={event => {
+    <DialogContent overlayClassName={styles.shade} className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" onEscapeKeyDown={event => {
       // Escape closes an open guest list first, not the dialog around it.
       if (busy || (event.target as HTMLElement | null)?.getAttribute?.("aria-expanded") === "true") event.preventDefault();
     }} onInteractOutside={event => { if (busy) event.preventDefault(); }} onOpenAutoFocus={event => {

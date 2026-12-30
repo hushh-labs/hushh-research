@@ -1,3 +1,4 @@
+/* This dialog often opens over a meeting's window, so its shade sits level with that window and blurs it too. */
 .dialog { display: flex; flex-direction: column; --foundation-title2-size: var(--profile-type-dialog-title-size, 28px); --foundation-title2-line: var(--profile-type-dialog-title-line, 36px); --foundation-title2-weight: var(--profile-type-dialog-title-weight, 600); --foundation-title3-size: var(--profile-type-dialog-title-size, 28px); --foundation-title3-line: var(--profile-type-dialog-title-line, 36px); --foundation-title3-weight: var(--profile-type-dialog-title-weight, 600); width: min(calc(100vw - 1.5rem), 36rem); max-height: min(48rem, calc(100dvh - 2rem - var(--app-safe-area-top-effective, 0px) - env(safe-area-inset-bottom, 0px))); overflow: hidden; gap: .8rem; padding: 1.2rem; font-family: var(--font-app-body); }
 .header { flex: none; gap: .2rem; padding-right: 1.5rem; text-align: left; }
 .title { --one-type-title-size: 20px; --one-type-title-line: 28px; --one-type-title-weight: 600; font-size: 20px; line-height: 28px; font-weight: 600; }
@@ -45,5 +46,5 @@
   --foundation-title3-size: 16px; --foundation-title3-line: 22px; --foundation-title3-weight: 600;
   --type-button-label-size: 14px; --type-button-label-line: 20px;
 }
-.discardShade { z-index: var(--z-dialog); }
+.discardShade, .shade { z-index: var(--z-dialog); }
 .discard button { min-height: 44px; }
