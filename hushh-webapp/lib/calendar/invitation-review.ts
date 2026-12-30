@@ -1,8 +1,7 @@
 import { ApiService } from "@/lib/services/api-service";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
-import { markCalendarWrite } from "@/lib/services/google-calendar-transport";
+import { notifyCalendarChanged } from "./calendar-refresh";
 import { canReplyToInvitation } from "./calendar-event-status";
-import { invalidateInvitationSnapshots } from "./calendar-invitations-resource";
 
 export const labels = { accepted: "Accept", declined: "Decline", tentative: "Maybe" };
 export type Decision = keyof typeof labels;
@@ -175,7 +174,6 @@ async function send(ctx: ReviewSession, items: Item[]): Promise<Result[]> {
     )
   )
     throw new Error("Unconfirmed");
-  invalidateInvitationSnapshots(ctx.owner);
-  markCalendarWrite();
+  notifyCalendarChanged(ctx.owner);
   return results;
 }
