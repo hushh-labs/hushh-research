@@ -101,14 +101,15 @@ describe("Save my Soul email", () => {
     ).toContain("is shared with you now");
   });
 
-  it("always uses SMS (Save My Soul) branding and never emits standalone SOS", () => {
+  it("always uses SMS (Save My Soul) branding and never emits SOS in any casing", () => {
     const withFix = renderSosEmail(base);
     const withoutFix = renderSosEmail({ ...base, latitude: null, longitude: null });
     for (const rendered of [withFix, withoutFix]) {
       expect(rendered.html).toContain("SMS (Save My Soul) Alert");
-      expect(rendered.html).not.toMatch(/\bSOS\b/);
-      expect(rendered.text).not.toMatch(/\bSOS\b/);
-      expect(rendered.subject).not.toMatch(/\bSOS\b/);
+      expect(rendered.html).toContain("SMS (Save My Soul) alert");
+      expect(rendered.html).not.toMatch(/\bsos\b/i);
+      expect(rendered.text).not.toMatch(/\bsos\b/i);
+      expect(rendered.subject).not.toMatch(/\bsos\b/i);
     }
     expect(withoutFix.text).toContain("SMS (Save My Soul) alert");
   });

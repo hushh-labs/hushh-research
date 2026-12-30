@@ -338,7 +338,7 @@ export function renderSosEmail(input: {
           <tr>
             <td class="one-footer one-gutter" style="background-color:#faf9f6;border-top:1px solid #ece8e0;padding:18px 40px 20px 40px;">
               <span class="one-sig-hu" style="font-family:${fontStack};font-size:15px;line-height:20px;font-weight:700;letter-spacing:-0.025em;color:#14171f;">hu<span class="one-sig-ssh" style="color:#b8894d;">ssh</span><span class="one-sig-one" style="font-weight:500;font-size:12px;color:#5c6370;">&nbsp;&middot;&nbsp;one</span></span>
-              <span class="one-sig-legal" style="font-family:${fontStack};font-size:11.5px;line-height:18px;color:#5c6370;">&nbsp;&nbsp;&bull;&nbsp;&nbsp;Save My Soul emergency alert&nbsp;&middot;&nbsp;<a href="${escapeHtml(privacyUrl)}" class="one-sig-link" style="color:#374151;text-decoration:underline;">Privacy</a></span>
+              <span class="one-sig-legal" style="font-family:${fontStack};font-size:11.5px;line-height:18px;color:#5c6370;">&nbsp;&nbsp;&bull;&nbsp;&nbsp;SMS (Save My Soul) alert&nbsp;&middot;&nbsp;<a href="${escapeHtml(privacyUrl)}" class="one-sig-link" style="color:#374151;text-decoration:underline;">Privacy</a></span>
             </td>
           </tr>
         </table>
