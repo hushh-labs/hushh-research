@@ -141,6 +141,18 @@ READ_NARRATION_TIMEOUT_SECONDS = 8.0
 READ_SETTLEMENT_TIMEOUT_SECONDS = 3.0
 READ_CLOSE_TIMEOUT_SECONDS = 1.0
 PCM16_16K_BYTES_PER_SECOND = 32_000
+PCM16_24K_BYTES_PER_SECOND = 48_000
+USAGE_FLUSH_INTERVAL_SECONDS = 15.0
+_EMERGENCY_TOOLS: frozenset[str] = frozenset(
+    {
+        "trigger_save_my_soul",
+        "report_save_my_soul_delivery",
+        "stop_save_my_soul",
+        "add_emergency_contact",
+        "remove_emergency_contact",
+    }
+)
+_EMERGENCY_SCREENS: frozenset[str] = frozenset({"location_sos", "location_emergency_contacts"})
 _NOT_SUCCESS = {
     "rejected",
     "unsupported",
@@ -417,6 +429,7 @@ class VoiceSession:
         pending: PendingActionStore | None = None,
         clock: Callable[[], float] = time.monotonic,
         mail_delivery_status: Callable[..., Awaitable[dict[str, Any] | None]] | None = None,
+        emergency: bool = False,
     ) -> None:
         self.transport = transport
         self.config = config
@@ -499,7 +512,25 @@ class VoiceSession:
         self.started_at = clock()
         self.last_activity = clock()
         self.audio_in_bytes = 0
+        self.audio_out_bytes = 0
         self.audio_out_chunks = 0
+        self.input_text_chars = 0
+        self.output_text_chars = 0
+        self.provider_usage_audio_in = 0
+        self.provider_usage_audio_out = 0
+        self.provider_usage_text_in = 0
+        self.provider_usage_text_out = 0
+        self._settled_audio_in_bytes = 0
+        self._settled_audio_out_bytes = 0
+        self._settled_text_in_chars = 0
+        self._settled_text_out_chars = 0
+        self._settled_provider_audio_in = 0
+        self._settled_provider_audio_out = 0
+        self._settled_provider_text_in = 0
+        self._settled_provider_text_out = 0
+        self._last_usage_flush_at = self.started_at
+        self._rapid_drain_warned = False
+        self._emergency_active = bool(emergency)
         self.dropped_audio_frames = 0
         self.client_steps: dict[str, dict[str, Any]] = {}
         # Review cards this session opened, by the delivery_ref their Send
@@ -1109,11 +1140,13 @@ class VoiceSession:
                 )
             except Exception:  # noqa: BLE001 - close ledger still needs a chance to run
                 logger.warning("one_voice.mail_draft.close_settle_failed")
+        await self._flush_usage_ledger(final=True)
         try:
             await self.conversations.bump(
                 user_id=self.ctx.user_id,
                 conversation_id=self.ctx.conversation_id,
                 audio_in_seconds=self.audio_in_bytes // PCM16_16K_BYTES_PER_SECOND,
+                audio_out_seconds=self.audio_out_bytes // PCM16_24K_BYTES_PER_SECOND,
                 **self._counters,
             )
             await self.conversations.save_entity_context(
@@ -1130,6 +1163,112 @@ class VoiceSession:
             )
         except Exception:  # noqa: BLE001 - ledger writes are best effort at close
             logger.warning("one_voice.session.close_record_failed")
+
+    def _is_emergency_active(self) -> bool:
+        if self._emergency_active:
+            return True
+        if self._ctx is None:
+            return False
+        if getattr(self._ctx, "sos_incident", None) is not None:
+            return True
+        screen_id = str(getattr(self._ctx.screen, "screen_id", "") or "").strip().lower()
+        return screen_id in _EMERGENCY_SCREENS
+
+    async def _flush_usage_ledger(self, *, final: bool = False) -> None:
+        """Settle incremental bidirectional Live Voice usage (audio + text I/O)."""
+        if self._ctx is None:
+            return
+        delta_in_bytes = max(0, self.audio_in_bytes - self._settled_audio_in_bytes)
+        delta_out_bytes = max(0, self.audio_out_bytes - self._settled_audio_out_bytes)
+        delta_text_in_chars = max(0, self.input_text_chars - self._settled_text_in_chars)
+        delta_text_out_chars = max(0, self.output_text_chars - self._settled_text_out_chars)
+        delta_prov_audio_in = max(0, self.provider_usage_audio_in - self._settled_provider_audio_in)
+        delta_prov_audio_out = max(
+            0, self.provider_usage_audio_out - self._settled_provider_audio_out
+        )
+        delta_prov_text_in = max(0, self.provider_usage_text_in - self._settled_provider_text_in)
+        delta_prov_text_out = max(0, self.provider_usage_text_out - self._settled_provider_text_out)
+        if not any(
+            (
+                delta_in_bytes,
+                delta_out_bytes,
+                delta_text_in_chars,
+                delta_text_out_chars,
+                delta_prov_audio_in,
+                delta_prov_audio_out,
+                delta_prov_text_in,
+                delta_prov_text_out,
+            )
+        ):
+            return
+        self._settled_audio_in_bytes = self.audio_in_bytes
+        self._settled_audio_out_bytes = self.audio_out_bytes
+        self._settled_text_in_chars = self.input_text_chars
+        self._settled_text_out_chars = self.output_text_chars
+        self._settled_provider_audio_in = self.provider_usage_audio_in
+        self._settled_provider_audio_out = self.provider_usage_audio_out
+        self._settled_provider_text_in = self.provider_usage_text_in
+        self._settled_provider_text_out = self.provider_usage_text_out
+        self._last_usage_flush_at = self.clock()
+
+        audio_in_s = delta_in_bytes / PCM16_16K_BYTES_PER_SECOND
+        audio_out_s = delta_out_bytes / PCM16_24K_BYTES_PER_SECOND
+        text_in_tok = max(delta_prov_text_in, (delta_text_in_chars + 3) // 4)
+        text_out_tok = max(delta_prov_text_out, (delta_text_out_chars + 3) // 4)
+        emergency = self._is_emergency_active()
+        try:
+            from hushh_mcp.services.one_usage_allowance_service import (
+                ALLOWANCE_EXHAUSTED_PUBLIC_MESSAGE,
+                HIGH_DEMAND_PUBLIC_MESSAGE,
+                ONE_ALLOWANCE_EXHAUSTED_CODE,
+                ONE_HIGH_DEMAND_CODE,
+                RAPID_VOICE_DRAIN_PUBLIC_MESSAGE,
+                get_usage_allowance_service,
+            )
+
+            settlement = await get_usage_allowance_service().settle_turn(
+                user_id=self._ctx.user_id,
+                surface="live_voice",
+                project=self.config.vertex_project or self.config.provider,
+                model=self.config.model_id or "gemini-live",
+                billing_lane="live_voice_payg",
+                provider=self.config.provider,
+                is_emergency=emergency,
+                prompt_tokens=text_in_tok,
+                output_tokens=text_out_tok,
+                audio_in_seconds=audio_in_s,
+                audio_out_seconds=audio_out_s,
+                audio_in_tokens=delta_prov_audio_in,
+                audio_out_tokens=delta_prov_audio_out,
+            )
+        except Exception:  # noqa: BLE001 - metering failures must never crash an active call
+            logger.warning("one_voice.usage_settle_failed")
+            return
+        if settlement is None or final or self._closed:
+            return
+        if settlement.rapid_voice_drain and not self._rapid_drain_warned:
+            self._rapid_drain_warned = True
+            await self._send(
+                protocol.usage_notice(
+                    remaining_pct=settlement.remaining_pct,
+                    rapid_voice_drain=True,
+                    message=RAPID_VOICE_DRAIN_PUBLIC_MESSAGE,
+                    high_demand=settlement.high_demand_active,
+                )
+            )
+        if emergency:
+            # Safety and SOS flows are never blocked or terminated by usage limits.
+            return
+        if settlement.high_demand_active:
+            await self._send(protocol.error(ONE_HIGH_DEMAND_CODE, HIGH_DEMAND_PUBLIC_MESSAGE))
+            await self._close(protocol.CLOSE_HIGH_DEMAND, "high_demand")
+            raise SessionClosed(protocol.CLOSE_HIGH_DEMAND, "high_demand")
+        if settlement.remaining_pct <= 0.0:
+            await self._send(
+                protocol.error(ONE_ALLOWANCE_EXHAUSTED_CODE, ALLOWANCE_EXHAUSTED_PUBLIC_MESSAGE)
+            )
+            await self._close(protocol.CLOSE_ALLOWANCE_EXHAUSTED, "allowance_exhausted")
+            raise SessionClosed(protocol.CLOSE_ALLOWANCE_EXHAUSTED, "allowance_exhausted")
 
     # -- watchdog ------------------------------------------------------------
 
@@ -1184,6 +1323,16 @@ class VoiceSession:
             if now - self.last_activity >= self.config.idle_close_seconds:
                 await self._close(protocol.CLOSE_IDLE, "idle")
                 raise SessionClosed(protocol.CLOSE_IDLE, "idle")
+            if now - self._last_usage_flush_at >= USAGE_FLUSH_INTERVAL_SECONDS:
+                if self._ctx is not None:
+                    from hushh_mcp.services.one_usage_allowance_service import (
+                        get_usage_allowance_service,
+                    )
+
+                    get_usage_allowance_service().heartbeat_voice_socket(
+                        self._ctx.user_id, self.session_id
+                    )
+                await self._flush_usage_ledger(final=False)
 
     # -- client → provider ---------------------------------------------------
 
@@ -1298,6 +1447,7 @@ class VoiceSession:
             return
         self._touch()
         if isinstance(frame, protocol.TextFrame):
+            self.input_text_chars += len(frame.text)
             if self.turn.input_seen:
                 if len(self._queued_texts) >= 8:
                     await self._send(protocol.error("turn_busy", "Too many questions are waiting."))
@@ -2700,6 +2850,9 @@ class VoiceSession:
                 self._provider_activity_source = event.activity_source
         elif kind == "audio" and event.audio_b64:
             self._touch()
+            # Meter ALL generated output audio bytes even if muted/superseded:
+            # the provider still generated and billed the audio output.
+            self.audio_out_bytes += len(event.audio_b64) * 3 // 4
             self.turn.live_spoke = True
             if self.turn.turn_id in self._superseded_turn_ids:
                 self.turn.muted_chunks += 1
@@ -2773,6 +2926,7 @@ class VoiceSession:
                 "input", event.text, finished=bool(event.finished), turn_id=input_turn_id
             )
             if event.finished:
+                self.input_text_chars += len(event.text)
                 self.turn.input_transcript_completed = True
                 self._input_segment_id = None
                 self._mark_input_final(input_turn_id, audio=True)
@@ -2785,6 +2939,7 @@ class VoiceSession:
             if self._narration_owns_response:
                 return
             self.turn.input_seen = True
+            self.output_text_chars += len(event.text)
             self.turn.output_text.append(event.text)
             await self._send_transcript(
                 "output", event.text, finished=bool(event.finished), turn_id=self.turn.turn_id
@@ -2802,7 +2957,13 @@ class VoiceSession:
             self._log_transcript_shape(self.turn)
             await self._advance_turn()
             await self._send(protocol.voice_state("listening"))
+        elif kind == "usage" and isinstance(event.usage, dict):
+            self.provider_usage_audio_in += max(0, int(event.usage.get("audio_in_tokens") or 0))
+            self.provider_usage_audio_out += max(0, int(event.usage.get("audio_out_tokens") or 0))
+            self.provider_usage_text_in += max(0, int(event.usage.get("text_in_tokens") or 0))
+            self.provider_usage_text_out += max(0, int(event.usage.get("text_out_tokens") or 0))
         elif kind == "turn_complete":
+            await self._flush_usage_ledger(final=False)
             await self._send(protocol.turn("model_end", turn_id=self.turn.turn_id))
             self._log_muted(self.turn)
             self._log_transcript_shape(self.turn)
@@ -3453,6 +3614,8 @@ class VoiceSession:
         self, call: dict[str, Any], *, rejection: Rejected | None = None
     ) -> None:
         name = str(call.get("name") or "")
+        if name in _EMERGENCY_TOOLS:
+            self._emergency_active = True
         call_id = call.get("id")
         args = dict(call.get("args") or {})
         origin_turn_id = self.turn.turn_id
@@ -3925,6 +4088,7 @@ class VoiceSession:
                         break
                     if read is not None:
                         read.narration_turn_id = turn_id
+                    self.audio_out_bytes += len(chunk.audio)
                     await self._send(
                         protocol.audio_out(
                             base64.b64encode(chunk.audio).decode("ascii"),

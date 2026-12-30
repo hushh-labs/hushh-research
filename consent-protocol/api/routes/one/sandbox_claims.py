@@ -13,8 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.middleware import require_firebase_auth
 from api.middlewares.rate_limit import RateLimits, limiter
 from hushh_mcp.runtime_settings import personal_agent_enabled
+from hushh_mcp.services.actor_identity_service import ActorIdentityService
 from hushh_mcp.services.agent_sandbox.hub_sandbox_router import HubSandboxSessionRouter
 from hushh_mcp.services.agent_sandbox.lease_manager import SandboxAdmissionError
+from hushh_mcp.services.one_usage_allowance_service import (
+    PhoneVerificationRequiredError,
+    require_verified_unique_phone,
+)
 
 router = APIRouter(prefix="/api/one/sandbox/claims", tags=["personal-agent"])
 
@@ -81,8 +86,15 @@ async def create_sandbox_claim(
     payload: SandboxClaimRequest,
     user_id: str = Depends(require_firebase_auth),
 ) -> dict[str, Any]:
-    """Claim one untouched virgin sandbox lease after quota/invite checks."""
+    """Claim one untouched virgin sandbox lease after verified-phone and quota checks."""
     _require_sandbox_pool_enabled()
+    try:
+        await require_verified_unique_phone(user_id, identity_service=ActorIdentityService())
+    except PhoneVerificationRequiredError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from None
     hub_router = get_hub_sandbox_router()
     try:
         session = hub_router.allocate_turn_sandbox(

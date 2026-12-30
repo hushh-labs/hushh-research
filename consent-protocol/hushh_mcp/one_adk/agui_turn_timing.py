@@ -63,13 +63,15 @@ from hushh_mcp.one_adk.output_privacy import (
     safe_exception_event,
 )
 from hushh_mcp.one_adk.run_errors import (
+    ONE_ALLOWANCE_EXHAUSTED_RUN_ERROR,
+    ONE_HIGH_DEMAND_RUN_ERROR,
+    server_is_draining,
+)
+from hushh_mcp.one_adk.run_errors import (
     error_class as _error_class,
 )
 from hushh_mcp.one_adk.run_errors import (
     error_code as _error_code,
-)
-from hushh_mcp.one_adk.run_errors import (
-    server_is_draining,
 )
 from hushh_mcp.one_adk.specialist_focus import scope_email_workspace_tools
 from hushh_mcp.one_adk.text_attachments import render_text_attachments_for_model
@@ -451,6 +453,12 @@ class TurnTiming:
     quote_fetch_ms: float = 0.0
     a2ui_emit_ms: float = 0.0
     cost_usd_est: float = 0.0
+    billing_lane: str = "gsu_dedicated"
+    billing_project: str = "unavailable"
+    billing_sku: str = "unavailable"
+    usage_reservation_id: str | None = None
+    usage_owner_id: str | None = None
+    usage_settled: bool = False
     terminal_observed: bool = False
     context_usage_events: list[dict[str, Any]] = field(default_factory=list)
 
@@ -479,6 +487,7 @@ class TurnTiming:
         self.pending_model_call_starts.append(now)
         self.model_step_started_at = now
         config = getattr(request, "config", None)
+        self._observe_billing_request(request, config)
         # A count is cheap and carries nothing private; it shows how many tools every
         # model step is asked to weigh (the sizes below stay behind the detailed switch).
         tool_entries = getattr(config, "tools", None) or []
@@ -539,10 +548,110 @@ class TurnTiming:
                 self.model_steps_ms.append(round((time.perf_counter() - step_started) * 1000))
         self.record_usage_metadata(getattr(response, "usage_metadata", None))
 
+    def _observe_billing_request(self, request: Any, config: Any) -> None:
+        """Record GSU vs PAYG spillover billing lane from request metadata."""
+        from hushh_mcp.services.one_usage_allowance_service import (
+            normalize_billing_lane,
+            resolve_billing_sku,
+        )
+
+        if self.billing_lane == "owner_byok":
+            self.billing_sku = resolve_billing_sku(
+                model=self.model_id, billing_lane="owner_byok", surface="text_chat"
+            )
+            return
+        http_opts = getattr(config, "http_options", None)
+        headers = getattr(http_opts, "headers", None)
+        req_type = None
+        if isinstance(headers, dict):
+            for key, value in headers.items():
+                if str(key).lower() == "x-vertex-ai-llm-request-type":
+                    req_type = str(value or "").strip()
+                    break
+        explicit_lane = getattr(request, "billing_lane", None) or req_type
+        lane = normalize_billing_lane(
+            str(explicit_lane) if explicit_lane else self.billing_lane,
+            surface="text_chat",
+        )
+        self.billing_lane = lane
+        if self.billing_project == "unavailable":
+            candidate_project = (
+                str(getattr(request, "vertex_project", "") or "").strip()
+                or str(os.getenv("GOOGLE_CLOUD_PROJECT") or "").strip()
+                or str(os.getenv("GCP_PROJECT_ID") or "").strip()
+            )
+            if candidate_project and len(candidate_project) <= 64:
+                self.billing_project = candidate_project
+        self.billing_sku = resolve_billing_sku(
+            model=self.model_id, billing_lane=lane, surface="text_chat"
+        )
+
+    def _observe_billing_usage_traffic_type(self, usage: Any) -> None:
+        """Upgrade billing_lane from Vertex response usage_metadata.traffic_type."""
+        if self.billing_lane == "owner_byok":
+            return
+        traffic = _usage_field(usage, "traffic_type")
+        traffic_val = str(getattr(traffic, "value", traffic) or "").strip().upper()
+        if not traffic_val:
+            return
+        from hushh_mcp.services.one_usage_allowance_service import resolve_billing_sku
+
+        if "PROVISIONED" in traffic_val or "DEDICATED" in traffic_val:
+            self.billing_lane = "gsu_dedicated"
+        elif "ON_DEMAND" in traffic_val or "SHARED" in traffic_val or "PAYG" in traffic_val:
+            self.billing_lane = "payg_spillover"
+        self.billing_sku = resolve_billing_sku(
+            model=self.model_id,
+            billing_lane=self.billing_lane,  # type: ignore[arg-type]
+            surface="text_chat",
+        )
+
+    def settle_usage_ledger(self) -> None:
+        """Settle exact post-turn usage into the reconciled allowance ledger once."""
+        if self.usage_settled:
+            return
+        if not self.usage_reservation_id and not (self.usage_owner_id and self.usage_calls > 0):
+            return
+        self.usage_settled = True
+        try:
+            from hushh_mcp.services.one_usage_allowance_service import (
+                MICROUSD_PER_USD,
+                get_usage_allowance_service,
+            )
+
+            svc = get_usage_allowance_service()
+            if self.usage_reservation_id and self.usage_calls <= 0 and self.model_calls <= 0:
+                svc.release_reservation_sync(self.usage_reservation_id)
+                return
+            actual_microusd = (
+                round(self.computed_cost_usd_est() * MICROUSD_PER_USD)
+                if self.billing_lane != "owner_byok"
+                else 0
+            )
+            svc.settle_turn_sync(
+                reservation_id=self.usage_reservation_id,
+                user_id=self.usage_owner_id,
+                surface="text_chat",
+                project=self.billing_project
+                if self.billing_project != "unavailable"
+                else "unknown",
+                model=self.model_id if self.model_id != "unavailable" else "gemini-helium",
+                billing_lane=self.billing_lane,
+                owner_byok=self.billing_lane == "owner_byok",
+                prompt_tokens=self.prompt_tokens,
+                cached_tokens=self.cached_tokens,
+                output_tokens=self.output_tokens,
+                thoughts_tokens=self.thoughts_tokens,
+                actual_microusd=actual_microusd,
+            )
+        except Exception:  # noqa: BLE001 - ledger write must never fail a completed turn
+            logger.warning("one_agent_chat_usage_settle_failed")
+
     def record_usage_metadata(self, usage: Any) -> None:
         """Accumulate content-free Gemini/provider token and cache-hit counters."""
         if usage is None:
             return
+        self._observe_billing_usage_traffic_type(usage)
         prompt = _non_negative_int(_usage_field(usage, "prompt_token_count"))
         cached = _non_negative_int(_usage_field(usage, "cached_content_token_count"))
         output = _non_negative_int(_usage_field(usage, "candidates_token_count"))
@@ -778,6 +887,7 @@ class TurnTiming:
         )
         finance_snapshot = self.finance_telemetry_snapshot()
         self.cost_usd_est = finance_snapshot["cost_usd_est"]
+        self.settle_usage_ledger()
         _attach_finance_span_attributes(finance_snapshot)
         from api.middlewares.observability import get_request_id
 
@@ -798,7 +908,8 @@ class TurnTiming:
             "output_tokens=%s thoughts_tokens=%s total_tokens=%s "
             "preroute_ms=%s preroute_route=%s preroute_score=%.3f prefetch_wait_ms=%s "
             "prefetch_hit=%s skill_load_ms=%s portfolio_bounce_ms=%s quote_fetch_ms=%s "
-            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s container_mem_mb=%s pre_stream_ms=%s "
+            "a2ui_emit_ms=%s cost_usd_est=%.6f billing_lane=%s billing_sku=%s "
+            "request_id=%s container_mem_mb=%s pre_stream_ms=%s "
             "workspace_settle_ms=%s pre_model_write_ms=%s pre_model_write_count=%s "
             "session_write_skipped_count=%s request_build_other_ms=%s %s",
             self.head,
@@ -858,6 +969,8 @@ class TurnTiming:
             round(finance_snapshot["quote_fetch_ms"]),
             round(finance_snapshot["a2ui_emit_ms"]),
             float(finance_snapshot["cost_usd_est"]),
+            self.billing_lane,
+            self.billing_sku,
             get_request_id() or "-",
             current_memory_mb(),
             round(self.pre_stream_ms),
@@ -1015,6 +1128,64 @@ class TimedADKAgent(ADKAgent):
                 input = resume_as_confirmation_results(input)
                 private_call_ids.update(governed_call_ids(input.messages))
             state = input.state if isinstance(input.state, dict) else {}
+            owner_from_state = str(state.get("hussh:user_id") or "").strip()
+            if (
+                self.head == HEAD_ONE
+                and owner_from_state
+                and not owner_from_state.startswith(_ANONYMOUS_OWNER_PREFIX)
+            ):
+                timing.usage_owner_id = owner_from_state
+            if isinstance(state.get("temp:hussh:usage_reservation_id"), str):
+                timing.usage_reservation_id = state["temp:hussh:usage_reservation_id"]
+            if state.get("temp:hussh:usage_owner_byok") is True:
+                timing.billing_lane = "owner_byok"
+            elif isinstance(state.get("temp:hussh:usage_billing_lane"), str):
+                timing.billing_lane = state["temp:hussh:usage_billing_lane"]
+            if isinstance(state.get("temp:hussh:usage_billing_project"), str):
+                timing.billing_project = state["temp:hussh:usage_billing_project"]
+            if (
+                self.head == HEAD_ONE
+                and timing.usage_owner_id
+                and not timing.usage_reservation_id
+                and state.get("temp:hussh:usage_enforced") is True
+            ):
+                from hushh_mcp.services.one_usage_allowance_service import (
+                    ONE_ALLOWANCE_EXHAUSTED_CODE,
+                    ONE_HIGH_DEMAND_CODE,
+                    get_usage_allowance_service,
+                )
+
+                reserve = await get_usage_allowance_service().reserve_turn(
+                    user_id=timing.usage_owner_id,
+                    surface="text_chat",
+                    project=(
+                        timing.billing_project
+                        if timing.billing_project != "unavailable"
+                        else "unknown"
+                    ),
+                    model=(
+                        timing.model_id if timing.model_id != "unavailable" else "gemini-helium"
+                    ),
+                    billing_lane=timing.billing_lane,
+                    owner_byok=timing.billing_lane == "owner_byok",
+                    require_verified_phone=bool(
+                        state.get("temp:hussh:usage_require_verified_phone", False)
+                    ),
+                )
+                if not reserve.admitted:
+                    err_event = (
+                        ONE_HIGH_DEMAND_RUN_ERROR
+                        if reserve.code == ONE_HIGH_DEMAND_CODE
+                        else ONE_ALLOWANCE_EXHAUSTED_RUN_ERROR
+                        if reserve.code == ONE_ALLOWANCE_EXHAUSTED_CODE
+                        else ONE_HIGH_DEMAND_RUN_ERROR
+                    )
+                    timing.observe(err_event)
+                    yield err_event
+                    return
+                timing.usage_reservation_id = reserve.reservation_id
+                timing.billing_lane = reserve.billing_lane
+                timing.billing_sku = reserve.sku
             if new_user_turn:
                 owner = str(state.get("hussh:user_id") or "")
                 if owner and not owner.startswith(_ANONYMOUS_OWNER_PREFIX):
@@ -1391,6 +1562,32 @@ def record_chat_context_usage(value: dict[str, Any]) -> None:
 def current_turn_timing() -> TurnTiming | None:
     """Return the active TurnTiming for the current async context, if any."""
     return _CURRENT_TURN.get()
+
+
+def set_turn_billing_context(
+    *,
+    billing_lane: str | None = None,
+    billing_project: str | None = None,
+    reservation_id: str | None = None,
+    owner_id: str | None = None,
+    owner_byok: bool = False,
+) -> None:
+    """Attach reconciled billing metadata to the active turn timing context."""
+    timing = _CURRENT_TURN.get()
+    if timing is None:
+        return
+    if owner_id:
+        timing.usage_owner_id = owner_id
+    if reservation_id:
+        timing.usage_reservation_id = reservation_id
+    if billing_project:
+        timing.billing_project = billing_project
+    if owner_byok:
+        timing.billing_lane = "owner_byok"
+    elif billing_lane:
+        from hushh_mcp.services.one_usage_allowance_service import normalize_billing_lane
+
+        timing.billing_lane = normalize_billing_lane(billing_lane, surface="text_chat")
 
 
 def record_finance_preroute(*, route: str, score: float, elapsed_ms: float) -> None:

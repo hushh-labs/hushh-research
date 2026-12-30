@@ -339,6 +339,24 @@ def test_hub_only_sandbox_claims_route_and_pod_exclusion(monkeypatch: pytest.Mon
         assert off_resp.status_code == 404
 
         monkeypatch.setenv("HUSSH_AGENT_SANDBOX_POOL_ENABLED", "true")
+
+        class _UnverifiedIdentity:
+            async def get_many(self, ids):
+                return {ids[0]: {"phone_verified": False}}
+
+        monkeypatch.setattr(claims_route, "ActorIdentityService", lambda: _UnverifiedIdentity())
+        unverified_resp = client.post(
+            "/api/one/sandbox/claims",
+            json={"workspace_id": "ws_1"},
+        )
+        assert unverified_resp.status_code == 409
+        assert unverified_resp.json()["detail"]["code"] == "PHONE_NOT_VERIFIED"
+
+        class _VerifiedIdentity:
+            async def get_many(self, ids):
+                return {ids[0]: {"phone_verified": True, "phone_number": "+14255550177"}}
+
+        monkeypatch.setattr(claims_route, "ActorIdentityService", lambda: _VerifiedIdentity())
         created = client.post(
             "/api/one/sandbox/claims",
             json={"workspace_id": "ws_1"},

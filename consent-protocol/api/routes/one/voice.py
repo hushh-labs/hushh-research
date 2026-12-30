@@ -53,6 +53,14 @@ from hushh_mcp.runtime_providers.factory import (
     bind_managed_vertex_project,
     build_managed_live_client,
 )
+from hushh_mcp.services.one_usage_allowance_service import (
+    ALLOWANCE_EXHAUSTED_PUBLIC_MESSAGE,
+    HIGH_DEMAND_PUBLIC_MESSAGE,
+    ONE_ALLOWANCE_EXHAUSTED_CODE,
+    ONE_HIGH_DEMAND_CODE,
+    ONE_VOICE_ALREADY_ACTIVE_CODE,
+    get_usage_allowance_service,
+)
 from hushh_mcp.services.owner_placement_guard import (
     admit_hub_content,
     hub_content_inline,
@@ -197,6 +205,7 @@ class VoiceSessionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     conversation_id: str = Field(min_length=36, max_length=36)
     client: Literal["web", "ios", "android"] = "web"
+    emergency: bool = False
 
 
 class VoiceSessionResponse(BaseModel):
@@ -249,6 +258,39 @@ async def mint_voice_session(
     except ValueError:
         raise HTTPException(status_code=422, detail={"code": "CONVERSATION_ID_INVALID"}) from None
     await _require_shared_live_hosting(user_id, "voice_session")
+    async with _active_lock:
+        if user_id in _active_sessions:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": ONE_VOICE_ALREADY_ACTIVE_CODE,
+                    "message": (
+                        "A Live Voice session is already active on another tab or device. "
+                        "End it before starting a new one."
+                    ),
+                },
+            )
+    if not payload.emergency:
+        usage_svc = get_usage_allowance_service()
+        status = await usage_svc.get_allowance_status(user_id)
+        if status.get("highDemandActive"):
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": ONE_HIGH_DEMAND_CODE,
+                    "message": HIGH_DEMAND_PUBLIC_MESSAGE,
+                    "retryable": True,
+                },
+            )
+        if status.get("exhausted"):
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "code": ONE_ALLOWANCE_EXHAUSTED_CODE,
+                    "message": ALLOWANCE_EXHAUSTED_PUBLIC_MESSAGE,
+                    "retryable": False,
+                },
+            )
     session_id = uuid.uuid4().hex
     try:
         ticket, expires_at = issue_ticket(
@@ -381,7 +423,11 @@ def _origin_allowed(websocket: WebSocket) -> bool:
 
 @router.websocket("/live")
 @hub_content_inline("voice_live")
-async def voice_live(websocket: WebSocket, ticket: str = Query(default="")) -> None:
+async def voice_live(
+    websocket: WebSocket,
+    ticket: str = Query(default=""),
+    emergency: bool = Query(default=False),
+) -> None:
     await websocket.accept()
     try:
         config = OneVoiceLiveConfig.from_environment()
@@ -421,25 +467,65 @@ async def voice_live(websocket: WebSocket, ticket: str = Query(default="")) -> N
         await websocket.close(code=protocol.CLOSE_DISABLED)
         return
 
-    session = VoiceSession(
-        transport=_WebSocketTransport(websocket),
-        config=config,
-        claims=claims,
-        verify_auth=verify_voice_auth,
-        live_factory=_live_factory(config),
-    )
+    usage_svc = get_usage_allowance_service()
+    if not emergency:
+        allowance = await usage_svc.get_allowance_status(claims.user_id)
+        if allowance.get("highDemandActive"):
+            await websocket.send_json(
+                protocol.error(ONE_HIGH_DEMAND_CODE, HIGH_DEMAND_PUBLIC_MESSAGE)
+            )
+            await websocket.close(code=protocol.CLOSE_HIGH_DEMAND)
+            return
+        if allowance.get("exhausted"):
+            await websocket.send_json(
+                protocol.error(ONE_ALLOWANCE_EXHAUSTED_CODE, ALLOWANCE_EXHAUSTED_PUBLIC_MESSAGE)
+            )
+            await websocket.close(code=protocol.CLOSE_ALLOWANCE_EXHAUSTED)
+            return
+
+    session_id = str(getattr(claims, "session_id", "") or "").strip() or uuid.uuid4().hex
+    session_kwargs: dict[str, Any] = {
+        "transport": _WebSocketTransport(websocket),
+        "config": config,
+        "claims": claims,
+        "verify_auth": verify_voice_auth,
+        "live_factory": _live_factory(config),
+    }
+    if emergency:
+        session_kwargs["emergency"] = True
+    session = VoiceSession(**session_kwargs)
+    acquired_lease = False
     async with _active_lock:
-        if (
-            len(_active_sessions) >= config.max_sessions_per_instance
-            and claims.user_id not in _active_sessions
-        ):
+        if claims.user_id in _active_sessions:
+            await websocket.send_json(
+                protocol.error(
+                    ONE_VOICE_ALREADY_ACTIVE_CODE,
+                    (
+                        "A Live Voice session is already active on another tab or device. "
+                        "End it before starting a new one."
+                    ),
+                )
+            )
+            await websocket.close(code=protocol.CLOSE_CONCURRENT_SESSION)
+            return
+        if len(_active_sessions) >= config.max_sessions_per_instance:
             await websocket.send_json(protocol.error("capacity", "Voice is busy right now."))
             await websocket.close(code=protocol.CLOSE_CAPACITY)
             return
-        previous = _active_sessions.get(claims.user_id)
+        if not usage_svc.acquire_voice_socket(claims.user_id, session_id):
+            await websocket.send_json(
+                protocol.error(
+                    ONE_VOICE_ALREADY_ACTIVE_CODE,
+                    (
+                        "A Live Voice session is already active on another tab or device. "
+                        "End it before starting a new one."
+                    ),
+                )
+            )
+            await websocket.close(code=protocol.CLOSE_CONCURRENT_SESSION)
+            return
+        acquired_lease = True
         _active_sessions[claims.user_id] = session
-    if previous is not None:
-        await previous._close(protocol.CLOSE_REPLACED, "replaced")
     try:
         # ContextVars follow VoiceSession's child tasks, including tool narration,
         # without changing the process-wide project used by unrelated chat turns.
@@ -459,6 +545,8 @@ async def voice_live(websocket: WebSocket, ticket: str = Query(default="")) -> N
         async with _active_lock:
             if _active_sessions.get(claims.user_id) is session:
                 _active_sessions.pop(claims.user_id, None)
+        if acquired_lease:
+            usage_svc.release_voice_socket(claims.user_id, session_id)
 
 
 # --------------------------------------------------------------------------
