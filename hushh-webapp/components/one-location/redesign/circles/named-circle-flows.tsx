@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/sheet";
 import { AdaptiveSheetContent as UnscopedAdaptiveSheetContent, TaskSurfaceBody, TaskSurfaceToolbar, TaskSurfaceFooter, TaskAlertDialogContent as UnscopedTaskAlertDialogContent, useTaskSurfacePresentation, taskSurfaceStyles } from "@hushh/morphy/ui/task-surfaces";
 import { SheetCount, SheetSearch } from "@/components/app-ui/sheet-parts";
+import { LONG_LIST_PAGE, LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 import { SectionLabel, TrailingValue } from "@/components/app-ui/typography";
@@ -336,6 +337,24 @@ export function CirclesSection({
     () => groupCirclesForPeopleTab(circles),
     [circles],
   );
+  const totalCircles = useMemo(
+    () => circleGroups.reduce((sum, group) => sum + group.circles.length, 0),
+    [circleGroups],
+  );
+  const circleList = useLongList(totalCircles, "circles");
+  const visibleCircleGroups = useMemo(() => {
+    let remaining = circleList.count;
+    const result: CircleListGroup[] = [];
+    for (const group of circleGroups) {
+      if (remaining <= 0) break;
+      const slice = group.circles.slice(0, remaining);
+      if (slice.length > 0) {
+        result.push({ ...group, circles: slice });
+        remaining -= slice.length;
+      }
+    }
+    return result;
+  }, [circleGroups, circleList.count]);
 
   useEffect(() => {
     if (
@@ -553,7 +572,7 @@ export function CirclesSection({
 
       {circleGroups.length ? (
         <div className="space-y-4" data-testid="one-location-circle-list">
-          {circleGroups.map((group) => (
+          {visibleCircleGroups.map((group) => (
             <section
               key={group.key}
               className="space-y-2"
@@ -581,6 +600,7 @@ export function CirclesSection({
               </SettingsGroup>
             </section>
           ))}
+          <LongListEnd shown={circleList.count} hasMore={circleList.hasMore} onMore={circleList.showMore} />
         </div>
       ) : (
         <div className={CIRCLES_EMPTY_STATE_WRAPPER}>
@@ -1863,6 +1883,7 @@ export function CircleDetailFlow({
   const [memberHasMore, setMemberHasMore] = useState(false);
   const [memberTotalCount, setMemberTotalCount] = useState(0);
   const [memberLoadingMore, setMemberLoadingMore] = useState(false);
+  const [memberLoadMoreError, setMemberLoadMoreError] = useState<string | null>(null);
   const [cancellingUserId, setCancellingUserId] = useState<string | null>(null);
   const [inviteCode, setInviteCode] =
     useState<OneLocationCircleInviteCode | null>(null);
@@ -1952,6 +1973,7 @@ export function CircleDetailFlow({
     setLoadError(null);
     setMembersLoading(true);
     setMemberLoadingMore(false);
+    setMemberLoadMoreError(null);
     if (!circleId) {
       setCircle(null);
       setLoadError("This Circle link is incomplete.");
@@ -2186,6 +2208,7 @@ export function CircleDetailFlow({
     const requestId = ++memberRequestRef.current;
     setMembersLoading(true);
     setMemberLoadingMore(false);
+    setMemberLoadMoreError(null);
     setLoadError(null);
     let fired = false;
     const timer = window.setTimeout(() => {
@@ -2227,10 +2250,44 @@ export function CircleDetailFlow({
     };
   }, [circleId, currentUserId, sessionScope, memberSearch, usesPagedMembers]);
 
+  const smsEmergencyContacts = useMemo(
+    () =>
+      isSmsCircle && Boolean(isOwner) && !memberSearch.trim()
+        ? filteredMembers.filter(
+            (member) =>
+              member.role !== "owner" &&
+              member.userId !== currentUserId,
+          )
+        : filteredMembers,
+    [isSmsCircle, isOwner, memberSearch, filteredMembers, currentUserId],
+  );
+  const separateSmsOwner =
+    isSmsCircle &&
+    Boolean(isOwner) &&
+    !memberSearch.trim() &&
+    smsEmergencyContacts.length > 0;
+  const displayedMembers = separateSmsOwner
+    ? smsEmergencyContacts
+    : filteredMembers;
+  const {
+    count: visibleMemberRowCount,
+    hasMore: hasMoreLocalMembers,
+    showMore: showMoreLocalMembers,
+  } = useLongList(
+    displayedMembers.length,
+    `${circleId}:${currentUserId ?? ""}:${sessionScope ?? ""}:${memberSearch.trim()}`,
+  );
+  const displayedMemberCountRef = useRef(displayedMembers.length);
+  displayedMemberCountRef.current = displayedMembers.length;
+  const showMoreLocalMembersRef = useRef(showMoreLocalMembers);
+  showMoreLocalMembersRef.current = showMoreLocalMembers;
+
   const loadMoreMembers = async () => {
     if (!onLoadMembersPage || !memberHasMore || membersLoading || memberLoadingMore) return;
     const requestId = ++memberRequestRef.current;
+    const countBefore = displayedMemberCountRef.current;
     setMemberLoadingMore(true);
+    setMemberLoadMoreError(null);
     try {
       const result = await onLoadMembersPage(circleId, {
         page: memberPage + 1,
@@ -2248,14 +2305,29 @@ export function CircleDetailFlow({
       setMemberPage(result.page);
       setMemberHasMore(result.hasMore);
       setMemberTotalCount(result.totalCount);
+      if (result.items.length > 0 && countBefore > 0 && countBefore % LONG_LIST_PAGE === 0) {
+        showMoreLocalMembersRef.current();
+      }
     } catch (error) {
-      toast.error(
-        circleFlowErrorMessage(error, "Could not load more members."), { className: connectTypography.toast },
-      );
+      const message = circleFlowErrorMessage(error, "Could not load more members.");
+      if (requestId === memberRequestRef.current) setMemberLoadMoreError(message);
+      toast.error(message, { className: connectTypography.toast });
     } finally {
       if (requestId === memberRequestRef.current) setMemberLoadingMore(false);
     }
   };
+  const loadMoreMembersRef = useRef(loadMoreMembers);
+  loadMoreMembersRef.current = loadMoreMembers;
+  const hasMoreMembers = hasMoreLocalMembers || memberHasMore;
+  const showMoreMembers = useCallback(() => {
+    if (hasMoreLocalMembers) {
+      showMoreLocalMembers();
+      return;
+    }
+    if (memberHasMore) {
+      void loadMoreMembersRef.current();
+    }
+  }, [hasMoreLocalMembers, showMoreLocalMembers, memberHasMore]);
 
   const locallyFilteredEligibleConnections = useMemo(
     () =>
@@ -3496,49 +3568,30 @@ export function CircleDetailFlow({
                 />
               </label>
             ) : null}
-            {(() => {
-              const smsEmergencyContacts =
-                isSmsCircle && Boolean(isOwner) && !memberSearch.trim()
-                  ? filteredMembers.filter(
-                      (member) =>
-                        member.role !== "owner" &&
-                        member.userId !== currentUserId,
-                    )
-                  : filteredMembers;
-              const separateSmsOwner =
-                isSmsCircle &&
-                Boolean(isOwner) &&
-                !memberSearch.trim() &&
-                smsEmergencyContacts.length > 0;
-              const displayedMembers = separateSmsOwner
-                ? smsEmergencyContacts
-                : filteredMembers;
-              return (
-                <>
-                  <div className="flex items-baseline justify-between gap-3 px-1.5">
-                    <SectionLabel
-                      as="div"
-                      compact
-                      role="heading"
-                      aria-level={2}
-                      id={CIRCLE_MEMBERS_HEADING_ID}
-                    >
-                      {separateSmsOwner ? "Emergency contacts" : "Members"}
-                    </SectionLabel>
-                    {!isSmsCircle ? (
-                      <div className="flex items-center gap-3">
-                        <TrailingValue>{memberCountLabel}</TrailingValue>
-                      </div>
-                    ) : null}
-                  </div>
+            <div className="flex items-baseline justify-between gap-3 px-1.5">
+              <SectionLabel
+                as="div"
+                compact
+                role="heading"
+                aria-level={2}
+                id={CIRCLE_MEMBERS_HEADING_ID}
+              >
+                {separateSmsOwner ? "Emergency contacts" : "Members"}
+              </SectionLabel>
+              {!isSmsCircle ? (
+                <div className="flex items-center gap-3">
+                  <TrailingValue>{memberCountLabel}</TrailingValue>
+                </div>
+              ) : null}
+            </div>
 
-                  {!membersLoaded && loadError ? null : membersLoading && !members.length ? <CircleMembersLoading /> : displayedMembers.length ? (
-                    <SettingsGroup
-                      testId="one-location-circle-members"
-                      shellClassName={CIRCLE_MEMBERS_CARD_SHELL_CLASSNAME}
-                      contentClassName={CIRCLE_MEMBERS_CARD_SCROLL_CLASSNAME}
-                    >
-                      {displayedMembers.map((member) => (
+            {!membersLoaded && loadError ? null : membersLoading && !members.length ? <CircleMembersLoading /> : displayedMembers.length ? (
+              <SettingsGroup
+                testId="one-location-circle-members"
+                shellClassName={CIRCLE_MEMBERS_CARD_SHELL_CLASSNAME}
+                contentClassName={CIRCLE_MEMBERS_CARD_SCROLL_CLASSNAME}
+              >
+                {displayedMembers.slice(0, visibleMemberRowCount).map((member) => (
                   <CircleMemberRow
                     key={member.userId}
                     member={member}
@@ -3590,34 +3643,23 @@ export function CircleDetailFlow({
                       }
                     }}
                   />
-                      ))}
-                    </SettingsGroup>
-                  ) : (
-                    <div className={CIRCLES_EMPTY_STATE_WRAPPER}>
-                      <EmptyState
-                        title="No members found"
-                        description="Try a different name."
-                      />
-                    </div>
-                  )}
-                </>
-              );
-            })()}
-
-            {memberHasMore ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="standard"
-                disabled={memberLoadingMore}
-                isLoading={memberLoadingMore}
-                onClick={() => void loadMoreMembers()}
-                className="w-full"
-                data-testid="one-location-circle-members-load-more"
-              >
-                Load more members
-              </Button>
-            ) : null}
+                ))}
+                <LongListEnd
+                  shown={visibleMemberRowCount}
+                  hasMore={hasMoreMembers}
+                  onMore={showMoreMembers}
+                  loading={memberLoadingMore}
+                  error={memberLoadMoreError}
+                />
+              </SettingsGroup>
+            ) : (
+              <div className={CIRCLES_EMPTY_STATE_WRAPPER}>
+                <EmptyState
+                  title="No members found"
+                  description="Try a different name."
+                />
+              </div>
+            )}
           </section>
 
           {/* A system Circle (today: SMS Contacts) is provisioned by the product

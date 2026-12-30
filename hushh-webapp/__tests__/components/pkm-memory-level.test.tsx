@@ -129,4 +129,56 @@ describe("PkmMemoryLevel", () => {
     );
     expect(screen.getByText("This memory moved")).toBeTruthy();
   });
+
+  it("pages more than 20 entries through LongListEnd and resets when drilling into another path", () => {
+    const data: Record<string, unknown> = {
+      nested: Object.fromEntries(
+        Array.from({ length: 25 }, (_, index) => [`sub_${String(index + 1).padStart(2, "0")}`, `Sub value ${index + 1}`]),
+      ),
+    };
+    for (let index = 1; index <= 35; index += 1) {
+      data[`entry_${String(index).padStart(2, "0")}`] = `Value ${index}`;
+    }
+
+    const { rerender } = render(
+      <PkmMemoryLevel
+        domainKey="financial"
+        domainTitle="Financial"
+        data={data}
+        pathStack={[]}
+        loading={false}
+        error={false}
+        sharingImpactError={null}
+        onDrill={vi.fn()}
+        onBack={vi.fn()}
+        onOpenLeaf={vi.fn()}
+      />,
+    );
+
+    const list = screen.getByTestId("memory-level-list-financial");
+    expect(list.querySelectorAll("button")).toHaveLength(20);
+    expect(screen.getByTestId("long-list-end")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(list.querySelectorAll("button")).toHaveLength(36);
+    expect(screen.queryByTestId("long-list-end")).toBeNull();
+
+    // Drilling down resets opened pages back to 20.
+    rerender(
+      <PkmMemoryLevel
+        domainKey="financial"
+        domainTitle="Financial"
+        data={data}
+        pathStack={["nested"]}
+        loading={false}
+        error={false}
+        sharingImpactError={null}
+        onDrill={vi.fn()}
+        onBack={vi.fn()}
+        onOpenLeaf={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("memory-level-list-financial").querySelectorAll("button")).toHaveLength(20);
+    expect(screen.getByTestId("long-list-end")).toBeTruthy();
+  });
 });

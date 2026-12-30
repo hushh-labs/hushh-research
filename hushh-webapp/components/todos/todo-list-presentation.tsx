@@ -1,8 +1,9 @@
 "use client";
 
-import { useRef, type PointerEvent as ReactPointerEvent } from "react";
+import { useMemo, useRef, type PointerEvent as ReactPointerEvent } from "react";
 import Link from "next/link";
 import { Calendar, Check, ClipboardCheck, Clock, ExternalLink, Mail, RotateCcw, Trash2 } from "@/components/icons";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import {
@@ -361,6 +362,7 @@ export function TodoRows({
   readOnly = false,
   workspaceGroups = false,
   hideGroupHeaders = false,
+  resetKey = "",
   onToggle,
   onDelete,
   onOpen,
@@ -369,63 +371,41 @@ export function TodoRows({
   goalByTaskId?: ReadonlyMap<string, { id: string; title: string }>;
   workspaceGroups?: boolean;
   hideGroupHeaders?: boolean;
+  resetKey?: string;
   savingTaskIds: ReadonlySet<string>;
   readOnly?: boolean;
   onToggle: (task: TodoItem, complete: boolean) => void;
   onDelete: (task: TodoItem, trigger?: HTMLButtonElement) => void;
   onOpen?: (task: TodoItem) => void;
 }) {
-  const groups = workspaceGroups ? groupTasksForWorkspace(tasks) : groupByDate(tasks);
-  const anytimeGroup = groups.find((g) => g.id === "anytime");
-  const datedGroups = groups.filter((g) => g.id !== "anytime");
+  const orderedGroups = useMemo(() => {
+    const groups = workspaceGroups ? groupTasksForWorkspace(tasks) : groupByDate(tasks);
+    const anytimeGroup = groups.find((g) => g.id === "anytime");
+    const datedGroups = groups.filter((g) => g.id !== "anytime");
+    return anytimeGroup ? [anytimeGroup, ...datedGroups] : datedGroups;
+  }, [tasks, workspaceGroups]);
+  const totalTasks = useMemo(
+    () => orderedGroups.reduce((sum, group) => sum + group.tasks.length, 0),
+    [orderedGroups],
+  );
+  const list = useLongList(totalTasks, `${workspaceGroups ? "workspace" : "dated"}:${resetKey}`);
+  const visibleGroups = useMemo(() => {
+    let remaining = list.count;
+    const result: Array<{ group: DateGroup; tasks: TodoItem[] }> = [];
+    for (const group of orderedGroups) {
+      if (remaining <= 0) break;
+      const slice = group.tasks.slice(0, remaining);
+      if (slice.length > 0) {
+        result.push({ group, tasks: slice });
+        remaining -= slice.length;
+      }
+    }
+    return result;
+  }, [orderedGroups, list.count]);
 
   return (
     <div className="space-y-3" data-no-auto-fade="true">
-      {anytimeGroup ? (
-        <section
-          key={anytimeGroup.id}
-          aria-label={
-            anytimeGroup.overdue
-              ? `${anytimeGroup.label}, overdue`
-              : anytimeGroup.label
-          }
-        >
-          {!hideGroupHeaders ? (
-            <div className="mb-2 flex items-center justify-between gap-3 px-1">
-              <SectionLabel as="h2" data-profile-role="group-label" compact>
-                <span
-                  className={
-                    anytimeGroup.overdue ? "text-destructive" : undefined
-                  }
-                >
-                  {anytimeGroup.overdue
-                    ? `${anytimeGroup.label} · Overdue`
-                    : anytimeGroup.label}
-                </span>
-              </SectionLabel>
-              <CaptionText data-profile-role="group-label" className="tabular-nums !text-[color:var(--app-secondary-label)]">
-                {anytimeGroup.tasks.length}
-              </CaptionText>
-            </div>
-          ) : null}
-          <SurfaceInset className="divide-y divide-border/60 p-0">
-            {anytimeGroup.tasks.map((task) => (
-              <TodoRow
-                key={task.id}
-                task={task}
-                parentGoal={goalByTaskId?.get(task.id)}
-                saving={savingTaskIds.has(task.id)}
-                readOnly={readOnly}
-                onToggle={onToggle}
-                onDelete={onDelete}
-                onOpen={onOpen}
-              />
-            ))}
-          </SurfaceInset>
-        </section>
-      ) : null}
-
-      {datedGroups.map((group) => (
+      {visibleGroups.map(({ group, tasks: visibleTasks }) => (
         <section
           key={group.id}
           aria-label={group.overdue ? `${group.label}, overdue` : group.label}
@@ -443,7 +423,7 @@ export function TodoRows({
             </div>
           ) : null}
           <SurfaceInset className="divide-y divide-border/60 p-0">
-            {group.tasks.map((task) => (
+            {visibleTasks.map((task) => (
               <TodoRow
                 key={task.id}
                 task={task}
@@ -458,6 +438,7 @@ export function TodoRows({
           </SurfaceInset>
         </section>
       ))}
+      <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
     </div>
   );
 }

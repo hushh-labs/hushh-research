@@ -1348,7 +1348,7 @@ export function FilesWorkspace({
               {selectMode && selectedIds.size > 0 && !inWikiFolder ? (
                 <div
                   data-testid="files-bulk-action-bar"
-                  className="-mt-[4.5rem] sticky bottom-[calc(var(--app-bottom-content-clearance,8rem)+0.5rem)] z-20 flex items-center justify-between gap-3 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-4 py-2.5 shadow-[0_8px_24px_-8px_rgba(15,23,42,0.16)]"
+                  className="-mt-[4.5rem] sticky bottom-2 z-20 flex items-center justify-between gap-3 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-4 py-2.5 shadow-[0_8px_24px_-8px_rgba(15,23,42,0.16)]"
                 >
                   <span className="text-one-label font-semibold tabular-nums text-foreground">
                     {selectedIds.size} selected

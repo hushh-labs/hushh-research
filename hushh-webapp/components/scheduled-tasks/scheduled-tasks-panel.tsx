@@ -39,6 +39,7 @@ import { oneTypeClass } from "@hushh/morphy/tokens/one-typography";
 import { ApiService } from "@/lib/services/api-service";
 import { snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { MediumRowLabel, SectionLabel } from "@/components/app-ui/typography";
@@ -418,11 +419,12 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
   onOpen?: (id: string) => void;
 }) {
   const [creating, setCreating] = useState(false);
-  if (!areScheduledTasksAvailable()) return null;
   const { open, changeOpen, close, client, status, message, checking, busy, placementMessage, refresh } = model;
-  const title = inTasks ? "Scheduled work" : "Scheduled tasks";
   const ordered = [...(status?.tasks ?? [])].sort((a, b) => a.next_run_at - b.next_run_at);
   const tasks = preferredScheduledTasks(ordered, selectedId);
+  const list = useLongList(tasks.length, `${inline ? "inline" : open ? "open" : "closed"}:${selectedId ?? ""}`);
+  if (!areScheduledTasksAvailable()) return null;
+  const title = inTasks ? "Scheduled work" : "Scheduled tasks";
   const canScheduleFile = inline && status?.available && status.templates.includes(FILE_ORGANIZATION_TEMPLATE);
   const canScheduleAgent = areScheduledTasksAvailable() &&
     status?.available && status.templates.includes(ONE_TASK_TEMPLATE);
@@ -467,7 +469,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
 
   const rows = tasks.length > 0 && (
     <ul className="divide-y divide-border/60" aria-busy={checking}>
-      {tasks.map(task => (
+      {tasks.slice(0, list.count).map(task => (
         <li key={task.id}>
           {onOpen ? (
             <button
@@ -522,6 +524,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
         <p role="status" className="text-sm text-muted-foreground">This scheduled task wasn’t found.</p>
       ) : null}
       {inline && rows ? <SurfaceInset className="p-0">{rows}</SurfaceInset> : rows}
+      <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
     </>
   );
   const creationDialog = (creating && canScheduleAgent && client && status && (

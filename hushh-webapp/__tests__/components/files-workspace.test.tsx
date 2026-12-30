@@ -533,4 +533,23 @@ describe("Files form submission", () => {
       session.vaultKey = "synthetic-memory-only";
     }
   });
+
+  it("anchors the bulk action bar with bottom-2 without duplicating scroll-root bottom clearance", async () => {
+    files.list.mockResolvedValue({
+      entries: [fileEntry({ id: "pick-1", name: "Pick.pdf" })],
+      cursor: "",
+    });
+    render(<FilesWorkspace />);
+    await screen.findByText("Pick.pdf");
+    await filesReady();
+
+    await chooseFilesOption("Select");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select Pick.pdf" }));
+
+    const bar = await screen.findByTestId("files-bulk-action-bar");
+    expect(bar).toHaveTextContent("1 selected");
+    expect(bar.className).toContain("sticky");
+    expect(bar.className).toContain("bottom-2");
+    expect(bar.className).not.toContain("--app-bottom-content-clearance");
+  });
 });

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { MoreHorizontal, Search, Trash2 } from "@/components/icons";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SymbolAvatar } from "@/components/finance/shared/symbol-avatar";
@@ -118,14 +119,16 @@ export function AnalysisHistoryList({ entries, ...actions }: { entries: Analysis
     if (decision === "sell") return label === "sell" || label === "reduce";
     return label === decision;
   }), [entries, query, decision]);
+  const list = useLongList(filtered.length, `${query.trim().toLowerCase()}:${decision}`);
   return <div className={`${styles.detail} space-y-4 pt-2`} data-no-route-swipe data-testid="analysis-history-list">
     <div className={styles.toolbar}><div className="relative w-full min-w-0"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
       <Input type="search" aria-label="Search saved analyses" placeholder="Search ticker or company" className="pl-10" value={query} onChange={event => setQuery(event.target.value)} /></div></div>
     <Select value={decision} onValueChange={setDecision}><SelectTrigger aria-label="Saved decision" className="h-9 min-h-9 w-full"><SelectValue /></SelectTrigger><SelectContent data-one-type-scale="16-14-12">
       {([['all', 'All decisions'], ['buy', 'Buy'], ['hold', 'Hold'], ['sell', 'Sell'], ['review', 'Review']] as const).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
     </SelectContent></Select>
-    <SettingsGroup embedded>{filtered.map(entry => <div key={entry.ticker} className="[contain-intrinsic-size:auto_4.5rem] [content-visibility:auto]"><HistoryEntryRow entry={entry} {...actions} /></div>)}
+    <SettingsGroup embedded>{filtered.slice(0, list.count).map(entry => <div key={entry.ticker} className="[contain-intrinsic-size:auto_4.5rem] [content-visibility:auto]"><HistoryEntryRow entry={entry} {...actions} /></div>)}
       {!filtered.length ? <p className="p-5 text-sm text-muted-foreground">No saved analyses match these filters.</p> : null}</SettingsGroup>
+    <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
     <p className={styles.description}>{filtered.length} {filtered.length === 1 ? "company" : "companies"}</p>
   </div>;
 }
