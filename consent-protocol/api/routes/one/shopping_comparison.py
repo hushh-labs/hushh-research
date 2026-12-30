@@ -20,6 +20,16 @@ def _shopping_scope(scope: str) -> bool:
     return scope.startswith("attr.shopping.preferences.")
 
 
+def _read_error(exc: SubscriptionError) -> HTTPException:
+    if exc.code == "SHOPPING_HISTORY_BUSY":
+        return HTTPException(
+            status_code=503,
+            detail={"code": exc.code, "message": exc.message},
+            headers={"Cache-Control": "private, no-store", "Retry-After": "2"},
+        )
+    return HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
 @router.get("/subscriptions")
 async def shopping_subscriptions(
     response: Response,
@@ -31,8 +41,11 @@ async def shopping_subscriptions(
     if not shopping_comparison_enabled():
         raise HTTPException(status_code=404, detail="Shopping unavailable")
     response.headers["Cache-Control"] = "private, no-store"
-    page: dict = await service.shopping_report_page(owner["user_id"], cursor, limit)
-    return page
+    try:
+        page: dict = await service.shopping_report_page(owner["user_id"], cursor, limit)
+        return page
+    except SubscriptionError as exc:
+        raise _read_error(exc) from exc
 
 
 @router.get("/subscriptions/{subscription_id}/flows")
@@ -53,7 +66,7 @@ async def shopping_subscription_flows(
         )
         return page
     except SubscriptionError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        raise _read_error(exc) from exc
 
 
 @router.post("/subscriptions/{subscription_id}/stop")

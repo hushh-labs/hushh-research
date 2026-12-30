@@ -212,24 +212,32 @@ def test_rollback_drops_the_table_and_the_migration_applies_again(subscription_d
 
 
 @pytest.mark.asyncio
-async def test_shopping_transparency_pages_bound_owner_scope_and_event_history(subscription_db):
+async def test_shopping_transparency_pages_bound_owner_scope_and_event_history(
+    subscription_db, monkeypatch
+):
     """Filtering, cursor boundaries and preview limits are applied by the production queries."""
     import json
 
     import asyncpg
 
+    from hushh_mcp.consent.subscriptions import SubscriptionError
+    from hushh_mcp.services import information_subscription_service as subscriptions
     from hushh_mcp.services.information_subscription_service import (
         InformationSubscriptionService,
         PostgresSubscriptionStore,
     )
 
-    pages = ROOT / "db/migrations/509_shopping_subscription_pages.sql"
+    # Use the release's existing ledger table/indexes and 507 subscription schema.
+    # 508 adds an account-erasure hook, without changing either read projection.
+    legacy = (ROOT / "db/legacy/init_legacy_schema.sql").read_text()
+    audit_ddl = legacy[
+        legacy.index("CREATE TABLE IF NOT EXISTS consent_audit (") : legacy.index(
+            "-- NOTIFY on consent_audit"
+        )
+    ]
     _apply(subscription_db, MIGRATION)
     with subscription_db.begin() as conn:
-        conn.exec_driver_sql(
-            "CREATE TABLE consent_audit (id bigserial PRIMARY KEY, user_id text, action text, "
-            "agent_id text, scope text, issued_at bigint, metadata jsonb)"
-        )
+        conn.exec_driver_sql(audit_ddl)
         for number in range(3):
             _insert(
                 conn, "shopper", f"merchant-{number}", scope="attr.shopping.preferences.product"
@@ -248,8 +256,8 @@ async def test_shopping_transparency_pages_bound_owner_scope_and_event_history(s
             for i in range(count):
                 conn.execute(
                     text(
-                        "INSERT INTO consent_audit(user_id,action,agent_id,scope,issued_at,metadata) "
-                        "VALUES (:user,'SUBSCRIPTION_FLOW','merchant','attr.shopping.preferences.product',"
+                        "INSERT INTO consent_audit(token_id,user_id,action,agent_id,scope,issued_at,metadata) "
+                        "VALUES ('receipt',:user,'SUBSCRIPTION_FLOW','merchant','attr.shopping.preferences.product',"
                         ":clock,CAST(:metadata AS jsonb))"
                     ),
                     {
@@ -264,8 +272,6 @@ async def test_shopping_transparency_pages_bound_owner_scope_and_event_history(s
                         ),
                     },
                 )
-    _apply(subscription_db, pages)
-    _apply(subscription_db, pages)
     dsn = subscription_db.url.set(drivername="postgresql").render_as_string(hide_password=False)
     pool = await asyncpg.create_pool(dsn, min_size=1, max_size=1)
 
@@ -275,6 +281,25 @@ async def test_shopping_transparency_pages_bound_owner_scope_and_event_history(s
 
     service = InformationSubscriptionService(store=IsolatedStore())
     try:
+        initial = await pool.fetchval("SHOW statement_timeout")
+        monkeypatch.setattr(subscriptions, "_SHOPPING_READ_TIMEOUT_MS", 100)
+        # A real table lock cancels the page query. Both tables exercise their distinct read.
+        for table in ("information_subscriptions", "consent_audit"):
+            with subscription_db.begin() as blocker:
+                blocker.exec_driver_sql(f"LOCK TABLE public.{table} IN ACCESS EXCLUSIVE MODE")
+                with pytest.raises(SubscriptionError) as failure:
+                    await service.shopping_report_page("shopper", None, 2)
+                assert (
+                    failure.value.code == "SHOPPING_HISTORY_BUSY"
+                    and failure.value.status_code == 503
+                )
+                with pytest.raises(SubscriptionError) as history_failure:
+                    await service.shopping_flow_page("shopper", ids[0], None, 2)
+                assert history_failure.value.code == "SHOPPING_HISTORY_BUSY"
+            # A one-slot pool guarantees this checks the same physical connection.
+            assert await pool.fetchval("SHOW statement_timeout") == initial
+        monkeypatch.undo()
+
         first = await service.shopping_report_page("shopper", None, 2)
         assert [r["subscription"]["subscription_id"] for r in first["report"]] == list(
             map(str, ids[:2])
@@ -292,7 +317,3 @@ async def test_shopping_transparency_pages_bound_owner_scope_and_event_history(s
         assert first["report"][1]["flows"] == []
     finally:
         await pool.close()
-    _apply(
-        subscription_db,
-        ROOT / "db/migrations/rollback/509_shopping_subscription_pages.rollback.sql",
-    )

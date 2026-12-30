@@ -108,6 +108,14 @@ class FakeStore:
     async def list_for_owner(self, owner_user_id: str):
         return [row for row in self.rows.values() if row.owner_user_id == owner_user_id]
 
+    async def has_shopping_subscription(self, owner, subscription_id):
+        sub = self.rows.get(str(subscription_id))
+        return bool(
+            sub
+            and sub.owner_user_id == owner
+            and sub.grant.scope.startswith("attr.shopping.preferences.")
+        )
+
     async def shopping_page(self, owner, cursor, limit):
         return sorted(
             (

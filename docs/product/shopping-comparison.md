@@ -18,7 +18,7 @@ The [public shopping walkthrough](https://agent-one-shopping-nirmeet-review.tast
 | Private Pod and shopping skill | An authenticated owner search executes on their Pod. The chosen retailer receives product search words. The budget is applied to the results. Chat uses the existing presenter and Morphy One A2UI catalog. |
 | Retailer lookup | Bound request count, response size, time and result count. Reusing a fresh retailer response must preserve its observation time. An outage, invalid price, unsupported catalog or missing variant must never become a winning offer. |
 | Owner workspace | Use client-side navigation, shared Morphy controls and paged lists. Refreshing can retain the last successful result with its timestamp. Locking the vault or changing owners must clear access to that copy. |
-| Consent and commerce | The control plane authorizes and records access. Reads are filtered by owner and shopping scope before pagination. The product keeps a proposed price, card reward estimate, and settled payment distinct. |
+| Consent and commerce | The control plane authorizes and records access. Reads are filtered by owner and shopping scope before pagination. A database read deadline lets the owner retry a slow history lookup while the last successful copy stays visible. The product keeps a proposed price, card reward estimate, and settled payment distinct. |
 
 ## What to measure
 
@@ -42,4 +42,4 @@ With the repository development dependencies installed, run the following from t
 ./bin/hushh docs verify
 ```
 
-For database-backed access, pagination and rollback checks, set `ONE_COMMAND_TEST_DATABASE_URL` to a disposable PostgreSQL instance on localhost with a database and database-creation-enabled role both named `command_test` and run `tests/test_information_subscriptions_postgres.py` from the backend. The native feature is enabled in development and can be disabled with `SHOPPING_COMPARISON_ENABLED=0` on the Pod and `NEXT_PUBLIC_SHOPPING_COMPARISON_ENABLED=0` in the web build.
+For database-backed access, pagination and read-timeout checks, set `ONE_COMMAND_TEST_DATABASE_URL` to a disposable PostgreSQL instance on localhost with a database and database-creation-enabled role both named `command_test` and run `tests/test_information_subscriptions_postgres.py` from the backend. The native feature is enabled in development and can be disabled with `SHOPPING_COMPARISON_ENABLED=0` on the Pod and `NEXT_PUBLIC_SHOPPING_COMPARISON_ENABLED=0` in the web build.

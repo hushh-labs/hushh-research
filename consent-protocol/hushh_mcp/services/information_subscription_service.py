@@ -51,6 +51,8 @@ SUBSCRIPTION_REVOKED = "SUBSCRIPTION_REVOKED"
 SUBSCRIPTION_EXPIRED = "SUBSCRIPTION_EXPIRED"
 SUBSCRIPTION_FLOW = "SUBSCRIPTION_FLOW"
 
+_SHOPPING_READ_TIMEOUT_MS = 1500
+
 # Actions that decide whether a consent grant (one request id) is live.
 _GRANT_STATE_ACTIONS = ("CONSENT_GRANTED", "REVOKED", "CONSENT_DENIED", "CANCELLED")
 
@@ -87,6 +89,8 @@ class SubscriptionStore(Protocol):
     ) -> InformationSubscription | None: ...
 
     async def list_for_owner(self, owner_user_id: str) -> list[InformationSubscription]: ...
+
+    async def has_shopping_subscription(self, owner: str, subscription_id: uuid.UUID) -> bool: ...
 
     async def shopping_page(
         self, owner: str, cursor: uuid.UUID | None, limit: int
@@ -431,13 +435,12 @@ class InformationSubscriptionService:
         self, owner_user_id: str, subscription_id: uuid.UUID, cursor: int | None, limit: int
     ) -> dict[str, Any]:
         owner = _owner(owner_user_id)
-        sub = await self._load_owned(owner, str(subscription_id))
-        if not sub.grant.scope.startswith("attr.shopping.preferences."):
+        if not await self.store.has_shopping_subscription(owner, subscription_id):
             raise SubscriptionError(
                 "SUBSCRIPTION_NOT_FOUND", "No such subscription.", status_code=404
             )
         limit = max(1, min(limit, 40))
-        rows = await self.store.flow_page(owner, [sub.subscription_id], cursor, limit + 1)
+        rows = await self.store.flow_page(owner, [str(subscription_id)], cursor, limit + 1)
         return {
             "flows": [_flow_view(row) for row in rows[:limit]],
             "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None,
@@ -809,15 +812,42 @@ class PostgresSubscriptionStore:
             )
         return [_from_row(row) for row in rows]
 
+    @asynccontextmanager
+    async def _shopping_read(self) -> AsyncIterator[Any]:
+        from asyncpg.exceptions import QueryCanceledError
+
+        pool = await self._pool()
+        try:
+            async with pool.acquire(timeout=2) as conn, conn.transaction(readonly=True):
+                await conn.execute(
+                    "SELECT set_config('statement_timeout', $1, true)",
+                    f"{_SHOPPING_READ_TIMEOUT_MS}ms",
+                )
+                yield conn
+        except (QueryCanceledError, TimeoutError) as exc:
+            raise SubscriptionError(
+                "SHOPPING_HISTORY_BUSY", "Shopping activity is busy. Try again.", status_code=503
+            ) from exc
+
+    async def has_shopping_subscription(self, owner: str, subscription_id: uuid.UUID) -> bool:
+        async with self._shopping_read() as conn:
+            present: bool = await conn.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM public.information_subscriptions "
+                "WHERE subscription_id=$1 AND owner_user_id=$2 "
+                "AND scope LIKE 'attr.shopping.preferences.%')",
+                subscription_id,
+                owner,
+            )
+        return present
+
     async def shopping_page(
         self, owner: str, cursor: uuid.UUID | None, limit: int
     ) -> list[InformationSubscription]:
-        pool = await self._pool()
         cursor_filter = " AND subscription_id > $3" if cursor is not None else ""
         args: list[Any] = [owner, min(limit, 41)]
         if cursor is not None:
             args.append(cursor)
-        async with pool.acquire() as conn:
+        async with self._shopping_read() as conn:
             rows = await conn.fetch(
                 _SELECT_SQL
                 + " WHERE owner_user_id = $1 AND scope LIKE 'attr.shopping.preferences.%'"
@@ -830,25 +860,24 @@ class PostgresSubscriptionStore:
     async def flow_page(
         self, owner: str, ids: list[str], cursor: int | None, per_subscription: int
     ) -> list[dict[str, Any]]:
-        pool = await self._pool()
-        # One bounded index scan per member of a bounded subscription page. Never load tokens
-        # or private values into the history projection. Event ids give stable keyset pagination.
-        async with pool.acquire() as conn:
+        # The release schema indexes (user_id, action). Read this owner's flow set once
+        # for the entire page, cap rows per subscription in SQL, and project only public fields.
+        async with self._shopping_read() as conn:
             rows = await conn.fetch(
                 """
-                SELECT keys.subscription_id, event.id, event.agent_id, event.scope, event.issued_at,
-                       event.piece_ref, event.consent_request_id
-                  FROM unnest($2::text[]) AS keys(subscription_id)
-                  CROSS JOIN LATERAL (
-                      SELECT id, agent_id, scope, issued_at, metadata->>'piece_ref' AS piece_ref,
-                             metadata->>'consent_request_id' AS consent_request_id
-                        FROM consent_audit
-                       WHERE user_id = $1 AND action = 'SUBSCRIPTION_FLOW'
-                         AND metadata->>'subscription_id' = keys.subscription_id
-                         AND id <= COALESCE($3::bigint - 1, 9223372036854775807)
-                       ORDER BY id DESC LIMIT $4
-                  ) AS event
-                 ORDER BY keys.subscription_id, event.id DESC
+                SELECT subscription_id, id, agent_id, scope, issued_at, piece_ref, consent_request_id
+                  FROM (
+                    SELECT metadata->>'subscription_id' AS subscription_id,
+                           id, agent_id, scope, issued_at, metadata->>'piece_ref' AS piece_ref,
+                           metadata->>'consent_request_id' AS consent_request_id,
+                           row_number() OVER (PARTITION BY metadata->>'subscription_id'
+                                              ORDER BY id DESC) AS position
+                      FROM public.consent_audit
+                     WHERE user_id = $1 AND action = 'SUBSCRIPTION_FLOW'
+                       AND metadata->>'subscription_id' = ANY($2::text[])
+                       AND id <= COALESCE($3::bigint - 1, 9223372036854775807)
+                  ) AS events
+                 WHERE position <= $4 ORDER BY subscription_id, id DESC
                 """,
                 owner,
                 ids[:40],
