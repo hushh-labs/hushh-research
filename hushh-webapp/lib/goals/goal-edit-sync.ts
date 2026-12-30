@@ -57,15 +57,10 @@ export function propagateGoalTitleEdit(
 ): string {
   if (!text.trim()) return text;
   const correction = detectTitleNumberCorrection(previousTitle, nextTitle);
-  if (!correction) return text;
+  if (!correction || !correction.unit) return text;
 
   const escapedFrom = escapeRegExp(correction.from);
-  if (correction.unit) {
-    const escapedUnit = escapeRegExp(correction.unit);
-    const withUnitRe = new RegExp(`\\b${escapedFrom}(\\s+${escapedUnit})\\b`, "gi");
-    return text.replace(withUnitRe, `${correction.to}$1`);
-  }
-
-  const bareNumberRe = new RegExp(`\\b${escapedFrom}\\b`, "g");
-  return text.replace(bareNumberRe, correction.to);
+  const escapedUnit = escapeRegExp(correction.unit);
+  const withUnitRe = new RegExp(`\\b${escapedFrom}(\\s+${escapedUnit})\\b`, "gi");
+  return text.replace(withUnitRe, `${correction.to}$1`);
 }

@@ -108,13 +108,13 @@ export const GOAL_VISUAL_TYPE_META: Record<GoalVisualType, GoalVisualTypeMeta> =
     defaultUnit: "",
     zoneId: null,
     goalKind: "general",
-    badgeClass: "bg-slate-500/15 text-slate-700 dark:bg-slate-400/20 dark:text-slate-300",
-    textClass: "text-slate-700 dark:text-slate-300",
-    barClass: "bg-slate-600 dark:bg-slate-400",
+    badgeClass: "bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]",
+    textClass: "text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]",
+    barClass: "bg-[color:var(--app-accent)]",
     tileActiveClass:
-      "border-slate-500/70 bg-slate-500/10 text-slate-800 dark:border-slate-400/70 dark:bg-slate-400/15 dark:text-slate-200",
+      "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]",
     panelClass:
-      "border-slate-500/25 bg-slate-100/70 dark:border-slate-400/25 dark:bg-slate-500/10",
+      "border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent-tint)]/45",
   },
 };
 
@@ -252,7 +252,7 @@ export function resolveGoalMetrics(
   const rawTarget = typeof goal.targetValue === "number" && Number.isFinite(goal.targetValue) && goal.targetValue > 0
     ? goal.targetValue
     : null;
-  const unit = (truth.latestProgressUnit ?? goal.measureUnit ?? "").trim();
+  const unit = (goal.measureUnit ?? truth.latestProgressUnit ?? "").trim();
 
   if (rawTarget !== null) {
     const currency = isSupportedCurrency(unit)

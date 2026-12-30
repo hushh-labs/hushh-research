@@ -1229,6 +1229,13 @@ function OwnerGoalsWorkspace({
                                     >
                                       {formatShortGoalDate(goal.targetDate)}
                                     </time>
+                                  ) : goal.createdAt ? (
+                                    <time
+                                      className="mt-0.5 block text-xs text-[color:var(--app-secondary-label)]"
+                                      dateTime={goal.createdAt}
+                                    >
+                                      Added {formatShortGoalDate(goal.createdAt.slice(0, 10))}
+                                    </time>
                                   ) : null}
                                 </div>
                               </div>
@@ -1383,15 +1390,20 @@ function OwnerGoalsWorkspace({
                       >
                         <GoalTypeIconBadge type={visualType} size="sm" />
                         <div className="min-w-0 flex-[1_1_8rem] break-words">
-                          <span className="block break-words text-[15px] font-semibold text-foreground">
-                            {goal.title}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="break-words text-[15px] font-semibold text-foreground/85">
+                              {goal.title}
+                            </span>
+                            <span className="inline-flex items-center rounded-full bg-[color:var(--app-success-tint)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]">
+                              Completed
+                            </span>
+                          </div>
                           <span className="block text-xs text-[color:var(--app-secondary-label)]">
                             {metrics.metricLabel}
                           </span>
                         </div>
                         <span className="ml-auto shrink-0 text-sm font-semibold tabular-nums text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]">
-                          100%
+                          ✓ 100%
                         </span>
                       </button>
                     );
@@ -1475,7 +1487,11 @@ function OwnerGoalsWorkspace({
                       >
                         Completed
                       </span>
-                    ) : null}
+                    ) : (
+                      <span className="mt-1 inline-flex items-center rounded-full bg-[color:var(--app-neutral-fill)] px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--app-secondary-label)]">
+                        {selectedMetrics.isNumeric ? "Progress by target" : "Progress by steps"}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <span
@@ -1540,7 +1556,7 @@ function OwnerGoalsWorkspace({
                     }}
                     className="flex-1 justify-center"
                   >
-                    Update progress
+                    {selectedMetrics.isNumeric ? "Update progress" : "Log update"}
                   </ActionButton>
                 ) : (
                   <ActionButton

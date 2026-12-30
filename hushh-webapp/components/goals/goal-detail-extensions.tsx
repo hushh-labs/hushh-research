@@ -12,6 +12,7 @@ import {
   type GoalEntryKind,
 } from "@/lib/goals/goal-model";
 import { getGoalZone } from "@/lib/goals/goal-playbooks";
+import { formatGoalValue } from "@/lib/goals/goal-presentation";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
 const ENTRY_PREVIEW_LIMIT = 10;
@@ -38,8 +39,9 @@ function formatEntryKindLabel(kind: GoalEntryKind): string {
 
 function formatEntryMeasurement(value: number, unit?: string): string {
   const trimmedUnit = unit?.trim();
-  if (!trimmedUnit) return String(value);
-  return trimmedUnit === "%" ? `${value}%` : `${value} ${trimmedUnit}`;
+  const formatted = formatGoalValue(value);
+  if (!trimmedUnit) return formatted;
+  return trimmedUnit === "%" ? `${formatted}%` : `${formatted} ${trimmedUnit}`;
 }
 
 export function GoalDetailExtensions({
