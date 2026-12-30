@@ -155,9 +155,9 @@ for (const { width, height, dark } of [
     const tabs = page.getByRole("tablist", { name: "Message lanes" });
     const people = tabs.getByRole("tab", { name: "People 0" });
     await expect(people).toHaveAttribute("aria-selected", "true");
-    await expect(tabs).toHaveCSS("height", "36px");
-    await expect(people).toHaveCSS("font-size", "13px");
-    await expect(people).toHaveCSS("font-weight", "500");
+    await expect(tabs).toHaveCSS("height", "38px");
+    await expect(people).toHaveCSS("font-size", "14px");
+    await expect(people).toHaveCSS("font-weight", "600");
     if (!dark) {
       await expect(people).toHaveCSS("color", "rgb(29, 29, 31)");
       await expect(tabs.getByTestId("segmented-tabs-indicator").locator("span")).toHaveCSS("background-color", "rgb(255, 255, 255)");
@@ -190,7 +190,7 @@ for (const { width, height, dark } of [
         [width - 2, height - 1]] as const;
       return points.map(([x, y]) => Array.from(context.getImageData(x, y, 1, 1).data));
     }, { png: screenshot.toString("base64"), width, height });
-    const canvasPixel = dark ? [14, 14, 16, 255] : [242, 242, 247, 255];
+    const canvasPixel = dark ? [14, 14, 16, 255] : [255, 255, 255, 255];
     expect(edgePixels).toEqual(Array(4).fill(canvasPixel));
 
     await primary.click();
@@ -263,8 +263,26 @@ for (const width of [393, 768, 960, 1920]) {
       const header = pane.getByRole("complementary", { name: "Circles" }).locator("header");
       const heading = (await header.getByRole("heading", { name: "Messages" }).boundingBox())!;
       const actions = (await header.locator('[class*="inboxHeaderActions"]').boundingBox())!;
-      if (width < 1100) expect(heading.y + heading.height + 4).toBeLessThanOrEqual(actions.y);
-      else expect(heading.x + heading.width + 4).toBeLessThanOrEqual(actions.x);
+      expect(heading.x + heading.width + 4).toBeLessThanOrEqual(actions.x);
+      expect(Math.abs(heading.y + heading.height / 2 - (actions.y + actions.height / 2))).toBeLessThanOrEqual(2);
+      const circleNameMetrics = await pane
+        .getByRole("complementary", { name: "Circles" })
+        .getByRole("button", { name: /Weekend friends/ })
+        .locator("strong > span")
+        .first()
+        .evaluate((node) => ({
+          scrollWidth: node.scrollWidth,
+          clientWidth: node.clientWidth,
+          textOverflow: getComputedStyle(node).textOverflow,
+          parentTextOverflow: getComputedStyle(node.parentElement!).textOverflow,
+        }));
+      expect(circleNameMetrics.scrollWidth).toBeLessThanOrEqual(circleNameMetrics.clientWidth + 1);
+      expect(circleNameMetrics.textOverflow).not.toBe("ellipsis");
+      expect(circleNameMetrics.parentTextOverflow).not.toBe("ellipsis");
+      const filterBar = pane.getByRole("group", { name: "Filter Circles chats" });
+      const allChip = (await filterBar.getByRole("button", { name: "All", exact: true }).boundingBox())!;
+      const favChip = (await filterBar.getByRole("button", { name: "Favorites", exact: true }).boundingBox())!;
+      expect(Math.abs(allChip.y - favChip.y)).toBeLessThanOrEqual(2);
       expect(listBox.y + listBox.height).toBeLessThanOrEqual(dockBox.y + 1);
       expect(Math.abs(threadBox.x - listBox.x - listBox.width)).toBeLessThanOrEqual(1);
       expect(await page.locator('[data-app-scroll-root]').evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
@@ -368,6 +386,10 @@ test.describe("inbox keyboard viewport", () => {
             const bounds = (await control.boundingBox())!;
             expect(bounds.y + bounds.height).toBeLessThanOrEqual((await search.boundingBox())!.y);
           }
+          const filterGroup = list.getByRole("group", { name: lane === "People" ? "Filter People chats" : "Filter Circles chats" });
+          const allChip = (await filterGroup.getByRole("button", { name: "All", exact: true }).boundingBox())!;
+          const favChip = (await filterGroup.getByRole("button", { name: "Favorites", exact: true }).boundingBox())!;
+          expect(Math.abs(allChip.y - favChip.y)).toBeLessThanOrEqual(2);
           const rows = list.locator(lane === "People" ? "nav" : '[class*="rows"]');
           await rows.evaluate(node => { node.scrollTop = node.scrollHeight; });
           const last = (await list.getByRole("button", { name: lane === "People" ? /^Connection 30/ : /Circle 30/ }).boundingBox())!;
@@ -403,7 +425,7 @@ for (const width of [768, 820, 1024]) {
     await expect(input).toBeFocused();
     await page.keyboard.type("friendly");
     await expect(input).toHaveValue("friendly");
-    const thread = (await page.locator('[data-direct-message-page] > main').boundingBox())!;
+    const thread = (await page.locator('[data-direct-message-page] > section').boundingBox())!;
     for (const control of [input, page.getByRole("button", { name: "Close message search" })]) {
       const box = (await control.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(thread.x);
@@ -922,7 +944,7 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
     const latest = page.getByRole("button", { name: "Go to latest messages", exact: true });
     await expect(latest).toBeVisible();
     const latestBox = (await latest.boundingBox())!;
-    const threadBox = (await page.locator('[data-direct-message-page] > main').boundingBox())!;
+    const threadBox = (await page.locator('[data-direct-message-page] > section').boundingBox())!;
     expect(Math.abs(latestBox.x + latestBox.width / 2 - threadBox.x - threadBox.width / 2)).toBeLessThanOrEqual(1);
     expect(latestBox.x).toBeGreaterThanOrEqual(threadBox.x);
     expect(latestBox.x + latestBox.width).toBeLessThanOrEqual(threadBox.x + threadBox.width);
@@ -932,7 +954,7 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
     const layout = await page.evaluate(() => {
       const root = document.querySelector('[data-app-scroll-root="true"]')!;
       const canvas = document.querySelector('[data-direct-message-page]')!;
-      const threadHeader = canvas.querySelector('main > header')!;
+      const threadHeader = canvas.querySelector(':scope > section > header')!;
       const aside = canvas.querySelector('aside[aria-label="Conversations"]');
       const frame = (node: Element) => {
         const { x, y, width, height } = node.getBoundingClientRect();
@@ -963,7 +985,7 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
       expect(layout.aside!.y + layout.aside!.height).toBeLessThanOrEqual((await page.locator('[data-bottom-shell-motion-stack]').boundingBox())!.y + 1);
       const overflow = await page.locator('[data-app-scroll-root]').evaluate(node => node.scrollHeight - node.clientHeight);
       expect(overflow, "The desktop workspace must not scroll beneath the fixed dock").toBeLessThanOrEqual(1);
-      const thread = (await page.locator('[data-direct-message-page] > main').boundingBox())!;
+      const thread = (await page.locator('[data-direct-message-page] > section').boundingBox())!;
       const header = (await page.locator('[class*="threadHeaderContent"]').boundingBox())!;
       const row = (await page.locator('[data-chat-message]').last().boundingBox())!;
       const dock = (await page.locator('[data-bottom-shell-motion-stack]').boundingBox())!;
@@ -1006,7 +1028,7 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width! + 1);
     if (!split) {
       const workspace = (await page.locator('[data-direct-message-page]').boundingBox())!;
-      const thread = (await page.locator('[data-direct-message-page] > main').boundingBox())!;
+      const thread = (await page.locator('[data-direct-message-page] > section').boundingBox())!;
       expect(Math.abs(thread.width - workspace.width)).toBeLessThanOrEqual(1);
     }
     if (split) await expect(page.getByRole("complementary", { name: "Conversations" })).toBeVisible();
@@ -1417,7 +1439,7 @@ for (const width of [320, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await mount(page);
     const name = "View Maya Rao's profile";
-    const identity = page.locator("main > header").getByRole("link", { name, exact: true });
+    const identity = page.locator("[data-direct-message-page] > section > header").getByRole("link", { name, exact: true });
     const messageLink = transcript(page).getByRole("link", { name }).last();
     await expect(identity).toContainText("Maya Rao");
     await identity.focus();
@@ -1664,7 +1686,7 @@ for (const width of [390, 1440]) test(`visited conversations stay readable durin
     const proof = { wrongFrames: [] as string[], frames: 0, stopped: false };
     (window as any).messageOpeningProof = proof;
     const frame = () => {
-      const root = document.querySelector('[data-direct-message-page] > main');
+      const root = document.querySelector('[data-direct-message-page] > section');
       const title = root?.querySelector('header h2')?.textContent;
       if (title) { proof.frames++; if (title !== 'Maya Rao') proof.wrongFrames.push(title); }
       if (!proof.stopped) requestAnimationFrame(frame);

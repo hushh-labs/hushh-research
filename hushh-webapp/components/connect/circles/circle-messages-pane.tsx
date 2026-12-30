@@ -140,9 +140,9 @@ const CircleInboxRow = memo(function CircleInboxRow({
         >
           <GroupAvatar photoUrl={circle.photoUrl} />
           <span className={styles.rowText}>
-            <strong className="flex items-center gap-1.5">
-              <span className="truncate">{circle.name}</span>
-              {pinned && !archived ? <Pin className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
+            <strong className="flex min-w-0 items-start gap-1.5 !overflow-visible !whitespace-normal ![text-overflow:clip]">
+              <span className="min-w-0 break-words whitespace-normal">{circle.name}</span>
+              {pinned && !archived ? <Pin className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
             </strong>
             <span className={styles.preview}>{preview?.text ?? `${circle.memberCount} ${circle.memberCount === 1 ? "member" : "members"}`}</span>
           </span>

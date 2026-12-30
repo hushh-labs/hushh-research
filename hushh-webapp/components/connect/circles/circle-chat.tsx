@@ -220,7 +220,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
 
   const [galleryOpen, setGalleryOpen] = useState(false);
 
-  const alertsControl = open && state && !revoked ? <div className="inline-flex shrink-0 items-center gap-1.5">
+  const alertsControl = open && state && !revoked ? <div className="inline-flex shrink-0 items-center gap-1.5 max-[360px]:gap-1">
     <button
       type="button"
       aria-label="Media, links, and docs"
@@ -230,7 +230,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
     >
       <ImageIcon className="h-5 w-5" aria-hidden="true" />
     </button>
-    <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-[12px] text-muted-foreground">
+    <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 max-[360px]:gap-1.5 whitespace-nowrap text-[12px] text-muted-foreground">
     <span className={chatLane ? "sr-only" : undefined}>Alerts</span>
     <Switch size="ios" aria-label="Chat alerts" checked={!state.muted} disabled={muting} aria-busy={muting}
       title={state.muted ? "Turn on circle alerts" : "Mute circle alerts"}
@@ -247,8 +247,8 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
     <section ref={surface} data-one-chat-surface data-circle-chat-lane={chatLane || undefined} data-circle-chat-inline={!chatLane || undefined} data-messages-type-scale={chatLane || undefined} aria-label={`${circleName} chat`} aria-busy={!state && !error && !revoked} className={chatLane
     ? `${laneStyles.surface} flex h-full min-h-0 flex-col overflow-visible bg-transparent`
     : `${inlineStyles.surface} overflow-clip rounded-[var(--app-card-radius-standard)] border border-border bg-card`}>
-    {!chatLane ? <div className={`${inlineStyles.head} flex min-w-0 items-center justify-between gap-2 px-3 py-2 sm:px-5 ${open ? "border-b border-border/60" : ""}`}>
-      {collapsible ? <Button variant="text" className="min-h-11" onClick={() => { setOpen(!open); setStarted(true); }} disabled={revoked || !state} aria-expanded={open}>
+    {!chatLane ? <div className={`${inlineStyles.head} flex min-w-0 items-center justify-between gap-2 px-3 py-2 max-[360px]:gap-1 max-[360px]:px-2 sm:px-5 ${open ? "border-b border-border/60" : ""}`}>
+      {collapsible ? <Button variant="text" className="min-h-11 shrink-0 whitespace-nowrap max-[360px]:!px-1.5" onClick={() => { setOpen(!open); setStarted(true); }} disabled={revoked || !state} aria-expanded={open}>
         <MessageCircle aria-hidden="true" className="size-4" /> Circle chat
         {state && state.unreadCount > 0 ? <span aria-label={`${state.unreadCount} unread messages`} className="rounded-full bg-primary px-2 text-primary-foreground">{state.unreadCount}</span> : null}
       </Button> : <div className="flex min-w-0 items-center gap-2 text-[14px] font-semibold"><MessageCircle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="text-muted-foreground">Circle chat</span>
@@ -1074,7 +1074,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       ) : null}
       <div ref={bottom} className="h-1" />
     </div>
-    {!chatLane ? <div className={inlineStyles.latestControlSlot} data-circle-chat-latest-slot>{latestControl}</div> : null}
+    {!chatLane ? <div className={`${inlineStyles.latestControlSlot} [html.kb-open_&]:empty:!min-h-0`} data-circle-chat-latest-slot>{latestControl}</div> : null}
     <AgentDockPortal enabled={chatLane} active={visible} visible={visible}>
     <div className={chatLane ? laneStyles.composer : "relative space-y-2 border-t border-border/60 p-3 sm:px-5 sm:py-4"} data-theme={chatLane ? chatLaneTheme : undefined} data-circle-chat-composer data-messages-type-scale={chatLane || undefined}>
     {chatLane && latestControl ? <div className={laneStyles.latestControl}>{latestControl}</div> : null}

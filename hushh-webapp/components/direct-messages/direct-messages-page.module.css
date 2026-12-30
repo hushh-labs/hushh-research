@@ -1633,7 +1633,16 @@ article[data-message-role="peer"] .messageCluster {
 
 /* Messages owns its palette locally. The shared bottom shell still owns the
    navbar and centered composer; Profile accent preferences do not recolor
-   message actions. */
+   message actions. Keep the light viewport and scroll backdrop on the same
+   white canvas as .page[data-theme="light"] so no gray band shows behind the
+   floating bottom navigation pill. */
+:global(html.direct-messages-palette:not(.dark)):where(:not(.page)),
+:global(html.direct-messages-palette:not(.dark) body):where(:not(.page)),
+:global(html.direct-messages-palette:not(.dark) [data-app-scroll-root]):where(:not(.page)) {
+  --app-grouped-background: #ffffff;
+  --app-layout-surface: #ffffff;
+  background-color: #ffffff;
+}
 .page[data-theme="light"] {
   --chat-accent: var(--chat-ios-accent);
   --chat-accent-ink: #007aff;
@@ -1880,24 +1889,50 @@ article[data-message-role="peer"] .messageCluster {
 }
 .inboxFilterBar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 0 18px 12px;
+  gap: 6px;
+  padding: 0 12px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.inboxFilterBar::-webkit-scrollbar {
+  display: none;
 }
 .inboxFilterChip {
   position: relative;
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   height: 32px;
   min-height: 32px;
-  padding: 0 14px;
+  padding: 0 12px;
   border-radius: 999px;
   font-size: 14px;
   font-weight: 600;
   line-height: 1.25;
+  white-space: nowrap;
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .inboxFilterBar {
+    gap: 5px;
+    padding: 0 10px 10px;
+  }
+  .inboxFilterChip {
+    padding: 0 10px;
+    font-size: 13px;
+  }
+}
+@media (min-width: 1280px) {
+  .inboxFilterBar {
+    gap: 8px;
+    padding: 0 18px 12px;
+  }
+  .inboxFilterChip {
+    padding: 0 14px;
+  }
 }
 @media (pointer: coarse) {
   .inboxFilterChip::after {
@@ -2652,8 +2687,12 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
     min-height: 38px;
   }
 }
-@media (min-width: 1024px) and (max-height: 500px), (min-width: 380px) and (max-width: 1023px) and (max-height: 499px) {
+@media (min-width: 380px) and (max-height: 500px) {
   .page .inboxHeader { min-height: var(--messages-control-size); padding-block: 0; }
+}
+@media (max-height: 500px) {
+  :global(html.kb-open) .page .inboxLaneSwitcher { margin: 6px 0; }
+  :global(html.kb-open) .page .inboxFilterBar { padding-bottom: 6px; }
 }
 @media (max-width: 767px), (max-width: 1023px) and (max-height: 499px) {
   .page, .page[data-chat-open="true"] { grid-template-columns: minmax(0, 1fr); border-inline: 0; }

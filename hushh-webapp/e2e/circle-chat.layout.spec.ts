@@ -291,7 +291,7 @@ for (const width of [320, 393, 1440]) {
     await awaitProductFont(page);
     const dialog = page.getByRole("dialog", { name: "Create a Circle" });
     await dialog.getByRole("textbox", { name: "Circle name" }).fill("Weekend friends");
-    await dialog.getByRole("button", { name: "Next", exact: true }).click();
+    await dialog.getByRole("button", { name: "Create circle", exact: true }).click();
     await expect(dialog.getByRole("heading", { name: "Add people" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Add people later" })).toBeInViewport();
     const add = dialog.getByRole("button", { name: "Add Kushal Trivedi", exact: true });
