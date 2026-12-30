@@ -6616,6 +6616,44 @@ final class NativeSupportTests: XCTestCase {
         panel.retire { retired.fulfill() }
         await fulfillment(of: [retired], timeout: 10)
     }
+
+    @MainActor
+    func testNativeWebViewInteractionPolicyDisablesBrowserCalloutsAndForwardsUIDelegate() {
+        let config = WKWebViewConfiguration()
+        config.dataDetectorTypes = [.link, .phoneNumber, .address]
+        HushhNativeWebViewInteractionPolicy.apply(to: config)
+        XCTAssertTrue(config.dataDetectorTypes.isEmpty)
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.allowsLinkPreview = true
+        webView.allowsBackForwardNavigationGestures = true
+        HushhNativeWebViewInteractionPolicy.apply(to: webView)
+        XCTAssertFalse(webView.allowsLinkPreview)
+        XCTAssertFalse(webView.allowsBackForwardNavigationGestures)
+
+        final class UIDelegateForwardingSpy: NSObject, WKUIDelegate {
+            func webView(
+                _ webView: WKWebView,
+                runJavaScriptAlertPanelWithMessage message: String,
+                initiatedByFrame frame: WKFrameInfo,
+                completionHandler: @escaping () -> Void
+            ) {
+                completionHandler()
+            }
+        }
+
+        let spy = UIDelegateForwardingSpy()
+        let forwarder = HushhNativeUIDelegateForwarder(target: spy)
+        let contextMenuSelector = #selector(
+            WKUIDelegate.webView(_:contextMenuConfigurationForElement:completionHandler:)
+        )
+        let alertSelector = #selector(
+            WKUIDelegate.webView(_:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:)
+        )
+        XCTAssertTrue(forwarder.responds(to: contextMenuSelector))
+        XCTAssertTrue(forwarder.responds(to: alertSelector))
+        XCTAssertTrue((forwarder.forwardingTarget(for: alertSelector) as AnyObject?) === spy)
+    }
 }
 
 @MainActor private final class OwnedMenuTestAnimator: NSObject, UIContextMenuInteractionAnimating {

@@ -83,6 +83,87 @@ button,
   user-select: none;
 }
 
+/* Native Capacitor shells (iOS WKWebView & Android WebView): prevent webpage-like
+ * long-press callouts, image/link previews, drag ghosts, and accidental UI chrome
+ * text selection while keeping editable controls and intentional selectable text
+ * surfaces (explicit .select-text/.select-all, code blocks, revealed secrets, and
+ * One chat message bodies) usable. Web browsers do not carry .native-ios or
+ * .native-android and keep standard desktop/mobile selection and right-click menus. */
+@layer base {
+  :is(html.native-ios, html.native-android),
+  :is(html.native-ios, html.native-android) body {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  :is(html.native-ios, html.native-android) :is(
+    .select-text,
+    [data-native-selectable="true"],
+    pre,
+    pre code,
+    [data-agent-code-scroll],
+    [data-agent-code-scroll] code,
+    [data-vault-recovery-code],
+    [data-vault-recovery-code] code,
+    [data-testid="secret-revealed-value"],
+    [data-testid="secret-share-decrypted"] dd,
+    [data-testid="secret-share-decrypted"] p,
+    [data-agent-response-bubble],
+    [data-one-chat-bubble="user"]:not([data-chat-bubble="true"])
+  ) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  :is(html.native-ios, html.native-android) .select-all {
+    -webkit-user-select: all;
+    user-select: all;
+  }
+
+  :is(html.native-ios, html.native-android) :is(
+    a,
+    button,
+    img,
+    svg,
+    picture,
+    video,
+    canvas,
+    nav,
+    header,
+    footer,
+    [role="button"],
+    [role="link"],
+    [role="tab"],
+    [role="tablist"],
+    [role="menuitem"],
+    [role="option"],
+    [role="radio"],
+    [role="switch"],
+    [role="checkbox"],
+    [role="navigation"],
+    .select-none,
+    [data-native-selectable="false"]
+  ) {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  :is(html.native-ios, html.native-android) :is(
+    input:not([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]),
+    textarea,
+    [contenteditable=""],
+    [contenteditable="true"],
+    [contenteditable="plaintext-only"]
+  ) {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
+
 /* Remove default iOS tap highlight flash */
 * {
   -webkit-tap-highlight-color: transparent;

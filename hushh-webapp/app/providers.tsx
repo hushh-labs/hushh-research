@@ -42,6 +42,7 @@ import { VaultProvider, useVault } from "@/lib/vault/vault-context";
 import { PrivateMailSessionProvider } from "@/lib/mail/private-mail-session";
 import { DirectCallingProvider } from "@/components/direct-messages/direct-calling-provider";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
+import { installNativeCalloutGuard } from "@/lib/capacitor/native-callout-guard";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import {
   RetainedPrimaryTabDeck,
@@ -755,7 +756,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       !pinnedBottomChrome &&
       !bottomChromeHidden,
   );
-  // Add root platform classes for native iOS and Android CSS hooks.
+  // Add root platform classes and native shell browser-callout suppression for iOS/Android.
   useEffect(() => {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
@@ -763,7 +764,9 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     const platform = isNative ? Capacitor.getPlatform() : "web";
     root.classList.toggle("native-ios", isNative && platform === "ios");
     root.classList.toggle("native-android", isNative && platform === "android");
+    const removeCalloutGuard = isNative ? installNativeCalloutGuard(document) : undefined;
     return () => {
+      removeCalloutGuard?.();
       root.classList.remove("native-ios");
       root.classList.remove("native-android");
     };

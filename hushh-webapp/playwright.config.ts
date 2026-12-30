@@ -151,6 +151,8 @@ export default defineConfig({
         /person-profile-(actions|preview)\.layout\.spec\.ts/,
         /sms-flow\.layout\.spec\.ts/,
         /mobile-overlay-safe-area\.layout\.spec\.ts/,
+        // Native WKWebView / WebView callout suppression and selection boundaries.
+        /native-callout-suppression\.layout\.spec\.ts/,
         // The shared voice/text dock and keyboard clearance ship in WKWebView.
         /bottom-chrome-width\.layout\.spec\.ts/,
         // workspace-column: header, page and dock edges on every One screen.

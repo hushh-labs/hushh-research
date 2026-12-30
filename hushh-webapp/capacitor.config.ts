@@ -70,7 +70,9 @@ const config: CapacitorConfig = {
     handleApplicationNotifications: true,
     // SystemBars immersive mode: let app/CSS safe-area handling own spacing.
     contentInset: "never",
-    allowsLinkPreview: true,
+    // Disable Safari Peek & Pop link/image previews so native long-presses never
+    // pop browser-style "Open Link / Add to Reading List / Save Image" callouts.
+    allowsLinkPreview: false,
     // Disable the native UIScrollView. The app is a fixed-overlay SPA: every
     // scrollable surface uses an inner `overflow-y-auto` container, and
     // html/body never scroll. Leaving native scroll on lets iOS auto-scroll the
