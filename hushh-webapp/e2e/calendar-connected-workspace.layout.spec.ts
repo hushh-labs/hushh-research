@@ -1018,7 +1018,7 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
     await panel.getByLabel("Note to the organiser").fill("");
     await send.click();
     await expect(going.locator('[role="radio"]:enabled')).toHaveCount(0);
-    expect(confirmed()).toBe(1);
+    await expect.poll(confirmed).toBe(1);
     expect(calls.some(call => call.path.endsWith("/attendance/workspace/confirm"))).toBe(false);
     expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
