@@ -1310,7 +1310,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                   <div
                     data-testid="top-app-bar-actions"
                     className={cn(
-                      "pointer-events-auto flex flex-nowrap items-center justify-end pr-[env(safe-area-inset-right)]",
+                      "pointer-events-auto flex flex-nowrap items-center justify-end",
                       "gap-1.5 sm:gap-2",
                     )}
                   >

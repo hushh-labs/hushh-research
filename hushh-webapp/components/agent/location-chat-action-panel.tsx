@@ -95,20 +95,20 @@ const LiveMap = dynamic(
         className="flex h-52 w-full items-center justify-center rounded-xl bg-muted/40 text-xs text-muted-foreground"
       >
         <div className="flex items-center gap-2 rounded-full border border-border/60 bg-background/85 px-3 py-1.5 shadow-xs">
-          <span>Loading map...</span>
+          <span>Loading map</span>
         </div>
       </div>
     ),
   },
 );
 const LocationChatSafety = dynamic(() => import("@/components/agent/location-chat-action/location-chat-safety").then((module) => module.LocationChatSafety), {
-  loading: () => <p role="status">Preparing Save My Soul…</p>,
+  loading: () => <p role="status">Preparing Save My Soul</p>,
 });
 const LocationChatWorkspace = dynamic(() => import("@/components/agent/location-chat-action/location-chat-workspace").then((module) => module.LocationChatWorkspace), {
-  loading: () => <p role="status">Opening Location…</p>,
+  loading: () => <p role="status">Opening Location</p>,
 });
 const LocationChatCheckIn = dynamic(() => import("@/components/agent/location-chat-action/location-chat-check-in").then((module) => module.LocationChatCheckIn), {
-  loading: () => <p role="status">Opening check-in…</p>,
+  loading: () => <p role="status">Opening check-in</p>,
 });
 
 const titles: Record<MainLocationAction, string> = {

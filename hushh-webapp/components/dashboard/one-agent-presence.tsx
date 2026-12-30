@@ -182,7 +182,7 @@ function OwnerAgentPresence({
   let edgeState: "starting" | "online" | "error" | null = null;
   if (starting) {
     label = wakeLine === WAKE_LINE_FIRST && (reconnecting || rebuilding)
-      ? "Reconnecting…"
+      ? "Reconnecting"
       : wakeLine;
     edgeState = "starting";
   } else if (updateBlocked) {
@@ -285,17 +285,17 @@ function OwnerAgentPresence({
         disabled={rebuilding}
         aria-label="Reconnect Agent One"
         title="Reconnect Agent One"
-        className={`relative isolate touch-manipulation active:enabled:duration-0 active:enabled:opacity-[0.86] rounded-full min-w-0 truncate text-xs leading-4 underline underline-offset-2 ${starting ? "text-amber-800 dark:text-amber-300" : "text-foreground"}`}
+        className={`relative isolate touch-manipulation active:enabled:duration-0 active:enabled:opacity-[0.86] rounded-full min-w-0 break-words text-xs leading-4 underline underline-offset-2 ${starting ? "text-amber-800 dark:text-amber-300" : "text-foreground"}`}
         data-testid="one-agent-rebuild"
       >
         {label}
         <MaterialRipple variant="none" effect="glass" disableHover disabled={rebuilding} />
       </button> : <span
-        className={`min-w-0 truncate text-xs leading-4 ${edgeState === "starting" ? "text-amber-800 dark:text-amber-300" : "text-foreground"}`}
+        className={`min-w-0 break-words text-xs leading-4 ${edgeState === "starting" ? "text-amber-800 dark:text-amber-300" : "text-foreground"}`}
         data-testid="one-agent-status"
         role="status"
       >
-        <span key={label} className="one-presence-label-enter block max-w-full truncate">
+        <span key={label} className="one-presence-label-enter block max-w-full break-words">
           {label}
         </span>
       </span>}
@@ -307,7 +307,7 @@ function OwnerAgentPresence({
           className="relative isolate touch-manipulation active:enabled:duration-0 active:enabled:opacity-[0.86] ml-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-amber-700 underline underline-offset-2 hover:text-amber-800 disabled:opacity-60 dark:text-amber-400"
           data-testid="one-agent-rebuild"
         >
-          {rebuilding ? "Reconnecting…" : "Reconnect"}
+          {rebuilding ? "Reconnecting" : "Reconnect"}
           <MaterialRipple variant="none" effect="glass" disableHover disabled={rebuilding} />
         </button>
       ) : null}

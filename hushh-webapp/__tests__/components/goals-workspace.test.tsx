@@ -81,10 +81,18 @@ vi.mock("@/lib/services/todo-suggestion-service", () => ({
   findRelevantGoalTasks: mocks.findRelevantGoalTasks,
   MAX_GOAL_TASK_CANDIDATES: 100,
 }));
-vi.mock("@/lib/services/todo-list-pkm-service", () => ({
-  TODO_LIST_PKM_DOMAIN: "one_todos",
-  TodoListPkmService: { setStatus: mocks.setTaskStatus, update: mocks.updateTask },
-}));
+vi.mock("@/lib/services/todo-list-pkm-service", async (original) => {
+  const actual = await original<typeof import("@/lib/services/todo-list-pkm-service")>();
+  return {
+    ...actual,
+    TODO_LIST_PKM_DOMAIN: "one_todos",
+    TodoListPkmService: {
+      ...actual.TodoListPkmService,
+      setStatus: mocks.setTaskStatus,
+      update: mocks.updateTask,
+    },
+  };
+});
 
 const task: TodoItem = {
   id: "task-a", title: "Draft agenda", type: "manual", date: null, time: null,
@@ -115,6 +123,20 @@ const DRAFT_ID = "0d5c2c4e-8f1b-5a57-9f0d-4a6d8a3f1c22";
 describe("Goals workspace", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
     advanceVaultSessionEpoch();
     mocks.owner = "owner-a";
     publishValidatedAuthSessionOwner(mocks.owner);
@@ -1286,5 +1308,32 @@ describe("Goals workspace", () => {
     expect(screen.getByText(/1 of 2 steps complete/)).toBeVisible();
     expect(screen.queryByRole("button", { name: `Done: ${longStep.title}` })).toBeNull();
     expect(screen.getByRole("button", { name: `Done: ${secondStep.title}` })).toBeVisible();
+  });
+
+  it("uses one shared SwipeViews frame with page-inset panels and paginates long goal lists via useLongList", async () => {
+    const manyGoals: Goal[] = Array.from({ length: 24 }, (_, index) => ({
+      ...goal,
+      id: `goal-${index + 1}`,
+      title: `Goal milestone ${String(index + 1).padStart(2, "0")}`,
+      outcome: `Finish milestone ${index + 1}`,
+      taskIds: [],
+      updatedAt: `2026-06-${String(24 - index).padStart(2, "0")}T12:00:00Z`,
+    }));
+    mocks.loadWorkspace.mockResolvedValue({ goals: manyGoals, tasks: [] });
+
+    const { container } = render(<GoalsWorkspace />);
+
+    expect(await screen.findByText("Goal milestone 01")).toBeVisible();
+    // Both Tasks and Goals panels live inside one shared SwipeViews frame with page insets.
+    expect(screen.getByTestId("goals-panel-tasks")).toBeInTheDocument();
+    expect(screen.getByTestId("goals-panel-goals")).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-swipe-panel-inset="page"]')).toHaveLength(2);
+
+    // First page renders 20 goals and hides 21..24 behind LongListEnd's Show more action.
+    expect(screen.getByText("Goal milestone 20")).toBeVisible();
+    expect(screen.queryByText("Goal milestone 21")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Show more/i }));
+    expect(await screen.findByText("Goal milestone 24")).toBeVisible();
   });
 });

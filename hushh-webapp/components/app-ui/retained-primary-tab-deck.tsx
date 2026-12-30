@@ -501,7 +501,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
                   <Suspense
                     fallback={
                       <>
-                        <RouteSuspenseFallback label={`Loading ${SLOT_SURFACE_LABELS[paneId]}…`} />
+                        <RouteSuspenseFallback label={`Loading ${SLOT_SURFACE_LABELS[paneId]}`} />
                         <ScanPaneOnReveal />
                       </>
                     }

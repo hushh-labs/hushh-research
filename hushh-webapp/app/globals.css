@@ -2080,10 +2080,9 @@ body[data-mark-account-preview] nextjs-portal {
   font-weight: var(--ios-account-regular-weight);
   line-height: var(--ios-account-row-value-line);
   max-width: min(42vw, 18rem);
-  overflow: hidden;
+  overflow-wrap: anywhere;
   text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 @media (min-width: 640px) {
@@ -5102,7 +5101,7 @@ html[data-top-shell-has-extension="true"] [data-connect-page] {
 
 @media (min-width: 1280px) {
   :root {
-    --top-systembar-row-gap: 0px;
+    --top-systembar-row-gap: 4px;
     --top-fade-active: 22px;
   }
 }
@@ -12516,9 +12515,9 @@ html[data-boot-returning-entry="1"] [data-guest-entry-fallback] > * {
   font-weight: 500;
   letter-spacing: -0.01em;
   color: var(--boot-fg);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: center;
+  overflow-wrap: break-word;
+  white-space: normal;
 }
 
 /* The line row spans the copy width, so a shorter or longer line changes
@@ -12527,13 +12526,14 @@ html[data-boot-returning-entry="1"] [data-guest-entry-fallback] > * {
   display: grid;
   align-self: stretch;
   margin-top: 8px;
-  height: 24px;
+  min-height: 24px;
 }
 
 .boot-line {
   grid-area: 1 / 1;
   margin: 0;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 8px;
@@ -12542,9 +12542,9 @@ html[data-boot-returning-entry="1"] [data-guest-entry-fallback] > * {
   line-height: 24px;
   font-weight: 400;
   color: var(--boot-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: center;
+  overflow-wrap: break-word;
+  white-space: normal;
   animation: boot-line-in var(--motion-duration-xl) var(--boot-spring) both;
 }
 
@@ -13175,7 +13175,7 @@ html[data-mark-profile-type],
   column-gap: 8px;
   row-gap: 0;
   height: var(--agent-chat-header-height);
-  padding-top: calc(var(--agent-chat-header-control-top, 8px) + var(--agent-chat-header-safe-top));
+  padding-top: calc(var(--agent-chat-header-control-top, 10px) + var(--agent-chat-header-safe-top));
   padding-bottom: 8px;
 }
 .agent-chat-header > :first-child {
@@ -13212,7 +13212,7 @@ html[data-mark-profile-type],
 @media (max-width: 639px), (pointer: coarse) and (max-height: 639px) and (max-width: 959px) {
   .agent-chat-header {
     column-gap: 4px;
-    --agent-chat-header-control-top: 8px;
+    --agent-chat-header-control-top: 10px;
   }
   .agent-chat-header [data-agent-chat-header-region="identity"] {
     gap: 4px;
@@ -13233,7 +13233,7 @@ html[data-mark-profile-type],
   .agent-chat-header {
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     grid-template-rows: 44px;
-    padding-top: calc(15px + var(--agent-chat-header-safe-top));
+    padding-top: calc(var(--agent-chat-header-control-top, 10px) + var(--agent-chat-header-safe-top));
   }
   .agent-chat-header > :first-child {
     grid-column: 1;

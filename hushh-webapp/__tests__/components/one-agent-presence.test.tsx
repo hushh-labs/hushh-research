@@ -194,7 +194,8 @@ describe("OneAgentPresence", () => {
     mockStatus.mockResolvedValue({ state: "active" });
     vi.mocked(ApiService.wakePod).mockRejectedValueOnce(new Error("offline"));
     render(<OneAgentPresence />);
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…"));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Reconnecting"));
+    expect(screen.getByRole("status").className).not.toContain("truncate");
     expect(screen.getByTestId("one-agent-presence")).toHaveAttribute("data-agent-state", "starting");
     expect(screen.queryByText("Not responding")).toBeNull();
   });
@@ -208,7 +209,7 @@ describe("OneAgentPresence", () => {
         render(<OneAgentPresenceForOwner userId="presence-owner" compact working />);
       });
       const status = screen.getByRole("status");
-      expect(status).toHaveTextContent("Reconnecting…");
+      expect(status).toHaveTextContent("Reconnecting");
       await act(async () => { await vi.advanceTimersByTimeAsync(WAKE_LINE_ROTATE_MS); });
       expect(AGENT_WAKE_MESSAGES.slice(1)).toContain(status.textContent);
       expect(screen.getByTestId("one-agent-presence")).toHaveAttribute("data-agent-state", "starting");
@@ -234,13 +235,13 @@ describe("OneAgentPresence", () => {
       clock.mockReturnValue(Date.now() + 46_000);
       vi.mocked(ApiService.wakePod).mockRejectedValueOnce(new Error("offline"));
       await entry("visible");
-      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting");
       const chip = screen.getByTestId("one-agent-presence");
       expect(chip).toHaveAttribute("data-agent-state", "starting");
       await entry("hidden");
       await entry("visible");
       expect(ApiService.wakePod).toHaveBeenCalledTimes(2);
-      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting");
       await entry("hidden");
       clock.mockReturnValue(Date.now() + 2_000);
       await entry("visible");
