@@ -369,6 +369,13 @@ describe("honest states for the brief", () => {
     expect(screen.getByText("No changes to report.")).toBeVisible();
   });
 
+  it("does not say that nothing needs you while the saved choices could not be read", () => {
+    const view = render(<MailBriefSections {...props({ brief: part(briefOf([], [], 12)), followupsFailed: true })} />);
+    expect(screen.queryByText("No action found.")).toBeNull();
+    view.rerender(<MailBriefSections {...props({ brief: part(briefOf([], [], 12)) })} />);
+    expect(screen.getByText("No action found.")).toBeVisible();
+  });
+
   it("never says that more messages are left out of the check", () => {
     const brief = briefOf([], [], 24);
     brief.coverage.mayBePartial = true;
@@ -475,7 +482,7 @@ describe("Recent updates while a scan runs", () => {
     };
     render(<MailBriefSections {...props({ brief: part(first) })} />);
     const section = screen.getByRole("region", { name: "Needs your attention" });
-    expect(section).toHaveTextContent("Checking… 1,200 of about 8,000 conversations");
+    expect(section).toHaveTextContent("Checking 1,200 of about 8,000 conversations");
     expect(screen.queryByText("No action found.")).toBeNull();
     expect(screen.queryByText("No changes to report.")).toBeNull();
   });

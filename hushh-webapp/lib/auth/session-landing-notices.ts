@@ -35,7 +35,7 @@ export const LANDING_NOTICES: Record<
   },
   account_deletion_requested: {
     code: "account_deletion_requested",
-    message: "Deleting your account… Sign in to check progress.",
+    message: "Deleting your account. Sign in to check progress.",
     toastId: "auth-session-account-deletion-requested",
   },
   account_deletion_identity_retained: {

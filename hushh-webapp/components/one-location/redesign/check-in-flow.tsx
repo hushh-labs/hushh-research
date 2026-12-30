@@ -724,7 +724,7 @@ export function CheckInFlow({
                   <UsersRound className="h-[17px] w-[17px]" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <MediumRowLabel as="span" data-location-type-role="row-title" className="block truncate">
+                  <MediumRowLabel as="span" data-location-type-role="row-title" className="block break-words">
                     {circle.name}
                   </MediumRowLabel>
                   <RowDescription as="span" className="block">
@@ -735,7 +735,7 @@ export function CheckInFlow({
                 </span>
                 <TrailingAction as="span" data-location-type-role="compact-action">
                   {circleLoadingId === circle.id
-                    ? "Loading…"
+                    ? <span role="status">Loading</span>
                     : selected
                       ? "Selected"
                       : "Select all"}
@@ -800,7 +800,7 @@ export function CheckInFlow({
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           disabled={retryLocked}
-          placeholder="Search contacts…"
+          placeholder="Search contacts"
           className="ui-text-input-value min-w-0 flex-1 bg-transparent outline-none placeholder:text-[color:var(--app-tertiary-label)] disabled:cursor-not-allowed"
         />
       </div>

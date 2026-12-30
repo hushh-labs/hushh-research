@@ -482,7 +482,7 @@ export function DirectMessageInfoRequestCard({
         {badge ? (
           <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
         ) : loading ? (
-          <span className="text-[length:var(--one-type-caption-size,12px)] text-muted-foreground">Checking…</span>
+          <span role="status" className="text-[length:var(--one-type-caption-size,12px)] text-muted-foreground">Checking</span>
         ) : null}
       </div>
 
@@ -554,7 +554,7 @@ export function DirectMessageInfoRequestCard({
         {!locked && (useOwnerEndpoint || user) && userId && (unavailable || view?.status === "mixed" || readError || retrying) ? (
           <Button type="button" variant="none" size="sm" disabled={loading || retrying}
             onClick={() => void retry()} className="min-h-11 px-2.5 text-xs">
-            {loading || retrying ? "Retrying\u2026" : "Try again"}
+            {loading || retrying ? <span role="status">Retrying</span> : "Try again"}
           </Button>
         ) : null}
         {view?.canReview ? (
@@ -589,7 +589,7 @@ export function DirectMessageInfoRequestCard({
             onClick={() => void handleCancel()}
             className="h-9 px-2.5 text-xs text-muted-foreground hover:text-destructive"
           >
-            {busy ? "Cancelling…" : "Cancel request"}
+            {busy ? <span role="status">Cancelling</span> : "Cancel request"}
           </Button>
         ) : null}
       </div>

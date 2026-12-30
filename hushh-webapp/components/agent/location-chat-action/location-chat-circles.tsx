@@ -447,7 +447,7 @@ export function LocationChatCircles({ token, ownerId, suggestedCircleName, sugge
     </div> : selectedCircleId ? <div className="space-y-4">
       <Button size="sm" variant="outline" disabled={busy} onClick={() => selectCircle(null)}>All Circles</Button>
       {detailError ? <div className="space-y-2"><p role="alert" className="text-sm">{detailError}</p><Button size="sm" variant="outline" onClick={refresh}>Retry</Button></div> : null}
-      {!detail && !detailError ? <p role="status" className="text-sm">Getting Circle details…</p> : null}
+      {!detail && !detailError ? <p role="status" className="text-sm">Getting Circle details</p> : null}
       {detail && circle ? <>
         <h4 className="break-words text-base font-semibold">{circle.name}</h4>
         <div className="flex flex-wrap gap-2">
@@ -559,7 +559,7 @@ export function LocationChatCircles({ token, ownerId, suggestedCircleName, sugge
         <Button size="sm" variant="outline" disabled={busy} onClick={() => { setCode(""); setPreview(null); setEditor("join"); }}>Join with code</Button>
       </div>
       {listError ? <div className="space-y-2"><p role="alert" className="text-sm">{listError}</p><Button size="sm" variant="outline" onClick={refresh}>Retry</Button></div> : null}
-      {!list && !listError ? <p role="status" className="text-sm">Getting your Circles…</p> : null}
+      {!list && !listError ? <p role="status" className="text-sm">Getting your Circles</p> : null}
       {list ? <>
         <label className="block space-y-1 text-sm" htmlFor={`${id}-search`}>Find a Circle
           <Input id={`${id}-search`} value={circleQuery} onChange={(event) => setCircleQuery(event.target.value)} disabled={busy} />

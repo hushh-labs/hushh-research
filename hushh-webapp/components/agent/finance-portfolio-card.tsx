@@ -96,9 +96,9 @@ function HoldingsList({ positions, singleCurrency, totalValue, onFollowUpPrompt 
                 className="size-8 rounded-xl"
               />
               <div className="min-w-0">
-                <p title={name} className="line-clamp-2 break-words ui-text-row-label-emphasized text-foreground">{name}</p>
+                <p title={name} className="break-words ui-text-row-label-emphasized text-foreground">{name}</p>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {symbol ? <p title={symbol} className="truncate ui-text-row-description text-muted-foreground">{symbol}</p> : null}
+                  {symbol ? <p title={symbol} className="break-words ui-text-row-description text-muted-foreground">{symbol}</p> : null}
                   {weightPct !== null ? (
                     <span className="text-[11px] tabular-nums text-muted-foreground">{weightPct.toFixed(1)}%</span>
                   ) : null}
@@ -182,8 +182,8 @@ function PortfolioConcentrationStrip({ view }: { view: PortfolioView }) {
     <div className="grid grid-cols-3 gap-2" aria-label="Portfolio concentration metrics">
       <SurfaceInset className="space-y-0.5 px-2.5 py-2">
         <p className="text-[11px] text-muted-foreground">Largest</p>
-        <p className="truncate text-xs font-semibold tabular-nums text-foreground">
-          {largest.facts.ticker || largest.facts.name} · {largestWeight.toFixed(1)}%
+        <p className="break-words text-xs font-semibold tabular-nums text-foreground">
+          {largest.facts.ticker || largest.facts.name} · <span className="whitespace-nowrap">{largestWeight.toFixed(1)}%</span>
         </p>
       </SurfaceInset>
       <SurfaceInset className="space-y-0.5 px-2.5 py-2">
@@ -279,7 +279,7 @@ function PortfolioWinnersLosersStrip({ view }: { view: PortfolioView }) {
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {rows.map(row => (
           <div key={row.key} className={cn("flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs", row.tone.container)}>
-            <span className="truncate font-medium text-foreground">{row.label}</span>
+            <span className="break-words font-medium text-foreground">{row.label}</span>
             <span className={cn("shrink-0 font-semibold tabular-nums", row.tone.value)}>{row.value}</span>
           </div>
         ))}
@@ -413,7 +413,7 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
   );
 
   if (liveData === undefined || (section !== "sources" && isLiveQuotesSettling && !hasLivePricing)) {
-    return <p role="status">Loading portfolio…</p>;
+    return <p role="status">Loading portfolio</p>;
   }
   if (!liveData) return <p role="status">Portfolio information is unavailable.</p>;
   if (snapshotSuperseded) {

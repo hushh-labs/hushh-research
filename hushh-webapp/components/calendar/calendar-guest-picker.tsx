@@ -94,7 +94,7 @@ export function CalendarGuestPicker({ inputId, guests, onChange, people, userId,
         </span>)}
         <input ref={input} id={inputId} role="combobox" aria-expanded={showing} aria-controls={`${id}-list`} autoComplete="off"
           inputMode="email" autoCapitalize="none" spellCheck={false} disabled={disabled} value={text}
-          placeholder={guests.length ? "Add more..." : "Add guests by name or email..."}
+          placeholder={guests.length ? "Add more" : "Name or email"}
           onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
           onChange={event => { onText(event.target.value); setOpen(true); setHighlight(0); setPointed(false); }}
           onKeyDown={event => {

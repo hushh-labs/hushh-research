@@ -676,7 +676,7 @@ function AgentDetailsBlock({
         data-agent-details-summary
         className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-[14px] font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
       >
-        <span className="min-w-0 truncate">{summary}</span>
+        <span className="min-w-0 break-words">{summary}</span>
         <ChevronDown
           aria-hidden
           data-agent-details-chevron

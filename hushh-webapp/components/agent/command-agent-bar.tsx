@@ -9,6 +9,7 @@ import {
   AgentBarSurface,
   useRetainedAgentBarFrame,
 } from "./agent-bar-surface";
+import { SiriVoiceNotice } from "@/components/agent/siri-voice-notice";
 import { useAgentDockSurface } from "./agent-dock";
 import { useNativeDockPort } from "./native-dock-port";
 import { AgentVoiceWaveform } from "@/components/agent/agent-voice-waveform";
@@ -92,7 +93,7 @@ export function CommandAgentBar({
   const working = view.phase === "working";
   const status =
     unavailableLabel ? unavailableLabel : recording === "starting"
-      ? "Preparing microphone…"
+      ? "Preparing microphone"
       : cancelArmed
         ? "Release to cancel"
         : recording
@@ -140,10 +141,11 @@ export function CommandAgentBar({
       }
     >
       <div data-agent-bar-extras className={cn("pointer-events-none", BOTTOM_CHROME_COLUMN_CLASSNAME)}>
+        {!dock?.composerVisible && !dock?.suppressed && <SiriVoiceNotice />}
         <LocationCommandCard />
         {working && view.transcript && !collapsed ? (
           <p
-            className="pointer-events-auto mb-1 line-clamp-2 px-3 text-xs text-muted-foreground"
+            className="pointer-events-auto mb-1 break-words px-3 text-xs text-muted-foreground"
             aria-label="Your request"
           >
             {view.transcript}
@@ -266,7 +268,7 @@ export function CommandAgentBar({
           )}
           <span
             className={cn(
-              "min-w-0 truncate",
+              "min-w-0 break-words",
               (recording || working) && "text-xs font-medium",
             )}
             role="status"

@@ -33,7 +33,7 @@ createRoot(document.getElementById("root")!).render(
     <AgentDockProvider>
       <div
         data-app-shell-root="true"
-        data-app-inline-measure={resolveAppRouteLayout(path, "web").inlineMeasure}
+        data-app-inline-container data-app-inline-measure={resolveAppRouteLayout(path, "web").inlineMeasure}
         style={style}
       >
         <div

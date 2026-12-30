@@ -117,7 +117,7 @@ export function MessageWalletCardSetup({ peerPersonRef, initialMode, onCancel, o
 
   return <div className="space-y-4">
     <p className="text-sm text-muted-foreground">Choose a card to allow sharing. You’ll review the recipient and duration before sending.</p>
-    {loading ? <p role="status">Loading cards…</p> : <fieldset disabled={busy} className="space-y-2">
+    {loading ? <p role="status">Loading cards</p> : <fieldset disabled={busy} className="space-y-2">
       <legend className="sr-only">Card to configure</legend>
       {cards.map(card => <button key={card.cardId} type="button" aria-pressed={selected === card.cardId}
         className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-border px-3 py-2 text-start aria-pressed:border-primary"
@@ -133,7 +133,7 @@ export function MessageWalletCardSetup({ peerPersonRef, initialMode, onCancel, o
       <Button type="button" variant="none" disabled={busy} onClick={() => { setError(null); setMode("add"); }}>Add a card</Button>
       {error ? <Button type="button" variant="none" disabled={busy} onClick={() => setRevision(value => value + 1)}>Reload cards</Button> : null}
       <Button type="button" variant="blue-gradient" disabled={busy || loading || !selected} onClick={() => void allowSharing()}>
-        {busy ? "Saving…" : "Allow sharing"}
+        {busy ? <span role="status">Saving</span> : "Allow sharing"}
       </Button>
     </div>
   </div>;

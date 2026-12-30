@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import type { AgentConversationOutcome } from "./agent-voice-settings";
 
 import {
   createOneVoiceTransition,
@@ -35,6 +36,7 @@ type AgentVoiceState = {
   sourceSeqById: Record<string, number>;
   level: number;
   message: string | null;
+  siriNotice: "expired" | "voice_disabled" | "failed" | NonNullable<AgentConversationOutcome["reason"]> | null;
   setActive: (active: boolean, options?: AgentVoiceEventOptions) => void;
   setStatus: (
     status: AgentVoiceStatus,
@@ -102,6 +104,7 @@ export const useAgentVoiceState = create<AgentVoiceState>((set) => ({
   sourceSeqById: {},
   level: 0,
   message: null,
+  siriNotice: null,
   setActive: (active, options) =>
     set((state) => {
       if (!shouldAcceptVoiceEvent(state, options)) {
@@ -164,6 +167,7 @@ export const useAgentVoiceState = create<AgentVoiceState>((set) => ({
         sourceSeqById:
           status === "idle" ? {} : nextSourceSeqById(state, options),
         active: status !== "idle",
+        siriNotice: status === "connecting" || status === "listening" ? null : state.siriNotice,
         message,
         level: status === "idle" ? 0 : state.level,
       };

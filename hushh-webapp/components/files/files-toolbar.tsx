@@ -1,13 +1,11 @@
 "use client";
+import type { Ref } from "react";
 import {
-  Upload,
-  RefreshCw,
-  Search,
-  Settings2,
-  ChevronUp,
+  ArrowLeft,
   ChevronRight,
-  Plus,
   MoreHorizontal,
+  Search,
+  Upload,
 } from "@/components/icons";
 import { ActionMenu } from "@/components/app-ui/action-menu";
 import { Button } from "@/components/ui/button";
@@ -29,12 +27,13 @@ type FilesToolbarProps = {
   onUpload: () => void;
   onNewFolder: () => void;
   onQuery: (query: string) => void;
-  selectMode?: boolean;
-  canSelect?: boolean;
-  onToggleSelectMode?: () => void;
-  /** Hide the inline search field when the parent pins search inside TopBarRouteExtension. */
-  hideSearch?: boolean;
+  selectMode: boolean;
+  canSelect: boolean;
+  onToggleSelectMode: () => void;
+  searchRef?: Ref<HTMLInputElement>;
 };
+
+/** One row: search, everything else in one menu, and Upload. The path shows only below the first level. */
 export function FilesToolbar({
   folders,
   trash,
@@ -51,152 +50,100 @@ export function FilesToolbar({
   onUpload,
   onNewFolder,
   onQuery,
-  selectMode = false,
-  canSelect = false,
+  selectMode,
+  canSelect,
   onToggleSelectMode,
-  hideSearch = false,
+  searchRef,
 }: FilesToolbarProps) {
+  const waiting = loading || locked;
+  const path = [
+    ...folders.map((folder, index) => ({
+      key: folder.id,
+      name: index === 0 ? "All files" : folder.name,
+      open: () => onFolder(index),
+    })),
+    ...(trash ? [{ key: "__trash__", name: "Trash", open: () => {} }] : []),
+  ];
   return (
-    <div className="space-y-2.5">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <nav
-          className="-ml-2 flex min-w-0 items-center gap-0.5"
-          aria-label="Folder path"
-        >
-          <Button
-            variant="ghost"
-            size="icon-touch"
-            aria-label="Up one level"
-            disabled={locked || (!trash && folders.length === 1)}
-            onClick={onUp}
-            className="size-9 rounded-full text-muted-foreground hover:text-foreground"
-          >
-            <ChevronUp className="size-4" />
-          </Button>
-          <div className="flex min-w-0 items-center overflow-x-auto">
-            {folders.map((folder, index) => (
-              <span key={folder.id} className="flex shrink-0 items-center">
-                {index > 0 ? (
-                  <ChevronRight
-                    className="size-3.5 text-muted-foreground/70"
-                    aria-hidden="true"
-                  />
-                ) : null}
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  className="min-h-8 h-auto max-w-44 truncate rounded-lg px-2 py-1 text-one-label font-semibold tracking-[-0.01em] [@media(max-width:767px),(any-pointer:coarse)]:min-h-11"
-                  disabled={locked}
-                  aria-current={
-                    !trash && index === folders.length - 1 ? "page" : undefined
-                  }
-                  onClick={() => onFolder(index)}
-                >
-                  {index === 0 ? "All files" : folder.name}
-                </Button>
-              </span>
-            ))}
-            {trash ? (
-              <span className="flex shrink-0 items-center gap-1 px-1.5 text-one-label font-medium text-muted-foreground">
-                <ChevronRight className="size-3.5" />
-                Trash
-              </span>
-            ) : null}
-          </div>
-        </nav>
-        <div className="-mr-1 flex shrink-0 items-center gap-0.5">
-          {canSelect && onToggleSelectMode ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              onClick={onToggleSelectMode}
-              disabled={loading || locked}
-              aria-pressed={selectMode}
-              className="min-h-8 h-auto rounded-full px-2.5 py-1 text-one-label font-medium text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)] [@media(max-width:767px),(any-pointer:coarse)]:min-h-11"
-            >
-              {selectMode ? "Done" : "Edit"}
-            </Button>
-          ) : null}
-          <Button
-            variant="ghost"
-            size="icon-touch"
-            aria-label="File settings"
-            onClick={onSettings}
-            disabled={locked}
-            className="rounded-full"
-          >
-            <Settings2 className="size-4" />
-          </Button>
-          <ActionMenu
-            label="Files options"
-            title="Files"
-            triggerIcon={MoreHorizontal}
-            contentClassName="[&_[role=menuitem]]:text-one-label [&_[role=menuitem]]:[@media(max-width:767px),(any-pointer:coarse)]:min-h-11"
-            items={[
-              {
-                id: "activity",
-                label: "Activity",
-                onSelect: onActivity,
-                disabled: locked,
-              },
-              {
-                id: "trash",
-                label: trash ? "All files" : "Trash",
-                onSelect: onTrash,
-                disabled: loading || locked,
-              },
-            ]}
-          />
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-        {!hideSearch ? (
-        <div className="relative min-w-0 basis-full sm:flex-1">
+    <div className="space-y-2" data-testid="files-toolbar">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <div className="relative min-w-0 flex-1">
           <Search
             className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/75"
             aria-hidden="true"
           />
           <Input
+            ref={searchRef}
             aria-label="Search files and wiki"
-            placeholder="Search files and wiki"
+            placeholder="Search"
             value={query}
-            onChange={(e) => onQuery(e.target.value)}
-            className="h-11 rounded-[14px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-10 pr-4 text-[16px] shadow-none sm:text-[14px]"
+            onChange={(event) => onQuery(event.target.value)}
+            className="h-11 rounded-[14px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-4 text-[16px] shadow-none sm:text-[14px]"
           />
         </div>
-        ) : null}
-        <div className="ms-auto flex shrink-0 items-center gap-1.5">
-          <Button
-            variant="ghost"
-            size="icon-touch"
-            disabled={loading || locked}
-            aria-label="Refresh Files"
-            onClick={onRefresh}
-            className="size-10 rounded-full"
-          >
-            <RefreshCw className="size-4" />
+        <ActionMenu
+          label="Files options"
+          title="Files"
+          triggerIcon={MoreHorizontal}
+          contentClassName="[&_[role=menuitem]]:text-one-label [&_[role=menuitem]]:[@media(max-width:767px),(any-pointer:coarse)]:min-h-11"
+          items={[
+            { id: "new-folder", label: "New folder", onSelect: onNewFolder, disabled: trash || waiting || blocked },
+            { id: "select", label: "Select", onSelect: onToggleSelectMode, disabled: waiting || selectMode || !canSelect },
+            { id: "refresh", label: "Refresh", onSelect: onRefresh, disabled: waiting },
+            { id: "settings", label: "Settings", onSelect: onSettings, disabled: locked },
+            { id: "activity", label: "Activity", onSelect: onActivity, disabled: locked },
+            { id: "trash", label: trash ? "All files" : "Trash", onSelect: onTrash, disabled: waiting },
+          ]}
+        />
+        {selectMode ? (
+          <Button size="prominent" variant="outline" disabled={waiting} onClick={onToggleSelectMode}>
+            Done
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-touch"
-            aria-label="New folder"
-            disabled={trash || loading || locked || blocked}
-            onClick={onNewFolder}
-            className="size-10 rounded-full"
-          >
-            <Plus className="size-4" />
-          </Button>
-          <Button
-            size="prominent"
-            disabled={trash || loading || locked || blocked}
-            onClick={onUpload}
-          >
+        ) : trash ? null : (
+          <Button size="prominent" disabled={waiting || blocked} onClick={onUpload}>
             <Upload className="size-3.5" />
             Upload
           </Button>
-        </div>
+        )}
       </div>
+      {path.length > 1 ? (
+        <div className="flex min-h-11 min-w-0 items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon-touch"
+            aria-label="Up one level"
+            disabled={locked}
+            onClick={onUp}
+            className="shrink-0 rounded-full bg-[color:var(--app-neutral-fill)] text-foreground"
+          >
+            <ArrowLeft className="size-4" />
+          </Button>
+          <nav aria-label="Folder path" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 text-one-label">
+            {path.map((step, index) => {
+              const last = index === path.length - 1;
+              return (
+                <span key={step.key} className="flex min-w-0 max-w-full items-center gap-1">
+                  {index > 0 ? (
+                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+                  ) : null}
+                  {last ? (
+                    <span aria-current="page" className="min-w-0 break-words font-semibold text-foreground">{step.name}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={locked}
+                      onClick={step.open}
+                      className="min-h-11 min-w-0 break-words text-left text-muted-foreground hover:text-foreground"
+                    >
+                      {step.name}
+                    </button>
+                  )}
+                </span>
+              );
+            })}
+          </nav>
+        </div>
+      ) : null}
     </div>
   );
 }

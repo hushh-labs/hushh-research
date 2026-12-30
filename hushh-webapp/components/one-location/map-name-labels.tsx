@@ -88,7 +88,7 @@ function MapNameLabelsImpl({ labels, stalePositions }: MapNameLabelsProps) {
             <span
               data-location-type-role="row-title"
               dir="auto"
-              className={isPlace ? "line-clamp-2 min-w-0 [overflow-wrap:anywhere]" : "min-w-0 truncate"}
+              className="min-w-0 break-words"
             >
               {label.text}
             </span>

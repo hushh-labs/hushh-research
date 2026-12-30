@@ -21,7 +21,7 @@ vi.mock("@/lib/services/todo-list-pkm-service", () => ({TODO_LIST_PKM_DOMAIN: "o
 afterEach(cleanup);
 function Probe() {
   const workspace = usePrivateMailSession()!;
-  return <><p>{workspace.selected?.email ?? "No mailbox"}</p><p>{workspace.brief?.account}</p>
+  return <><p>{workspace.selected?.email ?? "No mailbox"}</p><p>{workspace.brief?.account ?? workspace.displayBrief?.account}</p>
     {workspace.accounts.map(box => <button key={box.accountId} onClick={() => workspace.choose(box.accountId)}>{box.accountId}</button>)}</>;
 }
 it("warms from unlock outside Mail, restores the last slot, and hides late or revoked mail", async () => {
@@ -208,6 +208,9 @@ it("restores the authorized mailbox after a reload while one live refresh is pen
   await act(async () => finishInventory([{accountId: account, credentialId: connection, email: "me@example.test",
     status: "connected", capabilities: {read: true}}]));
   expect(mocks.brief).toHaveBeenCalledTimes(1);
+  mocks.tasks.mockResolvedValueOnce({tasks: [{mailReminder: {account, connection, state: "dismissed"}}]});
+  await act(async () => dispatchLocalPkmDomainChanged({userId: "owner", domain: "one_todos", dataVersion: null, updatedAt: null, operation: "stored"}));
+  expect(screen.queryByText(account, {selector: "p"})).toBeNull();
   await act(async () => finish({account: "updated", attention: []}));
   expect(screen.getByText("updated")).toBeDefined();
 });
@@ -403,7 +406,10 @@ it("gives no count when the owner's own decisions cannot be read again, and coun
   mocks.tasks.mockReset().mockResolvedValue(dismissed);
   function Count() {
     const session = usePrivateMailSession()!;
-    return <p>{"count:" + (session.attentionCounts.A ?? "none") + " ready:" + session.decisionsReady + " failed:" + session.decisionsFailed}</p>;
+    return <>
+      <p>{"count:" + (session.attentionCounts.A ?? "none") + " ready:" + session.decisionsReady + " failed:" + session.decisionsFailed}</p>
+      <button onClick={session.retryChoices}>{session.decisionsRetrying ? "Retrying" : "Retry"}</button>
+    </>;
   }
   render(<PrivateMailSessionProvider><Count /></PrivateMailSessionProvider>);
   await screen.findByText("count:1 ready:true failed:false");
@@ -411,7 +417,13 @@ it("gives no count when the owner's own decisions cannot be read again, and coun
   mocks.tasks.mockRejectedValueOnce(new Error("offline"));
   await changed();
   await screen.findByText("count:none ready:false failed:true");
-  await changed();
+  const scans = mocks.brief.mock.calls.length;
+  let finish!: () => void;
+  mocks.tasks.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(dismissed); }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(screen.getByRole("button", { name: "Retrying" })).toBeVisible();
+  await act(async () => finish());
+  expect(mocks.brief).toHaveBeenCalledTimes(scans);
   await screen.findByText("count:1 ready:true failed:false");
 });
 

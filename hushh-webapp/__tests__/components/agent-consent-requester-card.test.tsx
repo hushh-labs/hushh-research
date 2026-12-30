@@ -147,7 +147,7 @@ describe("request progress timeline", () => {
     });
     expect(requestStatusBadgeFor(granted, "reading")).toMatchObject({
       state: "shared",
-      label: "Reading…",
+      label: "Reading",
       pulse: true,
       tone: "positive",
     });
@@ -380,11 +380,11 @@ describe("human-readable shared details", () => {
     ]);
   });
 
-  it("collapses long values behind Show more", () => {
+  it("shows each shared value in full", () => {
     const long = "Vegetarian ".repeat(30).trim();
     render(<SharedDetailsList values={[{ requestId: "r1", label: "Diet", data: { diet: long } }]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-    expect(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
+    expect(screen.getByText(long)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 });
 
@@ -452,7 +452,7 @@ describe("InformationRequestReviewView with and without progress", () => {
     </ConsentCardPhaseContext.Provider>);
     const card = await screen.findByTestId("requester-progress");
     expect(card).toHaveAttribute("data-phase", "reading");
-    expect(within(card).getByRole("status")).toHaveTextContent("Reading what Kushal shared…");
+    expect(within(card).getByRole("status")).toHaveTextContent("Reading what Kushal shared");
     expect(screen.getByText("Food preferences from Kushal Trivedi")).toBeInTheDocument();
     expect(screen.getByText("Access ends Oct 5")).toBeInTheDocument();
     expect(card.querySelector("[data-testid='request-status-badge']")).toHaveTextContent("Reading");
@@ -515,9 +515,9 @@ describe("InformationRequestReviewView with and without progress", () => {
       { ...alreadyPending, livingCard: undefined })).toBeNull();
   });
 
-  // Run 4 (R1): the chat knew "Reading…" at 19.1s, but the card waited on its
+  // Run 4 (R1): the chat knew "Reading" at 19.1s, but the card waited on its
   // own read of a starved pool and still said "Seen" until 33.5s.
-  it("shows Reading… from the doorbell's reading at once, even while its own reads stall", async () => {
+  it("shows Reading from the doorbell's reading at once, even while its own reads stall", async () => {
     mocks.getInformationRequest.mockResolvedValueOnce(bundle("pending", true));
     void readInformationRequest({ bundleId, vaultOwnerToken: "test-owner-token" });
     let phase: "reading" | null = null;
@@ -550,7 +550,7 @@ describe("InformationRequestReviewView with and without progress", () => {
     // it. Await that render, while every subsequent ledger read remains stalled.
     await waitFor(() => {
       expect(progress).toHaveAttribute("data-outcome", "granted");
-      expect(within(progress).getByRole("status")).toHaveTextContent("Reading what Kushal shared…");
+      expect(within(progress).getByRole("status")).toHaveTextContent("Reading what Kushal shared");
     });
   });
 
@@ -633,7 +633,7 @@ describe("the living card during a refresh", () => {
     expect(screen.getByTestId("requester-progress")).toBeInTheDocument();
     expect(screen.getByText("Food preferences from Kushal Trivedi")).toBeInTheDocument();
     expect(screen.queryByText(/1 thing/)).toBeNull();
-    expect(screen.queryByText("Checking current status…")).toBeNull();
+    expect(screen.queryByText("Checking current status")).toBeNull();
 
     await act(async () => { settle(bundle("revoked", true)); });
     expect(await screen.findByTestId("access-ended-notice")).toBeInTheDocument();

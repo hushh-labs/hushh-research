@@ -97,7 +97,7 @@ export function CalendarOverlapCard({ events, zone, disabled, canRemove, onKeep,
       return <li key={occurrenceKey(event)}>
         {onOpen ? <button type="button" className={styles.copy} aria-haspopup="dialog" aria-label={`Open ${title}, ${rangeLabel(interval.start, interval.end, zone)}`} onClick={click => onOpen(event, click.currentTarget)}>{copy}</button> : <span className={styles.copy}>{copy}</span>}
         {!canRemove || clashingWith(event, events).every(canRemove) ? <button type="button" className={styles.keep} disabled={disabled || Boolean(busy)} aria-label={`Keep ${title}`} onClick={click => tapKeep(event, click.currentTarget)}>
-          {busy === occurrenceKey(event) ? "Keeping…" : `Keep ${title}`}
+          {busy === occurrenceKey(event) ? "Keeping" : "Keep"}
         </button> : null}
       </li>;
     })}</ul>

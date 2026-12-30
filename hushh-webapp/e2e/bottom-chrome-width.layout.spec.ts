@@ -487,7 +487,7 @@ test("Messages dock remains above the keyboard when the transcript reserves the 
     const input = page.getByRole("textbox", { name: "Message One" });
     await expect(input).toBeVisible();
     const agentSlot = page.locator("[data-bottom-shell-agent-slot]");
-    expect(await agentSlot.evaluate(node => getComputedStyle(node).translate)).toBe("0px");
+    expect(await agentSlot.evaluate(node => getComputedStyle(node).translate)).toMatch(/^(0px|none)$/);
     for (const mode of ["native-inset", "mobile-web", "resized-viewport"]) {
       const resized = mode === "resized-viewport";
       await page.setViewportSize({ width, height: resized ? 564 : 844 });

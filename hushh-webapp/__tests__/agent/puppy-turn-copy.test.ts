@@ -29,7 +29,7 @@ describe("Puppy turn copy", () => {
     expect(puppyMachineNoun("macro-vm")).toBe("your computer");
     // No name: say nothing we do not know.
     expect(puppyMachineNoun(null)).toBe("your computer");
-    expect(puppyStageLabel("connecting", 5, "your computer")).toBe("Waking your agent and your computer…");
+    expect(puppyStageLabel("connecting", 5, "your computer")).toBe("Waking your agent and your computer");
   });
 
   it("never uses an em dash or a raw code in anything it says", () => {
@@ -92,7 +92,7 @@ describe("Puppy turn copy", () => {
     expect(puppyCatalogProblem(new Error("LOCAL_MODEL_OVERLOADED"), false)).toBe("machine");
     expect(puppyCatalogProblem(new Error("PUPPY_ACTIVATION_UNAVAILABLE:503"), false)).toBe("hub");
     expect(puppyCatalogProblem(new Error("POD_DIRECT_UNAVAILABLE:x"), false)).toBe("agent");
-    expect(puppyCatalogMessage("waking", "your Mac", false)).toBe("Waking your agent… This can take a minute after a break.");
+    expect(puppyCatalogMessage("waking", "your Mac", false)).toBe("Waking your agent. This can take a minute after a break.");
   });
 
   it("tells an owner with no local model to choose one, not to pick another", () => {
@@ -118,7 +118,7 @@ describe("Puppy turn copy", () => {
   });
 
   it("reports how long the model reasoned", () => {
-    expect(puppyThoughtLabel(null)).toBe("Thinking…");
+    expect(puppyThoughtLabel(null)).toBe("Thinking");
     expect(puppyThoughtLabel(400)).toBe("Thought for a moment");
     expect(puppyThoughtLabel(8_200)).toBe("Thought for 8s");
   });

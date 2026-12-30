@@ -28,7 +28,7 @@ export function PortfolioReviewSection({ value, title, icon, summary, pending, p
       <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 pr-2 text-left">
         <span className="flex items-center gap-2 text-foreground">{icon}{title}</span>
         {summary ? (
-          <span aria-hidden="true" className="truncate text-xs font-normal text-muted-foreground">{summary}</span>
+          <span aria-hidden="true" className="min-w-0 break-words text-xs font-normal text-muted-foreground">{summary}</span>
         ) : null}
       </span>
     </AccordionTrigger>

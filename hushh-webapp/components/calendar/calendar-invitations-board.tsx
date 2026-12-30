@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { CalendarLoading } from "./calendar-loading";
 import { EmailMeetingRow, InvitationCard } from "./calendar-invitation-card";
@@ -98,7 +99,6 @@ function sameInvitationTime(a: CalendarInvitation, b: CalendarInvitation): boole
 type Offers = InvitationOffers;
 type Snapshot = InvitationSnapshot;
 const CHECKS_AT_ONCE = 3;
-const RESPONDED_PAGE = 10;
 const FINAL = ["accepted", "declined", "tentative"];
 
 type AcceptFacts = { clashes: InvitationClash[]; unchecked: boolean };
@@ -142,7 +142,6 @@ export function CalendarInvitationsBoard(props: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => { setNotice(null); }, [sheet?.kind]);
   const [working, setWorking] = useState(false);
-  const [shown, setShown] = useState(RESPONDED_PAGE);
   // Who is free for each suggested time: one read of that day per invitation, run after the check that found the opening.
   const [dayViews, setDayViews] = useState<Record<string, InvitationDayView | "failed">>(seed?.dayViews ?? {});
   // The list this board read from the server itself. Only that may be stored: storing a copy again would make it look new.
@@ -152,8 +151,6 @@ export function CalendarInvitationsBoard(props: Props) {
   const flight = useRef(false), request = useRef(0), controller = useRef<AbortController | null>(null);
   const tokenGetter = useRef(getIdToken); tokenGetter.current = getIdToken;
   const nowRef = useRef(now); nowRef.current = now;
-
-  useEffect(() => { setShown(RESPONDED_PAGE); }, [date]);
 
   const load = useCallback(async (force = false) => {
     controller.current?.abort();
@@ -336,14 +333,21 @@ export function CalendarInvitationsBoard(props: Props) {
   const waitingTitle = waitingNames.size === 1 ? `Waiting for ${[...waitingNames][0]}` : "Waiting for a reply";
   // Meetings an email suggested belong to the day they are suggested for.
   const dayEmail = email.filter(meeting => civilDate(Date.parse(meeting.startAt), zone) === date);
+  const listResetKey = `${userId}:${accountId}:${date}`;
+  const needsList = useLongList(needs.length, `${listResetKey}:needs`);
+  const waitingList = useLongList(waiting.length, `${listResetKey}:waiting`);
+  const respondedList = useLongList(responded.length, `${listResetKey}:responded`);
+  const emailList = useLongList(dayEmail.length, `${listResetKey}:email`);
   // A window read for another day is still arriving: say so instead of calling the day empty.
   const reading = !data || data.window.startAt !== window_.startAt || data.window.endAt !== window_.endAt;
   // A revalidation of data already on screen is not "checking": the figures stay.
   const summaryReady = Boolean(error) || !reading;
+  // Partial reads can report known invitations, but cannot establish that none are pending.
+  const summaryFailed = Boolean(error || (data && (!data.complete || data.unreadable_calendars.length)));
   const needsCount = needs.length;
   const listedCount = dayRows.length + dayEmail.length;
   // Before paint: a count already on hand goes straight into the banner instead of after a "Checking" frame.
-  useLayoutEffect(() => { onSummary?.({ accountId, date, needs: needsCount, overlaps: overlapCount, ready: summaryReady, failed: Boolean(error), total: listedCount }); }, [onSummary, accountId, date, needsCount, overlapCount, summaryReady, error, listedCount]);
+  useLayoutEffect(() => { onSummary?.({ accountId, date, needs: needsCount, overlaps: overlapCount, ready: summaryReady, failed: summaryFailed, total: listedCount }); }, [onSummary, accountId, date, needsCount, overlapCount, summaryReady, summaryFailed, listedCount]);
 
   const reply = useMemo<(event: CalendarInvitation) => ReplyContext>(() => (event) => ({
     event, custody: data?.custody ?? "shared", zone, startAt: data?.window.startAt ?? window_.startAt, endAt: data?.window.endAt ?? window_.endAt,
@@ -578,7 +582,7 @@ export function CalendarInvitationsBoard(props: Props) {
     }
   })();
 
-  const failure = error ? <div role="alert" className={styles.problem}><p>{accountEmail ? `Invitations for ${accountEmail} could not be loaded.` : "Invitations could not be loaded."}</p><p className={styles.notice}>{error.message}</p>
+  const failure = error ? <div role="alert" className={`${styles.problem} min-w-0 [overflow-wrap:anywhere]`}><p>{accountEmail ? `Invitations for ${accountEmail} could not be loaded.` : "Invitations could not be loaded."}</p><p className={styles.notice}>{error.message}</p>
     {error instanceof GoogleCalendarError && error.recovery !== "retry" ? <CalendarCompactAction disabled={busy} onClick={recover}>Allow Calendar access</CalendarCompactAction> : <CalendarCompactAction onClick={() => void load()}>Retry</CalendarCompactAction>}</div> : null;
 
   const content = <section className={styles.board} aria-label={props.sharedDate ? accountEmail || "Calendar invitations" : "Invitations"} aria-busy={loading}>
@@ -590,11 +594,12 @@ export function CalendarInvitationsBoard(props: Props) {
         {data.unreadable_calendars.length ? <p className={styles.notice}>Some calendars allow only free/busy access. Their invitation details and conflicts could not be checked.</p> : null}
         {/* Under the page's shared date the page says "No invitations" once, for every account together. */}
         {!props.sharedDate && !dayRows.length && !needs.length && !waiting.length && !dayEmail.length ? <p className={styles.empty}>No invitations {date === today ? "today" : "on this day"}.</p> : null}
-        {group("Needs your reply", needs)}
-        {group(waitingTitle, waiting)}
-        {group("Responded", responded.slice(0, shown), responded.length > shown ? <button type="button" className={styles.more} onClick={() => setShown(value => value + RESPONDED_PAGE)}>Show more</button> : null)}
+        {group("Needs your reply", needs.slice(0, needsList.count), <LongListEnd shown={needsList.count} hasMore={needsList.hasMore} onMore={needsList.showMore} />)}
+        {group(waitingTitle, waiting.slice(0, waitingList.count), <LongListEnd shown={waitingList.count} hasMore={waitingList.hasMore} onMore={waitingList.showMore} />)}
+        {group("Responded", responded.slice(0, respondedList.count), <LongListEnd shown={respondedList.count} hasMore={respondedList.hasMore} onMore={respondedList.showMore} />)}
         {dayEmail.length ? <section className={styles.group} aria-label="Found in email"><h2 className={`${styles.groupTitle} ${styles.mailTitle}`}>Found in email</h2>
-          <ul className={styles.list}>{dayEmail.map(meeting => <li key={meeting.key}><EmailMeetingRow meeting={meeting} zone={zone} onOpen={() => setSheet({ kind: "email", meeting })} /></li>)}</ul></section> : null}
+          <ul className={styles.list}>{dayEmail.slice(0, emailList.count).map(meeting => <li key={meeting.key}><EmailMeetingRow meeting={meeting} zone={zone} onOpen={() => setSheet({ kind: "email", meeting })} /></li>)}</ul>
+          <LongListEnd shown={emailList.count} hasMore={emailList.hasMore} onMore={emailList.showMore} /></section> : null}
         {emailFailed ? <p className={styles.notice} role="status">Meetings suggested by email couldn’t be checked right now.</p> : null}
       </>}
     </>}
@@ -614,11 +619,23 @@ export function CalendarInvitationsBoard(props: Props) {
         ...(label ? { trailing: label } : {}), calendarEvent: { ...parts, organizer: name, muted: row.event.response_status === "declined" }, enabled: !working, web: true, run: () => setSheet({ kind: "detail", event: row.event }) };
     });
     if (data.unreadable_calendars.length) sections.push({ key: "invitation-coverage", rows: [{ key: "coverage", label: "Some calendars allow only free/busy access. Their invitation details and conflicts could not be checked." }] });
-    const add = (key: string, title: string, items: typeof rows) => { if (items.length) sections.push({ key, title, layout: "cards", rows: nativeRows(items) }); };
-    add("invitation-needs", "Needs your reply", needs); add("invitation-waiting", waitingTitle, waiting); add("invitation-responded", "Responded", responded.slice(0, shown));
-    if (dayEmail.length) sections.push({ key: "invitation-email", title: "Found in email", layout: "cards", rows: dayEmail.map(meeting => ({
-      key: `email:${meeting.key}`, label: meeting.request.title || meeting.subject, detail: [`${dayLabel(Date.parse(meeting.startAt), zone)}`, `From ${senderName(meeting.sender)}`].join("\n"),
-      trailing: "Review", enabled: !working, web: true, run: () => setSheet({ kind: "email", meeting }) })) });
+    const add = (key: string, title: string, items: typeof rows, list: ReturnType<typeof useLongList>) => {
+      if (!items.length) return;
+      const pageRows = nativeRows(items.slice(0, list.count));
+      if (list.hasMore) pageRows.push({ key: `${key}:more`, label: "Show more", run: list.showMore });
+      sections.push({ key, title, layout: "cards", rows: pageRows });
+    };
+    add("invitation-needs", "Needs your reply", needs, needsList);
+    add("invitation-waiting", waitingTitle, waiting, waitingList);
+    add("invitation-responded", "Responded", responded, respondedList);
+    if (dayEmail.length) {
+      const emailRows: CalendarNativeRow[] = dayEmail.slice(0, emailList.count).map(meeting => ({
+        key: `email:${meeting.key}`, label: meeting.request.title || meeting.subject, detail: [`${dayLabel(Date.parse(meeting.startAt), zone)}`, `From ${senderName(meeting.sender)}`].join("\n"),
+        trailing: "Review", enabled: !working, web: true, run: () => setSheet({ kind: "email", meeting }),
+      }));
+      if (emailList.hasMore) emailRows.push({ key: "invitation-email:more", label: "Show more", run: emailList.showMore });
+      sections.push({ key: "invitation-email", title: "Found in email", layout: "cards", rows: emailRows });
+    }
     if (!dayRows.length && !waiting.length && !dayEmail.length) sections.push({ key: "invitation-empty", rows: [{ key: "empty", label: `No invitations ${date === today ? "today" : "on this day"}.` }] });
   }
   return <NativeCalendarLayer active title="Invitations" sections={sections} webChild={Boolean(sheet)} fallback={content} />;

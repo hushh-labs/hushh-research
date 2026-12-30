@@ -4,6 +4,7 @@ import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { TaskSurfaceHeader, TaskSurfaceToolbar, TaskSurfaceBody, TaskSurfaceFooter, useTaskSurfacePresentation, taskSurfaceStyles } from "@hushh/morphy/ui/task-surfaces";
 import { SheetSearch } from "@/components/app-ui/sheet-parts";
 import { connectPersonName } from "@/lib/connections/person-label";
+import { cn } from "@/lib/utils";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
@@ -219,19 +220,36 @@ export function CreateCirclePeopleBody({
         </h2>
       </Header>
       <Toolbar className={inTaskSurface ? undefined : "contents"}>
-      {inTaskSurface ? <SheetSearch value={query} onValueChange={changeQuery} placeholder="Search people" /> : (      <PersonSearchInput
-        value={query}
-        onChange={changeQuery}
-        placeholder="Search people"
-      />) }
-      <p data-profile-role="description" role="status" className="shrink-0 text-[12px] text-muted-foreground">
-        {selected.length} selected
-        {limit > 0
-          ? ` · You can add up to ${limit} people at a time.`
-          : !loading && !failed
-            ? " · This Circle is full"
-            : ""}
-      </p>
+      <div className="flex shrink-0 items-center gap-3">
+        <div className="min-w-0 flex-1">
+          {inTaskSurface ? (
+            <SheetSearch value={query} onValueChange={changeQuery} placeholder="Search people" />
+          ) : (
+            <PersonSearchInput
+              value={query}
+              onChange={changeQuery}
+              placeholder="Search people"
+            />
+          )}
+        </div>
+        {limit > 0 ? (
+          <span
+            data-testid="create-circle-people-counter"
+            role="status"
+            className="shrink-0 text-[13px] font-medium tabular-nums text-[color:var(--app-secondary-label)]"
+          >
+            {selected.length}/{limit}
+          </span>
+        ) : !loading && !failed ? (
+          <span
+            data-testid="create-circle-people-counter"
+            role="status"
+            className="shrink-0 text-[12px] font-medium text-[color:var(--app-secondary-label)]"
+          >
+            Full
+          </span>
+        ) : null}
+      </div>
       </Toolbar>
       <Body className={inTaskSurface ? undefined : "contents"}>
       {loading && page === 1 ? (
@@ -239,7 +257,7 @@ export function CreateCirclePeopleBody({
           role="status"
           className="py-8 text-center text-[12px] text-muted-foreground"
         >
-          Loading contacts…
+          Loading contacts
         </p>
       ) : failed ? (
         <div className="space-y-2">
@@ -263,6 +281,7 @@ export function CreateCirclePeopleBody({
                 person={person}
                 selected={checked}
                 disabled={saving || (!checked && selected.length >= limit)}
+                description={person.email?.trim() || null}
                 ariaLabel={`${checked ? "Remove" : "Add"} ${connectPersonName(person)}`}
                 onToggle={() =>
                   checked ? remove(person.userId) : add(person.userId)
@@ -287,38 +306,46 @@ export function CreateCirclePeopleBody({
           disabled={loading || saving}
           onClick={more}
         >
-          {loading ? "Loading…" : "Load more contacts"}
+          {loading ? <span role="status">Loading</span> : "Load more contacts"}
         </Button>
       ) : null}
       </Body>
-      <Footer className={inTaskSurface ? taskSurfaceStyles.createPeopleFooter : "flex shrink-0 flex-col gap-1 pt-2"}>
+      <Footer className={inTaskSurface ? taskSurfaceStyles.createPeopleFooter : "flex shrink-0 flex-col items-center gap-2.5 pt-2"}>
         <Button
           type="button"
-          size="prominent"
-          className={`${inTaskSurface ? "w-auto" : "w-full"} rounded-full ${BLOCKED_CTA}`}
+          size="standard"
+          className={cn(
+            "min-w-[180px] rounded-full px-6",
+            BLOCKED_CTA,
+          )}
           disabled={
             saving || ((!onCommitDraft || selected.length > 0) && (loading || !selected.length || selected.length > limit))
           }
           isLoading={saving}
           onClick={() => void finish(!onCommitDraft || selected.length > 0)}
         >
-          {onCommitDraft && selected.length === 0
-            ? "Create without people"
-            : `${onCommitDraft ? "Create Circle and add " : "Add "}${selected.length === 1 ? "1 person" : selected.length > 1 ? `${selected.length} people` : "people"}`}
+          {onCommitDraft
+            ? "Create Circle"
+            : `Add ${selected.length === 1 ? "1 person" : selected.length > 1 ? `${selected.length} people` : "people"}`}
         </Button>
-        <div className="flex items-center justify-between gap-2">
-          <Button
+        <div className="flex items-center justify-center gap-4">
+          <button
             type="button"
-            variant="text"
             disabled={saving}
             onClick={onBack}
+            className="text-[14px] font-medium text-[color:var(--app-secondary-label)] transition-colors hover:text-foreground hover:underline disabled:opacity-50"
           >
             Back
-          </Button>
-          {!onCommitDraft || selected.length > 0 ? (
-            <Button type="button" variant="text" disabled={saving} onClick={() => void finish(false)}>
-              {onCommitDraft ? "Create without people" : "Add people later"}
-            </Button>
+          </button>
+          {!onCommitDraft ? (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void finish(false)}
+              className="text-[14px] font-medium text-[color:var(--app-accent)] transition-colors hover:underline disabled:opacity-50"
+            >
+              Add people later
+            </button>
           ) : null}
         </div>
       </Footer>

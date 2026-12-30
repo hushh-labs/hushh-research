@@ -30,7 +30,7 @@ export function DocumentBankPayoutStatusCard({ compact = false, refreshOnFeedCha
             title={`${test ? "Test · " : ""}${bankPayoutCopy(payout)}`}
             description={payout.expectedArrivalAt && ["pending", "in_transit"].includes(payout.status)
               ? `Expected ${shortDate(payout.expectedArrivalAt)}` : undefined} />)}
-          {resource.loading ? <HelperText role="status" className="p-4">Loading deposits…</HelperText> : null}
+          {resource.loading ? <HelperText role="status" className="p-4">Loading deposits</HelperText> : null}
           {payouts?.length === 0 ? <HelperText className="p-4">No bank deposits yet.</HelperText> : null}
         </SettingsGroup>}
       {resource.failed ? <HelperText role="alert">Couldn't check bank payouts right now.</HelperText> : null}

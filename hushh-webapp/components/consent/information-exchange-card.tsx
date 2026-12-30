@@ -169,10 +169,10 @@ export function InformationExchangeCard({
       {evidence.length > 0 ? (
         <ul className="space-y-1 border-t border-border/50 pt-2" aria-label="Matched items">
           {evidence.map((item) => (
-            <li key={item.file_id} className="flex items-center justify-between gap-2 text-xs">
-              <span className="truncate font-medium text-foreground">{item.title}</span>
+            <li key={item.file_id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="min-w-0 break-words font-medium text-foreground">{item.title}</span>
               {item.modified_time ? (
-                <span className="shrink-0 text-muted-foreground">{item.modified_time.slice(0, 10)}</span>
+                <span className="ml-auto shrink-0 whitespace-nowrap text-muted-foreground">{item.modified_time.slice(0, 10)}</span>
               ) : null}
             </li>
           ))}

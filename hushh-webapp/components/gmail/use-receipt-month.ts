@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { forgetUnlockedDisplay, useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { applyAnswers, type ReceiptAnswer, type ReceiptAnswers, type ReceiptAnswerStore } from "@/lib/mail/mail-receipt-answers";
 import { addMailboxes, monthStart, type MonthReceipt, type ReceiptMonth, type ReceiptMonthTotal } from "@/lib/mail/mail-receipt-month";
 import { MailInboxNotAvailableError, MailInboxService } from "@/lib/services/mail-inbox-service";
+
+export type ReceiptDisplay = { owner: string; key: string };
 
 export type ReceiptMonthState =
   | { status: "loading" | "failed" | "outdated"; start: Date }
@@ -17,8 +20,9 @@ const OLDEST = 11;
  * It reads the emails themselves, so a month is asked for once, when it is first shown, and again only when
  * the owner asks. It is kept in memory only.
  */
-export function useReceiptMonth(boxes: readonly FollowupMailbox[], open: boolean, store?: ReceiptAnswerStore) {
-  const [found, setState] = useState<ReceiptMonthState | null>(null);
+export function useReceiptMonth(boxes: readonly FollowupMailbox[], open: boolean, store?: ReceiptAnswerStore, display?: ReceiptDisplay) {
+  const [result, setResult] = useState<{ boxes: typeof boxes; state: ReceiptMonthState } | null>(null);
+  const found = result?.boxes === boxes ? result.state : null;
   const [answers, setAnswers] = useState<ReceiptAnswers>({});
   const [unsaved, setUnsaved] = useState(false);
   /** How many months before this one is shown. */
@@ -35,7 +39,7 @@ export function useReceiptMonth(boxes: readonly FollowupMailbox[], open: boolean
     const start = monthStart(new Date(), -back);
     setBack(back);
     setUnsaved(false);
-    setState({ status: "loading", start });
+    setResult({ boxes, state: { status: "loading", start } });
     // A total without one of the mailboxes, or without the owner's answers, would look like the whole of it,
     // so one failure is a failure.
     let next: ReceiptMonthState;
@@ -43,7 +47,7 @@ export function useReceiptMonth(boxes: readonly FollowupMailbox[], open: boolean
       const months: Parameters<typeof addMailboxes>[0][number][] = [];
       // One at a time: the agent reads one mailbox at once.
       for (const box of boxes) {
-        const key = `${box.account} ${start.getTime()}`;
+        const key = JSON.stringify([box.account, box.connection, start.getTime()]);
         let month = done.current.get(key);
         if (!month) {
           const [read, answered] = await Promise.all([MailInboxService.receiptsSince(box, start, signal, back ? monthStart(start, 1) : undefined), store?.read(box, signal)]);
@@ -59,7 +63,7 @@ export function useReceiptMonth(boxes: readonly FollowupMailbox[], open: boolean
       next = { status: error instanceof MailInboxNotAvailableError ? "outdated" : "failed", start };
     }
     if (signal.aborted) return;
-    setState(next);
+    setResult({ boxes, state: next });
   }, [boxes, store]);
   const read = useCallback(() => {
     done.current.clear();
@@ -100,8 +104,14 @@ export function useReceiptMonth(boxes: readonly FollowupMailbox[], open: boolean
 
   const state = useMemo<ReceiptMonthState | null>(
     () => (found?.status === "ready" ? { ...found, month: applyAnswers(found.month, answers) } : found), [found, answers]);
+  const key = display && open ? `receipt-month:${display.key}:${(state?.start ?? monthStart(new Date(), -back)).getTime()}` : null;
+  const copy = useUnlockedDisplay(display?.owner, key, state?.status === "ready" ? state : null);
+  useEffect(() => {
+    if (key && (state?.status === "failed" || state?.status === "outdated")) forgetUnlockedDisplay(display?.owner, key);
+  }, [display?.owner, key, state?.status]);
+  const showingSaved = (!state || state.status === "loading") && Boolean(copy?.month.rows.length || copy?.month.net.length);
   return {
-    state, read,
+    state: showingSaved ? copy : state, showingSaved, read,
     earlier: back < OLDEST ? () => void show(back + 1) : undefined,
     later: back > 0 ? () => void show(back - 1) : undefined,
     answer: store && answer, unsaved,

@@ -113,18 +113,19 @@ async def discover_google_drive_tools(tool_context: ToolContext) -> dict[str, An
     return {"status": "ok", "tools": tools}
 
 
-def _within_budget(user_id: str, tool_context: ToolContext) -> bool:
+async def _within_budget(user_id: str, tool_context: ToolContext) -> bool:
     """Count one read for the person and for this chat, before Google is asked anything."""
-    from api.middlewares.rate_limit import RateLimits, consume_shared_rate_limit_budget
+    from api.middlewares.rate_limit import RateLimits
+    from hushh_mcp.services.request_budget import within_budget
 
-    chat = str(tool_context.state.get("hussh:conversation_id") or "")
-    return consume_shared_rate_limit_budget(
-        limit_value=RateLimits.DRIVE_CHAT_READ, scope="drive_chat_read", key=f"user:{user_id}"
-    ) and consume_shared_rate_limit_budget(
-        limit_value=RateLimits.DRIVE_CHAT_READ_ONE_CHAT,
-        scope="drive_chat_read_one_chat",
-        key=f"user:{user_id}:{chat}",
+    allowed: bool = await within_budget(
+        user_id,
+        "drive_chat_read",
+        limit=RateLimits.DRIVE_CHAT_READ,
+        chat=str(tool_context.state.get("hussh:conversation_id") or ""),
+        chat_limit=RateLimits.DRIVE_CHAT_READ_ONE_CHAT,
     )
+    return allowed
 
 
 async def _bounded_read(user_id: str, tool_name: str, arguments: dict[str, Any]) -> Any:
@@ -183,7 +184,17 @@ async def read_google_drive(
 
     if not admit_resumed_read(tool_context, tool_name, arguments):
         return {"status": "blocked", "message": "Only the offered file can be read once."}
-    if not _within_budget(user_id, tool_context):
+    from hushh_mcp.services.request_budget import BudgetUnavailable
+
+    try:
+        allowed = await _within_budget(user_id, tool_context)
+    except BudgetUnavailable:
+        return {
+            "status": "unavailable",
+            "provider": "drive",
+            "message": "Drive could not be read right now. Try again in a moment." + _NOT_READ,
+        }
+    if not allowed:
         return {
             "status": "unavailable",
             "reason": "rate_limited",

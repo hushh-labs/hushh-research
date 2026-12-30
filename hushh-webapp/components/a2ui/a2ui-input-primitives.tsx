@@ -189,7 +189,7 @@ function ComboboxFieldView({
             aria-expanded={open}
             className="w-full justify-between font-normal"
           >
-            <span className="truncate">
+            <span className="break-words">
               {selected ? selected.label : (node.placeholder ?? "Select an option")}
             </span>
             <ChevronDown className="ml-2 size-4 shrink-0 opacity-60" />
@@ -197,7 +197,7 @@ function ComboboxFieldView({
         </PopoverTrigger>
         <PopoverContent className="w-[280px] p-0" align="start">
           <Command>
-            <CommandInput placeholder={node.placeholder ?? `Search ${label.toLowerCase()}...`} />
+            <CommandInput placeholder={node.placeholder ?? `Search ${label.toLowerCase()}`} />
             <CommandList>
               <CommandEmpty>No match found.</CommandEmpty>
               <CommandGroup>
@@ -217,7 +217,7 @@ function ComboboxFieldView({
                         opt.value === current ? "opacity-100" : "opacity-0",
                       )}
                     />
-                    <span className="truncate">{opt.label}</span>
+                    <span className="break-words">{opt.label}</span>
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -269,10 +269,10 @@ function DateRangeFieldView({
             type="button"
             variant="outline"
             size="standard"
-            className="w-full justify-start gap-2 font-normal"
+            className="h-auto min-h-11 w-full flex-wrap justify-start gap-2 font-normal"
           >
             <CalendarIcon className="size-4 text-muted-foreground" />
-            <span className="truncate tabular-nums">{formatted}</span>
+            <span className="whitespace-nowrap tabular-nums">{formatted}</span>
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-auto p-0" align="start">

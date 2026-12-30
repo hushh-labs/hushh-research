@@ -14,7 +14,7 @@ import { PkmSectionPreview } from "@/components/profile/pkm-section-preview";
 import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
 import { SegmentedTabs } from "@/components/profile/settings-ui";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
-import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { SWIPE_PANEL_GAP, SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import {
   buildPkmSectionPreviewPresentation,
   type PkmSectionPreviewPresentation,
@@ -1042,6 +1042,7 @@ function OneMarketplacePageImpl() {
         </div>
       ) : (
         <SwipeViews
+          panelGap={SWIPE_PANEL_GAP}
           tabSetId="one-marketplace"
           activeValue={view}
           options={marketplaceTabOptions}

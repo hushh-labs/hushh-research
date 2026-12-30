@@ -309,7 +309,7 @@ function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
           {group.mark ? (
             <span className="inline-flex shrink-0" aria-hidden="true">{group.mark}</span>
           ) : null}
-          <span className="truncate">{group.label}</span>
+          <span className="break-words">{group.label}</span>
           <span className="shrink-0 text-one-caption font-normal tabular-nums text-muted-foreground/75">
             · {group.items.length} steps
           </span>
@@ -492,7 +492,7 @@ export function AppStreamSection({
           ) : (
             <Icon className="h-3.5 w-3.5 shrink-0 opacity-65" aria-hidden="true" />
           )}
-          <span className={cn("truncate tabular-nums", isPlain && hasRunningStep && "one-thinking-shimmer-text")}>
+          <span className={cn("break-words tabular-nums", isPlain && hasRunningStep && "one-thinking-shimmer-text")}>
             {summaryTitle ? (
               <>
                 <span className="sr-only">{title}</span>

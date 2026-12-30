@@ -100,7 +100,7 @@ describe("Follow-ups wording", () => {
   it("is quiet while recoverable and speaks only when the owner must act", () => {
     const base = { waiting_source_count: 0, exhausted_source_count: 0, unreadable_count: 0 };
     expect(coverageNotice({ coverage: "complete", attention: null, ...base })).toBeNull();
-    expect(coverageNotice({ coverage: "catching_up", attention: null, ...base })).toEqual({ tone: "quiet", text: "Updating follow-ups…", action: null });
+    expect(coverageNotice({ coverage: "catching_up", attention: null, ...base })).toEqual({ tone: "quiet", text: "Updating follow-ups", action: null });
     expect(coverageNotice({ coverage: "needs_attention", attention: "reconnect_mail", ...base })?.action).toBe("reconnect");
     expect(coverageNotice({ coverage: "needs_attention", attention: "retry_needed", ...base })?.text).toBe("Checking remaining email in the background.");
     expect(coverageNotice({ coverage: "needs_attention", attention: "provider_unavailable", ...base })?.text).toBe("Email sync paused. Retrying automatically.");
@@ -214,7 +214,7 @@ describe("Calendar Insights Follow-ups card", () => {
     service.list.mockResolvedValue({ ...bList, account_id: "account_quiet", scan_state: "partial", incomplete_source_count: 2 });
     render(<CalendarFollowups {...props("account_quiet")} />);
     expect(await screen.findByText("Send the research document")).toBeInTheDocument();
-    expect(screen.getByText("Updating follow-ups…")).toBeInTheDocument();
+    expect(screen.getByText("Updating follow-ups")).toBeInTheDocument();
     expect(screen.queryByText(/could not be checked completely/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
@@ -259,7 +259,7 @@ describe("Calendar Insights Follow-ups card", () => {
     }));
     service.list.mockResolvedValue({ ...bList, account_id: "account_synced" });
     const view = render(<CalendarFollowups {...props("account_synced")} />);
-    expect(await screen.findByText("Updating follow-ups…")).toBeInTheDocument();
+    expect(await screen.findByText("Updating follow-ups")).toBeInTheDocument();
     expect(screen.queryByText("Your email is synced.")).not.toBeInTheDocument();
     view.unmount();
     service.status.mockResolvedValue(status("account_synced"));

@@ -106,7 +106,7 @@ describe("PortfolioImportView", () => {
     const file = vi.fn();
     const { rerender } = render(<PortfolioImportView presentation="onboarding" onFileSelect={file}
       onSkip={skip} onConnectPlaid={connect} isConnectingPlaid />);
-    expect(screen.getByRole("status")).toHaveTextContent("Opening Plaid…");
+    expect(screen.getByRole("status")).toHaveTextContent("Opening Plaid");
     fireEvent.click(screen.getByRole("button", { name: /Connect brokerage with Plaid/ }));
     fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     expect(connect).not.toHaveBeenCalled();

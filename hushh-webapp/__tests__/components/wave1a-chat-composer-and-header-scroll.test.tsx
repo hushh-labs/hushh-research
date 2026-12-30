@@ -192,6 +192,51 @@ describe("Wave 1A chat composer clickability & header scroll-up expansion", () =
     }
   });
 
+  it("holds the header when earlier messages push the position down mid scroll", () => {
+    const section = document.createElement("section");
+    section.dataset.oneChatSplitSection = "true";
+    const scroller = document.createElement("div");
+    section.append(scroller);
+    document.body.appendChild(section);
+    try {
+      const compact = () => section.style.getPropertyValue("--one-header-compact");
+      const sync = AgentChatWorkspaceModule.syncHeaderScrollCompaction;
+      sync(scroller, { reset: true, scrollTop: 400 });
+      sync(scroller, { scrollTop: 120 });
+      expect(compact()).toBe("0.0000");
+      sync(scroller, { scrollTop: 3100, layoutShift: true });
+      expect(compact()).toBe("0.0000");
+      // The next real gesture measures from the new position.
+      sync(scroller, { scrollTop: 3148 });
+      expect(compact()).toBe("0.5000");
+    } finally {
+      section.remove();
+    }
+  });
+
+  it("keeps the draft header on ID assignment but measures a history switch", () => {
+    const section = document.createElement("section");
+    section.dataset.oneChatSplitSection = "true";
+    const scroller = document.createElement("div");
+    section.append(scroller);
+    document.body.append(section);
+    const sync = AgentChatWorkspaceModule.syncHeaderScrollCompaction;
+    try {
+      sync(scroller, { reset: true, scrollTop: 48 });
+      const read = vi.fn(() => 0);
+      for (const key of ["scrollTop", "clientHeight", "scrollHeight"]) {
+        Object.defineProperty(scroller, key, { get: read });
+      }
+      sync(scroller, { reset: "preserve" });
+      expect.soft(read).not.toHaveBeenCalled();
+      expect.soft(section.style.getPropertyValue("--one-header-compact")).toBe("0.5000");
+      sync(scroller, { reset: true });
+      expect(section.style.getPropertyValue("--one-header-compact")).toBe("0.0000");
+    } finally {
+      section.remove();
+    }
+  });
+
   it("retires Cloud's pending header snap when Puppy opens and restores the active scroll position", () => {
     vi.useFakeTimers();
     const section = document.createElement("section");

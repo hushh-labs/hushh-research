@@ -25,6 +25,27 @@ const props: Record<string, Partial<FeedForYouViewProps>> = {
   empty: { memory: "empty", cards: [], calendar: "connected" },
   "caught-up": { memory: "has-memory", cards: [], calendar: "not-connected" },
   loading: { memory: "unknown", cards: [], calendar: "unknown", loading: true },
+  // A free day: the next days, a Gmail summary, and the sandbox's picks from an earlier day
+  // under "Earlier" while today's are being made.
+  picks: {
+    memory: "has-memory", cards: [], calendar: "connected",
+    upcoming: [
+      { id: "calendar:u1", kind: "upcoming", source: "From Calendar", title: "Quarterly planning with the founders and the whole leadership group",
+        when: "Mon, Dec 28 · 11:00 am – 12:30 pm", startsAt: minutes(1500), endsAt: minutes(1590) },
+      { id: "calendar:u2", kind: "upcoming", source: "From Calendar", title: "Dentist", when: "Tue, Dec 29 · 9:00 am", startsAt: minutes(2820), endsAt: minutes(2880) },
+    ],
+    inbox: { count: 3, lines: [
+      { id: "t1", from: "Juma", subject: "Can you review the UAT checklist before Monday?" },
+      { id: "t2", from: "Kushal Trivedi", subject: "Re: For you cards and the morning wake, a few notes on locking" },
+    ] },
+    suggestions: [
+      { id: "s1", kind: "news", title: "Apple adds passkey sharing to Family groups in iOS 26.3", summary: "Families can now share a passkey the way they share a password, with one tap.",
+        why: "You keep logins for your family's streaming accounts.", topic: "Security", url: "https://example.com/passkeys", source: "example.com" },
+      { id: "s2", kind: "idea", title: "Block an hour on Monday for the planning prep", summary: "Your week starts with quarterly planning; a quiet hour before it helps.",
+        why: "From your goals page.", topic: "Work", url: null, source: null },
+    ],
+    picks: { preparing: true, status: "ready", generatedAt: "2026-12-26T07:00:00.000Z" },
+  },
 };
 
 function SyntheticNotifications() {
@@ -55,7 +76,7 @@ function Fixture() {
     ...props[state],
   };
   return (
-    <div data-app-inline-measure="bottom-chrome" className="flex h-dvh flex-col">
+    <div data-app-inline-container data-app-inline-measure="bottom-chrome" className="flex h-dvh flex-col">
       <header data-testid="fixture-top-bar" className="mx-auto flex h-14 w-full max-w-[var(--app-shell-agent)] items-center gap-3 px-4">
         <span className="flex-1 text-lg font-semibold">Feed</span>
         <span aria-hidden className="size-10 rounded-full bg-[color:var(--app-neutral-fill)]" />

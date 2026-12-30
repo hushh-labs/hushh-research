@@ -202,7 +202,7 @@ describe("owner hosting and software settings", () => {
       expect(mocks.reconnect).not.toHaveBeenCalled();
       expect(mocks.approve).not.toHaveBeenCalled();
       expect(mocks.promiseToast.mock.calls[0][1].success()).toBe(
-        "Existing pod linked. Checking its status…",
+        "Existing pod linked. Checking its status",
       );
     },
   );
@@ -295,7 +295,7 @@ describe("owner hosting and software settings", () => {
       );
       await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
       expect(mocks.promiseToast.mock.calls[0][1].loading).toBe(
-        "Scheduling your update…",
+        "Scheduling your update",
       );
     },
   );
@@ -329,7 +329,7 @@ describe("owner hosting and software settings", () => {
       mocks.azureUpgrade.mock.invocationCallOrder[0],
     );
     expect(mocks.azureUpgrade).toHaveBeenCalledOnce();
-    expect(mocks.promiseToast.mock.calls[0][1].loading).toBe("Opening Microsoft sign-in…");
+    expect(mocks.promiseToast.mock.calls[0][1].loading).toBe("Opening Microsoft sign-in");
     expect(mocks.promiseToast.mock.calls[0][1].error(new Error("NETWORK"))).toMatch(/keeps its current version/);
   });
 
@@ -454,7 +454,7 @@ describe("owner hosting and software settings", () => {
     expect(mocks.getStatus).toHaveBeenCalledOnce();
     const [request, copy] = mocks.promiseToast.mock.calls[0];
     expect(await request).toEqual(response);
-    expect(copy.loading).toBe("Checking for updates…");
+    expect(copy.loading).toBe("Checking for updates");
     expect(copy.success(response)).toBe(
       "Sep 2026 · Dev 2 is ready to install.",
     );

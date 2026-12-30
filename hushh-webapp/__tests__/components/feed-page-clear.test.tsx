@@ -1,4 +1,8 @@
 import { feedPageTestMocks } from "./fixtures/feed-page-setup";
+import { Activity, useLayoutEffect } from "react";
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
+import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
+import * as feedStream from "@/lib/feed/use-document-feed-stream";
 import {
   act,
   fireEvent,
@@ -25,6 +29,35 @@ beforeEach(() => {
   mocks.actionablesError = null;
   mocks.progressLoading = false;
   mocks.progressError = null;
+});
+
+it("resumes the retained Feed stream only after the parent tab slide settles", () => {
+  const stream = vi.spyOn(feedStream, "useDocumentFeedStream").mockImplementation(() => {});
+  let settle: () => void;
+  function Deck({ active, sliding = false }: { active: boolean; sliding?: boolean }) {
+    useLayoutEffect(() => {
+      if (!sliding) return;
+      settle = beginMotion();
+      return settle;
+    }, [sliding]);
+    return (
+      <VoiceSurfaceActivityBoundary active={active}>
+        <Activity mode={active ? "visible" : "hidden"}><div><FeedPage /></div></Activity>
+      </VoiceSurfaceActivityBoundary>
+    );
+  }
+  const view = render(<Deck active />);
+  try {
+    view.rerender(<Deck active={false} />);
+    stream.mockClear();
+    view.rerender(<Deck active sliding />);
+    expect(stream).not.toHaveBeenCalledWith(mocks.user);
+    act(() => settle());
+    expect(stream).toHaveBeenLastCalledWith(mocks.user);
+  } finally {
+    view.unmount();
+    stream.mockRestore();
+  }
 });
 
 it("publishes a received request outcome while reading older Feed history", async () => {

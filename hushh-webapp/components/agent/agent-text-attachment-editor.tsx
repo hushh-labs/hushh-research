@@ -433,7 +433,7 @@ function TextAttachmentEditorBody({
               Keep editing
             </Button>}
             <div className="min-w-0 text-center">
-              <p role="alert" className="truncate text-[15px] font-semibold leading-5">
+              <p role="alert" className="break-words text-[15px] font-semibold leading-5">
                 Discard changes?
               </p>
               {/* The dialog keeps its name while it asks. */}
@@ -466,10 +466,10 @@ function TextAttachmentEditorBody({
               * position (so the find field keeps its whole width for the
               * query at 320px). The size stays the dialog's description. */}
             <div className="min-w-0 max-w-[min(18rem,52vw)] text-center">
-              <SheetTitle className="truncate text-[15px] leading-5">{name}</SheetTitle>
+              <SheetTitle className="break-words text-[15px] leading-5">{name}</SheetTitle>
               <SheetDescription
                 data-testid="text-attachment-editor-summary"
-                className={cn("truncate text-[12px] leading-4 tabular-nums", matchLabel && "sr-only")}
+                className={cn("text-[12px] leading-4 tabular-nums", matchLabel && "sr-only")}
               >
                 {summary}
               </SheetDescription>
@@ -477,7 +477,7 @@ function TextAttachmentEditorBody({
                 <p
                   aria-hidden="true"
                   data-testid="text-attachment-editor-match-count"
-                  className="truncate text-[12px] leading-4 tabular-nums text-[color:var(--app-secondary-label)]"
+                  className="text-[12px] leading-4 tabular-nums text-[color:var(--app-secondary-label)]"
                 >
                   {matchLabel}
                 </p>
@@ -882,7 +882,7 @@ export function AgentComposerTextAttachment({
       >
         <FileText className="size-4 shrink-0" aria-hidden="true" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium">{getTextAttachmentTitle(attachment.text)}</span>
+          <span className="block break-words font-medium">{getTextAttachmentTitle(attachment.text)}</span>
           <span
             data-testid="agent-chat-text-attachment-size"
             className="block text-xs tabular-nums text-muted-foreground"

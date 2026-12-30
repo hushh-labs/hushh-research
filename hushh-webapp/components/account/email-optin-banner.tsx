@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useRetainedTabActive } from "@/components/app-ui/retained-tab-activity-context";
 import { Mail } from "@/components/icons";
@@ -15,6 +15,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
+import {
+  isValidatedAuthSessionOwnerCurrent,
+  snapshotValidatedAuthSessionOwner,
+} from "@/lib/auth/session-owner";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { tryClaimOnePermissionPrompt } from "@/lib/notifications/one-permission-prompt-gate";
@@ -94,10 +98,21 @@ function EmailOffer({
 }) {
   const [isDismissed, setDismissed] = useState(() => readDismissed(activeOwnerId));
   const [visitDismissed, setVisitDismissed] = useState(false);
-  const [submittingAction, setSubmittingAction] = useState<"allow" | "dismiss" | null>(null);
+  const [submittingAction, setSubmittingAction] = useState<"allow" | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const dismissRequestedRef = useRef(false);
+  const mountedRef = useRef(true);
 
-  const queryOwnerId = isDismissed || visitDismissed ? null : activeOwnerId;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Keep queryOwnerId active while a background Not now PATCH finishes;
+  // visitDismissed closes the dialog immediately without aborting the save.
+  const queryOwnerId = isDismissed ? null : activeOwnerId;
   const marketing = useMarketingPreference(queryOwnerId, "account");
   const lifecycle = useLifecycleEmailPreference(queryOwnerId);
 
@@ -152,40 +167,46 @@ function EmailOffer({
 
   const busy = submittingAction !== null || marketing.busy || lifecycle.busy;
 
-  const handleNotNow = async () => {
-    if (busy) return;
-    setSubmittingAction("dismiss");
+  const handleNotNow = () => {
+    if (busy || dismissRequestedRef.current) return;
+    dismissRequestedRef.current = true;
     setSubmitError(null);
-    try {
-      // Persist the explicit opt-out on the server so revision moves from 0 -> 1
-      // without enabling any email tier; survives sign-out and second devices.
-      const saved = await lifecycle.save(
+    // Close immediately so a slow or offline network never holds the modal open,
+    // then persist the explicit opt-out (revision 0 -> 1, all tiers false) in the background.
+    setVisitDismissed(true);
+    setDialogOpen(false);
+    const ownerSnapshot = snapshotValidatedAuthSessionOwner();
+    void lifecycle
+      .save(
         {
           actionRemindersEnabled: false,
           nudgesAndGuidesEnabled: false,
           quietHoursEnabled: false,
           timeZone: null,
         },
-        { silent: true },
-      );
-      if (saved) {
-        writeDismissed(activeOwnerId);
-        setDismissed(true);
-      } else {
-        setVisitDismissed(true);
-      }
-      setDialogOpen(false);
-    } catch {
-      setVisitDismissed(true);
-      setDialogOpen(false);
-    } finally {
-      setSubmittingAction(null);
-    }
+        { silent: true, keepAliveAfterUnmount: true },
+      )
+      .then((saved) => {
+        if (
+          saved &&
+          ownerSnapshot &&
+          ownerSnapshot.userId === activeOwnerId &&
+          isValidatedAuthSessionOwnerCurrent(ownerSnapshot)
+        ) {
+          writeDismissed(activeOwnerId);
+          if (mountedRef.current) {
+            setDismissed(true);
+          }
+        }
+      })
+      .catch(() => {
+        // Already closed for this visit; server persistence retries cleanly on a future visit if needed.
+      });
   };
 
   useBackLayer(normalizedPath, dialogOpen ? 100 : 0, () => {
     if (!dialogOpen || busy) return false;
-    void handleNotNow();
+    handleNotNow();
     return true;
   });
 
@@ -229,7 +250,7 @@ function EmailOffer({
       open={dialogOpen}
       onOpenChange={(nextOpen) => {
         if (!nextOpen && !busy) {
-          void handleNotNow();
+          handleNotNow();
         }
       }}
     >
@@ -271,7 +292,7 @@ function EmailOffer({
             className="mt-0 w-full text-[14px] font-semibold"
             onClick={(event) => {
               event.preventDefault();
-              void handleNotNow();
+              handleNotNow();
             }}
           >
             Not now
@@ -287,7 +308,7 @@ function EmailOffer({
               void handleAllowEmails();
             }}
           >
-            {submittingAction === "allow" ? "Saving…" : "Allow"}
+            {submittingAction === "allow" ? "Saving" : "Allow"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

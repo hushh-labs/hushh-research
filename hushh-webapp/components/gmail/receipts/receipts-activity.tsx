@@ -41,7 +41,7 @@ export function ReceiptEvents({ mode, syncLine }: { mode: "activity" | "history"
     <div className="space-y-3" data-testid={`${mode}-sheet`}>
       {mode === "activity" && syncLine ? <p className="rounded-xl bg-muted/60 px-4 py-3 text-one-caption text-foreground" role="status">{syncLine}</p> : null}
       {tracking?.status === "error" ? <p className="text-[12px] text-muted-foreground" role="status">{tracking.error}</p>
-        : tracking?.status === "loading" ? <p role="status" className="text-[12px]">Opening history…</p> : events.length ? (
+        : tracking?.status === "loading" ? <p role="status" className="text-[12px]">Opening history</p> : events.length ? (
         <ol className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)]">
           {events.map((event) => (
             <li key={event.id} className="px-4 py-3" data-testid="activity-event">

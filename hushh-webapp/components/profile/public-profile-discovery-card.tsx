@@ -2,27 +2,227 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 import { Input } from "@/components/ui/input";
+import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { ROUTES } from "@/lib/navigation/routes";
+import {
+  PROFILE_DISCOVERY_DECLINED_ID,
+  PreVaultUserStateService,
+} from "@/lib/services/pre-vault-user-state-service";
 import { PublicProfileDiscoveryService, type PublicProfileDiscoveryJob } from "@/lib/services/public-profile-discovery-service";
 import { Button } from "@hushh/morphy/ui/button";
 import { AdaptiveDetailSurface, SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 
 const discoveryObservationCache = new Map<string, PublicProfileDiscoveryJob | null>();
+const sessionDismissedOwners = new Set<string>();
+const pendingDismissRetries = new Map<
+  string,
+  { ownerId: string; generation: number | null; attempts: number; timer: ReturnType<typeof setTimeout> | null }
+>();
+const pendingDismissInflight = new Map<string, Promise<boolean>>();
+const dismissalListeners = new Set<() => void>();
+let retryListenersInstalled = false;
+
+const DISMISS_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000] as const;
+
+function dismissalSessionKey(ownerId: string, generation: number | null = getAuthSessionGeneration()): string {
+  return `${generation ?? "ssr"}:${ownerId}`;
+}
+
+function notifyDismissalListeners(): void {
+  for (const listener of dismissalListeners) {
+    listener();
+  }
+}
+
+function handleRetrySignal(): void {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+  for (const [key, entry] of [...pendingDismissRetries.entries()]) {
+    if (getAuthSessionGeneration() !== entry.generation) {
+      clearPendingRetry(key);
+      continue;
+    }
+    void attemptPersistProfileDiscoveryDismissal(entry.ownerId, entry.generation, false);
+  }
+}
+
+function ensureRetryListeners(): void {
+  if (retryListenersInstalled || typeof window === "undefined") return;
+  retryListenersInstalled = true;
+  window.addEventListener("online", handleRetrySignal);
+  window.addEventListener("focus", handleRetrySignal);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleRetrySignal);
+  }
+}
+
+function teardownRetryListenersIfIdle(): void {
+  if (!retryListenersInstalled || pendingDismissRetries.size > 0 || typeof window === "undefined") return;
+  retryListenersInstalled = false;
+  window.removeEventListener("online", handleRetrySignal);
+  window.removeEventListener("focus", handleRetrySignal);
+  if (typeof document !== "undefined") {
+    document.removeEventListener("visibilitychange", handleRetrySignal);
+  }
+}
+
+function clearPendingRetry(key: string): void {
+  const entry = pendingDismissRetries.get(key);
+  if (entry?.timer) {
+    clearTimeout(entry.timer);
+  }
+  pendingDismissRetries.delete(key);
+  teardownRetryListenersIfIdle();
+}
+
+function scheduleQuietRetry(ownerId: string, generation: number | null): void {
+  const key = dismissalSessionKey(ownerId, generation);
+  if (!sessionDismissedOwners.has(key) || getAuthSessionGeneration() !== generation) {
+    clearPendingRetry(key);
+    return;
+  }
+  const existing = pendingDismissRetries.get(key);
+  if (existing?.timer) {
+    clearTimeout(existing.timer);
+  }
+  const attempts = (existing?.attempts ?? 0) + 1;
+  const delay = DISMISS_RETRY_DELAYS_MS[attempts - 1];
+  const timer =
+    delay !== undefined
+      ? setTimeout(() => {
+          const current = pendingDismissRetries.get(key);
+          if (current) current.timer = null;
+          if (getAuthSessionGeneration() !== generation) {
+            clearPendingRetry(key);
+            return;
+          }
+          void attemptPersistProfileDiscoveryDismissal(ownerId, generation, true);
+        }, delay)
+      : null;
+  pendingDismissRetries.set(key, { ownerId, generation, attempts, timer });
+  ensureRetryListeners();
+}
+
+async function attemptPersistProfileDiscoveryDismissal(
+  ownerId: string,
+  generation: number | null,
+  fromTimer: boolean,
+): Promise<boolean> {
+  const key = dismissalSessionKey(ownerId, generation);
+  if (getAuthSessionGeneration() !== generation) {
+    clearPendingRetry(key);
+    return false;
+  }
+  const inflight = pendingDismissInflight.get(key);
+  if (inflight) return inflight;
+
+  let task: Promise<boolean> | null = null;
+  task = (async () => {
+    try {
+      await PreVaultUserStateService.declineCapability(
+        ownerId,
+        PROFILE_DISCOVERY_DECLINED_ID,
+      );
+      clearPendingRetry(key);
+      return true;
+    } catch {
+      // Stay hidden for this visit and retry quietly with zero error notice.
+      if (fromTimer || !pendingDismissRetries.has(key)) {
+        scheduleQuietRetry(ownerId, generation);
+      } else {
+        ensureRetryListeners();
+      }
+      return false;
+    } finally {
+      if (pendingDismissInflight.get(key) === task) {
+        pendingDismissInflight.delete(key);
+      }
+    }
+  })();
+
+  pendingDismissInflight.set(key, task);
+  return task;
+}
+
+/** Test-only reset for module-level discovery observation and dismissal caches. */
+export function resetPublicProfileDiscoveryEntryStateForTests(): void {
+  discoveryObservationCache.clear();
+  sessionDismissedOwners.clear();
+  for (const key of [...pendingDismissRetries.keys()]) {
+    clearPendingRetry(key);
+  }
+  pendingDismissInflight.clear();
+}
+
+export type PublicProfileDiscoveryEntryOptions = {
+  ignoreDismissed?: boolean;
+  enabled?: boolean;
+};
+
+type DismissalResolution = {
+  ownerId: string;
+  resolved: boolean;
+  dismissed: boolean;
+};
+
+function readSyncDismissalResolution(
+  ownerId: string | null | undefined,
+  ignoreDismissed: boolean,
+): DismissalResolution | null {
+  if (!ownerId) return null;
+  if (ignoreDismissed) {
+    return { ownerId, resolved: true, dismissed: false };
+  }
+  if (sessionDismissedOwners.has(dismissalSessionKey(ownerId))) {
+    return { ownerId, resolved: true, dismissed: true };
+  }
+  const cached = PreVaultUserStateService.getCachedBootstrapState(ownerId);
+  if (cached) {
+    return {
+      ownerId,
+      resolved: true,
+      dismissed: PreVaultUserStateService.hasDeclinedCapability(
+        cached,
+        PROFILE_DISCOVERY_DECLINED_ID,
+      ),
+    };
+  }
+  return { ownerId, resolved: false, dismissed: false };
+}
 
 /** The launcher stays compact; disclosure and consent belong to the opened flow. */
-export function usePublicProfileDiscoveryEntry(userId?: string | null) {
+export function usePublicProfileDiscoveryEntry(
+  userId?: string | null,
+  options?: PublicProfileDiscoveryEntryOptions,
+) {
+  const ignoreDismissed = options?.ignoreDismissed === true;
+  const enabled = options?.enabled !== false;
   const { user, userId: ownerId } = useAuth();
   const [open, setOpen] = useState(false);
+  const [, setDismissTick] = useState(0);
   const [observation, setObservation] = useState<{ ownerId: string; job: PublicProfileDiscoveryJob | null } | null>(() => {
     if (!ownerId || !discoveryObservationCache.has(ownerId)) return null;
     return { ownerId, job: discoveryObservationCache.get(ownerId) ?? null };
   });
+  const [dismissalState, setDismissalState] = useState<DismissalResolution | null>(() =>
+    readSyncDismissalResolution(ownerId, ignoreDismissed),
+  );
+
+  useEffect(() => {
+    if (ignoreDismissed) return;
+    const onDismissChanged = () => setDismissTick((tick) => tick + 1);
+    dismissalListeners.add(onDismissChanged);
+    return () => {
+      dismissalListeners.delete(onDismissChanged);
+    };
+  }, [ignoreDismissed]);
+
   useEffect(() => {
     let current = true;
-    if (!user || !ownerId || (userId && ownerId !== userId)) return;
+    if (!enabled || !user || !ownerId || (userId && ownerId !== userId)) return;
     if (discoveryObservationCache.has(ownerId)) {
       setObservation({ ownerId, job: discoveryObservationCache.get(ownerId) ?? null });
     }
@@ -37,22 +237,131 @@ export function usePublicProfileDiscoveryEntry(userId?: string | null) {
       }
     })();
     return () => { current = false; };
-  }, [user, ownerId, userId, open]);
-  const visible = Boolean(user && ownerId && observation?.ownerId === ownerId && !["claimed", "cancelled"].includes(observation.job?.status || ""));
-  const ready = observation?.job?.status === "ready";
-  return { visible, ready, open, setOpen, ownerId };
+  }, [enabled, user, ownerId, userId, open]);
+
+  useEffect(() => {
+    let current = true;
+    if (!enabled || ignoreDismissed || !user || !ownerId || (userId && ownerId !== userId)) {
+      return;
+    }
+    const syncResolution = readSyncDismissalResolution(ownerId, false);
+    if (syncResolution?.resolved) {
+      setDismissalState(syncResolution);
+      return;
+    }
+    setDismissalState({ ownerId, resolved: false, dismissed: false });
+    void PreVaultUserStateService.bootstrapState(ownerId)
+      .then((state) => {
+        if (!current) return;
+        const dismissed =
+          sessionDismissedOwners.has(dismissalSessionKey(ownerId)) ||
+          PreVaultUserStateService.hasDeclinedCapability(
+            state,
+            PROFILE_DISCOVERY_DECLINED_ID,
+          );
+        setDismissalState({ ownerId, resolved: true, dismissed });
+      })
+      .catch(() => {
+        // Stay hidden rather than flashing if pre-vault dismissal state fails to load.
+        if (!current) return;
+        setDismissalState((prev) =>
+          prev?.ownerId === ownerId && prev.dismissed
+            ? prev
+            : { ownerId, resolved: false, dismissed: false },
+        );
+      });
+    return () => { current = false; };
+  }, [enabled, ignoreDismissed, user, ownerId, userId]);
+
+  const effectiveDismissal: DismissalResolution | null = (() => {
+    if (!ownerId) return null;
+    if (ignoreDismissed) return { ownerId, resolved: true, dismissed: false };
+    if (sessionDismissedOwners.has(dismissalSessionKey(ownerId))) {
+      return { ownerId, resolved: true, dismissed: true };
+    }
+    if (dismissalState?.ownerId === ownerId && dismissalState.resolved) {
+      return dismissalState;
+    }
+    return readSyncDismissalResolution(ownerId, false);
+  })();
+
+  const dismiss = useCallback(() => {
+    if (!ownerId) return;
+    const generation = getAuthSessionGeneration();
+    sessionDismissedOwners.add(dismissalSessionKey(ownerId, generation));
+    setOpen(false);
+    setDismissalState({ ownerId, resolved: true, dismissed: true });
+    notifyDismissalListeners();
+    void attemptPersistProfileDiscoveryDismissal(ownerId, generation, false);
+  }, [ownerId]);
+
+  const activeObservation =
+    ownerId && observation?.ownerId === ownerId
+      ? observation
+      : ownerId && discoveryObservationCache.has(ownerId)
+        ? { ownerId, job: discoveryObservationCache.get(ownerId) ?? null }
+        : null;
+
+  const visible = Boolean(
+    enabled &&
+      user &&
+      ownerId &&
+      (!userId || ownerId === userId) &&
+      activeObservation !== null &&
+      !["claimed", "cancelled"].includes(activeObservation.job?.status || "") &&
+      effectiveDismissal?.resolved === true &&
+      !effectiveDismissal.dismissed,
+  );
+  const ready = activeObservation?.job?.status === "ready";
+  return { visible, ready, open, setOpen, ownerId, dismiss };
 }
 
-export function PublicProfileDiscoveryEntry({ userId }: { userId?: string | null }) {
-  return <PublicProfileDiscoveryEntryBody model={usePublicProfileDiscoveryEntry(userId)} />;
+export function PublicProfileDiscoveryEntry({
+  userId,
+  dismissible = true,
+}: {
+  userId?: string | null;
+  dismissible?: boolean;
+}) {
+  return (
+    <PublicProfileDiscoveryEntryBody
+      model={usePublicProfileDiscoveryEntry(userId, { ignoreDismissed: !dismissible })}
+      dismissible={dismissible}
+    />
+  );
 }
-export function PublicProfileDiscoveryEntryBody({ model }: { model: ReturnType<typeof usePublicProfileDiscoveryEntry> }) {
-  const { visible, ready, open, setOpen, ownerId } = model;
+
+export function PublicProfileDiscoveryEntryBody({
+  model,
+  dismissible = true,
+  className = "mb-5",
+}: {
+  model: ReturnType<typeof usePublicProfileDiscoveryEntry>;
+  dismissible?: boolean;
+  className?: string;
+}) {
+  const router = useRouter();
+  const { visible, ready, open, setOpen, ownerId, dismiss } = model;
   if (!visible) return null;
   return <>
-    <SettingsGroup className="mb-5">
-      {ready ? <SettingsRow title="Review your profile" chevron asChild><Link href={ROUTES.ONE_PROFILE_DISCOVERY} /></SettingsRow>
-        : <SettingsRow title="Claim your profile" chevron onClick={() => setOpen(true)} />}
+    <SettingsGroup className={className}>
+      <SettingsRow
+        title={ready ? "Review your profile" : "Claim your profile"}
+        chevron
+        onClick={() => (ready ? router.push(ROUTES.ONE_PROFILE_DISCOVERY) : setOpen(true))}
+        trailing={
+          dismissible ? (
+            <button
+              type="button"
+              onClick={dismiss}
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md px-3 text-sm font-medium text-muted-foreground hover:text-foreground"
+            >
+              Dismiss
+            </button>
+          ) : undefined
+        }
+        trailingInteractive={dismissible}
+      />
     </SettingsGroup>
     <AdaptiveDetailSurface open={open} onOpenChange={setOpen} title="Claim your profile"
       mobilePresentation="sheet" bodyClassName="[&>section]:border-0 [&>section]:bg-transparent [&>section]:p-0 [&_h2]:sr-only">
@@ -158,13 +467,13 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
   return (
     <section className="mb-5 rounded-[var(--app-card-radius)] border border-border/70 bg-card p-4 sm:p-5" aria-labelledby="public-profile-discovery-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="max-w-2xl">
+        <div className="min-w-0 max-w-2xl break-words">
           <h2 id="public-profile-discovery-title" className="text-base font-semibold">Claim your public profile</h2>
           <p className="mt-1 text-sm leading-6 text-muted-foreground">
             Review the results and choose what to save privately.
           </p>
         </div>
-        {job ? <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium">{job.status === "ready" ? "Ready" : job.status === "failed" ? "Needs attention" : job.status === "needs_details" ? "Needs details" : "In progress"}</span> : null}
+        {job ? <span className="shrink-0 whitespace-nowrap rounded-full bg-muted px-3 py-1 text-xs font-medium">{job.status === "ready" ? "Ready" : job.status === "failed" ? "Needs attention" : job.status === "needs_details" ? "Needs details" : "In progress"}</span> : null}
       </div>
 
       {job ? (
@@ -178,7 +487,7 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
               <Input aria-label="Public profile URL" type="url" placeholder="Public profile URL (optional)" value={profileUrl} onChange={(event) => setProfileUrl(event.target.value)} />
               <Input aria-label="Employer" placeholder="Employer (optional)" value={employer} onChange={(event) => setEmployer(event.target.value)} />
               <Input aria-label="City" placeholder="City (optional)" value={city} onChange={(event) => setCity(event.target.value)} />
-              <Button type="button" variant="blue" effect="fill" disabled={starting || job.last_error_code === "scan_retry_limit"} onClick={() => void (async () => {
+              <Button type="button" variant="blue" effect="fill" className="h-auto min-w-0 whitespace-normal" loading={starting} disabled={job.last_error_code === "scan_retry_limit"} onClick={() => void (async () => {
                 if (!user) return;
                 setStarting(true);
                 setError(null);
@@ -195,7 +504,7 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
                 } finally {
                   setStarting(false);
                 }
-              })()}>{starting ? "Resuming…" : "Continue search"}</Button>
+              })()}>{starting ? "Resuming" : "Continue search"}</Button>
             </div>
           ) : null}
         </div>
@@ -224,12 +533,12 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
             <span>Send my verified phone number to the search provider to help match my profile (optional).</span>
           </label>
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" variant="blue" effect="fill" disabled={!consent || starting} onClick={() => void start()}>{starting ? "Starting…" : "Start search"}</Button>
+            <Button type="button" variant="blue" effect="fill" className="h-auto min-w-0 whitespace-normal" loading={starting} aria-live="polite" disabled={!consent} onClick={() => void start()}>{starting ? "Starting" : "Start search"}</Button>
             {onboarding ? <span className="text-xs text-muted-foreground">Setup can continue.</span> : null}
           </div>
         </div>
       )}
-      {error ? <p className="mt-3 text-sm text-destructive" role="alert">{error}</p> : null}
+      {error ? <p className="mt-3 break-words text-sm text-destructive" role="alert">{error}</p> : null}
     </section>
   );
 }

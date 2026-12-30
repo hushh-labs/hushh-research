@@ -116,6 +116,7 @@ function Invitations({ review, workspaceLayout = false, calendarPeople, userId, 
   }) || [];
   const filtered = dayEvents.filter(event => filter === "all" || (event.response_status === "needsAction") === (filter === "pending"));
   const pendingCount = workspaceLayout ? dayEvents.filter(event => event.response_status === "needsAction").length : data?.pending_count;
+  const pendingLabel = data ? `Pending (${pendingCount})` : "Pending";
   const navigateDate = (value: string) => { setSelectedId(null); setDate(value); };
   const label = filter === "pending" ? "Needs your response" : filter === "responded" ? "Your responses" : "All invitations";
   const statusLabel = (event: CalendarInvitation) => event.response_status === "needsAction" ? null : event.response_status === "accepted" ? "Accepted" : event.response_status === "declined" ? "Declined" : "Tentative";
@@ -128,7 +129,7 @@ function Invitations({ review, workspaceLayout = false, calendarPeople, userId, 
       receipts={data.receipts} events={data.events} complete={data.complete} accountEmail={accountEmail} getIdToken={getIdToken} onBusyChange={updateBusy}/>;
   }
   const content = <section className={styles.invitations} data-workspace={workspaceLayout} data-detail={Boolean(selected)} aria-label="Invitations" aria-busy={loading}>
-    <div className={styles.filters}><SegmentedTabs disabled={actionBusy} ariaLabel="Invitation filters" variant="filter" value={filter} onValueChange={value => { setFilter(value); close(); }} options={[{ value: "pending", label: `Pending (${data ? pendingCount : "…"})` }, { value: "responded", label: "Responded" }, { value: "all", label: "All" }]} /></div>
+    <div className={styles.filters}><SegmentedTabs disabled={actionBusy} ariaLabel="Invitation filters" variant="filter" value={filter} onValueChange={value => { setFilter(value); close(); }} options={[{ value: "pending", label: pendingLabel }, { value: "responded", label: "Responded" }, { value: "all", label: "All" }]} /></div>
     {workspaceLayout ? <div className={styles.dateNavigation}><CalendarDateNavigation date={date} today={calendarDate(Date.now(), zone)} disabled={actionBusy} onChange={navigateDate} label="Invitation date" /></div> : null}
     {error ? <div role="alert" className="space-y-3"><p>Invitations could not be loaded.</p><p className={styles.muted}>{error.message}</p>{error instanceof GoogleCalendarError && error.recovery !== "retry" ? <CalendarCompactAction disabled={busy} onClick={recoverAccess}>Allow Calendar access</CalendarCompactAction> : <CalendarCompactAction onClick={() => void load(true)}>Retry</CalendarCompactAction>}</div> : !data ? <CalendarLoading label="Invitations loading" /> : <>
       {data.unreadable_calendars.length ? <p className={styles.muted}>Some calendars allow only free/busy access. Their invitation details and conflicts could not be checked.</p> : null}
@@ -180,7 +181,7 @@ function Invitations({ review, workspaceLayout = false, calendarPeople, userId, 
   </section>;
   if (!nativeEnabled || !workspaceLayout) return content;
   const sections: CalendarNativeSection[] = [{ key: "invitation-filters", rows: [{ key: "invitation-filter", label: "Invitation filters", choiceStyle: "segmented", enabled: !actionBusy,
-    choices: (["pending", "responded", "all"] as const).map(value => ({ key: value, label: value === "pending" ? `Pending (${data ? pendingCount : "…"})` : value === "responded" ? "Responded" : "All",
+    choices: (["pending", "responded", "all"] as const).map(value => ({ key: value, label: value === "pending" ? pendingLabel : value === "responded" ? "Responded" : "All",
       selected: filter === value, run: () => { setFilter(value); close(); } })),
   }] }, calendarNativeDayControls({ enabled: !actionBusy, previous: () => navigateDate(shiftCalendarDate(date, -1)), today: () => navigateDate(calendarDate(Date.now(), zone)), next: () => navigateDate(shiftCalendarDate(date, 1)) })];
   if (error) sections.push({ key: "invitation-error", rows: [

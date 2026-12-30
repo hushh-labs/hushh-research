@@ -1,3 +1,5 @@
+import { afterNextPaint } from "@hushh/morphy/physics/gesture-frame";
+
 /** Sample only on re-grab, never during a movement frame. A settlement may
  * still be between endpoints; starting from its target makes the drawer jump. */
 export function renderedDrawerOffset(panel: HTMLElement): number {
@@ -24,4 +26,20 @@ export function presentationMotionDuration(token: string, fallback: number): num
   const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
   const duration = Number.parseFloat(value) * (value.endsWith("ms") ? 1 : 1000);
   return Number.isFinite(duration) && duration >= 0 ? duration : fallback;
+}
+
+/**
+ * Hand a side pane that a gesture spring already moved off screen back to its
+ * closed CSS state. Call it before removing the gesture's markers and inline
+ * styles: without it the closed state's own transition starts from the open
+ * position, so the pane reappears and slides out a second time.
+ */
+export function landSidePaneClosed(panel: HTMLElement, scrim: HTMLElement): void {
+  panel.dataset.sidePaneLanded = "true";
+  scrim.dataset.sidePaneLanded = "true";
+  // One painted frame at rest is enough; the next open or close animates normally.
+  afterNextPaint(() => {
+    delete panel.dataset.sidePaneLanded;
+    delete scrim.dataset.sidePaneLanded;
+  });
 }

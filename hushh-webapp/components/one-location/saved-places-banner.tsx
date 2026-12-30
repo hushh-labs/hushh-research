@@ -26,7 +26,7 @@ export function SavedPlacesBanner({ busy, onSave, onDismiss }: SavedPlacesBanner
       </div>
       <Button type="button" size="standard" onClick={onSave} disabled={busy} aria-busy={busy || undefined} className="col-span-3 row-start-2 w-full sm:col-span-1 sm:col-start-3 sm:row-start-1 sm:w-auto">
         {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-        {busy ? "Finding your location…" : "Save a place"}
+        {busy ? "Finding your location" : "Save a place"}
       </Button>
       <button
         type="button"

@@ -220,9 +220,9 @@ function UnlockedDriveOwnerShareCard({
 
   const statusLine =
     phase === "searching"
-      ? "Searching your Drive…"
+      ? "Searching your Drive"
       : phase === "sharing"
-        ? "Sharing…"
+        ? "Sharing"
         : view?.status === "shared"
           ? `Sharing requested for ${personName}.`
           : selectionExpired
@@ -260,7 +260,7 @@ function UnlockedDriveOwnerShareCard({
             Review the files, then tap Share.
           </HelperText>
           <Button data-consent-role="primary-action" size="prominent" disabled={phase !== "idle"} onClick={find}>
-            {phase === "searching" ? "Searching…" : view ? "Search again" : "Find files"}
+            {phase === "searching" ? "Searching" : view ? "Search again" : "Find files"}
           </Button>
         </>
       ) : null}
@@ -313,7 +313,7 @@ function UnlockedDriveOwnerShareCard({
           </HelperText>
           <Button data-consent-role="primary-action" size="prominent" disabled={phase !== "idle" || selectionExpired || selected.length === 0} onClick={share}>
             {phase === "sharing"
-              ? "Sharing…"
+              ? "Sharing"
               : selected.length === 1
                 ? "Share 1 file"
                 : `Share ${selected.length} files`}

@@ -145,7 +145,7 @@ export function useProfileVaultMethodsModel(ports: Ports) {
     const feedback = new Promise<boolean>((resolve, reject) => { resolveFeedback = resolve; rejectFeedback = reject; });
     void feedback.catch(() => undefined);
     let commitWasCurrent = false, suppressed = false;
-    const handle = toast.promise(feedback, { loading: "Updating unlock methods…", success, error: failure,
+    const handle = toast.promise(feedback, { loading: "Updating unlock methods", success, error: failure,
       isCurrent: () => !suppressed && latestAttempt.current === intent && (visitCurrent() || attempt.committed && commitWasCurrent &&
         surfaceVisit.active && surfaceVisit.enabled && surfaceVisit.userId === current.current.userId && current.current.active &&
         !!visit.owner && isValidatedAuthSessionOwnerCurrent(visit.owner)) });

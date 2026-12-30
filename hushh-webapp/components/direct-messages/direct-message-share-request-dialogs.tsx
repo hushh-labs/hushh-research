@@ -370,7 +370,7 @@ export function DirectMessageAnswerRequestDialog({
                 onClick={() => void handleSubmit()}
                 data-testid="dm-answer-request-submit"
               >
-                {submitting ? "Sending…" : "Send request"}
+                {submitting ? <span role="status">Sending</span> : "Send request"}
               </Button>
             }
           />
@@ -575,7 +575,7 @@ export function DirectMessageInfoRequestLauncher({
         </p>
       ) : loadingScopes ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Loading available information fields…
+          Loading available information fields
         </p>
       ) : loadError ? (
         <p role="alert" className="text-sm text-destructive">
@@ -881,7 +881,7 @@ export function DirectMessageLocationShareDialog({
               </p>
             ) : loadingRecipient ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Checking if {peerDisplayName} can receive your location…
+                Checking if {peerDisplayName} can receive your location
               </p>
             ) : !recipientReady ? (
               <p role="status" className="text-sm text-muted-foreground">
@@ -944,7 +944,7 @@ export function DirectMessageLocationShareDialog({
                 onClick={() => void handleSubmit()}
                 data-testid="dm-location-share-submit"
               >
-                {submitting ? "Sharing…" : "Share location"}
+                {submitting ? <span role="status">Sharing</span> : "Share location"}
               </Button>
             }
           />
@@ -1199,7 +1199,7 @@ export function DirectMessageWalletShareDialog({
               </p>
             ) : loadingCards ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Loading cards…
+                Loading cards
               </p>
             ) : shareableCards.length === 0 ? (
               <><p
@@ -1310,7 +1310,7 @@ export function DirectMessageWalletShareDialog({
                 onClick={() => void handleSubmit()}
                 data-testid="dm-wallet-share-submit"
               >
-                {submitting ? "Sharing…" : "Share card"}
+                {submitting ? <span role="status">Sharing</span> : "Share card"}
               </Button>
             }
           />

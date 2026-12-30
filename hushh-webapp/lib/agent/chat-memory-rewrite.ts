@@ -2,7 +2,7 @@
 import { ApiService } from "@/lib/services/api-service";
 import { ownerContentIsPrivate } from "@/lib/services/private-agent-specialist-chat";
 import { assertNoUnguardedSecrets } from "@/lib/pkm/secret-span-guard";
-import type { MemoryV2OwnerRequest } from "@/lib/pkm/memory-v2";
+import type { MemoryV2OwnerRequest, MemoryV2UpdateMode } from "@/lib/pkm/memory-v2";
 import type { ChatMemoryMessage, ChatMemoryRewrite, ChatMemorySession } from "./chat-memory-runtime";
 
 function readOwnerRequests(value: unknown): MemoryV2OwnerRequest[] {
@@ -18,7 +18,7 @@ export async function rewriteChatMemory(
     currentMarkdown: string; messages: ChatMemoryMessage[]; maxTokens: number; signal?: AbortSignal;
     /** v2: the paged one.memory.md.v2 document (Confidential Sandbox owners). */
     format?: "v1" | "v2";
-    mode?: "chat" | "edit" | "import";
+    mode?: MemoryV2UpdateMode;
   },
 ): Promise<ChatMemoryRewrite> {
   if (session.isCurrent && !session.isCurrent()) throw new Error("MEMORY_OWNER_CHANGED");

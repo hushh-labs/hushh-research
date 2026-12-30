@@ -82,7 +82,7 @@ export function PuppyChatMessage({ turn, live, stage, elapsedSeconds, machine, o
               <div data-agent-response-actions="inline" className="mt-1 flex min-w-0 items-center gap-2">
                 <ChatCopyButton text={turn.text} />
                 {turn.model ? (
-                  <span className="min-w-0 truncate text-[11px] text-[color:var(--one-chat-meta)]" data-testid="puppy-target"
+                  <span className="min-w-0 break-words text-[11px] text-[color:var(--one-chat-meta)]" data-testid="puppy-target"
                     title={`${turn.model} on ${machine}`}>{turn.model} on {machine}</span>
                 ) : null}
               </div>

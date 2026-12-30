@@ -105,7 +105,7 @@ export function CalendarMailReview({ readDay, request, zone, busy, onClose, onRe
 
   const answers = <>
     <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheet.pill} ${sheet.soft}`}
-      disabled={busy || saving} onClick={() => void done()}>{saving ? "Saving…" : "Mark done"}</MorphyButton>
+      disabled={busy || saving} onClick={() => void done()}>{saving ? "Saving" : "Mark done"}</MorphyButton>
     {request.meeting && source && !waiting && needsMail ? <>
       <span>{account ? "Reconnect Mail to send a proposal." : "Connect Mail to send a proposal."}</span>
       <ProfileConnectorsLink connectorId="gmail" onClick={onClose} className={`${sheet.pill} ${sheet.soft}`}>

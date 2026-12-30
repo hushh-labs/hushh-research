@@ -246,7 +246,7 @@ export function MailFollowupNextStep({
 
       <div className={styles.footer}>
         <button type="submit" className={styles.cta} disabled={!ready}>
-          {busy ? "Working…" : label}
+          {busy ? "Working" : label}
         </button>
         {onMarkDone || onDismiss ? (
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, width: "100%" }}>

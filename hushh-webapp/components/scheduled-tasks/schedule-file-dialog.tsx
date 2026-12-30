@@ -281,7 +281,7 @@ export function ScheduleFileDialog({
             ? `Time zone: ${approved.current?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone}. Approved access ends ${new Date(status.authorization_limit_at * 1000).toLocaleString()}.${repeat === "once" ? " This task expires 24 hours after its scheduled time." : " Only upcoming runs are scheduled after a pause."}`
             : status
               ? "Scheduling is not available on this pod yet."
-              : "Checking scheduling…"}
+              : "Checking scheduling"}
         </p>
         {message && (
           <p role="alert" className="text-sm text-destructive">
@@ -297,7 +297,7 @@ export function ScheduleFileDialog({
             disabled={busy || !when || !canConfirm || (repeat !== "once" && !ends)}
             onClick={() => void schedule()}
           >
-            {busy ? "Scheduling…" : unconfirmed ? "Retry same request" : "Confirm schedule"}
+            {busy ? "Scheduling" : unconfirmed ? "Retry same request" : "Confirm schedule"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -84,7 +84,7 @@ export function ConsentHistoryClearDialog({
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <ActionButton type="button" variant="danger" size="action" disabled={busy} onClick={() => void clear()}>
-            {busy ? "Clearing…" : "Clear history"}
+            {busy ? "Clearing" : "Clear history"}
           </ActionButton>
         </AlertDialogFooter>
       </TaskAlertDialogContent>

@@ -72,7 +72,7 @@ export function dispatchLocationComposerReply(params: {
   }
   if (resolved.pendingLock) {
     pendingLockRef.current = proposalId;
-    return { status: "handled", assistantText: "Checking Location…", immediate: false };
+    return { status: "handled", assistantText: "Checking Location", immediate: false };
   }
   return {
     status: "handled",
@@ -266,7 +266,7 @@ export function sanitizeHistoricalLocationText(text: string): string {
     .replace(/\s*Tap Stop (?:Save My Soul|SMS) alert[^.]*\.?/gi, "")
     .replace(/\s*Review [^.]+ below\.?/gi, "")
     .replace(/\s*Choose an option below or type a name\.?/gi, "")
-    .replace(/^(?:Checking Location…|Checking your (?:Save My Soul|SMS) alert…|Working on your (?:Save My Soul|SMS) request…|Opening Location setup…)$/gi, "")
+    .replace(/^(?:Checking Location…?|Checking your (?:Save My Soul|SMS) alert…?|Working on your (?:Save My Soul|SMS) request…?|Opening Location setup…?)$/gi, "")
     .trim();
   return cleaned;
 }

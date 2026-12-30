@@ -386,6 +386,13 @@ export async function writeEncryptedOwnerUiRecord<T>(input: {
         encodedPlaintext,
       );
       if (writeSeqByKey.get(recordKey) !== seq) return false;
+      const ciphertext = new Uint8Array(sealed);
+      const native = (ciphertext as { toBase64?: () => string }).toBase64;
+      if (typeof native !== "function" && ciphertext.byteLength >= 32 * 1024) {
+        encodedPlaintext.fill(0);
+        await whenIdle();
+        if (writeSeqByKey.get(recordKey) !== seq) return false;
+      }
       return await putStoredRecord(
         {
           recordKey,
@@ -393,7 +400,7 @@ export async function writeEncryptedOwnerUiRecord<T>(input: {
           namespace,
           updatedAt: input.updatedAt ?? Date.now(),
           ivB64: bytesToBase64(iv),
-          ciphertextB64: bytesToBase64(new Uint8Array(sealed)),
+          ciphertextB64: typeof native === "function" ? native.call(ciphertext) : bytesToBase64(ciphertext),
         },
         plaintextDigest,
       );

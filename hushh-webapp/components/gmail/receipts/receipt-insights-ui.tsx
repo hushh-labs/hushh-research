@@ -62,8 +62,7 @@ export function useNoticeInsights(rows: readonly RecentReceiptRow[]): NoticeSurf
   const checking = notice?.status === "checking";
   let caption: string | null = null;
   if (checked) {
-    if (checking) caption = "Checking for updates";
-    else if (failed) caption = saved?.checkedAt ? `Couldn’t update. From ${shortDate(saved.checkedAt.slice(0, 10))}.` : "Couldn’t update.";
+    if (failed) caption = saved?.checkedAt ? `Couldn’t update. From ${shortDate(saved.checkedAt.slice(0, 10))}.` : "Couldn’t update.";
     else if (saved?.checkedAt && Date.now() - Date.parse(saved.checkedAt) > 36 * 60 * 60 * 1000) caption = `Checked ${shortDate(saved.checkedAt.slice(0, 10))}`;
   } else if (visibleReceipts.length) {
     caption = checking ? "Checking your mailbox" : failed ? "Couldn’t check your mailbox. From your saved receipts." : "From your saved receipts";
@@ -368,7 +367,7 @@ function NoticeInsightReview({ insight, onClose }: { insight: ReceiptInsight; on
                   <li key={plan.domain} className="space-y-2 px-4 py-3" data-testid="insight-plan">
                     <div className="flex items-center justify-between gap-3">
                       <button type="button" onClick={() => setSource(evidence)} className="min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]">
-                        <span className="block truncate text-[14px] leading-[21px] font-semibold text-foreground">{plan.label}</span>
+                        <span className="block break-words text-[14px] leading-[21px] font-semibold text-foreground">{plan.label}</span>
                         <span className="block text-[12px] leading-[18px] text-muted-foreground">{formatMinor(plan.amountMinor, plan.currency)}{plan.period === "monthly" ? " a month" : plan.period === "yearly" ? " a year" : ""} · View email</span>
                       </button>
                       <div role="radiogroup" aria-label={`${plan.label}: keep or cancel`} className="flex shrink-0 overflow-hidden rounded-full border border-[color:var(--app-card-border-standard)]">
@@ -484,7 +483,7 @@ function ReceiptsInsightReview({
                     <li key={plan.key} className="space-y-2 px-4 py-3" data-testid="insight-plan">
                       <div className="flex items-center justify-between gap-3">
                         <button type="button" onClick={() => onOpenReceipt(plan.receiptKey)} className="min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]">
-                          <span className="block truncate text-[14px] leading-[21px] font-semibold text-foreground">{plan.label}</span>
+                          <span className="block break-words text-[14px] leading-[21px] font-semibold text-foreground">{plan.label}</span>
                           <span className="block text-[12px] leading-[18px] text-muted-foreground">{formatMinor(plan.minor, plan.currency)}{plan.monthlyMinor !== null ? " a month" : ""} · View receipt</span>
                         </button>
                         <div role="radiogroup" aria-label={`${plan.label}: keep or cancel`} className="flex shrink-0 overflow-hidden rounded-full border border-[color:var(--app-card-border-standard)]">
@@ -522,7 +521,7 @@ function ReceiptsInsightReview({
                   <li key={row.id}>
                     <button type="button" onClick={() => onOpenReceipt(row.primaryReceiptKey)} className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]">
                       <span className="min-w-0">
-                        <span className="block truncate text-[14px] leading-[21px] font-semibold text-foreground">{row.merchantName}</span>
+                        <span className="block break-words text-[14px] leading-[21px] font-semibold text-foreground">{row.merchantName}</span>
                         <span className="block text-[12px] leading-[18px] text-muted-foreground">{row.receiptDate ? parseReceiptDate(row.receiptDate).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "Date unknown"} · {row.status === "cancelled" || row.eventTimeline[0]?.eventKind === "cancellation" ? "Cancellation" : "Payment"}</span>
                       </span>
                       <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" />

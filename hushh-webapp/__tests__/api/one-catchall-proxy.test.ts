@@ -25,6 +25,83 @@ beforeEach(async () => {
   route = await import("../../app/api/one/[...path]/route");
 });
 
+describe("public Calendar booking proxy", () => {
+  const path = ["calendar", "booking", "public"];
+  const url = "http://localhost:3000/api/one/calendar/booking/public";
+  const capability = "Booking guest00000";
+
+  it.each(["GET", "POST", "DELETE"] as const)("keeps %s guest-only and preserves throttling without caching", async method => {
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ error: "Rate limit exceeded" }, {
+      status: 429, headers: { "Retry-After": "41", "Cache-Control": "public, max-age=300" },
+    }));
+    const query = method === "GET" ? "?time_zone=UTC&receipt_only=true" : "";
+    const body = method === "POST" ? JSON.stringify({ action: "hold", start_at: "2030-01-02T10:00:00Z" }).padEnd(24_000) : undefined;
+    const request = new NextRequest(url + query, {
+      method, body, headers: {
+        Authorization: capability, "Content-Type": "application/json", "X-Calendar-Hold": "hold_1",
+        "X-Hushh-Consent": "owner", "X-Hussh-Chat-Key": "owner-key", "X-Voice-Turn-Id": "turn", Cookie: "session=owner",
+      },
+    });
+    const response = await route[method](request, { params: Promise.resolve({ path }) });
+    expect(upstream).toHaveBeenCalledTimes(1);
+    const [destination, options] = upstream.mock.calls[0]!;
+    expect(destination).toBe("http://backend.test/api/one/calendar/booking/public" + query);
+    expect(options).toMatchObject({ method, body, cache: "no-store" });
+    const headers = new Headers(options?.headers);
+    expect(headers.get("authorization")).toBe(capability);
+    expect(headers.get("x-calendar-hold")).toBe(method === "DELETE" ? "hold_1" : null);
+    for (const name of ["x-hushh-consent", "x-hussh-chat-key", "x-voice-turn-id", "cookie"]) expect(headers.has(name)).toBe(false);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("41");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual({ error: "Rate limit exceeded" });
+  });
+
+  it("rejects a declared oversize body before reading it and cancels a chunked body at 24,001 bytes", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}));
+    const declared = new NextRequest(url, {
+      method: "POST", body: "{}", headers: { Authorization: capability, "Content-Length": "24001" },
+    });
+    const cancel = vi.fn();
+    const streamed = new NextRequest(url, {
+      method: "POST", duplex: "half", headers: { Authorization: capability },
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(23_999));
+          controller.enqueue(new TextEncoder().encode("é"));
+        },
+        cancel,
+      }),
+    });
+    for (const request of [declared, streamed]) {
+      const response = await route.POST(request, { params: Promise.resolve({ path }) });
+      expect(response.status).toBe(413);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(await response.json()).toEqual({ detail: "Booking request is too large." });
+    }
+    expect(declared.bodyUsed).toBe(false);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("keeps bearer credentials and larger owner payloads on the owner route", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({}));
+    const headers = { Authorization: "Bearer owner-fixture", "X-Hushh-Consent": "owner", "X-Calendar-Hold": "hold_1" };
+    await route.GET(new NextRequest(url, { headers }), { params: Promise.resolve({ path }) });
+    expect(new Headers(upstream.mock.calls[0]![1]?.headers).has("authorization")).toBe(false);
+    const body = JSON.stringify({ action: "workspace" }).padEnd(24_001);
+    await route.POST(new NextRequest("http://localhost:3000/api/one/calendar/booking/owner", { method: "POST", body, headers }),
+      { params: Promise.resolve({ path: ["calendar", "booking", "owner"] }) });
+    const owner = upstream.mock.calls[1]![1]!;
+    expect(owner.body).toBe(body);
+    expect(owner.cache).toBeUndefined();
+    const forwarded = new Headers(owner.headers);
+    expect(forwarded.get("authorization")).toBe("Bearer owner-fixture");
+    expect(forwarded.get("x-hushh-consent")).toBe("owner");
+    expect(forwarded.has("x-calendar-hold")).toBe(false);
+  });
+});
+
 describe("/api/one/[...path] proxy", () => {
   it.each([
     ["GET", "connections/requests/pending-card", true],

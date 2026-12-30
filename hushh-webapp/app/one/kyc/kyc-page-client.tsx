@@ -23,7 +23,7 @@ export default function OneKycPageClient() {
     if (!enabled) router.replace(ROUTES.ONE_HOME);
   }, [enabled, router]);
 
-  if (!enabled) return <RouteLoadingState label="Opening One…" />;
+  if (!enabled) return <RouteLoadingState label="Opening One" />;
 
   return (
     <CapabilityVaultPrerequisite capabilityLabel="KYC" routeKey={ROUTES.ONE_KYC}>

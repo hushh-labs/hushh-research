@@ -43,20 +43,20 @@ export function puppyStageLabel(
 ): string {
   switch (stage) {
     case "checking":
-      return "Getting ready…";
+      return "Getting ready";
     case "connecting":
-      if (elapsedSeconds < 3) return "Connecting…";
-      if (elapsedSeconds < 20) return `Waking your agent and ${machine}…`;
+      if (elapsedSeconds < 3) return "Connecting";
+      if (elapsedSeconds < 20) return `Waking your agent and ${machine}`;
       return "Still waking up. The first message after a break takes longer.";
     case "reading":
-      if (elapsedSeconds < 45) return "Reading your message…";
+      if (elapsedSeconds < 45) return "Reading your message";
       return `Still reading. Long chats take ${machine} a little longer.`;
     case "thinking":
-      return "Thinking…";
+      return "Thinking";
     case "answering":
-      return "Answering…";
+      return "Answering";
     case "stopping":
-      return "Stopping…";
+      return "Stopping";
   }
 }
 
@@ -67,7 +67,7 @@ export function puppyStageShowsElapsed(stage: PuppyTurnStage): boolean {
 
 /** "Thought for 8s" once the answer starts; "Thought for a moment" under a second. */
 export function puppyThoughtLabel(milliseconds: number | null): string {
-  if (milliseconds === null) return "Thinking…";
+  if (milliseconds === null) return "Thinking";
   const seconds = Math.round(milliseconds / 1000);
   return seconds < 1 ? "Thought for a moment" : `Thought for ${seconds}s`;
 }
@@ -211,7 +211,7 @@ export function puppyCatalogMessage(problem: PuppyCatalogProblem, machine: strin
   const Machine = capitalized(machine);
   const lead: Record<PuppyCatalogProblem, string> = {
     approval: approvalMessage(machine),
-    waking: remembered ? "Your agent is still waking up." : "Waking your agent… This can take a minute after a break.",
+    waking: remembered ? "Your agent is still waking up." : "Waking your agent. This can take a minute after a break.",
     "not-shared": remembered ? `${Machine} hasn't shared a fresh list yet.` : `${Machine} hasn't shared its models yet. Send a message to wake it.`,
     "no-model": noModelMessage(machine),
     offline: offlineMessage(machine),

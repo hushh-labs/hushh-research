@@ -510,7 +510,7 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
       return;
     }
     setLocating(true);
-    setLocationNote("Detecting your location…");
+    setLocationNote("Detecting your location");
     navigator.geolocation.getCurrentPosition(
       (position) => {
         if (!context.isCurrent()) return;
@@ -962,13 +962,13 @@ export function AdvisorRecommendations({
               onClick={controller.useDeviceLocation}
             >
               <MapPinIcon className="size-3.5" aria-hidden />
-              {controller.locating ? "Locating…" : "Use my location"}
+              {controller.locating ? "Locating" : "Use my location"}
             </ShellActionSurface>
           </div>
           <div className={styles.recommendLocationGrid}>
             <MorphyCombobox
               aria-label="Advisor country"
-              searchPlaceholder="Search country..."
+              searchPlaceholder="Search country"
               value={controller.country}
               onValueChange={(next) =>
                 controller.setCountry(next as AdvisorCountryCode)
@@ -1007,7 +1007,7 @@ export function AdvisorRecommendations({
         </SettingsGroup>
         {controller.busy ? (
           <p role="status" className="ui-text-helper-text">
-            Saving your choice…
+            Saving your choice
           </p>
         ) : null}
       </div>

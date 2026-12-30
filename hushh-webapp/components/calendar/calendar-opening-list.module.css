@@ -1,0 +1,107 @@
+.picker {
+  --art-ink: var(--s-ink);
+  --art-paper: var(--s-paper);
+  container: timesheet / inline-size;
+  display: grid;
+  align-content: start;
+  width: 100%;
+  min-width: 0;
+  gap: 8px;
+}
+.periods {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--parts), minmax(0, 1fr));
+  border-bottom: 1px solid var(--s-line);
+}
+.periods::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  width: calc(100% / var(--parts));
+  height: 2px;
+  border-radius: 2px;
+  background: var(--s-selected);
+  transform: translate3d(calc(var(--part) * 100%), 0, 0) scaleX(.78);
+  transition: transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+  pointer-events: none;
+}
+.picker .periods button, .single {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  min-height: 73px;
+  padding: 3px 0 11px;
+  border-radius: 8px;
+  color: var(--s-muted);
+  font-size: 12px;
+  font-weight: 540;
+  line-height: 16px;
+}
+.picker .periods button[aria-pressed=true] { color: var(--s-link); font-weight: 650; }
+.periods svg, .single svg {
+  width: min(100%, 84px);
+  height: auto;
+  transition: transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+}
+.periods [aria-pressed=false] svg { transform: scale(.91); }
+.periods span { white-space: nowrap; }
+.periods i { margin-left: 2px; font-size: 12px; font-style: normal; font-weight: 500; }
+.single { flex-direction: row; justify-content: start; gap: 10px; min-height: 44px; padding-block: 6px; }
+.single svg { width: min(33%, 98px); }
+.times {
+  display: grid;
+  align-content: start;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: 4px;
+}
+.picker .times button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  white-space: nowrap;
+  isolation: isolate;
+  font-size: 14px;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 630;
+  border-radius: 10px;
+}
+.times small { font-size: 12px; line-height: 14px; font-weight: 550; color: var(--s-muted); }
+.times button::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 3px 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--s-link) 5%, transparent);
+}
+.picker .times button[aria-pressed=true] { color: var(--s-on-selected); font-weight: 640; }
+.picker .times button[aria-pressed=true]::before { background: var(--s-selected); }
+.picker .times button[aria-pressed=true] small { color: inherit; font-weight: 550; }
+@container timesheet (max-width: 360px) {
+  .periods[data-count="4"] i { display: none; }
+  .times { column-gap: 4px; }
+}
+@container timesheet (max-width: 315px) {
+  .periods i { display: none; }
+  .times button span small { display: block; }
+  .times button:has(> small) span { display: flex; gap: 2px; font-size: 12px; }
+  .picker .periods button { gap: 2px; min-height: 56px; padding: 3px 0 6px; }
+}
+@media (hover: hover) {
+  .picker button:hover:not(:disabled,[aria-pressed=true]) { color: var(--s-link); }
+  .picker .times button:hover:not(:disabled,[aria-pressed=true])::before {
+    background: color-mix(in srgb, var(--s-link) 10%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .periods::after, .periods svg { transition: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .times { animation: settle var(--morphy-spring-default-duration) var(--morphy-spring-default-ease); }
+  @keyframes settle { from { transform: translateY(4px); opacity: .42; } to { transform: none; opacity: 1; } }
+}

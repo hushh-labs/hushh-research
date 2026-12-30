@@ -120,7 +120,7 @@ import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
 import { peekMarkdownMemory, peekMemoryProvenance } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
-import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
+import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE, refusedTurnMessage } from "@/lib/agent/managed-chat-run-errors";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError, sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
 import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
@@ -971,6 +971,16 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Portfolio upload",
     message: "Opening the portfolio upload card.",
     activity: "Opening portfolio upload",
+  },
+  show_save_login_card: {
+    label: "Save a login",
+    message: "Opening the secure login card.",
+    activity: "Opening secure login card",
+  },
+  show_share_login_card: {
+    label: "Send a login",
+    message: "Opening the secure send card.",
+    activity: "Opening secure send card",
   },
   show_stock_preview: {
     label: "Stock analysis preview",
@@ -2390,7 +2400,7 @@ export function formatAgentChatErrorMessage(message: string, code?: string): str
   }
   // The server's authored terminal errors (hushh_mcp/one_adk/run_errors.py)
   // carry a fixed, content-free message; keyed by code, never by that text.
-  const authored = managedChatRunErrorMessage(code);
+  const authored = managedChatRunErrorMessage(code) ?? refusedTurnMessage(message, code);
   if (authored) return authored;
   // AG-UI may deliver provider failures as an untyped RunErrorEvent when the
   // ADK bridge cannot preserve the backend error code. Recognize only the

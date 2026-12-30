@@ -175,20 +175,7 @@ export const ConnectionsService = {
   removeConnection: async () => ({}),
 };
 
-export const CACHE_KEYS = new Proxy(
-  {},
-  { get: (_target, key) => (...args: unknown[]) => `${String(key)}:${args.join(":")}` },
-);
-export const CACHE_TTL = { SHORT: 1, MEDIUM: 1, LONG: 1 };
-const cache = {
-  get: () => null,
-  peek: () => null,
-  set: noop,
-  invalidate: noop,
-  invalidatePattern: noop,
-  subscribe: () => noop,
-};
-export const CacheService = { getInstance: () => cache };
+export * from "../../lib/services/cache-service";
 export const CacheSyncService = new Proxy({}, { get: () => noop });
 
 /** The Circles tab owns the circles read; its answer arrives on its own clock. */

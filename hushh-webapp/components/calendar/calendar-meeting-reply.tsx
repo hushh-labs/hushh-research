@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   answerMeeting, MailNotConnectedError, noteState, replyNote, sendReplyNote, type MeetingAnswer, type MeetingTarget, type NoteState,
 } from "@/lib/calendar/calendar-meeting-reply";
+import { MeetingReplyRow } from "./calendar-meeting-parts";
 import styles from "./calendar-meeting-reply.module.css";
 
 const ANSWERS: { value: MeetingAnswer; label: string }[] = [
@@ -95,13 +96,10 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
   };
 
   return <section className={styles.reply} aria-label="Your reply" data-calendar-reply>
-    <div className={styles.row}>
-      <span>Going?</span>
-      <div className={styles.segments} role="radiogroup" aria-label="Going?">
-        {ANSWERS.map(option => <button key={option.value} type="button" role="radio" aria-checked={answer === option.value}
-          disabled={disabled || saving || sending === "sending"} onClick={() => void choose(option.value)}>{option.label}</button>)}
-      </div>
-    </div>
+    <MeetingReplyRow>
+      {ANSWERS.map(option => <button key={option.value} type="button" role="radio" aria-checked={answer === option.value}
+        disabled={disabled || saving || sending === "sending"} onClick={() => void choose(option.value)}>{option.label}</button>)}
+    </MeetingReplyRow>
     {error ? <p className={styles.error} role="alert">{error}</p> : null}
     {draft && to ? <div className={styles.note}>
       <p className={styles.to}>To: {to}</p>
@@ -115,7 +113,7 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
         <div className={styles.actions}>
           <button type="button" className={styles.quiet} disabled={sending === "sending"} onClick={() => setDraft(null)}>Not now</button>
           <button type="button" className={styles.send} disabled={sending === "sending" || saving || !draft.body.trim()} onClick={() => void send()}>
-            {sending === "sending" ? "Sending…" : "Send"}
+            {sending === "sending" ? "Sending" : "Send"}
           </button>
         </div>
       </>}

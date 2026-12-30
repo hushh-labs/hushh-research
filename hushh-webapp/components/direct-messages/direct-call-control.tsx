@@ -143,7 +143,7 @@ export function DirectCallControl(props: Props) {
           <Button onClick={() => setView(previous => ({ ...previous, error: null }))}>Close</Button>
         </> : <>
           <DialogHeader><DialogTitle>{view.call?.peerDisplayName || (view.call?.conversationId === props.conversationId ? props.peerName : "Voice call")}</DialogTitle>
-            <DialogDescription>{view.mediaConnected ? "Connected" : view.call?.state === "ringing" ? view.call.isCaller ? "Calling..." : "Incoming voice call" : "Connecting..."}</DialogDescription>
+            <DialogDescription role="status">{view.mediaConnected ? "Connected" : view.call?.state === "ringing" ? view.call.isCaller ? "Calling" : "Incoming voice call" : "Connecting"}</DialogDescription>
           </DialogHeader>
           <p className="text-xs text-muted-foreground" data-one-type-role="caption">Encrypted audio / Private relay</p>
           {!view.call?.isCaller && view.call?.state === "ringing" ? <Button disabled={busy} onClick={() => {

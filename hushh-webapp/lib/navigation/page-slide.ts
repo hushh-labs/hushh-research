@@ -96,15 +96,26 @@ function revealTab(deck: HTMLElement, tab: string): Under | null {
     : [];
   // An empty pane was never opened, so there is no page to show.
   if (!pane || !scroller || asleep.length === 0) return null;
-  for (const node of asleep) node.style.removeProperty("display");
+  // A background Activity commit can hide the same sheet again during the drag.
+  const show = () => {
+    for (const node of asleep) {
+      if (node.style.display === "none") node.style.removeProperty("display");
+    }
+  };
+  const observer = new MutationObserver(() => {
+    if (deck.hidden && pane.hidden && pane.isConnected) show();
+  });
+  show();
+  for (const node of asleep) observer.observe(node, { attributes: true, attributeFilter: ["style"] });
   pane.dataset.pageSlideUnder = tab;
-  const restoreDeck = force(deck, { display: "block" });
+  const restoreDeck = force(deck, { display: "block", "content-visibility": "visible" });
   const restorePane = force(pane, { display: "flex", visibility: "visible", "content-visibility": "visible" });
   const top = Number(scroller.dataset.retainedScrollTop);
   if (top > 0) scroller.scrollTop = top;
   return {
     layer: deck,
     settle() {
+      observer.disconnect();
       delete pane.dataset.pageSlideUnder;
       restoreDeck();
       restorePane();
@@ -288,6 +299,10 @@ export function openPageSlide(href: string): PageSlide | null {
       run(width, Math.max(0, velocity), () => {
         if (phase !== "leaving") return;
         phase = "left";
+        // Focus leaves with the page. Lost while React takes the page apart, it
+        // makes the browser restyle the half finished swap.
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && (page.contains(focused) || bar?.contains(focused))) focused.blur();
         timer = window.setTimeout(() => { if (phase === "left") { phase = "returning"; run(0, 0, close); } }, ROUTE_WAIT_MS);
         if (leave() === false) { window.clearTimeout(timer); phase = "returning"; run(0, 0, close); }
       });

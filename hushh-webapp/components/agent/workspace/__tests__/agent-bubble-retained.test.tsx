@@ -6,6 +6,7 @@ import * as preview from "@/components/files/files-media-preview-sheet";
 import * as attachments from "@/lib/agent/chat-attachments";
 import { applyA2uiMessage } from "@/lib/a2ui/surface-store";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { dismissTopmostOverlay, unwindBackLayer } from "@/lib/navigation/back-layers";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { AgentBubble } from "../agent-bubble";
 import * as muse from "../muse-reply-blocks";
@@ -195,4 +196,73 @@ it("opens the draft and deliverable on first tap and passes cleared payloads on 
     fireEvent.click(close);
     expect(media.mock.calls.at(-1)?.[0].target).toBeNull();
   }
+});
+
+it.each([
+  ["the empty space beside the menu", (layer: HTMLElement) => fireEvent.click(within(layer).getByRole("dialog"))],
+  ["the message shown above it", (layer: HTMLElement) => fireEvent.click(within(layer).getByText(question.text))],
+  ["a second right click outside", (layer: HTMLElement) => fireEvent.contextMenu(layer)],
+  ["the wheel", (layer: HTMLElement) => fireEvent.wheel(layer)],
+  ["a drag outside", (layer: HTMLElement) => {
+    fireEvent.touchStart(layer, { touches: [{ clientX: 20, clientY: 300 }] });
+    fireEvent.touchMove(layer, { touches: [{ clientX: 20, clientY: 340 }] });
+  }],
+  ["back", () => { act(() => { expect(unwindBackLayer(window.location.pathname)).toBe(true); }); }],
+  ["Android back", () => { act(() => { expect(dismissTopmostOverlay()).toBe(true); }); }],
+])("closes the message menu on %s", (_name, dismiss) => {
+  const pressed = vi.fn();
+  const { layer } = openMessageActions(true);
+  document.body.addEventListener("click", pressed);
+  dismiss(layer);
+  expect(layer).not.toBeInTheDocument();
+  // Nothing outside the layer was the target of that tap.
+  for (const [event] of pressed.mock.calls) expect(layer.contains(event.target as Node)).toBe(true);
+  document.body.removeEventListener("click", pressed);
+  expect(unwindBackLayer(window.location.pathname)).toBe(false);
+});
+
+it("stays open for a tap on the menu card itself and for a finger that barely moves", () => {
+  const { layer } = openMessageActions(true);
+  fireEvent.click(layer.querySelector("[data-message-actions-card]")!);
+  fireEvent.touchStart(layer, { touches: [{ clientX: 20, clientY: 300 }] });
+  fireEvent.touchMove(layer, { touches: [{ clientX: 24, clientY: 305 }] });
+  expect(layer).toBeInTheDocument();
+});
+
+it("shows the row only where asked and keeps every action of an older message in its menu", () => {
+  const rate = vi.fn();
+  const remove = vi.fn();
+  const actions = { conversationId: "thread", onReplyMessage: vi.fn(), onDeleteMessage: remove };
+  const { rerender } = render(<AgentBubble message={answer} actionRow {...actions} onRate={rate} />);
+  expect(screen.getByTestId("agent-message-response-actions")).toBeInTheDocument();
+  expect(screen.queryByTestId("agent-message-open-actions")).toBeNull();
+  rerender(<AgentBubble message={answer} actionRow={false} {...actions} onRate={rate} />);
+  expect(screen.queryByTestId("agent-message-response-actions")).toBeNull();
+  // The same menu press and hold opens, reached by keyboard or a screen reader.
+  const open = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Actions for One's reply" }));
+    return within(screen.getByRole("dialog", { name: "Message actions" }));
+  };
+  const menu = open();
+  for (const name of [/^Reply/, /^Copy/, /^Like/, /^Dislike/, /^Delete/]) {
+    expect(menu.getByRole("button", { name })).toBeVisible();
+  }
+  fireEvent.click(menu.getByRole("button", { name: /^Like/ }));
+  expect(rate).toHaveBeenCalledWith("up");
+  if (screen.queryByRole("dialog")) fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.click(open().getByRole("button", { name: /^Delete/ }));
+  expect(remove).toHaveBeenCalled();
+});
+
+it("opens the menu by right click on a computer, and leaves selected text to the browser", () => {
+  const media = window.matchMedia("all");
+  vi.stubGlobal("matchMedia", (query: string) => ({ ...media, media: query, matches: false }));
+  render(<AgentBubble message={question} actionRow={false} onDeleteMessage={vi.fn()} />);
+  const text = screen.getByText(question.text);
+  const selection = vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "Draft" } as Selection);
+  expect(fireEvent.contextMenu(text)).toBe(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  selection.mockReturnValue({ toString: () => "" } as Selection);
+  expect(fireEvent.contextMenu(text)).toBe(false);
+  expect(screen.getByRole("dialog", { name: "Message actions" })).toBeVisible();
 });

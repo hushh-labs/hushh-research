@@ -385,7 +385,7 @@ export function AskForLocationFlow({
               fromContacts={person.fromContacts}
             />
             <div className="min-w-0 flex-1">
-              <p className="ui-text-row-label-emphasized truncate">
+              <p className="ui-text-row-label-emphasized break-words">
                 {person.name}
               </p>
               <p className={MUTED_TEXT}>Connected</p>

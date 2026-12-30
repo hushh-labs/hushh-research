@@ -174,8 +174,8 @@ export function ProfileBasedPicksList({
                 <div className="flex min-w-0 items-center gap-3">
                   <SymbolAvatar symbol={pick.symbol} name={pick.company_name} size="md" loading="eager" />
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium leading-tight">{pick.company_name}</p>
-                    <p className="truncate text-xs font-medium text-muted-foreground">
+                    <p className="break-words text-sm font-medium leading-tight">{pick.company_name}</p>
+                    <p className="break-words text-xs font-medium text-muted-foreground">
                       {pick.symbol}
                       {resolveEquitySector({ symbol: pick.symbol, name: pick.company_name, holdingSector: pick.sector })
                         ? ` • ${resolveEquitySector({ symbol: pick.symbol, name: pick.company_name, holdingSector: pick.sector })}`

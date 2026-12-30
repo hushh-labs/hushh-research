@@ -6,6 +6,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { drawFollowups } from "../utils/followups-page";
 import { PrivateMailOverview } from "@/components/gmail/private-mail-overview";
 import type { AttentionItem } from "@/lib/mail/mail-brief-client";
 import type { CardActions } from "@/components/gmail/mail-card-menu";
@@ -17,6 +18,7 @@ const service = vi.hoisted(() => ({
   open: vi.fn(),
   conversation: vi.fn(),
   draftAhead: vi.fn(),
+  blankReply: vi.fn(),
   conversationRows: vi.fn(),
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: service }));
@@ -25,6 +27,7 @@ const session = vi.hoisted(() => ({
   briefUpdating: false,
   briefError: false,
   retryBrief: vi.fn(),
+  retryMailbox: vi.fn(),
   recentRows: undefined,
   recentScope: "scope",
   rememberRecent: () => undefined,
@@ -660,6 +663,24 @@ describe("All Mail", () => {
     expect(screen.queryByText("Nothing waiting")).toBeNull();
   });
 
+  it("keeps the healthy brief and retries only the other mailbox when its saved copy cannot refresh", async () => {
+    Object.assign(session, {
+      viewAll: true,
+      lanes: [
+        lane(mailbox, brief([card("a_card", "routine")])),
+        lane(second, brief([]), { error: "no_credit" }),
+      ],
+    });
+    mount();
+    await screen.findByTestId("brief-stub");
+    const row = screen.getByTestId("mailbox-status");
+    expect(row).toHaveTextContent(/no credit/i);
+    expect(row).toHaveTextContent(second.email!);
+    fireEvent.click(within(row).getByRole("button", { name: "Try again" }));
+    expect(session.retryMailbox).toHaveBeenCalledWith(second.accountId);
+    expect((panel.props as unknown as { attention: unknown[] }).attention).toHaveLength(1);
+  });
+
   it("shows a mailbox that failed without hiding the others, and a mailbox just connected shows its board", async () => {
     Object.assign(session, {
       viewAll: true,
@@ -717,4 +738,45 @@ describe("Overview Delete email", () => {
     expect(session.retryBrief).toHaveBeenCalledOnce();
     expect(decide).not.toHaveBeenCalled();
   });
+});
+
+it("keeps a typed reply to a tracked conversation when Tasks fails and recovers", async () => {
+  const real = await vi.importActual<typeof import("@/components/gmail/mail-composer")>("@/components/gmail/mail-composer");
+  const editor = vi.spyOn(await import("@/components/gmail/mail-composer"), "MailComposer").mockImplementation(real.MailComposer);
+  const brief = vi.spyOn(await import("@/components/gmail/mail-brief-panel"), "MailBriefPanel")
+    .mockImplementation(({ followups }) => followups ? drawFollowups(followups) : null);
+  const item = {
+    account: mailbox.accountId, connection: mailbox.credentialId, key: "a".repeat(64),
+    source_kind: "mail_thread", source: source("one"), thread: source("thread"),
+    title: "Approve estimate", participant: "Vendor", debtor: "vendor@example.test", waiting_on: "owner",
+    fulfilment: "Approval", quote: "Please approve.", document: null, promised_wording: null,
+  };
+  const saved = { tasks: [{ id: item.key, title: item.title, status: "pending", revision: 1, sourceAgent: "gmail", mailFollowup: item }] };
+  service.blankReply.mockResolvedValue({ to: item.debtor, subject: "Re: Estimate", replyAllCc: [] });
+  const tree = () => <PrivateMailOverview mailbox={mailbox} view="followups" onReconnect={vi.fn()} onUnlock={vi.fn()} />;
+  const original = { ...session };
+  try {
+    Object.assign(session, { viewAll: false, brief: undefined, savedTasks: Promise.resolve(saved), decisionsReady: true });
+    const view = render(tree());
+    fireEvent.keyDown(await screen.findByRole("button", { name: /^Actions for/ }), { key: "Enter" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "View conversation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reply to " + opened.sender }));
+    const field = await screen.findByLabelText("Message");
+    fireEvent.change(field, { target: { value: "I can confirm on Friday." } });
+    expect(field).toHaveValue("I can confirm on Friday.");
+
+    const failed = Promise.reject(new Error("Tasks offline"));
+    void failed.catch(() => {});
+    Object.assign(session, { savedTasks: failed, decisionsReady: false, decisionsFailed: true });
+    await act(async () => view.rerender(tree()));
+    expect(screen.getByLabelText("Message")).toHaveValue("I can confirm on Friday.");
+
+    Object.assign(session, { savedTasks: Promise.resolve(saved), decisionsReady: true, decisionsFailed: false });
+    await act(async () => view.rerender(tree()));
+    expect(screen.getByLabelText("Message")).toHaveValue("I can confirm on Friday.");
+  } finally {
+    Object.assign(session, { savedTasks: undefined, decisionsReady: undefined, decisionsFailed: false }, original);
+    brief.mockRestore();
+    editor.mockRestore();
+  }
 });

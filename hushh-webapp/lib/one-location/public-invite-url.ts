@@ -62,54 +62,22 @@ export function publicInviteUrlLabel(value: string): string {
   return new URL(canonical, origin).toString();
 }
 
-/**
- * Short display form of a public live-location link for owner-facing UI.
- *
- * Keeps the origin and `/view/<slug-prefix>..` readable without exposing the
- * long opaque token string visually; copy/share/href actions still receive the
- * full canonical URL from `publicInviteUrlLabel`.
- */
-export function formatPublicInviteDisplayUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return "";
-  const viewMatch = trimmed.match(/^(https?:\/\/[^?#]+\/view\/)([^/?#]+)/i);
-  if (viewMatch) {
-    const prefix = viewMatch[1]!;
-    const slug = viewMatch[2]!;
-    const dotIndex = slug.indexOf(".");
-    const visibleSlug = dotIndex > 0 ? slug.slice(0, dotIndex) : slug.slice(0, 10);
-    return `${prefix}${visibleSlug}..`;
+/** Keep bearer tokens out of the visible label. Copy and share use the original URL. */
+function inviteLabel(rawUrl: string, label: string): string {
+  const url = rawUrl.trim();
+  if (!url) return "";
+  try {
+    const { host, protocol } = new URL(url);
+    return host && (protocol === "https:" || protocol === "http:") ? `${label} · ${host}` : label;
+  } catch {
+    return label;
   }
-  const relativeViewMatch = trimmed.match(/^(\/one\/location\/view\/)([^/?#]+)/i);
-  if (relativeViewMatch) {
-    const prefix = relativeViewMatch[1]!;
-    const slug = relativeViewMatch[2]!;
-    const dotIndex = slug.indexOf(".");
-    const visibleSlug = dotIndex > 0 ? slug.slice(0, dotIndex) : slug.slice(0, 10);
-    return `${prefix}${visibleSlug}..`;
-  }
-  return trimmed.length > 56 ? `${trimmed.slice(0, 54)}..` : trimmed;
 }
 
-/**
- * Short display form of a one-time connection invite link for owner-facing UI.
- * Keeps the origin and path readable without exposing the full opaque token;
- * Copy/Share still hand over the full URL.
- */
+export function formatPublicInviteDisplayUrl(rawUrl: string): string {
+  return inviteLabel(rawUrl, "Live location");
+}
+
 export function formatCircleInviteDisplayUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return "";
-  const inviteMatch = trimmed.match(/^(https?:\/\/[^?#]+\/invite\/)([^/?#]+)/i);
-  if (inviteMatch) {
-    const prefix = inviteMatch[1]!;
-    const token = inviteMatch[2]!;
-    return `${prefix}${token.slice(0, 8)}..`;
-  }
-  const relativeMatch = trimmed.match(/^(\/one\/location\/invite\/)([^/?#]+)/i);
-  if (relativeMatch) {
-    const prefix = relativeMatch[1]!;
-    const token = relativeMatch[2]!;
-    return `${prefix}${token.slice(0, 8)}..`;
-  }
-  return trimmed.length > 56 ? `${trimmed.slice(0, 54)}..` : trimmed;
+  return inviteLabel(rawUrl, "Invitation");
 }

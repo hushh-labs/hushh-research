@@ -420,7 +420,7 @@ function walkValue(
    * places downstream that used to try.
    */
   displayPath: string[],
-  metadataPaths?: Map<string, { path: string; defaultLabel: string }>,
+  metadataPaths?: Map<string, { path: string; displayPath: string }>,
   concretePath: string[] = path,
   concreteDisplayPath: string[] = displayPath
 ): void {
@@ -430,27 +430,28 @@ function walkValue(
 
   const pathKey = joinPath(path);
   if (pathKey) {
-    metadataPaths?.set(joinPath(concretePath), {
-      path: pathKey, defaultLabel: titleizePath(joinPath(concreteDisplayPath)),
-    });
+    const concreteKey = joinPath(concretePath);
+    if (concreteKey !== pathKey) {
+      metadataPaths?.set(concreteKey, { path: pathKey, displayPath: joinPath(concreteDisplayPath) });
+    }
     const rawSegment = displayPath[displayPath.length - 1] ?? "";
     const isArray = Array.isArray(value);
     const isObject =
       !!value && typeof value === "object" && !isArray;
-    const sensitivityLabel = inferSensitivityLabel(pathKey, joinPath(concretePath), value);
+    const sensitivityLabel = inferSensitivityLabel(pathKey, concreteKey, value);
     const pathType: PathDescriptor["path_type"] = isArray ? "array" : isObject ? "object" : "leaf";
+    const existingDescriptor = descriptors.get(pathKey);
     const nextDescriptor: PathDescriptor = {
       json_path: pathKey,
       parent_path: path.length > 1 ? joinPath(path.slice(0, -1)) : null,
       path_type: pathType,
       exposure_eligibility: isExternalizablePath(pathKey, pathType, value),
       display_segment: SYNTHETIC_SEGMENTS.has(rawSegment) ? null : rawSegment || null,
-      consent_label: titleizePath(joinPath(displayPath)),
+      consent_label: existingDescriptor?.consent_label || titleizePath(joinPath(displayPath)),
       sensitivity_label: sensitivityLabel,
       segment_id: path[0] || "root",
       source_agent: "pkm_structure_agent",
     };
-    const existingDescriptor = descriptors.get(pathKey);
     if (!existingDescriptor) {
       descriptors.set(pathKey, nextDescriptor);
     } else if (existingDescriptor.path_type !== nextDescriptor.path_type) {
@@ -481,7 +482,7 @@ function walkValue(
         ...existingDescriptor,
         exposure_eligibility:
           existingDescriptor.exposure_eligibility || nextDescriptor.exposure_eligibility,
-        consent_label: existingDescriptor.consent_label || nextDescriptor.consent_label,
+        consent_label: nextDescriptor.consent_label,
         sensitivity_label:
           existingDescriptor.sensitivity_label || nextDescriptor.sensitivity_label,
       });
@@ -572,7 +573,7 @@ export function buildPersonalKnowledgeModelStructureArtifacts(params: {
 } {
   const normalizedDomain = normalizePathSegment(params.domain) || "general";
   const descriptors = new Map<string, PathDescriptor>();
-  const metadataPaths = new Map<string, { path: string; defaultLabel: string }>();
+  const metadataPaths = new Map<string, { path: string; displayPath: string }>();
   walkValue(params.domainData, [], descriptors, [], metadataPaths);
 
   const resolveMetadataPath = (path: string) => descriptors.get(path)
@@ -605,7 +606,8 @@ export function buildPersonalKnowledgeModelStructureArtifacts(params: {
         const value = source[field];
         if (field === "consent_label" && target.json_path !== source.json_path
           && typeof value === "string" && value.trim()) {
-          if (value.trim() !== metadataPaths.get(source.json_path)?.defaultLabel) {
+          const concrete = metadataPaths.get(source.json_path);
+          if (!concrete || value.trim() !== titleizePath(concrete.displayPath)) {
             throw new PkmMetadataReviewRequired();
           }
           // A concrete default title is not a collection label. Preserve the

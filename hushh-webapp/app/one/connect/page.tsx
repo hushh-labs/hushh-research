@@ -5,7 +5,7 @@ import { RouteSuspenseFallback } from "@/components/system/route-suspense-fallba
 
 export default function ConnectPage() {
   return (
-    <Suspense fallback={<RouteSuspenseFallback label="Loading Connect…" />}>
+    <Suspense fallback={<RouteSuspenseFallback label="Loading Connect" />}>
       <ConnectPageClient />
     </Suspense>
   );

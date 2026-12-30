@@ -287,6 +287,7 @@ vi.mock("@/lib/feed/use-feed-live-refresh", async (importOriginal) => ({
 vi.mock("@/lib/services/cache-service", () => ({
   CacheService: {
     getInstance: () => ({
+      invalidatePattern: vi.fn(),
       peek: (key: string) => mocks.snapshots.get(key) ?? null,
       subscribe: vi.fn(
         (
@@ -303,6 +304,7 @@ vi.mock("@/lib/services/cache-service", () => ({
     }),
   },
   CACHE_KEYS: {
+    PKM_METADATA: (userId: string) => `pkm_metadata_${userId}`,
     CONSENT_CENTER_LIST: (...parts: unknown[]) => `list:${parts.join(":")}`,
     CONSENT_CENTER_SUMMARY: (...parts: unknown[]) =>
       `summary:${parts.join(":")}`,
@@ -848,7 +850,7 @@ describe("ConsentCenterPage requestId deep links", () => {
 
     mocks.search = "tab=pending&requestId=ie_0123456789abcdef0123";
     view.rerender(<ConsentCenterPage />);
-    expect(screen.getByText("Loading request details…")).toBeVisible();
+    expect(screen.getByText("Loading request details")).toBeVisible();
     expect(screen.getByLabelText("Close detail panel")).toBeVisible();
 
     const id = "22222222-2222-4222-8222-222222222222";
@@ -865,7 +867,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     const ConsentCenterPage = await coldAccessPage("dismiss");
     mocks.search = "tab=pending&requestId=ie_0123456789abcdef0123";
     render(<ConsentCenterPage />);
-    expect(screen.getByText("Loading request details…")).toBeVisible();
+    expect(screen.getByText("Loading request details")).toBeVisible();
     fireEvent.click(screen.getByLabelText("Close detail panel"));
     await waitFor(() => expect(mocks.loadExchange).toHaveBeenCalled());
     expect(screen.queryByTestId("exchange-envelope-panel")).toBeNull();
@@ -880,7 +882,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     mocks.search = "tab=pending&requestId=ie_0123456789abcdef0123";
     render(<ConsentCenterPage />);
     const dialog = screen.getByRole("dialog", { name: "Shared information" });
-    expect(within(dialog).getByText("Loading request details…")).toBeVisible();
+    expect(within(dialog).getByText("Loading request details")).toBeVisible();
     fireEvent.click(await within(dialog).findByRole("button", { name: "Retry" }));
     expect(await within(dialog).findByTestId("exchange-envelope-panel")).toHaveTextContent("ie_0123456789abcdef0123");
     expect(mocks.handleApprove).not.toHaveBeenCalled();
@@ -898,7 +900,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     mocks.search = "tab=pending&requestId=ie_abcdef0123456789abcd";
     render(
       <Profiler id="reopen" onRender={() => {
-        loading.push(!!screen.queryByText("Loading request details…"));
+        loading.push(!!screen.queryByText("Loading request details"));
       }}>
         <ConsentCenterPage />
       </Profiler>,
@@ -1122,7 +1124,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(frames).toContain(false);
     expect(frames).not.toContain(true);
     const dialog = screen.getByRole("dialog", { name: "Request scope" });
-    expect(within(dialog).getByText("Loading request details…")).toBeVisible();
+    expect(within(dialog).getByText("Loading request details")).toBeVisible();
     expect(await within(dialog).findByTestId("answer-request-card")).toHaveTextContent(id);
     expect(dialog).toBeVisible();
     await act(async () => { release(); await pending; });
@@ -1716,7 +1718,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     render(<ConsentCenterPage />);
 
     const allowButton = (await screen.findByRole("button", {
-      name: "Allowing…",
+      name: "Allowing",
     })) as HTMLButtonElement;
     expect(allowButton.disabled).toBe(true);
     expect(
@@ -2190,7 +2192,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     const refresh = screen.getByRole("button", { name: "Refresh Access" });
     expect(refresh).toBeDisabled();
     expect(refresh.querySelector(".animate-spin")).toBeNull();
-    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.queryByText("Loading")).toBeNull();
     for (const name of ["Allow", "Decline"]) {
       const button = within(row).getByRole("button", { name });
       expect(button).toBeDisabled();
@@ -2282,7 +2284,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     );
     expect(firstRow?.isConnected).toBe(true);
     expect(secondRow?.isConnected).toBe(true);
-    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.queryByText("Loading")).toBeNull();
     expect(screen.queryByText("No requests need your review.")).toBeNull();
 
     await act(async () => {
@@ -3153,7 +3155,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     render(<ConsentCenterPage />);
 
     const revokeButton = (await screen.findByRole("button", {
-      name: "Stopping…",
+      name: "Stopping",
     })) as HTMLButtonElement;
     expect(revokeButton.disabled).toBe(true);
   });

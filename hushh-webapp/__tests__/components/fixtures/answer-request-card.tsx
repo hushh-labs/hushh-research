@@ -42,6 +42,7 @@ vi.mock("@/lib/vault/vault-context", async () => {
   };
 });
 vi.mock("@/lib/vault/session-epoch", () => ({
+  snapshotVaultUnlockGeneration: () => 1,
   snapshotVaultSessionEpoch: () => m.epoch,
   isVaultSessionEpochCurrent: (epoch: number) => epoch === m.epoch,
   subscribeVaultSessionEpoch: (listener: () => void) => { m.vaultListeners.add(listener); return () => { m.vaultListeners.delete(listener); }; },

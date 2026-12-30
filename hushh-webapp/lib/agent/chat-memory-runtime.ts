@@ -27,7 +27,8 @@ export type ChatMemoryRewriteInput = {
   currentMarkdown: string; messages: ChatMemoryMessage[]; maxTokens: number;
   signal?: AbortSignal;
   format?: "v1" | "v2";
-  mode?: MemoryV2UpdateMode;
+  /** The Feed page backfill calls the writer directly, never through this runtime. */
+  mode?: Exclude<MemoryV2UpdateMode, "feed">;
 };
 export type ChatMemoryFormat = "v1" | "v2";
 export type ChatMemoryRewrite = { markdown: string; ownerRequests?: MemoryV2OwnerRequest[] };
@@ -266,7 +267,7 @@ export function createChatMemoryRuntime(deps: {
     }, () => "prepared");
   }
 
-  function commitMemory(source: MemoryV2UpdateMode, count: number, write: Parameters<typeof replaceChatMarkdownMemory>[0]) {
+  function commitMemory(source: Exclude<MemoryV2UpdateMode, "feed">, count: number, write: Parameters<typeof replaceChatMarkdownMemory>[0]) {
     return measureMemoryOperation("commit", source, count, () => replaceChatMarkdownMemory(write),
       result => result.conflict ? "conflict" : !result.success ? "failed"
         : write.markdown.trim() === write.expectedMarkdown.trim() ? "unchanged" : "saved");

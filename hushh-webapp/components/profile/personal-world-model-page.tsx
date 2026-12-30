@@ -181,7 +181,7 @@ function statusCopy(input: {
   const { result, found, undecided, saved } = input;
   if (!input.ready) {
     if (input.loading)
-      return { kind: "loading", title: "Opening your profile…", body: "This only takes a moment." };
+      return { kind: "loading", title: "Opening your profile", body: "This only takes a moment." };
     if (input.sessionVerificationRequired)
       return { kind: "loading", title: "Reconnect your account", body: "Then your model opens here." };
     return {
@@ -193,7 +193,7 @@ function statusCopy(input: {
   if (input.retrying)
     return {
       kind: "checking",
-      title: "Retrying research…",
+      title: "Retrying research",
       body: input.checkpoint
         ? "Checking the last research checkpoint."
         : "Connecting to the research service.",
@@ -237,7 +237,7 @@ function statusCopy(input: {
     };
   // Before the app-level reader attaches, or before its first read lands.
   if (!input.mounted || !result)
-    return { kind: "checking", title: "Checking your model…", body: "This only takes a moment." };
+    return { kind: "checking", title: "Checking your model", body: "This only takes a moment." };
   switch (result.status) {
     case "pending":
     case "paused":
@@ -273,7 +273,7 @@ function statusCopy(input: {
       };
   }
   if (!input.memoryReady)
-    return { kind: "checking", title: "Checking your model…", body: "This only takes a moment." };
+    return { kind: "checking", title: "Checking your model", body: "This only takes a moment." };
   if (undecided > 0)
     return {
       kind: "ready",
@@ -1113,7 +1113,7 @@ function WorldModelPageView({ model, embedded = false, onManageDetails, onOpenAc
                     key={fact.id}
                     testId="pwm-sourced-row"
                     title={
-                      <span className="line-clamp-2 [overflow-wrap:anywhere]">
+                      <span className="break-words">
                         {fact.statement}
                       </span>
                     }

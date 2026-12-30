@@ -16,7 +16,7 @@ import { useProfilePanePresentation } from "@/lib/navigation/use-profile-pane-pr
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { useMemoryCommerceSummary, type MemoryCommerceSummaryModel } from "./memory-commerce-summary";
 import { usePkmSharingExpansion, type PkmSharingExpansion } from "./pkm-saved-sharing";
-import { nativeMemorySaved, type NativeMemorySavedHandoff } from "./native-memory-saved";
+import { nativeMemorySaved, type MemoryCategoryPreview, type NativeMemorySavedHandoff } from "./native-memory-saved";
 import type { PkmNaturalModel } from "./use-pkm-natural-model";
 
 export type NativeMemoryRetainedOwners = {
@@ -32,7 +32,8 @@ type WebChild = "soul-editor" | "sharing" | "detail" | "payments" | "navigation"
 /** Memory keeps one model and one workspace lease. Explicit
  * rich child actions retire native before the complete authored web child is
  * exposed; owner and privacy are rechecked after that asynchronous handoff. */
-export function NativeMemoryWorkspace({ model, renderFallback }: {
+export function NativeMemoryWorkspace({ model, preview, renderFallback }: {
+  preview?: MemoryCategoryPreview | null;
   model: PkmNaturalModel;
   renderFallback: (owners: NativeMemoryRetainedOwners) => ReactNode;
 }) {
@@ -93,7 +94,7 @@ export function NativeMemoryWorkspace({ model, renderFallback }: {
   }, [child, childOpen, pathname, intent, routeCurrent]);
   const nativeRequested = customNativePresentationEnabled();
   const nativePrivateReady = nativeRequested && model.canOpen && nativePrivacyCanInteract(nativePrivacyObservation().state);
-  const saved = nativePrivateReady ? nativeMemorySaved({ model, commerce, handle: handles, handoff,
+  const saved = nativePrivateReady ? nativeMemorySaved({ model, preview, commerce, handle: handles, handoff,
     openSharing: () => sharing.setSection("sharing"),
     openSecrets: () => setSecretsOpen(true),
     openPayments: () => openProfilePane(window.location.pathname, window.location.search, { panel: "payouts", detail: null }, { returnsToOrigin: true }) }) : null;

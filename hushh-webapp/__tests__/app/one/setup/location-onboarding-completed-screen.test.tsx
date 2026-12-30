@@ -97,7 +97,7 @@ describe("completed Location onboarding re-entry", () => {
     expect(screen.queryByTestId("location-onboarding-completed")).toBeNull();
     expect(screen.queryByTestId("location-onboarding-journey")).toBeNull();
     expect(
-      screen.getByText("Returning to setup..."),
+      screen.getByText("Returning to setup"),
     ).toBeTruthy();
 
     await waitFor(() => {

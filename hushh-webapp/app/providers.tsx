@@ -37,10 +37,12 @@ import { AzureReturnBootRecovery } from "@/components/connections/azure-return-b
 import { InitialContactsBridge } from "@/components/onboarding/initial-contacts-bridge";
 import { ReceiptDeviceSyncBridge } from "@/lib/mail/receipt-device-sync-bridge";
 import { MailFollowupsVaultBridge } from "@/lib/mail/mail-followups-vault-bridge";
+import { FeedForYouWarmup } from "@/components/feed/feed-for-you-warmup";
 import { VaultProvider, useVault } from "@/lib/vault/vault-context";
 import { PrivateMailSessionProvider } from "@/lib/mail/private-mail-session";
 import { DirectCallingProvider } from "@/components/direct-messages/direct-calling-provider";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
+import { installNativeCalloutGuard } from "@/lib/capacitor/native-callout-guard";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import {
   RetainedPrimaryTabDeck,
@@ -55,7 +57,7 @@ import {
   createRootShellMirror,
   type RootShellMirror,
 } from "@/lib/navigation/root-shell-mirror";
-import { useDeepLinkReturn } from "@/lib/navigation/use-deep-link-return";
+import { NATIVE_DEEP_LINK_NAVIGATION_EVENT, useDeepLinkReturn } from "@/lib/navigation/use-deep-link-return";
 import { useAndroidBack } from "@/lib/navigation/android-back";
 import { ConsentNotificationProvider } from "@/components/consent/notification-provider";
 import { AuthenticatedFeedStream } from "@/components/feed/authenticated-feed-stream";
@@ -241,6 +243,8 @@ const AppDomainProviders = memo(function AppDomainProviders({
                     <InitialContactsBridge />
                     <ReceiptDeviceSyncBridge />
                     <MailFollowupsVaultBridge />
+                    {/* Feed page of memory.md and today's For you cards, once per unlock. */}
+                    <FeedForYouWarmup />
                     <WalletProfileBootstrap />
                     <LocationBusAccountBridge />
                     {children}
@@ -368,13 +372,15 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const handlePopState = () => {
+    const cancelPendingTab = () => {
       cancelDeferredRetainedHistory();
       setOptimisticRetainedTab(null);
     };
-    window.addEventListener("popstate", handlePopState);
+    window.addEventListener("popstate", cancelPendingTab);
+    window.addEventListener(NATIVE_DEEP_LINK_NAVIGATION_EVENT, cancelPendingTab);
     return () => {
-      window.removeEventListener("popstate", handlePopState);
+      window.removeEventListener("popstate", cancelPendingTab);
+      window.removeEventListener(NATIVE_DEEP_LINK_NAVIGATION_EVENT, cancelPendingTab);
       cancelDeferredRetainedHistory();
     };
   }, [cancelDeferredRetainedHistory]);
@@ -750,7 +756,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       !pinnedBottomChrome &&
       !bottomChromeHidden,
   );
-  // Add root platform classes for native iOS and Android CSS hooks.
+  // Add root platform classes and native shell browser-callout suppression for iOS/Android.
   useEffect(() => {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
@@ -758,7 +764,9 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     const platform = isNative ? Capacitor.getPlatform() : "web";
     root.classList.toggle("native-ios", isNative && platform === "ios");
     root.classList.toggle("native-android", isNative && platform === "android");
+    const removeCalloutGuard = isNative ? installNativeCalloutGuard(document) : undefined;
     return () => {
+      removeCalloutGuard?.();
       root.classList.remove("native-ios");
       root.classList.remove("native-android");
     };
@@ -1177,6 +1185,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
             style={topShellRouteStyle}
             data-top-shell-profile={topShellRouteProfile.id}
             data-app-shell-root="true"
+            data-app-inline-container={shellPlatform === "web" || undefined}
             data-app-inline-measure={shellPlatform === "web" ? routeLayout.inlineMeasure : undefined}
             data-app-chat-active={isCanonicalChatRoute || undefined}
             data-app-shell-offset-mode={signedInShellContentOffset.mode}
@@ -1186,13 +1195,17 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                 role="status"
                 className="fixed inset-0 z-[9999] grid place-items-center bg-background"
               >
-                Applying interface…
+                Applying interface
               </div>
             )}
             <NativeWorkspaceSeat />
-            {!hidesPersistentChrome && !isCanonicalChatRoute ? (
-              <AppTopShell key={interfaceRevision} model={topShellModel} />
-            ) : null}
+            {/* Chat has no top bar. WebKit restyles all that follows a removed
+                element, here every kept tab, so the bar leaves from its own box. */}
+            <div className="contents">
+              {!hidesPersistentChrome && !isCanonicalChatRoute ? (
+                <AppTopShell key={interfaceRevision} model={topShellModel} />
+              ) : null}
+            </div>
             <Suspense
               fallback={
                 <>

@@ -241,6 +241,11 @@ def test_person_request_approval_uses_strict_envelope_without_developer_token(mo
             expires_at=kwargs["expires_at_ms"],
         )
 
+    async def commit_person_grant(service, event, validator, *, export):
+        assert await service.store_consent_export(**export)
+        return await service.insert_event(**event)
+
+    monkeypatch.setattr(consent, "commit_free_event", commit_person_grant)
     monkeypatch.setattr(consent, "ConsentDBService", _FakeConsentDBService)
     monkeypatch.setattr(consent, "issue_token", _issue_token)
 

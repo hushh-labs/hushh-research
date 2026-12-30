@@ -50,7 +50,7 @@ export function NativeFinanceRoute({ model, frame, children, path: expectedPath 
     ...(row.run ? { run: () => { const next = latestRow(section.key, row.key); if (next?.enabled !== false && !next?.pending) return next?.run?.(); return undefined; } } : {}),
     ...(row.toggle ? { toggle: { ...row.toggle, change: (value: boolean) => { const next = latestRow(section.key, row.key); if (next?.enabled !== false && !next?.pending) return next?.toggle?.change(value); return undefined; } } } : {}),
     ...(row.choices ? { choices: row.choices.map(choice => ({ ...choice, run: () => { const next = latestRow(section.key, row.key); const option = next?.choices?.find(value => value.key === choice.key); if (next?.enabled !== false && !next?.pending && !option?.selected) return option?.run(); return undefined; } })) } : {}),
-  })) })) ?? [{ key: `${visit}:loading`, rows: [{ key: `${visit}:loading`, label: "Loading Finance…", pending: true }] }];
+  })) })) ?? [{ key: `${visit}:loading`, rows: [{ key: `${visit}:loading`, label: "Loading Finance", pending: true }] }];
   const complete = !layer || layer.sections.every(section => section.rows.every(row => !row.finance || validNativeFinanceContent(row.finance)));
   return <FinancePresentation.Provider value={{ model, frame, enabled, current, presentation, path: expectedPath, visit, publish, withdraw }}>
     <div style={presentation.status.held ? { visibility: "hidden" } : undefined} inert={presentation.status.held || undefined} aria-hidden={presentation.status.held || undefined}>{children}</div>

@@ -153,7 +153,7 @@ function NativeConnectBody({ model, presentation, runWeb, activationRevision, se
     section("actions", model.actions.map(bind));
     if (model.selectionMode) section("selection", [read("selection", `${model.selectionCount} selected`, `Pick up to ${model.selectionLimit}, across pages.`), bind({ key: "cancel-selection", label: "Cancel selection", run: model.cancelSelection })]);
     if (model.error) section("error", [read("error", model.error)]);
-    if (model.loading && !model.people.length) section("loading", [read("loading", "Loading…")]);
+    if (model.loading && !model.people.length) section("loading", [{ ...read("loading", "Loading"), pending: true }]);
     else if (!model.people.length) section("empty", [read("empty", model.empty)]);
     const groups = new Map<string, NativeDrawerRow[]>();
     for (const item of visible) {

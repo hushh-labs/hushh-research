@@ -83,6 +83,87 @@ button,
   user-select: none;
 }
 
+/* Native Capacitor shells (iOS WKWebView & Android WebView): prevent webpage-like
+ * long-press callouts, image/link previews, drag ghosts, and accidental UI chrome
+ * text selection while keeping editable controls and intentional selectable text
+ * surfaces (explicit .select-text/.select-all, code blocks, revealed secrets, and
+ * One chat message bodies) usable. Web browsers do not carry .native-ios or
+ * .native-android and keep standard desktop/mobile selection and right-click menus. */
+@layer base {
+  :is(html.native-ios, html.native-android),
+  :is(html.native-ios, html.native-android) body {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  :is(html.native-ios, html.native-android) :is(
+    .select-text,
+    [data-native-selectable="true"],
+    pre,
+    pre code,
+    [data-agent-code-scroll],
+    [data-agent-code-scroll] code,
+    [data-vault-recovery-code],
+    [data-vault-recovery-code] code,
+    [data-testid="secret-revealed-value"],
+    [data-testid="secret-share-decrypted"] dd,
+    [data-testid="secret-share-decrypted"] p,
+    [data-agent-response-bubble],
+    [data-one-chat-bubble="user"]:not([data-chat-bubble="true"])
+  ) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  :is(html.native-ios, html.native-android) .select-all {
+    -webkit-user-select: all;
+    user-select: all;
+  }
+
+  :is(html.native-ios, html.native-android) :is(
+    a,
+    button,
+    img,
+    svg,
+    picture,
+    video,
+    canvas,
+    nav,
+    header,
+    footer,
+    [role="button"],
+    [role="link"],
+    [role="tab"],
+    [role="tablist"],
+    [role="menuitem"],
+    [role="option"],
+    [role="radio"],
+    [role="switch"],
+    [role="checkbox"],
+    [role="navigation"],
+    .select-none,
+    [data-native-selectable="false"]
+  ) {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  :is(html.native-ios, html.native-android) :is(
+    input:not([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]),
+    textarea,
+    [contenteditable=""],
+    [contenteditable="true"],
+    [contenteditable="plaintext-only"]
+  ) {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
+
 /* Remove default iOS tap highlight flash */
 * {
   -webkit-tap-highlight-color: transparent;
@@ -1503,8 +1584,15 @@ html.native-keyboard-inset.kb-open
    shell, the top mask, registered sticky headers), not on <html>; the derived
    heights re-resolve here so those elements follow the live value while the
    root only receives the settled one. Notices re-resolve for the same reason:
-   while a tab is open the root does not carry the height of its header. */
+   while a tab is open the root does not carry the height of its header. The
+   tabs do too, from a height of their own: a page outside them may then change
+   the root without every kept tab being styled again when it opens. */
+[data-retained-tab-deck] {
+  --top-shell-extension-h: 0px;
+}
+
 .toaster,
+[data-retained-tab-deck],
 [data-testid="app-top-shell-layout"],
 .ambient-chrome-mask--top,
 [data-top-chrome-collapse-consumer] {
@@ -2073,10 +2161,9 @@ body[data-mark-account-preview] nextjs-portal {
   font-weight: var(--ios-account-regular-weight);
   line-height: var(--ios-account-row-value-line);
   max-width: min(42vw, 18rem);
-  overflow: hidden;
+  overflow-wrap: anywhere;
   text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 @media (min-width: 640px) {
@@ -2527,12 +2614,15 @@ body[data-mark-account-preview] nextjs-portal {
   );
   --app-side-pane-height: var(--app-side-pane-available-height);
   top: var(--app-side-pane-top-inset) !important;
-  right: var(--app-side-pane-right-inset) !important;
+  right: max(var(--app-side-pane-right-inset), var(--chat-pane-offset, 0px)) !important;
   bottom: var(--app-side-pane-bottom-inset) !important;
   left: auto !important;
   width: min(
     var(--app-side-pane-max-width),
-    calc(100vw - var(--app-side-pane-left-inset) - var(--app-side-pane-right-inset))
+    calc(
+      100vw - max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)) -
+        max(var(--app-side-pane-right-inset), var(--chat-pane-offset, 0px))
+    )
   ) !important;
   max-width: var(--app-side-pane-max-width) !important;
   height: var(--app-side-pane-height) !important;
@@ -2604,15 +2694,15 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
  * shared Profile material while matching the left sheet's entrance and exit. */
 [data-chat-detail-pane][data-app-side-pane] {
   right: auto !important;
-  left: var(--app-side-pane-left-inset) !important;
+  left: max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)) !important;
   border-left: 0 !important;
   border-right: 1px solid var(--profile-pane-card-border) !important;
   border-radius: 0 12px 12px 0 !important;
   box-shadow:
     12px 0 36px rgba(15, 23, 42, 0.12),
     2px 0 8px rgba(15, 23, 42, 0.05) !important;
-  --tw-enter-translate-x: calc(-100% - var(--app-side-pane-left-inset));
-  --tw-exit-translate-x: calc(-100% - var(--app-side-pane-left-inset));
+  --tw-enter-translate-x: calc(-100% - max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)));
+  --tw-exit-translate-x: calc(-100% - max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)));
 }
 
 /* Shared GPU-retained side-pane compositor transitions (identical left & right):
@@ -2651,7 +2741,7 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 
 [data-retained-side-pane="left"] {
   right: auto !important;
-  left: var(--app-side-pane-left-inset) !important;
+  left: max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)) !important;
   border-left: 0 !important;
   border-right: 1px solid var(--profile-pane-card-border) !important;
   border-radius: 0 12px 12px 0 !important;
@@ -2682,7 +2772,7 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 .dark [data-agent-history-drawer] {
   --agent-history-shadow-clearance: 48px;
   right: auto !important;
-  left: var(--app-side-pane-left-inset) !important;
+  left: max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)) !important;
   border-left: 0 !important;
   border-right: 1px solid var(--profile-pane-card-border) !important;
   border-radius: 0 12px 12px 0 !important;
@@ -2715,7 +2805,7 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 }
 
 [data-agent-history-drawer][data-state="closed"] {
-  translate: calc(-100% - var(--app-side-pane-left-inset) - var(--agent-history-shadow-clearance)) 0;
+  translate: calc(-100% - max(var(--app-side-pane-left-inset), var(--chat-pane-offset, 0px)) - var(--agent-history-shadow-clearance)) 0;
   /* Preserve mounted history while retiring visibility strictly AFTER the
      360ms exit glide finishes, mirroring Profile Pane's right-side exit. */
   visibility: hidden;
@@ -2828,6 +2918,12 @@ html.kb-open:not(.native-keyboard-inset) [data-agent-history-drawer][data-state=
   translate: none !important;
   transition-property: transform, opacity !important;
   transition-delay: 0s !important;
+}
+
+/* A pane its spring already took off screen rests there at once. Any closing
+   transition here would replay the exit from the open position. */
+html [data-side-pane-landed][data-side-pane-landed][data-side-pane-landed]:not([data-state="open"]) {
+  transition: none !important;
 }
 
 html.kb-open [data-agent-history-drawer] [data-agent-history-search-controls] {
@@ -4868,6 +4964,10 @@ body[data-mark-places-or-wallet] [data-app-shell-top-spacer="true"] {
   );
 }
 
+html[data-top-shell-has-extension="true"] [data-location-hub] {
+  margin-top: calc(8px - var(--top-fade-active, 22px));
+}
+
 /* Connect begins with a compact route title and segmented control. On phones,
  * keep the fixed top-shell reservation intact while removing the redundant
  * second body gap that made the first useful module feel pushed down. */
@@ -4875,6 +4975,10 @@ body[data-mark-places-or-wallet] [data-app-shell-top-spacer="true"] {
   body[data-mark-connect][data-mark-connect][data-mark-connect] [data-app-shell-top-spacer="true"] {
     height: var(--top-shell-mask-visible-height);
   }
+}
+
+html[data-top-shell-has-extension="true"] [data-connect-page] {
+  margin-top: calc(10px - var(--top-fade-active, 22px));
 }
 
 /* On short phones the selected-circle explanation and both actions matter more
@@ -5033,8 +5137,14 @@ body[data-mark-places-or-wallet] [data-app-shell-top-spacer="true"] {
 
 /* The top frame includes padding. Measure the page column before the scroll
  * gutter so both visible frames share the dock edges at compact widths. */
-[data-app-inline-measure="bottom-chrome"] {
+[data-app-inline-container] {
   container-type: inline-size;
+}
+
+/* Set on the few elements that read these widths, never on the page frame: every
+ * element inside a frame inherits them, so each tab switch restyled every tab. */
+:where([data-app-inline-measure="bottom-chrome"])
+  :is(.app-top-shell-frame, .app-top-shell-rail, .agent-chat-header, [data-app-measured]) {
   --app-workspace-content-max-width: var(--app-bottom-shell-max-width);
   --app-workspace-frame-max-width: calc(
     var(--app-workspace-content-max-width) + 2 * var(--app-bottom-shell-inline-inset)
@@ -5050,7 +5160,7 @@ body[data-mark-places-or-wallet] [data-app-shell-top-spacer="true"] {
 }
 
 :where([data-app-inline-measure="bottom-chrome"]) .app-page-shell[data-app-shell-width] {
-  width: var(--app-workspace-content-width);
+  width: min(var(--app-bottom-shell-max-width), calc(100cqi - 2 * var(--app-bottom-shell-inline-inset)));
   max-width: 100%;
   padding-inline: 0;
 }
@@ -5075,7 +5185,7 @@ body[data-mark-places-or-wallet] [data-app-shell-top-spacer="true"] {
 
 @media (min-width: 1280px) {
   :root {
-    --top-systembar-row-gap: 0px;
+    --top-systembar-row-gap: 4px;
     --top-fade-active: 22px;
   }
 }
@@ -8769,6 +8879,7 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
     0 3px 10px -3px color-mix(in srgb, var(--app-accent) 44%, transparent);
 }
 .agent-chat-composer-actions [data-agent-composer-primary="true"]:disabled::before,
+.agent-chat-composer-actions [data-agent-composer-primary="true"][aria-disabled="true"]::before,
 .agent-chat-composer-actions [data-agent-composer-action="send"]:disabled::before,
 .agent-chat-composer-actions [data-agent-composer-action="stop"]:disabled::before,
 .agent-chat-composer-actions [data-voice-unavailable="true"]::before {
@@ -9503,7 +9614,7 @@ html[data-accent="gold"] .dark .kai-bottom-nav-pill {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .kai-bottom-nav-pill [role="radio"]:not([aria-checked="true"]):hover {
+  .kai-bottom-nav-pill [role="radio"]:not([aria-checked="true"], :active):hover {
     color: var(--foreground) !important;
   }
   .kai-bottom-nav-pill [role="radio"]:not([aria-checked="true"]):hover svg {
@@ -12488,9 +12599,9 @@ html[data-boot-returning-entry="1"] [data-guest-entry-fallback] > * {
   font-weight: 500;
   letter-spacing: -0.01em;
   color: var(--boot-fg);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: center;
+  overflow-wrap: break-word;
+  white-space: normal;
 }
 
 /* The line row spans the copy width, so a shorter or longer line changes
@@ -12499,13 +12610,14 @@ html[data-boot-returning-entry="1"] [data-guest-entry-fallback] > * {
   display: grid;
   align-self: stretch;
   margin-top: 8px;
-  height: 24px;
+  min-height: 24px;
 }
 
 .boot-line {
   grid-area: 1 / 1;
   margin: 0;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 8px;
@@ -12514,9 +12626,9 @@ html[data-boot-returning-entry="1"] [data-guest-entry-fallback] > * {
   line-height: 24px;
   font-weight: 400;
   color: var(--boot-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: center;
+  overflow-wrap: break-word;
+  white-space: normal;
   animation: boot-line-in var(--motion-duration-xl) var(--boot-spring) both;
 }
 
@@ -13147,7 +13259,7 @@ html[data-mark-profile-type],
   column-gap: 8px;
   row-gap: 0;
   height: var(--agent-chat-header-height);
-  padding-top: calc(var(--agent-chat-header-control-top, 8px) + var(--agent-chat-header-safe-top));
+  padding-top: calc(var(--agent-chat-header-control-top, 10px) + var(--agent-chat-header-safe-top));
   padding-bottom: 8px;
 }
 .agent-chat-header > :first-child {
@@ -13184,7 +13296,7 @@ html[data-mark-profile-type],
 @media (max-width: 639px), (pointer: coarse) and (max-height: 639px) and (max-width: 959px) {
   .agent-chat-header {
     column-gap: 4px;
-    --agent-chat-header-control-top: 8px;
+    --agent-chat-header-control-top: 10px;
   }
   .agent-chat-header [data-agent-chat-header-region="identity"] {
     gap: 4px;
@@ -13205,7 +13317,7 @@ html[data-mark-profile-type],
   .agent-chat-header {
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     grid-template-rows: 44px;
-    padding-top: calc(15px + var(--agent-chat-header-safe-top));
+    padding-top: calc(var(--agent-chat-header-control-top, 10px) + var(--agent-chat-header-safe-top));
   }
   .agent-chat-header > :first-child {
     grid-column: 1;
@@ -13229,9 +13341,14 @@ html[data-mark-profile-type],
 /* The browser/recovery One surface retains its authored portrait identity.
    Native coherent chrome keeps the compact reservation above. Controls keep
    their shared 44px targets and stay anchored when switching agents. */
-.agent-chat-header[data-one-centered-header="true"] {
+.agent-chat-header[data-one-centered-header="true"],
+.toaster {
+  /* A notice opens below this header, so it reads the same size. */
   --one-header-artwork-size: 104px;
   --one-header-body-height: 174px;
+  --one-header-subtitle-height: 20px;
+}
+.agent-chat-header[data-one-centered-header="true"] {
   /* Compaction travel of the identity pill (scroll lifts it into the bar
    * row). Shared by the transform below and the edge dissolve's chrome bottom. */
   --one-header-pill-lift: 70px;
@@ -13422,7 +13539,7 @@ html.native-ios [data-agent-settled-row="true"] {
 
 :where([data-app-inline-measure="bottom-chrome"])
   [data-agent-chat-route="root"] .agent-chat-transcript-column {
-  width: var(--app-workspace-content-width);
+  width: min(var(--app-bottom-shell-max-width), calc(100cqi - 2 * var(--app-bottom-shell-inline-inset)));
   max-width: 100%;
 }
 
@@ -13445,6 +13562,14 @@ html.native-ios [data-agent-settled-row="true"] {
   scroll-padding-bottom: 1.5rem;
 }
 
+/* Pulls measure the closed frame. Keep its position live without passing
+   the dock offset down to every retained row. */
+@property --chat-pane-offset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* Compact Chat keeps the drawer controls aligned with the header and dock. */
 @media (width < 1024px) {
   :where([data-app-inline-measure="bottom-chrome"])
@@ -13456,39 +13581,51 @@ html.native-ios [data-agent-settled-row="true"] {
     );
   }
 
-  :root:where(:not([data-workspace-split-open="true"])[data-mark-chat-dock])
+  :is(
+    [data-agent-history-drawer],
+    [data-chat-detail-pane][data-app-side-pane],
+    [data-native-panel-group="profile"],
+    [data-profile-preview]
+  ) {
+    --chat-pane-dock-gutter: max(
+      var(--app-bottom-shell-inline-inset),
+      calc((100vi - var(--app-bottom-shell-max-width)) / 2)
+    );
+  }
+
+  :root[data-mark-chat-dock]:not([data-workspace-split-open="true"])
     :is(
       [data-agent-history-drawer],
       [data-chat-detail-pane][data-app-side-pane],
       [data-native-panel-group="profile"],
       [data-profile-preview]
     ) {
-    --agent-chat-header-inline-gutter: max(
-      var(--app-bottom-shell-inline-inset),
-      calc((100vi - var(--app-bottom-shell-max-width)) / 2)
-    );
-    --app-side-pane-left-inset: max(
-      env(safe-area-inset-left, 0px),
-      var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
-    );
-    --app-side-pane-right-inset: max(
-      env(safe-area-inset-right, 0px),
-      var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
-    );
+    --chat-pane-offset: max(0px, var(--chat-pane-dock-gutter) - var(--app-side-pane-rail, 20px));
+
+    & :is(.profile-pane-header--inner, .profile-pane-close, .app-side-pane-close, [data-agent-history-header-layout="aligned"]) {
+      --agent-chat-header-inline-gutter: var(--chat-pane-dock-gutter);
+      --app-side-pane-left-inset: max(
+        env(safe-area-inset-left, 0px),
+        var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
+      );
+      --app-side-pane-right-inset: max(
+        env(safe-area-inset-right, 0px),
+        var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
+      );
+    }
   }
 
-  /* The right-edge gesture preview lands at the account pane's open edge. */
-  :root:where(:not([data-workspace-split-open="true"])[data-mark-chat-dock])
+  :root[data-mark-chat-dock]:not([data-workspace-split-open="true"])
     [data-profile-preview] {
-    right: var(--app-side-pane-right-inset);
+    right: max(env(safe-area-inset-right, 0px), var(--chat-pane-offset, 0px));
   }
 }
 
 /* Desktop Chat uses the viewport header rail and the account pane's 430px frame. */
 @media (min-width: 1024px) {
-  :root:where(:not([data-workspace-split-open="true"])[data-mark-chat-dock])
+  :root[data-mark-chat-dock]:not([data-workspace-split-open="true"])
     :is([data-native-panel-group="profile"], [data-profile-preview], [data-agent-history-drawer], [data-chat-detail-pane][data-app-side-pane]) {
-    --app-side-pane-max-width: 430px;
+    max-width: 430px !important;
   }
 }
 
@@ -13789,16 +13926,32 @@ html.native-ios [data-agent-settled-row="true"] {
   }
 }
 @media (max-width: 767px) {
-  /* Mirror portrait Chat header's 8px inline gutter onto :root so body-portalled
-     side drawers overlap the left hamburger and right Profile avatar at 0.0px. */
-  :root[data-mark-chat-portrait][data-mark-chat-portrait],
+  :root[data-mark-chat-portrait][data-mark-chat-portrait]
+    :is(
+      [data-agent-history-drawer],
+      [data-chat-detail-pane][data-app-side-pane],
+      [data-chat-detail-pane],
+      [data-app-side-pane],
+      .profile-pane-sheet,
+      [data-native-panel-group="profile"],
+      [data-profile-preview]
+    ) {
+    --chat-pane-offset: 0px;
+
+    & :is(.profile-pane-header--inner, .profile-pane-close, .app-side-pane-close, [data-agent-history-header-layout="aligned"]) {
+      --agent-chat-header-inline-gutter: 8px;
+    }
+  }
   .agent-chat-header[data-agent-header-layout="portrait"] {
     --agent-chat-header-inline-gutter: 8px;
   }
   .agent-chat-header[data-agent-header-layout="portrait"] [data-agent-chat-header-region="actions"] { gap: 4px; }
-  .agent-chat-header[data-one-centered-header="true"] {
+  .agent-chat-header[data-one-centered-header="true"],
+  .toaster {
     --one-header-artwork-size: clamp(52px, calc(100vw - 268px), 64px);
     --one-header-body-height: calc(var(--one-header-artwork-size) + 44px);
+  }
+  .agent-chat-header[data-one-centered-header="true"] {
     grid-template-rows: calc(var(--one-header-artwork-size) + 28px);
   }
   .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] {
@@ -13813,7 +13966,7 @@ html.native-ios [data-agent-settled-row="true"] {
   }
 }
 .agent-chat-header[data-one-centered-header="true"]:has([data-agent-chat-header-region="identity"] p) {
-  height: calc(var(--one-header-body-height) + 20px + var(--agent-chat-header-safe-top));
+  height: calc(var(--one-header-body-height) + var(--one-header-subtitle-height) + var(--agent-chat-header-safe-top));
 }
 @media (max-width: 359px) {
   .agent-chat-header[data-agent-header-layout="portrait"]:not([data-one-centered-header]) [data-agent-chat-header-region="identity"] > div > div[data-agent-chat-name] {
@@ -15198,6 +15351,17 @@ html[data-mark-top-bar] .toaster {
   --notice-top: max(
     var(--top-inset, 0px),
     var(--top-shell-mask-solid-height, var(--top-shell-reserved-height))
+  );
+}
+
+/* Chat has its own header in place of the top bar. The portrait one also holds
+ * One's picture and name, which a notice must not cover. */
+html[data-mark-chat-active]:not([data-mark-top-bar]) .toaster {
+  --notice-top: var(--agent-chat-header-height);
+}
+html[data-mark-chat-active][data-mark-chat-portrait]:not([data-mark-top-bar]) .toaster {
+  --notice-top: calc(
+    var(--one-header-body-height) + var(--one-header-subtitle-height) + var(--agent-chat-header-safe-top)
   );
 }
 

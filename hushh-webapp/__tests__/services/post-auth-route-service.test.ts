@@ -84,6 +84,29 @@ describe("PostAuthRouteService", () => {
     },
   );
 
+  it.each([
+    "/?conversation=0b1f6c1e-3d4a-4c8b-9a51-6f2e7d8c9b0a",
+    "/?conversation=0b1f6c1e3d4a4c8b9a516f2e7d8c9b0a",
+  ])(
+    "preserves chat conversation redirect %s after sign-in",
+    async (target) => {
+      bootstrapStateMock.mockResolvedValue({
+        hasVault: true,
+        setupCompleted: true,
+        phoneVerified: true,
+      });
+      loadPendingOnboardingMock.mockResolvedValue(null);
+      peekIdentityMock.mockReturnValue({ data: { phone_verified: true } });
+      await expect(
+        PostAuthRouteService.resolveAfterLogin({
+          userId: "chat-push-owner",
+          redirectPath: target,
+          hostname: "one.hussh.ai",
+        }),
+      ).resolves.toBe(target);
+    },
+  );
+
   it("initializes a missing fresh-account phone claim before requiring verification", async () => {
     bootstrapStateMock.mockResolvedValue({ hasVault: false, setupCompleted: false, phoneVerified: null });
     loadPendingOnboardingMock.mockResolvedValue(null);

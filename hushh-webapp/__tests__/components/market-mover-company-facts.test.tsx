@@ -35,8 +35,8 @@ describe("market mover company details", () => {
     const { rerender } = render(view(null));
     expect(fetchFacts).not.toHaveBeenCalled();
     rerender(view("SBILIFE"));
-    expect(screen.getByText("Loading company facts…")).toBeVisible();
-    expect(screen.getByText("Loading company profile…")).toBeVisible();
+    expect(screen.getByText("Loading company facts")).toBeVisible();
+    expect(screen.getByText("Loading company profile")).toBeVisible();
     const first = fetchFacts.mock.calls[0]![0];
     expect(first).toEqual({ userId: user, symbols: ["SBILIFE"], market: "IN", signal: expect.any(AbortSignal) });
     rerender(view("ETERNAL"));
@@ -68,7 +68,7 @@ describe("market mover company details", () => {
     expect(screen.queryByText(old.summary)).toBeNull();
     expect(lookup("P/E (TTM)")).toBe("Unavailable");
     rerender(view(null)); rerender(view("INFY"));
-    expect(screen.getByText("Loading company facts…")).toBeVisible();
+    expect(screen.getByText("Loading company facts")).toBeVisible();
     await act(async () => next.resolve({ INFY: { ...data("INFY"), provider_symbol: "INFY.BO" } }));
     expect(lookup("P/E (TTM)")).toBe("Unavailable");
     rerender(view("INFY", "US"));

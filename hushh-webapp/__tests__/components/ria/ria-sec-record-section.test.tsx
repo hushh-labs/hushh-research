@@ -73,7 +73,7 @@ describe("RiaSecRecordSection", () => {
     expect(screen.getByText("Employees")).toBeInTheDocument();
     expect(screen.getByText("52")).toBeInTheDocument();
     expect(screen.getByText("Notice filed in 4")).toBeInTheDocument();
-    expect(screen.getByText("CA, NY, TX…")).toBeInTheDocument();
+    expect(screen.getByText("CA, NY, TX, WA")).toBeInTheDocument();
     expect(screen.getByText("SEC")).toBeInTheDocument();
     expect(screen.getByText("Approved · 1998-04-20")).toBeInTheDocument();
     // Links.

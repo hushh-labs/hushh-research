@@ -289,7 +289,7 @@ describe("payout activity card", () => {
       dispatchPayoutStateChanged({ kinds: ["wallet", "earnings"], source: "sse" });
     });
     await settle();
-    expect(reads(5)).toBe(2);
+    await waitFor(() => expect(reads(5)).toBe(2));
     // A deposit-only account change is not activity.
     act(() => dispatchPayoutStateChanged({ kinds: ["account"], source: "sse" }));
     await settle();
@@ -300,7 +300,7 @@ describe("payout activity card", () => {
     expect(await within(sheet).findByText(line(9))).toBeVisible();
     act(() => dispatchPayoutStateChanged({ kinds: ["wallet"], source: "sse" }));
     await settle();
-    expect(reads(20)).toBe(2);
+    await waitFor(() => expect(reads(20)).toBe(2));
     expect(reads(5)).toBe(2);
 
     fireEvent.keyDown(sheet, { key: "Escape" });

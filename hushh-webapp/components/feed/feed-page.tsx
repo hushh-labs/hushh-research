@@ -263,7 +263,8 @@ function FeedPageSession({
 }) {
   const visible = useVoiceSurfaceActive() && !authLoading;
   const [ready, setReady] = useState(visible);
-  useLayoutEffect(() => {
+  // The parent deck starts its spring in a layout effect, after child layout effects.
+  useEffect(() => {
     if (!visible) return;
     let cancel: (() => void) | undefined;
     const resume = () => {
@@ -1180,7 +1181,7 @@ function FeedPageSession({
                     <FeedActionableRow key={item.id} item={item} />
                   ))}
                 </SettingsGroup>
-                {liveCursor ? <Button variant="none" disabled={loadingLive} onClick={() => void loadLive()}>{loadingLive ? "Loading…" : liveError ? "Retry live alerts" : "More live alerts"}</Button> : null}
+                {liveCursor ? <Button variant="none" disabled={loadingLive} onClick={() => void loadLive()}>{loadingLive ? <span role="status">Loading</span> : liveError ? "Retry live alerts" : "More live alerts"}</Button> : null}
               </section>
             ) : null}
 
@@ -1308,7 +1309,7 @@ function FeedPageSession({
                   disabled={loadingMore}
                 >
                   {loadingMore
-                    ? "Loading…"
+                    ? <span role="status">Loading</span>
                     : loadMoreError
                       ? "Retry"
                       : "Load more"}
@@ -1347,7 +1348,7 @@ function FeedPageSession({
                   }
                 >
                   {clearing
-                    ? "Clearing…"
+                    ? "Clearing"
                     : clearArmed
                       ? "Confirm clear"
                       : "Clear Feed"}

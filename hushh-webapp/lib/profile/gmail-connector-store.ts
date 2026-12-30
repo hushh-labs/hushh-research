@@ -16,6 +16,7 @@ import {
   resolveGmailConnectionPresentation,
   sanitizeGmailUserMessage,
 } from "@/lib/profile/mail-flow";
+import { purgeOwnerMailCopies, snapshotMailRevision } from "@/lib/mail/mail-cache-lifecycle";
 import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
 import { OwnerPodError } from "@/lib/services/owner-pod-crypto";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
@@ -1133,7 +1134,8 @@ export function primeConnectorStatus(params: {
   const normalizedUserId = String(params.userId || "").trim();
   if (!normalizedUserId) return;
 
-  if (params.status.connected === false && params.status.status === "disconnected") {
+  const disconnected = !params.status.connected && params.status.status === "disconnected";
+  if (disconnected || params.status.revoked || params.status.needs_reauth || params.status.connection_state === "needs_reauth") {
     clearCachedGmailReceipts(normalizedUserId);
   }
 
@@ -1343,7 +1345,10 @@ export function useGmailConnectorStatus(
     // Stop every receipt sync (Mail page, chat, background) first, so none reads Mail or saves receipts after this.
     clearCachedGmailReceipts(normalizedUserId);
     const idToken = await provider();
+    const before = snapshotMailRevision();
     const next = await GmailReceiptsService.disconnect({ idToken, userId: normalizedUserId });
+    // Private Gmail already announces the grant change. Shared disconnects do not.
+    if (before === snapshotMailRevision()) purgeOwnerMailCopies(normalizedUserId);
     clearConnectorStatus(normalizedUserId);
     primeConnectorStatus({ userId: normalizedUserId, status: next, routeHref, source: "disconnect" });
     return next;

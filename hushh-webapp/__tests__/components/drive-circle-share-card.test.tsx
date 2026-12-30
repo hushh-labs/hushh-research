@@ -146,13 +146,13 @@ describe("DriveCircleShareCard", () => {
     await screen.findByText("Chris onboarding.mp4");
     fireEvent.click(screen.getByRole("button", { name: "Share 1 file with 2 people" }));
     expect(screen.getAllByRole("status")).toHaveLength(1);
-    expect(screen.getByRole("status").textContent).toBe("Sharing with 1 of 2 people…");
+    expect(screen.getByRole("status").textContent).toBe("Sharing with 1 of 2 people");
     expect(screen.getByRole("status").closest('[aria-busy="true"]')).toBeNull();
     expect(state.service.shareOwnerFiles).toHaveBeenCalledTimes(1);
     expect(state.invalidate).not.toHaveBeenCalled();
 
     await act(async () => { finishFirst({ shareRequestId }); });
-    expect(screen.getByRole("status").textContent).toBe("Sharing with 2 of 2 people…");
+    expect(screen.getByRole("status").textContent).toBe("Sharing with 2 of 2 people");
     expect(state.service.shareOwnerFiles).toHaveBeenCalledTimes(2);
     expect(state.invalidate).toHaveBeenCalledExactlyOnceWith("owner");
     expect(screen.getByRole("link", { name: "Sharing status and links for Bo" })).toBeTruthy();

@@ -153,7 +153,7 @@ function WelcomeForOwner({ user, userId, vaultOwnerToken }: { user: User; userId
     setBusy(true);
     const removal = actions.removeMember(circleId, targetId);
     morphyToast.promise(removal, {
-      loading: "Removing from this circle…", success: "Removed from this circle.",
+      loading: "Removing from this circle", success: "Removed from this circle.",
       error: "Could not remove this person. Try again.", variant: "destructive",
     });
     try {
@@ -316,7 +316,7 @@ function WelcomeForOwner({ user, userId, vaultOwnerToken }: { user: User; userId
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Keep person</AlertDialogCancel>
           <AlertDialogAction variant="destructive" disabled={busy} onClick={(event) => { event.preventDefault(); void confirmRemoval(); }}>
-            {busy ? 'Removing…' : 'Remove'}
+            {busy ? 'Removing' : 'Remove'}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -271,7 +271,7 @@ export function DirectMessageForwardDialog({
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4" aria-label="Connections">
             <p className="ui-text-section-label px-2 pb-2">Connections</p>
-            {loading && !people.length ? <p role="status" className="px-2 text-sm text-muted-foreground">Loading connections…</p> : null}
+            {loading && !people.length ? <p role="status" className="px-2 text-sm text-muted-foreground">Loading connections</p> : null}
             {loadError ? <div role="alert" className="px-2"><p className="text-sm">Connections are unavailable.</p><Button type="button" variant="none" className="min-h-11"
               onClick={() => setLoadAttempt(value => value + 1)}>Try again</Button></div> : null}
             {!loading && !loadError && !people.length ? <p className="px-2 text-sm text-muted-foreground">No connections found.</p> : null}
@@ -284,7 +284,7 @@ export function DirectMessageForwardDialog({
                 onClick={() => { setSelected(active ? null : person); setError(null); }}>
                 <ConnectionPersonAvatar label={person.displayName || "Connection"} photoUrl={person.photoUrl}
                   verified={person.isRia} fromContacts={person.connectedFromContacts} size="list" />
-                <span className="min-w-0 flex-1 text-left"><span className="ui-text-row-label block truncate">{person.displayName || "Connection"}</span>{detail ? <span className="ui-text-row-description block">{detail}</span> : null}</span>
+                <span className="min-w-0 flex-1 break-words text-left"><span className="ui-text-row-label block">{person.displayName || "Connection"}</span>{detail ? <span className="ui-text-row-description block">{detail}</span> : null}</span>
                 <span aria-hidden="true" className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${active ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50"}`}>
                   {active ? <Check className="size-3" /> : null}
                 </span>
@@ -295,9 +295,9 @@ export function DirectMessageForwardDialog({
           <footer className="border-t border-border px-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] pt-3">
             {error ? <p role="alert" className="mb-2 text-sm text-destructive">{error}</p> : null}
             <div className="flex min-h-11 items-center gap-3">
-              <span className="ui-text-row-description min-w-0 flex-1 truncate">{selected ? selected.displayName || "Connection" : "Select a connection"}</span>
+              <span className="ui-text-row-description min-w-0 flex-1 break-words">{selected ? selected.displayName || "Connection" : "Select a connection"}</span>
               <Button type="button" className="ui-text-button-label min-h-11 gap-2 rounded-full px-5" disabled={!selected || sending} onClick={() => void forward()}>
-                {sending ? "Sending…" : "Send"}<Send className="size-4" aria-hidden="true" />
+                {sending ? <span role="status">Sending</span> : "Send"}<Send className="size-4" aria-hidden="true" />
               </Button>
             </div>
           </footer>

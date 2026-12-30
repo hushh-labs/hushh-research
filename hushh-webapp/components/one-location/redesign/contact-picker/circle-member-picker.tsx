@@ -238,7 +238,7 @@ export function CircleMemberPicker({
           <UsersRound className="h-[17px] w-[17px]" />
         </span>
         <span className="min-w-0 flex-1">
-          <span data-location-type-role="row-title" className="block truncate text-[17px] font-normal leading-[22px] text-foreground">
+          <span data-location-type-role="row-title" className="block break-words text-[17px] font-normal leading-[22px] text-foreground">
             {circle.name}
           </span>
           <span className="mt-0.5 block text-[15px] leading-5 text-muted-foreground">
@@ -260,7 +260,7 @@ export function CircleMemberPicker({
           {loading ? (
             <p className="flex items-center gap-2 py-2 text-[15px] text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
-              Loading members…
+              Loading members
             </p>
           ) : loadError ? (
             <div role="status" className="py-1">
@@ -337,12 +337,12 @@ export function CircleMemberPicker({
                       />
                       <span className="min-w-0 flex-1">
                         <span className="flex min-w-0 items-start gap-1.5">
-                          <span data-location-type-role="row-title" className="min-w-0 truncate text-[17px] font-normal leading-[22px] text-foreground">
+                          <span data-location-type-role="row-title" className="min-w-0 break-words text-[17px] font-normal leading-[22px] text-foreground">
                             {row.label}
                           </span>
                         </span>
                         {row.blockedReason ? (
-                          <span data-location-type-role="row-description" className="mt-0.5 block truncate text-[13px] leading-4 text-muted-foreground">
+                          <span data-location-type-role="row-description" className="mt-0.5 block break-words text-[13px] leading-4 text-muted-foreground">
                             {row.blockedReason}
                           </span>
                         ) : added ? (

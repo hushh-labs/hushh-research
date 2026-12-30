@@ -18,11 +18,11 @@ export type OneTurnPendingPhase =
   | "reconnecting";
 
 export const ONE_TURN_PHASE_LABELS: Readonly<Record<OneTurnPendingPhase, string>> = {
-  waking: "Starting up…",
-  unlocking: "Unlocking memory…",
-  thinking: "Thinking…",
-  working: "Working…",
-  reconnecting: "Reconnecting to One…",
+  waking: "Starting up",
+  unlocking: "Unlocking memory",
+  thinking: "Thinking",
+  working: "Working",
+  reconnecting: "Reconnecting to One",
 };
 
 /**

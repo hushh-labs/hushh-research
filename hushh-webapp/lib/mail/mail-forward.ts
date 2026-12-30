@@ -1,5 +1,6 @@
 /** An email passed on: its words and its files, laid out for the compose window. Nothing is sent from here. */
 import type { MailFollowupsService } from "@/lib/services/mail-followups-service";
+import { base64ToBytes } from "@/lib/vault/base64";
 import { admit, chosenFiles } from "./mail-attachments";
 import type { FollowupMailbox, MailAttachment } from "./mail-followup-model";
 import { formatMailMoment } from "./mail-overview-copy";
@@ -18,7 +19,7 @@ type Original = {
 const QUOTE_CHARS = 10_000;
 const TO_CHARS = 1_000;
 
-export const bytesOf = (content: string) => Uint8Array.from(atob(content), (char) => char.charCodeAt(0));
+export const bytesOf = base64ToBytes;
 
 /** The files of a forward that will not be sent. */
 export function dropFiles(files: readonly MailAttachment[], mail: Pick<typeof MailFollowupsService, "discardAttachments">) {

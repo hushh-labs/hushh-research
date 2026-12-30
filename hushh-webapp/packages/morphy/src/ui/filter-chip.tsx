@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
  *
  * It is a FILTER, not navigation, and the difference is load-bearing. A
  * segmented strip says "you are here" and divides the width between its
- * options, so a long label ellipsises and a fourth option makes every option
+ * options, so a fourth option makes every option
  * narrower. A chip row says "show me only these", sizes each chip to its own
  * content, and wraps. That is why the Around-you strip became chips when a
  * second strip appeared above it: Advisors / Insurance / Places are three
@@ -60,7 +60,7 @@ export function FilterChip({
         className,
       )}
     >
-      <span className="min-w-0 truncate">{children}</span>
+      <span className="whitespace-nowrap">{children}</span>
       {typeof count === "number" ? (
         <span className="tabular-nums opacity-70">{count}</span>
       ) : null}

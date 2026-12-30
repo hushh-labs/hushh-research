@@ -41,6 +41,7 @@ import {
   type PayoutStateChangedDetail,
 } from "@/lib/payouts/payout-events";
 import { registerPeriodicTask } from "@/lib/perf/idle-scheduler";
+import { noteNewData, showsTheSame } from "@/lib/progress/refresh-activity";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
 
@@ -329,6 +330,7 @@ function settle(
   // A lock or a new token is on its way: never show this owner's reply.
   if (!isVaultSessionEpochCurrent(store.epoch)) return;
   if (outcome.ok) {
+    if (entry.hasData && !showsTheSame(entry.data, outcome.value)) noteNewData();
     entry.data = outcome.value;
     entry.hasData = true;
     entry.error = null;

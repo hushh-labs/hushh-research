@@ -201,7 +201,7 @@ describe("LiveShareStatusCard", () => {
     })} onManage={vi.fn()} />);
     expect(screen.getByText("Sharing with 6 people")).toBeTruthy();
     expect(screen.getByTestId("one-location-location-count")).toHaveTextContent("3 Location shares");
-    expect(screen.getByTestId("one-location-sms-count")).toHaveTextContent("4 SMS");
+    expect(screen.getByTestId("one-location-sms-count")).toHaveTextContent("4 Save My Soul alerts");
     expect(screen.getByText("1 person receives both")).toBeTruthy();
     expect(screen.queryByText("Different end times")).toBeNull();
   });

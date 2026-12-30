@@ -625,7 +625,7 @@ export function EmailRichTextComposer({
             className="h-7 w-28 bg-background text-xs sm:w-40"
             disabled={disabled}
             onChange={(event) => setLinkUrl(event.target.value)}
-            placeholder="https://…"
+            placeholder="https://"
             value={linkUrl}
           />
           <Button

@@ -184,7 +184,7 @@ export function ChatMarkdownLink({
   return (
     <span
       data-agent-link-chip
-      className="agent-md-chip -my-1 inline-flex h-6 max-w-full items-center gap-1 rounded-full bg-[color:var(--agent-md-well)] px-2 align-baseline shadow-[inset_0_0_0_1px_var(--agent-md-rule)]"
+      className="agent-md-chip inline-flex min-h-6 max-w-full items-center gap-1 rounded-xl bg-[color:var(--agent-md-well)] px-2 align-baseline shadow-[inset_0_0_0_1px_var(--agent-md-rule)]"
     >
       <a
         id={id}
@@ -195,9 +195,9 @@ export function ChatMarkdownLink({
         // Exactly the visible text, so the name is the same in every engine.
         aria-label={`${label.host}${label.path}`}
         onClick={handleClick}
-        className="inline-flex h-6 min-w-0 items-center rounded-sm text-[14px] font-medium text-[color:var(--agent-md-link)] no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+        className="inline-flex min-h-6 min-w-0 items-center rounded-sm text-[14px] font-medium text-[color:var(--agent-md-link)] no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
       >
-        <span className="truncate">
+        <span className="min-w-0 break-words">
           {label.host}
           {label.path ? <span className="font-normal text-[color:var(--agent-md-muted)]">{label.path}</span> : null}
         </span>

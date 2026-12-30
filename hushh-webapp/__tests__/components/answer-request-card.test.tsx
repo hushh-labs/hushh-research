@@ -85,7 +85,7 @@ it.each(["owner", "requester"])("shows pending and unchanged Messages refresh fe
   m.state.mockReturnValueOnce(read.promise);
   const before = m.state.mock.calls.length;
   fireEvent.click(button);
-  expect(screen.getByRole("button", { name: "Refreshing…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Refreshing" })).toBeDisabled();
   fireEvent.click(button);
   await waitFor(() => expect(m.state.mock.calls.length).toBe(before + 1));
   expect(screen.getByText("Fixture question")).toBeVisible();
@@ -123,13 +123,13 @@ it.each(["owner", "request", "vault", "auth episode"])("retires Messages refresh
   const read = deferred<typeof state>();
   m.state.mockReturnValueOnce(read.promise);
   fireEvent.click(button);
-  await waitFor(() => expect(screen.getByRole("button", { name: "Refreshing…" })).toBeDisabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refreshing" })).toBeDisabled());
   if (boundary === "owner") { m.uid = "owner-b"; m.epoch++; }
   if (boundary === "vault") { m.vaultToken = "changed-token"; m.epoch++; }
   if (boundary === "auth episode") m.authGeneration++;
   view.rerender(<AnswerRequestCard requestId={boundary === "request" ? OTHER_REQUEST : REQUEST} messagesLane />);
   await act(async () => read.resolve({ ...state, requestStatus: "revoked" }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Refreshing…" })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Refreshing" })).not.toBeInTheDocument());
   expect(screen.queryByText("Question updated.")).not.toBeInTheDocument();
   expect(screen.queryByText("Up to date.")).not.toBeInTheDocument();
 });
@@ -161,6 +161,8 @@ it("offers a primary refresh and a dismiss action for a closed Consent request",
 });
 
 it.each(["auth", "vault"])("retires a held Messages refresh on %s events without a parent render", async boundary => {
+  // The memory service keeps one listener of its own for the life of the app.
+  const before = [m.authListeners.size, m.vaultListeners.size];
   const state = { role: "owner", requestStatus: "answered", question: "Fixture question" };
   m.state.mockResolvedValue(state);
   const view = render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
@@ -168,7 +170,7 @@ it.each(["auth", "vault"])("retires a held Messages refresh on %s events without
   const read = deferred<typeof state>();
   m.state.mockReturnValueOnce(read.promise);
   fireEvent.click(button);
-  await waitFor(() => expect(screen.getByRole("button", { name: "Refreshing…" })).toBeDisabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refreshing" })).toBeDisabled());
   act(() => {
     if (boundary === "auth") { m.authGeneration++; for (const listener of m.authListeners) listener(); }
     else { m.epoch++; for (const listener of m.vaultListeners) listener(); }
@@ -179,8 +181,7 @@ it.each(["auth", "vault"])("retires a held Messages refresh on %s events without
   fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
   expect(await screen.findByText("Up to date.")).toBeVisible();
   view.unmount();
-  expect(m.authListeners.size).toBe(0);
-  expect(m.vaultListeners.size).toBe(0);
+  expect([m.authListeners.size, m.vaultListeners.size]).toEqual(before);
 });
 
 it("does not call an owner inbox failure a successful Messages refresh", async () => {

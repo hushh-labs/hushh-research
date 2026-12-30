@@ -52,12 +52,12 @@ export type VoiceStatePillProps = {
 
 const PHASE_LABEL: Record<VoicePhase, string> = {
   idle: "Talk to One",
-  connecting: "Connecting…",
+  connecting: "Connecting",
   listening: "Listening",
   understanding: "Understanding",
   asking: "One is asking",
   confirming: "Confirm to continue",
-  executing: "Working…",
+  executing: "Working",
   complete: "Done",
   error: "Something went wrong",
   paused: "Paused",
@@ -209,14 +209,14 @@ export function VoiceStatePill({
         <span className="flex min-w-0 flex-1 flex-col leading-tight">
           <span
             data-testid="one-voice-state-label"
-            className="truncate text-[14px] font-medium tracking-[-0.01em] text-[color:var(--app-label)]"
+            className="break-words text-[14px] font-medium tracking-[-0.01em] text-[color:var(--app-label)]"
           >
             {label}
           </span>
           {statusLine ? (
             <span
               data-testid="one-voice-status-line"
-              className="truncate text-[11.5px] leading-[15px] text-[color:var(--app-secondary-label)]"
+              className="break-words text-[11.5px] leading-[15px] text-[color:var(--app-secondary-label)]"
             >
               {statusLine}
             </span>

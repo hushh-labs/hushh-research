@@ -141,7 +141,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
   const destination = selected?.writable === false ? undefined : chosenDestination(accounts, preference, selected?.email);
   const selectionUnavailable = Boolean(selected?.writable && selected.email && !destination);
   const canCreate = !loadError && !selectionUnavailable && accounts.some(account => account.writable);
-  let unavailableMessage = loadError || "Checking Calendar accounts…";
+  let unavailableMessage = loadError || "Checking Calendar accounts";
   if (workspace && !loadError) {
     unavailableMessage = selectionUnavailable
       ? "The selected Calendar account is connected but unavailable for public booking links."
@@ -258,7 +258,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
           : limit === 1 ? "Single use" : "";
         return <li key={link.id} className="flex min-w-0 items-center gap-2 px-2 py-3" data-booking-link={link.id}>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-one-label font-medium">{link.event.title}</p>
+            <p className="break-words text-one-label font-medium">{link.event.title}</p>
             <p className={`mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-one-caption ${secondary}`}>
               <span className="rounded-full bg-[color:var(--app-neutral-fill)] px-2 py-0.5 text-[12px] font-medium leading-4">{linkSummary(link)}</span>
               {state ? <span>{state}</span> : null}

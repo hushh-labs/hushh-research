@@ -4,7 +4,7 @@ import { useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
-import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { SWIPE_PANEL_GAP, SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { DeveloperDocsHub } from "@/components/developers/developer-docs-hub";
 import { BlogIndex } from "@/components/research/blog-index";
 import { ResearchLanding } from "@/components/research/research-landing";
@@ -53,7 +53,9 @@ export function PublicKnowledgeWorkspace() {
         authState="public"
         dataState="loaded"
       />
-      <SwipeViews heightMode="active" viewportMinHeight="0px"
+      <SwipeViews
+        panelGap={SWIPE_PANEL_GAP}
+        heightMode="active" viewportMinHeight="0px"
         className="[--muted-foreground:color-mix(in_srgb,var(--foreground)_76%,transparent)] [--ios-account-secondary-label:var(--muted-foreground)] [&_[data-slot=developer-code-editor]]:rounded-[max(6px,calc(var(--app-card-radius-compact)-var(--surface-inset-p)))]"
         tabSetId={definition.id}
         activeValue={activeTab}

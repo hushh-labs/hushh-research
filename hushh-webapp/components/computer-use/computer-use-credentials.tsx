@@ -164,7 +164,7 @@ export function ComputerUseCredentials({ controller, snapshot, route, pending, o
     <Dialog open={open} onOpenChange={next => { if (!next) close(); }} modal>
       <DialogContent><DialogHeader><DialogTitle>Choose a saved login</DialogTitle>
         <DialogDescription>Only logins for the verified website are shown. Choosing an account does not sign in.</DialogDescription></DialogHeader>
-        {loading ? <p role="status">Loading saved logins…</p> : rows.length ? rows.map(row =>
+        {loading ? <p role="status">Loading saved logins</p> : rows.length ? rows.map(row =>
           <ShellActionSurface key={row.id} variant="pill" className="min-h-11" onClick={() => { void prepare(row); }}>{row.label}</ShellActionSurface>
         ) : <p role="status">No saved login for this site. Choose Type myself to sign in privately.</p>}
       </DialogContent>
@@ -241,7 +241,7 @@ export function WalletCheckoutBlindBrokerCard({
       </p>
       {loading ? (
         <p role="status" className="text-xs text-muted-foreground">
-          Loading eligible Wallet cards…
+          Loading eligible Wallet cards
         </p>
       ) : cards.length === 0 ? (
         <p role="status" className="text-xs text-muted-foreground">

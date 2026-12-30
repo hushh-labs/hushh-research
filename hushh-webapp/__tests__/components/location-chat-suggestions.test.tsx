@@ -10,10 +10,10 @@ describe("SuggestionChips", () => {
   it("exposes the control-plane prompts including the v2 chips", () => {
     expect(LOCATION_SUGGESTION_CHIPS.map((c) => c.label)).toEqual([
       "Who can see me?",
-      "Stop sharing with…",
+      "Stop sharing",
       "Ask for location",
       "Deny a request",
-      "Share my location with…",
+      "Share my location",
       "Find someone",
       "Create link",
     ]);
@@ -27,7 +27,7 @@ describe("SuggestionChips", () => {
     fireEvent.click(screen.getByRole("button", { name: "Who can see me?" }));
     expect(onSend).toHaveBeenCalledWith("Who can see me right now?");
 
-    fireEvent.click(screen.getByRole("button", { name: "Stop sharing with…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop sharing" }));
     expect(onPrefill).toHaveBeenCalledWith("Stop sharing with ");
     expect(onSend).toHaveBeenCalledTimes(1);
   });

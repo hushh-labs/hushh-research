@@ -133,7 +133,7 @@ describe("Memory capture session boundary", () => {
     expect(describeAgentPkmCapture({ phase: "needs_unlock", saved: 0 }))
       .toBe("Unlock your vault to save this. Nothing was saved.");
     expect(describeAgentPkmCapture({ phase: "preparing", saved: 0, progress: { stage: "reading", done: 3, total: 12 } }))
-      .toBe("Reading section 3 of 12…");
+      .toBe("Reading section 3 of 12");
   });
   it("keeps ordinary questions free of automatic Memory progress or failure", () => {
     expect(shouldPresentAgentPkmCapture({ phase: "preparing", saved: 0 }, false)).toBe(false);

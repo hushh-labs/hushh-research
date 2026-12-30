@@ -256,8 +256,8 @@ function CatalogPicker({ personName, selected, onToggle, searchCatalog }: {
               <button type="button" aria-pressed={on} onClick={() => onToggle(scope)}
                 className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors duration-150 hover:bg-accent/40">
                 <span className="min-w-0">
-                <span data-consent-role="row-title" className="block truncate text-sm text-foreground">{scope.label}</span>
-                {scope.description ? <span data-consent-role="helper" className="block truncate text-xs text-muted-foreground">{scope.description}</span> : null}
+                <span data-consent-role="row-title" className="block break-words text-sm text-foreground">{scope.label}</span>
+                {scope.description ? <span data-consent-role="helper" className="block break-words text-xs text-muted-foreground">{scope.description}</span> : null}
                 </span>
                 <span aria-hidden="true" className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors duration-150 ${
                   on ? "bg-accent-strong text-white" : "border border-border"}`}>
@@ -272,7 +272,7 @@ function CatalogPicker({ personName, selected, onToggle, searchCatalog }: {
         ) : null}
       </ul>
       {state === "error" ? <p data-consent-role="status" role="alert" className="text-sm text-muted-foreground">We couldn’t search right now. Please try again.</p> : null}
-      {state === "loading" ? <p data-consent-role="helper" className="text-xs text-muted-foreground">Searching…</p> : null}
+      {state === "loading" ? <p data-consent-role="helper" className="text-xs text-muted-foreground">Searching</p> : null}
       {page?.nextPage && state !== "loading" ? (
         <MorphyButton data-consent-role="compact-action" type="button" size="sm" variant="none" data-consent-quiet-action="true" onClick={() => run(query, page.nextPage!)}>Show more</MorphyButton>
       ) : null}
@@ -488,9 +488,9 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
           onClick={submit}
         >
           {sending
-            ? "Sending…"
+            ? "Sending"
             : !ready || !placed
-              ? "Checking…"
+              ? <span role="status">Checking</span>
               : price && price.totalCoins > 0
                 ? `Reserve & Send · ${formatCommerceMoney(price.totalCoins)}`
                 : "Send"}

@@ -43,6 +43,7 @@ from hushh_mcp.consent.export_envelope import (
     scope_handle_for_machine_scope,
     validate_export_envelope_submission,
 )
+from hushh_mcp.consent.paid_admission import validate_free_grant_commit
 from hushh_mcp.consent.pkm_scope_policy import (
     consent_token_scope_value,
     is_owner_item_grant_scope,
@@ -59,6 +60,7 @@ from hushh_mcp.consent.token import (
 from hushh_mcp.constants import ConsentScope
 from hushh_mcp.services.actor_identity_service import ActorIdentityService
 from hushh_mcp.services.consent_center_service import ConsentCenterService
+from hushh_mcp.services.consent_commerce_ports import ConsentRequestNotPending, commit_free_event
 from hushh_mcp.services.consent_db import ConsentDBService, VaultOwnerRenewalRejected
 from hushh_mcp.services.consent_history_clear import save_cleared_at
 from hushh_mcp.services.consent_lifecycle_service import (
@@ -672,6 +674,9 @@ async def _notify_consent_approval_requester(
         )
 
 
+_REQUEST_CLOSED = "This request is no longer pending."
+
+
 @router.post("/pending/approve")
 async def approve_consent(
     request: Request,
@@ -751,6 +756,10 @@ async def approve_consent(
     )
 
     if not pending_request:
+        if requestId.startswith("one_person_") and await service.get_request_status(
+            userId, requestId
+        ):
+            raise HTTPException(status_code=409, detail=_REQUEST_CLOSED)
         raise HTTPException(status_code=404, detail="Consent request not found")
     subject_user_id = str(pending_request.get("user_id") or userId).strip() or userId
 
@@ -824,21 +833,17 @@ async def approve_consent(
     if paid_approval is not None:
         return paid_approval
 
-    # MODULAR COMPLIANCE CHECK: Idempotency
-    # Before issuing a NEW token, check if a valid token for this scope/agent already exists.
-    # This prevents duplication and ensures a clean audit log.
-
-    service = ConsentDBService()
-    existing_token = await service.find_covering_active_token(
-        userId,
-        agent_id=pending_request["developer"],
-        requested_scope=requested_scope,
-        **_identifier_filter_kwargs(userId, owned_identifiers),
-    )
-    if owner_item:
-        # A covering token belongs to a different owner-started request/export.
-        # Never reuse that lineage for a newly sealed credential projection.
-        existing_token = None
+    person_request = metadata.get("requester_actor_type") == "person" or pending_request[
+        "developer"
+    ].startswith("one_person:")
+    existing_token = None
+    if not owner_item and not person_request:
+        existing_token = await service.find_covering_active_token(
+            userId,
+            agent_id=pending_request["developer"],
+            requested_scope=requested_scope,
+            **_identifier_filter_kwargs(userId, owned_identifiers),
+        )
     if existing_token and is_developer_information_request:
         existing_export = await service.get_consent_export_metadata(
             str(existing_token.get("token_id") or "")
@@ -900,29 +905,22 @@ async def approve_consent(
 
         reuse_metadata = dict(metadata) if isinstance(metadata, dict) else {}
         reuse_metadata["reused_consent_token"] = True
-        if subject_user_id != userId:
-            await service.insert_event(
-                user_id=subject_user_id,
-                agent_id=pending_request["developer"],
-                scope=requested_scope,
-                action="CONSENT_GRANTED",
-                token_id=existing_token.get("token_id"),
-                request_id=requestId,
-                scope_description=get_scope_description(requested_scope),
-                expires_at=existing_token.get("expires_at"),
-                metadata=reuse_metadata,
-            )
-        await service.insert_event(
-            user_id=userId,
-            agent_id=pending_request["developer"],
-            scope=requested_scope,
-            action="CONSENT_GRANTED",
-            token_id=existing_token.get("token_id"),
-            request_id=requestId,
-            scope_description=get_scope_description(requested_scope),
-            expires_at=existing_token.get("expires_at"),
-            metadata=reuse_metadata,
-        )
+        reuse_metadata["decision_owner_uid"] = userId
+        try:
+            for identifier in dict.fromkeys((subject_user_id, userId)):
+                await service.insert_event(
+                    user_id=identifier,
+                    agent_id=pending_request["developer"],
+                    scope=requested_scope,
+                    action="CONSENT_GRANTED",
+                    token_id=existing_token.get("token_id"),
+                    request_id=requestId,
+                    scope_description=get_scope_description(requested_scope),
+                    expires_at=existing_token.get("expires_at"),
+                    metadata=reuse_metadata,
+                )
+        except ConsentRequestNotPending as exc:
+            raise HTTPException(status_code=409, detail=_REQUEST_CLOSED) from exc
         return {
             "status": "approved",
             "message": f"Consent granted to {developer_label} (Existing)",
@@ -1041,6 +1039,11 @@ async def approve_consent(
                 },
             )
 
+    if person_request and not (export_envelope and wrapped_key_bundle and encryptedData):
+        raise HTTPException(
+            status_code=400, detail="A sealed copy is required to share this information."
+        )
+
     # All validation passed - now safe to issue the token.  Scope is passed as
     # the original string (not the enum) so that 'attr.financial.*' is preserved
     # verbatim in the signed payload rather than being collapsed to 'pkm.read'.
@@ -1068,16 +1071,30 @@ async def approve_consent(
             },
         ) from exc
 
+    grant = {
+        "user_id": subject_user_id,
+        "agent_id": pending_request["developer"],
+        "scope": requested_scope,
+        "action": "CONSENT_GRANTED",
+        "token_id": token.token,
+        "request_id": requestId,
+        "expires_at": token.expires_at,
+        "metadata": {
+            **metadata,
+            "approved_duration_hours": expiry_hours,
+            "decision_owner_uid": userId,
+            "owner_decision": "approve",
+        },
+    }
     if encryptedData and wrapped_key_bundle:
         payload_data, payload_iv, payload_tag = encrypted_export_payload or (
             _clean_text(encryptedData),
             _clean_text(encryptedIv),
             _clean_text(encryptedTag),
         )
-        # Store in database (source of truth)
-        stored = await service.store_consent_export(
+        export = dict(
             consent_token=token.token,
-            user_id=userId,
+            user_id=subject_user_id if person_request else userId,
             encrypted_data=payload_data,
             iv=payload_iv,
             tag=payload_tag,
@@ -1114,10 +1131,15 @@ async def approve_consent(
             ciphertext_sha256=export_envelope.ciphertext_sha256 if export_envelope else None,
             ciphertext_bytes=export_envelope.ciphertext_bytes if export_envelope else None,
         )
-        if not stored:
+        if person_request:
+            try:
+                await commit_free_event(service, grant, validate_free_grant_commit, export=export)
+            except ConsentRequestNotPending as exc:
+                raise HTTPException(status_code=409, detail=_REQUEST_CLOSED) from exc
+        elif not await service.store_consent_export(**export):
             raise HTTPException(status_code=500, detail="Failed to store encrypted consent export")
 
-        # Also cache in memory for fast access; sweep stale entries first.
+    if encryptedData and wrapped_key_bundle and not person_request:
         _evict_stale_consent_exports()
         _consent_exports[token.token] = {
             "encrypted_data": payload_data,
@@ -1158,33 +1180,15 @@ async def approve_consent(
         }
         logger.info("   Stored encrypted export for token (DB + cache)")
 
-    granted_event_metadata = dict(metadata) if isinstance(metadata, dict) else {}
-    granted_event_metadata["approved_duration_hours"] = expiry_hours
-    granted_event_metadata["decision_owner_uid"] = userId
-    granted_event_metadata["owner_decision"] = "approve"
-
-    # Log CONSENT_GRANTED with the normalized requested scope string.
-    if subject_user_id != userId:
-        await service.insert_event(
-            user_id=subject_user_id,
-            agent_id=pending_request["developer"],
-            scope=requested_scope,
-            action="CONSENT_GRANTED",
-            token_id=token.token,
-            request_id=requestId,
-            expires_at=token.expires_at,
-            metadata=granted_event_metadata,
-        )
-    await service.insert_event(
-        user_id=userId,
-        agent_id=pending_request["developer"],
-        scope=requested_scope,
-        action="CONSENT_GRANTED",
-        token_id=token.token,
-        request_id=requestId,
-        expires_at=token.expires_at,
-        metadata=granted_event_metadata,
-    )
+    if not person_request:
+        try:
+            for identifier in dict.fromkeys((subject_user_id, userId)):
+                await service.insert_event(**{**grant, "user_id": identifier})
+        except ConsentRequestNotPending as exc:
+            if encryptedData and wrapped_key_bundle:
+                _consent_exports.pop(token.token, None)
+                await service.delete_consent_export(token.token)
+            raise HTTPException(status_code=409, detail=_REQUEST_CLOSED) from exc
     logger.info("consent.granted_event_saved")
     await record_owner_decision(
         user_id=userId, request_id=requestId, generation=value_epoch, decision="approve"
@@ -1276,6 +1280,8 @@ async def deny_consent(
         return await ConsentLifecycleService(
             consent_db=ConsentDBService(), identifiers_resolver=_owned_consent_identifiers
         ).deny_pending_request(userId, requestId)
+    except ConsentRequestNotPending as exc:
+        raise HTTPException(status_code=409, detail=_REQUEST_CLOSED) from exc
     except ConsentLifecycleError as exc:
         detail = "Consent request not found" if exc.status_code == 404 else exc.message
         raise HTTPException(status_code=exc.status_code, detail=detail) from exc
@@ -1313,14 +1319,17 @@ async def cancel_consent(
         str(pending_request.get("user_id") or payload.userId).strip() or payload.userId
     )
 
-    await service.insert_event(
-        user_id=subject_user_id,
-        agent_id=pending_request["developer"],
-        scope=pending_request["scope"],
-        action="CANCELLED",
-        request_id=payload.requestId,
-        scope_description=pending_request.get("scope_description"),
-    )
+    try:
+        await service.insert_event(
+            user_id=subject_user_id,
+            agent_id=pending_request["developer"],
+            scope=pending_request["scope"],
+            action="CANCELLED",
+            request_id=payload.requestId,
+            scope_description=pending_request.get("scope_description"),
+        )
+    except ConsentRequestNotPending as exc:
+        raise HTTPException(status_code=409, detail=_REQUEST_CLOSED) from exc
     return {"status": "cancelled", "requestId": payload.requestId}
 
 
@@ -1787,7 +1796,7 @@ async def get_consent_export_data(
     Returns encrypted data + wrapped export key bundle for client-side decryption.
     Server NEVER sees plaintext and only returns wrapped-key export packages.
 
-    Data is retrieved from database (source of truth) with in-memory cache fallback.
+    Person grants are available only through the signed-in requester's bundle.
     """
     authorization = str(request.headers.get("authorization") or "").strip()
     bearer_token = (
@@ -1822,6 +1831,8 @@ async def get_consent_export_data(
             detail="Invalid token",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if str(getattr(token_obj, "agent_id", "")).startswith("one_person:"):
+        raise HTTPException(status_code=403, detail="Open this information from your request.")
     if token_obj is not None and is_private_pkm_export_scope(consent_token_scope_value(token_obj)):
         raise HTTPException(
             status_code=410,

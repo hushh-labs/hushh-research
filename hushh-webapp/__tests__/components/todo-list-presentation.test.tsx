@@ -148,4 +148,45 @@ describe("TodoRows presentation", () => {
     fireEvent.click(restoreButton);
     expect(onToggle).toHaveBeenCalledExactlyOnceWith(doneTask, false);
   });
+
+  it("renders 20 tasks initially, preserves group counts, and opens the next page via LongListEnd", () => {
+    const tasks: TodoItem[] = Array.from({ length: 35 }, (_, index) => ({
+      id: `task-${index + 1}`,
+      title: `Task ${String(index + 1).padStart(2, "0")}`,
+      date: index < 25 ? null : "2099-01-01",
+      status: "pending",
+      type: "manual",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    }));
+
+    const { container, rerender } = render(
+      <TodoRows
+        tasks={tasks}
+        savingTaskIds={new Set()}
+        onToggle={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    expect(container.querySelectorAll("[data-todo-item]")).toHaveLength(20);
+    expect(screen.getByTestId("long-list-end")).toBeVisible();
+    // Group header reports full count even while paginated.
+    expect(screen.getByText("25")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(container.querySelectorAll("[data-todo-item]")).toHaveLength(35);
+    expect(screen.queryByTestId("long-list-end")).toBeNull();
+
+    // Refreshing with one more task keeps opened pages.
+    rerender(
+      <TodoRows
+        tasks={[...tasks, { ...tasks[0]!, id: "task-36", title: "Task 36" }]}
+        savingTaskIds={new Set()}
+        onToggle={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(container.querySelectorAll("[data-todo-item]")).toHaveLength(36);
+  });
 });

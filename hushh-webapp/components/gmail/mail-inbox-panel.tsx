@@ -76,7 +76,7 @@ export function MailInboxPanel({ mailbox, section, onSection, onAllowChanges }: 
   const boxes = session?.viewAll ? session.lanes.map((lane) => boxOf(lane.mailbox)) : [boxOf(mailbox)];
   return (
     <>
-      <MailInbox boxes={boxes} connected={session?.readableLanes.map((lane) => boxOf(lane.mailbox))} section={section} onSection={onSection} tasks={session?.mailItems}
+      <MailInbox owner={session?.owner ?? null} boxes={boxes} connected={session?.readableLanes.map((lane) => boxOf(lane.mailbox))} section={section} onSection={onSection} tasks={session?.mailItems}
         onSnooze={snooze} answers={answers} receiptNotes={receiptNotes} onRemind={remind} onReply={reply} onForward={forward} onDraft={draft} draftsChanged={draftsChanged} onCompose={() => setRequest({ kind: "new", box: boxOf(mailbox) })} onAllowChanges={onAllowChanges} />
       <MailComposer request={request} boxes={boxes} onClose={() => setRequest(null)} onDrafts={() => setDraftsChanged((count) => count + 1)} />
     </>

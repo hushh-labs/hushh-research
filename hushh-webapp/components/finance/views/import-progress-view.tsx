@@ -150,7 +150,7 @@ function ImportStatusContent({
   return <section aria-label="Statement import status" className="space-y-2">
     <div role="status" className="min-h-10 ui-text-row-description text-muted-foreground">
       <p className="font-medium text-foreground">{primaryLine}</p>
-      <p className="min-h-4 truncate">
+      <p className="min-h-4 break-words">
         {fileName}
         {typeof fileSize === "number" && fileSize > 0 ? ` · ${fileSizeLabel(fileSize)}` : ""}
       </p>

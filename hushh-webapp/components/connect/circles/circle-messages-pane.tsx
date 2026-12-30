@@ -1,5 +1,7 @@
 "use client";
 
+import { accessEnded } from "@/lib/goals/planning-display";
+import { forgetUnlockedDisplay, useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { VAULT_UNLOCK_TITLE, vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CircleChatService, type CircleChatSession } from "@/lib/services/circle-chat-service";
@@ -138,9 +140,9 @@ const CircleInboxRow = memo(function CircleInboxRow({
         >
           <GroupAvatar photoUrl={circle.photoUrl} />
           <span className={styles.rowText}>
-            <strong className="flex items-center gap-1.5">
-              <span className="truncate">{circle.name}</span>
-              {pinned && !archived ? <Pin className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
+            <strong className="flex min-w-0 items-start gap-1.5 !overflow-visible !whitespace-normal ![text-overflow:clip]">
+              <span className="min-w-0 break-words whitespace-normal">{circle.name}</span>
+              {pinned && !archived ? <Pin className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
             </strong>
             <span className={styles.preview}>{preview?.text ?? `${circle.memberCount} ${circle.memberCount === 1 ? "member" : "members"}`}</span>
           </span>
@@ -329,7 +331,8 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
         setLoaded({ scope: directoryScope, circles, previews, previewsAvailable });
         setErrorScope(null);
         return circles;
-      } catch {
+      } catch (cause) {
+        if (accessEnded(cause)) forgetUnlockedDisplay(ownerId, "circle-inbox");
         if (active && version === requestVersion && isCurrent()) setErrorScope(directoryScope);
         return null;
       } finally {
@@ -358,8 +361,11 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
   }, [directoryScope, refreshRevision]);
 
   const directoryReady = loaded?.scope === directoryScope;
-  const circles = useMemo(() => loaded?.scope === directoryScope ? loaded.circles : [], [loaded, directoryScope]);
-  const previews = useMemo(() => loaded?.scope === directoryScope ? loaded.previews : undefined, [loaded, directoryScope]);
+  const inbox = useMemo(() => loaded?.scope === directoryScope
+    ? { circles: loaded.circles, previews: loaded.previews, previewsAvailable: loaded.previewsAvailable } : null, [loaded, directoryScope]);
+  const shownInbox = useUnlockedDisplay(token && vaultKey ? ownerId : null, "circle-inbox", inbox);
+  const circles = useMemo(() => shownInbox?.circles ?? [], [shownInbox]);
+  const previews = shownInbox?.previews;
   const inboxProjectionError = directoryReady && loaded.previewsAvailable === false;
   useEffect(() => { onCircleCountChange?.(directoryReady ? circles.length : null); }, [directoryReady, circles.length, onCircleCountChange]);
   const normalizedSearch = search.trim().toLocaleLowerCase();
@@ -510,7 +516,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
 
   return <div className={styles.pane} data-circle-messages-pane data-active={active ? "true" : "false"} aria-hidden={!active} inert={!active}>
     <AgentDockPortal enabled={active && (!selected || !session)} visible={false} suppressed>{null}</AgentDockPortal>
-    <aside className={styles.list} data-thread-open={Boolean(selected) || undefined} aria-label="Circles">
+    <aside className={styles.list} data-lane-list="circles" data-thread-open={Boolean(selected) || undefined} aria-label="Circles">
       <header className={`${peopleStyles.inboxHeader} ${styles.listHeader}`}>
         <div className={peopleStyles.inboxHeading}>
           <MessagesBackButton owner={ownerId} active={active} />
@@ -647,8 +653,8 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
         <CircleInboxRow
           key={circle.id}
           circle={circle}
-          preview={loaded?.scope === directoryScope ? loaded.previews?.[circle.id] : undefined}
-          previewsAvailable={loaded?.scope === directoryScope && loaded.previewsAvailable}
+          preview={previews?.[circle.id]}
+          previewsAvailable={shownInbox?.previewsAvailable === true}
           selected={selectedId === circle.id}
           pinned={pinnedSet.has(circle.id)}
           archived={archivedSet.has(circle.id)}
@@ -872,7 +878,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           </AlertDialogTitle>
           <AlertDialogDescription>
             {retireRequest?.role === "owner"
-              ? "This removes the circle for everyone. Circle shares will stop. Direct shares stay unchanged."
+              ? "This removes the circle for everyone."
               : "Circle shares with you will stop. Direct shares stay unchanged."}
           </AlertDialogDescription>
         </AlertDialogHeader>

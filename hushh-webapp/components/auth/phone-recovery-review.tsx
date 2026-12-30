@@ -70,7 +70,7 @@ function PhoneRecoveryJourney({ user: activeUser, continuationId, signOut }: Pro
     <div className="mx-auto w-full max-w-md space-y-5">
       <Button variant="none" disabled={blocked || devices.busy || signingOut} onClick={cancel}>Back</Button>
       {error ? <div role="alert" className="space-y-3"><p>{error}</p><Button onClick={() => setRevision(value => value + 1)}>Try again</Button></div> : null}
-      {!result && !error ? <p role="status">Checking your account…</p> : null}
+      {!result && !error ? <p role="status">Checking your account</p> : null}
       {result?.state === "awaiting_previous_sign_in" ? <>
         <h1 className="text-2xl font-semibold">Sign in to your previous account</h1>
         <p>Use the Google or Apple account linked to that number.</p>

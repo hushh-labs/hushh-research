@@ -302,7 +302,7 @@ describe("useConsentActions grouped decisions", () => {
     });
 
     expect(mocks.toastLoading).toHaveBeenCalledWith(
-      expect.stringMatching(/^Allowing \d of 2\.\.\.$/),
+      expect.stringMatching(/^Allowing \d of 2$/),
       { id: "bundle-2" },
     );
     expect(mocks.toastSuccess).toHaveBeenCalledWith(
@@ -390,7 +390,7 @@ describe("useConsentActions owner-facing toasts", () => {
     });
 
     const { promise, options } = lastToastPromise();
-    expect(options.loading).toBe("Allowing...");
+    expect(options.loading).toBe("Allowing");
     const resolved = await promise;
     const shown = options.success(resolved);
     expect(shown.message).toBe("Allowed. They can open it now.");
@@ -514,7 +514,7 @@ describe("useConsentActions owner-facing toasts", () => {
     });
 
     const { promise, options } = lastToastPromise();
-    expect(options.loading).toBe("Declining...");
+    expect(options.loading).toBe("Declining");
     expect(renderSuccess(options, await promise)).toBe("Declined. Nothing was shared.");
   });
 
@@ -566,7 +566,7 @@ describe("useConsentActions owner-facing toasts", () => {
     });
 
     const { promise, options } = lastToastPromise();
-    expect(options.loading).toBe("Stopping...");
+    expect(options.loading).toBe("Stopping");
     expect(renderSuccess(options, await promise)).toBe("Sharing stopped.");
   });
 

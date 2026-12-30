@@ -231,8 +231,8 @@ export function AdvisorRequestFlow({
       {busy ? (
         <p role="status">
           {pending.current
-            ? "Checking the same request…"
-            : "Preparing secure access…"}
+            ? "Checking the same request"
+            : "Preparing secure access"}
         </p>
       ) : null}
       {advisor && effectiveSnapshot ? (

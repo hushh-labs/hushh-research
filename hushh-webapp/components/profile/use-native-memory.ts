@@ -122,7 +122,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
     model.secrets ? action("memory-secrets", "Secrets & identity documents", () => change(value => ({ ...value, secretsOpen: true })), { chevron: true })
       : action("memory-retained", model.shared ? "Secrets & identity documents" : "Shared records & protected details", model.openRetainedDetails, { chevron: true }),
   ];
-  if (!model.metadataReady) root.push(...read("memory-status", model.metadataFailed ? "Saved details are temporarily unavailable. Refresh to try again." : "Loading saved details…"));
+  if (!model.metadataReady) root.push(...read("memory-status", model.metadataFailed ? "Saved details are temporarily unavailable. Refresh to try again." : "Loading saved details"));
   else if (!model.domains.length) root.push(...read("memory-empty", "No saved details yet"));
   else {
     const query = local.query.trim().toLowerCase();
@@ -144,7 +144,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
   if (secrets && local.secretsOpen) {
     const key = `secrets:${secrets.lifetime.id}`;
     const content: NativeDrawerRow[] = [];
-    if (secrets.loading) content.push(...read(`${key}:loading`, "Loading Secrets…"));
+    if (secrets.loading) content.push(...read(`${key}:loading`, "Loading Secrets"));
     if (secrets.failed) content.push(...read(`${key}:error`, "Secrets couldn’t load."));
     if (!secrets.loading && !secrets.failed && !secrets.items.length) content.push(...read(`${key}:empty`, "No Secrets saved"));
     for (const item of secrets.panelItems) content.push(action(`${key}:select:${item.id}`, item.label, () => secrets.select(item.id),
@@ -162,7 +162,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
           action(`${itemKey}:copy`, secrets.copy.copyState === "confirm" ? "Tap to confirm copy" : secrets.copy.copyState === "copied" ? "Copied" : "Copy", secrets.copy.copy),
           ...read(`${itemKey}:expiry`, "Hides after 45 seconds or when you leave the app."),
           action(`${itemKey}:remove`, "Remove from Secrets", () => secrets.askRemove(item.id), { destructive: true, enabled: !secrets.pending }));
-      } else rows.push(action(`${itemKey}:reveal`, secrets.busyId === item.id ? "Opening…" : "Reveal on this device", () => secrets.reveal(item.id), { enabled: !secrets.pending && !secrets.busyId }));
+      } else rows.push(action(`${itemKey}:reveal`, secrets.busyId === item.id ? "Opening" : "Reveal on this device", () => secrets.reveal(item.id), { enabled: !secrets.pending && !secrets.busyId }));
       if (item.offer && !item.filedLabel) rows.push(action(`${itemKey}:offer`, item.offer.actionLabel, () => {
         const target = secrets.offer(item.id); if (target && target !== "kyc_identity_documents") model.navigate(SECRET_OFFER_ROUTES[target]);
       }, { enabled: !secrets.pending, chevron: true }));
@@ -190,7 +190,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
   if (shared?.location?.page === "shared" || shared?.location?.page === "person") {
     page("memory-shared", "Shared with you", shared.shared.failed
       ? [...read("shared-error", "Shared information couldn’t load."), action("shared-retry", "Try again", shared.shared.refresh)]
-      : shared.shared.shares === null ? read("shared-loading", "Checking what others share…")
+      : shared.shared.shares === null ? read("shared-loading", "Checking what others share")
       : shared.shared.people.length ? shared.shared.people.map(person => action(`shared-person:${person.personRef}`, person.person,
         () => shared.selectPerson(person.personRef), { detail: person.labels.join(" · "), chevron: true })) : read("shared-empty", "Nothing shared with you right now"));
     if (shared.location.page === "person") {
@@ -204,7 +204,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
           if (when) content.push(...read(`${key}:dates`, when));
           if (item.purpose) content.push(...read(`${key}:purpose`, item.purpose));
           if (item.state !== "ready") {
-            content.push(...read(`${key}:state`, item.state === "loading" ? "Opening on this device…" : item.state === "locked" ? "Unlock to view"
+            content.push(...read(`${key}:state`, item.state === "loading" ? "Opening on this device" : item.state === "locked" ? "Unlock to view"
               : item.state === "ended" ? item.endedReason === "revoked" ? "Access revoked" : "Access expired" : item.state === "unopenable" ? "This item cannot be opened here." : "Couldn’t open on this device."));
             continue;
           }
@@ -233,14 +233,14 @@ export function useNativeMemory(model: NativeMemoryModel) {
   if (shared?.location?.page === "drive" || shared?.location?.page === "files") {
     page("memory-received", "Drive files shared with you", shared.received.failed
       ? [...read("received-error", "Couldn’t load Drive files."), action("received-retry", "Try again", shared.received.refresh)]
-      : shared.received.shares === null ? read("received-loading", "Checking Drive shares…")
+      : shared.received.shares === null ? read("received-loading", "Checking Drive shares")
       : shared.received.shares.length ? shared.received.shares.map(collection => action(`received:${collection.shareId}`,
         `${collection.sharedCount.toLocaleString()} ${collection.sharedCount === 1 ? "file" : "files"}`,
         () => shared.selectDrive(collection.shareId), { detail: new Date(collection.createdAt).toLocaleDateString(), chevron: true })) : read("received-empty", "No Drive files shared yet"));
     if (shared.location.page === "files") {
       const content = !shared.drive ? read("received-missing", "This collection is no longer available.") : shared.files.failed
         ? [...read("received-files-error", "Couldn’t load these files."), action("received-files-retry", "Try again", shared.files.retry)]
-        : shared.files.loading ? read("received-files-loading", "Loading shared files…")
+        : shared.files.loading ? read("received-files-loading", "Loading shared files")
         : shared.files.page?.files.flatMap((file, index) => file.openUrl
           ? [action(`received-file:${shared.drive!.shareId}:${index}:${file.openUrl}`, file.name, () => openExternalUrl(file.openUrl!), { chevron: true })]
           : read(`received-file:${index}`, file.name)) ?? [];
@@ -257,9 +257,9 @@ export function useNativeMemory(model: NativeMemoryModel) {
       ...read("domain-access", domain.accessSummary),
       ...domain.sourceLabels.flatMap((source, index) => read(`domain-source-${index}`, source)),
       ...domain.highlights.flatMap((item, index) => read(`domain-highlight-${index}`, item)),
-    ] : read("domain-missing", model.loading ? "Loading…" : "These details are no longer available.");
+    ] : read("domain-missing", model.loading ? "Loading" : "These details are no longer available.");
     if (domain?.key === "financial") content.push(action("financial-context-create", "Add financial context", model.openFinancialContext, { chevron: true }));
-    if (model.manifestLoading) content.push(...read("domain-loading", "Preparing sharing controls…"));
+    if (model.manifestLoading) content.push(...read("domain-loading", "Preparing sharing controls"));
     if (model.manifestFailed) content.push(...read("domain-error", "Sharing controls are unavailable. Go back and refresh."));
     for (const permission of model.permissions) {
       content.push(action(`preview:${permission.key}`, permission.label, () => model.previewPermission(permission), { detail: permission.description || undefined, chevron: true }));
@@ -276,7 +276,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
     if (model.preview.open) {
       const preview = model.preview;
       const content: NativeDrawerRow[] = [];
-      if (preview.loading) content.push(...read("preview-loading", "Loading saved values…"));
+      if (preview.loading) content.push(...read("preview-loading", "Loading saved values"));
       else if (preview.error) content.push(...read("preview-error", "Couldn't load this section. Go back and try again."));
       else if (preview.presentation) {
         const presentation = preview.presentation;
@@ -313,7 +313,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
       }
     }
   } else if (model.detail === "sharing" || model.detail?.startsWith("connection:")) {
-    const content = !model.sharingReady ? read("sharing-status", model.sharingFailed ? "Access state unavailable. Go back and refresh." : "Checking active access…") :
+    const content = !model.sharingReady ? read("sharing-status", model.sharingFailed ? "Access state unavailable. Go back and refresh." : "Checking active access") :
       model.connections.length ? model.connections.map(connection => action(`connection:${connection.id}`, connection.requesterLabel, () => model.openConnection(connection.id),
         { detail: `${connection.accessCount} active access point${connection.accessCount === 1 ? "" : "s"} · ${connection.domains.join(" · ")}`, chevron: true })) : read("sharing-empty", "No active access right now");
     content.push(action("sharing-location", "Location sharing", () => model.navigate(ROUTES.ONE_LOCATION), { chevron: true }),
@@ -322,7 +322,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
     if (model.detail.startsWith("connection:")) {
       const connection = model.selectedConnection;
       const content: NativeDrawerRow[] = [];
-      if (!connection) content.push(...read("connection-missing", model.loading ? "Loading…" : "This access is no longer available."));
+      if (!connection) content.push(...read("connection-missing", model.loading ? "Loading" : "This access is no longer available."));
       else for (const grant of connection.grants) {
         content.push(...field(`grant:${grant.id}`, grant.domainTitle, grant.readableAccessLabel));
         content.push(...field(`grant-expiry:${grant.id}`, "Expires", formatPkmTimestamp(grant.expiresAt)));
@@ -341,7 +341,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
     page("memory-confirm", selection.kind === "entity" ? "Remove saved entry?" : "Stop sharing?", [
       ...read("confirmation-copy", selection.kind === "entity" ? "Remove this saved entry from Memory?" : `${model.selectedConnection?.requesterLabel || "They"} can no longer see ${grant?.readableAccessLabel || "this"} once you stop. You have 5 seconds to undo. Past use stays in History.`),
       ...(local.outcome ? read("confirmation-outcome", local.outcome) : []),
-      action("confirmation-submit", visit.pending ? "Updating…" : selection.kind === "entity" ? "Remove" : "Stop sharing", async () => {
+      action("confirmation-submit", visit.pending ? "Updating" : selection.kind === "entity" ? "Remove" : "Stop sharing", async () => {
         if (!eligible || visit.pending || nativePrivacyObservation().state?.generation !== selection.privacy) return;
         visit.pending = true; change(value => ({ ...value }));
         try {

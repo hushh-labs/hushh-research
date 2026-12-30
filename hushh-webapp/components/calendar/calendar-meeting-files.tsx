@@ -230,7 +230,7 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
     </div>;
   }
   return <div className={styles.fileStack} data-meeting-files data-kind={kind}>
-    {!here?.done ? <p role="status" className={styles.empty}>Checking meeting files…</p> : null}
+    {!here?.done ? <p role="status" className={styles.empty}>Checking meeting files</p> : null}
     {here?.error ? <p role="alert" className={styles.empty}>{here.error}</p> : null}
     {kind === "notes" && mine.length ? <details className={styles.source}><summary>Original notes</summary>
       <ul className={styles.fileList}>{mine.map(item => {
@@ -300,7 +300,7 @@ function RecordingPlayer({ item, title, date, start, zone, accountEmail, canEmbe
   return <figure className={styles.player} data-recording-player>
     <figcaption><strong>{title}</strong><small>{day}{time}</small></figcaption>
     {src ? <iframe className={styles.playerFrame} src={src} title={`Recording of ${title}, ${day}`} allow="autoplay; fullscreen" allowFullScreen referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups" loading="lazy" />
-      : <div className={styles.playerFrame} data-pending={frame ? "unavailable" : "loading"} role="status">{frame ? "Playback opens in Google." : "Loading the recording…"}</div>}
+      : <div className={styles.playerFrame} data-pending={frame ? "unavailable" : "loading"} role="status">{frame ? "Playback opens in Google." : "Loading the recording"}</div>}
     <button type="button" className={styles.openRecording} onClick={onOpen}>Open recording<ExternalLink aria-hidden /></button>
   </figure>;
 }

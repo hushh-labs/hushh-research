@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
 import { NativeWorkspaceRoute, type NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { openExternalUrl } from "@/lib/utils/browser-navigation";
@@ -44,6 +45,12 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rolesError, setRolesError] = useState(false);
   const [readRevision, setReadRevision] = useState(0);
+  const live = useMemo(() => loaded && !loadError ? { resume: saved, applications } : null, [loaded, loadError, saved, applications]);
+  // The last copy is only shown. Edit, Apply and Send wait for the resume that was just read.
+  const display = useSealedDisplay(ready ? userId : null, "career", live);
+  const resume = live ? saved : display?.resume ?? saved;
+  const receipts = live ? applications : display?.applications ?? applications;
+  const openRoles = useSealedDisplay(ready ? userId : null, "career-roles", rolesError ? null : roles);
   const fileInput = useRef<HTMLInputElement>(null);
   const nativeFrame = useRef<HTMLDivElement | null>(null);
   const review = useRef<HTMLElement | null>(null);
@@ -141,7 +148,7 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
     }
   };
 
-  const applied = new Set(applications.map((a) => a.role_slug));
+  const applied = new Set(receipts.map((a) => a.role_slug));
 
   const content = (
     <AppPageShell ref={nativeFrame}
@@ -202,20 +209,20 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 id="resume-heading" className="text-lg font-semibold">
-                      {saved ? saved.name || "Your resume" : "Your resume"}
+                      {resume?.name || "Your resume"}
                     </h2>
                     <p className="mt-0.5 text-sm text-muted-foreground">
-                      {saved
-                        ? [saved.headline, `${saved.experience.length} roles`, `${saved.skills.length} skills`].filter(Boolean).join(" · ")
-                        : "Upload a PDF or Word file. You'll review it before anything is saved."}
+                      {resume
+                        ? [resume.headline, `${resume.experience.length} roles`, `${resume.skills.length} skills`].filter(Boolean).join(" · ")
+                        : !loaded ? "Loading your resume" : "Upload a PDF or Word file. You'll review it before anything is saved."}
                     </p>
                   </div>
                   <Button type="button" size="sm" disabled={busy === "parse"} onClick={() => fileInput.current?.click()}>
-                    {busy === "parse" ? "Reading…" : saved ? "Replace" : "Upload"}
+                    {busy === "parse" ? "Reading" : resume ? "Replace" : "Upload"}
                   </Button>
                 </div>
-                {saved ? (
-                  <Button type="button" size="sm" variant="none" effect="fade" className="mt-3" onClick={() => setDraft(saved)}>
+                {resume ? (
+                  <Button type="button" size="sm" variant="none" effect="fade" className="mt-3" disabled={!saved} onClick={() => setDraft(saved)}>
                     Edit
                   </Button>
                 ) : null}
@@ -226,17 +233,17 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
               <h2 id="roles-heading" className="text-lg font-semibold">
                 Open roles at hussh
               </h2>
-              {rolesError ? <p className="mt-2 text-sm text-muted-foreground">Open roles are temporarily unavailable.</p> : roles === null ? (
-                <p className="mt-2 text-sm text-muted-foreground">Loading…</p>
-              ) : roles.length === 0 ? (
+              {rolesError ? <p className="mt-2 text-sm text-muted-foreground">Open roles are temporarily unavailable.</p> : openRoles === null ? (
+                <p className="mt-2 text-sm text-muted-foreground">Loading open roles</p>
+              ) : openRoles.length === 0 ? (
                 <p className="mt-2 text-sm text-muted-foreground">No open roles right now.</p>
               ) : (
                 <ul className="mt-3 divide-y">
-                  {roles.map((role) => (
+                  {openRoles.map((role) => (
                     <li key={`${role.family}:${role.slug}`} className="flex items-center justify-between gap-3 py-3">
                       <div className="min-w-0">
-                        <p className="truncate font-medium">{role.title}</p>
-                        <p className="truncate text-sm text-muted-foreground">{[role.group, role.cities.slice(0, 2).join(", ")].filter(Boolean).join(" · ")}</p>
+                        <p className="break-words font-medium">{role.title}</p>
+                        <p className="break-words text-sm text-muted-foreground">{[role.group, role.cities.slice(0, 2).join(", ")].filter(Boolean).join(" · ")}</p>
                       </div>
                       {applied.has(role.slug) ? (
                         <span className="shrink-0 text-sm text-muted-foreground">Applied</span>
@@ -256,7 +263,7 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
                   ))}
                 </ul>
               )}
-              {!saved ? <p className="mt-2 text-xs text-muted-foreground">Save your resume first to apply.</p> : null}
+              {loaded && !resume ? <p className="mt-2 text-xs text-muted-foreground">Save your resume first to apply.</p> : null}
             </section>
 
             {applying && saved ? (
@@ -271,7 +278,7 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
                 <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap rounded-xl bg-muted/40 p-3 text-xs">{resumeToText(saved)}</pre>
                 <div className="mt-4 flex gap-2">
                   <Button type="button" size="sm" disabled={busy === "apply"} onClick={apply}>
-                    {busy === "apply" ? "Sending…" : "Send application"}
+                    {busy === "apply" ? "Sending" : "Send application"}
                   </Button>
                   <Button type="button" size="sm" variant="none" effect="fade" onClick={() => setApplying(null)}>
                     Cancel
@@ -280,16 +287,16 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
               </section>
             ) : null}
 
-            {applications.length ? (
+            {receipts.length ? (
               <section className={CARD} aria-labelledby="applications-heading">
                 <h2 id="applications-heading" className="text-lg font-semibold">
                   Your applications
                 </h2>
                 <ul className="mt-3 divide-y">
-                  {applications.map((a) => (
+                  {receipts.map((a) => (
                     <li key={a.receipt_id} className="flex items-center justify-between gap-3 py-3 text-sm">
                       <div className="min-w-0">
-                        <p className="truncate font-medium">{a.role_title}</p>
+                        <p className="break-words font-medium">{a.role_title}</p>
                         <p className="text-muted-foreground">
                           {new Date(a.sent_at).toLocaleDateString()}
                           {a.reference ? ` · ${a.reference}` : ""}
@@ -311,18 +318,18 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
     </AppPageShell>
   );
   const sections: NativeWorkspaceSurfaceSection[] = [{ key: "resume", title: "Your resume", rows: [
-    ...(!loaded ? [{ key: "loading", label: "Loading your resume…", pending: true }] : []),
+    ...(!loaded && !resume ? [{ key: "loading", label: "Loading your resume", pending: true }] : []),
     ...(loadError || rolesError ? [{ key: "read-error", label: loadError || "Couldn’t load open roles. Try again." }, { key: "retry", label: "Retry", run: () => setReadRevision(value => value + 1) }] : []),
-    { key: "resume-summary", label: saved?.name || "Your resume", detail: saved ? [saved.headline, `${saved.experience.length} roles`, `${saved.skills.length} skills`].filter(Boolean).join(" · ") : "Upload a PDF or Word file. You'll review it before anything is saved." },
-    { key: "upload", label: busy === "parse" ? "Reading…" : saved ? "Replace" : "Upload", enabled: busy !== "parse", pending: busy === "parse", web: true, run: () => setFilePickerOpen(true) },
+    { key: "resume-summary", label: resume?.name || "Your resume", detail: resume ? [resume.headline, `${resume.experience.length} roles`, `${resume.skills.length} skills`].filter(Boolean).join(" · ") : "Upload a PDF or Word file. You'll review it before anything is saved." },
+    { key: "upload", label: busy === "parse" ? "Reading" : resume ? "Replace" : "Upload", enabled: busy !== "parse", pending: busy === "parse", web: true, run: () => setFilePickerOpen(true) },
     ...(saved ? [{ key: "edit", label: "Edit", web: true, run: () => setDraft(saved) }] : []),
-  ] }, { key: "roles", title: "Open roles at hussh", rows: rolesError ? [{ key: "roles-error", label: "Open roles are temporarily unavailable." }] : roles === null ? [{ key: "roles-loading", label: "Loading…", pending: true }]
-    : roles.length ? [...roles.map(role => ({ key: `role:${role.family}:${role.slug}`, label: role.title,
+  ] }, { key: "roles", title: "Open roles at hussh", rows: rolesError ? [{ key: "roles-error", label: "Open roles are temporarily unavailable." }] : openRoles === null ? [{ key: "roles-loading", label: "Loading open roles", pending: true }]
+    : openRoles.length ? [...openRoles.map(role => ({ key: `role:${role.family}:${role.slug}`, label: role.title,
       detail: [role.group, role.cities.slice(0, 2).join(", "), applied.has(role.slug) ? "Applied" : "Apply"].filter(Boolean).join(" · "),
       ...(applied.has(role.slug) ? {} : { enabled: Boolean(saved && !isEmptyResume(saved)), web: true, run: () => setApplying(role) }),
-    })), ...(!saved ? [{ key: "resume-required", label: "Save your resume first to apply." }] : [])]
+    })), ...(loaded && !resume ? [{ key: "resume-required", label: "Save your resume first to apply." }] : [])]
     : [{ key: "roles-empty", label: "No open roles right now." }] }];
-  if (applications.length) sections.push({ key: "applications", title: "Your applications", rows: applications.map(application => ({ key: `receipt:${application.receipt_id}`, label: application.role_title,
+  if (receipts.length) sections.push({ key: "applications", title: "Your applications", rows: receipts.map(application => ({ key: `receipt:${application.receipt_id}`, label: application.role_title,
     detail: `${new Date(application.sent_at).toLocaleDateString()}${application.reference ? ` · ${application.reference}` : ""}`,
     ...(application.status_link?.startsWith("https://") ? { web: true, run: () => openExternalUrl(application.status_link!) } : {}),
   })) });
@@ -408,7 +415,7 @@ function ResumeEditor(props: {
       </div>
       <div className="mt-5 flex gap-2">
         <Button type="button" size="sm" disabled={props.busy} onClick={props.onSave}>
-          {props.busy ? "Saving…" : "Save to my knowledge model"}
+          {props.busy ? "Saving" : "Save to my knowledge model"}
         </Button>
         <Button type="button" size="sm" variant="none" effect="fade" onClick={props.onCancel}>
           Cancel
