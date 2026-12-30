@@ -49,7 +49,7 @@ export function registerMessagesPresentationCases({ mount, touchMessageActions, 
         await expect(kind === "people" ? rowSurface.locator("[data-person-row-action]") : rowSurface).toHaveAttribute("aria-current", "true");
         await editor.fill("Keep this draft");
         const send = page.getByRole("button", { name: "Send message", exact: true });
-        const attach = page.getByRole("button", { name: kind === "people" ? "Add attachment" : "Attach photo, video, or document", exact: true });
+        const attach = page.getByRole("button", { name: "Add attachment", exact: true });
         const emoji = page.getByRole("button", { name: "Choose emoji", exact: true });
         await page.mouse.move(0, 0);
         const composer = { editor: await editor.evaluate(geometry), send: await send.evaluate(geometry),

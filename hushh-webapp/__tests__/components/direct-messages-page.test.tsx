@@ -2087,8 +2087,8 @@ describe("DirectMessagesPage", () => {
   async function openSharedSender() {
     const view = renderConnectionThread();
     await waitFor(() => expect(screen.getByRole("button", { name: "Add attachment" })).toBeEnabled());
-    fireEvent.keyDown(screen.getByRole("button", { name: "Add attachment" }), { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Request a document" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add attachment" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Request a document" }));
     await screen.findByTestId("answer-request-dialog");
     return { view, send: mocks.sharedSend! };
   }
@@ -2097,17 +2097,17 @@ describe("DirectMessagesPage", () => {
     const view = renderConnectionThread();
     const openMenu = async () => {
       await waitFor(() => expect(screen.getByRole("button", { name: "Add attachment" })).toBeEnabled());
-      fireEvent.keyDown(screen.getByRole("button", { name: "Add attachment" }), { key: "Enter" });
+      fireEvent.click(screen.getByRole("button", { name: "Add attachment" }));
     };
     await openMenu();
-    expect(screen.queryByRole("menuitem", { name: "Request info" })).not.toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "Share Wallet card" })).toBeVisible();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Ask a question" }));
+    expect(screen.queryByRole("button", { name: "Request info" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Share Wallet card" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Ask a question" }));
     expect(await screen.findByTestId("answer-request-dialog")).toHaveAttribute("data-presentation", "question");
     view.unmount();
     render(<VaultContext.Provider value={{ vaultKey: "ab".repeat(32), vaultOwnerToken: "test-vault-token", isVaultUnlocked: true } as never}><ConnectionThread /></VaultContext.Provider>);
     await openMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Request a card" }));
+    fireEvent.click(screen.getByRole("button", { name: "Request a card" }));
     expect(await screen.findByRole("dialog", { name: "Request a card" })).toBeVisible();
     expect(screen.getByText("Ask Ankit Kumar Singh to choose a card to share with you.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
@@ -2169,6 +2169,27 @@ describe("DirectMessagesPage", () => {
     expect(mocks.router.replace).not.toHaveBeenCalled();
     expect(await outcome).toMatchObject({ name: "AbortError" });
     if (stage === "token") expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("keeps one row from sending to sent, and empties the message box at once", async () => {
+    let finishSend!: (value: unknown) => void;
+    mocks.sendMessage.mockImplementationOnce(() => new Promise((resolve) => { finishSend = resolve; }));
+    renderConnectionThread();
+    const input = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(input).toBeEnabled());
+    fireEvent.change(input, { target: { value: "One bubble only" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    const text = thread().getByText("One bubble only");
+    const row = text.closest("[data-message-row]")!;
+    expect(row).toHaveAttribute("data-pending-message");
+    expect(input).toHaveValue("");
+    await waitFor(() => expect(finishSend).toBeTypeOf("function"));
+    await act(async () => finishSend({ conversation: mocks.conversation, message: { ...visibleMessage, id: "server-id",
+      senderIsViewer: true, content: "One bubble only", createdAt: "2026-10-06T10:03:00.000Z" } }));
+    const sent = await waitFor(() => document.querySelector('[data-chat-message="server-id"]')!);
+    expect(sent.closest("[data-message-row]")).toBe(row);
+    expect(thread().getByText("One bubble only")).toBe(text);
+    expect(row).not.toHaveAttribute("data-pending-message");
   });
 
   it("keeps the inbox disabled when a pending send finishes after leaving its chat", async () => {
@@ -2855,8 +2876,9 @@ describe("DirectMessagesPage", () => {
     }));
     expect(screen.queryByText("Old owner's private result")).not.toBeInTheDocument();
     const currentInput = screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" });
-    expect(currentInput).toHaveValue(operation === "send" ? "Current owner's pending message" : "");
+    expect(currentInput).toHaveValue("");
     if (operation === "send") {
+      expect(within(screen.getByTestId("direct-message-list")).getByText("Current owner's pending message")).toBeVisible();
       expect(currentInput).toHaveAttribute("readonly");
       await act(async () => finishCurrentSend({ conversation: mocks.conversation,
         message: { ...visibleMessage, senderIsViewer: true, content: "Current owner's accepted message" } }));
@@ -3696,14 +3718,14 @@ describe("DirectMessagesPage", () => {
     const attachButton = await screen.findByRole("button", { name: "Add attachment" });
 
     // Escape from the attach dropdown returns focus to Add attachment via supported Radix behavior.
-    fireEvent.keyDown(attachButton, { key: "Enter", code: "Enter" });
-    const menu = await screen.findByRole("menu");
+    fireEvent.click(attachButton);
+    const menu = await screen.findByTestId("message-attach-popover");
     fireEvent.keyDown(menu, { key: "Escape", code: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-    expect(document.activeElement).toBe(attachButton);
+    await waitFor(() => expect(screen.queryByTestId("message-attach-popover")).not.toBeInTheDocument());
+    await waitFor(() => expect(document.activeElement).toBe(attachButton));
 
     // Escape from a share dialog returns focus to Add attachment on the same thread.
-    fireEvent.keyDown(attachButton, { key: "Enter", code: "Enter" });
+    fireEvent.click(attachButton);
     fireEvent.click(await screen.findByTestId("dm-composer-share-location"));
     const dialog = await screen.findByRole("dialog");
     fireEvent.keyDown(dialog, { key: "Escape", code: "Escape" });
@@ -3714,7 +3736,7 @@ describe("DirectMessagesPage", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add attachment" }));
 
     // Re-open, close via Escape, and switch thread before the rAF runs: focus must not jump to the new thread's attach button.
-    fireEvent.keyDown(screen.getByRole("button", { name: "Add attachment" }), { key: "Enter", code: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Add attachment" }));
     fireEvent.click(await screen.findByTestId("dm-composer-share-location"));
     const dialog2 = await screen.findByRole("dialog");
     fireEvent.keyDown(dialog2, { key: "Escape", code: "Escape" });

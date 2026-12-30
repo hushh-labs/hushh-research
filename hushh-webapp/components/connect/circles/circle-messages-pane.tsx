@@ -516,7 +516,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
 
   return <div className={styles.pane} data-circle-messages-pane data-active={active ? "true" : "false"} aria-hidden={!active} inert={!active}>
     <AgentDockPortal enabled={active && (!selected || !session)} visible={false} suppressed>{null}</AgentDockPortal>
-    <aside className={styles.list} data-thread-open={Boolean(selected) || undefined} aria-label="Circles">
+    <aside className={styles.list} data-lane-list="circles" data-thread-open={Boolean(selected) || undefined} aria-label="Circles">
       <header className={`${peopleStyles.inboxHeader} ${styles.listHeader}`}>
         <div className={peopleStyles.inboxHeading}>
           <MessagesBackButton owner={ownerId} active={active} />

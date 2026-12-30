@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, FileText, Info, Pencil, Pin, PinOff, Smile, Star, Trash2 } from "@/components/icons";
+import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, Info, Pencil, Pin, PinOff, Smile, Star, Trash2 } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { MessageReactionMenu } from "@/components/app-ui/message-reaction-menu";
@@ -17,6 +17,10 @@ import { ConnectionPersonAvatar } from "@/components/connections/connection-pers
 import { CircleChatService, type CircleChatSession } from "@/lib/services/circle-chat-service";
 import { beginReaction, reconcileReactions, settleReaction, type ReactionMessage } from "@/lib/direct-messages/reaction-mutation";
 import type { ChatContent, ChatMessage } from "@/lib/circle-chat/crypto";
+import { MessageSendingStatus } from "@/components/direct-messages/message-sending-status";
+import { SwipeReplyBadge } from "@/components/direct-messages/swipe-reply-badge";
+import swipeStyles from "@/components/direct-messages/swipe-reply.module.css";
+import { useMessageRowSwipe } from "@/components/direct-messages/use-message-row-swipe";
 import { ChatImage, ChatSharedFile } from "./circle-chat-media";
 import styles from "./circle-chat-message.module.css";
 import { connectPersonName } from "@/lib/connections/person-label";
@@ -81,6 +85,8 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
   const messageDialogReturnFocus = useRef<{ session: CircleChatSession; id: string } | null>(null);
   const optionsRef = useRef<HTMLButtonElement | null>(null);
   const longPress = useLongPress(!confirmed || !visible || layoutBlocked, false, messagesLane ? 500 : 1_000);
+  const canReply = confirmed && !message.deletedForEveryoneAt && !message.failed && !replyDisabled && Boolean(onReply);
+  const swipe = useMessageRowSwipe(!canReply || !visible || layoutBlocked);
   const selecting = useRef(false);
   const saving = useRef(false);
   const deleted = confirmed && Boolean(message.deletedForEveryoneAt);
@@ -166,9 +172,12 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
   const isEdgeMedia = !deleted && !message.failed && Boolean(image || file);
   const time = new Date(message.createdAt);
 
-  return <li data-chat-message={message.id} className={`${styles.item} ${grouped ? styles.grouped : ""}`}>
+  return <li data-chat-message={message.id} data-message-row={viewerId} className={`${styles.item} ${grouped ? styles.grouped : ""}`}>
     {showDay ? <div className="pb-4 pt-1"><OneChatTimeSeparator dateTime={message.createdAt} label={conversationDayLabel(message.createdAt)} /></div> : null}
-    <div className={`${styles.row} ${own ? styles.own : ""}`} data-message-role={own ? "user" : "peer"}>
+    <div className={`${styles.row} ${swipeStyles.row} ${own ? styles.own : ""}`} data-message-role={own ? "user" : "peer"}
+      onPointerDown={(event) => { if (confirmed) swipe.start(event, () => onReply?.(message), longPress.cancel); }}
+      onPointerMove={swipe.move} onPointerUp={swipe.end} onPointerCancel={swipe.cancel} onClickCapture={swipe.consumeClick}>
+      {canReply ? <SwipeReplyBadge /> : null}
       {!own ? <div className={styles.avatar}>{!grouped ? <ConnectionPersonAvatar userId={message.senderUserId} size="comfortable" className={styles.senderAvatar} label={senderName} photoUrl={message.senderPhotoUrl} /> : null}</div> : null}
       <div className={styles.stack}>
         <div className={styles.bubbleWrap} onPointerDownCapture={longPress.resetClick} onClickCapture={longPress.consumeClick}>
@@ -184,23 +193,13 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
             }}>
             {!own && !grouped ? <p data-connect-role="description" className={`${styles.sender} ${styles[`sender${senderColor(message.senderUserId)}`]}`}><bdi>{senderName}</bdi></p> : null}
             {deleted ? <p data-connect-role="description" className={styles.failed}>This message was deleted.</p> : message.failed ? <p data-connect-role="description" className={styles.failed}>This message could not be opened on this device.</p> : <>
-              {confirmed && message.replyToMessageId ? replyTarget?.content && !replyTarget.deletedForEveryoneAt && !replyTarget.failed ? <button type="button" className={styles.quote} aria-label={`View original message from ${replyName}`} onClick={() => onJump?.(replyTarget)} disabled={!visible || layoutBlocked}>
+              {message.replyToMessageId ? replyTarget?.content && !replyTarget.deletedForEveryoneAt && !replyTarget.failed ? <button type="button" className={styles.quote} aria-label={`View original message from ${replyName}`} onClick={() => onJump?.(replyTarget)} disabled={!visible || layoutBlocked}>
                 <strong><bdi>{replyName}</bdi></strong><span dir="auto">{replyTarget.content.text || replyTarget.content.attachment?.name || replyTarget.content.image?.name || "Attachment"}</span>
               </button> : <div className={styles.quote}>Original message unavailable</div> : null}
               {image ? <ChatImage session={session} message={confirmed ? message : undefined} type={image.type} localImage={message.localImage} thumbnail={image.thumbnail} messagesLane={messagesLane}
                 visible={visible} layoutBlocked={layoutBlocked} scrollRoot={scrollRoot} onError={onMediaError} onViewerChange={(open) => onViewerChange(viewerId, open)} /> : null}
-              {file && visible ? (
-                confirmed ? (
-                  <ChatSharedFile session={session} message={message} type={file.type} name={file.name} onError={onMediaError} />
-                ) : (
-                  <div className="max-w-full rounded-xl bg-muted/70 p-3">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <FileText aria-hidden="true" className="size-5 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate text-sm">{file.name}</span>
-                    </div>
-                  </div>
-                )
-              ) : null}
+              {file ? <ChatSharedFile session={session} message={confirmed ? message : undefined} visible={visible}
+                type={file.type} name={file.name} onError={onMediaError} /> : null}
               {message.content?.text ? <p data-location-type-role="body" dir="auto" className={`${styles.text} ${image || file ? styles.caption : ""}`}>{message.content.text}</p> : null}
             </>}
             <div data-connect-role="description" className={styles.meta}>
@@ -210,7 +209,7 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
               {confirmed && message.editedAt && !deleted ? <span>Edited</span> : null}
               <time dateTime={message.createdAt} title={time.toLocaleString()}>{time.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</time>
               {own && !deleted ? confirmed ? <span aria-label={status} title={status} className={seen ? styles.seen : ""}>{seen ? <CheckCheck aria-hidden="true" className="size-3" /> : <Check aria-hidden="true" className="size-3" />}</span>
-                : <span role="status">{message.delivery === "sending" ? "Sending…" : "Delivery unconfirmed"}</span> : null}
+                : <MessageSendingStatus sending={message.delivery === "sending"} /> : null}
             </div>
           </div>
           {confirmed && !deleted ? <DirectMessageEmojiPicker label="React to message" disabled={busy || !visible || layoutBlocked} messagesLane={messagesLane}

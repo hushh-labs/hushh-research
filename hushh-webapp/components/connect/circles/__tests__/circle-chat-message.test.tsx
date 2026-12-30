@@ -230,7 +230,7 @@ test("deleting or revoking a file while it downloads cancels it and discards lat
   const allocate = vi.spyOn(URL, "createObjectURL");
   const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   const error = vi.fn();
-  const view = render(<ChatSharedFile session={session} message={message} type="application/pdf" name="private.pdf" onError={error} />);
+  const view = render(<ChatSharedFile session={session} message={message} visible type="application/pdf" name="private.pdf" onError={error} />);
   const button = screen.getByRole("button", { name: "Download document" });
   fireEvent.click(button); fireEvent.click(button);
   expect(api.image).toHaveBeenCalledTimes(1);
