@@ -3384,7 +3384,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     try {
       const idToken = await user.getIdToken();
       if (!isBulkCurrent()) return;
-      const succeeded = new Map<string, { pinnedAt: string | null; archivedAt: string | null }>();
+      let succeededCount = 0;
       const failedIds: string[] = [];
       const BATCH_SIZE = 3;
       for (let i = 0; i < targets.length; i += BATCH_SIZE) {
@@ -3407,8 +3407,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   pinnedAt: saved.pinnedAt,
                   archivedAt: saved.archivedAt,
                 };
+                // Commit store and views inside this row's queued operation so
+                // a later user action on row A is never overwritten when row B settles.
                 commitConfirmed(patch);
-                succeeded.set(item.id, patch);
+                setInbox((current) =>
+                  current && current.ownerId === ownerSnapshot
+                    ? {
+                        ...current,
+                        items: applyConversationPreferenceUpdate(current.items, item.id, patch),
+                      }
+                    : current,
+                );
+                filteredInboxControlsRef.current.applyConfirmedPreference(item.id, patch);
+                setThread((current) =>
+                  current.conversation?.id === item.id
+                    ? { ...current, conversation: { ...current.conversation, ...patch } }
+                    : current,
+                );
+                succeededCount += 1;
               },
               onError: () => {
                 failedIds.push(item.id);
@@ -3419,26 +3435,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         if (!isBulkCurrent()) return;
       }
       if (!isBulkCurrent()) return;
-      if (succeeded.size > 0) {
-        setInbox((current) => {
-          if (!current || current.ownerId !== ownerSnapshot) return current;
-          let items = current.items;
-          for (const [conversationId, patch] of succeeded) {
-            items = applyConversationPreferenceUpdate(items, conversationId, patch);
-          }
-          return { ...current, items };
-        });
-        const latestFilter = filteredInboxControlsRef.current;
-        for (const [conversationId, patch] of succeeded) {
-          latestFilter.applyConfirmedPreference(conversationId, patch);
+      if (succeededCount > 0) {
+        if (filteredInboxControlsRef.current.isFiltered) {
+          void filteredInboxControlsRef.current.refresh();
         }
-        setThread((current) => {
-          const match = current.conversation ? succeeded.get(current.conversation.id) : undefined;
-          return match && current.conversation
-            ? { ...current, conversation: { ...current.conversation, ...match } }
-            : current;
-        });
-        if (latestFilter.isFiltered) void latestFilter.refresh();
         CacheSyncService.onDirectMessagesMutated(ownerSnapshot);
       }
       if (failedIds.length === 0) {
@@ -3446,8 +3446,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         setSelectedChatIds([]);
         morphyToast.success(
           targetArchived
-            ? succeeded.size === 1 ? "Archived 1 chat." : `Archived ${succeeded.size} chats.`
-            : succeeded.size === 1 ? "Unarchived 1 chat." : `Unarchived ${succeeded.size} chats.`,
+            ? succeededCount === 1 ? "Archived 1 chat." : `Archived ${succeededCount} chats.`
+            : succeededCount === 1 ? "Unarchived 1 chat." : `Unarchived ${succeededCount} chats.`,
         );
       } else {
         setSelectedChatIds(failedIds);
