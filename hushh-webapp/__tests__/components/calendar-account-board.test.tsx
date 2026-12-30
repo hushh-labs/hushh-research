@@ -1047,6 +1047,9 @@ describe("three-account Calendar board", () => {
     await screen.findByRole("button", { name: /^Planning review/ });
     expect(banner?.textContent).toMatch(/meeting/);
     expect(banner?.textContent).toMatch(/First at /);
+    expect(document.querySelector("[data-event] > i")).toBeNull();
+    fireEvent.click(within(banner as HTMLElement).getByRole("button", { name: /First at / }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Planning review");
     expect(document.querySelector("[data-calendar-timeline-skeleton]")).toBeNull();
     expect(document.querySelector("[data-calendar-timeline]")).not.toBeNull();
   });

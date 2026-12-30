@@ -61,6 +61,8 @@ const REPEATABLE_READS = new Set([
 const CIRCLE_CHAT_MAX_REQUEST_BYTES = 9_000_000;
 const DIRECT_MESSAGE_MAX_REQUEST_BYTES = 7_054_508;
 const SHARED_CIPHER_MAX_REQUEST_BYTES = 26_345_472; // 25 MB + 128 KB overhead
+// Match booking_action in api/routes/one/calendar_booking_links.py before buffering any guest request.
+const PUBLIC_BOOKING_MAX_REQUEST_BYTES = 24_000;
 
 async function readBoundedBinaryBody(
   request: NextRequest,
@@ -288,6 +290,7 @@ function resolveUpstreamSignal(
 async function proxyRequest(request: NextRequest, params: { path: string[] }) {
   const requestId = resolveRequestId(request);
   const path = params.path.join("/");
+  const isPublicBooking = path === "calendar/booking/public";
   const url = `${getPythonApiUrl(request)}/api/one/${path}${request.nextUrl.search}`;
   const authHeader = request.headers.get("authorization");
   const hushhConsentHeader = request.headers.get("x-hushh-consent");
@@ -302,12 +305,18 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
 
   try {
     const headers = createUpstreamHeaders(requestId);
-    if (authHeader) headers.set("Authorization", authHeader);
-    if (path === "calendar/booking/public" && request.method === "DELETE") headers.set("X-Calendar-Hold", request.headers.get("x-calendar-hold") ?? "");
-    if (hushhConsentHeader) headers.set("X-Hushh-Consent", hushhConsentHeader);
-    if (chatKeyHeader) headers.set(ONE_CHAT_KEY_HEADER, chatKeyHeader);
+    if (isPublicBooking) {
+      // The guest capability is the only authority for this endpoint, even in a signed-in browser.
+      if (authHeader?.startsWith("Booking ")) headers.set("Authorization", authHeader);
+      const hold = request.headers.get("x-calendar-hold");
+      if (request.method === "DELETE" && hold) headers.set("X-Calendar-Hold", hold);
+    } else {
+      if (authHeader) headers.set("Authorization", authHeader);
+      if (hushhConsentHeader) headers.set("X-Hushh-Consent", hushhConsentHeader);
+      if (chatKeyHeader) headers.set(ONE_CHAT_KEY_HEADER, chatKeyHeader);
+      if (voiceTurnIdHeader) headers.set("X-Voice-Turn-Id", voiceTurnIdHeader);
+    }
     if (acceptHeader) headers.set("Accept", acceptHeader);
-    if (voiceTurnIdHeader) headers.set("X-Voice-Turn-Id", voiceTurnIdHeader);
     const isPendingCard = request.method === "GET" && path === "connections/requests/pending-card";
     if (isPendingCard) {
       for (const name of ["X-Connection-Person-Ref", "X-Agent-Conversation-Id"]) {
@@ -337,7 +346,10 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
 
     let body: BodyInit | undefined;
     if (request.method !== "GET" && request.method !== "HEAD") {
-      if (isSharedCipherUpload) {
+      if (isPublicBooking) {
+        headers.set("Content-Type", contentType || "application/json");
+        body = (await readCircleChatBody(request, PUBLIC_BOOKING_MAX_REQUEST_BYTES)) || undefined;
+      } else if (isSharedCipherUpload) {
         headers.set("Content-Type", "application/octet-stream");
         const bytes = await readBoundedBinaryBody(request, SHARED_CIPHER_MAX_REQUEST_BYTES);
         body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -369,7 +381,7 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
     const send = request.method === "GET" && REPEATABLE_READS.has(path) ? fetchRepeatableRead : fetch;
     const response = await send(url, {
       method: request.method,
-      ...(isPendingCard || /^people\/[^/]+\/financial-packets$/.test(path) ? { cache: "no-store" as const } : {}),
+      ...(isPublicBooking || isPendingCard || /^people\/[^/]+\/financial-packets$/.test(path) ? { cache: "no-store" as const } : {}),
       headers,
       body,
       signal: resolveUpstreamSignal(
@@ -460,7 +472,7 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
     if (error instanceof RangeError) {
       return withRequestIdJson(
         requestId,
-        { error: "Chat request is too large" },
+        isPublicBooking ? { detail: "Booking request is too large." } : { error: "Chat request is too large" },
         { status: 413, headers: privateResponseHeaders() },
       );
     }
