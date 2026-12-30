@@ -2428,7 +2428,11 @@ class VoiceSession:
         }:
             client_status = "unknown"
         outcome = await self.executor.call(
-            self.ctx,
+            replace(
+                self.ctx,
+                setup_was_complete=step.get("setup_was_complete") is True
+                and step.get("user_id") == self.ctx.user_id,
+            ),
             "report_account_lifecycle",
             {
                 "operation": str(step.get("operation") or ""),
@@ -4033,6 +4037,13 @@ class VoiceSession:
                 "requested_at": requested_at,
                 "expires_at": requested_at + timeout_s + CLIENT_STEP_GRACE_SECONDS,
             }
+            if step["kind"] == protocol.ACCOUNT_LIFECYCLE_STEP_KIND:
+                from hushh_mcp.one_voice.tools.account_lifecycle import ResetAccountResult
+
+                if isinstance(outcome.result, ResetAccountResult):
+                    self.client_steps[step_id]["setup_was_complete"] = (
+                        outcome.result.setup_was_complete
+                    )
             await self._send(
                 protocol.client_step_request(
                     step_id=step_id,
