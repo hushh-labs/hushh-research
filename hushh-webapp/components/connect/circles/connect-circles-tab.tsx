@@ -1,6 +1,7 @@
 "use client";
 
-import { useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
+import { accessEnded } from "@/lib/goals/planning-display";
+import { forgetUnlockedDisplay, useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { writeLastMessagesSelection } from "@/lib/direct-messages/last-selection";
 import { createNativeWorkspaceHandles } from "@/lib/capacitor/use-native-workspace-handoff";
@@ -369,8 +370,9 @@ export function ConnectCirclesTab({
         });
         setLoading(false);
       })
-      .catch(() => {
+      .catch((cause) => {
         if (cancelled) return;
+        if (accessEnded(cause)) forgetUnlockedDisplay(currentUserId, "circles");
         // Never relabel a previous session's retained list as this session's data.
         setLoaded({
           token: vaultOwnerToken,

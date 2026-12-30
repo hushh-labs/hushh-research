@@ -17,6 +17,11 @@ export function useUnlockedDisplay<T>(ownerId: string | null | undefined, key: s
   return useDisplay(unlockedCopyPrefix, ownerId, key, live);
 }
 
+/** Access to this content ended, so the old copy must not paint again. */
+export function forgetUnlockedDisplay(ownerId: string | null | undefined, key: string): void {
+  if (ownerId) CacheService.getInstance().invalidate(unlockedCopyPrefix(ownerId) + key);
+}
+
 function useDisplay<T>(
   prefix: (ownerId: string) => string,
   ownerId: string | null | undefined,

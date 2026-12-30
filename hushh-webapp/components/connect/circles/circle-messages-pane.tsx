@@ -1,6 +1,7 @@
 "use client";
 
-import { useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
+import { accessEnded } from "@/lib/goals/planning-display";
+import { forgetUnlockedDisplay, useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { VAULT_UNLOCK_TITLE, vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CircleChatService, type CircleChatSession } from "@/lib/services/circle-chat-service";
@@ -330,7 +331,8 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
         setLoaded({ scope: directoryScope, circles, previews, previewsAvailable });
         setErrorScope(null);
         return circles;
-      } catch {
+      } catch (cause) {
+        if (accessEnded(cause)) forgetUnlockedDisplay(ownerId, "circle-inbox");
         if (active && version === requestVersion && isCurrent()) setErrorScope(directoryScope);
         return null;
       } finally {
