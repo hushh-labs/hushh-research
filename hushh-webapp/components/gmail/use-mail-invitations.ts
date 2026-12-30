@@ -45,6 +45,13 @@ function viewOf(event: CalendarInvitation, complete: boolean, signed: boolean): 
   };
 }
 
+/** Multiple dates may carry the same signed series reply. A different target is never interchangeable. */
+function sameReply(a: CalendarInvitation, b: CalendarInvitation): boolean {
+  return a.calendar_id === b.calendar_id && a.review_ref === b.review_ref &&
+    a.review_revision === b.review_revision && a.response_status === b.response_status &&
+    (a.recurring_event_id ? a.recurring_event_id === b.recurring_event_id : !b.recurring_event_id && a.id === b.id);
+}
+
 /** The calendar of this mailbox, read once for all of its invitations. */
 async function readBox(owner: string, box: FollowupMailbox, invitations: readonly string[], isCurrent: () => boolean, force: boolean): Promise<Read> {
   const accounts = await privateGoogleAccounts("calendar", undefined, { cacheTtlMs: 60_000 });
@@ -57,16 +64,24 @@ async function readBox(owner: string, box: FollowupMailbox, invitations: readonl
     { firebaseIdToken: "", timeZone: zone, accountId, isEffectCurrent: isCurrent }, account.email, force);
   const review = seriesReview(data.review);
   const session = review && { owner, custody: "private" as const, account: accountId, zone, start: data.start_at, end: data.end_at, review, current: isCurrent };
-  return new Map(invitations.map((invitation) => {
+  return new Map(invitations.map((invitation): [string, Found | null] => {
     const same = data.events.filter((event) => event.mail_ref === invitation);
-    const event = same.find((item) => item.response_status === "needsAction") ??
-      same.find((item) => item.response_status === "tentative") ?? same[0];
-    if (!event) return [nameOf(box, invitation), null];
-    // A date of a series is only answered with its series, which is what the email asks about.
-    const signed = (!event.recurring_event_id || event.series_available) &&
-      review?.rows.some((row) => canReviewInvitation(event, row));
-    if (!signed && event.response_status === "needsAction") return [nameOf(box, invitation), null];
-    return [nameOf(box, invitation), { event, view: viewOf(event, data.complete, !!signed), session: signed ? session : undefined }];
+    // An unanswered exception cannot mask a signed series or authorize an answer for its master.
+    const recurring = same.some((event) => event.recurring_event_id);
+    const eligible = same.filter((event) =>
+      (!recurring || (event.recurring_event_id && event.series_available)) &&
+      review?.rows.some((row) => canReviewInvitation(event, row)));
+    const [candidate] = eligible;
+    const key = nameOf(box, invitation);
+    if (candidate && eligible.every((event) => sameReply(candidate, event))) {
+      return [key, { event: candidate, view: viewOf(candidate, data.complete, true), session }];
+    }
+    // Without one signed target, only display an answer that all matching dates agree on.
+    const [event] = same;
+    if (!event || event.response_status === "needsAction" || same.some((item) => item.response_status !== event.response_status)) {
+      return [key, null];
+    }
+    return [key, { event, view: viewOf(event, data.complete, false) }];
   }));
 }
 
@@ -123,8 +138,7 @@ export function useMailInvitations(items: readonly InboxItem[]) {
         // Keep the row locked while replacing an expired signature for the same invitation.
         const fresh = await again(item, false);
         if (!session.current()) return;
-        if (!fresh?.session || fresh.event.review_revision !== held.event.review_revision ||
-            fresh.event.review_ref !== held.event.review_ref || (wants === "accepted" && !fresh.view.canAccept)) {
+        if (!fresh?.session || !sameReply(held.event, fresh.event) || (wants === "accepted" && !fresh.view.canAccept)) {
           put(new Map([[key, fresh]]));
           return failedNotice(CHANGED);
         }
