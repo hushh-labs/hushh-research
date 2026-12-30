@@ -99,7 +99,7 @@ export function VoiceTranscript({
             data-final={item.final || undefined}
             aria-busy={!item.final}
             className={cn(
-              "line-clamp-1 text-[14px] leading-5",
+              "break-words text-[14px] leading-5",
               item.role === "you"
                 ? "text-[color:var(--app-secondary-label)]"
                 : "text-[color:var(--app-label)]",
@@ -169,7 +169,7 @@ export function VoiceTranscript({
             aria-hidden="true"
             className="h-1.5 w-1.5 animate-pulse rounded-full bg-[color:var(--app-accent)]"
           />
-          <span className="one-thinking-shimmer-text">One is thinking…</span>
+          <span className="one-thinking-shimmer-text">One is thinking</span>
         </div>
       ) : null}
       <div ref={endRef} aria-hidden />

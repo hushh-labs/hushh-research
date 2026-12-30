@@ -135,7 +135,7 @@ it("sends only the question and confirms after server acceptance", async () => {
   expect(send).toBeEnabled();
   fireEvent.click(send);
   await waitFor(() => expect(mocks.create).toHaveBeenCalledWith("token", "connected-person", { question }, expect.objectContaining({ clientRequestId: expect.any(String), isEffectCurrent: expect.any(Function) })));
-  expect(screen.getByRole("button", { name: "Sending…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Sending" })).toBeDisabled();
   expect(screen.queryByText(/Request sent/)).toBeNull();
   accept({ requestId: "33333333-3333-4333-8333-333333333333" });
   expect(await screen.findByText(/Request sent/)).toBeVisible();

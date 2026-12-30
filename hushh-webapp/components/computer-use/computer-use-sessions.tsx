@@ -43,7 +43,7 @@ export function ComputerUseSessions({ controller, snapshot, pending }: {
       return receipt;
     });
     morphyToast.promise(work, {
-      loading: operation === "forget" ? "Forgetting this sign-in…" : "Checking sign-in authorization…",
+      loading: operation === "forget" ? "Forgetting this sign-in" : "Checking sign-in authorization",
       success: (receipt) => receipt.state === "review_required" ? "Review the sign-in request to continue."
         : receipt.state === "remembered" ? "Sign-in remembered."
           : receipt.state === "restored" ? "Stored sign-in loaded. The website may ask you to sign in again."

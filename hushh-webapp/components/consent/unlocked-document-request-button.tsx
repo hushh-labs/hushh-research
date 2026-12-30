@@ -289,7 +289,7 @@ export function UnlockedRequestButton({
     <HelperText>{!canRequest ? "Your connection needs to be confirmed before sending. Your details are kept."
       : availability?.status === "error" || featureError ? "Availability could not be checked. Your details are kept."
       : availability?.status === "ready" || featureChecked ? "File requests are unavailable for this connection."
-      : "Checking availability…"}</HelperText>
+      : "Checking availability"}</HelperText>
     {availability?.status === "error" || featureError ? <Button data-consent-quiet-action="true" data-consent-role="compact-action" type="button" size="compact" variant="none" onClick={() => { if (onAvailabilityRetry) void onAvailabilityRetry(); else setFeatureRetry((value) => value + 1); }}>Try again</Button> : null}
   </div> : null;
   if (!enabled && draft && !created)
@@ -341,7 +341,7 @@ export function UnlockedRequestButton({
               disabled={!valid || busy || draftNeedsDates}
               onClick={() => void send()}
             >
-              {phase === "sending" ? "Sending…" : "Ask as a question"}
+              {phase === "sending" ? "Sending" : "Ask as a question"}
             </Button>
           }
         />
@@ -456,7 +456,7 @@ export function UnlockedRequestButton({
                     size="prominent"
                     disabled={!allowed || !valid || phase !== "idle"}
                   >
-                    {phase === "sending" ? "Sending…" : "Send request"}
+                    {phase === "sending" ? "Sending" : "Send request"}
                   </Button>
                 }
                 secondary={

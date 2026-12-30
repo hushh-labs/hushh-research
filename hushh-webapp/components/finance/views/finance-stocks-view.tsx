@@ -69,7 +69,7 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
       {error ? <ShellActionSurface variant="pill" className="h-11 text-sm sm:text-sm"
         aria-label="Retry loading stocks" data-voice-control-id="kai_stocks_retry"
         disabled={busy} onClick={() => void loadInsights({ manual: true })}>
-        {busy ? "Retrying…" : "Retry"}
+        {busy ? "Retrying" : "Retry"}
       </ShellActionSurface> : null}
     </div> : null}
     {browseStocks && payload ? <RiaPicksList userId={userId} isVaultUnlocked={Boolean(vault?.isVaultUnlocked)} savedDecisions={savedDecisions} rows={rows} sources={payload.pick_sources ?? []} news={payload.news_tape ?? []}

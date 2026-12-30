@@ -43,7 +43,7 @@ function MarketMoversList({ userId, view }: { userId: string; view: MarketView }
     const pending = loading || refreshing;
     return (
       <div className="space-y-2">
-        <p role="status">{pending ? `Loading ${title.toLowerCase()}…` : `${title} are unavailable right now.`}</p>
+        <p role="status">{pending ? `Loading ${title.toLowerCase()}` : `${title} are unavailable right now.`}</p>
         <Button variant="muted" size="sm" disabled={pending} onClick={() => void refresh({ force: true })}>
           Retry
         </Button>

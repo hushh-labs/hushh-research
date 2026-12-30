@@ -171,7 +171,7 @@ export function PuppyModelPicker({
           )}
           title="Choose the model and reasoning effort"
         >
-          <span className="min-w-0 truncate">{label}</span>
+          <span className="min-w-0 break-words">{label}</span>
           <ChevronDown className="size-3" aria-hidden />
         </ShellActionSurface>
       </PopoverTrigger>
@@ -241,7 +241,7 @@ export function PuppyModelPicker({
                       ) : (
                         <span className="size-3 shrink-0" />
                       )}
-                      <span className="min-w-0 flex-1 truncate">
+                      <span className="min-w-0 flex-1 break-words">
                         {shortModelName(model.id)}
                       </span>
                       <ModelBuild model={model} />

@@ -201,7 +201,7 @@ function FocusPrompt({ empty, onAsk }: { empty: boolean; onAsk: (prompt: string)
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
           maxLength={500}
-          placeholder={empty ? "I’m into startups and F1, planning a Goa trip…" : "More startup news, less crypto…"}
+          placeholder={empty ? "I’m into startups and F1, planning a Goa trip" : "More startup news, less crypto"}
           className="min-h-[44px] flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-snug text-[color:var(--app-label)] outline-none placeholder:text-[color:var(--app-secondary-label)]"
         />
         <Button type="submit" size="icon" aria-label="Send to One" disabled={!trimmed} className="size-11 shrink-0 rounded-full">

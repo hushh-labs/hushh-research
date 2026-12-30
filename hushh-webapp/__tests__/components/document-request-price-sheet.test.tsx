@@ -180,7 +180,7 @@ describe("DocumentRequestPriceSheet", () => {
   it("shows what Allow grants, and holds Allow until those terms have loaded", () => {
     const { props, rerender } = renderSheet({ detailsPending: true });
 
-    expect(screen.getByRole("status")).toHaveTextContent("Loading request…");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading request");
     const pending = screen.getByRole("button", { name: "Allow · $10" });
     expect(pending).toBeDisabled();
     fireEvent.click(pending);

@@ -318,7 +318,7 @@ export function CircleWarsBody({ userId, view, onInvite, onViewRankings, model }
           onComplete={finishCreate}
         /><Button variant="muted" disabled={busy} onClick={backToCircles}>Back to Circles</Button></> : <div className="space-y-4">
           {circlesError ? <div role="status"><p>Could not load your Circles.</p><Button variant="muted" onClick={() => void loadCircles()}>Try loading Circles again</Button></div>
-            : circles === null ? <p role="status">Loading your Circles…</p>
+            : circles === null ? <p role="status">Loading your Circles</p>
               : circles.length === 0 ? <p className={styles.pickerEmpty}>You have no Circles yet. Create a Circle to compete with friends.</p> : <fieldset className={styles.choices}><legend className="sr-only">Select an existing Circle</legend>
                 {circles.map((circle) => <label key={circle.id} className={styles.choice}>
                   <span className={styles.pickerIcon}><Users weight="duotone" aria-hidden="true" /></span>
@@ -328,7 +328,7 @@ export function CircleWarsBody({ userId, view, onInvite, onViewRankings, model }
               </fieldset>}
           <Button variant="muted" className="w-full" onClick={openCreate} disabled={busy}>Create New Circle</Button>
           <div className={styles.joinNote}><ShieldCheck aria-hidden="true" /><p>By joining, you choose one Circle for this week. Only your new qualified referrals after joining count. Your friends join separately.</p></div>
-          <Button className="w-full" disabled={!selected || busy} onClick={() => void join()}>{busy ? "Joining…" : "Join with this Circle"}</Button>
+          <Button className="w-full" disabled={!selected || busy} onClick={() => void join()}>{busy ? "Joining" : "Join with this Circle"}</Button>
         </div>}
       </DialogContent>
     </Dialog>

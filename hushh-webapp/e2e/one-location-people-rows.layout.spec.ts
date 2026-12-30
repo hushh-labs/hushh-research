@@ -250,7 +250,7 @@ for (const dark of [false, true]) {
       expect(geometry.groups[1].buttons[1].width).toBeLessThanOrEqual(145);
       const copySurface = page.locator('[data-testid="public-link-actions"] button').nth(1).locator('[data-location-action-surface]');
       const copyWidth = (await copySurface.boundingBox())!.width;
-      for (const label of ["Copying…", "Copied"]) {
+      for (const label of ["Copying", "Copied"]) {
         await copySurface.evaluate((element, value) => {
           element.lastChild!.textContent = value;
         }, label);
@@ -264,7 +264,7 @@ for (const dark of [false, true]) {
           const pill = element as HTMLElement;
           pill.style.setProperty("font-size", "24px", "important");
           pill.style.setProperty("line-height", "36px", "important");
-          pill.lastChild!.textContent = "Copying…";
+          pill.lastChild!.textContent = "Copying";
           const label = document.createRange();
           label.selectNodeContents(pill.lastChild!);
           const text = label.getBoundingClientRect();

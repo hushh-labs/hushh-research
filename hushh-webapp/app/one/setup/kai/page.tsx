@@ -451,13 +451,13 @@ function KaiOnboardingPageContent({
     //
     // The other branches below keep the region: they render plain content that
     // does need it.
-    return <SetupCapabilityLoading label="Preparing Finance setup…" />;
+    return <SetupCapabilityLoading label="Preparing Finance setup" />;
   }
 
   if (!user || !userId) {
     return (
       <SetupKaiStageRegion>
-        <HushhLoader label="Redirecting..." variant="inline" />
+        <HushhLoader label="Redirecting" variant="inline" />
       </SetupKaiStageRegion>
     );
   }
@@ -558,7 +558,7 @@ function KaiOnboardingPageContent({
   if (stage === "loading" || !source) {
     return (
       <SetupKaiStageRegion>
-        <HushhLoader label="Loading onboarding..." variant="inline" />
+        <HushhLoader label="Loading onboarding" variant="inline" />
       </SetupKaiStageRegion>
     );
   }
@@ -572,7 +572,7 @@ function KaiOnboardingPageContent({
     }
     return (
       <SetupKaiStageRegion>
-        <HushhLoader label="Loading setup..." variant="inline" />
+        <HushhLoader label="Loading setup" variant="inline" />
       </SetupKaiStageRegion>
     );
   }
@@ -615,7 +615,7 @@ export default function KaiOnboardingPage({
     <Suspense
       fallback={
         <SetupKaiStageRegion>
-          <HushhLoader label="Loading onboarding..." variant="inline" />
+          <HushhLoader label="Loading onboarding" variant="inline" />
         </SetupKaiStageRegion>
       }
     >

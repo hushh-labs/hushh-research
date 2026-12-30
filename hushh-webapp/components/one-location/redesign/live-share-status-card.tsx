@@ -686,7 +686,7 @@ export function LiveShareStatusCard({
               {stopAllBusy ? (
                 <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
               ) : null}
-              {stopAllBusy ? "Stopping…" : "Stop all"}
+              {stopAllBusy ? "Stopping" : "Stop all"}
             </Button>
           ) : null}
         </div>

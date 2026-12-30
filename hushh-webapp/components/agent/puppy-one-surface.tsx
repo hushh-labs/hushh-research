@@ -105,7 +105,7 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
 
     const runFetch = () => {
       if (!current()) return;
-      // Only show the blocking "Checking your agent…" state on a cold read;
+      // Only show the blocking "Checking your agent" state on a cold read;
       // warm switches revalidate quietly in the background at 0ms visual cost.
       if (!hasStatusRef.current) {
         setChecking(true);
@@ -166,7 +166,7 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
     </>;
   }
   const message = !ownerId ? "Sign in to connect Puppy."
-    : checking && !status ? "Checking your agent…"
+    : checking && !status ? "Checking your agent"
     : failed ? "Couldn’t check your agent."
     : status?.hostingMode === "hussh_pods" ? "Puppy is unavailable on this private pod."
     : status?.hostingMode === "pending" ? "Finish setting up Agent One to connect Puppy."

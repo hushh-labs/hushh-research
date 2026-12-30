@@ -4190,7 +4190,7 @@ export default function ConnectPageClient() {
                                     aria-busy={contactSync.syncing}
                                     onClick={() => void contactSync.sync()}>
                                     <ContactsBookIcon aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
-                                    {contactSync.syncing ? "Syncing\u2026" : "Sync contacts"}
+                                    {contactSync.syncing ? "Syncing" : "Sync contacts"}
                                   </Button>
                                 ) : null}
                                 {canInviteToOne ? (
@@ -4224,7 +4224,7 @@ export default function ConnectPageClient() {
                                   headingClassName={cn(CONNECT_SECTION_HEADING_CLASSNAME, "mb-1")}
                                   separatorInset
                                 >
-                                  <SettingsRow title="Finding people…" density="compact" disabled />
+                                  <SettingsRow title="Finding people" density="compact" disabled />
                                 </SettingsGroup>
                               ) : isShortDirectoryQuery ? (
                                 <SettingsGroup
@@ -4272,7 +4272,7 @@ export default function ConnectPageClient() {
                                             disabled={directoryPreview || cta.disabled || busyId === person.userId}
                                             onClick={() => void handleConnect(person)}
                                           >
-                                            {busyId === person.userId ? "Sending…" : cta.label}
+                                            {busyId === person.userId ? "Sending" : cta.label}
                                           </Button>
                                         }
                                       />
@@ -4320,7 +4320,7 @@ export default function ConnectPageClient() {
                                                     disabled={directoryPreview || cta.disabled || busyId === person.userId}
                                                     onClick={() => void handleConnect(person)}
                                                   >
-                                                    {busyId === person.userId ? "Sending…" : cta.label}
+                                                    {busyId === person.userId ? "Sending" : cta.label}
                                                   </Button>
                                                 }
                                               />
@@ -4405,7 +4405,7 @@ export default function ConnectPageClient() {
                                           disabled={directoryPreview || cta.disabled || busyId === person.userId}
                                           onClick={() => void handleConnect(person)}
                                         >
-                                          {busyId === person.userId ? "Sending…" : cta.label}
+                                          {busyId === person.userId ? "Sending" : cta.label}
                                         </Button>
                                       }
                                     />
@@ -4482,7 +4482,7 @@ export default function ConnectPageClient() {
                             onClick={() => void (connectionSearch.active ? connectionSearch.loadMore() : handleLoadMoreConnections())}
                           >
                             {connectionsLoadingMore || connectionSearch.loading
-                              ? "Loading…"
+                              ? <span role="status">Loading</span>
                               : "Load more connections"}
                           </Button>
                         </div>
@@ -4621,7 +4621,7 @@ export default function ConnectPageClient() {
                               separatorInset
                             >
                               {directoryLoading ? (
-                                <div role="status" aria-label="Finding people…">
+                                <div role="status" aria-label="Finding people">
                                   {Array.from({ length: 4 }, (_, index) => (
                                     <ConnectPersonRowSkeleton key={`directory-placeholder-${index}`} />
                                   ))}
@@ -4709,7 +4709,7 @@ export default function ConnectPageClient() {
                                                         disabled={directoryPreview || cta.disabled || busyId === person.userId}
                                                         onClick={() => void handleConnect(person)}
                                                       >
-                                                        {busyId === person.userId ? "Sending…" : cta.label}
+                                                        {busyId === person.userId ? "Sending" : cta.label}
                                                       </Button>
                                                     }
                                                   />
@@ -4953,7 +4953,7 @@ export default function ConnectPageClient() {
                                           >
                                             <span data-slot="connect-row-action-pill" className={CONNECT_ROW_ACTION_PILL_CLASSNAME}>
                                               {busyId === person.userId
-                                                ? "Sending..."
+                                                ? "Sending"
                                                 : cta.label}
                                             </span>
                                           </Button>
@@ -4981,7 +4981,7 @@ export default function ConnectPageClient() {
                                         aria-hidden="true"
                                       />
                                       <SectionLabel as="span" compact>
-                                        Loading…
+                                        Loading
                                       </SectionLabel>
                                     </span>
                                   ) : (
@@ -5180,7 +5180,7 @@ export default function ConnectPageClient() {
                 {batchConnectDraft.loadingCatalogs ? (
                   <SettingsGroup title="Connection access" separatorInset>
                     <SettingsRow
-                      title="Checking what they can share…"
+                      title="Checking what they can share"
                       density="compact"
                       disabled
                     />
@@ -5303,9 +5303,9 @@ export default function ConnectPageClient() {
                     onClick={() => void handleConnectMultiple()}
                   >
                     {isConnectingMultiple
-                      ? "Sending…"
+                      ? "Sending"
                       : batchConnectDraft?.loadingCatalogs
-                        ? "Checking…"
+                        ? <span role="status">Checking</span>
                         : "Send requests"}
                   </Button>
                 }
@@ -5356,7 +5356,7 @@ export default function ConnectPageClient() {
                   className="min-h-11 w-full"
                   data-testid="connect-block-connection-action"
                 >
-                  {blockingConnection ? "Blocking…" : "Block user"}
+                  {blockingConnection ? "Blocking" : "Block user"}
                 </Button>
               ) : null}
               <AlertDialogAction
@@ -5371,7 +5371,7 @@ export default function ConnectPageClient() {
                   }
                 }}
               >
-                {busyId === pendingRemoveId ? "Removing…" : "Remove"}
+                {busyId === pendingRemoveId ? "Removing" : "Remove"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -5466,7 +5466,7 @@ export default function ConnectPageClient() {
   const connectionsModel: NativeConnectModel = {
     ...(pendingRemoveConnection ? { confirmation: {
       title: "Remove connection", description: removeDescription,
-      confirm: { key: `remove-confirm:${pendingRemoveConnection.connectionId}`, label: busyId === pendingRemoveId ? "Removing…" : "Remove", enabled: !busyId, destructive: true, run: () => handleRemove(pendingRemoveConnection) },
+      confirm: { key: `remove-confirm:${pendingRemoveConnection.connectionId}`, label: busyId === pendingRemoveId ? "Removing" : "Remove", enabled: !busyId, destructive: true, run: () => handleRemove(pendingRemoveConnection) },
       cancel: () => { if (!busyId) setPendingRemoveTarget(null); },
     } } : {}),
     owner: userId, current: () => connectOwnerRef.current === userId && Boolean(userId),
@@ -5479,9 +5479,9 @@ export default function ConnectPageClient() {
     loading: roster ? (!connectionsLoaded || connectionSearch.loading) : directoryLoading,
     error: roster ? (connectionSearch.error || connectionsRefreshError ? "Could not refresh connections. Your list may be out of date." : null) : error,
     empty: roster ? connectionSearch.active ? "No matches found" : isAdvisorTab ? "No RIAs yet" : "No connections yet" : hasQuery ? isShortDirectoryQuery ? "Type at least 2 characters to search people." : `No one matches "${trimmedQuery}"` : isAdvisorTab ? "No RIAs found" : "No people found",
-    actions: roster ? [{ key: "refresh", label: connectionsRefreshingFirstPage ? "Refreshing…" : "Refresh", enabled: !connectionsRefreshingFirstPage, run: connectionSearch.active ? connectionSearch.retry : handleRefreshConnections }] : [
+    actions: roster ? [{ key: "refresh", label: connectionsRefreshingFirstPage ? "Refreshing" : "Refresh", enabled: !connectionsRefreshingFirstPage, run: connectionSearch.active ? connectionSearch.retry : handleRefreshConnections }] : [
       { key: "explore-network", label: "Explore your network", web: true, run: () => openPersonProfilePreview({ networkList: "discovery" }) },
-      ...(!isAdvisorTab && contactSync.available ? [{ key: "sync", label: contactSync.syncing ? "Syncing…" : "Sync contacts", enabled: !contactSync.syncing, web: true, run: contactSync.sync }] : []),
+      ...(!isAdvisorTab && contactSync.available ? [{ key: "sync", label: contactSync.syncing ? "Syncing" : "Sync contacts", enabled: !contactSync.syncing, web: true, run: contactSync.sync }] : []),
       ...(error && !errorRateLimited ? [{ key: "retry", label: "Try again", enabled: !loading, run: loadNextDirectoryBatch }] : []),
       ...(hasQuery && !isShortDirectoryQuery && !people.length && canInviteToOne ? [{ key: "invite", label: "Invite to One", run: handleInviteToOne }] : []),
     ],

@@ -51,6 +51,7 @@
 .line button { font-size: 14px; }
 .signal {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 9px;
   max-width: 100%;
@@ -61,7 +62,7 @@
   background: var(--s-paper);
   text-align: start;
 }
-.signal strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.signal strong { min-width: 0; max-width: 100%; overflow-wrap: break-word; }
 .signalState {
   display: inline-flex;
   align-items: center;
@@ -234,6 +235,7 @@
 .busy ul { margin: 0; padding: 0; list-style: none; }
 .busy li button {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
@@ -241,8 +243,8 @@
   padding-block: 6px;
   text-align: start;
 }
-.busy li span { overflow-wrap: anywhere; }
-.busy li span:last-child { flex: none; }
+.busy li span:first-child { min-width: 0; flex: 1 1 9rem; overflow-wrap: break-word; }
+.busy li span:last-child { flex: none; white-space: nowrap; }
 .busy li small { display: block; color: var(--s-muted); font-size: 12px; }
 @media (hover: hover) {
   .line button:hover, .label button:hover, .empty button:hover, .busy summary:hover { text-decoration: underline; }

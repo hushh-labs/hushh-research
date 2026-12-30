@@ -206,8 +206,7 @@ export function describeFeedDrivePayment(
 }
 
 function compactPurpose(context: SharingRequestContext): string {
-  const characters = Array.from(context.purpose.purpose.replace(/\s+/g, " ").trim());
-  return characters.length > 72 ? `${characters.slice(0, 71).join("")}…` : characters.join("");
+  return context.purpose.purpose.replace(/\s+/g, " ").trim();
 }
 
 function requestPeriod(context: SharingRequestContext): string | null {

@@ -166,9 +166,9 @@ describe("Puppy remote model picker", () => {
         chatModel={null} busy={false} hasTurns={false} onChatModel={vi.fn()} onGlobalModel={vi.fn()}
       />);
       fireEvent.click(screen.getByRole("button", { name: /^Choose Puppy model/ }));
-      expect(screen.getByText("Checking the models on your computer…")).toBeInTheDocument();
+      expect(screen.getByText("Checking the models on your computer")).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(PUPPY_CATALOG_TIMEOUT_MS); });
-      expect(screen.queryByText("Checking the models on your computer…")).not.toBeInTheDocument();
+      expect(screen.queryByText("Checking the models on your computer")).not.toBeInTheDocument();
       expect(screen.getByText("Connecting to your computer. The model list will update here.")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
       // Reopening joins the existing readiness attempt rather than posting a new activation.
@@ -207,13 +207,13 @@ describe("Puppy remote model picker", () => {
       api.getPuppyDirectModels.mockImplementation(() => new Promise(() => undefined));
       render(<PuppyRemoteModelPicker {...baseProps} machine="your Mac" />);
       fireEvent.click(screen.getByRole("button", { name: /^Choose Puppy model/ }));
-      expect(screen.getByText("Checking the models on your Mac…")).toBeInTheDocument();
+      expect(screen.getByText("Checking the models on your Mac")).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(PUPPY_CATALOG_TIMEOUT_MS); });
-      expect(screen.queryByText("Checking the models on your Mac…")).not.toBeInTheDocument();
+      expect(screen.queryByText("Checking the models on your Mac")).not.toBeInTheDocument();
       expect(screen.getByText("Waking Agent One. The model list will update here.")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(PUPPY_READINESS_TIMEOUT_MS - PUPPY_CATALOG_TIMEOUT_MS); });
-      expect(screen.getByText("Waking your agent… This can take a minute after a break.")).toBeInTheDocument();
+      expect(screen.getByText("Waking your agent. This can take a minute after a break.")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

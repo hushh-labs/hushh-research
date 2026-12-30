@@ -770,10 +770,6 @@ export function useContactSync(options: UseContactSyncOptions): UseContactSync {
       })();
       const outcomeOptions = {
         description: toastOutcome.description,
-        classNames: {
-          title: "line-clamp-1",
-          description: "line-clamp-1",
-        },
         ...(remedyAction ? { action: remedyAction } : {}),
       };
       if (syncResult.matchedUserIds.length > 0) {

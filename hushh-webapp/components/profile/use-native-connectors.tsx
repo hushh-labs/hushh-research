@@ -82,7 +82,7 @@ export function useNativeConnectors(model: ConnectorsPanelPresentation | undefin
   };
   const catalog: NativeDrawerSection[] = [];
   if (model?.catalog.status !== "ready") catalog.push({ id: "connectors-state", rows: [read("state", model?.catalog.status === "locked" ?
-    "Unlock your vault to manage connectors." : model?.catalog.status === "unavailable" ? "Connector catalog unavailable." : "Loading connectors…"),
+    "Unlock your vault to manage connectors." : model?.catalog.status === "unavailable" ? "Connector catalog unavailable." : "Loading connectors"),
     ...(model?.catalog.status === "unavailable" ? [bind("catalog-retry", "Retry", model.catalog.retry)] : [])] });
   if (model?.catalog.status === "ready" && model.catalog.notice) {
     catalog.push({ id: "connectors-notice", rows: text("google-clearance", model.catalog.notice) });
@@ -90,13 +90,13 @@ export function useNativeConnectors(model: ConnectorsPanelPresentation | undefin
   for (const group of model?.catalog.groups ?? []) catalog.push({ id: `connectors-${group.title.toLowerCase()}`, title: group.title,
     rows: pageRows(`catalog:${group.title}`, group.entries, entry => [bind(`connector:${entry.id}`, entry.name,
       entry.onOpen ?? entry.action?.onClick ?? (() => undefined), { chevron: Boolean(entry.onOpen),
-        detail: [entry.detail, entry.pending === "disconnect" ? "Disconnecting…" : entry.pending === "connect" ? "Connecting…" : entry.failure || entry.trailingText].filter(Boolean).join(" · ") || undefined,
+        detail: [entry.detail, entry.pending === "disconnect" ? "Disconnecting" : entry.pending === "connect" ? "Connecting" : entry.failure || entry.trailingText].filter(Boolean).join(" · ") || undefined,
         artworkId: connectorArtworkId(entry.id) ? `connector-${entry.id.replaceAll("_", "-")}` : "connectors", pending: Boolean(entry.pending),
         enabled: Boolean(entry.onOpen || entry.action && !entry.action.disabled) })]) });
   const custom = model?.custom;
   if (custom && !model?.catalog.query.trim()) {
     catalog.push({ id: "connectors-custom", title: "Custom connectors", rows: [
-      ...(custom.status === "loading" ? [read("custom-loading", "Loading saved connectors…")] : custom.status === "failed" ? [read("custom-failed", "Could not load saved connectors.")] : []),
+      ...(custom.status === "loading" ? [read("custom-loading", "Loading saved connectors")] : custom.status === "failed" ? [read("custom-failed", "Could not load saved connectors.")] : []),
       ...pageRows("custom-list", custom.items, item => [bind(`custom:${item.connectorId}`, item.displayName,
         () => change(value => ({ ...value, custom: item.connectorId })), { chevron: true, artworkId: "connectors", enabled: !custom.busy,
           detail: !item.enabled ? "Blocked for new turns" : custom.authRequired[item.connectorId] ? "Sign-in needed" : custom.checkFailed[item.connectorId] ? "Connection check failed" :
@@ -150,7 +150,7 @@ export function useNativeConnectors(model: ConnectorsPanelPresentation | undefin
         ...(detail.groups.overview ? [bind("drive-group-kept", "Not sorted yet", () => { detail.groups?.open("kept"); change(value => ({ ...value, drive: "groups" })); },
           { detail: `${detail.groups.overview.status.counts.kept} files`, chevron: true }),
           ...(!detail.groups.overview.status.enabled ? text("drive-group-disclosure", DRIVE_GROUP_DISCLOSURE) : []),
-          bind("drive-group-processing", detail.groups.saving ? "Saving…" : detail.groups.overview.status.enabled ? "Pause data packets" : "Prepare data packets",
+          bind("drive-group-processing", detail.groups.saving ? "Saving" : detail.groups.overview.status.enabled ? "Pause data packets" : "Prepare data packets",
             detail.groups.toggle, { enabled: detail.groups.canToggle }),
         ] : []),
         ...(detail.groups.failed === "overview" || detail.groups.failed === "processing" ? [bind("drive-group-retry", "Retry data packets", detail.groups.refresh)] : []),
@@ -169,7 +169,7 @@ export function useNativeConnectors(model: ConnectorsPanelPresentation | undefin
     const groups = drive.groups;
     pages.push({ id: "connector-group-files", title: title(groups.selectedName), sections: [{ id: "group-files-content", rows: [
       ...pageRows(`group-files:${groups.selected}`, groups.page?.items ?? [], file => [bind(`group-file:${file.ref}`, file.title, () => groups.openFile(file), { detail: file.day ?? "Open in Google Drive", chevron: true })]),
-      ...(groups.loading ? text("group-files-loading", "Loading files…") : []),
+      ...(groups.loading ? text("group-files-loading", "Loading files") : []),
       ...(groups.page && !groups.page.items.length && !groups.loading ? text("group-files-empty", "No indexed files in this folder yet.") : []),
       ...(groups.failed === "files" ? [read("group-files-error", "Couldn’t load files."), bind("group-files-retry", "Retry files", groups.retry, { enabled: !groups.loading })] : []),
       ...(groups.page?.nextCursor !== null && groups.page?.nextCursor !== undefined ? [bind("group-files-more", "Load more files", groups.more, { enabled: !groups.loading })] : []),
@@ -209,7 +209,7 @@ export function useNativeConnectors(model: ConnectorsPanelPresentation | undefin
       ...(catalog.loaded && !catalog.error && (category ? !packets.length : !catalog.periodPackets && !catalog.packets.length) ?
         [read("packets-empty", category ? "No packets yet" : catalog.preparationPaused ? "Preparation paused" : "Agent One is preparing your packets.")] : []),
       ...(catalog.error ? [read("packets-error", "Couldn’t load packets."), bind("packets-retry", "Retry", () => catalog.load(), { enabled: !catalog.busy })] : []),
-      ...(catalog.busy && !catalog.loaded ? [read("packets-loading", "Loading packets…")] : []),
+      ...(catalog.busy && !catalog.loaded ? [read("packets-loading", "Loading packets")] : []),
       ...(catalog.cursor ? [bind("packets-more", "Load more", () => catalog.load(catalog.cursor), { enabled: !catalog.busy })] : []),
     ] }] });
     if (drive.packet.packet) pages.push({ id: "connector-packet", title: title(ownerPacketTitle(drive.packet.packet)), sections: [

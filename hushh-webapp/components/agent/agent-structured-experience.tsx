@@ -299,8 +299,8 @@ function AgentStructuredExperienceBody({
             <button type="button" disabled={!selectPerson}
             className="relative min-h-11 min-w-0 flex-1 cursor-pointer rounded-[6px] px-3 py-2 text-left text-foreground transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] disabled:cursor-default disabled:opacity-75"
             onClick={() => selectPerson?.(candidate.selectionHandle, candidate.displayName, experience.sourceTool)}>
-            <span className="block truncate text-sm font-medium text-foreground">{candidate.displayName}</span>
-            {candidate.detail ? <span className="block truncate text-xs text-muted-foreground">{candidate.detail}</span> : null}
+            <span className="block break-words text-sm font-medium text-foreground">{candidate.displayName}</span>
+            {candidate.detail ? <span className="block break-words text-xs text-muted-foreground">{candidate.detail}</span> : null}
             <MaterialRipple variant="none" effect="glass" disabled={!selectPerson} />
           </button>
           <PersonProfileLink className="ml-auto inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-foreground/10 bg-foreground/[0.06] px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]"
@@ -374,7 +374,7 @@ function StyleSettingsOfferView({ experience }: { experience: StyleSettingsOffer
         {describeOwnerStyleProposal(experience.proposed).map((row) => (
           <div key={row.label} className="flex min-h-11 items-center justify-between gap-4 py-2">
             <dt className="text-sm text-muted-foreground">{row.label}</dt>
-            <dd className="min-w-0 truncate text-sm font-normal text-foreground">{row.value}</dd>
+            <dd className="min-w-0 break-words text-sm font-normal text-foreground">{row.value}</dd>
           </div>
         ))}
       </dl>
@@ -708,7 +708,7 @@ function ScopeDiscoveryView({
       {profile?.scopeCatalog?.hasMore ? <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <p className="text-muted-foreground">{displayScopes.length} of {total} loaded. Search checks loaded information.</p>
         <MorphyButton type="button" size="sm" variant="none" data-consent-quiet-action="true" disabled={loading} onClick={() => void loadMore()}>
-          {loading ? "Loading more…" : unavailable ? "Try loading more again" : "Load more information"}
+          {loading ? "Loading more" : unavailable ? "Try loading more again" : "Load more information"}
         </MorphyButton>
       </div> : unavailable ? <MorphyButton type="button" size="sm" variant="none" data-consent-quiet-action="true" onClick={() => setRetry(value => value + 1)}>Try again</MorphyButton> : null}
 
@@ -723,7 +723,7 @@ function ScopeDiscoveryView({
         <div className="grid w-full grid-cols-2 items-center gap-2.5 border-t border-[color:var(--app-card-border-standard)] pt-3.5">
           <MorphyButton type="button" size="default" variant="none" className="w-full justify-center" data-consent-quiet-action="true" disabled={request.pending} onClick={() => setReviewing(false)}>Edit information</MorphyButton>
           <MorphyButton type="button" size="default" className="w-full justify-center px-4" disabled={!requestPrice || requestPrice.shortfallCoins > 0 || !request.available || request.pending || purpose.trim().length < 8 || !selectedScopes.length || selectedScopes.length > 50}
-            onClick={() => { if (requestPrice && !requestPrice.shortfallCoins) sendRequest({ scopes: selectedScopes, purpose, durationHours, priceBinding: requestPrice.binding }); }}>{request.pending ? "Sending…" : "Send request"}</MorphyButton>
+            onClick={() => { if (requestPrice && !requestPrice.shortfallCoins) sendRequest({ scopes: selectedScopes, purpose, durationHours, priceBinding: requestPrice.binding }); }}>{request.pending ? "Sending" : "Send request"}</MorphyButton>
         </div>
       </section> : null}
       {!reviewing ? <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-1">
@@ -1029,7 +1029,7 @@ function InformationRequestReviewView({ experience }: { experience: InformationR
   const statusText = refreshState === "unavailable" && experience.phase === "submitted"
     ? "Current status unavailable · last recorded status is shown below"
     : refreshState === "checking"
-      ? "Checking current status…"
+      ? "Checking current status"
       : experience.phase === "historical"
     ? "Historical preview · current status was not checked"
     : displayStatus === "awaiting_review"

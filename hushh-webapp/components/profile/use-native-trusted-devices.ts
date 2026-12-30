@@ -35,7 +35,7 @@ export function useNativeTrustedDevices(model: TrustedDevicesModel, owner: strin
       }
       const action = `${id}-puppy`;
       actions.set(action, () => model.changePuppyAccess(device.device_id));
-      deviceRows.push({ id: action, label: model.changingPuppy === device.device_id ? "Updating…" :
+      deviceRows.push({ id: action, label: model.changingPuppy === device.device_id ? "Updating" :
         model.pendingPuppyWithdrawal.includes(device.device_id) ? "Retry withdrawal" : model.puppyAccess[device.device_id] ? "Disable Puppy" : "Enable Puppy",
         detail: device.device_name, enabled: actionsEnabled, pending: model.changingPuppy === device.device_id, artworkId: "devices" });
     }
@@ -46,7 +46,7 @@ export function useNativeTrustedDevices(model: TrustedDevicesModel, owner: strin
   actions.set("devices-previous", () => setPagination({ owner, offset: Math.max(0, offset - PAGE_SIZE) }));
   actions.set("devices-next", () => setPagination({ owner, offset: offset + PAGE_SIZE }));
   const pages: NativeProfilePage[] = [{ id: "devices", title: "Trusted devices", sections: [
-    { id: "devices-list", rows: rows.length ? rows : [{ id: "devices-empty", label: model.loading ? "Loading devices…" : "No trusted devices are connected.",
+    { id: "devices-list", rows: rows.length ? rows : [{ id: "devices-empty", label: model.loading ? "Loading devices" : "No trusted devices are connected.",
       enabled: true, readOnly: true, pending: model.loading }] },
     { id: "devices-status", rows: [
       ...(model.pendingPodRevocations.length ? [{ id: "devices-revocation-pending", label: "Device access is removed from your account.",
@@ -54,7 +54,7 @@ export function useNativeTrustedDevices(model: TrustedDevicesModel, owner: strin
       ...(model.puppyReady ? [{ id: "devices-puppy-setup", label: "Connect a Mac", detail: PUPPY_SETUP, enabled: true, readOnly: true }] : []),
       ...(model.puppyNotice ? [{ id: "devices-puppy-notice", label: model.puppyNotice, enabled: true, readOnly: true }] : []),
       ...(model.error ? [{ id: "devices-error", label: model.error, enabled: true, readOnly: true }] : []),
-      { id: "devices-refresh", label: model.refreshing ? "Refreshing…" : "Refresh", enabled: !model.busy && !model.refreshing, pending: model.refreshing },
+      { id: "devices-refresh", label: model.refreshing ? "Refreshing" : "Refresh", enabled: !model.busy && !model.refreshing, pending: model.refreshing },
       ...(offset > 0 ? [{ id: "devices-previous", label: "Previous devices", enabled: !model.busy }] : []),
       ...(offset + PAGE_SIZE < model.devices.length ? [{ id: "devices-next", label: "More devices", enabled: !model.busy }] : []),
     ] },
@@ -66,7 +66,7 @@ export function useNativeTrustedDevices(model: TrustedDevicesModel, owner: strin
     pages.push({ id: "device-unlink", title: model.confirmation.device_name, sections: [{ id: "devices-confirmation", rows: [
       { id: "devices-confirmation-description", label: `Unlink ${model.confirmation.device_name}?`, detail: UNLINK_WARNING, enabled: true, readOnly: true },
       ...(model.error ? [{ id: "devices-confirmation-error", label: model.error, enabled: true, readOnly: true }] : []),
-      { id: confirmId, label: model.busy ? "Checking…" : "Unlink device", enabled: actionsEnabled && !!model.proof.view?.codeSent, pending: model.busy, destructive: true },
+      { id: confirmId, label: model.busy ? "Checking" : "Unlink device", enabled: actionsEnabled && !!model.proof.view?.codeSent, pending: model.busy, destructive: true },
       ...(model.uncertain ? [{ id: "devices-confirmation-refresh", label: "Refresh", enabled: !model.busy && !model.refreshing, pending: model.refreshing }] : []),
       { id: "devices-cancel", label: "Cancel", enabled: !model.busy },
     ] }] });

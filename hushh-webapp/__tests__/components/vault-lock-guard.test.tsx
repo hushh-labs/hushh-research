@@ -193,7 +193,7 @@ describe("VaultLockGuard", () => {
     mocks.authState.loading = true;
     view.rerender(<VaultLockGuard><input aria-label="Draft" defaultValue="" /></VaultLockGuard>);
     expect(draft).not.toBeVisible();
-    expect(screen.getByText("Checking session...")).toBeVisible();
+    expect(screen.getByText("Checking session")).toBeVisible();
     mocks.authState.loading = false;
     mocks.ownerTokenStatus = "unavailable";
     view.rerender(<VaultLockGuard><input aria-label="Draft" defaultValue="" /></VaultLockGuard>);
@@ -369,7 +369,7 @@ describe("VaultLockGuard", () => {
       </VaultLockGuard>,
     );
 
-    expect(screen.getByText("Checking vault...")).toBeTruthy();
+    expect(screen.getByText("Checking vault")).toBeTruthy();
     await waitFor(() => {
       expect(mocks.refreshVaultPresence).toHaveBeenCalledWith("user_1");
       expect(screen.getByTestId("vault-unlock-dialog")).toBeTruthy();
@@ -388,7 +388,7 @@ describe("VaultLockGuard", () => {
       </VaultLockGuard>,
     );
 
-    expect(screen.getByText("Restoring reviewer session...")).toBeTruthy();
+    expect(screen.getByText("Restoring reviewer session")).toBeTruthy();
     await waitFor(() => expect(mocks.replace).not.toHaveBeenCalled());
   });
 
@@ -403,7 +403,7 @@ describe("VaultLockGuard", () => {
       </VaultLockGuard>,
     );
 
-    expect(screen.getByText("Restoring reviewer session...")).toBeTruthy();
+    expect(screen.getByText("Restoring reviewer session")).toBeTruthy();
     await waitFor(() => expect(mocks.replace).not.toHaveBeenCalled());
   });
 
@@ -418,7 +418,7 @@ describe("VaultLockGuard", () => {
       </VaultLockGuard>,
     );
 
-    expect(screen.getByText("Restoring reviewer session...")).toBeTruthy();
+    expect(screen.getByText("Restoring reviewer session")).toBeTruthy();
     expect(mocks.replace).not.toHaveBeenCalled();
   });
 
@@ -436,7 +436,7 @@ describe("VaultLockGuard", () => {
       </VaultLockGuard>,
     );
 
-    expect(screen.getByText("Checking vault...")).toBeTruthy();
+    expect(screen.getByText("Checking vault")).toBeTruthy();
     await waitFor(() => expect(mocks.checkVault).toHaveBeenCalledTimes(2), {
       timeout: 1_500,
     });
@@ -472,7 +472,7 @@ describe("VaultLockGuard", () => {
       </VaultLockGuard>,
     );
 
-    expect(screen.getByText("Checking session...")).toBeTruthy();
+    expect(screen.getByText("Checking session")).toBeTruthy();
     expect(screen.queryByText("Protected route")).toBeNull();
   });
 

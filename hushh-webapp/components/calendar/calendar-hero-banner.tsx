@@ -44,7 +44,7 @@ export function CalendarBannerToday({ onClick }: { onClick: () => void }) {
 export function CalendarBannerSummary({ headline, detail, note, busy = false }: { headline: ReactNode; detail: ReactNode; note?: ReactNode; busy?: boolean }) {
   return <div className={styles.summary} data-calendar-summary aria-busy={busy || undefined}>
     <h2 data-one-type-role="title">{headline}</h2>
-    {detail && <p>{detail}</p>}
+    {detail && <p role={busy ? "status" : undefined}>{detail}</p>}
     {note}
   </div>;
 }

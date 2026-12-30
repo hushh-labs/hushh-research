@@ -33,7 +33,7 @@ export function FeedAnalysisDetail({ id }: { id: string }) {
   return <AppPageShell as="main" width="agent"><AppPageContentRegion>
     <article className="space-y-4 py-5" data-testid="feed-analysis-detail">
       <h1 className="px-4 text-xl font-semibold">{current?.entry ? `${current.entry.ticker} analysis` : "Analysis"}</h1>
-      {current?.entry ? <HistoryDetailView entry={current.entry} embedded showHeader={false} /> : <p role="status" className="px-4 text-sm text-muted-foreground">{!valid ? "Report unavailable" : !ready ? "Unlock your vault to view this report." : !current ? "Loading…" : current.failed ? "Report couldn’t be loaded." : "Report unavailable on this device."}</p>}
+      {current?.entry ? <HistoryDetailView entry={current.entry} embedded showHeader={false} /> : <p role="status" className="px-4 text-sm text-muted-foreground">{!valid ? "Report unavailable" : !ready ? "Unlock your vault to view this report." : !current ? "Loading" : current.failed ? "Report couldn’t be loaded." : "Report unavailable on this device."}</p>}
       {current?.failed ? <Button variant="ghost" onClick={() => setAttempt(value => value + 1)}>Try again</Button> : null}
     </article>
   </AppPageContentRegion></AppPageShell>;

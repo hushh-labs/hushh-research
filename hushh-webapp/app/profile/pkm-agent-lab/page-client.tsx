@@ -374,7 +374,7 @@ export default function PkmAgentLabPageClient() {
   const [activeTab, setActiveTab] = useState<"overview" | "permissions" | "advanced">("overview");
   const pkmAgentLabTabOptions = useMemo(
     () => [
-      { value: "overview", label: "Memory overview" },
+      { value: "overview", label: "Overview" },
       { value: "permissions", label: "Permissions" },
       { value: "advanced", label: "Advanced" },
     ],
@@ -1300,7 +1300,7 @@ export default function PkmAgentLabPageClient() {
                 <SettingsRow
                   key={card.card_id}
                   title={`${titleize(card.target_domain || "general")} capture`}
-                  description={`${String(card.source_text || "").slice(0, 180)}${String(card.source_text || "").length > 180 ? "..." : ""}${isDegradedPreviewCard(card) ? " This preview needs to be prepared again before it can be saved." : ""}${card.sharing_impact?.summary ? ` ${card.sharing_impact.summary}` : ""}`}
+                  description={`${String(card.source_text || "")}${isDegradedPreviewCard(card) ? " This preview needs to be prepared again before it can be saved." : ""}${card.sharing_impact?.summary ? ` ${card.sharing_impact.summary}` : ""}`}
                   trailing={
                     <Badge variant="secondary">
                       {isDegradedPreviewCard(card)

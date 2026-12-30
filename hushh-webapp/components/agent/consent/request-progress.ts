@@ -159,7 +159,7 @@ export function requestStatusBadgeFor(
     return { state: "expired", label: "Expired", pulse: false, tone: "neutral" };
   }
   if (phase === "reading") {
-    return { state: "shared", label: "Reading…", pulse: true, tone: "positive" };
+    return { state: "shared", label: "Reading", pulse: true, tone: "positive" };
   }
   return {
     state: "shared",
@@ -210,7 +210,7 @@ export function progressHeadline(progress: RequestProgress, personName: string, 
   if (progress.outcome === "denied") return `${name} chose not to share this`;
   if (progress.outcome === "cancelled") return "You withdrew this request";
   if (progress.outcome === "granted" || progress.outcome === "partially_granted") {
-    if (phase === "reading") return `Reading what ${name} shared…`;
+    if (phase === "reading") return `Reading what ${name} shared`;
     if (phase === "answered") return "One answered with what was shared";
     return progress.outcome === "partially_granted"
       ? `${name} shared some of what you asked`

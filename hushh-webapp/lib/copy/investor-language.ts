@@ -152,19 +152,19 @@ export function toInvestorVaultUnlockError(value: unknown): string {
 export function toInvestorLoading(stage: InvestorLoadingStage): string {
   switch (stage) {
     case "SESSION_CHECK":
-      return "Checking your session...";
+      return "Checking your session";
     case "ACCOUNT_STATE":
-      return "Loading your account...";
+      return "Loading your account";
     case "ONBOARDING":
-      return "Preparing your guided setup...";
+      return "Preparing your guided setup";
     case "MARKET":
-      return "Loading market view...";
+      return "Loading market view";
     case "ANALYSIS":
-      return "Preparing your analysis...";
+      return "Preparing your analysis";
     case "VAULT":
-      return "Opening your Vault...";
+      return "Opening your Vault";
     default:
-      return "Loading...";
+      return "Loading";
   }
 }
 
@@ -290,7 +290,7 @@ export function toInvestorStreamText(value: unknown): string {
   // Remove XML/HTML-ish wrappers that leak from streamed model output.
   next = next.replace(/<\/?[\w:-]+(?:\s[^>]*)?>/g, " ");
   if (/^\s*[\[{]/.test(next) || /"[^"]+"\s*:/.test(next)) {
-    return "Reviewing current signals...";
+    return "Reviewing current signals";
   }
   for (const rule of STREAM_TECHNICAL_SUBSTITUTIONS) {
     next = next.replace(rule.pattern, rule.replacement);
@@ -308,7 +308,7 @@ export function toInvestorStreamText(value: unknown): string {
     return "We could not confirm all holdings from this upload. Please retry or use a clearer brokerage statement.";
   }
   if (/analyzing statement details/i.test(next)) {
-    return "Reviewing your statement...";
+    return "Reviewing your statement";
   }
   return next;
 }

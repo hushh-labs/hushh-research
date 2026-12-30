@@ -215,7 +215,7 @@ function ActiveStockHistory({
   if (loading) {
     return (
       <div role="status" className="flex h-56 items-center justify-center text-sm text-muted-foreground">
-        Loading daily price history…
+        Loading daily price history
       </div>
     );
   }

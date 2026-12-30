@@ -111,7 +111,7 @@ function useCloudCleanup(props: Props) {
             }
           })(),
           {
-            loading: "Checking cloud cleanup…",
+            loading: "Checking cloud cleanup",
             success: () => isCurrent() ? "Cloud cleanup status updated." : null,
             error: (error) => isCurrent() ? cloudCleanupErrorMessage(error) : null,
           },
@@ -169,7 +169,7 @@ export function AccountCloudCleanup(props: Props) {
           return;
         }
         await morphyToast.promise(finishCloudRemoval(auth.token, view), {
-          loading: "Finishing cloud removal…", success: () => isCurrent() ? props.continueAccountDeletion ? "Cloud removed. Continuing account deletion…" : "Cloud removed. Your Hussh account is kept." : null,
+          loading: "Finishing cloud removal", success: () => isCurrent() ? props.continueAccountDeletion ? "Cloud removed. Continuing account deletion" : "Cloud removed. Your Hussh account is kept." : null,
           error: (error) => isCurrent() ? cloudCleanupErrorMessage(error) : null,
         }).unwrap();
       }
@@ -232,7 +232,7 @@ export function AccountCloudCleanup(props: Props) {
           if (view?.canFinalize) void finish();
           else void run(!view?.planDigest ? "inspect" : "execute");
         }}>
-        {busy || finishing ? "Checking…" : executing ? "Cleanup in progress" : view?.canFinalize ? keepAccount ? "Finish cloud removal" : "Finish account deletion" : !view?.planDigest ? "Review cloud cleanup" : gcp ? "Remove listed resources" : "Continue with Microsoft"}
+        {busy || finishing ? <span role="status">Checking</span> : executing ? "Cleanup in progress" : view?.canFinalize ? keepAccount ? "Finish cloud removal" : "Finish account deletion" : !view?.planDigest ? "Review cloud cleanup" : gcp ? "Remove listed resources" : "Continue with Microsoft"}
       </AlertDialogAction> : null}
     </AlertDialogFooter>
   </div>;

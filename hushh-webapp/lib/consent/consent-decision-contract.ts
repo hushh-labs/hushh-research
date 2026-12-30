@@ -32,8 +32,8 @@ export const CONSENT_DECISION_LABELS = {
   details: "Details",
   undo: "Undo",
   view: "View",
-  allowing: "Allowing…",
-  declining: "Declining…",
+  allowing: "Allowing",
+  declining: "Declining",
 } as const;
 
 export interface ConsentDecisionToastAction {

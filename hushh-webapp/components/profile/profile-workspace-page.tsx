@@ -1876,7 +1876,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
             });
           })(),
           {
-            loading: "Deleting your account...",
+            loading: "Deleting your account",
             success: "Account deleted.",
             error: accountDeletionErrorMessage,
             variant: "destructive",
@@ -2000,8 +2000,8 @@ const ProfilePageContent = memo(function ProfilePageContent({
             setOnboardingFlowActiveCookie(true);
           })(),
           {
-            loading: "Resetting your account...",
-            success: "Account reset. Restarting onboarding...",
+            loading: "Resetting your account",
+            success: "Account reset. Restarting onboarding",
             error: (error: unknown) => resetErrorMessage(error),
             variant: "destructive",
           },
@@ -2303,12 +2303,12 @@ const ProfilePageContent = memo(function ProfilePageContent({
   );
 
   const marketplaceStatusText = loadingMarketplaceOptIn
-    ? "Checking visibility…"
+    ? "Checking visibility"
     : marketplaceOptIn
       ? "Discoverable to RIAs"
       : "Hidden from marketplace search";
   const contactDiscoverableStatusText = loadingContactDiscoverable
-    ? "Checking discoverability…"
+    ? "Checking discoverability"
     : contactDiscoverable
       ? "Verified people with your number can find and connect with you automatically. No location or personal information is shared."
       : "Hidden from contact sync";
@@ -2331,7 +2331,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
   const manageSavedPhone = phoneNeedsVerification && Boolean(accountSavedPhone);
   const phoneAvailabilityText = accountPhoneStatus === "unavailable"
     ? "Phone number temporarily unavailable"
-    : "Checking phone number…";
+    : "Checking phone number";
   const phoneSummaryText = accountSavedPhone
     ? formatMaskedPhoneNumber(accountSavedPhone)
     : phoneNeedsVerification
@@ -2389,7 +2389,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
   const securitySummaryText = vaultAccess.needsVaultCreation
     ? "Vault not created yet"
     : loadingVaultMethod
-      ? "Loading methods…"
+      ? "Loading methods"
       : vaultAccess.needsUnlock
         ? "Locked"
         : readableMethod(displayedUnlockMethod);
@@ -4185,7 +4185,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
             }
           >
             {sendingSupportMessage
-              ? "Sending..."
+              ? "Sending"
               : supportPresentation.submitLabel}
           </Button>
         </form>
@@ -4271,7 +4271,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
         {vaultAccess.hasVault && loadingVaultMethod ? (
           <SurfaceInset className="flex items-center gap-2 px-4 py-4 text-sm text-muted-foreground">
             <Icon icon={Loader2} size="sm" className="animate-spin" />
-            Loading vault methods...
+            Loading vault methods
           </SurfaceInset>
         ) : null}
 
@@ -4344,7 +4344,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
             gmail.status?.google_email
               ? gmail.status.google_email
               : gmail.loadingStatus
-                ? "Resolving connected inbox..."
+                ? "Resolving connected inbox"
                 : "No Mail inbox connected yet."
           }
         />
@@ -4426,7 +4426,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
           {savingFinancialContext ? (
             <>
               <Icon icon={Loader2} size="sm" className="mr-2 animate-spin" />
-              Saving...
+              Saving
             </>
           ) : editingFinancialContextId ? (
             "Update"
@@ -4641,7 +4641,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
       description: "Saved details and sharing.",
       content: (
         <p role="status" className="py-4 text-sm text-muted-foreground">
-          Opening Memory…
+          Opening Memory
         </p>
       ),
     });
@@ -4778,7 +4778,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
         key: `detail:${activeDetail}`,
         title: missingDomain ? "Memory details" : "Connection access",
         content: <p role="status" className="px-4 py-5 text-sm text-muted-foreground">
-          {pending ? "Loading…" : failed ? "Couldn’t load these details. Go back and try again." :
+          {pending ? "Loading" : failed ? "Couldn’t load these details. Go back and try again." :
             "These details are no longer available. Go back to Memory."}
         </p>,
       });
@@ -4795,7 +4795,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
       buildProfileConnectorsStackEntry({
         detail: activeDetail,
         updateView: updateProfileView,
-        ...(presentation === "native-page" ? { content: retainedConnectors?.webBody ?? <p role="status">Loading connectors…</p> } : {}),
+        ...(presentation === "native-page" ? { content: retainedConnectors?.webBody ?? <p role="status">Loading connectors</p> } : {}),
       }),
     );
   } else if (activePanel === "legal") {
@@ -5127,7 +5127,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
                 }
                 onClick={() => void vaultMethods.savePassword()}
               >
-                {switchingVaultMethod ? "Saving..." : "Save new password"}
+                {switchingVaultMethod ? "Saving" : "Save new password"}
               </ActionButton>
             </div>
           </TaskSurfaceBody>
@@ -5171,7 +5171,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
                 }
               }}
             >
-              {switchingVaultMethod ? "Removing..." : "Remove passkey"}
+              {switchingVaultMethod ? "Removing" : "Remove passkey"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -5335,7 +5335,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
               disabled={isDeleting || cloudCleanupRequired}
               hidden={cloudCleanupRequired}
             >
-              {isDeleting ? "Deleting..." : "Delete account"}
+              {isDeleting ? "Deleting" : "Delete account"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </TaskAlertDialogContent>
@@ -5372,7 +5372,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
               }}
               disabled={isResetting}
             >
-              {isResetting ? "Resetting..." : "Reset account"}
+              {isResetting ? "Resetting" : "Reset account"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </TaskAlertDialogContent>
@@ -5469,28 +5469,28 @@ const ProfilePageContent = memo(function ProfilePageContent({
       ] : []),
       ...(!nativeMarketingLoaded ? [{
         id: "email-marketing-retry",
-        label: emailPreference.loading ? "Loading product news…" : "Retry product news preferences",
+        label: emailPreference.loading ? "Loading product news" : "Retry product news preferences",
         detail: emailPreference.error ?? undefined,
         enabled: !emailPreference.loading,
         pending: emailPreference.loading,
       }] : []),
       ...(!nativeLifecycleLoaded ? [{
         id: "email-lifecycle-retry",
-        label: lifecycleEmailPreference.loading ? "Loading reminder preferences…" : "Retry reminder preferences",
+        label: lifecycleEmailPreference.loading ? "Loading reminder preferences" : "Retry reminder preferences",
         detail: lifecycleEmailPreference.error ?? undefined,
         enabled: !lifecycleEmailPreference.loading,
         pending: lifecycleEmailPreference.loading,
       }] : []),
       ...(nativeEmailHasChanges || nativeEmailBusy ? [{
         id: "email-unified-save",
-        label: nativeEmailBusy ? "Saving…" : "Save email preferences",
+        label: nativeEmailBusy ? "Saving" : "Save email preferences",
         enabled: !nativeEmailBusy,
         pending: nativeEmailBusy,
         prominent: true,
       }] : []),
     ] : [{
       id: "email-unified-retry",
-      label: nativeEmailLoading ? "Loading email preferences…" : "Retry email preferences",
+      label: nativeEmailLoading ? "Loading email preferences" : "Retry email preferences",
       detail: nativeEmailAllError ?? undefined,
       enabled: !nativeEmailLoading,
       pending: nativeEmailLoading,
@@ -5516,7 +5516,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
     sections: [{ id: "account-confirmation", rows: [
       { id: "account-confirmation-description", label: showDeleteConfirm ? deleteDialogDescription : resetDialogDescription,
         enabled: true, readOnly: true },
-      { id: "account-confirmation-submit", label: showDeleteConfirm ? isDeleting ? "Deleting…" : "Delete account" : isResetting ? "Resetting…" : "Reset account",
+      { id: "account-confirmation-submit", label: showDeleteConfirm ? isDeleting ? "Deleting" : "Delete account" : isResetting ? "Resetting" : "Reset account",
         enabled: !isDeleting && !isResetting, pending: isDeleting || isResetting, destructive: true },
       { id: "account-confirmation-cancel", label: "Cancel", enabled: !isDeleting && !isResetting },
     ] }],

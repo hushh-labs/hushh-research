@@ -142,7 +142,7 @@ export function ComputerUseLoginCapture({
           disabled={busy}
           onClick={() => void handleSave()}
         >
-          {saving ? "Saving…" : "Save login to Secrets"}
+          {saving ? "Saving" : "Save login to Secrets"}
         </Button>
       </div>
     </div>

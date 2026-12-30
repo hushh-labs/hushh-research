@@ -349,7 +349,7 @@ export function DualModeShareChooser({
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={effectiveStep === "connections" ? "Filter connections…" : "Filter circles…"}
+              placeholder={effectiveStep === "connections" ? "Filter connections" : "Filter circles"}
               aria-label={effectiveStep === "connections" ? "Filter connections" : "Filter circles"}
               className="h-9 text-sm"
             />
@@ -357,7 +357,7 @@ export function DualModeShareChooser({
 
           {loading && !directory ? (
             <p role="status" className="py-2 text-sm text-muted-foreground">
-              Loading {effectiveStep === "connections" ? "connections" : "circles"}…
+              Loading {effectiveStep === "connections" ? "connections" : "circles"}
             </p>
           ) : loadError ? (
             <p role="status" className="py-1 text-sm text-muted-foreground">
@@ -401,7 +401,7 @@ export function DualModeShareChooser({
                       ) : (
                         <UserCircleIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                       )}
-                      <span className="min-w-0 flex-1 truncate font-medium text-foreground">{display}</span>
+                      <span className="min-w-0 flex-1 break-words font-medium text-foreground">{display}</span>
                       <span className="shrink-0 text-xs text-muted-foreground">Select</span>
                     </button>
                   );
@@ -445,9 +445,9 @@ export function DualModeShareChooser({
                   >
                     <UsersThreeIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium text-foreground">{circle.name}</span>
+                      <span className="block break-words font-medium text-foreground">{circle.name}</span>
                       {subtitle ? (
-                        <span className="block truncate text-xs text-muted-foreground">{subtitle}</span>
+                        <span className="block break-words text-xs text-muted-foreground">{subtitle}</span>
                       ) : null}
                     </span>
                     <span className="shrink-0 text-xs text-muted-foreground">Select</span>
@@ -613,9 +613,9 @@ export function DualModeChoicePills({
               />
             ) : null}
             <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium text-foreground">{target.label}</span>
+              <span className="block break-words font-medium text-foreground">{target.label}</span>
               {target.detail ? (
-                <span className="block truncate text-xs text-muted-foreground">{target.detail}</span>
+                <span className="block break-words text-xs text-muted-foreground">{target.detail}</span>
               ) : null}
             </span>
           </button>

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 
 import { AGENT_WAKE_MESSAGES } from "@/lib/boot/boot-sequence";
 
-export const WAKE_LINE_FIRST = "Starting your agent…";
+export const WAKE_LINE_FIRST = "Starting your agent";
 export const WAKE_LINE_ROTATE_MS = 2_400;
 
 /** The playful lines only, in a fresh order for each start. */

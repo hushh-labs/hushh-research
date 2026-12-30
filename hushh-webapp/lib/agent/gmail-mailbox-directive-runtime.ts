@@ -18,18 +18,18 @@ export const GMAIL_MAILBOX_ACTION_COPY: Record<
   GmailMailboxAction,
   { pending: string; done: (count: number, label: string) => string }
 > = {
-  archive: { pending: "Archiving…", done: (n) => `Archived ${emails(n)}.` },
+  archive: { pending: "Archiving", done: (n) => `Archived ${emails(n)}.` },
   add_label: {
-    pending: "Adding label…",
+    pending: "Adding label",
     done: (n, label) => `Added the label “${label}” to ${emails(n)}.`,
   },
   remove_label: {
-    pending: "Removing label…",
+    pending: "Removing label",
     done: (n, label) => `Removed the label “${label}” from ${emails(n)}.`,
   },
-  mark_read: { pending: "Marking as read…", done: (n) => `Marked ${emails(n)} as read.` },
-  mark_unread: { pending: "Marking as unread…", done: (n) => `Marked ${emails(n)} as unread.` },
-  trash: { pending: "Moving to Trash…", done: (n) => `Moved ${emails(n)} to Trash.` },
+  mark_read: { pending: "Marking as read", done: (n) => `Marked ${emails(n)} as read.` },
+  mark_unread: { pending: "Marking as unread", done: (n) => `Marked ${emails(n)} as unread.` },
+  trash: { pending: "Moving to Trash", done: (n) => `Moved ${emails(n)} to Trash.` },
 };
 
 export function gmailMailboxAction(payload: Record<string, unknown>): GmailMailboxAction | null {

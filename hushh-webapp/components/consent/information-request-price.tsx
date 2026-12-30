@@ -145,7 +145,7 @@ export function InformationRequestPriceReview({ personRef, scopeRefs, durationHo
   return <div className="space-y-2.5 rounded-[var(--app-card-radius-compact)] bg-muted/45 px-3.5 py-2.5" aria-live="polite" data-testid="information-request-price">
     {!price ? <>
       <div className="flex items-center justify-between gap-2">
-        <p data-consent-role="status" className="text-xs font-medium text-muted-foreground">{failed ? "Couldn’t check the price." : "Checking price…"}</p>
+        <p data-consent-role="status" className="text-xs font-medium text-muted-foreground">{failed ? "Couldn’t check the price." : "Checking price"}</p>
         {failed ? <Button type="button" variant="ghost" size="sm" onClick={refresh}>Check again</Button> : null}
       </div>
     </> : <>

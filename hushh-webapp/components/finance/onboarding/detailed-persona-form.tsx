@@ -148,7 +148,7 @@ export function DetailedPersonaForm({
           rippleEffect="fill"
           disabled={busy}
         >
-          {busy ? "Saving…" : final ? "Save assessment" : "Continue"}
+          {busy ? "Saving" : final ? "Save assessment" : "Continue"}
         </ShellActionSurface>
       </footer>
     </form>

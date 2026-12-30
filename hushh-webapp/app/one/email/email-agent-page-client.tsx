@@ -125,7 +125,7 @@ export function EmailAgentPageClient() {
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="font-semibold text-foreground">Gmail connected</h2>
                       {connectedEmail ? (
-                        <span className="truncate rounded-full bg-foreground/[0.05] px-2.5 py-0.5 text-xs font-medium text-muted-foreground dark:bg-white/[0.08]">
+                        <span className="break-words rounded-full bg-foreground/[0.05] px-2.5 py-0.5 text-xs font-medium text-muted-foreground dark:bg-white/[0.08]">
                           {connectedEmail}
                         </span>
                       ) : null}

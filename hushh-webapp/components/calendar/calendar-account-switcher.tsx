@@ -49,7 +49,7 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
   const lapsed = accounts.filter(account => !account.connected);
   const all = includeAll && accounts.length > 1 && value === ALL;
   const chosen = accounts.find(account => account.account_id === value) ?? (all ? null : usable[0] ?? null);
-  const label = all ? "All calendars" : chosen?.google_email || (accounts.length === 1 ? accounts[0]!.google_email || "Google account" : accounts.length ? "Choose an account" : "Calendar");
+  const label = all ? "All calendars" : chosen?.google_email || (accounts.length === 1 ? accounts[0]!.google_email || "Google account" : accounts.length ? "Choose account" : "Calendar");
   const limit = calendarMenuAccountLimit(status);
   const canAdd = accounts.length < limit;
   // Said only for the real ceiling, never for an agent that has not listed its accounts.
@@ -69,12 +69,12 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
   return <>
     {accessory(single ? <button type="button" className={`${SHELL_PILL_TRIGGER_CLASSNAME} ${own.pill}`} disabled={disabled} aria-haspopup="dialog" aria-label={`Your calendar, ${label}`} data-testid="calendar-account-chip" onClick={() => setManaging(true)}>
       <i className={own.pillDot} style={dotOf(accounts[0]!.account_id)} aria-hidden="true" />
-      <span className="truncate">{label}</span>
+      <span className={own.pillLabel} title={label}>{label}</span>
     </button> : <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" className={`${SHELL_PILL_TRIGGER_CLASSNAME} ${own.pill}`} disabled={disabled} aria-label={`${includeAll ? "Show schedule for" : "Manage accounts,"} ${label}`} data-testid="calendar-account-chip">
           {chosen ? <i className={own.pillDot} style={dotOf(chosen.account_id)} aria-hidden="true" /> : null}
-          <span className="truncate">{label}</span>
+          <span className={own.pillLabel} title={label}>{label}</span>
           <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
         </button>
       </DropdownMenuTrigger>

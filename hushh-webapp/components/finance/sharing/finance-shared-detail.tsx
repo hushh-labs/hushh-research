@@ -96,6 +96,6 @@ export function FinanceSharedDetail({ grantId, onClose }: { grantId: string | nu
       <FinanceSharingPreview projection={visible.projection} section="allocation" />
       {hasSharedStocks ? <FinanceSharingPreview projection={visible.projection} section="stocks" /> : null}
       </SwipeViews>
-    </div> : <div className="py-6"><p role={error ? "alert" : "status"} className="text-sm text-muted-foreground">{!ready ? "Unlock your vault to open shared Finance." : error || "Opening…"}</p>{error && !permanentlyEnded ? <ShellActionSurface variant="pill" className="mt-4" onClick={() => setRetry(n => n + 1)}>Try again</ShellActionSurface> : null}</div>}
+    </div> : <div className="py-6"><p role={error ? "alert" : "status"} className="text-sm text-muted-foreground">{!ready ? "Unlock your vault to open shared Finance." : error || "Opening"}</p>{error && !permanentlyEnded ? <ShellActionSurface variant="pill" className="mt-4" onClick={() => setRetry(n => n + 1)}>Try again</ShellActionSurface> : null}</div>}
   </KaiControlSurface>;
 }

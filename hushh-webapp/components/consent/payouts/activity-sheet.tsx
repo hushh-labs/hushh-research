@@ -113,7 +113,7 @@ function ActivitySheetBody({ initialFilter, initialTestActivity, onAction }: {
         <SettingsGroup title="History"
           titleAction={<PayoutActivityFilterMenu value={filter} onValueChange={setFilter} includeCoins
             testActivity={testActivity} onTestActivityChange={setTestActivity} />}>
-          {activity.loading ? <HelperText role="status" className="p-4">Loading activity…</HelperText> : null}
+          {activity.loading ? <HelperText role="status" className="p-4">Loading activity</HelperText> : null}
           {!activity.initialized && activity.failed ? (
             <SettingsRow title="Couldn't load activity" onClick={activity.retry}
               trailing={<span className="profile-account-inline-action">Retry</span>} />
@@ -131,7 +131,7 @@ function ActivitySheetBody({ initialFilter, initialTestActivity, onAction }: {
           <div className="flex flex-col items-center gap-1 pt-3">
             <Button data-consent-role="compact-action" type="button" size="standard" variant="none" effect="fade" disabled={activity.loadingMore}
               onClick={activity.loadMore}>
-              {activity.loadingMore ? "Loading…" : "Load more"}
+              {activity.loadingMore ? <span role="status">Loading</span> : "Load more"}
             </Button>
             {activity.moreFailed ? <HelperText role="alert">Couldn't load more. Try again.</HelperText> : null}
           </div>

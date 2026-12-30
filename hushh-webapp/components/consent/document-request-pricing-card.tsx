@@ -38,7 +38,7 @@ function RequestPricingForm({ model }: { model: ReturnType<typeof useDocumentReq
         <SettingsRow icon={ProfileAccountPriceIcon} iconTone="capability"
           className="!min-h-0 [&>.grid]:!min-h-0 [&>.grid]:py-1"
           title="Price per request"
-          description={loading ? "Loading price…" : saved?.enabled
+          description={loading ? "Loading price" : saved?.enabled
             ? `${formatDocumentRequestPrice(saved.amountCents)} per request`
             : saved ? "Ask each time" : "Price unavailable"} />
         {saved ? (
@@ -53,7 +53,7 @@ function RequestPricingForm({ model }: { model: ReturnType<typeof useDocumentReq
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button data-consent-role="primary-action" type="submit" size="prominent" variant="blue" effect="fill" className="min-h-[50px]" disabled={!dirty || amountCents === null || saving}>
-                {saving ? "Saving…" : "Save"}
+                {saving ? "Saving" : "Save"}
               </Button>
               {saved.enabled ? (
                 <Button data-consent-quiet-action="true" data-consent-role="compact-action" type="button" size="sm" effect="fade" variant="none" disabled={saving || !ready} onClick={() => void save(false)}>

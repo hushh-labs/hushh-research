@@ -1730,7 +1730,7 @@ export function LocationChatE2eActions({
           model={{
             phase: "result",
             title: "Location sharing",
-            status: "Checking active location shares…",
+            status: "Checking active location shares",
           }}
           busy
         />
@@ -2426,7 +2426,7 @@ export function LocationChatE2eActions({
           model={{
             phase: "result",
             title: "Public location links",
-            status: "Checking your active public links…",
+            status: "Checking your active public links",
           }}
           busy
         />
@@ -2671,7 +2671,7 @@ export function LocationChatE2eActions({
           phase: "result",
           title: `Location sharing history (last ${days} days)`,
           status: busy
-            ? "Loading sharing history…"
+            ? "Loading sharing history"
             : historyEvents.length
               ? `${historyEvents.length} recent ${historyEvents.length === 1 ? "event" : "events"}`
               : "No location sharing activity in this period.",
@@ -2694,7 +2694,7 @@ export function LocationChatE2eActions({
           model={{
             phase: "result",
             title: "Arrival rules",
-            status: busy ? "Loading arrival rules…" : "No armed arrival rules right now.",
+            status: busy ? "Loading arrival rules" : "No armed arrival rules right now.",
             error,
           }}
           busy={busy}
@@ -3184,7 +3184,7 @@ export function LocationChatE2eActions({
         .filter((m) => !sentConnectUserIds.includes(m.userId))
         .map((m) => ({
           id: `connect:${m.userId}`,
-          label: sendingConnectUserId === m.userId ? "Sending request…" : `Send connection request to ${directoryPersonLabel(m)}`,
+          label: sendingConnectUserId === m.userId ? "Sending request" : `Send connection request to ${directoryPersonLabel(m)}`,
           variant: "primary" as const,
         })),
       ...(inviteShare
@@ -3347,7 +3347,7 @@ export function LocationChatE2eActions({
           .filter((m) => !sentConnectUserIds.includes(m.userId))
           .map((m) => ({
             id: `connect:${m.userId}`,
-            label: sendingConnectUserId === m.userId ? "Sending request…" : `Send connection request to ${directoryPersonLabel(m)}`,
+            label: sendingConnectUserId === m.userId ? "Sending request" : `Send connection request to ${directoryPersonLabel(m)}`,
             variant: "primary" as const,
           })),
         ...(inviteShare && (notOnHusshPeople.length > 0 || (directoryMatches.length === 0 && uncheckedPeople.length === 0))
@@ -3449,8 +3449,8 @@ export function LocationChatE2eActions({
               phase: "result",
               title: `Creating “${targetName}”`,
               status: personLabels
-                ? `Creating ${targetName} and adding ${personLabels}…`
-                : `Creating ${targetName}…`,
+                ? `Creating ${targetName} and adding ${personLabels}`
+                : `Creating ${targetName}`,
             }}
             busy
           />
@@ -3472,7 +3472,7 @@ export function LocationChatE2eActions({
                   id: `connect:${m.userId}`,
                   label:
                     sendingConnectUserId === m.userId
-                      ? "Sending request…"
+                      ? "Sending request"
                       : `Send connection request to ${directoryPersonLabel(m)}`,
                   variant: "secondary" as const,
                 })),

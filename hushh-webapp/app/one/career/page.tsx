@@ -218,7 +218,7 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
                     </p>
                   </div>
                   <Button type="button" size="sm" disabled={busy === "parse"} onClick={() => fileInput.current?.click()}>
-                    {busy === "parse" ? "Reading…" : resume ? "Replace" : "Upload"}
+                    {busy === "parse" ? "Reading" : resume ? "Replace" : "Upload"}
                   </Button>
                 </div>
                 {resume ? (
@@ -242,8 +242,8 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
                   {openRoles.map((role) => (
                     <li key={`${role.family}:${role.slug}`} className="flex items-center justify-between gap-3 py-3">
                       <div className="min-w-0">
-                        <p className="truncate font-medium">{role.title}</p>
-                        <p className="truncate text-sm text-muted-foreground">{[role.group, role.cities.slice(0, 2).join(", ")].filter(Boolean).join(" · ")}</p>
+                        <p className="break-words font-medium">{role.title}</p>
+                        <p className="break-words text-sm text-muted-foreground">{[role.group, role.cities.slice(0, 2).join(", ")].filter(Boolean).join(" · ")}</p>
                       </div>
                       {applied.has(role.slug) ? (
                         <span className="shrink-0 text-sm text-muted-foreground">Applied</span>
@@ -278,7 +278,7 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
                 <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap rounded-xl bg-muted/40 p-3 text-xs">{resumeToText(saved)}</pre>
                 <div className="mt-4 flex gap-2">
                   <Button type="button" size="sm" disabled={busy === "apply"} onClick={apply}>
-                    {busy === "apply" ? "Sending…" : "Send application"}
+                    {busy === "apply" ? "Sending" : "Send application"}
                   </Button>
                   <Button type="button" size="sm" variant="none" effect="fade" onClick={() => setApplying(null)}>
                     Cancel
@@ -296,7 +296,7 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
                   {receipts.map((a) => (
                     <li key={a.receipt_id} className="flex items-center justify-between gap-3 py-3 text-sm">
                       <div className="min-w-0">
-                        <p className="truncate font-medium">{a.role_title}</p>
+                        <p className="break-words font-medium">{a.role_title}</p>
                         <p className="text-muted-foreground">
                           {new Date(a.sent_at).toLocaleDateString()}
                           {a.reference ? ` · ${a.reference}` : ""}
@@ -321,7 +321,7 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
     ...(!loaded && !resume ? [{ key: "loading", label: "Loading your resume", pending: true }] : []),
     ...(loadError || rolesError ? [{ key: "read-error", label: loadError || "Couldn’t load open roles. Try again." }, { key: "retry", label: "Retry", run: () => setReadRevision(value => value + 1) }] : []),
     { key: "resume-summary", label: resume?.name || "Your resume", detail: resume ? [resume.headline, `${resume.experience.length} roles`, `${resume.skills.length} skills`].filter(Boolean).join(" · ") : "Upload a PDF or Word file. You'll review it before anything is saved." },
-    { key: "upload", label: busy === "parse" ? "Reading…" : resume ? "Replace" : "Upload", enabled: busy !== "parse", pending: busy === "parse", web: true, run: () => setFilePickerOpen(true) },
+    { key: "upload", label: busy === "parse" ? "Reading" : resume ? "Replace" : "Upload", enabled: busy !== "parse", pending: busy === "parse", web: true, run: () => setFilePickerOpen(true) },
     ...(saved ? [{ key: "edit", label: "Edit", web: true, run: () => setDraft(saved) }] : []),
   ] }, { key: "roles", title: "Open roles at hussh", rows: rolesError ? [{ key: "roles-error", label: "Open roles are temporarily unavailable." }] : openRoles === null ? [{ key: "roles-loading", label: "Loading open roles", pending: true }]
     : openRoles.length ? [...openRoles.map(role => ({ key: `role:${role.family}:${role.slug}`, label: role.title,
@@ -415,7 +415,7 @@ function ResumeEditor(props: {
       </div>
       <div className="mt-5 flex gap-2">
         <Button type="button" size="sm" disabled={props.busy} onClick={props.onSave}>
-          {props.busy ? "Saving…" : "Save to my knowledge model"}
+          {props.busy ? "Saving" : "Save to my knowledge model"}
         </Button>
         <Button type="button" size="sm" variant="none" effect="fade" onClick={props.onCancel}>
           Cancel

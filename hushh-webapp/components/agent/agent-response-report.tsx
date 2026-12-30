@@ -126,7 +126,7 @@ export function AgentResponseReportDialog({
             onClick={() => void submit()}
             disabled={!reason || submitting}
           >
-            {submitting ? "Sending…" : failed ? "Try again" : "Send report"}
+            {submitting ? "Sending" : failed ? "Try again" : "Send report"}
           </Button>
         </DialogFooter>
       </DialogContent>

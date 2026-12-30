@@ -119,7 +119,7 @@ export function useMarketingPreference(userId: string | null, surface: "setup" |
     setSnapshot((s) => ({ ...s, busy: true, error: null, saved: false }));
     try {
       const operation = MarketingPreferenceService.save(userId!, effectCurrent, visible.value, enabled, frequency, surface);
-      scope.toast = morphyToast.promise(operation, { isCurrent: effectCurrent, loading: "Saving email preference…", success: "Email preference saved.",
+      scope.toast = morphyToast.promise(operation, { isCurrent: effectCurrent, loading: "Saving email preference", success: "Email preference saved.",
         error: "Couldn’t confirm the email preference. Review the form before trying again." });
       const value = await operation;
       if (isCurrent()) {

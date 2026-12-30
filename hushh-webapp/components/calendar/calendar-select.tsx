@@ -120,7 +120,7 @@ export function CalendarSelect({
         aria-describedby={ariaDescribedBy}
         aria-invalid={ariaInvalid}
         aria-required={ariaRequired ?? (required || undefined)}
-        placeholder={placeholderOption?.label ?? "Select..."}
+        placeholder={placeholderOption?.label ?? "Select"}
         value={currentValue}
         onValueChange={handleValueChange}
         options={selectableOptions}

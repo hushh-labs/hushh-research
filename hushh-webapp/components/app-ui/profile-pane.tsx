@@ -893,7 +893,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
             ref={titleRef}
             data-slot="sheet-title"
             tabIndex={-1}
-            className={`${canGoBack ? "inline-flex min-w-0 items-center justify-center gap-2 whitespace-normal text-center" : "truncate"} text-foreground outline-none font-[family-name:var(--font-app-display)] text-one-title font-semibold`}
+            className={`${canGoBack ? "inline-flex min-w-0 items-center justify-center gap-2 whitespace-normal text-center" : "break-words"} text-foreground outline-none font-[family-name:var(--font-app-display)] text-one-title font-semibold`}
           >
             {headerIcon}
             <span className={canGoBack ? "min-w-0" : undefined}>{title}</span>

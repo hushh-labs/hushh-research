@@ -23,7 +23,7 @@ export function projectNativeRequestPricing(model: Model, open: () => void) {
   const page: NativeProfilePage = { id: "request-pricing", title: "Request pricing", sections: [
     { id: "request-pricing-default", title: "Google Drive", rows: [
       { id: "request-pricing-status", label: "Price per request", artworkId: "request-pricing", enabled: true, readOnly: true,
-        detail: model.loading ? "Loading price…" : model.saved?.enabled ? `${formatDocumentRequestPrice(model.saved.amountCents)} per request` : model.saved ? "Ask each time" : "Price unavailable" },
+        detail: model.loading ? "Loading price" : model.saved?.enabled ? `${formatDocumentRequestPrice(model.saved.amountCents)} per request` : model.saved ? "Ask each time" : "Price unavailable" },
       ...(model.saved ? [
         { id: "request-pricing-edit", label: "Default price (USD)", enabled: model.ready && !model.saving, chevron: true },
         ...(model.saved.enabled ? [{ id: "request-pricing-ask", label: "Ask each time", enabled: model.ready && !model.saving }] : []),

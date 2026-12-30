@@ -50,11 +50,9 @@ function humanizePath(value: string | null | undefined, separator = " > "): stri
   return parts.map(mailDisplayLabel).join(separator);
 }
 
-function clampText(value: string | null | undefined, maxLength = 96): string | null {
+function normalizedText(value: string | null | undefined): string | null {
   const text = String(value || "").trim().replace(/\s+/g, " ");
-  if (!text) return null;
-  if (text.length <= maxLength) return text;
-  return `${text.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+  return text || null;
 }
 
 function uniqueStrings(values: Array<string | null | undefined>): string[] {
@@ -123,11 +121,11 @@ function deriveSections(params: {
 }
 
 function toReadableHighlights(value: unknown): string[] {
-  return uniqueStrings(toStringArray(value).map((item) => clampText(item, 120))).slice(0, 5);
+  return uniqueStrings(toStringArray(value).map((item) => normalizedText(item))).slice(0, 5);
 }
 
 function toReadableSourceLabel(value: unknown): string | null {
-  const normalized = clampText(typeof value === "string" ? value : "", 48);
+  const normalized = normalizedText(typeof value === "string" ? value : "");
   return normalized || null;
 }
 
@@ -190,7 +188,7 @@ export function buildReadablePkmMetadata(params: {
   createdAt?: string | null;
 }): ReadablePkmMetadata {
   const domainDisplayName =
-    clampText(params.domainDisplayName, 48) ||
+    normalizedText(params.domainDisplayName) ||
     humanizePath(normalizeToken(params.domainKey).replace(/\./g, " "), " ");
   const sections = deriveSections({
     domainKey: params.domainKey,
@@ -235,7 +233,7 @@ export function buildNaturalDomainPresentation(params: {
     availableScopes: params.domain.availableScopes,
   });
 
-  const readableSummary = clampText(params.domain.readableSummary, 240);
+  const readableSummary = normalizedText(params.domain.readableSummary);
   const readableSourceLabel = toReadableSourceLabel(params.domain.readableSourceLabel);
   const readableHighlights = toReadableHighlights(params.domain.readableHighlights);
 

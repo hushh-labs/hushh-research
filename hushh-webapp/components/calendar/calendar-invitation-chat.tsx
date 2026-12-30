@@ -79,7 +79,7 @@ export function CalendarInvitationChat({ owner, ownerId: applicationOwnerId, pay
     </div>
   );
   if (selectedAccountId === null) return notice("The Calendar account selection is invalid. Close this review and check the invitation again.");
-  if (accountObservation?.ownerId !== applicationOwnerId || accountObservation.accountId !== accountId) return notice("Checking Calendar connection…", "status");
+  if (accountObservation?.ownerId !== applicationOwnerId || accountObservation.accountId !== accountId) return notice("Checking Calendar connection", "status");
   if (expectedAccountId !== undefined && expectedAccountId !== accountId) return notice("The Calendar account selection changed. Close this review and check the invitation again.");
   if (!accountObservation.connected) return notice("The selected Calendar account is unavailable. Reconnect it before checking this invitation.", "alert", true);
   const boundAccount = expectedAccountEmail || (typeof payload.accountEmail === "string" ? payload.accountEmail : account);

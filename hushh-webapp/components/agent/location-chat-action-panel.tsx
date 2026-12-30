@@ -620,7 +620,7 @@ function LocationReviewPanel(props: PanelProps) {
           !onConversationText ? <p role="status">{setupError}</p> : null
         ) : (
           <p role="status" className="text-sm text-muted-foreground">
-            Checking Location…
+            Checking Location
           </p>
         )}
       </div>
@@ -3116,7 +3116,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             {alreadySent
               ? `Request sent to ${directoryPersonLabel(match)}`
               : sendingConnectId === match.userId
-                ? `Sending to ${directoryPersonLabel(match)}…`
+                ? `Sending to ${directoryPersonLabel(match)}`
                 : `Send connection request to ${directoryPersonLabel(match)}`}
           </Button>
         );
@@ -3165,7 +3165,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     />
     {stage === "loading" && !paused ? (
       <p role="status" className="text-sm text-muted-foreground">
-        {intent.action === "view_self" ? "Finding your location…" : "Checking Location…"}
+        {intent.action === "view_self" ? "Finding your location" : "Checking Location"}
       </p>
     ) : null}
     {!paused && allowReview && (stage === "private-picker" || stage === "share-menu") ? (
@@ -3362,7 +3362,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           }}
           className="inline-flex min-h-10 items-center rounded-full border border-border/70 bg-background px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
         >
-          {creatingSuggestedCircle ? "Creating Circle…" : "Create Circle with them"}
+          {creatingSuggestedCircle ? "Creating Circle" : "Create Circle with them"}
         </button>
       </div>
     ) : null}
@@ -3401,7 +3401,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             className="inline-flex min-h-9 items-center rounded-full border border-border/70 bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
           >
             {withdrawingRequestId === req.requestId
-              ? "Withdrawing…"
+              ? "Withdrawing"
               : `Withdraw request to ${req.label}`}
           </button>
         ))}
@@ -3479,7 +3479,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
               className="inline-flex min-h-9 items-center rounded-full border border-border/70 bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
             >
               {withdrawingRequestId === item.requestId
-                ? "Withdrawing…"
+                ? "Withdrawing"
                 : `Withdraw ${item.label}`}
             </button>
           ))}
@@ -3495,7 +3495,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     })}
   </>;
   if (!allowReview && stage === "cancelled" && !settled.length) return null;
-  if (stage === "loading") return <LocationChatActionCard model={{ phase: "result", title: titles[intent.action], status: "Getting Location details…" }} busy />;
+  if (stage === "loading") return <LocationChatActionCard model={{ phase: "result", title: titles[intent.action], status: "Getting Location details" }} busy />;
   if (stage === "error") return <LocationChatActionCard model={{
     phase: "recovery", title: titles[intent.action], error,
     actions: [{ id: "retry", label: "Try again", variant: "primary" }],

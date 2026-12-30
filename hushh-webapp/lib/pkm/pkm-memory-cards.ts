@@ -79,7 +79,6 @@ export type PkmMemorySnapshot = {
 
 const DEFAULT_MAX_CARDS = 96;
 const DEFAULT_MAX_CARDS_PER_DOMAIN = 24;
-const MAX_VALUE_CHARS = 180;
 // Defensive traversal guard. Memory nesting and array length are arbitrary by
 // design, so this caps total nodes visited (against a pathologically large or
 // malformed blob) rather than imposing a fixed semantic depth or a per-array
@@ -138,12 +137,6 @@ const INTERNAL_PKM_DOMAINS = new Set([
 
 function compact(value: unknown): string {
   return String(value ?? "").replace(/\s+/g, " ").trim();
-}
-
-function clip(value: unknown, maxChars = MAX_VALUE_CHARS): string {
-  const text = compact(value);
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, Math.max(0, maxChars - 1)).trimEnd()}...`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -258,7 +251,7 @@ function isSourceManagedMemoryPath(domain: string, pathSegments: readonly PkmPat
 
 function primitiveValue(value: unknown): string | null {
   if (value === null || value === undefined) return null;
-  if (typeof value === "string") return clip(value);
+  if (typeof value === "string") return compact(value);
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return null;
 }
@@ -560,7 +553,7 @@ function domainInsight(params: {
       .slice(0, 4),
     ...(params.domain?.readableHighlights || []),
   ]
-    .map((item) => clip(item, 120))
+    .map(compact)
     .filter(Boolean)
     .filter((item, index, all) => all.indexOf(item) === index)
     .slice(0, 5);

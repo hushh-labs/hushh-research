@@ -60,7 +60,7 @@ export function useNativeVaultMethods(
       id: "vault-method-list",
       rows: [
         ...(model.notice ? [{ id: "vault-outcome", label: model.notice, enabled: true, readOnly: true }] : []),
-        ...(model.loading ? [{ id: "vault-loading", label: "Loading unlock methods…", enabled: false, pending: true, readOnly: true }] : []),
+        ...(model.loading ? [{ id: "vault-loading", label: "Loading unlock methods", enabled: false, pending: true, readOnly: true }] : []),
         ...(model.needsRefresh ? [{ id: "vault-refresh", label: "Refresh methods", enabled: !model.busy, chevron: true }] : []),
         ...thisDevice.map((option) => ({
           id: option.id,
@@ -115,7 +115,7 @@ export function useNativeVaultMethods(
   if (model.removal) {
     pages.push({ id: "vault-remove", title: "Remove passkey?", sections: [{ id: "vault-removal", rows: [
       { id: "vault-removal-copy", label: "Password remains available. Removing this passkey from One may not remove it from your password manager.", enabled: true, readOnly: true },
-      { id: "vault-removal-confirm", label: model.busy ? "Removing…" : "Remove passkey", enabled: ready, pending: model.busy, destructive: true },
+      { id: "vault-removal-confirm", label: model.busy ? "Removing" : "Remove passkey", enabled: ready, pending: model.busy, destructive: true },
       { id: "vault-removal-cancel", label: "Cancel", enabled: !model.busy },
     ] }] });
     rows.set("vault-removal-confirm", () => { if (ready) void model.remove(); });

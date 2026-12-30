@@ -138,7 +138,7 @@ export function FinanceSharePeople({
         ) : null}
         {peopleBusy ? (
           <p role="status" className={styles.caption}>
-            Checking connections…
+            Checking connections
           </p>
         ) : null}
         {more ? (

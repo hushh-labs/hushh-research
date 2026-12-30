@@ -1563,7 +1563,7 @@ describe("ConnectedSystemsPanel", () => {
     );
 
     expect(
-      await screen.findByText("Refreshing the latest CRM fields…"),
+      await screen.findByText("Refreshing the latest CRM fields"),
     ).toBeTruthy();
     expect(screen.queryByPlaceholderText("Search fields")).toBeNull();
 

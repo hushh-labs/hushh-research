@@ -191,7 +191,7 @@ function IncludesGroup({ contents, openItem }: { contents: DepositReceipt["conte
   }
   return (
     <SettingsGroup title="Includes">
-      {contents.status === "pending" ? <ReceiptStageRow title="Matching deposits…" tone="waiting" /> : null}
+      {contents.status === "pending" ? <ReceiptStageRow title="Matching deposits" tone="waiting" /> : null}
       {contents.status === "complete" ? contents.items.map((item, index) => (
         <ReceiptValueRow key={`${item.itemId ?? "item"}:${index}`} title={contentLabel(item)} value={dollars(item.amountCents)}
           onOpen={item.itemId ? openItem(item.itemId) : undefined} />

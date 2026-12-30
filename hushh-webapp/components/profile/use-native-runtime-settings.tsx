@@ -125,7 +125,7 @@ export function useNativeRuntimeSettings(model: GeminiRuntimeSettingsModel, owne
   );
 
   if (model.hasSavedKey === null && !model.loadFailed) {
-    content.push({ id: "runtime-loading", label: "Checking your configuration…", enabled: true, readOnly: true });
+    content.push({ id: "runtime-loading", label: "Checking your configuration", enabled: true, readOnly: true });
   }
   if (model.loadFailed || notice) {
     content.push(

@@ -256,7 +256,7 @@ export function useVoiceMicrophoneCheck({
   const busy = phase === "probing" || phase === "metering" || phase === "tone";
   const label =
     phase === "probing"
-      ? "Checking…"
+      ? "Checking"
       : phase === "metering"
         ? "Say something"
         : phase === "tone"

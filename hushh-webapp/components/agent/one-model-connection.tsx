@@ -176,19 +176,19 @@ export function OneModelConnection({
           <span
             data-testid="agent-chat-model-label-compact"
             aria-hidden="true"
-            className="min-w-0 truncate leading-4 xl:hidden"
+            className="min-w-0 break-words leading-4 xl:hidden"
           >
             {compactLabel}
           </span>
           <span
             data-testid="agent-chat-model-label-full"
-            className="hidden min-w-0 truncate leading-4 xl:inline"
+            className="hidden min-w-0 break-words leading-4 xl:inline"
           >
             {displayLabel}
           </span>
         </>
       ) : (
-        <span className={`min-w-0 leading-4 ${fullWidth ? "break-all" : "truncate"}`}>
+        <span className={`min-w-0 leading-4 ${fullWidth ? "break-all" : "break-words"}`}>
           {displayLabel}
         </span>
       )}

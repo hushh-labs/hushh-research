@@ -183,7 +183,7 @@ function ReceiptSheet({ itemId, onOpenChange, test = false, onAction, ancestors 
     >
       <SettingsPresentationProvider density="compact" separatorInset>
         <div onClickCapture={opener.capture}>
-          {loading ? <HelperText role="status" className="px-1 py-3">Loading…</HelperText> : null}
+          {loading ? <HelperText role="status" className="px-1 py-3">Loading</HelperText> : null}
           {!receipt && missing ? <HelperText role="status" className="px-1 py-3">This activity isn't available.</HelperText> : null}
           {!receipt && failed && !missing ? (
             <div className="space-y-2 px-1 py-3">

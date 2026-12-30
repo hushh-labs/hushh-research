@@ -1817,7 +1817,7 @@ describe("Request scope during profile authority refresh", () => {
     act(answerDoorbell);
     await waitFor(() => expect(mocks.getViewer).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("button", { name: "Ask a question", exact: true })).toBeNull();
-    expect(screen.getByRole("button", { name: "Sending…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Sending" })).toBeDisabled();
     expect(mocks.answerCreate.mock.calls[0]![3].isEffectCurrent()).toBe(false);
     await act(async () => { accept({ requestId }); });
     expect(await screen.findByText(/Request sent\./)).toBeVisible();

@@ -353,7 +353,7 @@ describe("Profile pane: Personal World Model", () => {
     nav.query = "profile_pane=1&profile_panel=my-data";
     window.history.replaceState(null, "", `/one?${nav.query}`);
     render(<StepProgressProvider><ProfilePage presentation="pane" paneLocation={{ panel: "my-data", detail: null }} /></StepProgressProvider>);
-    expect(within(activeScreen()!).getByRole("status")).toHaveTextContent("Opening Memory…");
+    expect(within(activeScreen()!).getByRole("status")).toHaveTextContent("Opening Memory");
     await waitFor(() => expect(nav.router.replace).toHaveBeenCalledWith("/one/pkm"));
   });
   it.each(["domain:missing", "connection:missing"] as const)("retains a destination body when %s cannot resolve", detail => {
@@ -372,7 +372,7 @@ describe("Profile pane: Personal World Model", () => {
       />,
     );
     await act(async () => {});
-    const status = await screen.findByText("Checking your model…");
+    const status = await screen.findByText("Checking your model");
     // The visible stack screen is the model, holding its status region; the
     // Profile root menu is only the hidden screen behind it.
     const active = activeScreen();
@@ -427,7 +427,7 @@ describe("Profile pane: Personal World Model", () => {
     expect(activeScreen()).toContainElement(status);
     // One reader prepares the model; the pane never starts its own.
     expect(observe).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("Checking your model…")).toBeNull();
+    expect(screen.queryByText("Checking your model")).toBeNull();
     // Never idle: the row says what is happening even before progress arrives.
     const row = status.closest("[data-testid='pwm-status-row']") as HTMLElement;
     expect(within(row).getByRole("status").textContent).not.toBe("");

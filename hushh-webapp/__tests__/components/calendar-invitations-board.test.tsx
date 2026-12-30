@@ -313,7 +313,7 @@ describe("Invitations for a private agent's own login", () => {
     mock.readInvitationCheck.mockReturnValue(new Promise<InvitationCheck>(resolve => { answer = resolve; }));
     board();
     expect(await screen.findByRole("button", { name: "Accept" })).toBeDisabled();
-    // The check runs without a "Checking…" line that would appear and vanish inside the card.
+    // The check runs without a "Checking" line that would appear and vanish inside the card.
     expect(screen.queryByText("Checking your calendars…")).not.toBeInTheDocument();
     answer(free);
     await waitFor(() => expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled());
@@ -1056,7 +1056,7 @@ describe("Offer another time", () => {
     mock.readInvitationDayView.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     free14(); board();
     const dialog = await openPropose();
-    expect(within(dialog).getByText("Checking availability…")).toBeInTheDocument();
+    expect(within(dialog).getByText("Checking availability")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Review draft" })).toBeDisabled();
     expect(within(dialog).queryByText(/Free on your calendars|Nothing is free|busy at this time/)).not.toBeInTheDocument();
     finish(dayView("2030-10-14"));

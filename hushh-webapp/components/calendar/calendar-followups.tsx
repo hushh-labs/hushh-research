@@ -511,7 +511,7 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
   const emptyFollowupLabel = view === "all" ? "No follow-ups right now." : viewCounts ? `No ${FOLLOWUP_VIEWS[view].toLowerCase()} follow-ups.` : "No pending follow-ups.";
   const card = <SectionCard title="Follow-ups" className={styles.followupCard}>
     <div className="min-w-0 space-y-2" aria-busy={loading}>
-      {loading && (!status || (status.monitoring_enabled && !list)) ? <p className={styles.muted} role="status">Checking follow-ups…</p> : null}
+      {loading && (!status || (status.monitoring_enabled && !list)) ? <p className={styles.muted} role="status">Checking follow-ups</p> : null}
       {needsMailChoice && renewing ? <div className={`${styles.muted} flex flex-wrap items-center justify-between gap-2`}>
         <span>Renew email access for {accountEmail}.</span>
         <Button size="compact" disabled={busy || !onConnectMail} onClick={() => void turnOn()}>Allow email access</Button>
@@ -634,7 +634,7 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
               </>}
             </div>;
           })}
-          {!detail && !actionError ? <p role="status" className={styles.muted}>Checking follow-up…</p> : null}
+          {!detail && !actionError ? <p role="status" className={styles.muted}>Checking follow-up</p> : null}
           {detail && !requests.length ? <p role="status" className={styles.muted}>No active follow-ups.</p> : null}
         </div>
       </DialogContent>
@@ -662,7 +662,7 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
   // Keep this controller mounted above native admission; only its authored
   // presentation moves into the fallback after retirement is acknowledged.
   const nativeRows: CalendarNativeRow[] = [];
-  if (loading) nativeRows.push({ key: "followups-loading", label: "Checking follow-ups…", pending: true });
+  if (loading) nativeRows.push({ key: "followups-loading", label: "Checking follow-ups", pending: true });
   if (needsMailChoice) nativeRows.push({ key: "followups-mail", label: renewing ? "Allow email access" : "Find Calendar follow-ups in email.",
     detail: renewing ? `Renew email access for ${accountEmail}.`
       : status?.mail_connected ? `Checks the last ${FIRST_SCAN_DAYS} days of ${accountEmail}, then only new mail.`

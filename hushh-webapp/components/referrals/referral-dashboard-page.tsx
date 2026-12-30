@@ -146,8 +146,8 @@ function useReferralResource<T>(
 }
 
 /** Loading/error text for a small inline stat, never a numeric fallback. */
-function statText<T>(res: Res<T>, onReady: (data: T) => string): string {
-  if (res.status === "loading") return "…";
+function statText<T>(res: Res<T>, onReady: (data: T) => string) {
+  if (res.status === "loading") return <span role="status" className="text-xs">Loading</span>;
   if (res.status === "error") return "—";
   return onReady(res.data);
 }
@@ -173,7 +173,7 @@ function Section<T>({
   if (res.status === "loading") {
     return (
       <div className="flex min-h-[20vh] items-center justify-center referral-type-support" style={{ color: COLORS.text2 }}>
-        Loading…
+        Loading
       </div>
     );
   }
@@ -334,7 +334,7 @@ function ReferralDashboardBody({ model }: { model: ReferralDashboardModel }) {
       </> : null}
       {summaryRes.status === "loading" ? (
         <div className="flex min-h-[40vh] items-center justify-center referral-type-support" style={{ color: COLORS.text2 }}>
-          Loading your referrals…
+          Loading your referrals
         </div>
       ) : summaryRes.status === "error" ? (
         <div className="flex min-h-[40vh] flex-col items-center justify-center gap-3 text-center">
@@ -559,7 +559,7 @@ function StatsGrid({
 }) {
   const cells: {
     label: string;
-    value: string;
+    value: React.ReactNode;
     sub: string;
     onRetry?: () => void;
   }[] = [
@@ -893,7 +893,7 @@ function MilestoneClaim({ milestone, claims }: { milestone: MilestoneProgress["e
   if (milestone.claimed_at) {
     return <p className="mt-2 text-xs">{referralClaimStatus(milestone)}</p>;
   }
-  return <div className="mt-2"><Button variant="muted" disabled={saving} onClick={() => void claims.claim(milestone.milestone_key)}>{saving ? "Claiming…" : "Claim reward"}</Button>{error ? <p role="alert" className="mt-1 text-xs">Unable to claim. Refresh your rewards and try again.</p> : null}</div>;
+  return <div className="mt-2"><Button variant="muted" disabled={saving} onClick={() => void claims.claim(milestone.milestone_key)}>{saving ? "Claiming" : "Claim reward"}</Button>{error ? <p role="alert" className="mt-1 text-xs">Unable to claim. Refresh your rewards and try again.</p> : null}</div>;
 }
 
 function RulesTab({ policyRes, onRetry }: { policyRes: Res<ReferralPolicy>; onRetry: () => void }) {

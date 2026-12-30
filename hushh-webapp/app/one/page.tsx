@@ -49,7 +49,7 @@ const DashboardSession = memo(function DashboardSession() {
     return (
       <HushhLoader
         stage={loading || sessionVerificationRequired ? "session" : "redirect"}
-        label="Opening One…"
+        label="Opening One"
         holdThroughNavigation={!loading && !sessionVerificationRequired}
       />
     );

@@ -81,7 +81,7 @@ export function KaiPreferencesSheet(props: {
           <div className="flex-1 overflow-auto">
             {loading ? (
               <div className="p-6">
-                <HushhLoader label="Loading preferences..." />
+                <HushhLoader label="Loading preferences" />
               </div>
             ) : !profile ? (
               <div

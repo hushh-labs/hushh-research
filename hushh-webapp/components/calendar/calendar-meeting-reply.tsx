@@ -113,7 +113,7 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
         <div className={styles.actions}>
           <button type="button" className={styles.quiet} disabled={sending === "sending"} onClick={() => setDraft(null)}>Not now</button>
           <button type="button" className={styles.send} disabled={sending === "sending" || saving || !draft.body.trim()} onClick={() => void send()}>
-            {sending === "sending" ? "Sending…" : "Send"}
+            {sending === "sending" ? "Sending" : "Send"}
           </button>
         </div>
       </>}

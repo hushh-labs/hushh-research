@@ -18,7 +18,7 @@ export function CalendarOnboardingSetupClient() {
     return (
       <PausedCapabilityRedirect
         href={ROUTES.ONE_SETUP}
-        label="Opening setup…"
+        label="Opening setup"
       />
     );
   }
@@ -38,7 +38,7 @@ function EnabledCalendarOnboardingSetup() {
   });
 
   if (!coordinator.isReady) {
-    return <SetupCapabilityLoading label="Preparing Calendar setup…" className={calendarType.routeLoading} />;
+    return <SetupCapabilityLoading label="Preparing Calendar setup" className={calendarType.routeLoading} />;
   }
 
   return (

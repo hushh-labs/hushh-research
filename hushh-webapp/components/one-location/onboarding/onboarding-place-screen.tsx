@@ -87,7 +87,7 @@ export function OnboardingPlaceScreen({
         <button type="button" aria-label="Go back" onClick={onBack} disabled={busy} className={cn(SHELL_ICON_BUTTON_CLASSNAME, "!h-11 !w-11 shrink-0")}>
           <ArrowLeft className="h-5 w-5" aria-hidden />
         </button>
-        <h1 data-location-type-role="overlay-title" className="min-w-0 flex-1 truncate text-center text-[color:var(--app-label)]">{ONBOARDING_PLACE_TITLE}</h1>
+        <h1 data-location-type-role="overlay-title" className="min-w-0 flex-1 break-words text-center text-[color:var(--app-label)]">{ONBOARDING_PLACE_TITLE}</h1>
         <div aria-hidden="true" className="flex shrink-0 items-center justify-end gap-1.5 sm:w-11">
           <span className="h-1.5 w-5 rounded-full bg-[color:var(--app-accent)]" />
           <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--app-tertiary-label)]" />
@@ -109,7 +109,7 @@ export function OnboardingPlaceScreen({
               {capturing ? (
                 <div role="status" aria-live="polite" className={cn("absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-[color:var(--app-secondary-surface)]/90 px-5 text-center text-muted-foreground backdrop-blur-[2px]", COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME)}>
                   <Loader2 className="h-7 w-7 animate-spin" aria-hidden />
-                  <p data-location-type-role="row-description">Finding your location…</p>
+                  <p data-location-type-role="row-description">Finding your location</p>
                 </div>
               ) : null}
             </>
@@ -174,7 +174,7 @@ export function OnboardingPlaceScreen({
                   data-location-type-role="row-description"
                   className="text-[color:var(--app-secondary-label)]"
                 >
-                  {capturing ? "Finding your location…" : "Allow location access to find your place."}
+                  {capturing ? "Finding your location" : "Allow location access to find your place."}
                 </p>
               </div>
               {!capturing && !isLocationBlocked ? (
@@ -198,10 +198,10 @@ export function OnboardingPlaceScreen({
             <MapPin className="h-5 w-5 shrink-0 text-[color:var(--app-accent)]" aria-hidden />
             <span className="min-w-0 flex-1">
               <span data-location-type-role="row-description" className="block text-muted-foreground">Address</span>
-              <span id={addressSummaryId} data-location-type-role="row-title" className="line-clamp-2 leading-snug" title={address}>
+              <span id={addressSummaryId} data-location-type-role="row-title" className="break-words leading-snug" title={address}>
                 {address ||
                   (loadingAddress
-                    ? "Finding this address…"
+                    ? "Finding this address"
                     : hasPoint
                       ? "Add an address"
                       : error || isLocationBlocked
@@ -242,7 +242,7 @@ export function OnboardingPlaceScreen({
               className="flex min-h-11 w-full rounded-full"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
-              {capturing ? "Finding location…" : busy ? "Saving…" : saved ? "Continue" : !hasPoint ? (error ? "Retry location capture" : "Use my location") : saveFailed ? "Try saving again" : "Save & continue"}
+              {capturing ? "Finding location" : busy ? "Saving" : saved ? "Continue" : !hasPoint ? (error ? "Retry location capture" : "Use my location") : saveFailed ? "Try saving again" : "Save & continue"}
             </Button>
             <button type="button" onClick={onLater} disabled={busy} data-location-type-role="utility-action" className="mx-auto block min-h-11 px-5 text-[color:var(--app-accent)] disabled:opacity-50">Set up later</button>
           </footer>
