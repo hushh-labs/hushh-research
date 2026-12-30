@@ -4665,7 +4665,7 @@ describe("DirectMessagesPage", () => {
   });
 
   it("does not replay an earlier bulk unarchive clear over a later re-archive of row A when row B finishes last", async () => {
-    mocks.search = "";
+    mocks.search = "person=person-a";
     let resolveUnarchiveA!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
     let resolveUnarchiveB!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
     const chatA = {
@@ -4685,6 +4685,21 @@ describe("DirectMessagesPage", () => {
       pinnedAt: null,
     };
     mocks.listConversations.mockResolvedValue({ items: [chatA, chatB], unreadCount: 0, nextCursor: null });
+    mocks.getConversationWithPerson.mockResolvedValue({
+      conversation: chatA,
+      peerPersonRef: "person-a",
+      peerDisplayName: "Asha Rao",
+      peerPhotoUrl: null,
+      canSend: true,
+      disconnectedNotice: null,
+    });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: chatA,
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
     mocks.updateConversationPreferences.mockImplementation(async (params: { conversationId: string; archived?: boolean }) => {
       if (params.conversationId === "chat-a" && params.archived === false) {
         return new Promise((resolve) => { resolveUnarchiveA = resolve; });
@@ -4700,7 +4715,12 @@ describe("DirectMessagesPage", () => {
     });
 
     render(<DirectMessagesPage />);
-    fireEvent.click(await screen.findByRole("button", { name: /Archived/ }));
+    const composer = await screen.findByRole("textbox", { name: "Message Asha Rao" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    // Open Archived view from the sidebar More options menu.
+    fireEvent.keyDown(screen.getByRole("button", { name: "More options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Archived/ }));
     await screen.findByRole("group", { name: "Asha Rao chat" });
     await screen.findByRole("group", { name: "Vikram Sen chat" });
 
@@ -4715,6 +4735,7 @@ describe("DirectMessagesPage", () => {
       expect(resolveUnarchiveB).toBeDefined();
     });
 
+    // Row A finishes unarchiving first while row B is still in flight.
     await act(async () => {
       resolveUnarchiveA({ conversationId: "chat-a", pinnedAt: null, archivedAt: null });
     });
@@ -4722,24 +4743,19 @@ describe("DirectMessagesPage", () => {
       expect(screen.queryByRole("group", { name: "Asha Rao chat" })).not.toBeInTheDocument();
     });
 
-    act(() => {
-      expect(unwindBackLayer("/one/messages")).toBe(true);
-    });
-    fireEvent.click(await screen.findByRole("button", { name: /Back to chats/i }));
-    const rowA = await screen.findByRole("group", { name: "Asha Rao chat" });
-    fireEvent.keyDown(within(rowA).getByRole("button", { name: "Chat options" }), { key: "Enter" });
+    // In desktop split view, re-archive open row A via the thread header menu before row B finishes.
+    const threadHeader = screen.getByRole("button", { name: "Back to messages" }).closest("header")!;
+    fireEvent.keyDown(within(threadHeader).getByRole("button", { name: "Chat options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Archive chat" }));
-    await waitFor(() => {
-      expect(screen.queryByRole("group", { name: "Asha Rao chat" })).not.toBeInTheDocument();
-    });
+    await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(3));
 
+    // Row B finishes last -> row A MUST remain archived (not replayed back into active All).
     await act(async () => {
       resolveUnarchiveB({ conversationId: "chat-b", pinnedAt: null, archivedAt: null });
     });
-    await waitFor(() => {
-      expect(screen.queryByRole("group", { name: "Asha Rao chat" })).not.toBeInTheDocument();
-    });
-    expect(screen.getByRole("group", { name: "Vikram Sen chat" })).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "Back to chats" }));
+    expect(await screen.findByRole("group", { name: "Vikram Sen chat" })).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Asha Rao chat" })).not.toBeInTheDocument();
   });
 
 });
