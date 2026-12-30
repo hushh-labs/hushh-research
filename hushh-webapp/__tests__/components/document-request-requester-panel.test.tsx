@@ -25,6 +25,8 @@ vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ getVaultOwnerToken: () => state.token }),
 }));
 vi.mock("@/lib/vault/session-epoch", () => ({
+  subscribeVaultSessionEpoch: () => () => undefined,
+  snapshotVaultUnlockGeneration: () => 1,
   snapshotVaultSessionEpoch: () => 1,
   isVaultSessionEpochCurrent: () => true,
 }));
