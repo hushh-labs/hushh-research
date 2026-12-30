@@ -239,8 +239,7 @@ export function KaiMarketHubPage() {
         onSelectionCommit={(value) => commitTab(value as PortfolioTab)}
         heightMode="active"
         holdHeightDuringTransition={false}
-        panelInset="none"
-        panelGap={0}
+        panelInset="page"
         viewportMinHeight="fill"
         className="mt-[var(--page-header-section-gap)]"
       >

@@ -472,7 +472,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAddAccount, owne
         </TopBarRouteExtension>
       </NativeCalendarReactOnly>
       <SwipeViews tabSetId="calendar" options={MAIN_TABS} activeValue={tab} onSelectionChange={setTab}
-        disabled={submitting || busy} viewportMinHeight="fill" heightMode="active">
+        disabled={submitting || busy} panelInset="page" viewportMinHeight="fill" heightMode="active">
       <>{tab === "schedule" ? <div className="space-y-3">
         <div className="py-1"><SegmentedTabs disabled={submitting || busy} variant="filter" ariaLabel="Schedule views" options={SCHEDULE_TABS} value={view} onValueChange={setView} /></div>
         <CalendarDateNavigation date={date} today={today} disabled={submitting || busy} onChange={setDate} todayRef={refreshButton} />

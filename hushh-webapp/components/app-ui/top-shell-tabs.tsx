@@ -1,11 +1,13 @@
 "use client";
 
 import {
+  startTransition,
   useCallback,
   useEffect,
   useImperativeHandle,
   type Ref,
   useMemo,
+  useOptimistic,
   useRef,
   type CSSProperties,
 } from "react";
@@ -98,7 +100,10 @@ function TopShellTabsBody({
       ? tabSet.tabs.find((tab) => tab.href === activeIntent.target)?.value
       : null;
   }, [interactionIntents, tabSet.tabs, transitionMode]);
-  const selectedValue = onValueChange ? tabSet.activeValue : optimisticValue ?? tabSet.activeValue;
+  // A pressed tab is drawn as chosen at once, on its own. The screen that owns the tabs can take
+  // several frames to draw its new page, and if it refuses the press this falls back to its value.
+  const [pressedValue, setPressedValue] = useOptimistic(tabSet.activeValue);
+  const selectedValue = onValueChange ? pressedValue : optimisticValue ?? tabSet.activeValue;
   const activeIndex = Math.max(
     0,
     tabSet.tabs.findIndex((tab) => tab.value === selectedValue),
@@ -176,7 +181,11 @@ function TopShellTabsBody({
       if (onValueChange) {
         // Local workspaces keep route authority, but use the same immediate
         // pager/indicator handoff as routed taps before publishing selection.
-        onValueChange(tab.value);
+        // Their page is drawn between frames, so the press and the slide show first.
+        startTransition(() => {
+          setPressedValue(tab.value);
+          onValueChange(tab.value);
+        });
         appHaptic("selection");
         return;
       }
@@ -211,6 +220,7 @@ function TopShellTabsBody({
       disabled,
       router,
       selectedValue,
+      setPressedValue,
       shouldResetScrollOnSelection,
       tabSet,
       transitionMode,

@@ -4549,7 +4549,7 @@ export function ConsentCenterPage() {
                 first mouse drag moves the pane but never commits the tab. */}
             <section
               data-testid="consent-manager-list"
-              className="relative -mx-[var(--page-inline-gutter-standard)]"
+              className="relative"
             >
               <SwipeViews
                 tabSetId={TOP_SHELL_TAB_REGISTRY.consent.id}

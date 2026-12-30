@@ -2067,8 +2067,9 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
         </TopBarRouteExtension>
       </NativeLocationReactOnly>
 
-      <div className="-mx-[var(--page-inline-gutter-standard)]">
+      <div>
         <SwipeViews
+          panelInset="page"
           tabSetId={LOCATION_TAB_DEFINITION.id}
           activeValue={tab}
           options={LOCATION_SWIPE_OPTIONS}
@@ -2245,7 +2246,7 @@ const LOCATION_GROUP_SHELL_CLASSNAME =
 
 function LocationHubPanel({ children }: { children: ReactNode }) {
   return (
-    <div className="min-w-0 w-full space-y-3.5 overflow-x-clip px-[var(--page-inline-gutter-standard)]">
+    <div className="min-w-0 w-full space-y-3.5 overflow-x-clip">
       {children}
     </div>
   );

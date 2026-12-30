@@ -1,6 +1,7 @@
 "use client";
 
 import React, {
+  startTransition,
   useCallback,
   useEffect,
   useInsertionEffect,
@@ -80,6 +81,8 @@ const SWIPE_VIEWPORT_MIN_HEIGHT =
  * root's top, minus the root's bottom clearance for the fixed chrome.
  */
 export const SWIPE_VIEWPORT_FILL = "fill";
+/** Between pages that sit inside a card or a sheet. A page of the screen gets the same from its two gutters. */
+export const SWIPE_PANEL_GAP = 32;
 const APP_SCROLL_ROOT_SELECTOR = '[data-app-scroll-root="true"]';
 
 function cssPx(value: string): number {
@@ -99,6 +102,16 @@ function cssPx(value: string): number {
 export function measureFillViewportMinHeight(
   viewport: HTMLElement,
 ): number | null {
+  return measureFill(viewport)?.minHeight ?? null;
+}
+
+/**
+ * `below` is the room the page keeps under the pager for the bars and its own
+ * spacing. The pager reaches over it, so a finger that lands in the empty
+ * space there moves the pages too. It is 0 when the page puts something else
+ * under the pager, which must stay reachable.
+ */
+function measureFill(viewport: HTMLElement): { minHeight: number; below: number } | null {
   const root = viewport.closest<HTMLElement>(APP_SCROLL_ROOT_SELECTOR);
   if (!root) return null;
   let offsetTop = 0;
@@ -112,7 +125,16 @@ export function measureFillViewportMinHeight(
     node = parent;
   }
   const view = window.getComputedStyle;
-  let reserved = cssPx(view(root).paddingBottom) + cssPx(view(viewport).marginBottom);
+  // Once the pager reaches over that room, its own margin is what gives it back.
+  let reserved = cssPx(view(root).paddingBottom) +
+    (viewport.style.marginBottom ? 0 : cssPx(view(viewport).marginBottom));
+  let followed = false;
+  for (let node: Element | null = viewport; node && node !== root; node = node.parentElement) {
+    for (let next = node.nextElementSibling; next && !followed; next = next.nextElementSibling) {
+      followed = next instanceof HTMLElement && next.offsetHeight > 1 &&
+        !["absolute", "fixed"].includes(view(next).position);
+    }
+  }
   for (
     let ancestor = viewport.parentElement;
     ancestor && ancestor !== root;
@@ -124,7 +146,10 @@ export function measureFillViewportMinHeight(
       cssPx(style.borderBottomWidth) +
       cssPx(style.marginBottom);
   }
-  return Math.max(0, Math.round(root.clientHeight - offsetTop - reserved));
+  return {
+    minHeight: Math.max(0, Math.round(root.clientHeight - offsetTop - reserved)),
+    below: followed ? 0 : Math.max(0, Math.floor(reserved)),
+  };
 }
 
 /**
@@ -474,7 +499,12 @@ interface SwipeViewsProps {
    * the pointer/scroll hot path.
    */
   onSelectionCommit?: (value: string) => void;
-  /** Keeps route content and surface shadows inside the canonical page gutter. */
+  /**
+   * `"page"` is the standard for the tabs of a screen. The pager reaches the
+   * screen's edges, so the gutters take a swipe too, and every page brings its
+   * own gutter back: content rests where it was, and two pages keep both
+   * gutters between them while they move.
+   */
   panelInset?: "none" | "page";
   /** Space between panels while preserving the content width of a settled panel. */
   panelGap?: number;
@@ -1036,6 +1066,7 @@ export function SwipeViews({
 
   // Publish selection at Embla's `select` point. Waiting for `settle` made
   // query-backed tabs look stale on iOS and delayed the visible panel state.
+  // As a transition, so the page drawing its new state never holds up a frame.
   const onSelect = useCallback(() => {
     if (!emblaApi || programmaticSelectionRef.current || !isDraggingRef.current) return;
     const currentIdx = resolveSelectedIndex(emblaApi, options.length);
@@ -1048,7 +1079,7 @@ export function SwipeViews({
     }
     if (newValue && newValue !== activeValueRef.current) {
       lastReportedValueRef.current = newValue;
-      onSelectionChange?.(newValue);
+      startTransition(() => onSelectionChange?.(newValue));
     }
   }, [emblaApi, onSelectionChange, options]);
 
@@ -1059,11 +1090,13 @@ export function SwipeViews({
     arrivedValueRef.current = newValue;
     if (newValue !== lastReportedValueRef.current) {
       lastReportedValueRef.current = newValue;
-      onSelectionChange?.(newValue);
+      startTransition(() => onSelectionChange?.(newValue));
     }
     selectionValueRef.current = newValue;
+    // Also a transition: an urgent update here would finish a page that is still
+    // being drawn in one piece, and hold the last frames of the slide.
     if (newValue !== gestureStartValueRef.current) {
-      onSelectionCommit?.(newValue);
+      startTransition(() => onSelectionCommit?.(newValue));
     }
   }, [onSelectionChange, onSelectionCommit, options]);
   // The scroll listener below clears the live gesture when it re-subscribes, so
@@ -1099,7 +1132,7 @@ export function SwipeViews({
   ]);
 
   const fillMode = viewportMinHeight === SWIPE_VIEWPORT_FILL;
-  const [fillMinHeight, setFillMinHeight] = useState<number | null>(null);
+  const [fill, setFill] = useState<ReturnType<typeof measureFill>>(null);
 
   useEffect(() => {
     if (!emblaApi || !fillMode) return;
@@ -1160,8 +1193,9 @@ export function SwipeViews({
         }
         pendingAfterGesture = false;
         watchLayout();
-        const next = measureFillViewportMinHeight(viewport);
-        setFillMinHeight((current) => (current === next ? current : next));
+        const next = measureFill(viewport);
+        setFill((current) =>
+          current?.minHeight === next?.minHeight && current?.below === next?.below ? current : next);
       });
     };
     const onSettleFill = () => {
@@ -1465,8 +1499,10 @@ export function SwipeViews({
         scrollToSelection(emblaApi, targetIndex);
         if (nextValue && nextValue !== activeValueRef.current) {
           lastReportedValueRef.current = nextValue;
-          onSelectionChange?.(nextValue);
-          onSelectionCommit?.(nextValue);
+          startTransition(() => {
+            onSelectionChange?.(nextValue);
+            onSelectionCommit?.(nextValue);
+          });
         }
       } else {
         setTopShellTabSwipeState(tabSetId, activeIndexRef.current, false);
@@ -1541,15 +1577,19 @@ export function SwipeViews({
         // Hidden overflow still scrolls when a field gains focus mid-flight,
         // creating a second horizontal offset outside Embla's ownership.
         "relative w-full min-h-0 overflow-hidden supports-[overflow:clip]:overflow-clip",
+        panelInset === "page" && "-mx-[var(--page-inline-gutter-standard)] w-auto",
         className,
       )}
       ref={viewportRef}
       style={{
         minHeight: fillMode
-          ? fillMinHeight !== null
-            ? `${fillMinHeight}px`
+          ? fill
+            ? `${fill.minHeight}px`
             : undefined
           : viewportMinHeight,
+        ...(fillMode && fill?.below
+          ? { boxSizing: "content-box", paddingBottom: fill.below, marginBottom: -fill.below }
+          : null),
       }}
     >
       <div

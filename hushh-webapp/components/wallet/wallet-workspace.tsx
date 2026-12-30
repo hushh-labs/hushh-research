@@ -136,7 +136,7 @@ type PendingWalletSave = { ownerId: string; epoch: number; last4: string; status
 // The shell below is Location's agent column, so the tab strip and every pane share one measure.
 const WALLET_COLUMN = "mx-auto w-full space-y-[var(--page-header-section-gap)]";
 // No top padding: Location's panels start directly under the tab strip too.
-const WALLET_TAB_PANEL = "space-y-3.5 px-[var(--page-inline-gutter-standard)]";
+const WALLET_TAB_PANEL = "space-y-3.5";
 
 const CARD_SLOT_RADIUS = { borderRadius: `calc(100cqw * ${CARD_CORNER_RADIUS_RATIO})` };
 
@@ -1179,7 +1179,7 @@ export function WalletWorkspace() {
               </TopBarRouteExtension>
             ) : null}
           </div>
-          <div className="-mx-[var(--page-inline-gutter-standard)]"
+          <div
             aria-hidden={nativeWorkspaceOwnsWalletSurface}
             inert={nativeWorkspaceOwnsWalletSurface}
             style={nativeWorkspaceOwnsWalletSurface ? { visibility: "hidden" } : undefined}
@@ -1191,7 +1191,8 @@ export function WalletWorkspace() {
             tabSetId="wallet"
             activeValue={collectionTab}
             onSelectionChange={selectTab}
-            viewportMinHeight="0px"
+            panelInset="page"
+            viewportMinHeight="fill"
             heightMode="active"
             holdHeightDuringTransition={false}
           >

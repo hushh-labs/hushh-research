@@ -36,7 +36,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
-import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { SWIPE_PANEL_GAP, SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import {
   buildOneVaultRoute,
   ROUTES,
@@ -634,7 +634,9 @@ function SecretsListBody({
           tabSetId="vault"
           activeValue={section}
           onSelectionChange={(next) => handleTabChange(next as SecretsSectionTab)}
-          viewportMinHeight="0px"
+          panelInset={useTopBarExtension ? "page" : "none"}
+          panelGap={useTopBarExtension ? 0 : SWIPE_PANEL_GAP}
+          viewportMinHeight={useTopBarExtension ? "fill" : "0px"}
           heightMode="active"
           holdHeightDuringTransition={false}
         >
