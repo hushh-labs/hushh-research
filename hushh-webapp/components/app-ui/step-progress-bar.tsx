@@ -7,10 +7,10 @@ import { useStepProgress } from "@/lib/progress/step-progress-context";
 import { isRefreshing, markVisit, subscribeRefreshing } from "@/lib/progress/refresh-activity";
 
 /**
- * The line between the system bar and the app: something is being refreshed.
+ * The line between the system bar and the app: newer data just arrived.
  *
- * The screen below already shows its last copy, so this is the only sign that a
- * newer one is on its way. It runs one way, left to right, and never bounces.
+ * The screen below already shows its last copy, so a read by itself shows
+ * nothing. The line runs one way, left to right, and never bounces.
  * The element stays mounted and costs nothing while it is hidden. Chat, Dashboard,
  * Connect and Feed show the same signal on their header instead, never both.
  */
