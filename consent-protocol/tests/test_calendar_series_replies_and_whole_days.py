@@ -177,6 +177,43 @@ class _Google:
         }
 
 
+async def test_maybe_keeps_each_week_visible_but_signs_the_series_once():
+    schedule = _calendar([], [])
+    schedule.calendar._check_read_binding = AsyncMock()
+    schedule.calendar.get_event = AsyncMock(
+        return_value={
+            "id": "s1",
+            "etag": "v1",
+            "recurrence": ["RRULE:FREQ=WEEKLY"],
+            "attendees": [{"email": EMAIL, "response_status": "tentative"}],
+        }
+    )
+    start = datetime(2030, 10, 14, 10, tzinfo=UTC)
+    window = _snapshot()
+    window.update(start_at=start.isoformat(), end_at=(start + timedelta(days=14)).isoformat())
+    for week in range(2):
+        day = start + timedelta(weeks=week)
+        event = _series(
+            id=f"i{week + 1}",
+            title="Standup",
+            start={"dateTime": day.isoformat()},
+            end={"dateTime": (day + timedelta(minutes=30)).isoformat()},
+            response_status="tentative",
+        )
+        for key in ("review_ref", "review_revision", "series_available", "master_revision"):
+            event.pop(key)
+        window["events"].append(event)
+    snapshot = await review_invitations(schedule, window, "person", BINDING)
+    first, second = snapshot["events"]
+    assert (first["id"], second["id"]) == ("i1", "i2")
+    assert first["next_time"] != second["next_time"]
+    assert first["can_respond"] and second["can_respond"] and snapshot["pending_count"] == 0
+    assert not second["series_available"] and "review_ref" not in second
+    review = await series_review(schedule, "person", "default", snapshot, single=True)
+    assert review["total"] == 1 and review["rows"][0]["ref"] == first["review_ref"]
+    schedule.calendar.get_event.assert_awaited_once()
+
+
 def _replies(google):
     """One card and its door, on a calendar that remembers what was written to it."""
     schedule = _calendar([], [])
