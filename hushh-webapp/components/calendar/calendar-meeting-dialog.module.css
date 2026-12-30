@@ -116,7 +116,7 @@
   background: #ffffffec;
   box-shadow: 0 1px 4px #0a345015, 0 0 0 1px #244b560a;
 }
-.circleBtn:disabled, .segments button:disabled { opacity: .55; }
+.circleBtn:disabled, .segments button:disabled:not([aria-checked="true"]) { opacity: .55; }
 .headerBanner[data-compact] .headerActions { position: static; padding: 4px 6px 0; }
 .headerBanner[data-compact] .heading { padding-block: 0 13px; }
 
