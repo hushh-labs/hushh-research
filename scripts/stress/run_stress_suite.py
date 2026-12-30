@@ -130,7 +130,9 @@ class ActiveLeaseTracker:
     """Tracks concurrent active (lease_id, pod_id) per owner to catch duplicate leases."""
 
     def __init__(self) -> None:
-        self._in_flight: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        self._in_flight: dict[str, dict[str, int]] = defaultdict(
+            lambda: defaultdict(int)
+        )
         self.duplicate_events: int = 0
 
     def enter(self, owner_id: str, identity: str | None) -> None:
@@ -210,12 +212,18 @@ class StressSuiteRunner:
         return f"/u/{owner_id}/api/one/pod/tasks/worker"
 
     def _turn_cost_usd(self, *, real_canary: bool = False) -> float:
-        base = 0.0 if self.config.policy.is_loopback else ESTIMATED_REMOTE_STUB_TURN_COST_USD
+        base = (
+            0.0
+            if self.config.policy.is_loopback
+            else ESTIMATED_REMOTE_STUB_TURN_COST_USD
+        )
         if real_canary:
             return base + ESTIMATED_CANARY_TURN_COST_USD
         return base
 
-    async def _fetch_server_duplicate_leases(self, session: aiohttp.ClientSession) -> int:
+    async def _fetch_server_duplicate_leases(
+        self, session: aiohttp.ClientSession
+    ) -> int:
         try:
             async with session.get(
                 f"{self.config.policy.target_url}/_stress/leases",
@@ -263,7 +271,9 @@ class StressSuiteRunner:
                     url,
                     json=payload,
                     headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=self.config.turn_timeout_seconds),
+                    timeout=aiohttp.ClientTimeout(
+                        total=self.config.turn_timeout_seconds
+                    ),
                 ) as resp:
                     if resp.status == 429:
                         rate_limited = True
@@ -307,7 +317,11 @@ class StressSuiteRunner:
 
                     async for raw_line in resp.content:
                         line = raw_line.decode("utf-8", errors="ignore").strip()
-                        if not line or line.startswith(":") or not line.startswith("data:"):
+                        if (
+                            not line
+                            or line.startswith(":")
+                            or not line.startswith("data:")
+                        ):
                             continue
                         data_str = line[5:].strip()
                         if not data_str or data_str == "[DONE]":
@@ -322,7 +336,9 @@ class StressSuiteRunner:
                         if ev_type == "RUN_STARTED":
                             if wake_ms is None and event.get("wakeMs") is not None:
                                 wake_ms = float(event["wakeMs"])
-                            if lease_identity is None and (event.get("leaseId") or event.get("podId")):
+                            if lease_identity is None and (
+                                event.get("leaseId") or event.get("podId")
+                            ):
                                 lease_id = str(event.get("leaseId") or "")
                                 pod_id = str(event.get("podId") or "")
                                 lease_identity = f"{lease_id}:{pod_id}"
@@ -333,7 +349,9 @@ class StressSuiteRunner:
                                 real_canary = True
                         elif ev_type in {"TEXT_MESSAGE_CONTENT", "TOOL_CALL_START"}:
                             if first_token_ms is None:
-                                first_token_ms = round((time.monotonic() - started) * 1000.0, 2)
+                                first_token_ms = round(
+                                    (time.monotonic() - started) * 1000.0, 2
+                                )
                         elif ev_type == "RUN_FINISHED":
                             usage = event.get("usage")
                             if isinstance(usage, dict):
@@ -351,7 +369,9 @@ class StressSuiteRunner:
                                 rate_limited_429=rate_limited,
                                 wake_ms=wake_ms,
                                 first_token_ms=first_token_ms,
-                                total_ms=round((time.monotonic() - started) * 1000.0, 2),
+                                total_ms=round(
+                                    (time.monotonic() - started) * 1000.0, 2
+                                ),
                                 lease_id=lease_id,
                                 pod_id=pod_id,
                                 error_detail=str(event.get("code") or "RUN_ERROR"),
@@ -416,13 +436,13 @@ class StressSuiteRunner:
             step_dup_start = self.lease_tracker.duplicate_events
             step_owners = owners[:concurrency]
 
-            async def _owner_worker(idx: int, owner: SyntheticOwner) -> list[TurnOutcome]:
+            async def _owner_worker(
+                idx: int, owner: SyntheticOwner
+            ) -> list[TurnOutcome]:
                 results: list[TurnOutcome] = []
                 for turn in range(self.config.turns_per_owner):
                     results.append(
-                        await self._execute_chat_turn(
-                            session, owner, idx + turn
-                        )
+                        await self._execute_chat_turn(session, owner, idx + turn)
                     )
                 return results
 
@@ -432,15 +452,21 @@ class StressSuiteRunner:
             outcomes = [item for group in nested for item in group]
 
             server_dups = await self._fetch_server_duplicate_leases(session)
-            step_dups = (self.lease_tracker.duplicate_events - step_dup_start) + server_dups
+            step_dups = (
+                self.lease_tracker.duplicate_events - step_dup_start
+            ) + server_dups
 
-            wake_vals = [o.wake_ms for o in outcomes if o.completed and o.wake_ms is not None]
+            wake_vals = [
+                o.wake_ms for o in outcomes if o.completed and o.wake_ms is not None
+            ]
             ft_vals = [
                 o.first_token_ms
                 for o in outcomes
                 if o.completed and o.first_token_ms is not None
             ]
-            tot_vals = [o.total_ms for o in outcomes if o.completed and o.total_ms is not None]
+            tot_vals = [
+                o.total_ms for o in outcomes if o.completed and o.total_ms is not None
+            ]
             completed = sum(1 for o in outcomes if o.completed)
             errors = len(outcomes) - completed
             rl_429 = sum(1 for o in outcomes if o.rate_limited_429)
@@ -472,15 +498,29 @@ class StressSuiteRunner:
             total_cost += step_cost
 
         server_dups_final = await self._fetch_server_duplicate_leases(session)
-        total_dups = (self.lease_tracker.duplicate_events - dup_before) + server_dups_final
-        completion_pct = round((total_completed / total_attempts) * 100.0, 2) if total_attempts else 0.0
-        error_pct = round((total_errors / total_attempts) * 100.0, 2) if total_attempts else 100.0
-        cost_per_turn = round(total_cost / total_completed, 6) if total_completed else 0.0
+        total_dups = (
+            self.lease_tracker.duplicate_events - dup_before
+        ) + server_dups_final
+        completion_pct = (
+            round((total_completed / total_attempts) * 100.0, 2)
+            if total_attempts
+            else 0.0
+        )
+        error_pct = (
+            round((total_errors / total_attempts) * 100.0, 2)
+            if total_attempts
+            else 100.0
+        )
+        cost_per_turn = (
+            round(total_cost / total_completed, 6) if total_completed else 0.0
+        )
 
         failures: list[str] = []
         for s in steps_metrics:
             if not s.passed:
-                failures.append(f"step c={s.concurrency}: " + ", ".join(s.gate_failures))
+                failures.append(
+                    f"step c={s.concurrency}: " + ", ".join(s.gate_failures)
+                )
         if total_dups > MAX_ALLOWED_DUPLICATE_LEASES:
             failures.append(f"aggregate duplicate_leases={total_dups} > 0")
         if error_pct > MAX_ALLOWED_ERROR_RATE_PCT:
@@ -536,8 +576,13 @@ class StressSuiteRunner:
                         "prompt": task.prompt.text,
                         "externalSideEffectsDisabled": True,
                     },
-                    headers={**task.owner.auth_headers(), "Content-Type": "application/json"},
-                    timeout=aiohttp.ClientTimeout(total=self.config.turn_timeout_seconds),
+                    headers={
+                        **task.owner.auth_headers(),
+                        "Content-Type": "application/json",
+                    },
+                    timeout=aiohttp.ClientTimeout(
+                        total=self.config.turn_timeout_seconds
+                    ),
                 ) as resp:
                     if resp.status != 200:
                         return False, None, None
@@ -545,7 +590,9 @@ class StressSuiteRunner:
                     identity = f"{data.get('leaseId', '')}:{data.get('podId', '')}"
                     self.lease_tracker.enter(task.owner.owner_id, identity)
                     queue_age = float(data.get("queueAgeMs", 0.0))
-                    dispatch_ms = round((time.monotonic() - dispatch_started) * 1000.0, 2)
+                    dispatch_ms = round(
+                        (time.monotonic() - dispatch_started) * 1000.0, 2
+                    )
                     cost = self._turn_cost_usd(real_canary=False)
                     self.total_estimated_cost_usd += cost
                     return True, queue_age, dispatch_ms
@@ -597,7 +644,9 @@ class StressSuiteRunner:
         target_duration_s: float,
     ) -> LongStreamRecord:
         url = f"{self.config.policy.target_url}{self._chat_path(owner.owner_id)}"
-        keepalive = min(self.config.keepalive_seconds, max(0.1, target_duration_s / 4.0))
+        keepalive = min(
+            self.config.keepalive_seconds, max(0.1, target_duration_s / 4.0)
+        )
         payload = build_agui_payload(
             owner,
             select_prompt(0),
@@ -690,9 +739,13 @@ class StressSuiteRunner:
                 ws_url,
                 headers=owner.auth_headers(),
                 heartbeat=15.0,
-                timeout=aiohttp.ClientWSTimeout(ws_receive=target_duration_s + 45.0, ws_close=10.0),
+                timeout=aiohttp.ClientWSTimeout(
+                    ws_receive=target_duration_s + 45.0, ws_close=10.0
+                ),
             ) as ws:
-                await ws.send_json({"type": "session.start", "holdSeconds": target_duration_s})
+                await ws.send_json(
+                    {"type": "session.start", "holdSeconds": target_duration_s}
+                )
                 async for msg in ws:
                     if msg.type == aiohttp.WSMsgType.TEXT:
                         frames += 1
@@ -706,7 +759,10 @@ class StressSuiteRunner:
                             elif data.get("type") == "session.closed":
                                 clean_close = True
                                 break
-                    elif msg.type in {aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR}:
+                    elif msg.type in {
+                        aiohttp.WSMsgType.CLOSED,
+                        aiohttp.WSMsgType.ERROR,
+                    }:
                         detail = f"WS_{msg.type.name}"
                         break
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
@@ -736,7 +792,11 @@ class StressSuiteRunner:
     async def run_scenario_c(self, session: aiohttp.ClientSession) -> ScenarioCResult:
         """Scenario C: Long stream survival (>120s and >240s SSE + Live Voice WS)."""
         self.guard.check(estimated_spent_usd=self.total_estimated_cost_usd)
-        total_owners_needed = len(self.config.long_stream_durations) * self.config.long_stream_concurrency * 2
+        total_owners_needed = (
+            len(self.config.long_stream_durations)
+            * self.config.long_stream_concurrency
+            * 2
+        )
         owners = generate_synthetic_owners(
             max(2, total_owners_needed), run_id=f"{self.config.run_id}-c"
         )
@@ -854,7 +914,10 @@ class StressSuiteRunner:
             await asyncio.sleep(0.15 if self.config.policy.is_loopback else 1.5)
 
         post_outcomes = await asyncio.gather(
-            *[self._execute_chat_turn(session, owners[i], i + 10) for i in range(len(owners))]
+            *[
+                self._execute_chat_turn(session, owners[i], i + 10)
+                for i in range(len(owners))
+            ]
         )
         post_completed = sum(1 for o in post_outcomes if o.completed)
         server_dups = await self._fetch_server_duplicate_leases(session)
@@ -890,13 +953,17 @@ class StressSuiteRunner:
             if "D" in self.config.scenarios:
                 scenario_d = await self.run_scenario_d(session)
 
-        executed = [s for s in (scenario_a, scenario_b, scenario_c, scenario_d) if s is not None]
+        executed = [
+            s for s in (scenario_a, scenario_b, scenario_c, scenario_d) if s is not None
+        ]
         budget_ok = self.total_estimated_cost_usd <= self.config.policy.budget_cap_usd
         if not budget_ok:
             self._notes.append(
                 f"Estimated spend ${self.total_estimated_cost_usd:.4f} exceeded cap ${self.config.policy.budget_cap_usd:.2f}."
             )
-        overall_passed = bool(executed) and budget_ok and all(s.passed for s in executed)
+        overall_passed = (
+            bool(executed) and budget_ok and all(s.passed for s in executed)
+        )
 
         return StressScorecard(
             schema_version=1,
@@ -923,7 +990,10 @@ def invoke_auto_teardown(policy: SafetyFencePolicy, mode: str) -> int:
     if mode == "none" or policy.is_loopback:
         return 0
     if not TEARDOWN_SCRIPT_PATH.exists():
-        print(f"WARNING: teardown script missing at {TEARDOWN_SCRIPT_PATH}", file=sys.stderr)
+        print(
+            f"WARNING: teardown script missing at {TEARDOWN_SCRIPT_PATH}",
+            file=sys.stderr,
+        )
         return 1
     proc = subprocess.run(
         [
@@ -940,7 +1010,9 @@ def invoke_auto_teardown(policy: SafetyFencePolicy, mode: str) -> int:
     return proc.returncode
 
 
-def write_scorecard_artifacts(scorecard: StressScorecard, output_dir: Path) -> tuple[Path, Path]:
+def write_scorecard_artifacts(
+    scorecard: StressScorecard, output_dir: Path
+) -> tuple[Path, Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / "scorecard.json"
     md_path = output_dir / "scorecard.md"
@@ -1052,11 +1124,21 @@ def main(argv: list[str] | None = None) -> int:
         )
         invalid = [s for s in scenarios if s not in {"A", "B", "C", "D"}]
         if invalid or not scenarios:
-            print(f"ERROR: invalid --scenarios selection: {args.scenarios}", file=sys.stderr)
+            print(
+                f"ERROR: invalid --scenarios selection: {args.scenarios}",
+                file=sys.stderr,
+            )
             return 2
 
-    run_id = args.run_id or f"stress-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"
-    output_dir = Path(args.output_dir) if args.output_dir else (REPO_ROOT / "artifacts" / "stress" / run_id)
+    run_id = (
+        args.run_id
+        or f"stress-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"
+    )
+    output_dir = (
+        Path(args.output_dir)
+        if args.output_dir
+        else (REPO_ROOT / "artifacts" / "stress" / run_id)
+    )
     chaos_mode = args.chaos_mode or ("stub" if policy.is_loopback else "cloudrun")
 
     suite_config = SuiteConfig(

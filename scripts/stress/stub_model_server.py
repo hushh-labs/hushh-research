@@ -106,7 +106,9 @@ class StubRuntimeState:
     config: StubServerConfig
     started_at: float = field(default_factory=time.monotonic)
     replica_generation: int = 1
-    replica_id: str = field(default_factory=lambda: f"stub-gw-r1-{uuid.uuid4().hex[:6]}")
+    replica_id: str = field(
+        default_factory=lambda: f"stub-gw-r1-{uuid.uuid4().hex[:6]}"
+    )
     draining_until: float = 0.0
     leases: dict[str, OwnerLeaseState] = field(default_factory=dict)
     owner_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
@@ -132,7 +134,11 @@ class StubRuntimeState:
         return time.monotonic() < self.draining_until
 
     def should_inject_429(self, request: web.Request) -> bool:
-        if request.headers.get("X-Stress-Inject-429", "").strip().lower() in {"1", "true", "yes"}:
+        if request.headers.get("X-Stress-Inject-429", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }:
             return True
         every = self.config.rate_limit_burst_every_s
         duration = self.config.rate_limit_burst_duration_s
@@ -223,7 +229,9 @@ class StubRuntimeState:
 
 
 def _extract_owner_id(request: web.Request, body: dict[str, Any] | None = None) -> str:
-    owner = request.match_info.get("owner_id") or request.headers.get("X-Stress-Owner-Id")
+    owner = request.match_info.get("owner_id") or request.headers.get(
+        "X-Stress-Owner-Id"
+    )
     if owner:
         return owner.strip()
     if body:
@@ -298,7 +306,11 @@ async def _handle_agui_chat(request: web.Request) -> web.StreamResponse:
     owner_id = _extract_owner_id(request, body)
     thread_id = str(body.get("threadId") or f"thread-{owner_id}")
     run_id = str(body.get("runId") or f"run-{uuid.uuid4().hex[:12]}")
-    forwarded = body.get("forwardedProps") if isinstance(body.get("forwardedProps"), dict) else {}
+    forwarded = (
+        body.get("forwardedProps")
+        if isinstance(body.get("forwardedProps"), dict)
+        else {}
+    )
     stress_profile = (
         forwarded.get("stressProfile")
         if isinstance(forwarded.get("stressProfile"), dict)
@@ -313,7 +325,8 @@ async def _handle_agui_chat(request: web.Request) -> web.StreamResponse:
     tokens_requested = int(stress_profile.get("tokens") or state.config.tokens_per_turn)
     tokens_requested = max(2, min(tokens_requested, 512))
     keepalive_s = float(
-        stress_profile.get("keepaliveSeconds") or state.config.keepalive_interval_seconds
+        stress_profile.get("keepaliveSeconds")
+        or state.config.keepalive_interval_seconds
     )
     keepalive_s = max(0.05, keepalive_s)
     inject_disconnect = state.should_inject_disconnect(request)
@@ -372,7 +385,9 @@ async def _handle_agui_chat(request: web.Request) -> web.StreamResponse:
 
         # Realistic Helium TTFT delay before first content token.
         await asyncio.sleep(
-            state.scaled_delay_s(state.config.first_token_ms, state.config.first_token_jitter_ms)
+            state.scaled_delay_s(
+                state.config.first_token_ms, state.config.first_token_jitter_ms
+            )
         )
         await response.write(
             _sse_frame(
@@ -445,7 +460,9 @@ async def _handle_agui_chat(request: web.Request) -> web.StreamResponse:
                 sleep_slice = min(keepalive_s, remaining)
                 await asyncio.sleep(sleep_slice)
                 keepalive_seq += 1
-                await response.write(f": keepalive seq={keepalive_seq}\n\n".encode("utf-8"))
+                await response.write(
+                    f": keepalive seq={keepalive_seq}\n\n".encode("utf-8")
+                )
                 await response.write(
                     _sse_frame(
                         {
@@ -498,7 +515,13 @@ async def _handle_vertex_or_openai_stream(request: web.Request) -> web.StreamRes
     if state.should_inject_429(request):
         state.total_429_injected += 1
         return web.json_response(
-            {"error": {"code": 429, "message": "stress_injected_429", "status": "RESOURCE_EXHAUSTED"}},
+            {
+                "error": {
+                    "code": 429,
+                    "message": "stress_injected_429",
+                    "status": "RESOURCE_EXHAUSTED",
+                }
+            },
             status=429,
             headers={"Retry-After": str(state.config.retry_after_seconds)},
         )
@@ -518,7 +541,9 @@ async def _handle_vertex_or_openai_stream(request: web.Request) -> web.StreamRes
     )
     await response.prepare(request)
     await asyncio.sleep(
-        state.scaled_delay_s(state.config.first_token_ms, state.config.first_token_jitter_ms)
+        state.scaled_delay_s(
+            state.config.first_token_ms, state.config.first_token_jitter_ms
+        )
     )
     token_delay_s = state.scaled_delay_s(state.config.token_cadence_ms, 4.0)
     for idx in range(min(state.config.tokens_per_turn, 12)):
@@ -528,7 +553,9 @@ async def _handle_vertex_or_openai_stream(request: web.Request) -> web.StreamRes
                 "candidates": [
                     {
                         "content": {"role": "model", "parts": [{"text": text}]},
-                        "finishReason": "STOP" if idx == min(state.config.tokens_per_turn, 12) - 1 else None,
+                        "finishReason": "STOP"
+                        if idx == min(state.config.tokens_per_turn, 12) - 1
+                        else None,
                     }
                 ],
                 "usageMetadata": {
@@ -541,8 +568,13 @@ async def _handle_vertex_or_openai_stream(request: web.Request) -> web.StreamRes
             frame = {
                 "id": f"chatcmpl-stress-{idx}",
                 "object": "chat.completion.chunk",
-                "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}],
-                "usage": {"prompt_tokens": 2400, "cached_tokens": 2100 if cache_hit else 0},
+                "choices": [
+                    {"index": 0, "delta": {"content": text}, "finish_reason": None}
+                ],
+                "usage": {
+                    "prompt_tokens": 2400,
+                    "cached_tokens": 2100 if cache_hit else 0,
+                },
             }
         await response.write(_sse_frame(frame))
         await asyncio.sleep(token_delay_s)
@@ -559,7 +591,9 @@ async def _handle_live_voice_ws(request: web.Request) -> web.StreamResponse:
     state.total_requests += 1
     if state.is_draining():
         return web.json_response(
-            {"error": "gateway_replica_recycling"}, status=503, headers={"Retry-After": "1"}
+            {"error": "gateway_replica_recycling"},
+            status=503,
+            headers={"Retry-After": "1"},
         )
     if state.should_inject_429(request):
         state.total_429_injected += 1
@@ -570,10 +604,17 @@ async def _handle_live_voice_ws(request: web.Request) -> web.StreamResponse:
         )
 
     owner_id = _extract_owner_id(request)
-    hold_seconds = float(request.query.get("hold_seconds") or request.headers.get("X-Stress-Hold-Seconds") or 0.0)
+    hold_seconds = float(
+        request.query.get("hold_seconds")
+        or request.headers.get("X-Stress-Hold-Seconds")
+        or 0.0
+    )
     frame_interval_s = max(
         0.02,
-        float(request.query.get("frame_interval_ms") or state.config.voice_frame_interval_ms)
+        float(
+            request.query.get("frame_interval_ms")
+            or state.config.voice_frame_interval_ms
+        )
         * state.config.latency_scale
         / 1000.0,
     )
@@ -642,7 +683,9 @@ async def _handle_live_voice_ws(request: web.Request) -> web.StreamResponse:
             for seq in range(1, state.config.voice_default_frames + 1):
                 if ws.closed:
                     break
-                if inject_disconnect and seq == max(2, state.config.voice_default_frames // 2):
+                if inject_disconnect and seq == max(
+                    2, state.config.voice_default_frames // 2
+                ):
                     state.total_disconnects_injected += 1
                     await ws.close(code=1011, message=b"stress_injected_disconnect")
                     return ws
@@ -681,7 +724,9 @@ async def _handle_schedule_briefing(request: web.Request) -> web.Response:
     received_epoch_ms = int(time.time() * 1000)
     if state.is_draining():
         return web.json_response(
-            {"error": "gateway_replica_recycling"}, status=503, headers={"Retry-After": "1"}
+            {"error": "gateway_replica_recycling"},
+            status=503,
+            headers={"Retry-After": "1"},
         )
     if state.should_inject_429(request):
         state.total_429_injected += 1
@@ -705,7 +750,9 @@ async def _handle_schedule_briefing(request: web.Request) -> web.Response:
     lease, wake_ms, cold_wake = await state.acquire_lease(owner_id)
     try:
         # Simulate brief briefing generation work without external email/push sends.
-        await asyncio.sleep(state.scaled_delay_s(state.config.first_token_ms * 0.5, 20.0))
+        await asyncio.sleep(
+            state.scaled_delay_s(state.config.first_token_ms * 0.5, 20.0)
+        )
         state.total_briefings_processed += 1
         return web.json_response(
             {
@@ -831,17 +878,23 @@ def create_stub_app(config: StubServerConfig | None = None) -> web.Application:
     app.router.add_get("/health/ready", _handle_health)
     app.router.add_post("/api/one/agent-chat", _handle_agui_chat)
     app.router.add_post("/u/{owner_id}/api/one/pod/agent-chat", _handle_agui_chat)
-    app.router.add_post("/v1/models/{model}:streamGenerateContent", _handle_vertex_or_openai_stream)
+    app.router.add_post(
+        "/v1/models/{model}:streamGenerateContent", _handle_vertex_or_openai_stream
+    )
     app.router.add_post("/v1/chat/completions", _handle_vertex_or_openai_stream)
     app.router.add_get("/api/one/voice/live", _handle_live_voice_ws)
     app.router.add_get("/u/{owner_id}/api/one/voice/live", _handle_live_voice_ws)
-    app.router.add_post("/u/{owner_id}/api/one/pod/tasks/worker", _handle_schedule_briefing)
+    app.router.add_post(
+        "/u/{owner_id}/api/one/pod/tasks/worker", _handle_schedule_briefing
+    )
     app.router.add_post("/api/one/schedules/dispatch", _handle_schedule_briefing)
     app.router.add_post("/_stress/chaos/recycle", _handle_chaos_recycle)
     app.router.add_get("/_stress/leases", _handle_leases)
     app.router.add_get("/_stress/metrics", _handle_metrics)
     app.router.add_post("/_stress/reset", _handle_reset)
-    app.router.add_post("/_stress/sink/external-effect", _handle_blocked_external_effect)
+    app.router.add_post(
+        "/_stress/sink/external-effect", _handle_blocked_external_effect
+    )
     return app
 
 

@@ -37,12 +37,21 @@ FORBIDDEN_PROJECTS = frozenset(
 )
 
 FORBIDDEN_HOST_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("one.hussh/hushh domain", re.compile(r"(^|\.)one\.(hussh|hushh)\.(si|ai)$", re.IGNORECASE)),
-    ("api.hussh/hushh domain", re.compile(r"(^|\.)api\.(hussh|hushh)\.(si|ai)$", re.IGNORECASE)),
+    (
+        "one.hussh/hushh domain",
+        re.compile(r"(^|\.)one\.(hussh|hushh)\.(si|ai)$", re.IGNORECASE),
+    ),
+    (
+        "api.hussh/hushh domain",
+        re.compile(r"(^|\.)api\.(hussh|hushh)\.(si|ai)$", re.IGNORECASE),
+    ),
     ("uat host label", re.compile(r"(^|\.)uat(\.|-)", re.IGNORECASE)),
     ("dev host label", re.compile(r"(^|\.)dev(\.|-)", re.IGNORECASE)),
     ("stage host label", re.compile(r"(^|\.)stage(\.|-)", re.IGNORECASE)),
-    ("prod host label", re.compile(r"(^|[.-])(prod|production)([.-]|$)", re.IGNORECASE)),
+    (
+        "prod host label",
+        re.compile(r"(^|[.-])(prod|production)([.-]|$)", re.IGNORECASE),
+    ),
     ("hushh-pda identifier", re.compile(r"hushh-pda", re.IGNORECASE)),
     (
         "canonical hussh/hushh service domain",
@@ -56,7 +65,9 @@ FORBIDDEN_HOST_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-STRESS_HOST_MARKER_RE = re.compile(r"(hussh-stress-|(^|[.-])stress([.-]|$))", re.IGNORECASE)
+STRESS_HOST_MARKER_RE = re.compile(
+    r"(hussh-stress-|(^|[.-])stress([.-]|$))", re.IGNORECASE
+)
 
 DEFAULT_MAX_DURATION_SECONDS = 3600
 HARD_MAX_DURATION_SECONDS = 14400
@@ -110,7 +121,9 @@ def _normalize_ip(raw: str | None) -> str | None:
     try:
         return str(ipaddress.ip_address(raw.strip()))
     except ValueError as exc:
-        raise SafetyFenceViolation(f"Invalid --allow-stress-ip value '{raw}': {exc}") from exc
+        raise SafetyFenceViolation(
+            f"Invalid --allow-stress-ip value '{raw}': {exc}"
+        ) from exc
 
 
 def validate_target_url(
@@ -132,7 +145,9 @@ def validate_target_url(
             f"Refusing target URL with unsupported scheme '{parsed.scheme}'."
         )
     if parsed.username or parsed.password:
-        raise SafetyFenceViolation("Refusing target URL containing embedded credentials.")
+        raise SafetyFenceViolation(
+            "Refusing target URL containing embedded credentials."
+        )
     hostname = (parsed.hostname or "").strip().lower()
     if not hostname:
         raise SafetyFenceViolation(f"Refusing target URL without a hostname: '{raw}'.")
@@ -170,7 +185,11 @@ def validate_target_url(
             f"Refusing execution against non-stress host '{hostname}'. "
             "Host must be loopback or explicitly stress-scoped (e.g. 'hussh-stress-*' or '*-stress-*')."
         )
-    if scheme not in {"https", "wss"} and not hostname.endswith(".internal") and not hostname.endswith(".local"):
+    if (
+        scheme not in {"https", "wss"}
+        and not hostname.endswith(".internal")
+        and not hostname.endswith(".local")
+    ):
         raise SafetyFenceViolation(
             f"Refusing plaintext '{scheme}' against remote stress host '{hostname}'; use https/wss."
         )
@@ -193,7 +212,9 @@ def validate_safety_fence(
         target_url, allow_stress_ip=allow_stress_ip
     )
 
-    if not isinstance(max_duration_seconds, int) or isinstance(max_duration_seconds, bool):
+    if not isinstance(max_duration_seconds, int) or isinstance(
+        max_duration_seconds, bool
+    ):
         raise SafetyFenceViolation("--max-duration-seconds must be an integer.")
     if max_duration_seconds < 1 or max_duration_seconds > HARD_MAX_DURATION_SECONDS:
         raise SafetyFenceViolation(

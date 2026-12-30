@@ -11,7 +11,11 @@ from contextlib import asynccontextmanager
 import aiohttp
 from aiohttp import web
 
-from scripts.stress.stub_model_server import STATE_KEY, StubServerConfig, create_stub_app
+from scripts.stress.stub_model_server import (
+    STATE_KEY,
+    StubServerConfig,
+    create_stub_app,
+)
 
 
 @asynccontextmanager
@@ -57,7 +61,9 @@ def test_stub_sse_replay_cache_flags_and_lease_coalescing() -> None:
                         json=payload,
                     ) as resp:
                         assert resp.status == 200
-                        assert resp.headers["X-Stress-External-Side-Effects"] == "disabled"
+                        assert (
+                            resp.headers["X-Stress-External-Side-Effects"] == "disabled"
+                        )
                         lease_id = resp.headers["X-Stress-Lease-Id"]
                         async for raw in resp.content:
                             line = raw.decode("utf-8").strip()
@@ -146,7 +152,10 @@ def test_stub_live_voice_websocket_and_chaos_recycle() -> None:
     async def _run() -> None:
         cfg = StubServerConfig(latency_scale=0.02, voice_default_frames=4)
         async with _ephemeral_server(cfg) as (base_url, state):
-            ws_url = base_url.replace("http://", "ws://") + "/u/stress-owner-0007/api/one/voice/live"
+            ws_url = (
+                base_url.replace("http://", "ws://")
+                + "/u/stress-owner-0007/api/one/voice/live"
+            )
             async with aiohttp.ClientSession() as session:
                 frames: list[dict] = []
                 async with session.ws_connect(ws_url) as ws:

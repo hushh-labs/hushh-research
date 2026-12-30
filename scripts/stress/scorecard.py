@@ -254,7 +254,9 @@ def evaluate_scenario_c(
     mode = "live_lb_full" if full_lb else "loopback_scaled_smoke"
     sse_records = [r for r in records if r.protocol == "sse"]
     ws_records = [r for r in records if r.protocol == "ws_voice"]
-    sse_passed = sum(1 for r in sse_records if r.survived_target and not r.premature_drop)
+    sse_passed = sum(
+        1 for r in sse_records if r.survived_target and not r.premature_drop
+    )
     ws_passed = sum(1 for r in ws_records if r.survived_target and not r.premature_drop)
     premature_total = sum(1 for r in records if r.premature_drop)
     cliff_drops = sum(1 for r in records if r.dropped_around_30s_cliff)
@@ -263,13 +265,19 @@ def evaluate_scenario_c(
     if not records:
         failures.append("no long-stream survival probes were executed")
     if premature_total > 0:
-        failures.append(f"{premature_total} stream(s) dropped prematurely before target duration")
+        failures.append(
+            f"{premature_total} stream(s) dropped prematurely before target duration"
+        )
     if cliff_drops > 0:
-        failures.append(f"{cliff_drops} stream(s) dropped near the 30s load balancer timeout cliff")
+        failures.append(
+            f"{cliff_drops} stream(s) dropped near the 30s load balancer timeout cliff"
+        )
     if sse_records and sse_passed < len(sse_records):
         failures.append(f"SSE survival {sse_passed}/{len(sse_records)} failed")
     if ws_records and ws_passed < len(ws_records):
-        failures.append(f"Live Voice WebSocket survival {ws_passed}/{len(ws_records)} failed")
+        failures.append(
+            f"Live Voice WebSocket survival {ws_passed}/{len(ws_records)} failed"
+        )
 
     return ScenarioCResult(
         name="Scenario C: Long Stream Survival (SSE + Live Voice WS)",
@@ -329,7 +337,9 @@ def evaluate_scenario_d(
         chaos_mode=chaos_mode,
         triggered_at_utc=triggered_at_utc,
         recycle_command_ok=recycle_command_ok,
-        recovery_seconds=round(recovery_seconds, 2) if recovery_seconds is not None else None,
+        recovery_seconds=round(recovery_seconds, 2)
+        if recovery_seconds is not None
+        else None,
         max_allowed_recovery_seconds=max_allowed_recovery_seconds,
         probes_before=probes_before,
         probes_during_outage=probes_during_outage,
@@ -434,7 +444,11 @@ def render_scorecard_markdown(scorecard: StressScorecard) -> str:
 
     if scorecard.scenario_d is not None:
         d = scorecard.scenario_d
-        rec_str = "unrecovered" if d.recovery_seconds is None else f"{d.recovery_seconds:.2f}s"
+        rec_str = (
+            "unrecovered"
+            if d.recovery_seconds is None
+            else f"{d.recovery_seconds:.2f}s"
+        )
         lines.extend(
             [
                 f"## {d.name}: {_status_badge(d.passed)}",

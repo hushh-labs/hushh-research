@@ -13,7 +13,11 @@ from pathlib import Path
 import pytest
 
 from scripts.stress.cutoff import main as cutoff
-from scripts.stress.run_stress_suite import SuiteConfig, _build_arg_parser, invoke_auto_teardown
+from scripts.stress.run_stress_suite import (
+    SuiteConfig,
+    _build_arg_parser,
+    invoke_auto_teardown,
+)
 from scripts.stress.run_stress_suite import main as runner_main
 from scripts.stress.safety_fence import (
     DeadlineGuard,
@@ -74,7 +78,9 @@ def test_project_fence_hard_refuses_non_disposable_projects(bad_project: str) ->
         "https://user:pass@sandbox-edge-hussh-stress-261230-uc.a.run.app",
     ],
 )
-def test_target_url_fence_hard_refuses_protected_and_unverified_origins(bad_url: str) -> None:
+def test_target_url_fence_hard_refuses_protected_and_unverified_origins(
+    bad_url: str,
+) -> None:
     """Guards that Prod/UAT/Dev hosts, hushh-pda origins, and unapproved IPs fail closed."""
     with pytest.raises(SafetyFenceViolation):
         validate_target_url(bad_url)
@@ -89,10 +95,17 @@ def test_safety_fence_admits_disposable_project_and_loopback_or_stress_origins(
         target_url="http://127.0.0.1:18080/",
     )
     args = _build_arg_parser().parse_args(
-        ["--project", loopback_policy.project, "--target-url", loopback_policy.target_url]
+        [
+            "--project",
+            loopback_policy.project,
+            "--target-url",
+            loopback_policy.target_url,
+        ]
     )
     assert args.auto_teardown_mode == SuiteConfig.auto_teardown_mode == "delete"
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("unexpected teardown"))
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: pytest.fail("unexpected teardown")
+    )
     assert invoke_auto_teardown(loopback_policy, args.auto_teardown_mode) == 0
     assert loopback_policy.project == "hussh-stress-261230"
     assert loopback_policy.target_url == "http://127.0.0.1:18080"
@@ -196,7 +209,9 @@ def test_cli_runner_exits_2_on_protected_target() -> None:
 
 
 @pytest.mark.parametrize("script_path", [BOOTSTRAP_SCRIPT, TEARDOWN_SCRIPT])
-@pytest.mark.parametrize("protected_project", ["hushh-pda", "hushh-pda-uat", "hushh-pda-dev", "other-proj"])
+@pytest.mark.parametrize(
+    "protected_project", ["hushh-pda", "hushh-pda-uat", "hushh-pda-dev", "other-proj"]
+)
 def test_shell_scripts_hard_refuse_protected_projects(
     script_path: Path, protected_project: str
 ) -> None:
@@ -229,17 +244,28 @@ def test_shell_scripts_dry_run_succeeds_for_disposable_project(
     if script_path == BOOTSTRAP_SCRIPT:
         plan = proc.stdout
         assert "--start-date=" in plan
-        assert "--budget-amount=500USD" in plan and "--threshold-rule=percent=1.0" in plan
+        assert (
+            "--budget-amount=500USD" in plan and "--threshold-rule=percent=1.0" in plan
+        )
         topic = "projects/hussh-stress-261230/topics/hussh-stress-budget-alerts"
         assert f"--notifications-rule-pubsub-topic={topic}" in plan
-        assert "--topic=hussh-stress-budget-alerts" in plan and ".run.app/budget" in plan
-        assert "--push-auth-service-account=" in plan and "--oidc-service-account-email=" in plan
+        assert (
+            "--topic=hussh-stress-budget-alerts" in plan and ".run.app/budget" in plan
+        )
+        assert (
+            "--push-auth-service-account=" in plan
+            and "--oidc-service-account-email=" in plan
+        )
         assert "STRESS_EXPIRES_AT=created+4h" in plan and ".run.app/deadline" in plan
-        assert plan.index("scheduler jobs create http") < plan.index("sql instances create")
+        assert plan.index("scheduler jobs create http") < plan.index(
+            "sql instances create"
+        )
         assert plan.index("billing budgets create") < plan.index("sql instances create")
 
 
-def test_cloud_cutoff_only_acts_on_its_own_disposable_project(monkeypatch: pytest.MonkeyPatch):
+def test_cloud_cutoff_only_acts_on_its_own_disposable_project(
+    monkeypatch: pytest.MonkeyPatch,
+):
     """Guard destructive calls against wrong projects, early timers and forecast-only alerts."""
     project = "hussh-stress-example"
     monkeypatch.setenv("STRESS_REGION", "us-central1")
@@ -274,7 +300,11 @@ def test_cloud_cutoff_only_acts_on_its_own_disposable_project(monkeypatch: pytes
         data = base64.b64encode(json.dumps(event).encode()).decode()
         return json.dumps({"message": {"data": data}}).encode()
 
-    for invalid in ("other-project", "hussh-stress-hushh-pda", "hussh-stress-different"):
+    for invalid in (
+        "other-project",
+        "hussh-stress-hushh-pda",
+        "hussh-stress-different",
+    ):
         monkeypatch.setenv("STRESS_PROJECT_ID", invalid)
         assert cutoff.handle("/budget", budget(500)) == 403
         assert cutoff.handle("/deadline", b"") == 403

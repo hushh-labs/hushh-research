@@ -146,7 +146,8 @@ def build_agui_payload(
     if stress_profile:
         forwarded["stressProfile"] = dict(stress_profile)
     return {
-        "threadId": thread_id or f"stress-thread-{owner.owner_id}-{uuid.uuid4().hex[:10]}",
+        "threadId": thread_id
+        or f"stress-thread-{owner.owner_id}-{uuid.uuid4().hex[:10]}",
         "runId": run_id or f"stress-run-{uuid.uuid4().hex[:16]}",
         "state": {},
         "messages": [

@@ -23,12 +23,18 @@ def metadata(key: str) -> str:
 
 
 def teardown(project: str, region: str) -> bool:
-    token = json.loads(metadata("instance/service-accounts/default/token"))["access_token"]
+    token = json.loads(metadata("instance/service-accounts/default/token"))[
+        "access_token"
+    ]
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     location = f"projects/{project}/locations/{region}"
     targets = [
         f"https://run.googleapis.com/v2/{location}/services/{name}"
-        for name in ("sandbox-edge-gateway-stress", "consent-protocol-stress", "stub-model-responder")
+        for name in (
+            "sandbox-edge-gateway-stress",
+            "consent-protocol-stress",
+            "stub-model-responder",
+        )
     ] + [
         f"https://cloudtasks.googleapis.com/v2/{location}/queues/hussh-sandbox-schedules-stress",
         f"https://container.googleapis.com/v1/{location}/clusters/hussh-one-sandbox-stress",
@@ -54,7 +60,11 @@ def teardown(project: str, region: str) -> bool:
     )
     with urlopen(unlink, timeout=8) as response:
         state = json.load(response)
-        return complete and not state.get("billingEnabled") and not state.get("billingAccountName")
+        return (
+            complete
+            and not state.get("billingEnabled")
+            and not state.get("billingAccountName")
+        )
 
 
 def handle(path: str, body: bytes) -> int:

@@ -47,7 +47,15 @@ async def _ephemeral_server(config: StubServerConfig):
 
 def test_ramp_controller_parses_wave_35_36_ladder_and_rejects_invalid_steps() -> None:
     """Guards exact ramp step parsing (10 -> 25 -> 50 -> 80 -> 100 -> 300 -> 1000)."""
-    assert parse_ramp_steps("10,25,50,80,100,300,1000") == [10, 25, 50, 80, 100, 300, 1000]
+    assert parse_ramp_steps("10,25,50,80,100,300,1000") == [
+        10,
+        25,
+        50,
+        80,
+        100,
+        300,
+        1000,
+    ]
     with pytest.raises(ValueError):
         parse_ramp_steps("50,25")
     with pytest.raises(ValueError):
@@ -56,7 +64,9 @@ def test_ramp_controller_parses_wave_35_36_ladder_and_rejects_invalid_steps() ->
         parse_ramp_steps("10,5000")
 
 
-def test_negative_controls_fail_duplicate_leases_errors_30s_cliff_and_slow_chaos() -> None:
+def test_negative_controls_fail_duplicate_leases_errors_30s_cliff_and_slow_chaos() -> (
+    None
+):
     """Guards that SLA gate evaluators fail closed on duplicate leases, >1% error, 30s drops, and >5m recovery."""
     # ActiveLeaseTracker catches overlapping distinct leases for one owner.
     tracker = ActiveLeaseTracker()
@@ -178,17 +188,25 @@ def test_end_to_end_loopback_suite_and_scorecard_artifacts(tmp_path: Path) -> No
             scorecard = await runner.run()
 
             assert scorecard.overall_passed is True
-            assert scorecard.scenario_a is not None and scorecard.scenario_a.passed is True
+            assert (
+                scorecard.scenario_a is not None and scorecard.scenario_a.passed is True
+            )
             assert [s.concurrency for s in scorecard.scenario_a.steps] == [10, 25, 50]
             assert scorecard.scenario_a.duplicate_leases == 0
             assert scorecard.scenario_a.error_rate_pct == 0.0
-            assert scorecard.scenario_b is not None and scorecard.scenario_b.passed is True
+            assert (
+                scorecard.scenario_b is not None and scorecard.scenario_b.passed is True
+            )
             assert scorecard.scenario_b.completed == 25
-            assert scorecard.scenario_c is not None and scorecard.scenario_c.passed is True
+            assert (
+                scorecard.scenario_c is not None and scorecard.scenario_c.passed is True
+            )
             assert scorecard.scenario_c.qualification_mode == "loopback_scaled_smoke"
             assert scorecard.scenario_c.sse_passed_count == 4
             assert scorecard.scenario_c.ws_passed_count == 4
-            assert scorecard.scenario_d is not None and scorecard.scenario_d.passed is True
+            assert (
+                scorecard.scenario_d is not None and scorecard.scenario_d.passed is True
+            )
             assert scorecard.scenario_d.duplicate_pods_detected == 0
             assert scorecard.scenario_d.recovery_seconds is not None
             assert scorecard.scenario_d.recovery_seconds < 5.0
@@ -207,7 +225,12 @@ def test_end_to_end_loopback_suite_and_scorecard_artifacts(tmp_path: Path) -> No
             assert "stress_v1_" not in raw_json
 
             # Direct renderer check
-            assert json.loads(render_scorecard_json(scorecard))["run_id"] == "unit-loopback-proof"
-            assert "## Scenario A: Steady Chat Ramp: PASS" in render_scorecard_markdown(scorecard)
+            assert (
+                json.loads(render_scorecard_json(scorecard))["run_id"]
+                == "unit-loopback-proof"
+            )
+            assert "## Scenario A: Steady Chat Ramp: PASS" in render_scorecard_markdown(
+                scorecard
+            )
 
     asyncio.run(_run())
