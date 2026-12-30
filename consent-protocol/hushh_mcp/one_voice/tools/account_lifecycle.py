@@ -61,8 +61,9 @@ ClientStatus = Literal[
 ]
 
 RESET_SUMMARY = (
-    "reset your Hussh account: keep your sign-in and phone, permanently erase your vault "
-    "and everything else, and start onboarding again"
+    "reset your Hussh account: permanently erase your vault, files and saved information, "
+    "keep your sign-in, phone, accepted terms, coin balance and completed referrals, "
+    "and start onboarding again"
 )
 DELETE_SUMMARY = (
     "permanently delete your Hussh account, its Memory, connections and shares. "

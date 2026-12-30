@@ -110,7 +110,7 @@ async def test_prepare_reset_names_the_exact_effect_and_snapshots_the_owner():
     ctx = _ctx(account_lifecycle=LifecycleDouble())
     prepared = await lifecycle.prepare_reset(ctx, lifecycle.ResetAccountInput())
     assert isinstance(prepared, Prepared)
-    assert "keep your sign-in and phone" in prepared.summary
+    assert "keep your sign-in, phone" in prepared.summary
     assert "permanently erase your vault" in prepared.summary
     assert "start onboarding again" in prepared.summary
     assert prepared.snapshot == {"user_id": USER}
