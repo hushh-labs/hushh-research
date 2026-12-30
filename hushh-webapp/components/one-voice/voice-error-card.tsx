@@ -58,6 +58,12 @@ const TITLE_BY_CODE: Record<string, string> = {
   consent_reapproval_required: "Approval needed for Voice",
   capacity: "Voice is busy",
   replaced: "Voice moved",
+  preempted_by_sos: "Voice moved to Save My Soul",
+  ONE_VOICE_ALREADY_ACTIVE: "Voice is active elsewhere",
+  ONE_HIGH_DEMAND: "High demand right now",
+  ONE_ALLOWANCE_EXHAUSTED: "Monthly allowance reached",
+  PHONE_NOT_VERIFIED: "Verify your phone first",
+  PHONE_NOT_UNIQUE: "Phone already linked",
   max_duration: "Session time limit",
   protocol: "Voice is unavailable",
 };

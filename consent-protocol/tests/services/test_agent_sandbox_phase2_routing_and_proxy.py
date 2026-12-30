@@ -339,12 +339,60 @@ def test_hub_only_sandbox_claims_route_and_pod_exclusion(monkeypatch: pytest.Mon
         assert off_resp.status_code == 404
 
         monkeypatch.setenv("HUSSH_AGENT_SANDBOX_POOL_ENABLED", "true")
+        monkeypatch.setenv("ONE_USAGE_PHONE_GATE_ENABLED", "true")
+
+        class _NoAgentRegistry:
+            async def get(self, _user_id):
+                return None
+
+        class _ExistingOwnerRegistry:
+            async def get(self, _user_id):
+                return {"status": "provisioned", "hushh_id": "ha1_existing_owner"}
+
+        class _UnverifiedIdentity:
+            async def get_many(self, ids):
+                return {ids[0]: {"phone_verified": False}}
+
+        monkeypatch.setattr(claims_route, "PersonalAgentRegistryRepo", lambda: _NoAgentRegistry())
+        monkeypatch.setattr(claims_route, "ActorIdentityService", lambda: _UnverifiedIdentity())
+        unverified_resp = client.post(
+            "/api/one/sandbox/claims",
+            json={"workspace_id": "ws_1"},
+        )
+        assert unverified_resp.status_code == 409
+        assert unverified_resp.json()["detail"]["code"] == "PHONE_NOT_VERIFIED"
+
+        # Existing provisioned Private Agent owner without a verified phone is NEVER locked out;
+        # they wake/claim cleanly with a non-blocking soft verification prompt header + field.
+        monkeypatch.setattr(
+            claims_route, "PersonalAgentRegistryRepo", lambda: _ExistingOwnerRegistry()
+        )
+        existing_owner_resp = client.post(
+            "/api/one/sandbox/claims",
+            json={"workspace_id": "ws_existing"},
+        )
+        assert existing_owner_resp.status_code == 200
+        assert existing_owner_resp.headers.get("X-Hussh-Phone-Verification-Recommended") == "true"
+        existing_body = existing_owner_resp.json()
+        assert existing_body["phone_verification_recommended"] is True
+        assert existing_body["workspace_id"] == "ws_existing"
+        assert (
+            client.delete(f"/api/one/sandbox/claims/{existing_body['lease_id']}").status_code == 200
+        )
+
+        class _VerifiedIdentity:
+            async def get_many(self, ids):
+                return {ids[0]: {"phone_verified": True, "phone_number": "+14255550177"}}
+
+        monkeypatch.setattr(claims_route, "ActorIdentityService", lambda: _VerifiedIdentity())
         created = client.post(
             "/api/one/sandbox/claims",
             json={"workspace_id": "ws_1"},
         )
         assert created.status_code == 200
+        assert "X-Hussh-Phone-Verification-Recommended" not in created.headers
         body = created.json()
+        assert "phone_verification_recommended" not in body
         lease_id = body["lease_id"]
         assert body["workspace_id"] == "ws_1"
 

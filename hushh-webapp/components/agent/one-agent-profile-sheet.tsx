@@ -74,6 +74,7 @@ import { useVault } from "@/lib/vault/vault-context";
 import { OneAgentPresenceForOwner } from "@/components/dashboard/one-agent-presence";
 import { OneNameDialog } from "./one-name-dialog";
 import { OneTodoPreview } from "./one-todo-preview";
+import { OneUsageAllowanceMeter } from "./one-usage-allowance-meter";
 
 import styles from "./one-agent-profile-sheet.module.css";
 import { OnePresenceAvatar, type OnePresenceState } from "./one-presence-avatar";
@@ -1352,6 +1353,13 @@ function OneProfileContent({
         <div className={cn(styles.modelControl, "flex flex-col gap-2.5")}>
           {surfaceControl}
           {modelControl}
+        </div>
+      ) : null}
+      {user && userId ? (
+        <div className={styles.usageMeter}>
+          <ChatAuxiliarySectionErrorBoundary section="usage-allowance" fallback={null}>
+            <OneUsageAllowanceMeter open={open} onNavigate={closePane} />
+          </ChatAuxiliarySectionErrorBoundary>
         </div>
       ) : null}
       <Tabs value={shownTab} onValueChange={changeTab} className={styles.tabs}>

@@ -53,6 +53,16 @@ from hushh_mcp.runtime_providers.factory import (
     bind_managed_vertex_project,
     build_managed_live_client,
 )
+from hushh_mcp.services import one_usage_allowance_service
+from hushh_mcp.services.one_usage_allowance_service import (
+    ALLOWANCE_EXHAUSTED_PUBLIC_MESSAGE,
+    HIGH_DEMAND_PUBLIC_MESSAGE,
+    ONE_ALLOWANCE_EXHAUSTED_CODE,
+    ONE_HIGH_DEMAND_CODE,
+    ONE_VOICE_ALREADY_ACTIVE_CODE,
+    UsageConfig,
+    get_usage_allowance_service,
+)
 from hushh_mcp.services.owner_placement_guard import (
     admit_hub_content,
     hub_content_inline,
@@ -197,6 +207,9 @@ class VoiceSessionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     conversation_id: str = Field(min_length=36, max_length=36)
     client: Literal["web", "ios", "android"] = "web"
+    # Untrusted legacy hint; strictly ignored. SOS exemption is derived solely from
+    # server-side active SOS state.
+    emergency: bool = False
 
 
 class VoiceSessionResponse(BaseModel):
@@ -233,6 +246,38 @@ async def _require_shared_live_hosting(user_id: str, surface: str) -> None:
     await admit_hub_content(user_id, surface, resolve_mode=get_owner_hosting_mode)
 
 
+async def lookup_active_sos_incident(user_id: str) -> bool:
+    """Server-side active SOS lookup for ``user_id`` (injectable/mockable in tests).
+
+    Never reads client parameters and always fails closed to ``False``.
+    """
+    return bool(await one_usage_allowance_service.has_active_server_sos_incident(user_id))
+
+
+async def _resolve_server_sos_exempt(user_id: str) -> bool:
+    """Fail-closed wrapper around :func:`lookup_active_sos_incident`."""
+    try:
+        return bool(await lookup_active_sos_incident(user_id))
+    except Exception:  # noqa: BLE001 - fail closed: never grant SOS exemption on lookup error
+        return False
+
+
+async def _preempt_session(existing: Any, *, reason: str = "preempted_by_sos") -> None:
+    """Cleanly close a stale non-SOS session preempted by a server-verified active SOS."""
+    try:
+        preempt_fn = getattr(existing, "preempt", None)
+        if callable(preempt_fn):
+            await preempt_fn(code=protocol.CLOSE_REPLACED, reason=reason)
+            return
+        close_fn = getattr(existing, "_close", None) or getattr(existing, "close", None)
+        if callable(close_fn):
+            result = close_fn(protocol.CLOSE_REPLACED, reason)
+            if asyncio.iscoroutine(result):
+                await result
+    except Exception:  # noqa: BLE001 - stale session cleanup must never block an active SOS
+        logger.warning("one_voice.sos_preempt_close_failed reason=%s", reason)
+
+
 @router.post("/sessions", response_model=VoiceSessionResponse)
 @hub_content_inline("voice_session")
 @limiter.limit(RateLimits.AGENT_CHAT)
@@ -249,6 +294,59 @@ async def mint_voice_session(
     except ValueError:
         raise HTTPException(status_code=422, detail={"code": "CONVERSATION_ID_INVALID"}) from None
     await _require_shared_live_hosting(user_id, "voice_session")
+    # Strictly server-derived SOS state (never trust client payload.emergency).
+    # Checked BEFORE the single-session lock so a real active SOS preempts a stale tab.
+    sos_exempt = await _resolve_server_sos_exempt(user_id)
+    stale_session: Any | None = None
+    async with _active_lock:
+        existing = _active_sessions.get(user_id)
+        if existing is not None:
+            if sos_exempt and not bool(getattr(existing, "is_sos_exempt", False)):
+                stale_session = _active_sessions.pop(user_id)
+            else:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": ONE_VOICE_ALREADY_ACTIVE_CODE,
+                        "message": (
+                            "A Live Voice session is already active on another tab or device. "
+                            "End it before starting a new one."
+                        ),
+                    },
+                )
+    if stale_session is not None:
+        usage_svc = get_usage_allowance_service()
+        stale_sid = str(getattr(stale_session, "session_id", "") or "").strip()
+        if stale_sid:
+            usage_svc.release_voice_socket(user_id, stale_sid)
+        else:
+            usage_svc.force_release_voice_socket(user_id)
+        await _preempt_session(stale_session, reason="preempted_by_sos")
+    if not sos_exempt and UsageConfig.from_environment().enforcement_mode == "enforce":
+        usage_svc = get_usage_allowance_service()
+        try:
+            status = await usage_svc.get_allowance_status(user_id)
+        except Exception:  # noqa: BLE001 - missing tables/storage faults must not 500 voice
+            logger.warning("one_voice.sessions.allowance_check_failed")
+            status = {}
+        if status.get("highDemandActive"):
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": ONE_HIGH_DEMAND_CODE,
+                    "message": HIGH_DEMAND_PUBLIC_MESSAGE,
+                    "retryable": True,
+                },
+            )
+        if status.get("exhausted"):
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "code": ONE_ALLOWANCE_EXHAUSTED_CODE,
+                    "message": ALLOWANCE_EXHAUSTED_PUBLIC_MESSAGE,
+                    "retryable": False,
+                },
+            )
     session_id = uuid.uuid4().hex
     try:
         ticket, expires_at = issue_ticket(
@@ -381,7 +479,10 @@ def _origin_allowed(websocket: WebSocket) -> bool:
 
 @router.websocket("/live")
 @hub_content_inline("voice_live")
-async def voice_live(websocket: WebSocket, ticket: str = Query(default="")) -> None:
+async def voice_live(
+    websocket: WebSocket,
+    ticket: str = Query(default=""),
+) -> None:
     await websocket.accept()
     try:
         config = OneVoiceLiveConfig.from_environment()
@@ -421,25 +522,83 @@ async def voice_live(websocket: WebSocket, ticket: str = Query(default="")) -> N
         await websocket.close(code=protocol.CLOSE_DISABLED)
         return
 
-    session = VoiceSession(
-        transport=_WebSocketTransport(websocket),
-        config=config,
-        claims=claims,
-        verify_auth=verify_voice_auth,
-        live_factory=_live_factory(config),
-    )
+    # Strictly server-derived SOS state (never accepts client query parameters).
+    # Evaluated BEFORE allowance, spillover, and single-session checks.
+    sos_exempt = await _resolve_server_sos_exempt(claims.user_id)
+    usage_svc = get_usage_allowance_service()
+    if not sos_exempt and UsageConfig.from_environment().enforcement_mode == "enforce":
+        try:
+            allowance = await usage_svc.get_allowance_status(claims.user_id)
+        except Exception:  # noqa: BLE001 - missing tables/storage faults must not block voice
+            logger.warning("one_voice.live.allowance_check_failed")
+            allowance = {}
+        if allowance.get("highDemandActive"):
+            await websocket.send_json(
+                protocol.error(ONE_HIGH_DEMAND_CODE, HIGH_DEMAND_PUBLIC_MESSAGE)
+            )
+            await websocket.close(code=protocol.CLOSE_HIGH_DEMAND)
+            return
+        if allowance.get("exhausted"):
+            await websocket.send_json(
+                protocol.error(ONE_ALLOWANCE_EXHAUSTED_CODE, ALLOWANCE_EXHAUSTED_PUBLIC_MESSAGE)
+            )
+            await websocket.close(code=protocol.CLOSE_ALLOWANCE_EXHAUSTED)
+            return
+
+    session_id = str(getattr(claims, "session_id", "") or "").strip() or uuid.uuid4().hex
+    session_kwargs: dict[str, Any] = {
+        "transport": _WebSocketTransport(websocket),
+        "config": config,
+        "claims": claims,
+        "verify_auth": verify_voice_auth,
+        "live_factory": _live_factory(config),
+    }
+    if sos_exempt:
+        session_kwargs["sos_exempt"] = True
+    session = VoiceSession(**session_kwargs)
+    acquired_lease = False
+    stale_session: Any | None = None
     async with _active_lock:
-        if (
-            len(_active_sessions) >= config.max_sessions_per_instance
-            and claims.user_id not in _active_sessions
-        ):
+        existing = _active_sessions.get(claims.user_id)
+        if existing is not None:
+            if sos_exempt and not bool(getattr(existing, "is_sos_exempt", False)):
+                stale_session = _active_sessions.pop(claims.user_id)
+            else:
+                await websocket.send_json(
+                    protocol.error(
+                        ONE_VOICE_ALREADY_ACTIVE_CODE,
+                        (
+                            "A Live Voice session is already active on another tab or device. "
+                            "End it before starting a new one."
+                        ),
+                    )
+                )
+                await websocket.close(code=protocol.CLOSE_CONCURRENT_SESSION)
+                return
+        if not sos_exempt and len(_active_sessions) >= config.max_sessions_per_instance:
             await websocket.send_json(protocol.error("capacity", "Voice is busy right now."))
             await websocket.close(code=protocol.CLOSE_CAPACITY)
             return
-        previous = _active_sessions.get(claims.user_id)
+        if not usage_svc.acquire_voice_socket(
+            claims.user_id,
+            session_id,
+            force_preempt=sos_exempt,
+        ):
+            await websocket.send_json(
+                protocol.error(
+                    ONE_VOICE_ALREADY_ACTIVE_CODE,
+                    (
+                        "A Live Voice session is already active on another tab or device. "
+                        "End it before starting a new one."
+                    ),
+                )
+            )
+            await websocket.close(code=protocol.CLOSE_CONCURRENT_SESSION)
+            return
+        acquired_lease = True
         _active_sessions[claims.user_id] = session
-    if previous is not None:
-        await previous._close(protocol.CLOSE_REPLACED, "replaced")
+    if stale_session is not None:
+        await _preempt_session(stale_session, reason="preempted_by_sos")
     try:
         # ContextVars follow VoiceSession's child tasks, including tool narration,
         # without changing the process-wide project used by unrelated chat turns.
@@ -459,6 +618,8 @@ async def voice_live(websocket: WebSocket, ticket: str = Query(default="")) -> N
         async with _active_lock:
             if _active_sessions.get(claims.user_id) is session:
                 _active_sessions.pop(claims.user_id, None)
+        if acquired_lease:
+            usage_svc.release_voice_socket(claims.user_id, session_id)
 
 
 # --------------------------------------------------------------------------

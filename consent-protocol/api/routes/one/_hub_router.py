@@ -99,6 +99,7 @@ from .scheduled_mail_drain import router as scheduled_mail_drain_router
 from .shared_files import router as shared_files_router
 from .source_journal import router as source_journal_router
 from .todo_suggestions import router as todo_suggestions_router
+from .usage import router as usage_router
 from .voice import router as voice_router
 from .wallet_card_access import router as wallet_card_access_router
 from .webauthn import router as webauthn_router
@@ -212,6 +213,7 @@ router.include_router(runtime_providers_router)
 # Hub-only, beside the GCP one-click routes: Connect Azure (byoc-azure.md).
 router.include_router(byoc_azure_router)
 router.include_router(webauthn_router)
+router.include_router(usage_router)
 router.include_router(voice_router)
 
 # Shared ciphertext library; the private pod Files runtime is never mounted here.

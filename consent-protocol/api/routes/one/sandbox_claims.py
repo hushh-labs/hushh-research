@@ -7,18 +7,42 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.middleware import require_firebase_auth
 from api.middlewares.rate_limit import RateLimits, limiter
 from hushh_mcp.runtime_settings import personal_agent_enabled
+from hushh_mcp.services.actor_identity_service import ActorIdentityService
 from hushh_mcp.services.agent_sandbox.hub_sandbox_router import HubSandboxSessionRouter
 from hushh_mcp.services.agent_sandbox.lease_manager import SandboxAdmissionError
+from hushh_mcp.services.one_usage_allowance_service import (
+    PhoneVerificationRequiredError,
+    UsageConfig,
+    require_verified_unique_phone,
+)
+from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
 
 router = APIRouter(prefix="/api/one/sandbox/claims", tags=["personal-agent"])
 
 _DEFAULT_ROUTER: HubSandboxSessionRouter | None = None
+_EXISTING_OWNER_AGENT_STATUSES = frozenset(
+    {"provisioned", "connecting", "provisioning", "migrating", "reaped"}
+)
+
+
+async def _user_has_existing_provisioned_agent(user_id: str) -> bool:
+    """Return True when ``user_id`` already owns a provisioned Private Agent."""
+    if not str(user_id or "").strip():
+        return False
+    try:
+        row = await PersonalAgentRegistryRepo().get(user_id)
+    except Exception:  # noqa: BLE001 - registry read failure treats caller as new
+        return False
+    if not isinstance(row, dict):
+        return False
+    status = str(row.get("status") or "").strip().lower()
+    return status in _EXISTING_OWNER_AGENT_STATUSES
 
 
 class SandboxClaimRequest(BaseModel):
@@ -78,11 +102,30 @@ def get_hub_sandbox_router() -> HubSandboxSessionRouter:
 @limiter.limit(RateLimits.AGENT_CHAT)
 async def create_sandbox_claim(
     request: Request,
+    response: Response,
     payload: SandboxClaimRequest,
     user_id: str = Depends(require_firebase_auth),
 ) -> dict[str, Any]:
-    """Claim one untouched virgin sandbox lease after quota/invite checks."""
+    """Claim one untouched virgin sandbox lease after verified-phone and quota checks.
+
+    Phone gating applies ONLY to users without an existing provisioned Private Agent.
+    Existing agent owners without a verified phone are never locked out of waking or
+    claiming their agent; they receive a non-blocking soft verification prompt instead.
+    """
     _require_sandbox_pool_enabled()
+    phone_verification_recommended = False
+    if UsageConfig.from_environment().phone_gate_enabled:
+        existing_owner = await _user_has_existing_provisioned_agent(user_id)
+        try:
+            await require_verified_unique_phone(user_id, identity_service=ActorIdentityService())
+        except PhoneVerificationRequiredError as exc:
+            if existing_owner:
+                phone_verification_recommended = True
+            else:
+                raise HTTPException(
+                    status_code=exc.status_code,
+                    detail={"code": exc.code, "message": exc.message},
+                ) from None
     hub_router = get_hub_sandbox_router()
     try:
         session = hub_router.allocate_turn_sandbox(
@@ -98,7 +141,11 @@ async def create_sandbox_claim(
             status_code=exc.status,
             detail={"code": exc.code, "message": str(exc)},
         ) from None
-    return dict(session.to_public_dict())
+    result = dict(session.to_public_dict())
+    if phone_verification_recommended:
+        response.headers["X-Hussh-Phone-Verification-Recommended"] = "true"
+        result["phone_verification_recommended"] = True
+    return result
 
 
 @router.get("/{lease_id}")
