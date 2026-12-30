@@ -395,6 +395,17 @@ Gated by `WORKOS_SSO_ENABLED` (default off). While off, every sign-in route answ
 
 The custom token carries exactly `auth_provider=workos` and `workos_org_id`. The browser must compare the returned `state` to the value it stored before redirecting, then pass it back to the exchange.
 
+### Desktop app sign-in (flagged)
+
+Gated by `DESKTOP_SIGN_IN_ENABLED` (default off, on in Dev). While off, both routes answer `404`. The desktop app keeps a PKCE verifier, opens `/desktop/sign-in` in the person's browser and listens on `127.0.0.1` for the one-time code. Both routes are rate limited per client IP.
+
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| POST | `/api/auth/desktop/approve` | Firebase (current, revocation-checked) | `{code_challenge}` (S256) returns `{code, expires_at}` (milliseconds). The code lasts two minutes and only its hash is stored, in `trusted_device_authorizations`. Phone, review, trusted-device, desktop and organization sessions are refused with `403`. |
+| POST | `/api/auth/desktop/exchange` | None (one-time code + PKCE verifier) | `{code, code_verifier}` returns `{custom_token}`. A wrong verifier does not use the code. A used, expired or unknown code, or an account signed out everywhere or disabled since approval, returns `400 DESKTOP_SIGN_IN_EXPIRED`. |
+
+The custom token carries the account and lane binding plus `desktop_session=true`. That session is an ordinary sign-in and may enroll its own installation, but it cannot approve a trusted device or another desktop sign-in (`403 DESKTOP_SESSION_BROWSER_APPROVAL_REQUIRED`).
+
 ### Chat push device registration
 
 `POST /api/notifications/register` uses Firebase authentication and verifies the

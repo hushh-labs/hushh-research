@@ -579,6 +579,12 @@ app.include_router(workos_sso.router)
 app.include_router(workos_sso.webhook_router)
 logger.info("workos_sso.routes_registered")
 
+# Desktop app sign-in: /api/auth/desktop/*. Gated by DESKTOP_SIGN_IN_ENABLED;
+# when off both routes answer 404, so registering unconditionally is safe.
+from api.routes import desktop_sign_in  # noqa: E402
+
+app.include_router(desktop_sign_in.router)
+
 # White Pages public lookup: unauthenticated, rate-limited; returns only verified
 # claims and the titles/prices of their for-sale packets.
 from api.routes import white_pages_public  # noqa: E402
