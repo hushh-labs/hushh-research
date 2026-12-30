@@ -1,6 +1,5 @@
 "use client";
 
-import { DirectCallTrigger } from "./direct-calling-provider";
 import { afterMessagePaint } from "@/lib/direct-messages/after-message-paint";
 import { extractThreadMediaLinksDocs, formatAttachmentBytes, type ThreadMediaLinksDocs } from "@/lib/direct-messages/media-links-docs";
 import { DirectMessageInboxLocationPreview } from "./direct-message-inbox-location-preview";
@@ -145,6 +144,7 @@ import {
   Copy,
   Loader2,
   MessageCircle,
+  MessageSquareText,
   Mic,
   ChevronDown,
   ChevronRight,
@@ -159,7 +159,6 @@ import {
   Send,
   Smile,
   Star,
-  Plus,
   Image as ImageIcon,
   FilePenLine,
   FileText,
@@ -4009,7 +4008,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             </div>
             <div className={styles.inboxHeaderActions}>
               {!(lane === "people" && showArchivedChats) ? (
-                <button type="button" className={cn(styles.refreshButton, styles.inboxNewChatButton)} aria-label="New chat" title="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
+                <button type="button" className={cn(styles.refreshButton, styles.inboxNewChatButton)} aria-label="New chat" title="New chat" onClick={openNewChat}><MessageSquareText className="h-[19px] w-[19px]" aria-hidden="true" /></button>
               ) : null}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -4041,7 +4040,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => chooseLane("circles")}>
                     <UsersRound className="h-4 w-4" aria-hidden="true" />
-                    <span className="flex-1">Circles</span>
+                    <span className="flex-1">New circle</span>
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => {
@@ -4624,10 +4623,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         </button>
                       </label>
                     ) : null}
-                    <DirectCallTrigger conversationId={thread.conversation?.id ?? null}
-                      personRef={thread.peerPersonRef} peerName={selectedLabel}
-                      canCall={lane === "people" && canCompose && !recordingVoice && !blockingLayer}
-                      className={styles.headerAction ?? ""} />
                     <button
                       type="button"
                       className={styles.headerAction}
@@ -5792,6 +5787,47 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   <ChevronRight className="h-4 w-4" aria-hidden="true" />
                 </span>
               </button>
+              {contactInfoMedia.media.length + contactInfoMedia.docs.length > 0 ? (
+                <div className={styles.contactInfoMediaStrip} aria-label="Recent shared media and documents">
+                  {[
+                    ...contactInfoMedia.media.map((item) => ({ kind: "media" as const, id: item.id, item })),
+                    ...contactInfoMedia.docs.map((item) => ({ kind: "doc" as const, id: item.id, item })),
+                  ].slice(0, 4).map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      className={styles.contactInfoMediaThumb}
+                      aria-label={
+                        entry.kind === "media"
+                          ? `Open ${entry.item.attachment.name || entry.item.caption || "shared media"}`
+                          : `Jump to ${entry.item.name || "shared document"}`
+                      }
+                      onClick={() => {
+                        if (entry.kind === "media" && entry.item.attachment.kind === "photo") {
+                          setMediaGalleryTab("media");
+                          setMediaGalleryDirectItem({ messageId: entry.item.messageId, previewUrl: null });
+                          setMediaGalleryOpen(true);
+                          return;
+                        }
+                        if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+                          setContactInfoOpen(false);
+                        }
+                        void jumpToOriginal(entry.item.messageId);
+                      }}
+                    >
+                      {entry.kind === "media" ? (
+                        <span className={styles.contactInfoDocThumb} aria-hidden="true">
+                          {entry.item.attachment.kind === "video" ? <Play className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}
+                        </span>
+                      ) : (
+                        <span className={styles.contactInfoDocThumb} aria-hidden="true">
+                          <FileText className="h-4 w-4" />
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <SegmentedTabs
                 tabSetId="contact-info-shared"
                 variant="compact"

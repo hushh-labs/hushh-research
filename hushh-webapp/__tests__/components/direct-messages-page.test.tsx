@@ -2401,7 +2401,7 @@ describe("DirectMessagesPage", () => {
     expect(search).toHaveFocus();
     expect(list.scrollTo).toHaveBeenCalledTimes(5);
 
-    expect(screen.getByRole("button", { name: "Start voice call" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Start voice call" })).toBeNull();
     expect(mocks.router.push).not.toHaveBeenCalled();
     fireEvent.keyDown(search, { key: "Escape" });
     expect(list.querySelector("mark")).toBeNull();

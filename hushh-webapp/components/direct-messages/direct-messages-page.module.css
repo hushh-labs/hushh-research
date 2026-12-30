@@ -3402,6 +3402,49 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
 .page[data-theme="dark"] .contactInfoSectionMeta {
   color: #b5bac4;
 }
+.contactInfoAvatar {
+  width: 96px !important;
+  height: 96px !important;
+}
+.contactInfoMediaStrip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+.contactInfoMediaThumb {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--chat-line);
+  background: var(--chat-surface-2);
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.contactInfoMediaPlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.3);
+  color: #ffffff;
+  font-size: 14px;
+}
+.contactInfoDocThumb {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--chat-blue-tint);
+  color: var(--chat-accent-ink);
+}
 .contactInfoBody > * {
   flex-shrink: 0;
 }
