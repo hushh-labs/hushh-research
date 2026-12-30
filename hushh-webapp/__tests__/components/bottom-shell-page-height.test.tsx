@@ -5,6 +5,7 @@ vi.mock("@/components/navbar", () => ({ Navbar: () => <nav /> }));
 vi.mock("@/components/agent/native-agent-dock", () => ({ NativeAgentDock: () => null, useNativeDockFrame: () => null }));
 vi.mock("@/components/agent/agent-bar", () => ({ AgentBar: () => <div /> }));
 
+import { createRootShellMirror } from "@/lib/navigation/root-shell-mirror";
 import { AppBottomShell } from "@/components/app-ui/app-bottom-shell";
 
 let height = 110;
@@ -57,8 +58,20 @@ it("leaves the page alone while Chat's message box grows, tells the notices, and
   expect(published(getByTestId("notices"))).toBe("181px");
 });
 
-it("still publishes every size where the page itself makes room", () => {
+it("updates page clearance without making the returning tab rewrite the root mask height", () => {
+  const mirror = createRootShellMirror(root);
+  const apply = () => mirror.apply(
+    (key) => key === "--bottom-chrome-full-height"
+      ? "calc(var(--app-bottom-shell-height) + var(--bottom-chrome-fade-overscan))"
+      : "",
+    { appShellOffsetMode: "normal", appShellRouteLayout: "standard", appTopShellProfile: "bar" },
+  );
   render(<AppBottomShell model={{ navigationHidden: false, agentBarHidden: false }} />);
+  apply();
+  const write = vi.spyOn(root.style, "setProperty");
   grow(157);
   expect(published(root)).toBe("157px");
+  expect(apply()).toBe(0);
+  expect(write).toHaveBeenCalledTimes(1);
+  mirror.restore();
 });

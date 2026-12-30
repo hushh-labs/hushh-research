@@ -193,13 +193,6 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       ) {
         root.style.setProperty("--bottom-nav-travel", navigationTravel);
       }
-      const fullHeight = `calc(${height} + var(--bottom-chrome-fade-overscan))`;
-      if (!keepPage && root.style.getPropertyValue("--bottom-chrome-full-height") !== fullHeight) {
-        root.style.setProperty(
-          "--bottom-chrome-full-height",
-          fullHeight,
-        );
-      }
     };
 
     let measuredInChat = false;
