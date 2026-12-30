@@ -158,7 +158,7 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     }
   });
 
-  it("stacks inert peers without collapsing them and yields the viewport to other routes", async () => {
+  it("stacks hidden peers without collapsing them and yields the viewport to other routes", async () => {
     const deck = (activeSlot: "chat" | "feed" | null) => (
       <RetainedPrimaryTabDeck
         enabled
@@ -178,7 +178,7 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       pointerEvents: "none",
       contain: "strict",
     });
-    for (const attr of ["hidden", "inert", "aria-hidden"]) {
+    for (const attr of ["hidden", "aria-hidden"]) {
       expect(chat).toHaveAttribute(attr);
       expect(feed).not.toHaveAttribute(attr);
     }
@@ -199,7 +199,38 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     expect(screen.getByRole("button", { name: "Mutate draft" })).toBeVisible();
   });
 
-  it("covers a tab while it slides away, takes its focus, and makes it inert once hidden", async () => {
+  it("keeps sleeping tabs out of keyboard traversal without rewriting inert on warm returns", async () => {
+    const deck = (activeSlot: "chat" | "dashboard" | "feed" | null) => (
+      <RetainedPrimaryTabDeck enabled activeSlot={activeSlot} showNotificationPermissionDialog={false} />
+    );
+    const view = render(deck("chat"));
+    const draft = await screen.findByRole("button", { name: "Mutate draft" });
+    view.rerender(deck("dashboard"));
+    await screen.findByTestId("retained-one-surface");
+    view.rerender(deck("feed"));
+    const feed = await screen.findByTestId("retained-feed-surface");
+    feed.tabIndex = 0;
+    const changes: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => changes.push(...records));
+    observer.observe(view.container, { subtree: true, attributeFilter: ["inert"] });
+    try {
+      for (const slot of ["chat", "dashboard", null] as const) {
+        view.rerender(deck(slot));
+        view.rerender(deck("feed"));
+        expect(draft.closest("[data-retained-tab-sheet]")).toHaveStyle({ display: "none" });
+        feed.focus();
+        act(() => { feed.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })); });
+        expect(feed).toHaveFocus();
+      }
+      expect(changes.length + observer.takeRecords().length).toBe(0);
+      act(() => draft.focus());
+      expect(draft).not.toHaveFocus();
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it("covers a departing tab and blocks keyboard focus before traversal", async () => {
     const real = window.matchMedia;
     window.matchMedia = ((query: string) => ({
       matches: query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {},
@@ -258,11 +289,12 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       view.rerender(deck("chat"));
       expect(chat).not.toHaveAttribute("inert");
       view.rerender(deck("feed"));
-      await waitFor(() => expect(chat).toHaveAttribute("inert"));
+      await waitFor(() => expect(chat.style.getPropertyValue("--kb-height")).toBe("0px"));
+      expect(chat).not.toHaveAttribute("inert");
       view.rerender(deck(null));
       expect(sheet.style.display).toBe("none");
       expect(sheet.style.getPropertyPriority("display")).toBe("important");
-      expect(chat).toHaveAttribute("inert");
+      expect(chat).not.toHaveAttribute("inert");
       view.rerender(deck("chat"));
       expect(sheet.style.display).toBe("");
       expect(chat.style.getPropertyValue("--kb-height")).toBe("");
@@ -270,7 +302,7 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
   });
 
   it.each(["native-ios", "native-android"] as const)(
-    "defers inert on the suspended tab across full-page Finance round-trips on %s until Tab is pressed",
+    "isolates keyboard focus only on the pane revealed beneath Finance on %s",
     async (platformClass) => {
       document.documentElement.classList.add(platformClass);
       const deck = (activeSlot: "chat" | "dashboard" | null) => (
@@ -306,24 +338,22 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         expect(document.activeElement).not.toBe(dashboardFocusTarget);
         act(() => dashboardFocusTarget.focus());
         expect(document.activeElement).not.toBe(dashboardFocusTarget);
-        if (platformClass === "native-android") {
-          // Sibling already-inactive tabs keep inert unchanged (zero churn).
-          expect(chat).toHaveAttribute("inert");
-        }
-
-        // Back from Finance -> Dashboard: inert was never added, so returning
-        // performs zero inert attribute transitions.
+        expect(chat).not.toHaveAttribute("inert");
         view.rerender(deck("dashboard"));
         expect(dashboard).not.toHaveAttribute("inert");
         expect(dashboard).not.toHaveAttribute("hidden");
 
-        // Entering Finance again and pressing Tab snaps inert synchronously.
         view.rerender(deck(null));
-        expect(dashboard).not.toHaveAttribute("inert");
+        // page-slide.ts can reveal a different tab without a React commit.
+        chat.dataset.pageSlideUnder = "chat";
         act(() => {
           document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
         });
-        expect(dashboard).toHaveAttribute("inert");
+        expect(chat).toHaveAttribute("inert");
+        expect(dashboard).not.toHaveAttribute("inert");
+        delete chat.dataset.pageSlideUnder;
+        view.rerender(deck("chat"));
+        expect(chat).not.toHaveAttribute("inert");
         expect(draft).toBeInTheDocument();
         view.unmount();
       } finally {
