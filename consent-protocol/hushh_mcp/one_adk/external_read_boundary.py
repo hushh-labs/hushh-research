@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -221,6 +222,43 @@ MESSAGE_READ_TOOLS = frozenset(
 # task"), so these do not end the turn's tools. They only end the turn's right to act with
 # no card. Saved chat redacts their results too.
 OUTSIDE_TEXT_TOOLS = frozenset({"files", "google_search", "finance", "get_ticker_news"})
+
+# A run of 8 or more digits in an outbound search request is treated as a structured
+# private identifier (an account number, a routing number, a card number, and the
+# like). An ordinary public figure (a contribution limit, a tax bracket) never needs
+# this many consecutive digits, so this check has no legitimate false positives for
+# the public-figure lookups this tool exists for.
+_STRUCTURED_IDENTIFIER_PATTERN = re.compile(r"\d[\d\s-]{7,}\d")
+# Only the AgentTool call that leaves the process. A model's own analysis text,
+# sent back to the person rather than out to search, is unaffected.
+_OUTBOUND_SEARCH_TOOLS = frozenset({"google_search"})
+
+
+def blocked_for_structured_identifier_in_search(tool: Any, args: Mapping[str, Any]) -> dict | None:
+    """Block a google_search call whose request carries a structured private
+    identifier (an account number, a routing number, and the like).
+
+    This is a code-level backstop, not a judgment call: it cannot tell a private
+    dollar figure (a balance) from a public one (a contribution limit), since
+    both are just numbers with no distinguishing shape. It only catches an
+    identifier long and digit-dense enough that no legitimate public lookup
+    needs it, matching the one piece of this rule a plain pattern can enforce.
+    """
+    if getattr(tool, "name", "") not in _OUTBOUND_SEARCH_TOOLS:
+        return None
+    request_text = args.get("request")
+    if not isinstance(request_text, str):
+        return None
+    if _STRUCTURED_IDENTIFIER_PATTERN.search(request_text):
+        return {
+            "status": "blocked",
+            "reason": "private_identifier_in_search_request",
+            "message": (
+                "This looks like it carries a private account or identifier number. "
+                "Answer from the owner's own authorized record instead of searching for it."
+            ),
+        }
+    return None
 
 
 _OWNER_AVAILABILITY_READ_TOOLS = frozenset(
@@ -973,6 +1011,9 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
 
     if scheduled_finish_tool(tool, tool_context):
         return None
+    blocked_identifier = blocked_for_structured_identifier_in_search(tool, args)
+    if blocked_identifier:
+        return blocked_identifier
     if getattr(tool, "name", "") in OUTSIDE_TEXT_TOOLS:
         # Before dispatch, so a call made beside it cannot act first.
         tool_context.state[STATE_OUTSIDE_TEXT] = getattr(tool_context, "invocation_id", None)
