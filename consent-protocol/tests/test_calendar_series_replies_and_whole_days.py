@@ -16,6 +16,7 @@ from hushh_mcp.services.calendar_holds import CalendarHoldService, at_held_time,
 from hushh_mcp.services.calendar_invitation_review import (
     digest,
     event_mail_ref,
+    review_invitations,
     review_ref,
     series_review,
 )
@@ -137,6 +138,7 @@ class _Google:
     def __init__(self):
         self.mine, self.etag, self.patches, self.told = {"responseStatus": "needsAction"}, 1, [], []
         self.fails, self.listed, self.series_etag = None, None, None
+        self.series_answer, self.cancelled = None, False
 
     async def __call__(self, **kw):
         target = kw["path"].split("/")[-1]
@@ -155,7 +157,18 @@ class _Google:
             "etag": self.series_etag
             if self.series_etag and target.startswith("s")
             else f"v{self.etag}",
-            "attendees": [{"email": EMAIL, **self.mine}],
+            "status": "cancelled" if self.cancelled else "confirmed",
+            "attendees": [
+                {
+                    "email": EMAIL,
+                    **self.mine,
+                    **(
+                        {"responseStatus": self.series_answer}
+                        if self.series_answer and target.startswith("s")
+                        else {}
+                    ),
+                }
+            ],
             **(
                 {"recurrence": ["RRULE:FREQ=DAILY"]}
                 if target.startswith("s")
@@ -166,23 +179,34 @@ class _Google:
 
 def _replies(google):
     """One card and its door, on a calendar that remembers what was written to it."""
-    event = _series()
-    event["review_ref"] = review_ref(event)
-    schedule = _calendar([event], [])
+    schedule = _calendar([], [])
     schedule.calendar._request = google
+    schedule.calendar._check_read_binding = AsyncMock()
     log = _Log()
 
+    async def snapshot():
+        state = google.mine["responseStatus"]
+        event = _series(
+            title="Standup",
+            start={"dateTime": WINDOW["start_at"]},
+            end={"dateTime": WINDOW["end_at"]},
+            etag=google.listed or f"v{google.etag}",
+            response_status=state,
+        )
+        for key in ("review_ref", "review_revision", "series_available", "master_revision"):
+            event.pop(key)
+        schedule.calendar.get_event = AsyncMock(
+            return_value={
+                "id": "s1",
+                "etag": event["etag"],
+                "recurrence": ["RRULE:FREQ=DAILY"],
+                "attendees": [{"email": EMAIL, "response_status": state}],
+            }
+        )
+        return await review_invitations(schedule, _snapshot(event), "person", BINDING)
+
     async def ask(row, card, **over):
-        fresh = {
-            **event,
-            "etag": google.listed or f"v{google.etag}",
-            "response_status": google.mine["responseStatus"],
-        }
-        if fresh["response_status"] != "needsAction":
-            # An answered invitation is listed without its review.
-            for key in ("review_ref", "review_revision", "series_available", "master_revision"):
-                fresh.pop(key)
-        schedule.invitations.return_value = _snapshot(fresh)
+        schedule.invitations.return_value = await snapshot()
         reply = {**row, "response": "declined", "scope": "series", **over}
         request = doors.InvitationBatch(
             **WINDOW, card=card, chat="calendar-invitations", items=[reply]
@@ -191,52 +215,63 @@ def _replies(google):
         return done["results"][0]
 
     async def card():
-        review = await series_review(schedule, "person", "default", _snapshot(event))
+        fresh = await snapshot()
+        assert fresh["pending_count"] == int(google.mine["responseStatus"] == "needsAction")
+        review = await series_review(schedule, "person", "default", fresh)
         return review["rows"][0], review["card"]
 
     return ask, card, log
 
 
 @pytest.mark.parametrize("scope", ["series", "instance"])
-async def test_undo_takes_a_reply_back_once_and_the_organizer_hears_of_it(scope):
+@pytest.mark.parametrize("answer", ["accepted", "declined", "tentative"])
+async def test_a_sent_card_cannot_reopen_a_reply_or_undo_it(scope, answer):
     google = _Google()
     ask, card, log = _replies(google)
     row, name = await card()
-    sent = await ask(row, name, scope=scope, note="Clashes with school run")
-    assert sent["status"] == "declined" and sent["undo_until"] == int(name.split(".")[0]) + 1800
-    assert google.mine == {"responseStatus": "declined", "comment": "Clashes with school run"}
-
-    undone = await ask(row, name, scope=scope, response="needsAction", attempt=1)
-    assert undone["status"] == "needsAction" and undone["undoes"] == "declined"
-    assert "undo_until" not in undone
-    # The note went with the answer, and whoever heard of the answer hears of this too.
-    assert google.mine == {"responseStatus": "needsAction", "comment": ""}
-    assert google.patches == ["s1" if scope == "series" else "i1"] * 2
-    assert google.told == ["all", "all"]
-    # A second tap, late or repeated, is the same Undo.
-    assert await ask(row, name, scope=scope, response="needsAction", attempt=1) == undone
-    assert len(google.patches) == 2
+    sent = await ask(row, name, scope=scope, response=answer, note="Thanks")
+    assert sent["status"] == answer and "undo_until" not in sent
+    with pytest.raises(batch.ReviewRefused) as refused:
+        await ask(row, name, scope=scope, response="needsAction", attempt=1)
+    assert refused.value.status == 409
+    assert await ask(row, name, scope=scope, response="accepted", attempt=1) == sent
+    assert google.mine == {"responseStatus": answer, "comment": "Thanks"}
+    assert google.patches == ["s1" if scope == "series" else "i1"] and google.told == ["all"]
     view = doors.InvitationList(**WINDOW, review_card=name, review_chat="calendar-invitations")
     (kept,) = await batch.restore_receipts(log, "person", view, [])
-    assert kept == undone
+    assert kept == sent
 
 
-async def test_undo_only_takes_back_the_reply_this_card_gave():
+@pytest.mark.parametrize("scope", ["series", "instance"])
+@pytest.mark.parametrize("answer", ["accepted", "declined"])
+async def test_a_fresh_maybe_review_can_finalize_only_the_requested_scope(scope, answer):
     google = _Google()
     ask, card, _ = _replies(google)
     row, name = await card()
-    # Nothing was answered yet, so there is nothing to take back.
-    with pytest.raises(batch.ReviewRefused):
-        await ask(row, name, response="needsAction")
-    await ask(row, name)
-    # The other scope is not what was answered.
-    other = await ask(row, name, scope="instance", response="needsAction", attempt=1)
-    assert other["status"] == "declined"
-    # The owner has answered differently in Google since. That answer stays.
-    google.mine, google.etag = {"responseStatus": "accepted"}, 9
-    late = await ask(row, name, response="needsAction", attempt=1)
-    assert late["status"] == "changed" and google.mine == {"responseStatus": "accepted"}
-    assert google.patches == ["s1"]
+    assert (await ask(row, name, response="tentative"))["status"] == "tentative"
+    fresh, second = await card()
+    assert fresh["revision"] != row["revision"]
+    assert (await ask(fresh, second, response="tentative"))["status"] == "changed"
+    fresh, third = await card()
+    assert (await ask(fresh, third, response=answer, scope=scope))["status"] == answer
+    assert google.patches == ["s1", "s1" if scope == "series" else "i1"]
+    assert google.mine["responseStatus"] == answer
+
+
+@pytest.mark.parametrize("changed", ["series finalized", "cancelled", "answered elsewhere"])
+async def test_a_maybe_card_cannot_overwrite_a_new_answer_or_cancellation(changed):
+    google = _Google()
+    google.mine["responseStatus"] = "tentative"
+    ask, card, _ = _replies(google)
+    row, name = await card()
+    if changed == "series finalized":
+        google.series_answer = "accepted"
+    elif changed == "cancelled":
+        google.cancelled = True
+    else:
+        google.mine["responseStatus"] = "accepted"
+    assert (await ask(row, name))["status"] == "changed"
+    assert not google.patches
 
 
 @pytest.mark.parametrize("changed", ["the event", "its series"])
@@ -253,26 +288,23 @@ async def test_a_reply_never_lands_on_an_event_changed_since_the_list_was_read(c
     assert google.patches == []
 
 
-async def test_an_undo_google_refused_keeps_the_reply_and_can_be_tried_again(monkeypatch):
+async def test_a_failed_final_reply_can_be_retried_before_the_review_expires(monkeypatch):
     google = _Google()
+    google.mine["responseStatus"] = "tentative"
     ask, card, _ = _replies(google)
     row, name = await card()
-    await ask(row, name)
     google.fails = GoogleConnectionError("Busy", status_code=429)
-    failed = await ask(row, name, response="needsAction", attempt=1)
-    assert (failed["status"], failed["undoes"]) == ("failed", "declined") and failed["undo_until"]
+    failed = await ask(row, name)
+    assert failed["status"] == "failed" and "undo_until" not in failed
+    assert google.mine["responseStatus"] == "tentative"
     google.fails = None
-    # A refused Undo opens the way for another Undo, never for a different answer.
-    assert (await ask(row, name, response="accepted", attempt=2))["status"] == "failed"
-    assert google.mine["responseStatus"] == "declined"
-    # Half an hour after the card was made it is over.
     now = batch.time.time
     monkeypatch.setattr(batch.time, "time", lambda: now() + 1801)
     with pytest.raises(batch.ReviewRefused):
-        await ask(row, name, response="needsAction", attempt=2)
+        await ask(row, name, attempt=1)
     monkeypatch.setattr(batch.time, "time", now)
-    assert (await ask(row, name, response="needsAction", attempt=2))["status"] == "needsAction"
-    assert google.mine["responseStatus"] == "needsAction"
+    assert (await ask(row, name, attempt=1))["status"] == "declined"
+    assert google.patches == ["s1", "s1"]
 
 
 @pytest.mark.parametrize(
@@ -284,7 +316,7 @@ async def test_an_undo_google_refused_keeps_the_reply_and_can_be_tried_again(mon
         {"review_revision": None},
     ],
 )
-async def test_nothing_but_a_pending_series_the_owner_can_answer_is_signed(change):
+async def test_only_an_answerable_verified_series_is_signed(change):
     schedule = _calendar([], [])
     assert await series_review(schedule, "person", "default", _snapshot(_series(**change))) is None
     # A list with no series never asks for the login again.
@@ -305,7 +337,7 @@ async def test_an_invitation_to_one_date_is_signed_for_the_inbox_and_answered_on
     asked = doors.InvitationBatch(**WINDOW, card=review["card"], chat=review["chat"], items=[reply])
     log = _Log()
     first = await batch.execute(log, "person", asked, schedule, AsyncMock())
-    assert first["results"][0]["status"] == "accepted" and first["results"][0]["undo_until"]
+    assert first["results"][0]["status"] == "accepted" and "undo_until" not in first["results"][0]
     # A second tap, or the same request sent again, writes nothing more.
     assert await batch.execute(log, "person", asked, schedule, AsyncMock()) == first
     assert writes == ["once"]
