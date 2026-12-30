@@ -9,6 +9,7 @@ import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { forgetFeedDeviceState } from "@/lib/feed/feed-clear-watermark";
 import { forgetFeedPageBackfillState } from "@/lib/feed/feed-page-backfill";
 import { forgetVaultLoginCards } from "@/lib/secrets/login-card-memory";
+import { forgetLoginCardPrefills } from "@/lib/secrets/login-chat-offer";
 import { forgetLocationOnboarding } from "@/lib/one-location/onboarding-storage";
 import { forgetLocationMemory } from "@/lib/one-location/location-grant-memory";
 import { KaiNavTourLocalService } from "@/lib/services/finance-nav-tour-local-service";
@@ -78,6 +79,7 @@ export class UserLocalStateService {
     forgetFeedPageBackfillState(userId);
     // Login chat cards keep outcomes only, and even those leave with the account.
     forgetVaultLoginCards(userId);
+    forgetLoginCardPrefills();
     forgetSends(userId, { deleted: options.deleteDurableReceipts });
     const messageDraftCleanup = MessagesDraftService.clearForUser(userId);
     void messageDraftCleanup.catch(() => undefined);

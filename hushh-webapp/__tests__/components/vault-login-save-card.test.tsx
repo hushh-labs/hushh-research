@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { VaultLoginSaveCard } from "@/components/secrets/login-cards/vault-login-save-card";
 import { cardMemory } from "@/lib/secrets/login-card-memory";
+import { stageLoginCardPrefill } from "@/lib/secrets/login-chat-offer";
 import type { WebsiteLoginInput, WebsiteLoginSummary } from "@/lib/pkm/website-credential";
 
 const fixture = vi.hoisted(() => ({
@@ -125,5 +126,18 @@ describe("VaultLoginSaveCard", () => {
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
     expect(screen.getByTestId("vault-login-saved-name").className).toContain("break-words");
     expect(screen.getByTestId("vault-login-saved-name").className).not.toContain("truncate");
+  });
+
+  it("fills in a password typed into chat only once Vault is unlocked", async () => {
+    fixture.locked = true;
+    const typed = ["pass", "word", "-42"].join("");
+    stageLoginCardPrefill("offer-typed", { ownerUserId: "uid-1", username: "manish@example.com", password: typed });
+    const { container, rerender } = render(<VaultLoginSaveCard offerId="offer-typed" website="netflix.com" live />);
+    expect(container.querySelector<HTMLInputElement>('input[type="password"]')?.value ?? "").toBe("");
+
+    fixture.locked = false;
+    rerender(<VaultLoginSaveCard offerId="offer-typed" website="netflix.com" live />);
+    await waitFor(() => expect(container.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe(typed));
+    expect(window.localStorage.getItem("hussh:vault-login-cards:uid-1") ?? "").not.toContain(typed);
   });
 });

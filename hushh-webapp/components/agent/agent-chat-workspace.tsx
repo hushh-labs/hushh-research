@@ -406,6 +406,8 @@ import { SecureCardAddForm } from "@/components/wallet/secure-card-add-form";
 import { SecureCardReveal } from "@/components/wallet/secure-card-reveal";
 import walletPresentationStyles from "@/components/wallet/wallet-connect-presentation.module.css";
 import { SecretCaptureCard } from "@/components/secrets/secret-capture-card";
+import { VaultLoginSaveCard } from "@/components/secrets/login-cards/vault-login-save-card";
+import { loginOfferFromTypedText, stageLoginCardPrefill } from "@/lib/secrets/login-chat-offer";
 import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
 import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
 import { isTranscriptLayoutShift, type ScrollSample } from "@/lib/agent/transcript-layout-shift";
@@ -16185,6 +16187,27 @@ export function AgentChatWorkspace({
     onRefused?: (reason?: GuardedTurnRefusalReason) => void;
   }) => {
     const chatEpoch = chatSessionRef.current.value;
+    // A password typed into the message box stays on this device: no turn to One, no memory
+    // capture. One answers here and offers the secure save card, filled from what was typed.
+    const typedLogin = ownWords && !fromPaste && !attachments.length && !mediaAttachments.length && applicationOwnerId
+      ? loginOfferFromTypedText(typedText)
+      : null;
+    if (typedLogin && applicationOwnerId) {
+      const offerId = `chat-login:${crypto.randomUUID()}`;
+      stageLoginCardPrefill(offerId, { ownerUserId: applicationOwnerId, username: typedLogin.username, password: typedLogin.password });
+      echoTypedReply(typedLogin.shownText, "login-kept");
+      const answerId = `msg-${Date.now()}-login-card-${crypto.randomUUID()}`;
+      appendMessage({
+        id: answerId,
+        role: "assistant",
+        text: "Please don't type passwords in chat. I kept this one off the chat and out of memory. Check it below and tap Save to Vault.",
+        ...stampNow(),
+        status: "done",
+        renderAsPlainAssistantMessage: true,
+      });
+      setWalletWidgets((current) => [...current, { id: offerId, anchorMessageId: answerId, kind: "login_save", offerId, website: typedLogin.website }]);
+      return true;
+    }
     const screened = keepSecretsFromTurn([typedText, ...attachments.map((item) => item.text)]);
     // Keep the cancellation boundary for a reply that may decide a pending card.
     const reviewing = pendingAppActionsRef.current.length || pendingMcpReviewsRef.current.length ||
@@ -19174,6 +19197,8 @@ export function AgentChatWorkspace({
           </ul>
         ) : null}
       </div>
+    ) : widget.kind === "login_save" ? (
+      <VaultLoginSaveCard key={widget.id} offerId={widget.offerId} website={widget.website} live />
     ) : widget.kind === "add" ? (
       <SecureCardAddForm
         artworkEnabled={false}
