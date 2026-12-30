@@ -159,7 +159,7 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expectNoSidewaysScroll(page);
       await page.screenshot({ path: testInfo.outputPath(`1-files-${device}-${theme}.png`), fullPage: true });
 
-      // Edit Files: the Personal wiki's own Update with One chat, one tap from the files it edits.
+      // Edit Files: opens memory editing in the main Chat, one tap from the files it edits.
       const update = page.getByRole("button", { name: "Edit Files" });
       await expectInsideViewport(page, update);
       const updateBox = (await update.boundingBox())!;
@@ -295,14 +295,31 @@ for (const [device, width, height] of [["iphone", 390, 844], ["desktop", 1280, 8
       await mountBrowserFixtureModule(page, script);
       await awaitProductFont(page);
 
-      const upload = page.getByRole("button", { name: "Upload", exact: true });
+      // One row: search and one menu that holds every action.
+      const options = page.getByRole("button", { name: "Personal wiki options" });
+      // A phone shows the menu as a bottom sheet of buttons.
+      const option = (name: string) => width < 768
+        ? page.getByRole("dialog").getByRole("button", { name, exact: true })
+        : page.getByRole("menuitem", { name, exact: true });
+      const choose = async (name: string) => {
+        await options.click();
+        await option(name).click();
+      };
+      await expectInsideViewport(page, options);
+      await expectInsideViewport(page, page.getByRole("searchbox", { name: "Search your memory" }));
+      await options.click();
       for (const name of ["Update with One", "Upload", "History", "Download"])
-        await expectInsideViewport(page, page.getByRole("button", { name, exact: true }));
+        await expectInsideViewport(page, option(name));
+      await page.screenshot({ path: testInfo.outputPath(`6a-menu-${device}-${theme}.png`) });
+      await page.keyboard.press("Escape");
+      await expect(option("Upload")).toHaveCount(0);
       await page.screenshot({ path: testInfo.outputPath(`6-pages-${device}-${theme}.png`) });
 
       // A core file nobody has written opens with starter text, not bare headings.
       const soul = page.getByTestId("wiki-core-doc-soul.md");
       await expect(soul).toContainText("Starter");
+      // One quiet line under the name, on a phone too.
+      expect(Math.round((await soul.boundingBox())!.height)).toBe(60);
       await soul.click();
       const starter = page.getByRole("dialog");
       await expect(starter.getByRole("heading", { name: "Purpose" })).toBeVisible();
@@ -313,11 +330,14 @@ for (const [device, width, height] of [["iphone", 390, 844], ["desktop", 1280, 8
 
       // One writes the file up as a page. The file itself never appears.
       const chooser = page.waitForEvent("filechooser");
-      await upload.click();
+      await choose("Upload");
       await (await chooser).setFiles({ name: "garden notes.txt", mimeType: "text/plain",
         buffer: Buffer.from("raw notes: tomatoes after mar 15, balcony") });
-      await expect(page.getByText("One is writing up your file…")).toBeVisible();
-      await expect(upload).toBeDisabled();
+      await expect(page.getByText("One is writing up your file")).toBeVisible();
+      await options.click();
+      await expect(option("Upload")).toBeDisabled();
+      await page.keyboard.press("Escape");
+      await expect(option("Upload")).toHaveCount(0);
       await page.screenshot({ path: testInfo.outputPath(`7-uploading-${device}-${theme}.png`) });
       await expect(page.getByTestId("memory-notice")).toContainText("One wrote up garden notes.txt in garden-plan.md.");
       const written = page.getByTestId("memory-page-garden-plan");
@@ -336,7 +356,7 @@ for (const [device, width, height] of [["iphone", 390, 844], ["desktop", 1280, 8
       await expect(sheet).toHaveCount(0);
 
       // Older notes are listed in full before anything is added.
-      await page.getByRole("button", { name: "History", exact: true }).click();
+      await choose("History");
       const find = page.getByRole("button", { name: "Find older notes" });
       await expectInsideViewport(page, find);
       await page.screenshot({ path: testInfo.outputPath(`10-history-${device}-${theme}.png`) });

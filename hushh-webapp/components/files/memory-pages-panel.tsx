@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import { requestMemoryEdit } from "@/lib/agent/memory-edit-handoff";
 import { ROUTES } from "@/lib/navigation/routes";
 import { FilesMarkdownDocumentSheet, type FilesMarkdownDocumentTarget } from "@/components/files/files-markdown-document-sheet";
+import { ActionMenu, type ActionMenuItem } from "@/components/app-ui/action-menu";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import {
-  ChevronDown, ChevronRight, Download, FileText, FolderLock, History, Loader2, Pencil, Upload,
+  ArrowLeft, ChevronDown, ChevronRight, FileText, FolderLock, Loader2, MoreHorizontal, Search,
 } from "@/components/icons";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -14,6 +16,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { formatFileDate } from "@/lib/files/file-details";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   CORE_AGENT_MARKDOWN_META, isCoreAgentMarkdownId, isUnwrittenCoreFile, loadCoreAgentMarkdownFile,
@@ -22,7 +25,7 @@ import {
 import { memoryChangeSummary } from "@/lib/agent/memory-save-receipt";
 import { loadMemoryUploads, loadMemoryV2Revisions, peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
 import {
-  MEMORY_IMPORT_MAX_CHARS, downloadMemoryMarkdown, groupMemoryPages, memoryPageFilename, memoryPagePreview,
+  MEMORY_IMPORT_MAX_CHARS, downloadMemoryMarkdown, groupMemoryPages, memoryPageFilename,
   memoryPages, memoryPageSize, restoreMemoryRevision, searchMemoryPages, updateMemoryWithOne,
   type MemorySearchLine,
 } from "@/lib/pkm/memory-pages";
@@ -64,6 +67,104 @@ function MatchedLine({ line }: { line: MemorySearchLine }) {
     at = end;
   }
   return <>{parts}{line.text.slice(at)}</>;
+}
+
+/** The same card, row and toolbar shapes as the Files tab. */
+export const WIKI_CARD = "divide-y divide-[color:var(--app-separator)] overflow-hidden rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)]";
+export const WIKI_ROW = "flex min-h-[60px] w-full min-w-0 items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-foreground/[0.025]";
+export const WIKI_NAME = "block max-w-full break-words text-left text-one-label font-medium leading-5 text-foreground";
+export const WIKI_DETAIL = "mt-0.5 block break-words text-one-caption leading-4 tabular-nums text-muted-foreground";
+
+/** One quiet line from the parts that exist. */
+export function wikiDetail(...parts: Array<string | null | undefined>): string {
+  return parts.filter(Boolean).map((part) => part!.replace(/\.$/, "")).join(" · ");
+}
+
+/** A saved day (`2026-12-18`), written the way Files writes dates. */
+export function wikiDate(day: string | null | undefined): string | null {
+  return day ? formatFileDate(new Date(`${day.slice(0, 10)}T00:00`).getTime()) : null;
+}
+
+/** One row, as in Files: search and one menu. The path shows only inside a folder. */
+export function WikiToolbar({ searchLabel, query, onQuery, actions, folder, onUp }: {
+  searchLabel: string;
+  query: string;
+  onQuery: (query: string) => void;
+  actions: ActionMenuItem[];
+  folder: string | null;
+  onUp: () => void;
+}) {
+  return (
+    <div className="space-y-2" data-testid="wiki-toolbar">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/75" aria-hidden="true" />
+          <Input
+            role="searchbox"
+            aria-label={searchLabel}
+            placeholder="Search"
+            value={query}
+            onChange={(event) => onQuery(event.target.value)}
+            className="h-11 rounded-[14px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-4 text-[16px] shadow-none sm:text-[14px]"
+          />
+        </div>
+        <ActionMenu
+          label="Personal wiki options"
+          title="Personal wiki"
+          triggerIcon={MoreHorizontal}
+          contentClassName="[&_[role=menuitem]]:text-one-label [&_[role=menuitem]]:[@media(max-width:767px),(any-pointer:coarse)]:min-h-11"
+          items={actions}
+        />
+      </div>
+      {folder ? (
+        <div className="flex min-h-11 min-w-0 items-center gap-2">
+          <Button type="button" variant="ghost" size="icon-touch" aria-label="Up one level" onClick={onUp}
+            className="shrink-0 rounded-full bg-[color:var(--app-neutral-fill)] text-foreground">
+            <ArrowLeft className="size-4" />
+          </Button>
+          <nav aria-label="Folder path" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 text-one-label">
+            <button type="button" className="min-h-11 text-left text-muted-foreground hover:text-foreground" onClick={onUp}>Personal wiki</button>
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+            <span aria-current="page" className="min-w-0 break-words font-semibold text-foreground">{folder}</span>
+          </nav>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function WikiRowIcon({ folder = false }: { folder?: boolean }) {
+  const Icon = folder ? FolderLock : FileText;
+  return (
+    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.045] text-muted-foreground" aria-hidden="true">
+      <Icon className="size-[18px]" />
+    </span>
+  );
+}
+
+/** The whole row opens the folder. The arrow only shows or hides its pages here. */
+export function WikiFolderRow({ folder, name, detail, collapsed, onToggle, onOpen }: {
+  folder: string;
+  name: string;
+  detail: string;
+  collapsed: boolean;
+  onToggle: () => void;
+  onOpen: () => void;
+}) {
+  const Arrow = collapsed ? ChevronRight : ChevronDown;
+  return (
+    <div className={`relative ${WIKI_ROW}`}>
+      <WikiRowIcon folder />
+      <div className="min-w-0 flex-1">
+        <button type="button" data-one-type-role="label" className={`${WIKI_NAME} after:absolute after:inset-0 after:content-['']`} onClick={onOpen}>{name}</button>
+        <span data-one-type-role="caption" className={WIKI_DETAIL}>{detail}</span>
+      </div>
+      <Button type="button" variant="ghost" size="icon-touch" aria-label={`${collapsed ? "Expand" : "Collapse"} ${folder} folder`}
+        className="relative z-10 shrink-0 text-muted-foreground" onClick={onToggle}>
+        <Arrow className="size-4" aria-hidden="true" />
+      </Button>
+    </div>
+  );
 }
 
 /** Confidential Sandbox memory: every page of the single memory.md, in the Personal wiki layout. */
@@ -112,6 +213,10 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
   const { core, folders } = useMemo(() => groupMemoryPages(pages), [pages]);
   const results = useMemo(() => searchMemoryPages(pages, query), [pages, query]);
   const searching = Boolean(query.trim());
+  const focused = folders.find(({ folder }) => folder === focusedFolder);
+  const rows: Array<MemoryV2Page | (typeof folders)[number]> = focused ? focused.pages
+    : [...core, ...folders.flatMap((group) => (collapsed[group.folder] ? [group] : [group, ...group.pages]))];
+  const list = useLongList(searching ? results.length : rows.length, ownerId);
   const disabled = !unlocked || Boolean(working) || loading || failed;
 
   // Starter text carries the saved name and writing style, so read them before the first tap.
@@ -217,7 +322,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
       return;
     }
     if (!ownerId || !vaultKey || !vaultOwnerToken) return;
-    await run("One is writing up your file…", (signal) =>
+    await run("One is writing up your file", (signal) =>
       updateMemoryWithOne({ userId: ownerId, vaultKey, vaultOwnerToken, mode: "import", text, fileName: file.name, signal,
         readToken: () => tokenRef.current() }));
   }, [ownerId, vaultKey, vaultOwnerToken, run]);
@@ -241,7 +346,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
   const restore = (revision: MemoryV2Revision) => {
     setConfirmRestore(null);
     if (!ownerId || !vaultKey || !vaultOwnerToken) return;
-    void run("Restoring…", async () => {
+    void run("Restoring", async () => {
       const result = await restoreMemoryRevision({ userId: ownerId, vaultKey, vaultOwnerToken, revision });
       if (result.success) setHistoryOpen(false);
       return { ok: result.success, message: result.success
@@ -253,7 +358,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
   const lookForOlderNotes = () => {
     if (!ownerId || !vaultKey || !vaultOwnerToken) return;
     const epoch = snapshotVaultSessionEpoch();
-    void run("Looking for older notes…", async (signal) => {
+    void run("Looking for older notes", async (signal) => {
       const found = await findOlderNotes({ userId: ownerId, vaultKey, vaultOwnerToken, signal });
       if (!isVaultSessionEpochCurrent(epoch)) return { ok: false, message: "" };
       if (found.added.length) setOlderNotes(found);
@@ -265,21 +370,25 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
     const found = olderNotes;
     setOlderNotes(null);
     if (!found || !ownerId || !vaultKey || !vaultOwnerToken) return;
-    void run("Adding older notes…", () => addOlderNotes({ userId: ownerId, vaultKey, vaultOwnerToken, found }));
+    void run("Adding older notes", () => addOlderNotes({ userId: ownerId, vaultKey, vaultOwnerToken, found }));
   };
 
   const download = () => {
     if (!ownerId || !vaultKey || !vaultOwnerToken) return;
-    void run("Preparing your file…", async () => {
+    void run("Preparing your file", async () => {
       const file = await downloadMemoryMarkdown({ userId: ownerId, vaultKey, vaultOwnerToken });
       return { ok: file.saved, message: file.saved ? `Saved ${file.filename}. Keep it private.` : "Nothing was saved." };
     });
   };
 
-  const pageRow = (page: MemoryV2Page, nested: boolean) => {
+  const updateWithOne = () => {
+    setTarget(null);
+    if (ownerId && requestMemoryEdit({ ownerId, returnTo: `${window.location.pathname}${window.location.search}` })) router.push(ROUTES.HOME);
+  };
+
+  const pageRow = (page: MemoryV2Page) => {
     const filename = memoryPageFilename(page);
     const isCore = isCoreAgentMarkdownId(filename);
-    const preview = isCore ? "" : memoryPagePreview(page);
     return (
       <button
         key={page.slug}
@@ -287,23 +396,15 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
         data-testid={isCore ? `wiki-core-doc-${filename}` : `memory-page-${page.slug}`}
         aria-label={`Open ${filename}`}
         onClick={() => openPage(page)}
-        className={`flex w-full min-w-0 items-center gap-2.5 py-2.5 text-left transition-colors hover:bg-muted/30 sm:gap-3 ${
-          nested ? "pl-9 pr-3 sm:pl-11 sm:pr-4" : "px-3 sm:px-4"}`}
+        className={`${WIKI_ROW} ${isCore || focused ? "" : "pl-8"}`}
       >
-        <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-            <span className="truncate font-mono text-xs font-medium text-foreground">{filename}</span>
-            <span className="truncate text-xs text-muted-foreground">
-              {isCore ? CORE_AGENT_MARKDOWN_META[filename].subtitle : page.title}
-            </span>
-          </div>
-          {preview ? <p className="truncate text-one-caption text-muted-foreground/85">{preview}</p> : null}
-        </div>
-        <span className="hidden w-24 shrink-0 text-xs text-muted-foreground sm:inline-block">Markdown</span>
-        <span className="hidden w-28 shrink-0 font-mono text-xs text-muted-foreground sm:inline-block">{page.updated ?? "—"}</span>
-        <span className="w-16 shrink-0 text-right font-mono text-xs text-muted-foreground">
-          {isCore && isUnwrittenCoreFile(page.body) ? "Starter" : memoryPageSize(page)}
+        <WikiRowIcon />
+        <span className="min-w-0 flex-1">
+          <span data-one-type-role="label" className={WIKI_NAME}>{filename}</span>
+          <span data-one-type-role="caption" className={WIKI_DETAIL}>
+            {isCore ? <span className="hidden sm:inline">{wikiDetail(CORE_AGENT_MARKDOWN_META[filename].subtitle)} · </span> : null}
+            {wikiDetail(isCore && isUnwrittenCoreFile(page.body) ? "Starter" : memoryPageSize(page), wikiDate(page.updated))}
+          </span>
         </span>
       </button>
     );
@@ -311,67 +412,38 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/20 px-3 py-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <div className="flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
-            <button type="button" className="font-mono hover:text-foreground hover:underline" onClick={() => setFocusedFolder(null)}>
-              wiki/
-            </button>
-            {focusedFolder ? (
-              <>
-                <ChevronRight className="size-3" aria-hidden="true" />
-                <span className="font-mono text-foreground">{focusedFolder}/</span>
-              </>
-            ) : null}
-          </div>
-          <Input
-            aria-label="Search your memory"
-            placeholder="Search your memory…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="h-8 min-w-[10rem] flex-1 bg-background text-xs sm:max-w-xs"
-          />
-        </div>
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
-          <input
-            ref={fileInput}
-            type="file"
-            accept=".md,.txt,text/markdown,text/plain"
-            aria-label="Choose a .md or .txt file to upload"
-            className="hidden"
-            disabled={disabled}
-            onChange={(event) => {
-              const chosen = event.target.files?.[0];
-              event.target.value = "";
-              if (chosen && !disabled) void uploadFile(chosen);
-            }}
-          />
-          <Button type="button" variant="outline" size="compact" disabled={disabled}
-            onClick={() => { setTarget(null); if (ownerId && requestMemoryEdit({ ownerId, returnTo: `${window.location.pathname}${window.location.search}` })) router.push(ROUTES.HOME); }}>
-            <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
-            Update with One
-          </Button>
-          <Button type="button" variant="outline" size="compact" disabled={disabled} onClick={() => fileInput.current?.click()}>
-            <Upload className="mr-1.5 size-3.5" aria-hidden="true" />
-            Upload
-          </Button>
-          <Button type="button" variant="outline" size="compact" disabled={disabled} aria-expanded={historyOpen}
-            onClick={() => void openHistory()}>
-            <History className="mr-1.5 size-3.5" aria-hidden="true" />
-            History
-          </Button>
-          <Button type="button" variant="outline" size="compact" disabled={disabled} onClick={download}>
-            <Download className="mr-1.5 size-3.5" aria-hidden="true" />
-            Download
-          </Button>
-        </div>
-      </div>
+      <WikiToolbar
+        searchLabel="Search your memory"
+        query={query}
+        onQuery={setQuery}
+        folder={focused ? folderLabel(focused.folder) : null}
+        onUp={() => setFocusedFolder(null)}
+        actions={[
+          { id: "update", label: "Update with One", onSelect: updateWithOne, disabled },
+          { id: "upload", label: "Upload", onSelect: () => fileInput.current?.click(), disabled },
+          { id: "history", label: historyOpen ? "Hide history" : "History", onSelect: () => void openHistory(), disabled },
+          { id: "download", label: "Download", onSelect: download, disabled },
+        ]}
+      />
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".md,.txt,text/markdown,text/plain"
+        aria-label="Choose a .md or .txt file to upload"
+        className="hidden"
+        disabled={disabled}
+        onChange={(event) => {
+          const chosen = event.target.files?.[0];
+          event.target.value = "";
+          if (chosen && !disabled) void uploadFile(chosen);
+        }}
+      />
 
       {historyOpen ? (
-        <section aria-label="Version history" className="divide-y overflow-hidden rounded-xl border [&_button]:scroll-mb-[var(--app-scroll-bottom-pad,96px)]">
+        <section aria-label="Version history" className={`${WIKI_CARD} [&_button]:scroll-mb-[var(--app-scroll-bottom-pad,96px)]`}>
           <p className="bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground">Version history · last 20</p>
           {revisions === null ? (
-            <p role="status" className="px-3 py-3 text-xs text-muted-foreground">Opening versions…</p>
+            <p role="status" className="px-3 py-3 text-xs text-muted-foreground">Opening versions</p>
           ) : revisions.length === 0 ? (
             <p className="px-3 py-3 text-xs text-muted-foreground">No earlier versions yet. One is kept each time your memory changes.</p>
           ) : revisions.map((revision, index) => {
@@ -393,7 +465,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
                     {summaryPreview ? (
                       <span
                         data-testid="memory-revision-summary"
-                        className="mt-0.5 block truncate text-[11px] text-muted-foreground"
+                        className="mt-0.5 block text-[11px] text-muted-foreground"
                       >
                         {summaryPreview}
                       </span>
@@ -449,68 +521,52 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
       ) : null}
 
       {searching ? (
-        <div className="divide-y overflow-hidden rounded-2xl border" aria-label="Memory search results" data-testid="memory-search-results">
+        <div className={WIKI_CARD} aria-label="Memory search results" data-testid="memory-search-results">
           {results.length === 0 ? (
-            <p className="p-5 text-sm text-muted-foreground">Nothing in your memory says “{query.trim()}”.</p>
-          ) : results.map(({ page, lines, matches }) => (
-            <div key={page.slug} className="px-3 py-2.5 sm:px-4">
-              <button type="button" aria-label={`Open ${memoryPageFilename(page)}`} className="flex items-baseline gap-2 text-left hover:underline" onClick={() => openPage(page)}>
-                <span className="font-mono text-xs font-medium text-foreground">{memoryPageFilename(page)}</span>
-                <span className="text-xs text-muted-foreground">{matches} {matches === 1 ? "match" : "matches"}</span>
+            <p className="px-4 py-5 text-one-label text-muted-foreground">Nothing in your memory says “{query.trim()}”.</p>
+          ) : results.slice(0, list.count).map(({ page, lines, matches }) => (
+            <div key={page.slug}>
+              <button type="button" aria-label={`Open ${memoryPageFilename(page)}`} className={WIKI_ROW} onClick={() => openPage(page)}>
+                <WikiRowIcon />
+                <span className="min-w-0 flex-1">
+                  <span data-one-type-role="label" className={WIKI_NAME}>{memoryPageFilename(page)}</span>
+                  <span data-one-type-role="caption" className={WIKI_DETAIL}>{matches} {matches === 1 ? "match" : "matches"}</span>
+                </span>
               </button>
               {lines.map((line) => (
                 <button key={line.number} type="button" onClick={() => openPage(page, line.number)}
-                  className="grid w-full grid-cols-[2rem_1fr] gap-2 rounded py-1 text-left text-xs hover:bg-muted/30">
-                  <span className="text-right font-mono tabular-nums text-muted-foreground/60">{line.number}</span>
-                  <span className="break-words text-muted-foreground"><MatchedLine line={line} /></span>
+                  className="grid min-h-11 w-full grid-cols-[2.25rem_1fr] items-center gap-3 px-4 py-1 text-left text-one-caption hover:bg-foreground/[0.025]">
+                  <span className="text-right tabular-nums text-muted-foreground/60">{line.number}</span>
+                  <span className="min-w-0 break-words text-muted-foreground"><MatchedLine line={line} /></span>
                 </button>
               ))}
             </div>
           ))}
         </div>
       ) : (
-        <div className="divide-y overflow-hidden rounded-2xl border" aria-label="Personal wiki files">
-          <div aria-hidden="true" className="hidden items-center gap-3 bg-muted/30 px-4 py-2 text-xs font-medium text-muted-foreground sm:flex">
-            <span className="min-w-0 flex-1">Name</span>
-            <span className="w-24 shrink-0">Type</span>
-            <span className="w-28 shrink-0">Last modified</span>
-            <span className="w-16 shrink-0 text-right">Size</span>
-          </div>
-          {focusedFolder ? null : core.map((page) => pageRow(page, false))}
-          {folders.filter(({ folder }) => !focusedFolder || folder === focusedFolder).map(({ folder, pages: items, updated }) => {
-            const isCollapsed = Boolean(collapsed[folder]) && !focusedFolder;
-            return (
-              <div key={folder} className="divide-y">
-                <div className="flex min-w-0 items-center gap-2.5 bg-muted/10 px-3 py-2 transition-colors hover:bg-muted/30 sm:gap-3 sm:px-4">
-                  <button type="button" aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${folder} folder`}
-                    className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-                    onClick={() => setCollapsed((value) => ({ ...value, [folder]: !value[folder] }))}>
-                    {isCollapsed ? <ChevronRight className="size-3.5" aria-hidden="true" /> : <ChevronDown className="size-3.5" aria-hidden="true" />}
-                  </button>
-                  <FolderLock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <button type="button" className="flex min-w-0 flex-1 items-baseline gap-2 truncate text-left hover:underline"
-                    onClick={() => setFocusedFolder((value) => (value === folder ? null : folder))}>
-                    <span className="font-mono text-sm font-medium">{folder}/</span>
-                    <span className="text-xs text-muted-foreground">{folderLabel(folder)}</span>
-                  </button>
-                  <span className="hidden w-24 shrink-0 text-xs text-muted-foreground sm:inline-block">Folder</span>
-                  <span className="hidden w-28 shrink-0 font-mono text-xs text-muted-foreground sm:inline-block">{updated ?? "—"}</span>
-                  <span className="w-16 shrink-0 text-right text-xs text-muted-foreground">{items.length} {items.length === 1 ? "file" : "files"}</span>
-                </div>
-                {isCollapsed ? null : items.map((page) => pageRow(page, true))}
-              </div>
-            );
-          })}
-          {loading ? <p role="status" className="p-5 text-sm text-muted-foreground">Opening your memory…</p> : null}
-          {!unlocked ? <p className="p-5 text-sm text-muted-foreground">Unlock your vault to see your memory.</p> : null}
+        <div className={WIKI_CARD} aria-label="Personal wiki files">
+          {rows.slice(0, list.count).map((row) => "pages" in row ? (
+            <WikiFolderRow
+              key={`folder:${row.folder}`}
+              folder={row.folder}
+              name={folderLabel(row.folder)}
+              detail={wikiDetail(`${row.pages.length} ${row.pages.length === 1 ? "file" : "files"}`, wikiDate(row.updated))}
+              collapsed={Boolean(collapsed[row.folder])}
+              onToggle={() => setCollapsed((value) => ({ ...value, [row.folder]: !value[row.folder] }))}
+              onOpen={() => setFocusedFolder(row.folder)}
+            />
+          ) : pageRow(row))}
+          {loading ? <p role="status" className="px-4 py-5 text-one-label text-muted-foreground">Opening your memory</p> : null}
+          {!unlocked ? <p className="px-4 py-5 text-one-label text-muted-foreground">Unlock your vault to see your memory.</p> : null}
           {failed ? (
-            <div className="flex items-center justify-between gap-2 p-4">
-              <p role="alert" className="text-xs text-muted-foreground">Could not open your memory right now.</p>
+            <div className="flex items-center justify-between gap-2 px-4 py-3">
+              <p role="alert" className="text-one-label text-muted-foreground">Could not open your memory right now.</p>
               <Button type="button" variant="outline" size="compact" onClick={retry}>Try again</Button>
             </div>
           ) : null}
         </div>
       )}
+      <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
 
       <FilesMarkdownDocumentSheet
         open={target !== null}
