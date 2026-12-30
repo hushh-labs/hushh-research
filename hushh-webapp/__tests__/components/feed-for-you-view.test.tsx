@@ -112,9 +112,10 @@ describe("FeedSections", () => {
     const notifications = within(tabs).getByRole("tab", { name: "Notifications (3)" });
     expect(forYou).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("suggestions")).toBeVisible();
-    expect(screen.getByTestId("feed-panel-notifications")).not.toBeVisible();
+    const panel = (value: string) => screen.getByTestId(`feed-panel-${value}`).closest('[role="tabpanel"]')!;
+    expect(panel("notifications")).toHaveAttribute("aria-hidden", "true");
     expect(notifications).toHaveAttribute("aria-controls", "top-shell-feed-panel-notifications");
-    expect(screen.getByTestId("feed-panel-notifications")).toHaveAttribute("aria-labelledby", notifications.id);
+    expect(panel("notifications")).toHaveAttribute("aria-labelledby", notifications.id);
     fireEvent.click(notifications);
     expect(onTabChange).toHaveBeenCalledWith("notifications");
     rerender(<>
@@ -123,7 +124,7 @@ describe("FeedSections", () => {
     </>);
     expect(screen.getByRole("tab", { name: "Notifications" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("alerts")).toBeVisible();
-    expect(screen.getByTestId("feed-panel-for-you")).not.toBeVisible();
+    expect(panel("for-you")).toHaveAttribute("aria-hidden", "true");
   });
 
   it("keeps the tabs in the top bar when Notifications also puts its search there", () => {

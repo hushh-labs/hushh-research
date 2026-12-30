@@ -91,6 +91,22 @@ async function open(page: Page, theme: "light" | "dark", query: string) {
   await awaitProductFont(page);
 }
 
+test("a swipe below the last card opens Notifications, and back", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "light", "state=caught-up");
+  const drag = async (from: number, to: number) => {
+    await page.mouse.move(from, 800);
+    await page.mouse.down();
+    await page.mouse.move(to, 800, { steps: 10 });
+    await page.mouse.up();
+  };
+  await drag(330, 60);
+  await expect(page.getByRole("tab", { name: "Notifications (2)" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("synthetic-notifications")).toBeInViewport();
+  await drag(60, 330);
+  await expect(page.getByRole("tab", { name: "For you" })).toHaveAttribute("aria-selected", "true");
+});
+
 for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180], ["desktop", 1280, 800], ["macbook", 1440, 900]] as const) {
   for (const theme of ["light", "dark"] as const) {
     test(`Feed For you works on ${device} (${width}px), ${theme}`, async ({ page }, testInfo) => {
@@ -146,7 +162,7 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await notifications.click();
       await expect(notifications).toHaveAttribute("aria-selected", "true");
       await expect(page.getByTestId("synthetic-notifications")).toBeVisible();
-      await expect(page.getByTestId("feed-for-you")).toBeHidden();
+      await expect(page.getByTestId("feed-for-you")).not.toBeInViewport();
       // Its search shares the top bar beneath the tabs instead of replacing them.
       await expectInsideViewport(page, search);
       for (const tab of [forYou, notifications]) await expectInsideViewport(page, tab);
