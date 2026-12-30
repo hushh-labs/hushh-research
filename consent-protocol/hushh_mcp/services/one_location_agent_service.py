@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, NotRequired, TypedDict, cast
+from urllib.parse import urlparse
 from uuid import UUID
 
 from sqlalchemy import text
@@ -42,7 +43,10 @@ from hushh_mcp.operons.location.policy import (
     normalize_duration_mode,
     normalize_source_platform,
 )
-from hushh_mcp.runtime_settings import get_core_security_settings
+from hushh_mcp.runtime_settings import (
+    get_app_runtime_settings,
+    get_core_security_settings,
+)
 from hushh_mcp.services import finance_advisor_directory as finance_directory
 from hushh_mcp.services.account_deletion_lifecycle_service import (
     AccountDeletionLifecycleService,
@@ -1250,16 +1254,29 @@ def _user_id(token_data: dict[str, Any]) -> str:
     return str(token_data.get("user_id") or "").strip()
 
 
+def _primary_public_origin(raw: str) -> str:
+    """Return the first valid HTTP(S) origin from a single value or CSV allowlist."""
+    first = str(raw or "").split(",", 1)[0].strip().rstrip("/")
+    if not first:
+        return ""
+    candidate = first if "://" in first else f"https://{first}"
+    parsed = urlparse(candidate)
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return ""
+
+
 def _one_location_url(**query: str | None) -> str:
-    base = (
-        (
-            os.getenv("NEXT_PUBLIC_APP_URL")
-            or os.getenv("APP_PUBLIC_URL")
-            or os.getenv("FRONTEND_BASE_URL")
-            or ""
-        )
-        .strip()
-        .rstrip("/")
+    # Read APP_FRONTEND_ORIGIN through canonical runtime settings first: deployed
+    # Cloud Run backends inject APP_FRONTEND_ORIGIN rather than NEXT_PUBLIC_APP_URL,
+    # so without it SMS alert emails and notifications emitted bare relative paths.
+    base = _primary_public_origin(
+        get_app_runtime_settings().app_frontend_origin
+    ) or _primary_public_origin(
+        os.getenv("NEXT_PUBLIC_APP_URL")
+        or os.getenv("APP_PUBLIC_URL")
+        or os.getenv("FRONTEND_BASE_URL")
+        or ""
     )
     params = [f"{key}={value}" for key, value in query.items() if str(value or "").strip()]
     suffix = f"?{'&'.join(params)}" if params else ""

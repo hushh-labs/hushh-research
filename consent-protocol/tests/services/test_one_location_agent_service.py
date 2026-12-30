@@ -10565,6 +10565,61 @@ def test_list_sos_email_recipients_ignores_invalid_uuids_and_stale_without_email
     assert out["withoutEmail"] == []
 
 
+def test_list_sos_email_recipients_resolves_app_frontend_origin_for_open_in_one_url(monkeypatch):
+    from datetime import datetime, timezone
+
+    from hushh_mcp.runtime_settings import clear_runtime_settings_caches
+    from hushh_mcp.services.one_location_agent_service import _one_location_url
+
+    for key in ("NEXT_PUBLIC_APP_URL", "APP_PUBLIC_URL", "FRONTEND_BASE_URL"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv(
+        "APP_FRONTEND_ORIGIN",
+        "https://uat.one.hussh.ai,https://alt.uat.one.hussh.ai",
+    )
+    clear_runtime_settings_caches()
+    try:
+        assert (
+            _one_location_url(section="shared")
+            == "https://uat.one.hussh.ai/one/location?section=shared"
+        )
+
+        service = OneLocationAgentService()
+        grant_id = "44444444-4444-4444-8444-444444444444"
+        now_epoch = datetime.now(timezone.utc).timestamp()
+        monkeypatch.setattr(
+            service,
+            "_execute_many",
+            lambda sql, params=None: [
+                {
+                    "grant_id": grant_id,
+                    "owner_user_id": "owner_1",
+                    "recipient_user_id": "u_contact",
+                    "status": "active",
+                    "share_kind": "sos",
+                    "recipient_email": "contact@example.com",
+                    "recipient_display_name": "Contact One",
+                    "expires_at": None,
+                    "created_at_epoch": now_epoch,
+                }
+            ],
+        )
+        monkeypatch.setattr(
+            service,
+            "_identity_row",
+            lambda uid: {"display_name": "Neelesh"},
+        )
+        out = service.list_sos_email_recipients(
+            owner_user_id="owner_1",
+            grant_ids=[grant_id],
+        )
+        assert out["openInOneUrl"] == "https://uat.one.hussh.ai/one/location?section=shared"
+        assert len(out["recipients"]) == 1
+    finally:
+        monkeypatch.delenv("APP_FRONTEND_ORIGIN", raising=False)
+        clear_runtime_settings_caches()
+
+
 def test_run_sos_dry_run_test_sends_no_location_and_alerts_no_contacts(monkeypatch):
     from hushh_mcp.services import one_location_account_settings_service as acct_mod
 

@@ -24,6 +24,7 @@ import {
   QUIET_HOURS_TITLE,
 } from "./lifecycle-email-preference-panel";
 import { PRODUCT_UPDATES_TITLE } from "./marketing-preference-panel";
+import styles from "./unified-email-preferences-panel.module.css";
 import type { useLifecycleEmailPreference } from "./use-lifecycle-email-preference";
 import type { useMarketingPreference } from "./use-marketing-preference";
 
@@ -31,6 +32,7 @@ type MarketingEmailModel = ReturnType<typeof useMarketingPreference>;
 type LifecycleEmailModel = ReturnType<typeof useLifecycleEmailPreference>;
 
 export const EMAIL_MASTER_TITLE = "Email updates";
+export const EMAIL_EMBEDDED_MASTER_TITLE = "Allow email updates";
 export const EMAIL_OFF_SUMMARY = "Off. Security and sign-in emails always deliver.";
 export const EMAIL_UNAVAILABLE_SUMMARY = "Email preferences are temporarily unavailable.";
 
@@ -109,8 +111,8 @@ function InlineFrequencyPicker({ model }: { model: MarketingEmailModel }) {
   );
 
   return (
-    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[color:var(--app-separator)] pt-2.5">
-      <span className="text-xs font-medium text-muted-foreground">Product news cadence</span>
+    <div className={cn(styles.controlRow, styles.insetDivider)}>
+      <span className={styles.controlLabel}>Product news cadence</span>
       <Select
         value={model.frequencyDraft}
         disabled={model.busy}
@@ -121,18 +123,18 @@ function InlineFrequencyPicker({ model }: { model: MarketingEmailModel }) {
         <SelectTrigger
           aria-label="Email frequency"
           data-voice-control-id="one_email_updates_frequency"
-          className="h-11 min-h-11 w-auto min-w-[152px] rounded-full border border-[color:var(--app-separator)] bg-background px-3.5 text-xs font-medium text-foreground shadow-none"
+          className={styles.selectTrigger}
         >
           <SelectValue />
         </SelectTrigger>
         <SelectContent align="end" position="popper">
-          <SelectItem value="weekly" className="min-h-11 py-2">
+          <SelectItem value="weekly" className={styles.selectItem}>
             Weekly digest
           </SelectItem>
-          <SelectItem value="daily" className="min-h-11 py-2">
+          <SelectItem value="daily" className={styles.selectItem}>
             Daily tips
           </SelectItem>
-          <SelectItem value="updates" className="min-h-11 py-2">
+          <SelectItem value="updates" className={styles.selectItem}>
             Product updates only
           </SelectItem>
         </SelectContent>
@@ -173,8 +175,8 @@ function InlineQuietHoursTimeZonePicker({ model }: { model: LifecycleEmailModel 
   const selectedTz = model.timeZoneDraft ?? options[0]?.value ?? "America/Los_Angeles";
 
   return (
-    <div className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[color:var(--app-separator)] bg-muted/35 px-3 py-2">
-      <span className="text-xs font-medium text-muted-foreground">Time zone</span>
+    <div className={cn(styles.controlRow, styles.insetDivider)}>
+      <span className={styles.controlLabel}>Time zone</span>
       <Select
         value={selectedTz}
         disabled={model.busy}
@@ -184,13 +186,13 @@ function InlineQuietHoursTimeZonePicker({ model }: { model: LifecycleEmailModel 
       >
         <SelectTrigger
           aria-label="Quiet hours time zone"
-          className="h-11 min-h-11 w-auto max-w-full rounded-full border border-[color:var(--app-separator)] bg-background px-3.5 text-xs font-medium text-foreground shadow-none"
+          className={styles.selectTrigger}
         >
           <SelectValue placeholder="Choose your local time zone" />
         </SelectTrigger>
         <SelectContent align="end" position="popper">
           {options.map((item) => (
-            <SelectItem key={item.value} value={item.value} className="min-h-11 py-2">
+            <SelectItem key={item.value} value={item.value} className={styles.selectItem}>
               {item.label}
             </SelectItem>
           ))}
@@ -222,14 +224,9 @@ function CategoryChip({
       aria-pressed={selected}
       disabled={disabled}
       onClick={onToggle}
-      className={cn(
-        "inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50",
-        selected
-          ? "border-primary/35 bg-primary/12 text-primary"
-          : "border-[color:var(--app-separator)] bg-background text-muted-foreground hover:border-foreground/25 hover:text-foreground",
-      )}
+      className={cn(styles.chip, selected && styles.chipSelected)}
     >
-      {selected ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : null}
+      {selected ? <Check className={styles.chipCheck} aria-hidden="true" /> : null}
       <span>{label}</span>
     </button>
   );
@@ -239,20 +236,24 @@ function CategoryChip({
  * Streamlined Profile Email Preferences panel (#10554).
  *
  * Enforces a strict maximum of 2 switches at any time and degrades per endpoint:
- * - Default (OFF): 1 master switch ("Email updates").
- * - Enabled (ON): master switch + 3 lightweight selectable category chips
- *   (Action reminders, Follow-ups & guides, Product news) + inline cadence picker
+ * - Default (OFF): 1 master switch ("Email updates" / "Allow email updates" inside disclosure).
+ * - Enabled (ON): master switch + 3 compact accent-tinted category chips
+ *   (Action reminders, Follow-ups & guides, Product news) + flat inline cadence picker
  *   (only when Product news is selected) + optional 2nd switch ("Quiet hours",
- *   only when reminders are active) + 1 single unified Save bar.
+ *   only when reminders are active) + flat inline time zone row + 1 unified Save footer.
  * - Partial outage: whichever endpoint loaded stays fully interactive while the
  *   unavailable endpoint exposes an inline Retry control without falsely reporting "Off".
  */
 export function UnifiedEmailPreferencesPanel({
   marketing,
   lifecycle,
+  embeddedInDisclosure = false,
 }: {
   marketing: MarketingEmailModel;
   lifecycle: LifecycleEmailModel;
+  /** True when mounted inside Profile's collapsible "Email updates" disclosure card,
+   *  eliminating the duplicate header/icon/summary row and aligning inner rows cleanly. */
+  embeddedInDisclosure?: boolean;
 }) {
   const masterDescId = useId();
   const quietDescId = useId();
@@ -268,6 +269,49 @@ export function UnifiedEmailPreferencesPanel({
 
   if (!anyLoaded) {
     const errorMessage = marketing.error ?? lifecycle.error;
+    const retryButton = !anyLoading ? (
+      <Button
+        data-voice-control-id="one_email_updates_retry"
+        type="button"
+        variant="link"
+        className={cn("min-h-11 px-3", styles.retryLink)}
+        aria-label="Retry email preferences"
+        onClick={() => {
+          if (!marketingLoaded) void marketing.refresh();
+          if (!lifecycleLoaded) void lifecycle.refresh();
+        }}
+      >
+        Retry
+      </Button>
+    ) : null;
+
+    if (embeddedInDisclosure) {
+      return (
+        <div className={styles.panel}>
+          <div className={styles.row}>
+            <div className={styles.rowCopy}>
+              <span className={styles.rowTitle}>
+                {anyLoading ? "Loading preferences" : "Preferences unavailable"}
+              </span>
+              {anyLoading ? (
+                <span role="status" className={styles.rowDescription}>
+                  Loading email preferences
+                </span>
+              ) : (
+                <span
+                  role={errorMessage ? "alert" : undefined}
+                  className={errorMessage ? styles.rowError : styles.rowDescription}
+                >
+                  {errorMessage || EMAIL_UNAVAILABLE_SUMMARY}
+                </span>
+              )}
+            </div>
+            {retryButton ? <div className={styles.rowTrailing}>{retryButton}</div> : null}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <SettingsRow
         icon={PROFILE_ICONS.mail}
@@ -288,23 +332,7 @@ export function UnifiedEmailPreferencesPanel({
             ) : null}
           </>
         }
-        trailing={
-          !anyLoading ? (
-            <Button
-              data-voice-control-id="one_email_updates_retry"
-              type="button"
-              variant="link"
-              className="min-h-11 px-3"
-              aria-label="Retry email preferences"
-              onClick={() => {
-                if (!marketingLoaded) void marketing.refresh();
-                if (!lifecycleLoaded) void lifecycle.refresh();
-              }}
-            >
-              Retry
-            </Button>
-          ) : null
-        }
+        trailing={retryButton}
       />
     );
   }
@@ -390,110 +418,149 @@ export function UnifiedEmailPreferencesPanel({
   const showSavedStatus =
     (marketing.saved || lifecycle.saved) && !hasAnyChanges && !anyBusy;
 
+  const embeddedMasterDescription = anyEmailDraft
+    ? "Choose what One can send. Unsubscribe anytime."
+    : "Security and sign-in emails always deliver.";
+
+  const masterSwitch = (
+    <Switch
+      size="ios"
+      className="relative after:absolute after:inset-x-0 after:-inset-y-2"
+      data-voice-control-id="one_email_updates_enabled"
+      aria-label={EMAIL_MASTER_TITLE}
+      aria-describedby={masterDescId}
+      checked={anyEmailDraft}
+      disabled={anyBusy}
+      onCheckedChange={handleMasterToggle}
+    />
+  );
+
+  const quietHoursSwitch = (
+    <Switch
+      size="ios"
+      className="relative after:absolute after:inset-x-0 after:-inset-y-2"
+      aria-label={QUIET_HOURS_TITLE}
+      aria-describedby={quietDescId}
+      checked={lifecycle.quietHoursDraft}
+      disabled={anyBusy}
+      onCheckedChange={(value) => lifecycle.edit({ quietHoursEnabled: value })}
+    />
+  );
+
   return (
     <form
       aria-label="Email preferences"
       data-testid="unified-email-preferences-panel"
+      className={styles.panel}
       onSubmit={(event) => {
         event.preventDefault();
         void handleSave();
       }}
     >
-      <SettingsRow
-        icon={PROFILE_ICONS.mail}
-        iconTone="capability"
-        title={EMAIL_MASTER_TITLE}
-        description={
-          <>
-            <span id={masterDescId}>{summaryText}</span>
+      {embeddedInDisclosure ? (
+        <div className={styles.row}>
+          <div className={styles.rowCopy}>
+            <span className={styles.rowTitle}>{EMAIL_EMBEDDED_MASTER_TITLE}</span>
+            <span id={masterDescId} className={styles.rowDescription}>
+              {embeddedMasterDescription}
+            </span>
             {activeSaveError ? (
-              <span role="alert" className="block text-destructive">
+              <span role="alert" className={styles.rowError}>
                 {activeSaveError}
               </span>
             ) : null}
-          </>
-        }
-        trailing={
-          <Switch
-            size="ios"
-            className="relative after:absolute after:inset-x-0 after:-inset-y-2"
-            data-voice-control-id="one_email_updates_enabled"
-            aria-label={EMAIL_MASTER_TITLE}
-            aria-describedby={masterDescId}
-            checked={anyEmailDraft}
-            disabled={anyBusy}
-            onCheckedChange={handleMasterToggle}
-          />
-        }
-      />
+          </div>
+          <div className={styles.rowTrailing}>{masterSwitch}</div>
+        </div>
+      ) : (
+        <SettingsRow
+          icon={PROFILE_ICONS.mail}
+          iconTone="capability"
+          title={EMAIL_MASTER_TITLE}
+          description={
+            <>
+              <span id={masterDescId}>{summaryText}</span>
+              {activeSaveError ? (
+                <span role="alert" className="block text-destructive">
+                  {activeSaveError}
+                </span>
+              ) : null}
+            </>
+          }
+          trailing={masterSwitch}
+        />
+      )}
 
       {anyEmailDraft ? (
-        <div
-          data-testid="email-category-chips"
-          className="mx-4 mb-2 rounded-xl border border-[color:var(--app-separator)] bg-muted/25 px-3.5 py-3"
-        >
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted-foreground">
-              Choose what to receive
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Email categories">
-            {lifecycleLoaded ? (
-              <>
+        <>
+          <div
+            data-testid="email-category-chips"
+            className={cn(styles.section, styles.insetDivider)}
+          >
+            <span className={styles.sectionLabel}>Include</span>
+            <div className={styles.chipGroup} role="group" aria-label="Email categories">
+              {lifecycleLoaded ? (
+                <>
+                  <CategoryChip
+                    label="Action reminders"
+                    ariaLabel={ACTION_REMINDERS_TITLE}
+                    selected={lifecycle.actionRemindersDraft}
+                    disabled={anyBusy}
+                    onToggle={handleToggleActionReminders}
+                  />
+                  <CategoryChip
+                    label="Follow-ups & guides"
+                    ariaLabel={NUDGES_AND_GUIDES_TITLE}
+                    selected={lifecycle.nudgesAndGuidesDraft}
+                    disabled={anyBusy}
+                    onToggle={handleToggleNudges}
+                  />
+                </>
+              ) : null}
+              {marketingLoaded ? (
                 <CategoryChip
-                  label="Action reminders"
-                  ariaLabel={ACTION_REMINDERS_TITLE}
-                  selected={lifecycle.actionRemindersDraft}
+                  label="Product news"
+                  ariaLabel={PRODUCT_UPDATES_TITLE}
+                  selected={marketing.enabledDraft}
                   disabled={anyBusy}
-                  onToggle={handleToggleActionReminders}
+                  onToggle={handleToggleProductNews}
                 />
-                <CategoryChip
-                  label="Follow-ups & guides"
-                  ariaLabel={NUDGES_AND_GUIDES_TITLE}
-                  selected={lifecycle.nudgesAndGuidesDraft}
-                  disabled={anyBusy}
-                  onToggle={handleToggleNudges}
-                />
-              </>
-            ) : null}
-            {marketingLoaded ? (
-              <CategoryChip
-                label="Product news"
-                ariaLabel={PRODUCT_UPDATES_TITLE}
-                selected={marketing.enabledDraft}
-                disabled={anyBusy}
-                onToggle={handleToggleProductNews}
-              />
+              ) : null}
+            </div>
+            {!embeddedInDisclosure ? (
+              <p className={styles.helperCopy}>
+                Pending requests, optional check-in follow-ups, or release news. Unsubscribe
+                anytime.
+              </p>
             ) : null}
           </div>
-          <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-            Pending requests, optional check-in follow-ups, or release news. Unsubscribe anytime.
-          </p>
           {marketingLoaded && marketing.enabledDraft ? (
             <InlineFrequencyPicker model={marketing} />
           ) : null}
-        </div>
+        </>
       ) : null}
 
       {hasReminderDraft ? (
         <>
-          <SettingsRow
-            icon={PROFILE_ICONS.bellOff}
-            iconTone="capability"
-            title={QUIET_HOURS_TITLE}
-            description={<span id={quietDescId}>{QUIET_HOURS_DESCRIPTION}</span>}
-            trailing={
-              <Switch
-                size="ios"
-                className="relative after:absolute after:inset-x-0 after:-inset-y-2"
-                aria-label={QUIET_HOURS_TITLE}
-                aria-describedby={quietDescId}
-                checked={lifecycle.quietHoursDraft}
-                disabled={anyBusy}
-                onCheckedChange={(value) => lifecycle.edit({ quietHoursEnabled: value })}
-              />
-            }
-          />
+          {embeddedInDisclosure ? (
+            <div className={cn(styles.row, styles.insetDivider)}>
+              <div className={styles.rowCopy}>
+                <span className={styles.rowTitle}>{QUIET_HOURS_TITLE}</span>
+                <span id={quietDescId} className={styles.rowDescription}>
+                  {QUIET_HOURS_DESCRIPTION}
+                </span>
+              </div>
+              <div className={styles.rowTrailing}>{quietHoursSwitch}</div>
+            </div>
+          ) : (
+            <SettingsRow
+              icon={PROFILE_ICONS.bellOff}
+              iconTone="capability"
+              title={QUIET_HOURS_TITLE}
+              description={<span id={quietDescId}>{QUIET_HOURS_DESCRIPTION}</span>}
+              trailing={quietHoursSwitch}
+            />
+          )}
           {lifecycle.quietHoursDraft ? (
             <InlineQuietHoursTimeZonePicker model={lifecycle} />
           ) : null}
@@ -504,15 +571,15 @@ export function UnifiedEmailPreferencesPanel({
         <div
           role="alert"
           data-testid="email-marketing-partial-error"
-          className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2"
+          className={cn(styles.alertRow, styles.insetDivider)}
         >
-          <span className="text-xs text-destructive">
+          <span className={styles.rowError}>
             {marketing.error ?? "Product news preferences are temporarily unavailable."}
           </span>
           <Button
             type="button"
             variant="link"
-            className="min-h-11 px-3 text-xs"
+            className={cn("min-h-11", styles.retryLink)}
             aria-label="Retry product news preferences"
             onClick={() => void marketing.refresh()}
           >
@@ -525,15 +592,15 @@ export function UnifiedEmailPreferencesPanel({
         <div
           role="alert"
           data-testid="email-lifecycle-partial-error"
-          className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2"
+          className={cn(styles.alertRow, styles.insetDivider)}
         >
-          <span className="text-xs text-destructive">
+          <span className={styles.rowError}>
             {lifecycle.error ?? "Reminder email preferences are temporarily unavailable."}
           </span>
           <Button
             type="button"
             variant="link"
-            className="min-h-11 px-3 text-xs"
+            className={cn("min-h-11", styles.retryLink)}
             aria-label="Retry reminder preferences"
             onClick={() => void lifecycle.refresh()}
           >
@@ -543,23 +610,23 @@ export function UnifiedEmailPreferencesPanel({
       ) : null}
 
       {hasAnyChanges || anyBusy ? (
-        <div className="mx-4 mb-2 mt-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5">
-          <span className="text-xs font-medium text-foreground">
+        <div className={cn(styles.saveRow, styles.insetDivider)}>
+          <span className={styles.rowDescription}>
             {anyBusy
               ? "Saving email preferences"
               : anyEmailDraft
-                ? "Confirm to save your email preferences."
-                : "Confirm to turn off optional email updates."}
+                ? "Unsaved changes"
+                : "Turn off optional email updates?"}
           </span>
           <Button
             data-voice-control-id="one_email_updates_save"
             type="submit"
             size="sm"
-            className="min-h-11 px-4 text-xs"
+            className={styles.saveButton}
             disabled={anyBusy}
             aria-label="Save email preferences"
           >
-            {anyBusy ? "Saving" : "Save preferences"}
+            {anyBusy ? "Saving" : "Save"}
           </Button>
         </div>
       ) : null}

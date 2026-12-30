@@ -1,7 +1,10 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { renderSosEmail } from "@/app/api/one/location/sos-email/route";
+import {
+  renderSosEmail,
+  resolveOpenInOneUrl,
+} from "@/app/api/one/location/sos-email/route";
 
 const base = {
   recipientDisplayName: "Parth Kumar",
@@ -203,5 +206,82 @@ describe("Save my Soul email and the age of the position", () => {
 
     expect(text).toContain("12.935200, 77.624500");
     expect(text).toContain("measured 45 min ago");
+  });
+});
+
+describe("Save my Soul email openInOneUrl origin resolution", () => {
+  const originalAppOrigin = process.env.APP_FRONTEND_ORIGIN;
+  const originalPublicUrl = process.env.NEXT_PUBLIC_APP_URL;
+
+  afterEach(() => {
+    if (originalAppOrigin === undefined) {
+      delete process.env.APP_FRONTEND_ORIGIN;
+    } else {
+      process.env.APP_FRONTEND_ORIGIN = originalAppOrigin;
+    }
+    if (originalPublicUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_APP_URL;
+    } else {
+      process.env.NEXT_PUBLIC_APP_URL = originalPublicUrl;
+    }
+  });
+
+  it("resolves a bare relative path against APP_FRONTEND_ORIGIN (including CSV allowlists)", () => {
+    process.env.APP_FRONTEND_ORIGIN =
+      "https://uat.one.hussh.ai,https://extra.uat.one.hussh.ai";
+    delete process.env.NEXT_PUBLIC_APP_URL;
+
+    const resolved = resolveOpenInOneUrl("/one/location?section=shared");
+    expect(resolved).toBe("https://uat.one.hussh.ai/one/location?section=shared");
+
+    const { html, text } = renderSosEmail({
+      ...base,
+      openInOneUrl: "/one/location?section=shared",
+    });
+    expect(html).toContain(
+      'href="https://uat.one.hussh.ai/one/location?section=shared"',
+    );
+    expect(html).toContain('href="https://uat.one.hussh.ai/privacy"');
+    expect(html).not.toContain('href="/one/location');
+    expect(html).not.toContain("http:///");
+    expect(text).toContain(
+      "https://uat.one.hussh.ai/one/location?section=shared",
+    );
+  });
+
+  it("falls back to request forwarded headers when env origins are unset", () => {
+    delete process.env.APP_FRONTEND_ORIGIN;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+
+    const fakeRequest = {
+      url: "http://0.0.0.0:3000/api/one/location/sos-email",
+      headers: new Headers({
+        "x-forwarded-proto": "https",
+        "x-forwarded-host": "dev.one.hussh.ai",
+      }),
+    };
+
+    expect(
+      resolveOpenInOneUrl("/one/location?section=shared", fakeRequest),
+    ).toBe("https://dev.one.hussh.ai/one/location?section=shared");
+  });
+
+  it("falls back to https://one.hussh.ai when neither env nor request carries a public host", () => {
+    delete process.env.APP_FRONTEND_ORIGIN;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+
+    expect(resolveOpenInOneUrl("/one/location?section=shared")).toBe(
+      "https://one.hussh.ai/one/location?section=shared",
+    );
+    expect(resolveOpenInOneUrl("")).toBe(
+      "https://one.hussh.ai/one/location?section=shared",
+    );
+  });
+
+  it("preserves an already-absolute openInOneUrl untouched", () => {
+    process.env.APP_FRONTEND_ORIGIN = "https://dev.one.hussh.ai";
+    expect(
+      resolveOpenInOneUrl("https://uat.one.hussh.ai/one/location?section=shared"),
+    ).toBe("https://uat.one.hussh.ai/one/location?section=shared");
   });
 });

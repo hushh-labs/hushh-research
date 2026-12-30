@@ -8,6 +8,7 @@ import {
 } from "@/components/account/lifecycle-email-preference-panel";
 import { PRODUCT_UPDATES_TITLE } from "@/components/account/marketing-preference-panel";
 import {
+  EMAIL_EMBEDDED_MASTER_TITLE,
   EMAIL_MASTER_TITLE,
   EMAIL_OFF_SUMMARY,
   EMAIL_UNAVAILABLE_SUMMARY,
@@ -69,10 +70,16 @@ const jsonResponse = (body: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
-function Harness() {
+function Harness({ embeddedInDisclosure = false }: { embeddedInDisclosure?: boolean }) {
   const marketing = useMarketingPreference("owner-unified", "account");
   const lifecycle = useLifecycleEmailPreference("owner-unified");
-  return <UnifiedEmailPreferencesPanel marketing={marketing} lifecycle={lifecycle} />;
+  return (
+    <UnifiedEmailPreferencesPanel
+      marketing={marketing}
+      lifecycle={lifecycle}
+      embeddedInDisclosure={embeddedInDisclosure}
+    />
+  );
 }
 
 beforeEach(() => {
@@ -322,5 +329,42 @@ describe("UnifiedEmailPreferencesPanel (max 2 switches, strict #10554 opt-in)", 
     expect(screen.getByRole("button", { name: "Retry email preferences" }).className).toContain(
       "min-h-11",
     );
+  });
+
+  it("omits duplicate Email updates heading and summary when embedded inside Profile disclosure", async () => {
+    mocks.fetch.mockImplementation(async (url: string) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        return jsonResponse({
+          ...defaultLifecycle,
+          enabled: true,
+          actionRemindersEnabled: true,
+          nudgesAndGuidesEnabled: true,
+          quietHoursEnabled: true,
+          timeZone: "Asia/Kolkata",
+          revision: 1,
+        });
+      }
+      return jsonResponse({
+        ...defaultMarketing,
+        enabled: true,
+        frequency: "daily",
+        revision: 1,
+      });
+    });
+
+    render(<Harness embeddedInDisclosure />);
+
+    const masterSwitch = await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    expect(masterSwitch).toBeChecked();
+    expect(screen.getByText(EMAIL_EMBEDDED_MASTER_TITLE)).toBeInTheDocument();
+    // Never repeats the parent disclosure's "Email updates" heading or summary string
+    expect(screen.queryByText(EMAIL_MASTER_TITLE)).toBeNull();
+    expect(
+      screen.queryByText("Action reminders · Follow-ups · Product news (Daily)"),
+    ).toBeNull();
+    // Preserves max 2 switches and all controls cleanly
+    expect(screen.getAllByRole("switch")).toHaveLength(2);
+    expect(screen.getByRole("combobox", { name: "Email frequency" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Quiet hours time zone" })).toBeInTheDocument();
   });
 });

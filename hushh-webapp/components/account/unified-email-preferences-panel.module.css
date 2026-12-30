@@ -1,0 +1,304 @@
+/* Streamlined Profile Email updates panel aligned to Profile Account tokens
+   (--one-type-*, --account-*, --settings-row-px, --app-accent-*).
+   Flat inset rows inside the parent SettingsGroup card — zero card-in-a-card
+   boxes, one shared horizontal rail, and compact native-feel controls. */
+
+.panel {
+  display: block;
+  width: 100%;
+  font-family: var(--font-app-body);
+  color: var(--account-ink, var(--foreground));
+}
+
+.row,
+.section,
+.controlRow,
+.alertRow,
+.saveRow {
+  position: relative;
+  padding-inline: var(--settings-row-px, 16px);
+}
+
+.insetDivider::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--settings-row-px, 16px);
+  right: var(--settings-row-px, 16px);
+  height: 1px;
+  background: var(--account-hair, var(--app-separator));
+  pointer-events: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding-block: 10px;
+}
+
+.rowCopy {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rowTitle {
+  color: var(--account-ink, var(--foreground));
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-label-size);
+  font-weight: var(--one-type-label-weight);
+  line-height: var(--one-type-label-line);
+  letter-spacing: var(--one-type-label-tracking);
+}
+
+.rowDescription {
+  color: var(--account-muted, var(--muted-foreground));
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-caption-size);
+  font-weight: var(--one-type-caption-weight);
+  line-height: var(--one-type-caption-line);
+  letter-spacing: var(--one-type-caption-tracking);
+  overflow-wrap: anywhere;
+}
+
+.rowError {
+  display: block;
+  margin-top: 2px;
+  color: var(--app-destructive, var(--destructive));
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
+}
+
+.rowTrailing {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.section {
+  padding-block: 10px 12px;
+}
+
+.sectionLabel {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--account-muted, var(--muted-foreground));
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-caption-size);
+  font-weight: var(--one-type-action-weight);
+  line-height: var(--one-type-caption-line);
+  letter-spacing: var(--one-type-caption-tracking);
+}
+
+.chipGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 11px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, var(--account-hair, var(--app-separator)) 88%, transparent);
+  background: var(--app-neutral-fill, var(--app-secondary-surface));
+  color: var(--account-muted, var(--muted-foreground));
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-action-size);
+  font-weight: var(--one-type-action-weight);
+  line-height: var(--one-type-action-line);
+  letter-spacing: var(--one-type-action-tracking);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--app-accent) 42%, var(--app-separator));
+  color: var(--account-ink, var(--foreground));
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--app-focus-ring, var(--app-accent-ring));
+  outline-offset: 1px;
+}
+
+.chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.chipSelected {
+  border-color: var(--app-accent-border);
+  background: var(--app-accent-surface);
+  color: var(--app-accent-deep);
+}
+
+.chipSelected:hover:not(:disabled) {
+  border-color: var(--app-accent-border);
+  background: var(--app-accent-surface-strong, var(--app-accent-surface));
+  color: var(--app-accent-deep);
+}
+
+:global(.dark) .chipSelected,
+:global(.dark) .chipSelected:hover:not(:disabled) {
+  color: var(--app-accent-bright);
+}
+
+.chipCheck {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.helperCopy {
+  margin-top: 8px;
+  color: var(--account-muted, var(--muted-foreground));
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-caption-size);
+  font-weight: var(--one-type-caption-weight);
+  line-height: var(--one-type-caption-line);
+  letter-spacing: var(--one-type-caption-tracking);
+}
+
+.controlRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 50px;
+  padding-block: 9px;
+}
+
+.controlLabel {
+  color: var(--account-ink, var(--foreground));
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-label-size);
+  font-weight: var(--one-type-label-weight);
+  line-height: var(--one-type-label-line);
+  letter-spacing: var(--one-type-label-tracking);
+}
+
+.selectTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: auto !important;
+  min-width: 132px;
+  max-width: 100%;
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 0 10px 0 11px !important;
+  border: 1px solid color-mix(in srgb, var(--account-hair, var(--app-separator)) 85%, transparent) !important;
+  border-radius: 10px !important;
+  background: var(--app-neutral-fill, var(--app-secondary-surface)) !important;
+  color: var(--account-ink, var(--foreground)) !important;
+  font-family: var(--font-app-body) !important;
+  font-size: var(--one-type-action-size) !important;
+  font-weight: var(--one-type-action-weight) !important;
+  line-height: 1 !important;
+  letter-spacing: var(--one-type-action-tracking) !important;
+  box-shadow: none !important;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.selectTrigger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--app-accent) 44%, var(--app-separator)) !important;
+}
+
+.selectTrigger svg {
+  width: 13px !important;
+  height: 13px !important;
+  flex: none;
+  color: var(--account-muted, var(--muted-foreground));
+}
+
+.selectItem {
+  min-height: 36px;
+  padding-block: 6px;
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-label-size);
+  line-height: var(--one-type-label-line);
+}
+
+.alertRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 8px;
+}
+
+.saveRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block: 10px;
+  background: color-mix(in srgb, var(--app-accent-surface) 38%, transparent);
+}
+
+.saveButton {
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 14px !important;
+  border-radius: 9999px !important;
+  background: var(--app-accent) !important;
+  color: var(--app-accent-fg) !important;
+  font-family: var(--font-app-body) !important;
+  font-size: var(--one-type-action-size) !important;
+  font-weight: var(--one-type-action-weight) !important;
+  line-height: var(--one-type-action-line) !important;
+  letter-spacing: var(--one-type-action-tracking) !important;
+  box-shadow: none !important;
+}
+
+.saveButton:hover:not(:disabled) {
+  background: var(--app-accent-hover) !important;
+}
+
+.retryLink {
+  height: auto !important;
+  padding-inline: 8px !important;
+  color: var(--account-accent, var(--app-accent-deep)) !important;
+  font-family: var(--font-app-body) !important;
+  font-size: var(--one-type-action-size) !important;
+  font-weight: var(--one-type-action-weight) !important;
+  line-height: var(--one-type-action-line) !important;
+}
+
+@media (any-pointer: coarse) {
+  .chip {
+    min-height: 34px;
+    padding: 5px 12px;
+  }
+
+  .selectTrigger {
+    height: 36px !important;
+    min-height: 36px !important;
+  }
+
+  .saveButton {
+    height: 36px !important;
+    min-height: 36px !important;
+  }
+}

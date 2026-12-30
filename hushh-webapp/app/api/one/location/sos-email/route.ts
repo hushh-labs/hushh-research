@@ -38,12 +38,18 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { getPythonApiUrl } from "@/app/api/_utils/backend";
 import { isMailConfigured, sendMail } from "@/lib/mail/mail-client";
+import {
+  resolveRuntimeFrontendUrl,
+  resolveServerAppFrontendOrigin,
+} from "@/lib/runtime/settings";
 
 export const dynamic = "force-dynamic";
 
 const RECIPIENT_TIMEOUT_MS = 10_000;
 const MAX_GRANT_IDS = 20;
 const MAX_NOTE_LENGTH = 300;
+const DEFAULT_PUBLIC_ORIGIN = "https://one.hussh.ai";
+const DEFAULT_OPEN_IN_ONE_PATH = "/one/location?section=shared";
 
 type Recipient = {
   grantId: string;
@@ -82,6 +88,93 @@ function mapsUrl(latitude: number, longitude: number): string {
 
 function firstName(value: string): string {
   return value.trim().split(/\s+/)[0] ?? "";
+}
+
+function normalizePublicOrigin(raw: string | null | undefined): string {
+  const first = String(raw ?? "").split(",")[0]?.trim().replace(/\/+$/, "") ?? "";
+  if (!first) return "";
+  const candidate = first.includes("://") ? first : `https://${first}`;
+  try {
+    const parsed = new URL(candidate);
+    if (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      parsed.hostname &&
+      parsed.hostname !== "0.0.0.0"
+    ) {
+      return parsed.origin;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function resolveRequestPublicOrigin(
+  request?: Pick<Request, "headers" | "url">,
+): string {
+  if (!request) return "";
+  const forwardedHost =
+    request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ?? "";
+  const host =
+    forwardedHost || request.headers.get("host")?.split(",")[0]?.trim() || "";
+  if (host) {
+    const forwardedProto =
+      request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase() ??
+      "";
+    const proto =
+      forwardedProto === "http" || forwardedProto === "https"
+        ? forwardedProto
+        : host.startsWith("localhost") || host.startsWith("127.0.0.1")
+          ? "http"
+          : "https";
+    const fromHost = normalizePublicOrigin(`${proto}://${host}`);
+    if (fromHost) return fromHost;
+  }
+  if (request.url) {
+    return normalizePublicOrigin(request.url);
+  }
+  return "";
+}
+
+/**
+ * Guarantee an absolute HTTP(S) URL for email clients.
+ *
+ * Mail clients (notably Gmail) turn relative `/one/...` hrefs into broken
+ * `http:///one/...` links with an empty host. Resolve relative paths against
+ * the canonical app origin (`APP_FRONTEND_ORIGIN` -> `NEXT_PUBLIC_APP_URL` ->
+ * request host -> `https://one.hussh.ai`) so an emergency email never ships a
+ * dead link.
+ */
+export function resolveOpenInOneUrl(
+  rawUrl: string | null | undefined,
+  request?: Pick<Request, "headers" | "url">,
+): string {
+  const trimmed = String(rawUrl ?? "").trim();
+  if (trimmed && !trimmed.startsWith("/")) {
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        parsed.hostname
+      ) {
+        return parsed.toString();
+      }
+    } catch {
+      // Fall through to canonical origin resolution below.
+    }
+  }
+
+  const origin =
+    normalizePublicOrigin(resolveServerAppFrontendOrigin()) ||
+    normalizePublicOrigin(resolveRuntimeFrontendUrl()) ||
+    resolveRequestPublicOrigin(request) ||
+    DEFAULT_PUBLIC_ORIGIN;
+
+  if (!trimmed) {
+    return `${origin}${DEFAULT_OPEN_IN_ONE_PATH}`;
+  }
+  const normalizedPath = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return `${origin}${normalizedPath}`;
 }
 
 /**
@@ -176,6 +269,7 @@ export function renderSosEmail(input: {
       : `${greeting}${owner} triggered a Save my Soul alert and shared their live location with you.`
     : `${greeting}${owner} triggered a Save my Soul alert without a location fix.`;
 
+  const openInOneUrl = resolveOpenInOneUrl(input.openInOneUrl);
   const text = [
     textOpening,
     note ? `\n  "${note}"\n` : "",
@@ -184,8 +278,8 @@ export function renderSosEmail(input: {
     "",
     expiry,
     hasCoordinates
-      ? `Open in One for their live position: ${input.openInOneUrl}`
-      : `Open alert in One: ${input.openInOneUrl}`,
+      ? `Open in One for their live position: ${openInOneUrl}`
+      : `Open alert in One: ${openInOneUrl}`,
     "",
     emergency,
   ]
@@ -196,13 +290,11 @@ export function renderSosEmail(input: {
     "-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif";
   const monoStack =
     "'SF Mono',ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace";
-  let privacyUrl = "https://one.hussh.ai/privacy";
+  let privacyUrl = `${DEFAULT_PUBLIC_ORIGIN}/privacy`;
   try {
-    if (input.openInOneUrl) {
-      privacyUrl = `${new URL(input.openInOneUrl).origin}/privacy`;
-    }
+    privacyUrl = `${new URL(openInOneUrl).origin}/privacy`;
   } catch {
-    privacyUrl = "https://one.hussh.ai/privacy";
+    privacyUrl = `${DEFAULT_PUBLIC_ORIGIN}/privacy`;
   }
 
   const wrapStyle =
@@ -344,7 +436,7 @@ export function renderSosEmail(input: {
           </tr>${mapRowHtml}
           <tr>
             <td align="left" class="one-gutter" style="padding:0 40px 22px 40px;font-family:${fontStack};font-size:15px;line-height:22px;${wrapStyle}">
-              <a href="${escapeHtml(input.openInOneUrl)}" class="one-link" style="color:#0070e2;font-weight:600;text-decoration:none;">${hasCoordinates ? "See their live position in One" : "Open alert in One"} &rarr;</a>
+              <a href="${escapeHtml(openInOneUrl)}" class="one-link" style="color:#0070e2;font-weight:600;text-decoration:none;">${hasCoordinates ? "See their live position in One" : "Open alert in One"} &rarr;</a>
             </td>
           </tr>
           <tr>
@@ -480,6 +572,7 @@ export async function POST(request: NextRequest) {
     return noStore({ ...EMPTY, configured: true, withoutEmail });
   }
 
+  const openInOneUrl = resolveOpenInOneUrl(resolved.openInOneUrl, request);
   const results = await Promise.all(
     recipients.map(async (recipient) => {
       const { subject, text, html } = renderSosEmail({
@@ -490,7 +583,7 @@ export async function POST(request: NextRequest) {
         longitude,
         accuracyM,
         capturedAt,
-        openInOneUrl: String(resolved.openInOneUrl ?? ""),
+        openInOneUrl,
         emergencyNumber: emergencyNumber || null,
         expiresAtLabel: recipient.expiresAt
           ? new Date(recipient.expiresAt).toUTCString()
