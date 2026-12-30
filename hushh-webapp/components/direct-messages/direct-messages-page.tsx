@@ -3371,38 +3371,54 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       return;
     }
     const targetArchived = !showArchivedChats;
+    const callerToken = prefCallerTokenRef.current;
+    const batchOwner = snapshotValidatedAuthSessionOwner();
+    if (!batchOwner || batchOwner.userId !== ownerSnapshot) return;
+    const batchEpoch = snapshotVaultSessionEpoch();
+    const isBulkCurrent = () =>
+      mountedRef.current &&
+      ownerRef.current === ownerSnapshot &&
+      isValidatedAuthSessionOwnerCurrent(batchOwner) &&
+      isVaultSessionEpochCurrent(batchEpoch);
     setBulkActionBusy(true);
     try {
       const idToken = await user.getIdToken();
-      if (ownerRef.current !== ownerSnapshot) return;
+      if (!isBulkCurrent()) return;
       const succeeded = new Map<string, { pinnedAt: string | null; archivedAt: string | null }>();
       const failedIds: string[] = [];
       const BATCH_SIZE = 3;
       for (let i = 0; i < targets.length; i += BATCH_SIZE) {
         const batch = targets.slice(i, i + BATCH_SIZE);
-        const settled = await Promise.allSettled(
+        await Promise.all(
           batch.map((item) =>
-            DirectMessagesService.updateConversationPreferences({
-              idToken,
+            enqueueChatPreferenceTask({
+              ownerId: ownerSnapshot,
               conversationId: item.id,
-              archived: targetArchived,
+              callerToken,
+              isCallerActive: isBulkCurrent,
+              run: async ({ isCurrent, commitConfirmed }) => {
+                const saved = await DirectMessagesService.updateConversationPreferences({
+                  idToken,
+                  conversationId: item.id,
+                  archived: targetArchived,
+                });
+                if (!isCurrent()) return;
+                const patch = {
+                  pinnedAt: saved.pinnedAt,
+                  archivedAt: saved.archivedAt,
+                };
+                commitConfirmed(patch);
+                succeeded.set(item.id, patch);
+              },
+              onError: () => {
+                failedIds.push(item.id);
+              },
             }),
           ),
         );
-        if (ownerRef.current !== ownerSnapshot) return;
-        settled.forEach((result, idx) => {
-          const item = batch[idx]!;
-          if (result.status === "fulfilled") {
-            succeeded.set(item.id, {
-              pinnedAt: result.value.pinnedAt,
-              archivedAt: result.value.archivedAt,
-            });
-          } else {
-            failedIds.push(item.id);
-          }
-        });
+        if (!isBulkCurrent()) return;
       }
-      if (ownerRef.current !== ownerSnapshot) return;
+      if (!isBulkCurrent()) return;
       if (succeeded.size > 0) {
         setInbox((current) => {
           if (!current || current.ownerId !== ownerSnapshot) return current;
@@ -3412,7 +3428,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           }
           return { ...current, items };
         });
-        if (isFilteredInbox) void refreshFilteredInbox();
+        const latestFilter = filteredInboxControlsRef.current;
+        for (const [conversationId, patch] of succeeded) {
+          latestFilter.applyConfirmedPreference(conversationId, patch);
+        }
+        setThread((current) => {
+          const match = current.conversation ? succeeded.get(current.conversation.id) : undefined;
+          return match && current.conversation
+            ? { ...current, conversation: { ...current.conversation, ...match } }
+            : current;
+        });
+        if (latestFilter.isFiltered) void latestFilter.refresh();
         CacheSyncService.onDirectMessagesMutated(ownerSnapshot);
       }
       if (failedIds.length === 0) {

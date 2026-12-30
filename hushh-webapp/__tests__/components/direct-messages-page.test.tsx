@@ -4464,21 +4464,32 @@ describe("DirectMessagesPage", () => {
     await waitFor(() => {
       expect(within(drawer).getByRole("button", { name: "Pin" })).not.toHaveAttribute("data-active");
     });
+    expect(await screen.findByRole("button", { name: /Second Favorite/ })).toBeVisible();
+    const firstFavRowAfterUnpin = screen.getByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(firstFavRowAfterUnpin).queryByLabelText("Pinned chat")).toBeNull();
 
-    // Also verify Favorites -> All -> Favorites round-trip while a subsequent Archive save is in flight.
-    let resolveArchive!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
+    // Also verify Favorites -> All -> Favorites round-trip while a subsequent Pin save is in flight.
+    let resolvePinAgain!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
     mocks.updateConversationPreferences.mockImplementationOnce(
-      () => new Promise((resolve) => { resolveArchive = resolve; }),
+      () => new Promise((resolve) => { resolvePinAgain = resolve; }),
     );
     fireEvent.click(within(drawer).getByRole("button", { name: "Pin" }));
     await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(2));
     fireEvent.click(within(filterGroup).getByRole("button", { name: "All", exact: true }));
     fireEvent.click(within(filterGroup).getByRole("button", { name: "Favorites", exact: true }));
     await act(async () => {
-      resolveArchive({ conversationId: mocks.conversation.id, pinnedAt: "2026-10-06T09:40:00Z", archivedAt: null });
+      resolvePinAgain({ conversationId: mocks.conversation.id, pinnedAt: "2026-10-06T09:40:00Z", archivedAt: null });
     });
     await waitFor(() => {
       expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true");
+    });
+    expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).getByLabelText("Pinned chat")).toBeVisible();
+
+    // Warm revisit back to Favorites must still preserve the confirmed Pinned chat marker.
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "All", exact: true }));
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "Favorites", exact: true }));
+    await waitFor(() => {
+      expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).getByLabelText("Pinned chat")).toBeVisible();
     });
   });
 
