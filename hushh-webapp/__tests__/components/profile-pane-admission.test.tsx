@@ -191,6 +191,19 @@ it("tracks an owned Profile close without moving the page and commits exactly on
   springs.finishAnimations();
   expect(panel).toHaveAttribute("data-profile-pull", "settled");
   expect(panel.style.transform).toBe("");
+  expect(panel.dataset.sidePaneLanded).toBeUndefined();
+  // A finished close rests off screen at once instead of replaying the CSS exit.
+  pull("touchstart", title, 100, 150, 400);
+  pull("touchmove", title, 150, 152, 520);
+  act(() => vi.advanceTimersByTime(16));
+  pull("touchend", title, 205, 153, 640);
+  springs.finishAnimations();
+  expect(panel).toHaveAttribute("data-state", "closed");
+  expect(panel).not.toHaveAttribute("data-profile-pull");
+  expect(panel.dataset.sidePaneLanded).toBe("true");
+  expect(scrim.dataset.sidePaneLanded).toBe("true");
+  act(() => vi.advanceTimersByTime(50));
+  expect(panel.dataset.sidePaneLanded).toBeUndefined();
   view.unmount();
   expect(panel.style.transform).toBe("");
 });

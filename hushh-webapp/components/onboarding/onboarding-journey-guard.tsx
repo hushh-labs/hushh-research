@@ -484,9 +484,8 @@ export function OnboardingJourneyGuard({
       />
     );
   }
-  // Profile opening over the Dashboard keeps the shape below: another shape
-  // would build the whole page again on every open and close.
-  if (passThrough && !profilePaneEscape) return <>{children}</>;
+  // An exempt address keeps the shape below. Another shape builds the whole page
+  // again: Chat follows the live address, so every tab change threw it away.
   if (error && !loaderActive && !passThrough) {
     return (
       <SessionVerificationRecovery

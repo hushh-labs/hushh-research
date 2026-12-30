@@ -141,9 +141,6 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       if (root.style.getPropertyValue("--bottom-nav-travel") !== "0px") {
         root.style.setProperty("--bottom-nav-travel", "0px");
       }
-      if (root.style.getPropertyValue("--bottom-chrome-hide-distance") !== "0px") {
-        root.style.setProperty("--bottom-chrome-hide-distance", "0px");
-      }
       return;
     }
     const shell = shellRef.current;
@@ -195,12 +192,6 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         root.style.getPropertyValue("--bottom-nav-travel") !== navigationTravel
       ) {
         root.style.setProperty("--bottom-nav-travel", navigationTravel);
-      }
-      if (
-        !navCollapsedByKeyboard &&
-        root.style.getPropertyValue("--bottom-chrome-hide-distance") !== navigationTravel
-      ) {
-        root.style.setProperty("--bottom-chrome-hide-distance", navigationTravel);
       }
       const fullHeight = `calc(${height} + var(--bottom-chrome-fade-overscan))`;
       if (!keepPage && root.style.getPropertyValue("--bottom-chrome-full-height") !== fullHeight) {

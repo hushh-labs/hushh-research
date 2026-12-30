@@ -1193,9 +1193,13 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
               </div>
             )}
             <NativeWorkspaceSeat />
-            {!hidesPersistentChrome && !isCanonicalChatRoute ? (
-              <AppTopShell key={interfaceRevision} model={topShellModel} />
-            ) : null}
+            {/* Chat has no top bar. WebKit restyles all that follows a removed
+                element, here every kept tab, so the bar leaves from its own box. */}
+            <div className="contents">
+              {!hidesPersistentChrome && !isCanonicalChatRoute ? (
+                <AppTopShell key={interfaceRevision} model={topShellModel} />
+              ) : null}
+            </div>
             <Suspense
               fallback={
                 <>

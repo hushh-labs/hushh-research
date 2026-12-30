@@ -28,7 +28,7 @@ import {
   useRetainedTabActive,
 } from "@/components/app-ui/retained-tab-activity-context";
 import { OwnTabAddress } from "@/components/app-ui/own-tab-address";
-import { holdExtensionHeight, setTabsOpen } from "@/components/app-ui/top-bar-route-extension";
+import { setTabsOpen, settleOpenTabHeight } from "@/components/app-ui/top-bar-route-extension";
 import { WorkspaceSurfaceErrorBoundary } from "@/components/app-ui/route-error-boundary";
 import {
   resolveSignedInShellContentOffset,
@@ -306,10 +306,9 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
     return () => observer.disconnect();
   }, [active, scrollMode]);
 
-  // Child claims run first, so this holds the height of this tab's own header.
+  // This tab holds the height of its own header.
   useLayoutEffect(() => {
-    const pane = scrollRef.current?.parentElement;
-    if (active && pane) holdExtensionHeight(pane);
+    if (active) settleOpenTabHeight();
   }, [active]);
 
   // The space above the content follows the screen that is open. A tab that
@@ -663,6 +662,20 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
   // keeps its content until the slide is over, which also takes the cost of
   // putting it to sleep out of the tap.
   const deckRef = useRef<HTMLElement | null>(null);
+  // A browser forgets the styles of all that sits in a box it does not display,
+  // so the first tab opened after a full page was worked out from nothing. A box
+  // that only skips its content keeps them. Inline and important: page-slide.ts
+  // says why. Set in the commit itself, before a layout effect can read the page.
+  useInsertionEffect(() => {
+    const deck = deckRef.current;
+    if (!deck || activeSlot !== null) return;
+    deck.style.setProperty("display", "block", "important");
+    deck.style.setProperty("content-visibility", "hidden", "important");
+    return () => {
+      deck.style.removeProperty("display");
+      deck.style.removeProperty("content-visibility");
+    };
+  }, [activeSlot]);
   // Where the last slide stopped when another tab was tapped before it ended.
   const interruptedAtRef = useRef<{ slot: PrimaryRetainedTabSlot; percent: number } | null>(null);
   const [swap, setSwap] = useState<{

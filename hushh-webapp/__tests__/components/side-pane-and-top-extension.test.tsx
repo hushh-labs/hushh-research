@@ -1,4 +1,4 @@
-import { render, screen, cleanup } from "@testing-library/react";
+import { act, render, screen, cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -48,6 +48,41 @@ describe("TopBarRouteExtension layout-level slot", () => {
       setTabsOpen(false);
       rerender(tree("calendar", false));
       expect(height(root)).toBe("84px");
+    } finally {
+      setTabsOpen(false);
+      rect.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Every element of a tab reads this height, so one extra write is a stall.
+  it("never rewrites a tab's own height while a screen without a top bar opens over it and closes", async () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { height: this.childElementCount > 0 ? 84 : 0 } as DOMRect;
+    });
+    const tree = (feedOpen: boolean) => (
+      <>
+        {feedOpen ? <div data-testid="app-top-shell-layout"><TopBarRouteExtensionHost /></div> : null}
+        <div data-retained-tab-pane="chat" hidden={feedOpen} data-testid="chat" />
+        <div data-retained-tab-pane="feed" hidden={!feedOpen} data-testid="feed" />
+        <VoiceSurfaceActivityBoundary active={feedOpen}>
+          <TopBarRouteExtension><div>Search</div></TopBarRouteExtension>
+        </VoiceSurfaceActivityBoundary>
+      </>
+    );
+    try {
+      setTabsOpen(true);
+      const { rerender } = render(tree(true));
+      const feed = screen.getByTestId("feed");
+      await act(async () => {});
+      expect(feed.style.getPropertyValue("--top-shell-extension-h")).toBe("84px");
+      const write = vi.spyOn(feed.style, "setProperty");
+      await act(async () => { rerender(tree(false)); });
+      expect(screen.getByTestId("chat").style.getPropertyValue("--top-shell-extension-h")).toBe("0px");
+      await act(async () => { rerender(tree(true)); });
+      expect(write).not.toHaveBeenCalled();
+      expect(screen.getByTestId("app-top-shell-layout").style.getPropertyValue("--top-shell-extension-h")).toBe("84px");
     } finally {
       setTabsOpen(false);
       rect.mockRestore();
