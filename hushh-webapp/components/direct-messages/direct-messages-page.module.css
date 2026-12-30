@@ -3179,7 +3179,7 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   background: color-mix(in srgb, var(--chat-accent) 16%, transparent);
   pointer-events: none;
   opacity: 0;
-  animation: dmJumpFlash var(--dm-jump-flash-duration, 1200ms) ease-out;
+  animation: dmJumpFlash var(--motion-duration-xxl) var(--motion-ease-decelerate);
 }
 @media (prefers-reduced-motion: reduce) {
   .messageFeedItem article[data-jump-flash="true"]::after {

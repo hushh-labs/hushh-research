@@ -30,6 +30,7 @@ const PREFERENCE_FIELDS: readonly ChatPreferenceField[] = [
 type PendingEntry = {
   value: string | boolean | null;
   seq: number;
+  callerToken?: object;
 };
 
 type OwnerStore = {
@@ -91,11 +92,65 @@ export function getChatPreferenceVersion(): number {
   return version;
 }
 
-/** Snapshot before starting any inbox, filtered-list, or preferences GET read. */
+/** Snapshot before starting any inbox, filtered-list, thread-history, or preferences GET read. */
 export function snapshotChatPreferenceReadSeq(ownerId: string | null): number {
   if (!ownerId) return 0;
   ensureBoundarySubscriptions();
   return stores.get(ownerId)?.globalSeq ?? 0;
+}
+
+/**
+ * Remove pending optimistic entries created by a retiring caller (e.g. unmount)
+ * without touching newer entries from a remounted caller.
+ */
+export function clearChatPreferenceCallerPending(
+  ownerId: string | null,
+  callerToken: object,
+): void {
+  if (!ownerId) return;
+  const store = stores.get(ownerId);
+  if (!store || store.pending.size === 0) return;
+  let changed = false;
+  for (const [conversationId, pending] of store.pending.entries()) {
+    for (const field of PREFERENCE_FIELDS) {
+      if (pending[field]?.callerToken === callerToken) {
+        delete pending[field];
+        changed = true;
+      }
+    }
+    if (Object.keys(pending).length === 0) {
+      store.pending.delete(conversationId);
+    }
+  }
+  if (changed) notify();
+}
+
+/**
+ * Seed confirmed preference values from a server read only for fields that do
+ * not already have a confirmed entry. Does not advance settledSeq so newer
+ * writes always win reconciliation.
+ */
+export function seedConfirmedChatPreferences(
+  ownerId: string | null,
+  conversationId: string,
+  patch: ChatPreferencePatch,
+): void {
+  if (!ownerId) return;
+  const owner = snapshotValidatedAuthSessionOwner();
+  if (!owner || owner.userId !== ownerId) return;
+  const store = getStore(ownerId);
+  const confirmed = store.confirmed.get(conversationId) ?? {};
+  let touched = false;
+  for (const field of PREFERENCE_FIELDS) {
+    const value = patch[field];
+    if (value !== undefined && confirmed[field] === undefined) {
+      confirmed[field] = value as never;
+      touched = true;
+    }
+  }
+  if (touched) {
+    store.confirmed.set(conversationId, confirmed);
+  }
 }
 
 /**
@@ -122,6 +177,35 @@ export function reconcileChatPreferenceRead<T extends { id: string } & ChatPrefe
     }
   }
   return next ?? item;
+}
+
+/**
+ * Reconcile a thread history conversation payload: keep newer confirmed saves
+ * after `readSeq`, AND preserve confirmed preference fields when the history
+ * response omits preference columns (`undefined`).
+ */
+export function reconcileThreadConversationRead<T extends { id: string } & ChatPreferencePatch>(
+  ownerId: string | null,
+  readSeq: number,
+  conversation: T,
+): T {
+  if (!ownerId) return conversation;
+  const store = stores.get(ownerId);
+  if (!store) return conversation;
+  const confirmed = store.confirmed.get(conversation.id);
+  if (!confirmed) return conversation;
+  const settled = store.settledSeq.get(conversation.id);
+  let next: T | null = null;
+  for (const field of PREFERENCE_FIELDS) {
+    const confirmedValue = confirmed[field];
+    if (confirmedValue === undefined) continue;
+    const fieldSettledSeq = settled?.[field] ?? 0;
+    if (fieldSettledSeq > readSeq || conversation[field] === undefined) {
+      if (next === null) next = { ...conversation };
+      (next as ChatPreferencePatch)[field] = confirmedValue as never;
+    }
+  }
+  return next ?? conversation;
 }
 
 export function reconcileChatPreferenceReadList<T extends { id: string } & ChatPreferencePatch>(
@@ -191,6 +275,7 @@ export function enqueueChatPreferenceTask<T>(input: {
   ownerId: string;
   conversationId: string;
   optimisticPatch?: ChatPreferencePatch;
+  callerToken?: object;
   isCallerActive: () => boolean;
   run: (ctx: {
     isCurrent: () => boolean;
@@ -214,7 +299,11 @@ export function enqueueChatPreferenceTask<T>(input: {
       if (value !== undefined) {
         const seq = ++store.globalSeq;
         ownedSeqs[field] = seq;
-        pending[field] = { value: value as string | boolean | null, seq };
+        pending[field] = {
+          value: value as string | boolean | null,
+          seq,
+          ...(input.callerToken ? { callerToken: input.callerToken } : {}),
+        };
         touched = true;
       }
     }

@@ -27,12 +27,15 @@ import {
   partitionAndSortInboxConversations,
 } from "@/lib/direct-messages/inbox-organization";
 import {
+  clearChatPreferenceCallerPending,
   enqueueChatPreferenceTask,
   getChatPreferenceVersion,
   overlayPendingChatPreference,
   overlayPendingChatPreferences,
   reconcileChatPreferenceRead,
   reconcileChatPreferenceReadList,
+  reconcileThreadConversationRead,
+  seedConfirmedChatPreferences,
   snapshotChatPreferenceReadSeq,
   subscribeChatPreferences,
 } from "@/lib/direct-messages/chat-preference-queue";
@@ -188,6 +191,7 @@ import {
 import { requestAgentConversationAfterRoute } from "@/lib/agent/agent-voice-settings";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { getMotionCssVars } from "@hushh/morphy/tokens/motion";
 import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { EmptyState } from "@hushh/morphy/ui/surface-primitives";
@@ -257,8 +261,6 @@ const EMPTY_MEDIA_LINKS_DOCS: ThreadMediaLinksDocs = {
   links: [],
   docs: [],
 };
-
-const JUMP_FLASH_MS = 1200;
 
 function PeerProfileLink({ href, label, className, children }: {
   href: string | null;
@@ -684,7 +686,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }, [isCurrentInbox, inboxFilter, confirmedInboxItems, storedInbox?.nextCursor]);
   const { items: filteredItems, pending: filterPending, hydrated: filterHydrated, nextCursor: filterNextCursor, error: filterError,
     refresh: refreshFilteredInbox, loadMore: loadMoreFilteredInbox, forget: forgetFilteredInbox,
-    invalidateFilter: invalidateFilteredInbox, markRemoved: markFilteredMessageRemoved } = useFilteredMessageInbox({
+    invalidateFilter: invalidateFilteredInbox, markRemoved: markFilteredMessageRemoved,
+    applyConfirmedPreference: applyConfirmedFilteredPreference } = useFilteredMessageInbox({
     ownerId: userId,
     credentialScope: circleCountScope,
     filter: inboxFilter,
@@ -872,6 +875,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
   const [contactInfoPresent, setContactInfoPresent] = useState(false);
   const [contactInfoVisible, setContactInfoVisible] = useState(false);
+  const [contactInfoOpenSession, setContactInfoOpenSession] = useState(0);
+  const prevContactInfoOpenRef = useRef(false);
   const [contactInfoSubView, setContactInfoSubView] = useState<"main" | "media">("main");
   const [contactInfoMediaTab, setContactInfoMediaTab] = useState<"media" | "docs" | "links">("media");
   const [contactInfoTab, setContactInfoTab] = useState<"cards" | "starred">("cards");
@@ -889,7 +894,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setContactInfoMediaTab("media");
   }, [activeConversationId, lane]);
   useEffect(() => {
+    const wasOpen = prevContactInfoOpenRef.current;
+    prevContactInfoOpenRef.current = contactInfoOpen;
     if (contactInfoOpen) {
+      if (!wasOpen) setContactInfoOpenSession((count) => count + 1);
       setContactInfoPresent(true);
       const frame = window.requestAnimationFrame(() => setContactInfoVisible(true));
       return () => window.cancelAnimationFrame(frame);
@@ -1626,22 +1634,37 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             setThreadError(null);
             return;
           }
+          const threadReadSeq = snapshotChatPreferenceReadSeq(userId);
           const history = await fetchHistory(peer.conversation.id);
           if (generation !== loadGeneration.current) return;
-          setThread((current) =>
-            threadFromConversation(history.conversation, {
-              peerPersonRef: peer.peerPersonRef ?? history.conversation.peerPersonRef,
-              peerDisplayName:
-                peer.peerDisplayName ?? history.conversation.peerDisplayName,
-              peerPhotoUrl: peer.peerPhotoUrl ?? history.conversation.peerPhotoUrl,
-              canSend: history.canSend,
-              disconnectedNotice: history.disconnectedNotice,
-              nextBefore: snapshot.length && current.conversation?.id === history.conversation.id ? current.nextBefore : history.nextBefore,
-            }),
-          );
+          const reconciledConversation = reconcileThreadConversationRead(userId, threadReadSeq, history.conversation);
+          setThread((current) => {
+            const preserved =
+              current.conversation?.id === reconciledConversation.id
+                ? {
+                    ...reconciledConversation,
+                    muted: reconciledConversation.muted ?? current.conversation.muted,
+                    favorite: reconciledConversation.favorite ?? current.conversation.favorite,
+                    pinnedAt: reconciledConversation.pinnedAt !== undefined ? reconciledConversation.pinnedAt : current.conversation.pinnedAt,
+                    archivedAt: reconciledConversation.archivedAt !== undefined ? reconciledConversation.archivedAt : current.conversation.archivedAt,
+                  }
+                : reconciledConversation;
+            return threadFromConversation(
+              reconcileThreadConversationRead(userId, threadReadSeq, preserved),
+              {
+                peerPersonRef: peer.peerPersonRef ?? history.conversation.peerPersonRef,
+                peerDisplayName:
+                  peer.peerDisplayName ?? history.conversation.peerDisplayName,
+                peerPhotoUrl: peer.peerPhotoUrl ?? history.conversation.peerPhotoUrl,
+                canSend: history.canSend,
+                disconnectedNotice: history.disconnectedNotice,
+                nextBefore: snapshot.length && current.conversation?.id === history.conversation.id ? current.nextBefore : history.nextBefore,
+              },
+            );
+          });
           reconcileHistoryReplies(history.items);
           setMessages((current) => reconcileHistory(current, history.items));
-          syncInboxFromHistory(peer.conversation.id, history.conversation, history.items, Boolean(history.nextBefore));
+          syncInboxFromHistory(peer.conversation.id, reconciledConversation, history.items, Boolean(history.nextBefore));
           settleReadScope(requestScope);
           setThreadError(null);
           return;
@@ -1653,18 +1676,33 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           setMessages([]);
           return;
         }
+        const threadReadSeq = snapshotChatPreferenceReadSeq(userId);
         const history = await fetchHistory(requestedConversationId);
         if (generation !== loadGeneration.current) return;
-        setThread((current) =>
-          threadFromConversation(history.conversation, {
-            canSend: history.canSend,
-            disconnectedNotice: history.disconnectedNotice,
-            nextBefore: snapshot.length && current.conversation?.id === history.conversation.id ? current.nextBefore : history.nextBefore,
-          }),
-        );
+        const reconciledConversation = reconcileThreadConversationRead(userId, threadReadSeq, history.conversation);
+        setThread((current) => {
+          const preserved =
+            current.conversation?.id === reconciledConversation.id
+              ? {
+                  ...reconciledConversation,
+                  muted: reconciledConversation.muted ?? current.conversation.muted,
+                  favorite: reconciledConversation.favorite ?? current.conversation.favorite,
+                  pinnedAt: reconciledConversation.pinnedAt !== undefined ? reconciledConversation.pinnedAt : current.conversation.pinnedAt,
+                  archivedAt: reconciledConversation.archivedAt !== undefined ? reconciledConversation.archivedAt : current.conversation.archivedAt,
+                }
+              : reconciledConversation;
+          return threadFromConversation(
+            reconcileThreadConversationRead(userId, threadReadSeq, preserved),
+            {
+              canSend: history.canSend,
+              disconnectedNotice: history.disconnectedNotice,
+              nextBefore: snapshot.length && current.conversation?.id === history.conversation.id ? current.nextBefore : history.nextBefore,
+            },
+          );
+        });
         reconcileHistoryReplies(history.items);
         setMessages((current) => reconcileHistory(current, history.items));
-        syncInboxFromHistory(requestedConversationId, history.conversation, history.items, Boolean(history.nextBefore));
+        syncInboxFromHistory(requestedConversationId, reconciledConversation, history.items, Boolean(history.nextBefore));
         settleReadScope(requestScope);
         setThreadError(null);
       } catch (error) {
@@ -2240,6 +2278,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         : null,
     [activeConversationId, inboxItems, filteredItems],
   );
+  const prefCallerTokenRef = useRef<object>({});
+  useEffect(() => {
+    const callerToken = {};
+    prefCallerTokenRef.current = callerToken;
+    return () => {
+      clearChatPreferenceCallerPending(ownerRef.current, callerToken);
+    };
+  }, []);
+
   const activeThreadConversation = useMemo(() => {
     if (!thread.conversation) return null;
     const base = !activeInboxConversation
@@ -2259,7 +2306,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             ? activeInboxConversation.archivedAt
             : thread.conversation.archivedAt,
         };
-    return overlayPendingChatPreference(userId, base);
+    return overlayPendingChatPreference(
+      userId,
+      reconcileThreadConversationRead(userId, snapshotChatPreferenceReadSeq(userId), base),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thread.conversation, activeInboxConversation, userId, preferenceVersion]);
 
@@ -2275,7 +2325,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     () => admittedMessages.filter((msg) => !msg.deletedForEveryoneAt && starredMessageSet.has(msg.id)),
     [admittedMessages, starredMessageSet],
   );
-  const contactInfoResetKey = `${activeConversationId ?? ""}:${contactInfoOpen ? "open" : "closed"}:${contactInfoSubView}`;
+  const contactInfoResetKey = `${activeConversationId ?? ""}:${contactInfoOpenSession}:${contactInfoSubView}`;
   const contactInfoMediaList = useLongList(contactInfoMedia.media.length, `${contactInfoResetKey}:media`);
   const contactInfoDocsList = useLongList(contactInfoMedia.docs.length, `${contactInfoResetKey}:docs`);
   const contactInfoLinksList = useLongList(contactInfoMedia.links.length, `${contactInfoResetKey}:links`);
@@ -2356,6 +2406,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           patch.pinnedAt !== undefined ||
           patch.archivedAt !== undefined
         ) {
+          seedConfirmedChatPreferences(ownerSnapshot, conversationId, patch);
           setInbox((current) =>
             current && current.ownerId === ownerSnapshot
               ? {
@@ -2457,6 +2508,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         ownerId: ownerSnapshot,
         conversationId,
         optimisticPatch,
+        callerToken: prefCallerTokenRef.current,
         isCallerActive: () => mountedDeliveryRef.current && ownerRef.current === ownerSnapshot,
         run: async ({ isCurrent, commitConfirmed }) => {
           const idToken = await user.getIdToken();
@@ -2501,7 +2553,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           }
           commitConfirmed(savedPatch);
           applyConfirmedPatch(savedPatch);
-          if (isFavoriteChange) invalidateFilteredInbox("favorites");
+          applyConfirmedFilteredPreference(conversationId, savedPatch);
+          if (isFavoriteChange) {
+            invalidateFilteredInbox("favorites");
+            if (!savedPatch.favorite && inboxFilter === "favorites") {
+              filterBar.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
+            }
+          }
           if (isFilteredInbox) {
             void refreshFilteredInbox();
           }
@@ -2514,7 +2572,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         },
       });
     },
-    [invalidateFilteredInbox, isFilteredInbox, refreshFilteredInbox, user, userId],
+    [applyConfirmedFilteredPreference, inboxFilter, invalidateFilteredInbox, isFilteredInbox, refreshFilteredInbox, user, userId],
   );
   const chatPeople = useMemo(
     () =>
@@ -3050,6 +3108,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     const isCurrentOperation = () => (generation === selectionGeneration.current && ownerRef.current === userId && selectionRef.current === routeSelection) && ownerRef.current === userId && selectionRef.current === routeSelection;
     setLoadingOlder(true);
     try {
+      const readSeq = snapshotChatPreferenceReadSeq(userId);
       const idToken = await user.getIdToken();
       if (!isCurrentOperation()) return;
       const history = await DirectMessagesService.getConversationMessages({
@@ -3061,14 +3120,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       if ((generation !== selectionGeneration.current || ownerRef.current !== userId || selectionRef.current !== routeSelection)) return;
       const node = messageListRef.current;
       if (node) prependPosition.current = { top: node.scrollTop, height: node.scrollHeight };
+      const reconciledConversation = reconcileThreadConversationRead(userId, readSeq, history.conversation);
       setMessages((current) => mergeMessages(history.items, current));
-      setThread(
-        threadFromConversation(history.conversation, {
-          canSend: history.canSend,
-          disconnectedNotice: history.disconnectedNotice,
-          nextBefore: history.nextBefore,
-        }),
-      );
+      setThread((current) => {
+        const preserved =
+          current.conversation?.id === reconciledConversation.id
+            ? {
+                ...reconciledConversation,
+                muted: reconciledConversation.muted ?? current.conversation.muted,
+                favorite: reconciledConversation.favorite ?? current.conversation.favorite,
+                pinnedAt: reconciledConversation.pinnedAt !== undefined ? reconciledConversation.pinnedAt : current.conversation.pinnedAt,
+                archivedAt: reconciledConversation.archivedAt !== undefined ? reconciledConversation.archivedAt : current.conversation.archivedAt,
+              }
+            : reconciledConversation;
+        return threadFromConversation(
+          reconcileThreadConversationRead(userId, readSeq, preserved),
+          {
+            canSend: history.canSend,
+            disconnectedNotice: history.disconnectedNotice,
+            nextBefore: history.nextBefore,
+          },
+        );
+      });
     } catch {
       if ((generation !== selectionGeneration.current || ownerRef.current !== userId || selectionRef.current !== routeSelection)) return;
       morphyToast.error("Older messages could not be loaded. Try again.");
@@ -3134,19 +3207,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     bubble.tabIndex = -1; bubble.focus({ preventScroll: true });
     jumpFlashCleanupRef.current?.();
     target.removeAttribute("data-jump-flash");
-    target.style.setProperty("--dm-jump-flash-duration", `${JUMP_FLASH_MS}ms`);
     target.setAttribute("data-jump-flash", "true");
-    const timer = window.setTimeout(() => {
-      target.removeAttribute("data-jump-flash");
-      target.style.removeProperty("--dm-jump-flash-duration");
-      jumpFlashCleanupRef.current = null;
-    }, JUMP_FLASH_MS);
-    jumpFlashCleanupRef.current = () => {
+    const jumpFlashMs = getMotionCssVars().durationsMs.xxl;
+    const cleanup = () => {
       window.clearTimeout(timer);
+      target.removeEventListener("animationend", cleanup);
       target.removeAttribute("data-jump-flash");
-      target.style.removeProperty("--dm-jump-flash-duration");
       jumpFlashCleanupRef.current = null;
     };
+    const timer = window.setTimeout(cleanup, jumpFlashMs);
+    target.addEventListener("animationend", cleanup, { once: true });
+    jumpFlashCleanupRef.current = cleanup;
     setJumpTarget(null);
   }, [jumpTarget, messages, messageSearchQuery]);
 
@@ -4143,6 +4214,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()}
                     initialMuted={Boolean(conversation.muted)}
                     initialFavorite={typeof conversation.favorite === "boolean" ? conversation.favorite : inboxFilter === "favorites" ? true : undefined}
+                    onRequestMuted={(muted) => void updateChatPreference(conversation, { muted })}
+                    onRequestFavorite={(favorite) => void updateChatPreference(conversation, { favorite })}
                     onMutedChanged={(muted) => {
                       setInbox((current) =>
                         current && current.ownerId === userId

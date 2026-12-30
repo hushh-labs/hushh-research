@@ -16,6 +16,7 @@ import {
 import { DirectMessagePreferencesService } from "@/lib/services/direct-message-preferences-service";
 import {
   enqueueChatPreferenceTask,
+  overlayPendingChatPreference,
   reconcileChatPreferenceRead,
   snapshotChatPreferenceReadSeq,
 } from "@/lib/direct-messages/chat-preference-queue";
@@ -23,12 +24,14 @@ import {
 type State = { scope: object; phase: "ready" | "error" | "retired"; muted?: boolean; favorite?: boolean; serverConfirmed?: boolean };
 
 /** Mounted only in the open chat menu; reopening always confirms current server state. */
-export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initialMuted, initialFavorite, onMutedChanged, onFavoriteChanged, onSaved }: {
+export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initialMuted, initialFavorite, onRequestMuted, onRequestFavorite, onMutedChanged, onFavoriteChanged, onSaved }: {
   ownerId: string;
   conversationId: string;
   getIdToken: () => Promise<string>;
   initialMuted?: boolean;
   initialFavorite?: boolean;
+  onRequestMuted?: (muted: boolean) => void;
+  onRequestFavorite?: (favorite: boolean) => void;
   onMutedChanged?: (muted: boolean) => void;
   onFavoriteChanged?: (favorite: boolean) => void;
   onSaved?: () => void;
@@ -36,6 +39,8 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
   const scope = useMemo(() => ({ ownerId, conversationId }), [ownerId, conversationId]);
   const latestScope = useRef(scope); latestScope.current = scope;
   const token = useRef(getIdToken); token.current = getIdToken;
+  const requestMutedRef = useRef(onRequestMuted); requestMutedRef.current = onRequestMuted;
+  const requestFavoriteRef = useRef(onRequestFavorite); requestFavoriteRef.current = onRequestFavorite;
   const onMutedChangedRef = useRef(onMutedChanged); onMutedChangedRef.current = onMutedChanged;
   const favoriteChanged = useRef(onFavoriteChanged); favoriteChanged.current = onFavoriteChanged;
   const saved = useRef(onSaved); saved.current = onSaved;
@@ -53,6 +58,20 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
   }));
   const perform = useCallback(async (muted?: boolean, favorite?: boolean) => {
     const isWrite = muted !== undefined || favorite !== undefined;
+    // Delegate accepted writes to the page-owned queue when provided so
+    // dismissing the dropdown never cancels an already-requested mutation.
+    if (muted !== undefined && requestMutedRef.current) {
+      request.current?.controller.abort();
+      requestMutedRef.current(muted);
+      saved.current?.();
+      return;
+    }
+    if (favorite !== undefined && requestFavoriteRef.current) {
+      request.current?.controller.abort();
+      requestFavoriteRef.current(favorite);
+      saved.current?.();
+      return;
+    }
     if (request.current?.pending && (!isWrite || request.current.write)) return;
     const owner = snapshotValidatedAuthSessionOwner();
     if (!owner || owner.userId !== scope.ownerId) {
@@ -119,11 +138,12 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
               ...(value.pinnedAt !== undefined ? { pinnedAt: value.pinnedAt } : {}),
               ...(value.archivedAt !== undefined ? { archivedAt: value.archivedAt } : {}),
             });
+            const displayed = overlayPendingChatPreference(scope.ownerId, reconciled);
             setState({
               scope,
               phase: "ready",
-              muted: Boolean(reconciled.muted),
-              favorite: reconciled.favorite,
+              muted: Boolean(displayed.muted),
+              favorite: displayed.favorite,
               serverConfirmed: true,
             });
             onMutedChangedRef.current?.(Boolean(reconciled.muted));
