@@ -93,6 +93,9 @@ export function CalendarInsightsView({
   onLoadMore?: () => void; onClearFilters?: () => void;
 }) {
   const meetings = (count: number) => count === 0 ? (filesChecking ? "Checking…" : "No meetings yet") : noun(count, "meeting");
+  const taskTitle = openCount ? `${noun(openCount, "task")} for you` : followupsChecking ? "Tasks for you" : "No open tasks";
+  const dueLabel = dueToday ? `${dueToday} due today` : "Nothing due today";
+  const taskDetail = !followupsChecking ? dueLabel : openCount ? `${dueToday} due today · Checking for more…` : "Checking…";
   const canToggle = total > 0 || canLoadEarlier;
   const pastTop = useRef<HTMLElement | null>(null);
   // The list changes under the reader's thumb on every page: bring its top back into view.
@@ -102,10 +105,10 @@ export function CalendarInsightsView({
       onValueChange={value => onPeriod(value as TaskPeriod)} />}>
       <CalendarBannerSummary busy={followupsChecking}
         headline={<button type="button" className={styles.bannerTasks} aria-haspopup="dialog" onClick={onOpenTasks}>
-          {mailDisconnected ? "Mail follow-ups" : followupsChecking && !openCount ? "Tasks for you" : `${noun(openCount, "task")} for you`}
+          {mailDisconnected ? "Mail follow-ups" : taskTitle}
           <ChevronRight aria-hidden size={16} strokeWidth={2.25} />
         </button>}
-        detail={mailDisconnected ? "Connect Mail to see requests" : !followupsChecking ? `${dueToday} due today` : openCount ? `${dueToday} due today · Checking for more…` : "Checking…"} />
+        detail={mailDisconnected ? "Connect Mail to see requests" : taskDetail} />
     </CalendarHeroBanner>
     {banner}
     {!mailDisconnected ? <section className={styles.fromOne} aria-labelledby="insights-from-one-label">
