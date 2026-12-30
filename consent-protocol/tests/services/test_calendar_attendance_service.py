@@ -87,7 +87,7 @@ class _Calendar:
             "end": {"dateTime": "2030-10-14T11:00:00Z"},
             "attendees": [
                 {"email": "organizer@example.com", "organizer": True, "responseStatus": "accepted"},
-                {"email": "owner@example.com", "self": True, "responseStatus": "accepted"},
+                {"email": "owner@example.com", "self": True, "responseStatus": "needsAction"},
                 {"email": "other@example.com", "responseStatus": "tentative"},
             ],
         }
@@ -864,15 +864,15 @@ def test_composition_failure_has_no_provider_writes(monkeypatch):
     assert not mail.sends
 
 
-def test_already_declined_response_still_writes_missing_reason(monkeypatch):
+def test_a_new_reason_cannot_reopen_a_decline_or_send_another_update(monkeypatch):
     service, calendar, _, mail = _service(monkeypatch)
     calendar.event["attendees"][1]["responseStatus"] = "declined"
-    review = asyncio.run(
-        service.review(user_id="owner", event_id="event/id", decline_reason="I am unavailable.")
-    )
-    assert _confirm(service, review)["calendar"] == "declined"
-    patch = next(r for r in calendar.requests if r.get("method") == "PATCH")
-    assert patch["payload"]["attendees"][0]["comment"] == "I am unavailable."
+    with pytest.raises(GoogleConnectionError) as refused:
+        asyncio.run(
+            service.review(user_id="owner", event_id="event/id", decline_reason="I am unavailable.")
+        )
+    assert refused.value.reason_code == "calendar_invitation_already_responded"
+    assert not any(request["method"] == "PATCH" for request in calendar.requests)
     assert not mail.sends
 
 
