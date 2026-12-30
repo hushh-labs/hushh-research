@@ -47,6 +47,7 @@ import {
   PodScheduledTasksClient,
   type ScheduledTasksStatus,
 } from "@/lib/services/pod-scheduled-tasks";
+import { base64ToBytes } from "@/lib/vault/base64";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
 
 export type FollowupAction = "evidence" | "explain" | "plan" | "draft";
@@ -457,7 +458,7 @@ function MailboxFollowups({
     void run(
       (signal) => mail.document(box, source, filename, signal),
       ({ content }) => {
-        const bytes = Uint8Array.from(atob(content), (c) => c.charCodeAt(0));
+        const bytes = base64ToBytes(content);
         const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
         const link = document.createElement("a");
         link.href = url;
