@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Coroutine, Iterable
 from datetime import datetime, timezone
 from time import monotonic
 from typing import Any, Callable, Dict, Literal
@@ -64,6 +64,12 @@ from hushh_mcp.services.account_push_erasure import (
     push_registration_erasure_queries,
 )
 from hushh_mcp.services.account_recovery_erasure import recovery_erasure_queries
+from hushh_mcp.services.account_reset_erasure import (
+    RESET_UNATTACHED_TABLES,
+    assign_new_private_agent_identity,
+    blank_vault_row,
+    clear_attached_account_rows,
+)
 from hushh_mcp.services.connection_graph_service import (
     list_connection_graph_viewer_ids,
     lock_connection_graph_users,
@@ -1924,25 +1930,78 @@ class AccountService:
         )
 
     async def reset_account(self, user_id: str) -> Dict[str, Any]:
-        """Reset the One account to a fresh, just-onboarded state.
+        """Return the account to the state right after sign-up and phone verification.
 
-        Clears all personal data (PKM, finance, Gmail, connected systems, consents,
-        KYC, location, marketplace, relationships) but KEEPS the One identity: the
-        Firebase user, vault_keys + vault_key_wrappers (unlock methods), and the
-        actor_profiles spine. The dashboard re-provisions lazily on next use, and the
-        user re-runs onboarding.
+        Everything a full deletion removes is removed here too: private data, the
+        vault and its unlock methods, connected accounts and the private agent.
+        The person keeps their sign-in and verified phone, plus the records listed
+        in ``account_reset_erasure.RESET_RETAINED_TABLES``. They create a new vault
+        password next, and set each feature up again.
         """
         cleanup = await self._erase_shared_files_if_present(user_id)
         if cleanup is not None:
             return {**cleanup, "account_reset": False}
+
+        async def reset_and_release() -> Dict[str, Any]:
+            result, provider_credentials, erased_agent_ids = await asyncio.to_thread(
+                self._reset_account_transaction, user_id
+            )
+            if not result["success"]:
+                return result
+            if erased_agent_ids:
+                from hushh_mcp.services.account_personal_agent_erasure import (
+                    purge_pooled_ace_storage_prefixes_best_effort,
+                )
+
+                await purge_pooled_ace_storage_prefixes_best_effort(erased_agent_ids)
+            released = await release_provider_grants_after_erasure(provider_credentials)
+            result["details"]["provider_grant_release"] = released
+            return result
+
+        return await self._settle_despite_cancellation(reset_and_release())
+
+    def _reset_account_transaction(
+        self, user_id: str
+    ) -> tuple[Dict[str, Any], ProviderCredentialSnapshot, list[str]]:
         logger.warning("♻️ ACCOUNT RESET requested for %s", user_id)
-        results: dict[str, bool] = {}
+        results: dict[str, Any] = {}
+        provider_credentials = ProviderCredentialSnapshot(user_id=user_id)
+        erased_agent_ids: list[str] = []
+        graph_viewer_ids: set[str] = set()
         try:
             with get_db_connection() as conn:
+                conn.execute(_ACCOUNT_ERASURE_SQL_LIMITS)
                 params = {"user_id": user_id}
                 self._lock_fabric_receipt_users(conn, user_ids=(user_id,))
                 lock_connection_graph_users(conn, user_ids=[user_id])
+                guard_answer_erasure(conn, user_id=user_id)
+                # Refuses while the owner's own cloud still runs an agent, before
+                # the shared wipe removes the lifecycle rows that prove it.
+                erased_agent_ids = self._delete_personal_agent_state(
+                    conn, params=params, results=results
+                )
+                provider_credentials = snapshot_provider_credentials_in_transaction(
+                    conn,
+                    user_id=user_id,
+                    table_exists=lambda table_name: self._table_exists(conn, table_name),
+                )
+                graph_viewer_ids = set(
+                    list_connection_graph_viewer_ids(
+                        conn,
+                        user_id=user_id,
+                        include_pending_requests=True,
+                        include_location_audiences=True,
+                        table_exists=lambda table_name: self._table_exists(conn, table_name),
+                    )
+                )
                 self._clear_user_data_tables(conn, user_id, results)
+                self._delete_optional_user_tables(
+                    conn,
+                    table_names=list(RESET_UNATTACHED_TABLES),
+                    params=params,
+                    results=results,
+                )
+                clear_attached_account_rows(conn, user_id, results)
 
                 # Re-seed the profile spine to a clean One default so the dashboard
                 # rebuilds from a known state.
@@ -1979,11 +2038,8 @@ class AccountService:
                 )
                 results["runtime_persona_state"] = True
 
-                # Reset setup progress so the user re-runs setup. Keeps the
-                # vault row (identity + unlock methods) intact; only clears the
-                # setup/tour flags carried on it. The row must look like a new
-                # account's: a NULL setup flag means "established before setup
-                # existed" and would skip setup instead of restarting it.
+                # The row must look like a new account's: a NULL setup flag means
+                # "established before setup existed" and would skip setup.
                 now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
                 conn.execute(
                     text(
@@ -2016,62 +2072,80 @@ class AccountService:
                         "first_chat": FIRST_CHAT_ONBOARDING,
                     },
                 )
-                if self._column_exists(
-                    conn, "vault_keys", "one_hosting_choice"
-                ) and self._column_exists(conn, "vault_keys", "one_hosting_choice_at"):
-                    conn.execute(
-                        text(
-                            "UPDATE vault_keys SET one_hosting_choice = NULL, one_hosting_choice_at = NULL WHERE user_id = :user_id"
-                        ),
-                        {"user_id": user_id},
-                    )
-                for optional_col, optional_stmt in (
-                    (
-                        "onboarding_callback_attempt_id",
-                        text(
-                            "UPDATE vault_keys SET onboarding_callback_attempt_id = NULL WHERE user_id = :user_id"
-                        ),
-                    ),
-                    (
-                        "initial_contacts_source",
-                        text(
-                            "UPDATE vault_keys SET initial_contacts_source = NULL WHERE user_id = :user_id"
-                        ),
-                    ),
-                    (
-                        "initial_contacts_welcome_acknowledged",
-                        text(
-                            "UPDATE vault_keys SET initial_contacts_welcome_acknowledged = NULL WHERE user_id = :user_id"
-                        ),
-                    ),
-                    (
-                        "initial_contacts_circle_id",
-                        text(
-                            "UPDATE vault_keys SET initial_contacts_circle_id = NULL WHERE user_id = :user_id"
-                        ),
-                    ),
-                ):
-                    if self._column_exists(conn, "vault_keys", optional_col):
-                        conn.execute(optional_stmt, {"user_id": user_id})
+                blank_vault_row(
+                    conn,
+                    user_id,
+                    table_exists=self._table_exists,
+                    column_exists=self._column_exists,
+                )
+                results["vault_keys_reset"] = True
                 results["onboarding_reset"] = True
+                if erased_agent_ids:
+                    assign_new_private_agent_identity(conn, user_id)
                 self._clear_live_memory_source_journal(conn, user_id, results, permanent=False)
 
             logger.info("✅ ACCOUNT RESET completed for %s", user_id)
-            return {
+        except PersonalAgentDeprovisioningRequiredError:
+            logger.warning("Account reset blocked by an agent in the owner's cloud: %s", user_id)
+            return (
+                self._reset_failure(PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE, results),
+                provider_credentials,
+                [],
+            )
+        except Exception:
+            logger.exception("❌ Account reset failed for %s", user_id)
+            return self._reset_failure("account_reset_failed", results), provider_credentials, []
+
+        if graph_viewer_ids:
+            try:
+                from hushh_mcp.services.connections_service import _notify_connection_graph_changed
+
+                _notify_connection_graph_changed(user_ids=graph_viewer_ids)
+            except Exception:  # a failed doorbell cannot undo a committed reset
+                logger.warning("account.graph_sync_failed", exc_info=True)
+        return (
+            {
                 "success": True,
                 "account_deleted": False,
                 "account_reset": True,
                 "details": results,
-            }
-        except Exception:
-            logger.exception("❌ Account reset failed for %s", user_id)
-            return {
-                "success": False,
-                "error": "account_reset_failed",
-                "account_deleted": False,
-                "account_reset": False,
-                "details": results,
-            }
+            },
+            provider_credentials,
+            erased_agent_ids,
+        )
+
+    @staticmethod
+    def _reset_failure(code: str, results: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "success": False,
+            "error": code,
+            "error_code": code,
+            "account_deleted": False,
+            "account_reset": False,
+            "details": results,
+        }
+
+    @staticmethod
+    async def _settle_despite_cancellation(
+        work: Coroutine[Any, Any, Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Finish a committed erasure and its cleanup even if the caller leaves."""
+        # A disconnected/cancelled caller cannot cancel psycopg2. Settle both
+        # the transaction and post-commit cleanup before propagating cancellation
+        # so no worker or encrypted provider snapshot is silently abandoned.
+        operation = asyncio.create_task(work)
+        cancellation = None
+        while True:
+            try:
+                result = await asyncio.shield(operation)
+                break
+            except asyncio.CancelledError as exc:
+                if operation.cancelled():
+                    raise
+                cancellation = exc
+        if cancellation is not None:
+            raise cancellation
+        return result
 
     async def erase_uat_backend_account(self, user_id: str) -> Dict[str, Any]:
         """Maintainer-only erasure; not exposed by any account HTTP route.
@@ -2248,22 +2322,7 @@ class AccountService:
                 )
             return result
 
-        # A disconnected/cancelled caller cannot cancel psycopg2. Settle both
-        # the transaction and post-commit cleanup before propagating cancellation
-        # so no worker or encrypted provider snapshot is silently abandoned.
-        operation = asyncio.create_task(erase_and_release())
-        cancellation = None
-        while True:
-            try:
-                result = await asyncio.shield(operation)
-                break
-            except asyncio.CancelledError as exc:
-                if operation.cancelled():
-                    raise
-                cancellation = exc
-        if cancellation is not None:
-            raise cancellation
-        return result
+        return await self._settle_despite_cancellation(erase_and_release())
 
     async def finalize_provider_cleanup(self, claim: ProviderCleanupClaim) -> Dict[str, Any]:
         """Settle the already-approved operation after durable provider proof."""
