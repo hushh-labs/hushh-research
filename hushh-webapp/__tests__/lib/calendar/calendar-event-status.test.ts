@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { calendarResponse, canReplyToInvitation, isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
+import { calendarResponse, canReplyToInvitation, isCalendarEventEnded, mergeMeetingResponse } from "@/lib/calendar/calendar-event-status";
+
+it.each(["accepted", "declined"] as const)("preserves a final %s reply across private detail and day refreshes", answer => {
+  for (const previous of ["needsAction", "tentative"]) {
+    expect(mergeMeetingResponse(previous, answer)).toBe(answer);
+    expect(mergeMeetingResponse(answer, previous)).toBe(answer);
+  }
+  expect(mergeMeetingResponse("tentative", "needsAction")).toBe("tentative");
+  expect(mergeMeetingResponse("needsAction", "tentative")).toBe("tentative");
+});
 
 describe("calendar event elapsed state", () => {
   it("changes at the exact timed end regardless of display timezone", () => {
