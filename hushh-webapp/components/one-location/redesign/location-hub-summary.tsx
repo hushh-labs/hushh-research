@@ -49,7 +49,7 @@ export function LocationRequestDurationHeader({
 
 /** What the header switch currently means, in words. */
 export function locationHeaderStatusText(vm: LocationHeaderViewModel): string {
-  if (vm.locationAcquiring) return "Finding you\u2026";
+  if (vm.locationAcquiring) return "Finding you";
   const status = locationStatusLabel({
     readiness: vm.locationBlocked
       ? ("blocked" as const)

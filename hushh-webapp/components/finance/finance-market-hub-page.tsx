@@ -38,12 +38,12 @@ import financeStyles from "@/components/finance/shared/finance-workspace.module.
 
 const portfolioLoading = (
   <div className="flex min-h-64 w-full items-center justify-center">
-    <HushhLoader variant="inline" label="Loading portfolio workspace..." />
+    <HushhLoader variant="inline" label="Loading portfolio" />
   </div>
 );
 const stocksLoading = (
   <div className="flex min-h-64 w-full items-center justify-center">
-    <HushhLoader variant="inline" label="Loading stocks workspace..." />
+    <HushhLoader variant="inline" label="Loading stocks" />
   </div>
 );
 

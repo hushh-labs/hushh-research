@@ -3402,7 +3402,7 @@ describe("OneLocationAgentPage", () => {
         screen.getByRole("switch", { name: "Turn location off" }),
       ).toHaveAttribute("aria-checked", "true"),
     );
-    expect(screen.getByText("Finding you…")).toBeTruthy();
+    expect(screen.getByText("Finding you")).toBeTruthy();
     expect(
       screen.getByRole("switch", { name: "Turn location off" }),
     ).not.toBeDisabled();

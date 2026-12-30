@@ -288,6 +288,7 @@ function SecretsListBody({
           nonLoginSummaries.length > 0
             ? `Keys & IDs (${nonLoginSummaries.length})`
             : "Keys & IDs",
+        compactLabel: nonLoginSummaries.length > 0 ? `Keys (${nonLoginSummaries.length})` : "Keys",
         href: buildOneVaultRoute("keys"),
       },
     ],

@@ -356,8 +356,8 @@ function TopShellTabsBody({
               <span
                 data-ui-role="agent-tab-label"
                 className={cn(
-                  "ui-text-agent-tab-label relative transition-colors duration-150",
-                  (tabSet.id === "consent" || tabSet.id === "memory") ? "whitespace-normal overflow-visible text-center" : "truncate",
+                  // One line, whole. A name that does not fit at 320 px needs a shorter word or a `compactLabel`.
+                  "ui-text-agent-tab-label relative whitespace-nowrap transition-colors duration-150",
                   usesCompactLabels
                     ? "[--type-agent-tab-label-size:0.6875rem] min-[360px]:[--type-agent-tab-label-size:0.75rem] min-[400px]:[--type-agent-tab-label-size:0.875rem] sm:[--type-agent-tab-label-size:0.875rem]"
                     : usesModuleSegmentedTabs && !usesNarrowSpacing
@@ -372,9 +372,7 @@ function TopShellTabsBody({
                       : "text-[color:var(--app-label)] hover:text-current",
                 )}
               >
-                {tabSet.id === "consent" && tab.label === "Connections" ? (
-                  <>Connec<wbr />tions</>
-                ) : tab.compactLabel ? (
+                {tab.compactLabel ? (
                   <>
                     <span className="sm:hidden" aria-hidden="true">
                       {tab.compactLabel}
