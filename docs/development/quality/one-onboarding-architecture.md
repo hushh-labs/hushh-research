@@ -543,12 +543,19 @@ is an explicit action; Gmail does not auto-save inferred memory.
 ### Reset / come back to onboarding
 
 `handleResetAccount` in
-[`app/profile/profile-workspace-page.tsx`](../../../hushh-webapp/app/profile/profile-workspace-page.tsx) keeps the
-identity and vault but returns the account to a just‑set‑up state: it calls
-`AccountService.resetAccount` (clears the authoritative pre‑vault completion),
-clears local + cache state, re‑arms setup, and redirects to
-`/one/setup`. Because the server store is cleared, the One root gate
-genuinely reappears — and **only** after an explicit reset or account delete.
+[`components/profile/profile-workspace-page.tsx`](../../../hushh-webapp/components/profile/profile-workspace-page.tsx)
+returns the account to the state right after sign-up. `AccountService.resetAccount`
+erases what a deletion erases, including the vault and private agent, and keeps
+the sign-in and phone. The device then clears its copies
+(`clearDeviceAfterAccountReset`), locks, and opens home, which asks for a new
+vault password. The records a reset keeps, with reasons, are
+`RESET_RETAINED_TABLES` in
+[`account_reset_erasure.py`](../../../consent-protocol/hushh_mcp/services/account_reset_erasure.py).
+
+An account that already opened a vault reports `phoneMandateExempt`, so a reset
+does not ask for the phone again. For accounts on the chat journey, creating a
+vault finishes root setup only: each dashboard feature that is still
+`not-started` opens its own setup first.
 
 ### Resume gracefully
 
