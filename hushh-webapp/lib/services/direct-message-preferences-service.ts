@@ -1,6 +1,12 @@
 import { ApiService } from "@/lib/services/api-service";
 
-export type MessageNotificationPreference = { conversationId: string; muted: boolean; favorite?: boolean };
+export type MessageNotificationPreference = {
+  conversationId: string;
+  muted: boolean;
+  favorite?: boolean;
+  pinnedAt?: string | null;
+  archivedAt?: string | null;
+};
 
 /** Read the participant API, never a device-global Settings or draft cache. */
 export class DirectMessagePreferencesService {
@@ -34,8 +40,15 @@ export class DirectMessagePreferencesService {
     if (input.favorite !== undefined && favorite === undefined) {
       throw new Error("Chat favorites could not be confirmed. Try again.");
     }
-    return { conversationId: input.conversationId, muted: payload.muted,
-      ...(favorite === undefined ? {} : { favorite }) };
+    const hasPinnedAt = "pinnedAt" in payload && (typeof payload.pinnedAt === "string" || payload.pinnedAt === null);
+    const hasArchivedAt = "archivedAt" in payload && (typeof payload.archivedAt === "string" || payload.archivedAt === null);
+    return {
+      conversationId: input.conversationId,
+      muted: payload.muted,
+      ...(favorite === undefined ? {} : { favorite }),
+      ...(hasPinnedAt ? { pinnedAt: (payload as { pinnedAt: string | null }).pinnedAt } : {}),
+      ...(hasArchivedAt ? { archivedAt: (payload as { archivedAt: string | null }).archivedAt } : {}),
+    };
   }
 
   static get(input: { idToken: string; conversationId: string; signal?: AbortSignal; isCurrent?: () => boolean }) {

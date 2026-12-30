@@ -1,7 +1,9 @@
+import { closeDeviceKeyRemovals } from "@/lib/services/device-key-fence";
 import { Capacitor } from "@capacitor/core";
 import { HushhVault, HushhAuth, HushhConsent } from "@/lib/capacitor";
 import { AuthService } from "@/lib/services/auth-service";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
+import { accountResetGeneration } from "@/lib/services/account-reset-fence";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import {
@@ -982,6 +984,7 @@ export class VaultService {
 
     console.log("🔐 [VaultService] checkVault called for:", userId);
     const requestOwner = this.requestOwnerSnapshot();
+    const resetGeneration = accountResetGeneration(userId);
 
     const request = (async () => {
       let hasVault: boolean;
@@ -1103,6 +1106,9 @@ export class VaultService {
           hasVault = fallbackHasVault;
         }
       }
+
+      // Asked before a reset, this describes the erased vault. Ask again.
+      if (accountResetGeneration(userId) !== resetGeneration) return this.checkVault(userId);
 
       CacheSyncService.onVaultStateChanged(userId, { hasVault });
       this.writeSessionVaultCheck(userId, hasVault);
@@ -1332,6 +1338,8 @@ export class VaultService {
     userId: string,
     vaultState: VaultState,
   ): Promise<void> {
+    // From here on, a slow cleanup after a reset must not remove this vault's keys.
+    closeDeviceKeyRemovals(userId);
     return this.withAccountBoundary(userId, "/api/vault/setup", async () => {
       const normalized = this.normalizeVaultState(vaultState);
       this.assertVaultStateForSetup(normalized);

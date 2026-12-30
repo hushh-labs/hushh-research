@@ -60,6 +60,7 @@ import {
   PreVaultUserStateService,
   type PreVaultUserState,
 } from "@/lib/services/pre-vault-user-state-service";
+import { useBackLayer } from "@/lib/navigation/back-layers";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { KAI_PORTFOLIO_IMPORT_IDLE_TIMEOUT_MS } from "@/lib/services/finance-import-stream-config";
 import type { LiveHoldingPreview } from "@/lib/finance/import/live-holdings-preview";
@@ -711,7 +712,10 @@ export function KaiFlow({
         if (previousStage === newState) return;
         params.set("stage", newState);
         const href = pathname + "?" + params.toString();
-        if (newState === "reviewing" && (previousStage === "importing" || previousStage === "import_complete")) {
+        if (
+          (newState === "reviewing" && (previousStage === "importing" || previousStage === "import_complete")) ||
+          (newState === "import_required" && (previousStage === "reviewing" || previousStage === "importing" || previousStage === "import_complete"))
+        ) {
           router.replace(href, { scroll: true });
         } else {
           router.push(href, { scroll: true });
@@ -3945,6 +3949,17 @@ export function KaiFlow({
     }
     setState("import_required");
   }, [discardImportResult, mode, pathname, router, setState]);
+
+  // While reviewing parsed holdings inside the import/setup flow, pressing Back
+  // returns to the portfolio source / setup picker first instead of leaving the flow.
+  useBackLayer(
+    pathname,
+    mode === "import" && state === "reviewing" ? 2 : 0,
+    () => {
+      handleReimport();
+      return true;
+    },
+  );
 
   const handlePreloadSchema = useCallback(async () => {
     if (isPreloadingSchema || statementPreparationInFlight.current || skipSourceInFlight.current) return;

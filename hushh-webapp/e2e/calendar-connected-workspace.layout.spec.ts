@@ -733,25 +733,28 @@ for (const width of [390, 820, 1200]) {
         await expect(page.locator('[role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"]').first())
           .toHaveCSS("color", dark ? "rgb(145, 201, 255)" : "rgb(7, 85, 168)");
         await expect(banner.locator("h2")).toHaveCSS("font-size", "16px");
-        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(248, 250, 255)" : "rgb(23, 48, 66)");
+        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(248, 248, 251)" : "rgb(28, 35, 47)");
+        await expect(heroBanner.locator(":scope > div")).toHaveCSS("background-color", dark ? "rgb(27, 52, 43)" : "rgb(222, 244, 228)");
         await expect(banner.locator("p")).toHaveCSS("font-size", "14px");
         for (const line of ["h2", "p"]) await expect(banner.locator(line)).toHaveCSS("font-family", /Jakarta|Google Sans|sans-serif/i);
         const canvas = await page.locator("body").evaluate(body => getComputedStyle(body).backgroundColor);
         await expect(page.locator("[data-app-top-bar]")).toHaveCSS("background-color", canvas);
         await expect(page.locator("[data-app-shell-root]")).toHaveCSS("background-color", canvas);
         expect((await heroBanner.boundingBox())!.width).toBeLessThanOrEqual(880);
-        const artwork = heroBanner.locator('svg[viewBox="0 0 300 144"]');
+        const artwork = heroBanner.locator('svg[viewBox="0 0 360 200"]');
         await expect(artwork).toBeVisible();
         await expect(artwork).toHaveCSS("pointer-events", "none");
         await expect(heroBanner.locator("img, image")).toHaveCount(0);
-        // Read both edges in one frame while the tab is sliding into place.
-        const overlap = await heroBanner.evaluate(element => {
-          const art = element.querySelector('svg[viewBox="0 0 300 144"]')!.parentElement!;
-          const text = element.querySelector("[data-calendar-summary]")!;
-          return art.getBoundingClientRect().right - text.getBoundingClientRect().left;
+        // Measure in a single frame while the tab slides into place.
+        const gaps = await artwork.evaluate(svg => {
+          const banner = svg.closest("[data-calendar-hero-banner]")!;
+          const frame = banner.getBoundingClientRect();
+          const art = svg.getBoundingClientRect();
+          const text = banner.querySelector("[data-calendar-summary]")!.getBoundingClientRect();
+          return [art.left - frame.left, art.top - frame.top, frame.bottom - art.bottom, text.left - art.right];
         });
-        expect(overlap).toBeLessThanOrEqual(2);
-        await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`harbor-${tab}-${width}-${dark}.png`) });
+        expect(Math.min(...gaps), "Full drawing fits beside the summary").toBeGreaterThan(0);
+        await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`banner-${tab}-${width}-${dark}.png`) });
         if (tab !== "Schedule") continue;
         const hero = (await heroBanner.boundingBox())!;
         const selected = (await page.locator("button[data-date][aria-pressed=true]").boundingBox())!;
