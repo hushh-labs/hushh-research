@@ -5,7 +5,8 @@ import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import { ApiService } from "@/lib/services/api-service";
 
 vi.mock("@/lib/firebase/auth-context", () => ({ useAuth: () => ({ userId: "owner" }) }));
-vi.mock("@/lib/auth/session-owner", () => ({
+vi.mock("@/lib/auth/session-owner", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/session-owner")>()),
   snapshotValidatedAuthSessionOwner: () => ({ userId: "owner" }),
   snapshotValidatedAuthSessionPrincipal: () => ({ ownerId: "owner", generation: 1 }),
 }));

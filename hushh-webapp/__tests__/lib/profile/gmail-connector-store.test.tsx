@@ -40,6 +40,7 @@ import {
 } from "@/lib/profile/gmail-connector-store";
 import { OwnerPodError } from "@/lib/services/owner-pod-crypto";
 import { AppBackgroundTaskService } from "@/lib/services/app-background-task-service";
+import { CacheService } from "@/lib/services/cache-service";
 import { GmailReceiptsService } from "@/lib/services/gmail-receipts-service";
 import { getCachedGmailReceipts, primeCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
 
@@ -126,6 +127,30 @@ describe("gmail-connector-store", () => {
     expect(hook.result.current.status?.connected).toBe(false);
     hook.unmount();
     clearConnectorStatus(userId);
+  });
+
+  it("purges only the disconnected owner's Mail copies without opening Mail", async () => {
+    const userId = "owner-disconnecting";
+    const cache = CacheService.getInstance();
+    const keys = [`mail_overview_${userId}_inventory`, `mail_brief_${userId}_primary`, `mail_attention_count_${userId}`];
+    const other = "mail_overview_another_inventory";
+    for (const key of [...keys, other]) cache.set(key, 1);
+    vi.mocked(GmailReceiptsService.disconnect).mockResolvedValueOnce({
+      configured: true, connected: false, status: "disconnected", scope_csv: "",
+      auto_sync_enabled: false, revoked: false, last_sync_status: "idle",
+    });
+    const hook = renderHook(() => useGmailConnectorStatus({
+      userId, idTokenProvider: async () => "id-token",
+    }));
+    try {
+      await act(async () => { await hook.result.current.disconnectGmail(); });
+      expect(keys.map((key) => cache.get(key))).toEqual([null, null, null]);
+      expect(cache.get(other)).toBe(1);
+    } finally {
+      hook.unmount();
+      clearConnectorStatus(userId);
+      for (const key of [...keys, other]) cache.invalidate(key);
+    }
   });
 
   it("does not restore connected status from a request started before disconnect", async () => {

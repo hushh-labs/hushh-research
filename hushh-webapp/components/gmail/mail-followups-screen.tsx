@@ -237,7 +237,8 @@ function MailboxFollowups({
         setTasksReady(true);
       })
       .catch(() => {
-        if (!controller.signal.aborted)
+        // A supplied Tasks read has a single retry in the owning Mail session.
+        if (!controller.signal.aborted && !savedTasks)
           setError("Follow-ups could not load for this connection.");
       });
     return () => controller.abort();
@@ -650,7 +651,7 @@ function MailboxFollowups({
           submitLabel={answering ? "Draft reply" : "Draft follow-up"}
           onWrite={(writing) => openMail(focus, { writing })}
         />
-      ) : (busy || (!error && !(box && tasksReady))) && view !== "plan" ? (
+      ) : (busy || (!error && !(box && (tasksReady || savedTasks)))) && view !== "plan" ? (
         <p role="status" className={ui.progress}>{statusText}</p>
       ) : null}
       {box && focus && focusItem && view === "plan" && (
