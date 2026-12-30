@@ -48,6 +48,7 @@ import {
   resolveLocationMemoryField,
 } from "@/lib/profile/location-memory-presentation";
 import { isDegradedPreviewCard } from "@/lib/profile/pkm-agent-lab-preview";
+import { pkmCategoryAccessLabel } from "@/lib/profile/pkm-category-access";
 import { buildPkmShareBundles } from "@/lib/profile/pkm-memory-tree";
 import {
   buildPkmDomainPresentation,
@@ -446,6 +447,7 @@ export function usePkmNaturalModel({
     [memoryReadSession],
   );
   const [sharingResolved, setSharingResolved] = useState(false);
+  const [sharingAccessFailed, setSharingAccessFailed] = useState(false);
   const [bootstrapLoading, setBootstrapLoading] = useState(() => !warmCachedMetadata);
   const [bootstrapError, setBootstrapError] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -892,6 +894,7 @@ export function usePkmNaturalModel({
       if (!warmCachedMetadata) setBootstrapLoading(true);
       setBootstrapError(false);
       setSharingResolved(false);
+      setSharingAccessFailed(false);
       const force =
         refreshNonce > 0 || refreshToken > 0 || pkmChangedWhileMounted;
       const metadataTask = PersonalKnowledgeModelService.getMetadata(
@@ -925,7 +928,9 @@ export function usePkmNaturalModel({
           setSharingResolved(true);
         })
         .catch(() => {
-          if (!cancelled) setSharingResolved(false);
+          if (cancelled) return;
+          setSharingResolved(false);
+          setSharingAccessFailed(true);
         });
       await Promise.allSettled([metadataTask, sharingTask]);
     }
@@ -1010,20 +1015,46 @@ export function usePkmNaturalModel({
     return counts;
   }, [browsableCards]);
 
-  const categories = useMemo(
+  // Every category once, A to Z. `access` is null until this session's grants
+  // are known, so a row never calls a category private on a guess.
+  const accessKnown = sharingResolved && grantState?.session === memoryReadSession;
+  const allCategories = useMemo(
     () =>
       domainPresentations
         .map((domain) => ({
           key: domain.key,
           title: domain.title,
           summary: domain.summary,
+          access: accessKnown
+            ? pkmCategoryAccessLabel({
+                domainKey: domain.key,
+                accessEntries: domain.accessEntries,
+                activeGrants,
+              })
+            : null,
           count: Math.max(
             domain.detailCount,
             categoryCounts.get(domain.key) || 0,
           ),
         }))
-        .filter((domain) => domain.count > 0),
-    [categoryCounts, domainPresentations],
+        .sort((left, right) =>
+          left.title.localeCompare(right.title, undefined, { sensitivity: "base", numeric: true }),
+        ),
+    [accessKnown, activeGrants, categoryCounts, domainPresentations],
+  );
+  const categories = useMemo(
+    () => allCategories.filter((domain) => domain.count > 0),
+    [allCategories],
+  );
+  // Sharing also lists an empty category that already has sharing choices.
+  const sharingCategories = useMemo(
+    () =>
+      allCategories.filter(
+        (domain) =>
+          domain.count > 0 ||
+          buildPkmShareBundles(sharingManifests[domain.key] ?? null).length > 0,
+      ),
+    [allCategories, sharingManifests],
   );
 
   const nativeDataState: NativeTestDataState =
@@ -2255,6 +2286,8 @@ export function usePkmNaturalModel({
     domainTitles,
     selectedMetadataDomain,
     categories,
+    sharingCategories,
+    sharingAccessFailed,
     persistMemoryCardChange,
     previewMemoryCapture,
     retryCaptureSection,

@@ -88,9 +88,6 @@ vi.mock("@/components/secrets/vault-wallet-cards-section", () => ({
   },
 }));
 
-vi.mock("@/components/profile/memory-knowledge-hub", () => ({
-  MemoryKnowledgeHub: () => <div>Memory knowledge hub</div>,
-}));
 vi.mock("@/components/profile/use-soul-memory-model", () => ({
   useSoulMemoryModel: () => ({}),
 }));

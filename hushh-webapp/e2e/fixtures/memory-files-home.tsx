@@ -19,15 +19,13 @@ publishValidatedAuthSessionPrincipal({ firebaseUid: memorySession.userId, ownerI
 function SyntheticSharing() {
   return (
     <div className="space-y-5" data-testid="synthetic-sharing">
-      <SettingsGroup title="Wiki" separatorInset>
-        <SettingsRow title="Personal wiki" description="3 pages" chevron onClick={() => {}} />
-      </SettingsGroup>
       <SettingsGroup title="Categories" separatorInset>
-        <SettingsRow title="Identity" description="2 memories · Ask first" chevron onClick={() => {}} />
-        <SettingsRow title="Wallet" description="12 memories" chevron onClick={() => {}} />
+        <SettingsRow title="Identity" description="2 memories · Ask first" trailing="1 app" chevron onClick={() => {}} />
+        <SettingsRow title="Wallet" description="12 memories" trailing="Private" chevron onClick={() => {}} />
       </SettingsGroup>
-      <SettingsGroup title="Memory earnings" separatorInset>
-        <SettingsRow title="View payments and earnings" description="Track payouts and balance from shared memory" chevron onClick={() => {}} />
+      <SettingsGroup separatorInset>
+        <SettingsRow title="Earnings" description="View payments and earnings" chevron onClick={() => {}} />
+        <SettingsRow title="Export my memory" description="Readable file. Keep it private." chevron onClick={() => {}} />
       </SettingsGroup>
     </div>
   );

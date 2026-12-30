@@ -495,7 +495,7 @@ describe("free sharing independent of payment setup", () => {
       return <><MemoryCommerceSummaryView model={commerce} /><span data-testid="retained-earnings">{commerce.data?.earnings.pending_cents}</span></>;
     }
     render(<RetainedMemory />);
-    expect(await screen.findByText("450 Hussh coins ($4.50)")).toBeVisible();
+    expect(await screen.findByText("Pending earnings: 450 Hussh coins ($4.50)")).toBeVisible();
     expect(screen.getByTestId("retained-earnings")).toHaveTextContent("450");
     expect(mocks.account).toHaveBeenCalledTimes(1);
   });
@@ -503,12 +503,12 @@ describe("free sharing independent of payment setup", () => {
   it("projects canonical earnings in Saved and routes payout setup to Payments and earnings without starting OAuth", async () => {
     mocks.account.mockResolvedValue({ ...balanceAccount(), earnings: { pending_cents: 450, available_cents: 100 } });
     render(<MemoryCommerceSummary />);
-    await screen.findByText("450 Hussh coins ($4.50)");
-    expect(screen.getByText("100 Hussh coins ($1.00)")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Set up payouts and view your wallet" })).toHaveAttribute("href", "/one?profile_pane=1&profile_panel=payouts");
+    await screen.findByText("Pending earnings: 450 Hussh coins ($4.50)");
+    expect(screen.getByText("Available earnings: 100 Hussh coins ($1.00)")).toBeVisible();
+    expect(screen.getByRole("link", { name: /^Earnings.*Set up payouts and view your wallet$/ })).toHaveAttribute("href", "/one?profile_pane=1&profile_panel=payouts");
     const originalUrl = `${window.location.pathname}${window.location.search}`;
     window.history.replaceState({}, "", "/one/pkm?tab=saved");
-    fireEvent.click(screen.getByRole("link", { name: "Set up payouts and view your wallet" }));
+    fireEvent.click(screen.getByRole("link", { name: /^Earnings.*Set up payouts and view your wallet$/ }));
     expect(window.location.pathname).toBe("/one/pkm");
     expect(new URLSearchParams(window.location.search).get("tab")).toBe("saved");
     expect(new URLSearchParams(window.location.search).get("profile_panel")).toBe("payouts");
