@@ -113,6 +113,50 @@ async def test_reset_leaves_only_the_sign_in_and_a_new_vault_to_create(account):
     assert state["phoneMandateExempt"] is True and state["vaultStatus"] == "placeholder"
 
 
+async def test_reset_erases_what_the_owner_earned_but_never_a_friends_credit_or_money(account):
+    async with account.pool.acquire() as conn:
+        await conn.execute("""
+          DROP TABLE IF EXISTS one_referral_activity_receipts, one_referral_score_events,
+            one_referral_relationships, hashcoin_ledger_entries, hashcoin_wallets;
+          CREATE TABLE one_referral_relationships(id int PRIMARY KEY,
+            referrer_user_id text REFERENCES actor_profiles(user_id) ON DELETE CASCADE,
+            referred_user_id text REFERENCES actor_profiles(user_id) ON DELETE CASCADE);
+          CREATE TABLE one_referral_score_events(id int PRIMARY KEY, reverses_event_id int,
+            relationship_id int REFERENCES one_referral_relationships(id) ON DELETE CASCADE,
+            user_id text REFERENCES actor_profiles(user_id) ON DELETE CASCADE);
+          CREATE TABLE one_referral_activity_receipts(
+            score_event_id int REFERENCES one_referral_score_events(id) ON DELETE CASCADE,
+            user_id text REFERENCES actor_profiles(user_id) ON DELETE CASCADE);
+          CREATE TABLE hashcoin_wallets(wallet_id int PRIMARY KEY, user_id text);
+          CREATE TABLE hashcoin_ledger_entries(
+            wallet_id int REFERENCES hashcoin_wallets(wallet_id));
+        """)
+        # 1: the owner invited the friend. 2: the friend invited the owner.
+        await conn.execute(
+            "INSERT INTO one_referral_relationships VALUES(1,$1,$2),(2,$2,$1)", OWNER, OTHER
+        )
+        # 30 backs immutable completion history, so the database keeps it.
+        await conn.execute(
+            """INSERT INTO one_referral_score_events VALUES
+               (10,NULL,1,$1),(11,NULL,NULL,$1),(20,NULL,2,$2),(30,NULL,NULL,$1)""",
+            OWNER,
+            OTHER,
+        )
+        await conn.execute("INSERT INTO one_referral_activity_receipts VALUES(30,$1)", OWNER)
+        await conn.execute("INSERT INTO hashcoin_wallets VALUES(1,$1),(2,$1)", OWNER)
+        await conn.execute("INSERT INTO hashcoin_ledger_entries VALUES(2)")
+
+    assert (await AccountService().reset_account(OWNER))["success"] is True
+
+    async with account.pool.acquire() as conn:
+        relationships = await conn.fetch("SELECT id FROM one_referral_relationships")
+        events = await conn.fetch("SELECT id FROM one_referral_score_events ORDER BY id")
+        wallets = await conn.fetch("SELECT wallet_id FROM hashcoin_wallets")
+    assert [row["id"] for row in relationships] == [2]
+    assert [row["id"] for row in events] == [20, 30]
+    assert [row["wallet_id"] for row in wallets] == [2]
+
+
 async def test_reset_never_returns_to_the_old_private_agent(account):
     assert (await AccountService().reset_account(OWNER))["success"] is True
     async with account.pool.acquire() as conn:
