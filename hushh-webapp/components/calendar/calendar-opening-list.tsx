@@ -83,19 +83,14 @@ export function OpeningList({ slots, index, zone, disabled, onSelect }: PickerPr
           const item = slots[i]!;
           const label = labels[position]!;
           const [time, suffix] = label.split(" ");
-          // Distinguish the two occurrences of an hour when clocks go back.
-          const offset = labels.indexOf(label) === labels.lastIndexOf(label) ? ""
-            : new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
-              .formatToParts(item.start).find(part => part.type === "timeZoneName")?.value;
           const full = rangeLabel(item.start, item.end, zone).toUpperCase();
           return (
             <button key={item.start} type="button" disabled={disabled} data-opening={item.start}
               aria-current={i === index ? "time" : undefined} aria-pressed={i === index}
-              aria-label={offset ? full + ", " + offset : full}
+              aria-label={full}
               onClick={() => onSelect(i)}
               onKeyDown={event => move(event, position)}>
               <span>{time} <small>{suffix}</small></span>
-              {offset ? <small>{offset}</small> : null}
             </button>
           );
         })}

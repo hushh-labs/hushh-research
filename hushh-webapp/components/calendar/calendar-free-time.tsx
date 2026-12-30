@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, CheckCircle, ChevronLeft, ChevronRight, Clock, List } from "@/components/icons";
 import {
-  eventInterval, isBusyMeeting, occurrenceKey, openingSlots, rangeLabel, shiftDate, sortByStart,
+  clockLabel, dayBounds, eventInterval, isBusyMeeting, occurrenceKey, openingSlots, rangeLabel, shiftDate, sortByStart,
   timeSensitiveMeetings,
 } from "@/lib/calendar/calendar-schedule-model";
 import type { CalendarBoardAccount, CalendarEventSummary, CalendarOpening } from "@/lib/services/google-calendar-service";
@@ -17,7 +17,7 @@ const lengths = [[15, "15 min"], [30, "30 min"], [60, "1 hr"], [90, "90 min"], [
 const hours = [["Next openings", "First 3"], ["Weekday hours", "9 AM – 6 PM"], ["All hours", "24 hours"]] as const;
 type Hours = (typeof hours)[number][0];
 type FreeTimeProps = {
-  props: CalendarScheduleViewProps;
+  props: Pick<CalendarScheduleViewProps, "date" | "today" | "now" | "zone" | "disabled" | "live" | "error" | "loading" | "onDate" | "onOpenEvent" | "onOpenGroup" | "onBook" | "onRetry">;
   events: CalendarEventSummary[];
   openings: CalendarOpening[];
   complete: boolean;
@@ -40,15 +40,28 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
   // are the only source of availability for both views.
   const slots = useMemo(() => {
     if (!checked) return [];
-    if (filter === "All hours") return openingSlots(openings, duration, now, zone, true);
-    const weekday = openingSlots(openings, duration, now, zone);
+    const day = dayBounds(date, zone);
+    const repeated = day.end - day.start - 86_400_000;
+    const available = (allHours: boolean) => {
+      const times = openingSlots(openings, duration, now, zone, allHours);
+      // The booking form rejects repeated wall times. Check both sides of the
+      // clock change even if just one occurrence is present in the free windows.
+      if (repeated <= 0) return times;
+      return times.filter(({ start }) => {
+        const time = clockLabel(start, zone);
+        return time !== clockLabel(start - repeated, zone) && time !== clockLabel(start + repeated, zone);
+      });
+    };
+    if (filter === "All hours") return available(true);
+    const weekday = available(false);
     if (filter === "Weekday hours") return weekday;
-    return (weekday.length ? weekday : openingSlots(openings, duration, now, zone, true)).slice(0, 3);
-  }, [checked, filter, openings, duration, now, zone]);
+    return (weekday.length ? weekday : available(true)).slice(0, 3);
+  }, [checked, filter, openings, duration, now, zone, date]);
   const desired = preferred?.date === date ? preferred.start : slots[0]?.start ?? now;
   const index = slots.reduce((i, slot, j) =>
     Math.abs(slot.start - desired) < Math.abs(slots[i]!.start - desired) ? j : i, 0);
   const slot = slots[index];
+  const changed = preferred?.date === date && preferred.start !== slot?.start;
   const select = (i: number) => {
     const picked = slots[i];
     if (picked) choose({ date, start: picked.start });
@@ -57,7 +70,7 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
   const busy = sortByStart(events.filter(event => isBusyMeeting(event)));
   const stamp = new Date(date + "T12:00:00Z");
   const day = stamp.toLocaleDateString("en-GB", {
-    timeZone: "UTC", weekday: date === today ? "short" : "long", day: "numeric", month: "short",
+    timeZone: "UTC", weekday: "long", day: "numeric", month: "short",
   });
   const zoneLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "long" })
     .formatToParts(slot?.start ?? stamp).find(part => part.type === "timeZoneName")?.value ?? zone;
@@ -83,7 +96,7 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
           {stamp.getUTCDate()}
         </div>
         <div className={styles.context} aria-live="polite" aria-atomic="true">
-          <h3>{date === today ? "Today · " : ""}{day}</h3>
+          <h3>{day}</h3>
           <span>{zoneLabel}</span>
         </div>
         <div className={styles.dateNav}>
@@ -122,7 +135,7 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
               {filter === "Weekday hours" ? "No openings in weekday hours, 9 am to 6 pm." : "No openings this long."}
             </p> : orbit ? <>
               <div className={styles.instrument}>
-                <CalendarOrbit slots={slots} index={index} zone={zone} onSelect={select} />
+                <CalendarOrbit key={slots.map(item => item.start).join(",")} slots={slots} index={index} zone={zone} onSelect={select} />
               </div>
               <div className={styles.stepper}>
                 <button type="button" aria-label="Earlier opening" disabled={index === 0} onClick={() => select(index - 1)}>
@@ -138,14 +151,16 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
         </div>
         {slot && <footer className={styles.footer}>
           <div className={styles.selection} aria-live="polite" aria-atomic="true">
-            <CheckCircle weight="fill" size={20} aria-hidden />
+            {changed ? <Clock size={20} aria-hidden /> : <CheckCircle weight="fill" size={20} aria-hidden />}
             <strong>{rangeLabel(slot.start, slot.end, zone).toUpperCase()}</strong>
-            <span>{durationLabel} · {day}</span>
+            <span>{changed ? "Your previous time isn’t available." : durationLabel + " · " + day}</span>
           </div>
-          <button type="button" className={styles.book} data-book-start={slot.start} disabled={disabled}
+          {changed ? <button type="button" className={styles.book} disabled={disabled} onClick={() => select(index)}>
+            Use {clockLabel(slot.start, zone).toUpperCase()}
+          </button> : <button type="button" className={styles.book} data-book-start={slot.start} disabled={disabled}
             aria-haspopup="dialog" onClick={e => props.onBook(slot, accountId, e.currentTarget)}>
             Schedule meeting <ArrowRight size={18} aria-hidden />
-          </button>
+          </button>}
         </footer>}
       </> : <div className={styles.empty}>
         <p role="status">{past ? "Choose today or a later date." : checking ? "Checking free time…" :
