@@ -153,7 +153,11 @@ export function CalendarAgentPage({
   const [connectionRevision, setConnectionRevision] = useState(0);
   // The last copy paints the Schedule while the status is read. It is never the connection itself: every
   // decision and `onConnectionStateChange` below use `status`.
-  const statusCopy = useStaleResource<GoogleCalendarStatus | null>({ cacheKey: calendarStatusCacheKey(userId ?? ""), enabled: false, load: noRead }).data;
+  // Snapshot and owner key change together. The deferred data value can still
+  // contain a queued paint for the previous owner after a principal switch.
+  const statusCopy = useStaleResource<GoogleCalendarStatus | null>({
+    cacheKey: calendarStatusCacheKey(userId ?? ""), enabled: false, load: noRead,
+  }).snapshot?.data ?? null;
   const paintedStatus = status ?? (userId && !connectionPending && journeyVariant === "workspace" && hasCalendar(statusCopy) ? statusCopy : null);
   // A verified connect/disconnect supersedes any earlier status request.
   const setStatus = (value: GoogleCalendarStatus) => {
