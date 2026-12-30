@@ -2131,74 +2131,122 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       )
     : activeInboxSource;
 
+  const activeInboxConversation = useMemo(
+    () => (activeConversationId ? inboxItems.find((item) => item.id === activeConversationId) ?? null : null),
+    [activeConversationId, inboxItems],
+  );
+  const activeThreadConversation = useMemo(() => {
+    if (!thread.conversation) return null;
+    if (!activeInboxConversation) return thread.conversation;
+    return {
+      ...thread.conversation,
+      muted: typeof activeInboxConversation.muted === "boolean"
+        ? activeInboxConversation.muted
+        : thread.conversation.muted,
+      favorite: typeof activeInboxConversation.favorite === "boolean"
+        ? activeInboxConversation.favorite
+        : thread.conversation.favorite,
+      pinnedAt: activeInboxConversation.pinnedAt !== undefined
+        ? activeInboxConversation.pinnedAt
+        : thread.conversation.pinnedAt,
+      archivedAt: activeInboxConversation.archivedAt !== undefined
+        ? activeInboxConversation.archivedAt
+        : thread.conversation.archivedAt,
+    };
+  }, [thread.conversation, activeInboxConversation]);
+
+  const pinArchiveQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const pinArchiveBaselineRef = useRef<Map<string, { pinnedAt: string | null; archivedAt: string | null }>>(new Map());
+  useEffect(() => {
+    pinArchiveBaselineRef.current.clear();
+  }, [userId]);
+
   const updateChatPreference = useCallback(
-    async (
+    (
       conversation: DirectMessageConversation,
       change: { pinned?: boolean; archived?: boolean },
     ) => {
-      if (!user || !userId || ownerRef.current !== userId) return;
-      const previousPinnedAt = conversation.pinnedAt ?? null;
-      const previousArchivedAt = conversation.archivedAt ?? null;
-      const optimisticNow = new Date().toISOString();
-      const optimisticPatch = {
-        ...(typeof change.pinned === "boolean"
-          ? { pinnedAt: change.pinned ? optimisticNow : null }
-          : {}),
-        ...(typeof change.archived === "boolean"
-          ? { archivedAt: change.archived ? optimisticNow : null }
-          : {}),
-      };
-      setInbox((current) =>
-        current && current.ownerId === userId
-          ? {
-              ...current,
-              items: applyConversationPreferenceUpdate(
-                current.items,
-                conversation.id,
-                optimisticPatch,
-              ),
-            }
-          : current,
-      );
-      try {
-        const idToken = await user.getIdToken();
-        if (ownerRef.current !== userId) return;
-        const saved = await DirectMessagesService.updateConversationPreferences({
-          idToken,
-          conversationId: conversation.id,
-          ...change,
+      if (!user || !userId || ownerRef.current !== userId) return Promise.resolve();
+      const ownerSnapshot = userId;
+      const conversationId = conversation.id;
+      const isPinnedChange = typeof change.pinned === "boolean";
+      const isArchivedChange = typeof change.archived === "boolean";
+      // Derive rollback baseline from the latest confirmed inbox snapshot when idle
+      // so cross-device updates refreshed via inbox sync are never rolled back to stale state.
+      if (!pinArchiveQueueRef.current.has(conversationId)) {
+        const latestConfirmed = inboxRef.current.find((item) => item.id === conversationId) ?? conversation;
+        pinArchiveBaselineRef.current.set(conversationId, {
+          pinnedAt: latestConfirmed.pinnedAt ?? null,
+          archivedAt: latestConfirmed.archivedAt ?? null,
         });
-        if (ownerRef.current !== userId) return;
-        setInbox((current) =>
-          current && current.ownerId === userId
-            ? {
-                ...current,
-                items: applyConversationPreferenceUpdate(current.items, conversation.id, {
-                  pinnedAt: saved.pinnedAt,
-                  archivedAt: saved.archivedAt,
-                }),
-              }
-            : current,
-        );
-        if (isFilteredInbox) void refreshFilteredInbox();
-        CacheSyncService.onDirectMessagesMutated(userId);
-      } catch (error) {
-        if (ownerRef.current !== userId) return;
-        setInbox((current) =>
-          current && current.ownerId === userId
-            ? {
-                ...current,
-                items: applyConversationPreferenceUpdate(current.items, conversation.id, {
-                  pinnedAt: previousPinnedAt,
-                  archivedAt: previousArchivedAt,
-                }),
-              }
-            : current,
-        );
-        morphyToast.error(
-          error instanceof Error ? error.message : "Could not update chat setting.",
-        );
       }
+      const applyPatch = (patch: { pinnedAt?: string | null; archivedAt?: string | null }) => {
+        setInbox((current) =>
+          current && current.ownerId === ownerSnapshot
+            ? {
+                ...current,
+                items: applyConversationPreferenceUpdate(current.items, conversationId, patch),
+              }
+            : current,
+        );
+        setThread((current) =>
+          current.conversation?.id === conversationId
+            ? { ...current, conversation: { ...current.conversation, ...patch } }
+            : current,
+        );
+      };
+      const optimisticNow = new Date().toISOString();
+      applyPatch({
+        ...(isPinnedChange ? { pinnedAt: change.pinned ? optimisticNow : null } : {}),
+        ...(isArchivedChange ? { archivedAt: change.archived ? optimisticNow : null } : {}),
+      });
+      const previous = pinArchiveQueueRef.current.get(conversationId) ?? Promise.resolve();
+      const next = previous
+        .catch(() => undefined)
+        .then(async () => {
+          if (ownerRef.current !== ownerSnapshot) return;
+          try {
+            const idToken = await user.getIdToken();
+            if (ownerRef.current !== ownerSnapshot) return;
+            const saved = await DirectMessagesService.updateConversationPreferences({
+              idToken,
+              conversationId,
+              ...change,
+            });
+            if (ownerRef.current !== ownerSnapshot) return;
+            const baseline = pinArchiveBaselineRef.current.get(conversationId);
+            if (baseline) {
+              pinArchiveBaselineRef.current.set(conversationId, {
+                pinnedAt: isPinnedChange ? saved.pinnedAt : baseline.pinnedAt,
+                archivedAt: isArchivedChange ? saved.archivedAt : baseline.archivedAt,
+              });
+            }
+            applyPatch({
+              ...(isPinnedChange ? { pinnedAt: saved.pinnedAt } : {}),
+              ...(isArchivedChange ? { archivedAt: saved.archivedAt } : {}),
+            });
+            if (isFilteredInbox) void refreshFilteredInbox();
+            CacheSyncService.onDirectMessagesMutated(ownerSnapshot);
+          } catch (error) {
+            if (ownerRef.current !== ownerSnapshot) return;
+            const baseline = pinArchiveBaselineRef.current.get(conversationId);
+            applyPatch({
+              ...(isPinnedChange ? { pinnedAt: baseline?.pinnedAt ?? null } : {}),
+              ...(isArchivedChange ? { archivedAt: baseline?.archivedAt ?? null } : {}),
+            });
+            morphyToast.error(
+              error instanceof Error ? error.message : "Could not update chat setting.",
+            );
+          }
+        })
+        .finally(() => {
+          if (pinArchiveQueueRef.current.get(conversationId) === next) {
+            pinArchiveQueueRef.current.delete(conversationId);
+            pinArchiveBaselineRef.current.delete(conversationId);
+          }
+        });
+      pinArchiveQueueRef.current.set(conversationId, next);
+      return next;
     },
     [isFilteredInbox, refreshFilteredInbox, user, userId],
   );
@@ -4210,15 +4258,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           <Info className="h-4 w-4" aria-hidden="true" />
                           <span>{contactInfoOpen ? "Close contact info" : "Contact info"}</span>
                         </DropdownMenuItem>
-                        {thread.conversation ? (
+                        {activeThreadConversation ? (
                           <>
-                            <DropdownMenuItem onSelect={() => void updateChatPreference(thread.conversation!, { pinned: !thread.conversation!.pinnedAt })}>
-                              {thread.conversation.pinnedAt ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />}
-                              <span>{thread.conversation.pinnedAt ? "Unpin chat" : "Pin chat"}</span>
+                            <DropdownMenuItem onSelect={() => void updateChatPreference(activeThreadConversation, { pinned: !activeThreadConversation.pinnedAt })}>
+                              {activeThreadConversation.pinnedAt ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />}
+                              <span>{activeThreadConversation.pinnedAt ? "Unpin chat" : "Pin chat"}</span>
                             </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => void updateChatPreference(thread.conversation!, { archived: !thread.conversation!.archivedAt })}>
+                            <DropdownMenuItem onSelect={() => void updateChatPreference(activeThreadConversation, { archived: !activeThreadConversation.archivedAt })}>
                               <Archive className="h-4 w-4" aria-hidden="true" />
-                              <span>{thread.conversation.archivedAt ? "Unarchive chat" : "Archive chat"}</span>
+                              <span>{activeThreadConversation.archivedAt ? "Unarchive chat" : "Archive chat"}</span>
                             </DropdownMenuItem>
                             <DropdownMenuItem onSelect={backToConnections}>
                               <X className="h-4 w-4" aria-hidden="true" />
@@ -4228,8 +4276,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                             <DropdownMenuItem
                               variant="destructive"
                               onSelect={() => {
-                                if (!userId || !thread.conversation) return;
-                                setChatDeleteRequest({ ownerId: userId, conversation: thread.conversation });
+                                if (!userId || !activeThreadConversation) return;
+                                setChatDeleteRequest({ ownerId: userId, conversation: activeThreadConversation });
                               }}
                             >
                               <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -5270,25 +5318,25 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 <h3>{selectedLabel}</h3>
                 <p>{thread.canSend ? "Connected" : "Messaging unavailable"}</p>
               </div>
-              {thread.conversation ? (
+              {activeThreadConversation ? (
                 <div className={styles.contactInfoQuickActions}>
                   <button
                     type="button"
                     className={styles.contactInfoPill}
-                    data-active={Boolean(thread.conversation.pinnedAt) || undefined}
-                    onClick={() => void updateChatPreference(thread.conversation!, { pinned: !thread.conversation!.pinnedAt })}
+                    data-active={Boolean(activeThreadConversation.pinnedAt) || undefined}
+                    onClick={() => void updateChatPreference(activeThreadConversation, { pinned: !activeThreadConversation.pinnedAt })}
                   >
                     <Pin className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{thread.conversation.pinnedAt ? "Pinned" : "Pin"}</span>
+                    <span>{activeThreadConversation.pinnedAt ? "Pinned" : "Pin"}</span>
                   </button>
                   <button
                     type="button"
                     className={styles.contactInfoPill}
-                    data-active={Boolean(thread.conversation.archivedAt) || undefined}
-                    onClick={() => void updateChatPreference(thread.conversation!, { archived: !thread.conversation!.archivedAt })}
+                    data-active={Boolean(activeThreadConversation.archivedAt) || undefined}
+                    onClick={() => void updateChatPreference(activeThreadConversation, { archived: !activeThreadConversation.archivedAt })}
                   >
                     <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{thread.conversation.archivedAt ? "Archived" : "Archive"}</span>
+                    <span>{activeThreadConversation.archivedAt ? "Archived" : "Archive"}</span>
                   </button>
                   <button
                     type="button"
