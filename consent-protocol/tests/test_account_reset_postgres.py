@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from functools import partial
 
 import httpx
 import pytest
@@ -16,6 +17,7 @@ from hushh_mcp.consent.token import issue_token
 from hushh_mcp.constants import ConsentScope
 from hushh_mcp.integrations.plaid import PlaidHttpClient
 from hushh_mcp.services import account_reset_cleanup as cleanup
+from hushh_mcp.services import account_reset_files as reset_files
 from hushh_mcp.services import account_reset_proof as proof
 from hushh_mcp.services.account_personal_agent_erasure import (
     PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE,
@@ -294,6 +296,7 @@ async def test_a_proof_works_once_for_one_owner_and_one_vault(account, monkeypat
             "operation_id": prepared["operation_id"],
             "confirmation": proof.RESET_CONFIRMATION,
             "bank_access_tokens": ["access-sandbox-1"],
+            "banks_listed": True,
         }
         stolen = await other.post("/reset", json=body)
         assert stolen.json()["detail"]["code"] == proof.RESET_CONFIRMATION_REQUIRED
@@ -343,6 +346,87 @@ async def test_two_devices_confirming_together_reset_once(account):
     assert [result["success"] for result in results] == [True, True]
     assert len({result["completed_at"] for result in results}) == 1
     assert sum(1 for result in results if result.get("replayed")) == 1
+
+
+@pytest.mark.parametrize("sends_revision", [True, False])
+@pytest.mark.parametrize("already_complete", [True, False])
+async def test_a_reset_between_the_check_and_the_write_still_wins(
+    account, monkeypatch, sends_revision, already_complete
+):
+    async with account.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE vault_keys SET vault_key_hash='old',setup_state_updated_at=5,"
+            "setup_completed=$2 WHERE user_id=$1",
+            OWNER,
+            already_complete,
+        )
+    loop = asyncio.get_running_loop()
+    service = VaultKeysService()
+    ensure = service._ensure_user_row_sync
+    reads = []
+
+    def read_then_lose_the_race(user_id):
+        row = ensure(user_id)
+        if not reads:
+            assert asyncio.run_coroutine_threadsafe(_reset(), loop).result(60)["success"] is True
+        reads.append(row["vault_key_hash"])
+        return row
+
+    monkeypatch.setattr(service, "_ensure_user_row_sync", read_then_lose_the_race)
+    if sends_revision:  # The first check sees this reset; without it, only the write can.
+        monkeypatch.setattr(proof, "was_reset_after", _blind_once(proof.was_reset_after))
+    with pytest.raises(ValueError, match="account reset since read"):
+        await service.update_pre_vault_state(
+            user_id=OWNER,
+            setup_completed=True,
+            expected_setup_state_updated_at=5 if sends_revision else None,
+        )
+    async with account.pool.acquire() as conn:
+        row = await conn.fetchrow("SELECT * FROM vault_keys WHERE user_id=$1", OWNER)
+    assert row["setup_completed"] is False and reads == ["old"]
+
+
+def _blind_once(check):
+    answers = [False]
+    return lambda *args: answers.pop() if answers else check(*args)
+
+
+async def test_a_late_setup_request_cannot_bring_the_erased_vault_back(account):
+    vault = {
+        "user_id": OWNER,
+        "primary_method": "passphrase",
+        "recovery_encrypted_vault_key": "cmVjb3Zlcnk=",
+        "recovery_salt": "c2FsdA==",
+        "recovery_iv": "aXY=",
+        "wrappers": [
+            {"method": "passphrase", "encrypted_vault_key": "a2V5", "salt": "c2E=", "iv": "aXY="}
+        ],
+    }
+    async with account.pool.acquire() as conn:
+        await conn.execute("UPDATE vault_keys SET vault_key_hash='b2xk' WHERE user_id=$1", OWNER)
+    assert (await _reset())["success"] is True
+    with pytest.raises(ValueError, match="account reset since read"):
+        await VaultKeysService().setup_vault_state(vault_key_hash="b2xk", **vault)
+    assert OWNER not in await _owners(account, "vault_key_wrappers")
+
+
+@pytest.mark.parametrize(
+    "sent,status",
+    [
+        ({"bank_access_tokens": [], "banks_listed": True}, "complete"),
+        ({"bank_access_tokens": [], "banks_listed": False}, "unconfirmed"),
+        ({"bank_access_tokens": []}, "unconfirmed"),
+        (
+            {"bank_access_tokens": ["access-sandbox-1", "bad token"], "banks_listed": True},
+            "unconfirmed",
+        ),
+    ],
+)
+async def test_banks_are_only_done_when_the_whole_list_was_read(account, sent, status):
+    async with await _sign_in(account) as client:
+        operation_id = (await client.post("/reset/prepare")).json()["operation_id"]
+        body = {"operation_id": operation_id, "confirmation": proof.RESET_CONFIRMATION, **sent}
+        assert (await client.post("/reset", json=body)).json()["cleanup"]["banks"] == status
 
 
 async def test_a_device_cannot_write_back_setup_it_read_before_the_reset(account):
@@ -397,9 +481,7 @@ async def test_a_refused_reset_keeps_files_banks_and_data(account, monkeypatch, 
         )
         assert refused.status_code == 409
         assert refused.json()["detail"]["code"] == (
-            PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE
-            if cause == "cloud"
-            else proof.RESET_FILES_PENDING
+            PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE if cause == "cloud" else proof.RESET_FILES_BUSY
         )
         if cause == "cloud":  # And the next attempt is refused before confirming.
             again = await client.post("/reset/prepare")
@@ -408,30 +490,57 @@ async def test_a_refused_reset_keeps_files_banks_and_data(account, monkeypatch, 
     assert (await registry.resource(OWNER))["state"] == "active"
 
 
-async def test_files_are_erased_last_and_an_unfinished_batch_keeps_the_vault(account, monkeypatch):
+async def test_unfinished_file_erasure_stays_recorded_until_the_worker_finishes(
+    account, monkeypatch
+):
     async with account.pool.acquire() as conn:
-        await conn.execute(
+        library = await conn.fetchval(
             """INSERT INTO shared_files_storage(user_id,bucket,prefix,bucket_admission)
-               VALUES($1,'synthetic-bucket',$2,'{}'::jsonb)""",
+               VALUES($1,'synthetic-bucket',$2,'{}'::jsonb) RETURNING library_id""",
             OWNER,
             registry.owner_prefix(OWNER),
         )
 
-    async def unfinished(*_args):
-        raise FilesRefused("FILES_ERASURE_IN_PROGRESS", 409)
+    async def held(*_args):
+        # The account is already reset; only stored files are left.
+        assert OWNER not in await _owners(account, "pkm_data")
+        raise FilesRefused("FILES_ERASURE_RETENTION_PENDING", 409)
 
     async def finished(*_args):
-        # Still uncommitted here, so a failure now would keep every row.
-        assert OWNER in await _owners(account, "pkm_data")
         return {}
 
     monkeypatch.setattr(erasure, "GcsObjectStore", lambda _bucket: object())
-    monkeypatch.setattr(erasure, "erase_objects", unfinished)
-    first = await _reset(bank_access_tokens=["access-sandbox-1"])
-    assert first["success"] is False and first["error_code"] == proof.RESET_FILES_PENDING
-    await _assert_untouched(account)
+    monkeypatch.setattr(erasure, "erase_objects", held)
+    first = await _reset()
+    assert first["success"] is True and first["cleanup"]["files"] == "pending"
+    assert not {"files_library", "erased_vault"} & set(first)
+    left = await registry.resource(OWNER)
+    assert left["state"] == "erasing" and left["library_id"] == library
+
+    read = partial(
+        asyncio.to_thread, AccountService().read_reset_receipt, OWNER, first["operation_id"]
+    )
+    assert (await read())["cleanup_now"]["files"] == "pending"
 
     monkeypatch.setattr(erasure, "erase_objects", finished)
-    assert (await _reset())["success"] is True
-    assert OWNER not in await _owners(account, "pkm_data")
-    assert OWNER not in await _owners(account, "shared_files_storage")
+    monkeypatch.setattr(reset_files, "_RETRY_SECONDS", -1)
+    await reset_files.drain_library_purges()
+    assert await registry.resource(OWNER) is None
+    settled = await read()
+    assert settled["cleanup"]["files"] == "pending"  # The receipt is what was true then.
+    assert settled["cleanup_now"]["files"] == "complete"
+
+
+async def test_a_late_purge_never_touches_a_newer_library(account, monkeypatch):
+    async def never(*_args):
+        raise AssertionError("another library must not be erased")
+
+    monkeypatch.setattr(erasure, "erase_objects", never)
+    async with account.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO shared_files_storage(user_id,bucket,prefix) VALUES($1,'bucket',$2)",
+            OWNER,
+            registry.owner_prefix(OWNER),
+        )
+    await reset_files.purge_library(OWNER, "00000000-0000-4000-8000-000000000000")
+    assert (await registry.resource(OWNER))["state"] == "active"
