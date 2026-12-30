@@ -307,7 +307,7 @@
 .briefCard > ul:empty { display: none; }
 .briefCard p { margin: 0; }
 .briefCard strong { font-size: var(--one-type-label-size, 14px); }
-.briefCardActions { display: flex; flex-wrap: wrap; }
+.briefCardActions { display: flex; flex-wrap: wrap; justify-content: center; }
 .extra:empty { display: none; }
 
 /* Still open section */
