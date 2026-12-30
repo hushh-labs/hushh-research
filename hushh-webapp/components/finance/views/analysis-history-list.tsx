@@ -79,7 +79,7 @@ function HistoryEntryRow({ entry, ...actions }: { entry: AnalysisHistoryRow } & 
   const date = Number.isFinite(time) ? new Date(time).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "Date unavailable";
   const confidence = Number.isFinite(entry.confidence) ? `${Math.round(entry.confidence > 1 ? entry.confidence : entry.confidence * 100)}% confidence (research agreement)` : "Agreement unavailable";
   return <div className={styles.historyRow}>
-    <button type="button" className={cn(styles.historyPrimary, "flex-row items-center gap-3")} onClick={() => actions.onOpen(entry)} aria-label={`Open ${entry.ticker} analysis`}>
+    <button type="button" className={styles.historyPrimary} onClick={() => actions.onOpen(entry)} aria-label={`Open ${entry.ticker} analysis`}>
       <SymbolAvatar symbol={entry.ticker} name={companyName || entry.ticker} size="md" loading="eager" />
       <span className="min-w-0 flex-1 space-y-0.5 text-left">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">

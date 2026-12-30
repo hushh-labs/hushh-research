@@ -23,7 +23,7 @@
 .description { font-size: 12px; line-height: 18px; color: var(--muted-foreground); }
 .historyRow { display: flex; align-items: center; gap: 8px; margin-inline: 16px; border-bottom: 1px solid var(--border); }
 .historyRow:last-child { border-bottom: 0; }
-.historyPrimary { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; padding-block: 16px; text-align: left; overflow-wrap: anywhere; border-radius: var(--radius-sm); }
+.historyPrimary { display: flex; flex: 1; min-width: 0; flex-direction: row; align-items: center; gap: 12px; padding-block: 14px; text-align: left; overflow-wrap: anywhere; border-radius: var(--radius-sm); }
 .historyPrimary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .summaryFacts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; border-top: 1px solid var(--border); padding-top: 8px; }
 .summaryFacts dt { font-size: 12px; line-height: 18px; color: var(--muted-foreground); }
@@ -88,6 +88,16 @@
   color: var(--app-label);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
+}
+.portfolioHeroChangePositive {
+  border-color: color-mix(in srgb, var(--finance-positive) 28%, transparent);
+  background: color-mix(in srgb, var(--finance-positive) 12%, transparent);
+  color: var(--finance-positive);
+}
+.portfolioHeroChangeNegative {
+  border-color: color-mix(in srgb, var(--finance-negative) 28%, transparent);
+  background: color-mix(in srgb, var(--finance-negative) 12%, transparent);
+  color: var(--finance-negative);
 }
 .portfolioTotals {
   display: grid;
