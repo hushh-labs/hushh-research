@@ -13471,7 +13471,8 @@ html.native-ios [data-agent-settled-row="true"] {
     );
   }
 
-  :root:where(:not([data-workspace-split-open="true"])[data-mark-chat-dock])
+  /* Never put the mark inside :where(): Safari then restyles twice as much of the page. */
+  :root[data-mark-chat-dock]:not([data-workspace-split-open="true"])
     :is(
       [data-agent-history-drawer],
       [data-chat-detail-pane][data-app-side-pane],
@@ -13493,7 +13494,7 @@ html.native-ios [data-agent-settled-row="true"] {
   }
 
   /* The right-edge gesture preview lands at the account pane's open edge. */
-  :root:where(:not([data-workspace-split-open="true"])[data-mark-chat-dock])
+  :root[data-mark-chat-dock]:not([data-workspace-split-open="true"])
     [data-profile-preview] {
     right: var(--app-side-pane-right-inset);
   }
@@ -13501,7 +13502,7 @@ html.native-ios [data-agent-settled-row="true"] {
 
 /* Desktop Chat uses the viewport header rail and the account pane's 430px frame. */
 @media (min-width: 1024px) {
-  :root:where(:not([data-workspace-split-open="true"])[data-mark-chat-dock])
+  :root[data-mark-chat-dock]:not([data-workspace-split-open="true"])
     :is([data-native-panel-group="profile"], [data-profile-preview], [data-agent-history-drawer], [data-chat-detail-pane][data-app-side-pane]) {
     --app-side-pane-max-width: 430px;
   }
