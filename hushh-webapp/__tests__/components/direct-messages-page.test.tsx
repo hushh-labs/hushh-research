@@ -4530,6 +4530,14 @@ describe("DirectMessagesPage", () => {
       }
       return { items: [], unreadCount: 0, nextCursor: null };
     });
+    mocks.getChatPreferences.mockResolvedValue({
+      conversationId: mocks.conversation.id,
+      muted: false,
+      favorite: true,
+      pinnedAt: "2026-10-06T09:00:00Z",
+      archivedAt: null,
+      updatedAt: "2026-10-06T09:00:00Z",
+    });
     mocks.getConversationMessages.mockResolvedValue({
       conversation: { ...mocks.conversation, pinnedAt: null, archivedAt: null, muted: false },
       items: [],
@@ -4596,6 +4604,142 @@ describe("DirectMessagesPage", () => {
     await waitFor(() => {
       expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).getByLabelText("Pinned chat")).toBeVisible();
     });
+  });
+
+  it("syncs authoritative preference GET clears (pinnedAt null and favorite false) to visible Favorites rows", async () => {
+    const pinnedFav = { ...mocks.conversation, favorite: true, pinnedAt: "2026-10-06T09:00:00Z", archivedAt: null };
+    mocks.listConversations.mockImplementation(async (params: { filter?: string }) => {
+      if (params?.filter === "favorites") {
+        return { items: [pinnedFav], unreadCount: 0, nextCursor: null };
+      }
+      return { items: [], unreadCount: 0, nextCursor: null };
+    });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: { ...mocks.conversation, pinnedAt: null, archivedAt: null, muted: false },
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.getChatPreferences
+      .mockResolvedValueOnce({
+        conversationId: mocks.conversation.id,
+        muted: false,
+        favorite: true,
+        pinnedAt: null,
+        archivedAt: null,
+        updatedAt: "2026-10-06T09:10:00Z",
+      })
+      .mockResolvedValueOnce({
+        conversationId: mocks.conversation.id,
+        muted: false,
+        favorite: false,
+        pinnedAt: null,
+        archivedAt: null,
+        updatedAt: "2026-10-06T09:15:00Z",
+      });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(within(screen.getByRole("group", { name: "Filter People chats" })).getByRole("button", { name: "Favorites", exact: true }));
+    const favRow = await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(favRow).getByLabelText("Pinned chat")).toBeVisible();
+
+    // First Contact info open receives pinnedAt: null -> removes Pinned chat marker from visible Favorites row.
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Pin" })).not.toHaveAttribute("data-active");
+      expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).queryByLabelText("Pinned chat")).toBeNull();
+    });
+
+    // Reopen receives favorite: false -> removes the row from Favorites immediately.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close contact info" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Contact info" })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: "Ankit Kumar Singh chat" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("does not replay an earlier bulk unarchive clear over a later re-archive of row A when row B finishes last", async () => {
+    mocks.search = "";
+    let resolveUnarchiveA!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
+    let resolveUnarchiveB!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
+    const chatA = {
+      ...mocks.conversation,
+      id: "chat-a",
+      peerPersonRef: "person-a",
+      peerDisplayName: "Asha Rao",
+      archivedAt: "2026-10-06T08:00:00Z",
+      pinnedAt: null,
+    };
+    const chatB = {
+      ...mocks.conversation,
+      id: "chat-b",
+      peerPersonRef: "person-b",
+      peerDisplayName: "Vikram Sen",
+      archivedAt: "2026-10-06T08:05:00Z",
+      pinnedAt: null,
+    };
+    mocks.listConversations.mockResolvedValue({ items: [chatA, chatB], unreadCount: 0, nextCursor: null });
+    mocks.updateConversationPreferences.mockImplementation(async (params: { conversationId: string; archived?: boolean }) => {
+      if (params.conversationId === "chat-a" && params.archived === false) {
+        return new Promise((resolve) => { resolveUnarchiveA = resolve; });
+      }
+      if (params.conversationId === "chat-b" && params.archived === false) {
+        return new Promise((resolve) => { resolveUnarchiveB = resolve; });
+      }
+      return {
+        conversationId: params.conversationId,
+        pinnedAt: null,
+        archivedAt: "2026-10-06T12:00:00Z",
+      };
+    });
+
+    render(<DirectMessagesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Archived/ }));
+    await screen.findByRole("group", { name: "Asha Rao chat" });
+    await screen.findByRole("group", { name: "Vikram Sen chat" });
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Select messages" }));
+    fireEvent.click(screen.getByRole("button", { name: "Asha Rao" }));
+    fireEvent.click(screen.getByRole("button", { name: "Vikram Sen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unarchive selected" }));
+
+    await waitFor(() => {
+      expect(resolveUnarchiveA).toBeDefined();
+      expect(resolveUnarchiveB).toBeDefined();
+    });
+
+    await act(async () => {
+      resolveUnarchiveA({ conversationId: "chat-a", pinnedAt: null, archivedAt: null });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: "Asha Rao chat" })).not.toBeInTheDocument();
+    });
+
+    act(() => {
+      expect(unwindBackLayer("/one/messages")).toBe(true);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Back to chats/i }));
+    const rowA = await screen.findByRole("group", { name: "Asha Rao chat" });
+    fireEvent.keyDown(within(rowA).getByRole("button", { name: "Chat options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Archive chat" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: "Asha Rao chat" })).not.toBeInTheDocument();
+    });
+
+    await act(async () => {
+      resolveUnarchiveB({ conversationId: "chat-b", pinnedAt: null, archivedAt: null });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: "Asha Rao chat" })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("group", { name: "Vikram Sen chat" })).toBeVisible();
   });
 
 });
