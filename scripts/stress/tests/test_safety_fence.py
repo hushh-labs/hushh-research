@@ -4,11 +4,16 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import subprocess
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 
+from scripts.stress.cutoff import main as cutoff
+from scripts.stress.run_stress_suite import SuiteConfig, _build_arg_parser, invoke_auto_teardown
 from scripts.stress.run_stress_suite import main as runner_main
 from scripts.stress.safety_fence import (
     DeadlineGuard,
@@ -75,12 +80,20 @@ def test_target_url_fence_hard_refuses_protected_and_unverified_origins(bad_url:
         validate_target_url(bad_url)
 
 
-def test_safety_fence_admits_disposable_project_and_loopback_or_stress_origins() -> None:
+def test_safety_fence_admits_disposable_project_and_loopback_or_stress_origins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Guards valid acceptance of hussh-stress-261230 with loopback, stress Cloud Run, and explicit stress IP."""
     loopback_policy = validate_safety_fence(
         project="hussh-stress-261230",
         target_url="http://127.0.0.1:18080/",
     )
+    args = _build_arg_parser().parse_args(
+        ["--project", loopback_policy.project, "--target-url", loopback_policy.target_url]
+    )
+    assert args.auto_teardown_mode == SuiteConfig.auto_teardown_mode == "delete"
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("unexpected teardown"))
+    assert invoke_auto_teardown(loopback_policy, args.auto_teardown_mode) == 0
     assert loopback_policy.project == "hussh-stress-261230"
     assert loopback_policy.target_url == "http://127.0.0.1:18080"
     assert loopback_policy.is_loopback is True
@@ -199,8 +212,11 @@ def test_shell_scripts_hard_refuse_protected_projects(
 
 
 @pytest.mark.parametrize("script_path", [BOOTSTRAP_SCRIPT, TEARDOWN_SCRIPT])
-def test_shell_scripts_dry_run_succeeds_for_disposable_project(script_path: Path) -> None:
+def test_shell_scripts_dry_run_succeeds_for_disposable_project(
+    script_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Guards safe dry-run plan output for hussh-stress-261230 without invoking GCP mutations."""
+    monkeypatch.delenv("STRESS_MAX_TTL_HOURS", raising=False)
     proc = subprocess.run(
         ["bash", str(script_path), "--project", "hussh-stress-261230", "--dry-run"],
         capture_output=True,
@@ -210,3 +226,67 @@ def test_shell_scripts_dry_run_succeeds_for_disposable_project(script_path: Path
     assert proc.returncode == 0
     assert "hussh-stress-261230" in proc.stdout
     assert "[dry-run] gcloud" in proc.stdout
+    if script_path == BOOTSTRAP_SCRIPT:
+        plan = proc.stdout
+        assert "--start-date=" in plan
+        assert "--budget-amount=500USD" in plan and "--threshold-rule=percent=1.0" in plan
+        topic = "projects/hussh-stress-261230/topics/hussh-stress-budget-alerts"
+        assert f"--notifications-rule-pubsub-topic={topic}" in plan
+        assert "--topic=hussh-stress-budget-alerts" in plan and ".run.app/budget" in plan
+        assert "--push-auth-service-account=" in plan and "--oidc-service-account-email=" in plan
+        assert "STRESS_EXPIRES_AT=created+4h" in plan and ".run.app/deadline" in plan
+        assert plan.index("scheduler jobs create http") < plan.index("sql instances create")
+        assert plan.index("billing budgets create") < plan.index("sql instances create")
+
+
+def test_cloud_cutoff_only_acts_on_its_own_disposable_project(monkeypatch: pytest.MonkeyPatch):
+    """Guard destructive calls against wrong projects, early timers and forecast-only alerts."""
+    project = "hussh-stress-example"
+    monkeypatch.setenv("STRESS_REGION", "us-central1")
+    monkeypatch.setenv("STRESS_EXPIRES_AT", "100")
+    calls = []
+
+    def metadata(key):
+        return project if key == "project/project-id" else '{"access_token":"fixture"}'
+
+    def send(request, timeout):
+        assert f"/projects/{project}/" in request.full_url
+        calls.append(request.method)
+        if request.method == "PUT":
+            assert request.full_url.endswith("/billingInfo")
+            assert json.loads(request.data) == {"billingAccountName": ""}
+            return BytesIO(b'{"billingEnabled":false}')
+        if len(calls) == 1:
+            raise TimeoutError
+        return BytesIO()
+
+    monkeypatch.setattr(cutoff, "metadata", metadata)
+    monkeypatch.setattr(cutoff, "urlopen", send)
+
+    def budget(cost):
+        event = {
+            "budgetDisplayName": f"{project}-cap-500usd",
+            "currencyCode": "USD",
+            "budgetAmount": 500,
+            "costAmount": cost,
+            "forecastThresholdExceeded": 1.0,
+        }
+        data = base64.b64encode(json.dumps(event).encode()).decode()
+        return json.dumps({"message": {"data": data}}).encode()
+
+    for invalid in ("other-project", "hussh-stress-hushh-pda", "hussh-stress-different"):
+        monkeypatch.setenv("STRESS_PROJECT_ID", invalid)
+        assert cutoff.handle("/budget", budget(500)) == 403
+        assert cutoff.handle("/deadline", b"") == 403
+
+    monkeypatch.setenv("STRESS_PROJECT_ID", project)
+    monkeypatch.setattr(cutoff.time, "time", lambda: 99)
+    assert cutoff.handle("/deadline", b"") == 503
+    assert cutoff.handle("/budget", budget(499.99)) == 204
+    assert calls == []
+    assert cutoff.handle("/budget", budget(500)) == 503
+    assert calls == ["DELETE"] * 6 + ["PUT"]
+    assert cutoff.handle("/budget", budget(501)) == 204
+    monkeypatch.setattr(cutoff.time, "time", lambda: 100)
+    assert cutoff.handle("/deadline", b"") == 204
+    assert calls == (["DELETE"] * 6 + ["PUT"]) * 3

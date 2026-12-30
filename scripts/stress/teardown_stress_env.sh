@@ -14,6 +14,7 @@
 set -euo pipefail
 
 PROJECT_ID="hussh-stress-261230"
+PROJECT_EXPLICIT="false"
 REGION="us-central1"
 MODE="delete" # "scale-down" | "delete"
 EXECUTE="false"
@@ -32,9 +33,9 @@ usage() {
 Usage: scripts/stress/teardown_stress_env.sh [options]
 
 Options:
-  --project <id>         Disposable stress GCP project (default: hussh-stress-261230)
+  --project <id>         Disposable stress GCP project (required for --execute)
   --region <region>      GCP region (default: us-central1)
-  --mode <mode>          'scale-down' (pause SQL + min-instances=0) or 'delete' (full cleanup, default)
+  --mode <mode>          'scale-zero' (alias 'scale-down', pause SQL + min-instances=0) or 'delete' (full cleanup, default)
   --dry-run              Print planned teardown commands without mutating GCP (default)
   --execute              Execute teardown against the disposable stress project
   -h, --help             Show this help
@@ -45,6 +46,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --project)
       PROJECT_ID="${2:-}"
+      PROJECT_EXPLICIT="true"
       shift 2
       ;;
     --region)
@@ -96,10 +98,17 @@ validate_stress_project() {
   fi
 }
 
+if [[ "${EXECUTE}" == "true" && "${PROJECT_EXPLICIT}" == "false" ]]; then
+  echo "SAFETY FENCE REFUSAL: --execute requires an explicit --project." >&2
+  exit 2
+fi
 validate_stress_project "${PROJECT_ID}"
 
+if [[ "${MODE}" == "scale-zero" ]]; then
+  MODE="scale-down"
+fi
 if [[ "${MODE}" != "scale-down" && "${MODE}" != "delete" ]]; then
-  echo "ERROR: --mode must be 'scale-down' or 'delete', got '${MODE}'." >&2
+  echo "ERROR: --mode must be 'scale-zero', 'scale-down' or 'delete', got '${MODE}'." >&2
   exit 2
 fi
 

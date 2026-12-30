@@ -177,7 +177,7 @@ class SuiteConfig:
     route_style: str = "edge"  # "edge" | "direct"
     turn_timeout_seconds: float = 60.0
     retry_429_once: bool = False
-    auto_teardown_mode: str = "none"  # "none" | "scale-down" | "delete"
+    auto_teardown_mode: str = "delete"
     output_dir: Path | None = None
 
 
@@ -1013,9 +1013,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--enable-real-canary", action="store_true")
     parser.add_argument(
         "--auto-teardown-mode",
-        choices=("none", "scale-down", "delete"),
-        default="none",
-        help="Automatically invoke teardown_stress_env.sh on exit/interrupt for remote stress runs.",
+        choices=("delete", "scale-zero", "scale-down", "none"),
+        default=SuiteConfig.auto_teardown_mode,
+        help="Remote cleanup on exit or interrupt (default: delete). scale-down aliases scale-zero.",
     )
     parser.add_argument(
         "--output-dir",
