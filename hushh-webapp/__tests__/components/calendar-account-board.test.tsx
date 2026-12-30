@@ -125,7 +125,7 @@ const showFreeTime = async () => {
 };
 /** Move the Schedule to a day through the Choose date dialog opened from the month. */
 const chooseDate = async (day: string) => {
-  // Away from today the banner offers "Today"; the month, which opens the dialog, returns with it.
+  // Return to the fixture date before opening the month.
   const home = screen.queryByRole("button", { name: "Today" });
   if (home) fireEvent.click(home);
   fireEvent.click(within(await screen.findByRole("heading", { level: 2, name: "Oct 2026" })).getByRole("button"));
@@ -1477,7 +1477,7 @@ describe("three-account Calendar board", () => {
       render(page());
       await screen.findByRole("button", { name: /^Planning review/ });
       const month = () => within(screen.getByRole("heading", { level: 2, name: "Oct 2026" })).getByRole("button");
-      // The Day menu, the stepper, the Today pill and the time zone are gone; the month itself is the one control.
+      // The month stays in the banner, even away from today.
       expect(month()).toHaveAttribute("aria-haspopup", "dialog");
       fireEvent.click(month());
       const dialog = await screen.findByRole("dialog", { name: "Choose date" });
@@ -1491,10 +1491,14 @@ describe("three-account Calendar board", () => {
 
       await chooseDate("2026-10-22");
       expect(await screen.findByRole("heading", { level: 2, name: /22 October/ })).toBeInTheDocument();
-      // Away from today the month gives its place to "Today", which brings the day back.
-      expect(screen.queryByRole("heading", { level: 2, name: "Oct 2026" })).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Today" }));
+      expect(month()).toHaveAttribute("aria-haspopup", "dialog");
+      const home = screen.getByRole("button", { name: "Today" });
+      expect(home).toHaveAttribute("data-calendar-today", "2026-10-21");
+      expect(home).toHaveTextContent("21");
+      expect(home.parentElement).toContainElement(screen.getByRole("heading", { name: /22 October/ }));
+      fireEvent.click(home);
       expect(await screen.findByRole("heading", { level: 2, name: "Today's schedule" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Today" })).toBeNull();
       expect(month()).toHaveAttribute("aria-haspopup", "dialog");
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose date" })).toBeNull());
     });
