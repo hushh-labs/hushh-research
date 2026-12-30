@@ -393,6 +393,40 @@ async def test_a_reset_between_the_check_and_the_write_still_wins(
     assert row["setup_completed"] is False and reads == [vault]
 
 
+async def test_a_reset_during_a_retry_still_ends_the_write(account, monkeypatch):
+    async with account.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE vault_keys SET vault_key_hash=NULL,setup_state_updated_at=5,"
+            "setup_completed=false WHERE user_id=$1",
+            OWNER,
+        )
+    loop = asyncio.get_running_loop()
+    service = VaultKeysService()
+    ensure = service._ensure_user_row_sync
+    reads = []
+
+    def on_loop(work):
+        return asyncio.run_coroutine_threadsafe(work, loop).result(60)
+
+    def read_between_other_writes(user_id):
+        if len(reads) == 1:  # The reset lands after the lost write and before the next read.
+            assert on_loop(_reset())["success"] is True
+        row = ensure(user_id)
+        reads.append(row["setup_state_updated_at"])
+        if len(reads) == 1:  # An unrelated preference makes the first write lose.
+            on_loop(
+                VaultKeysService().update_pre_vault_state(user_id=OWNER, nav_setup_completed_at=7)
+            )
+        return row
+
+    monkeypatch.setattr(service, "_ensure_user_row_sync", read_between_other_writes)
+    with pytest.raises(ValueError, match="account reset since read"):
+        await service.update_pre_vault_state(user_id=OWNER, setup_completed=True)
+    async with account.pool.acquire() as conn:
+        row = await conn.fetchrow("SELECT * FROM vault_keys WHERE user_id=$1", OWNER)
+    assert row["setup_completed"] is False and len(reads) == 2
+
+
 async def test_setup_writes_sent_together_are_all_kept(account):
     service = VaultKeysService()
     await asyncio.gather(
