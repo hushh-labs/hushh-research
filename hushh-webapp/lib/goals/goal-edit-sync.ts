@@ -41,10 +41,20 @@ export function detectTitleNumberCorrection(
     return null;
   }
 
-const NON_UNIT_STOPWORDS = new Set([
-  "a", "an", "and", "at", "after", "before", "by", "every", "for", "from",
-  "in", "into", "of", "on", "or", "per", "since", "the", "through", "to",
-  "until", "with", "within",
+const CONFIRMED_MEASURE_UNITS = new Set([
+  "%", "percent", "pct",
+  "page", "pages", "chapter", "chapters", "book", "books", "lesson", "lessons",
+  "article", "articles", "video", "videos", "word", "words",
+  "km", "kilometer", "kilometers", "kilometre", "kilometres",
+  "m", "meter", "meters", "metre", "metres", "mi", "mile", "miles",
+  "step", "steps", "lap", "laps", "rep", "reps", "set", "sets",
+  "workout", "workouts", "session", "sessions", "run", "runs",
+  "hr", "hrs", "hour", "hours", "min", "mins", "minute", "minutes",
+  "day", "days", "week", "weeks", "month", "months",
+  "kg", "g", "lb", "lbs", "ml", "l", "liter", "liters", "litre", "litres",
+  "cup", "cups", "glass", "glasses", "cal", "kcal", "calories",
+  "task", "tasks", "milestone", "milestones", "item", "items",
+  "usd", "inr", "eur", "gbp", "nok", "dollar", "dollars", "rupee", "rupees", "euro", "euros",
 ]);
 
   const nextWord = prevTokens[diffIndex + 1];
@@ -52,7 +62,7 @@ const NON_UNIT_STOPWORDS = new Set([
     nextWord &&
     /^[a-zA-Z%]+$/.test(nextWord) &&
     nextWord === nextTokens[diffIndex + 1] &&
-    !NON_UNIT_STOPWORDS.has(nextWord.toLowerCase())
+    CONFIRMED_MEASURE_UNITS.has(nextWord.toLowerCase())
       ? nextWord
       : null;
 

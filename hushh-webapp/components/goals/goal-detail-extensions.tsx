@@ -12,7 +12,6 @@ import {
   type GoalEntryKind,
 } from "@/lib/goals/goal-model";
 import { getGoalZone } from "@/lib/goals/goal-playbooks";
-import { formatGoalValue } from "@/lib/goals/goal-presentation";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
 const ENTRY_PREVIEW_LIMIT = 10;
@@ -37,10 +36,11 @@ function formatEntryKindLabel(kind: GoalEntryKind): string {
   return "Note";
 }
 
+const ENTRY_VALUE_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 });
+
 function formatEntryMeasurement(value: number, unit?: string): string {
   const trimmedUnit = unit?.trim();
-  const formatted =
-    value !== 0 && Math.abs(value) < 0.01 ? String(value) : formatGoalValue(value);
+  const formatted = Number.isFinite(value) ? ENTRY_VALUE_FORMAT.format(value) : String(value);
   if (!trimmedUnit) return formatted;
   return trimmedUnit === "%" ? `${formatted}%` : `${formatted} ${trimmedUnit}`;
 }

@@ -121,6 +121,7 @@ export function ManualGoalEditor({
   const [typeExplicitlySelected, setTypeExplicitlySelected] = useState(false);
   const [date, setDate] = useState(initial.targetDate ?? "");
   const [currency, setCurrency] = useState<SupportedCurrency>(initialCurrency);
+  const [currencyNeedsReplacement, setCurrencyNeedsReplacement] = useState(false);
   const [measureUnit, setMeasureUnit] = useState(initialMeasureUnit);
   const [targetRaw, setTargetRaw] = useState(() =>
     typeof initial.targetValue === "number" && initial.targetValue > 0
@@ -265,7 +266,12 @@ export function ManualGoalEditor({
       : 0;
 
   const canSubmit =
-    !saving && Boolean(title.trim()) && !missingTarget && !invalidSaved && !invalidTarget;
+    !saving &&
+    Boolean(title.trim()) &&
+    !missingTarget &&
+    !invalidSaved &&
+    !invalidTarget &&
+    !currencyNeedsReplacement;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -274,22 +280,26 @@ export function ManualGoalEditor({
       setInvalidTitle(true);
       return;
     }
-    if (missingTarget || invalidSaved || invalidTarget) return;
+    if (missingTarget || invalidSaved || invalidTarget || currencyNeedsReplacement) return;
 
     const cleanTitle = title.trim();
     const meta = selectedType ? GOAL_VISUAL_TYPE_META[selectedType] : null;
-    const explicitCustom = meta?.id === "custom" && (typeExplicitlySelected || isEditing);
-    const category =
-      meta && meta.id !== "custom"
+    const explicitCustom = typeExplicitlySelected && meta?.id === "custom";
+    const category = !typeExplicitlySelected
+      ? (initial.category?.trim() || null)
+      : meta && meta.id !== "custom"
         ? meta.label
-        : explicitCustom
-          ? "Custom"
-          : (initial.category?.trim() || null);
-    const matchedZone = explicitCustom
-      ? null
-      : (meta?.zoneId ??
-        GOAL_ZONES.find((z) => z.label.toLowerCase() === (category ?? "").toLowerCase())?.id ??
-        initial.zoneId);
+        : "Custom";
+    const matchedZone = !typeExplicitlySelected
+      ? initial.zoneId
+      : explicitCustom
+        ? null
+        : (meta?.zoneId ??
+          GOAL_ZONES.find((z) => z.label.toLowerCase() === (category ?? "").toLowerCase())?.id ??
+          initial.zoneId);
+    const resolvedGoalKind = !typeExplicitlySelected
+      ? initial.goalKind
+      : meta?.goalKind;
 
     const effectiveUnit = isCurrencyPanel
       ? currency
@@ -326,7 +336,7 @@ export function ManualGoalEditor({
       outcome: outcome.trim() || cleanTitle,
       category,
       ...(matchedZone !== undefined ? { zoneId: matchedZone } : {}),
-      ...(meta ? { goalKind: meta.goalKind } : {}),
+      ...(resolvedGoalKind !== undefined ? { goalKind: resolvedGoalKind } : {}),
       targetDate: date || null,
       ...(hasTarget
         ? {
@@ -479,7 +489,24 @@ export function ManualGoalEditor({
                   <span className="text-sm font-semibold text-foreground">Amount</span>
                   <MorphyCombobox
                     value={currency}
-                    onValueChange={(next) => setCurrency(next as SupportedCurrency)}
+                    onValueChange={(next) => {
+                      const nextCurrency = next as SupportedCurrency;
+                      setCurrency(nextCurrency);
+                      if (
+                        isEditing &&
+                        isSupportedCurrency(initial.measureUnit) &&
+                        initialBaseline !== null &&
+                        initialBaseline > 0
+                      ) {
+                        if (nextCurrency !== initialCurrency) {
+                          setCurrencyNeedsReplacement(true);
+                          setSavedRaw("");
+                        } else {
+                          setCurrencyNeedsReplacement(false);
+                          setSavedRaw(String(initialBaseline));
+                        }
+                      }
+                    }}
                     options={CURRENCY_OPTIONS}
                     aria-label="Currency"
                     size="sm"
@@ -534,7 +561,12 @@ export function ManualGoalEditor({
                     step="any"
                     placeholder="0"
                     value={savedRaw}
-                    onChange={(event) => setSavedRaw(event.target.value)}
+                    onChange={(event) => {
+                      setSavedRaw(event.target.value);
+                      if (currencyNeedsReplacement && event.target.value.trim().length > 0) {
+                        setCurrencyNeedsReplacement(false);
+                      }
+                    }}
                     className="h-10 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
                   />
                 </div>
@@ -809,9 +841,17 @@ export function ManualGoalEditor({
           <HelperText id={`${id}-name-error`} role="alert" className="w-full text-center text-destructive">
             Enter a goal name.
           </HelperText>
-        ) : invalidTarget || invalidSaved ? (
+        ) : invalidTarget ? (
           <HelperText role="alert" className="w-full text-center text-destructive">
-            Enter 0 or a positive number.
+            Enter a target greater than 0.
+          </HelperText>
+        ) : invalidSaved ? (
+          <HelperText role="alert" className="w-full text-center text-destructive">
+            Enter 0 or a positive number for progress.
+          </HelperText>
+        ) : currencyNeedsReplacement ? (
+          <HelperText role="alert" className="w-full text-center text-destructive">
+            Enter your saved amount in {currency} (or 0) to replace prior {initialCurrency} progress.
           </HelperText>
         ) : missingTarget ? (
           <HelperText role="alert" className="w-full text-center text-destructive">
