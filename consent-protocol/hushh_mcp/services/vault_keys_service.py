@@ -65,6 +65,10 @@ _SETUP_WRITE_ATTEMPTS = 6
 class _SetupStateChanged(Exception):
     """The account row changed between reading setup state and writing it."""
 
+    def __init__(self, seen_at_ms: int) -> None:
+        super().__init__("setup state changed")
+        self.seen_at_ms = seen_at_ms
+
 
 class VaultKeysService:
     """Service layer for multi-wrapper vault key operations."""
@@ -621,12 +625,14 @@ class VaultKeysService:
         )
 
     def _update_pre_vault_state_sync(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
-        """Write setup state, reading again when the vault changed underneath it."""
+        """Write setup state, reading again when another write changed the row."""
+        first_seen_at: Optional[int] = None
         for _ in range(_SETUP_WRITE_ATTEMPTS):
             try:
-                return self._write_pre_vault_state(*args, **kwargs)
-            except _SetupStateChanged:
-                continue
+                return self._write_pre_vault_state(*args, first_seen_at=first_seen_at, **kwargs)
+            except _SetupStateChanged as changed:
+                # A reset after the first read ends this write, however often it is retried.
+                first_seen_at = changed.seen_at_ms
         raise RuntimeError("Failed to update pre-vault state")
 
     def _write_pre_vault_state(
@@ -652,6 +658,8 @@ class VaultKeysService:
         initial_contacts_source: Optional[str] = None,
         initial_contacts_welcome_acknowledged: Optional[bool] = None,
         expected_setup_state_updated_at: Optional[int] = None,
+        *,
+        first_seen_at: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Persist DB-first setup markers (capability setup + nav tour) with basic
@@ -671,7 +679,11 @@ class VaultKeysService:
 
         # A device that read its setup before a reset must not write it back. The
         # update below repeats this for a reset that lands after this check.
-        seen_at = expected_setup_state_updated_at
+        seen_at = (
+            expected_setup_state_updated_at
+            if expected_setup_state_updated_at is not None
+            else first_seen_at
+        )
         if seen_at is not None:
             self._refuse_setup_from_before_reset(user_id_clean, seen_at)
         else:
@@ -909,7 +921,7 @@ class VaultKeysService:
         if not updated.data:
             self._refuse_setup_from_before_reset(user_id_clean, seen_at)
             if self._can_retry_setup_write(user_id_clean, row, update_payload):
-                raise _SetupStateChanged
+                raise _SetupStateChanged(seen_at)
             if enroll_initial_contacts:
                 latest = self._get_pre_vault_state_sync(user_id_clean)
                 if (
