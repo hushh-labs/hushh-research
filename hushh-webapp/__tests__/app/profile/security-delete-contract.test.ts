@@ -186,8 +186,8 @@ describe("profile lifecycle voice settlement contract", () => {
   // page consumes it rather than re-growing a bare `void` + "started".
 
   it("runs reset success cleanup only on a backend-confirmed reset", () => {
-    expect(profilePageSource).toContain("const result = await requestAccountReset({");
-    expect(profilePageSource).toContain("const resetOutcome = resolveResetOutcome(result);");
+    expect(profilePageSource).toContain("const confirmed = await requestAccountReset({");
+    expect(profilePageSource).toContain("const resetOutcome = resolveResetOutcome(confirmed.result);");
     expect(profilePageSource).toContain("settlement.committed = true;");
     expect(profilePageSource).toContain("if (error instanceof AccountResetNotConfirmedError) return error.outcome;");
     expect(profilePageSource).toContain('return settlement.committed ? "reset" : "unknown";');
@@ -205,8 +205,8 @@ describe("profile lifecycle voice settlement contract", () => {
       profilePageSource.indexOf("const handleResetAccount = async ()"),
     );
     for (const [body, steps] of [
-      [resetBody, ["resolveResetOutcome(result)", "finishReset(owner.ownerId", "router.replace(ROUTES.HOME)"]],
-      [finishBody, ["finishAccountResetOnDevice(ownerId, result, { lockVault, isCurrent })", "setOnboardingRequiredCookie(true)"]],
+      [resetBody, ["resolveResetOutcome(confirmed.result)", "finishReset(owner.ownerId", "router.replace(ROUTES.HOME)"]],
+      [finishBody, ["finishAccountResetOnDevice(ownerId, confirmed, { lockVault, isCurrent })", "setOnboardingRequiredCookie(true)"]],
     ] as const) {
       const order = steps.map((step) => body.indexOf(step));
       expect(order).toEqual([...order].sort((a, b) => a - b));

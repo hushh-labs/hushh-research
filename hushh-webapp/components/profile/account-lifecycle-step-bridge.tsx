@@ -23,6 +23,7 @@ import {
 import {
   finishAccountResetOnDevice,
   requestAccountReset,
+  type ConfirmedReset,
   settleResetOnStart,
 } from "@/lib/flows/reset-account";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
@@ -66,13 +67,14 @@ export function AccountLifecycleStepBridge() {
       const sessionUser = user;
       const owner = snapshotValidatedAuthSessionPrincipal();
       const isCurrent = () => !!owner && owner.firebaseUid === sessionUser?.uid && isValidatedAuthSessionOwnerCurrent(owner);
+      let confirmed: ConfirmedReset | null = null;
       void runAccountLifecycleStep(step, {
         currentUid: isCurrent() ? owner!.ownerId : null,
         existingVaultOwnerToken: vaultOwnerToken ?? null,
         resolveAuth: (params) => resolveDeleteAccountAuth({ ...params, owner: owner ?? undefined }),
         resetAccount: async ({ token, operationId, hasVault }) => {
           if (!sessionUser || !owner || !isCurrent()) throw new Error("Signed out before reset could run.");
-          return requestAccountReset({
+          confirmed = await requestAccountReset({
             userId: owner.ownerId,
             isCurrent,
             operationId,
@@ -80,13 +82,15 @@ export function AccountLifecycleStepBridge() {
             vaultKey,
             vaultOwnerToken: token,
           });
+          return confirmed.result;
         },
         afterReset: async (uid, result) => {
+          if (!confirmed) return;
           // Same order as Profile: lock first, then the cleanup that can fail.
-          const device = await finishAccountResetOnDevice(uid, result, { lockVault, isCurrent });
+          const device = await finishAccountResetOnDevice(uid, confirmed, { lockVault, isCurrent });
           const followUp = resetFollowUpMessage(result, device !== "leftovers");
           if (followUp) morphyToast.warning(followUp);
-          if (!isCurrent() || device === "replaced") return;
+          if (!isCurrent() || device === "untouched") return;
           setOnboardingRequiredCookie(true);
           setOnboardingFlowActiveCookie(true);
           router.replace(ROUTES.HOME);

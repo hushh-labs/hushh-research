@@ -184,8 +184,8 @@ import {
   finishAccountResetOnDevice,
   prepareAccountReset,
   requestAccountReset,
+  type ConfirmedReset,
 } from "@/lib/flows/reset-account";
-import type { AccountResetResult } from "@/lib/services/account-service";
 import { buildLoginRouteWithAuthSessionNotice } from "@/lib/auth/session-invalidation";
 import {
   normalizeInternalRouteHref,
@@ -1970,7 +1970,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
       if (prepared.kind === "already_reset") {
         if (!isCurrent()) return;
         closeResetConfirm();
-        const followUp = await finishReset(owner.ownerId, isCurrent, prepared.result);
+        const followUp = await finishReset(owner.ownerId, isCurrent, prepared.confirmed);
         morphyToast.success("Account reset. Create a new vault password.");
         if (followUp) morphyToast.warning(followUp);
         if (isCurrent()) router.replace(ROUTES.HOME);
@@ -1998,11 +1998,11 @@ const ProfilePageContent = memo(function ProfilePageContent({
   const finishReset = async (
     ownerId: string,
     isCurrent: () => boolean,
-    result: AccountResetResult,
+    confirmed: ConfirmedReset,
   ): Promise<string | null> => {
-    const device = await finishAccountResetOnDevice(ownerId, result, { lockVault, isCurrent });
-    const followUp = resetFollowUpMessage(result, device !== "leftovers");
-    if (!isCurrent() || device === "replaced") return followUp;
+    const device = await finishAccountResetOnDevice(ownerId, confirmed, { lockVault, isCurrent });
+    const followUp = resetFollowUpMessage(confirmed.result, device !== "leftovers");
+    if (!isCurrent() || device === "untouched") return followUp;
     // Only the sign-in and phone are left. Home asks for a new vault
     // password next, then every feature is set up again.
     setOnboardingRequiredCookie(true);
@@ -2064,7 +2064,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
       await morphyToast
         .promise(
           (async () => {
-            const result = await requestAccountReset({
+            const confirmed = await requestAccountReset({
               userId: owner.ownerId,
               isCurrent,
               operationId,
@@ -2072,12 +2072,12 @@ const ProfilePageContent = memo(function ProfilePageContent({
               vaultKey,
               vaultOwnerToken: resolution.token,
             });
-            const resetOutcome = resolveResetOutcome(result);
+            const resetOutcome = resolveResetOutcome(confirmed.result);
             if (resetOutcome !== "reset") {
               throw new AccountResetNotConfirmedError(resetOutcome);
             }
             settlement.committed = true;
-            settlement.followUp = await finishReset(owner.ownerId, isCurrent, result);
+            settlement.followUp = await finishReset(owner.ownerId, isCurrent, confirmed);
           })(),
           {
             loading: "Resetting your account",
