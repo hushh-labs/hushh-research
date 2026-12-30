@@ -7,6 +7,7 @@ import { formatPlaidBalanceDate, type PortfolioImportLabel } from "@/components/
 import styles from "@/components/finance/shared/finance-workspace.module.css";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
+import { cn } from "@/lib/utils";
 
 export function PortfolioPlaidSyncDate({ syncedAt }: { syncedAt: string | null }) {
   const now = useCoarseClock(60_000);
@@ -32,6 +33,8 @@ export function PortfolioValueCard({ source, importLabel, value, invested, inves
 }) {
   const money = (amount: number) => formatSavedPortfolioMoney(amount, currency ?? "USD");
   const valueLabel = importLabel === source || source === "Portfolio" ? "Portfolio value" : `${source} portfolio value`;
+  const pnlTone =
+    change == null ? null : change > 0 ? "positive" : change < 0 ? "negative" : "neutral";
   return (
     <SurfaceCard data-testid="portfolio-value-card" className={styles.portfolioHero}>
       <SurfaceCardContent className={styles.portfolioHeroBody}>
@@ -50,7 +53,17 @@ export function PortfolioValueCard({ source, importLabel, value, invested, inves
         </button>
         {change != null ? (
           <p className={styles.portfolioHeroMeta}>
-            <span className={styles.portfolioHeroChange}>
+            <span
+              data-pnl-tone={pnlTone ?? undefined}
+              className={cn(
+                styles.portfolioHeroChange,
+                pnlTone === "positive"
+                  ? styles.portfolioHeroChangePositive
+                  : pnlTone === "negative"
+                    ? styles.portfolioHeroChangeNegative
+                    : null,
+              )}
+            >
               {change > 0 ? "+" : change < 0 ? "−" : ""}{money(Math.abs(change))}
               {changePct != null ? ` · ${changePct > 0 ? "+" : ""}${changePct.toFixed(2)}%` : ""}
             </span>{" "}
