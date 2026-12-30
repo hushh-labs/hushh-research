@@ -8810,10 +8810,10 @@ export function AgentChatWorkspace({
     onSurfaceChange: changeChatRuntime,
     onModelChange: handleOneModelChange,
   });
-  const changeOneProfileOpen = (open: boolean) => {
+  const changeOneProfileOpen = useCallback((open: boolean) => {
     setIsOneProfileOpen(open);
     if (!open) setRuntimeMenuOwner(null);
-  };
+  }, []);
   const runtimeControls = {
     surface: agentSurface,
     preference: modelPreference,
@@ -18401,6 +18401,7 @@ export function AgentChatWorkspace({
     isValidatedAuthSessionOwnerCurrent(historyOwner.auth) && isVaultSessionEpochCurrent(historyOwner.epoch);
   const displayHistory = isPuppySurface ? puppyConversations : hasCurrentHistory ? conversations : [];
   const closedPaneScope = `${renderedWorkspaceOwnerId}:${vaultSessionEpoch}:${agentSurface}`;
+  const closedProfileScope = `${closedPaneScope}:${isVaultUnlocked}:${hasChatAccess}`;
   const renderHistorySidebar = (
     historySearch: ChatHistorySearch | undefined,
     sidebarClassName?: string,
@@ -19713,8 +19714,9 @@ export function AgentChatWorkspace({
             </div>
           </div>
 
-          <ClosedPaneLater open={isOneProfileOpen} scope={closedPaneScope}>
+          <ClosedPaneLater open={isOneProfileOpen} scope={closedProfileScope}>
           <OneAgentProfileSheet presenceState={displayedPresence} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={changeOneProfileOpen} triggerRef={oneProfileTriggerRef}
+            closedScope={closedProfileScope}
             nativeReady={isCanonicalChatActive && hasChatAccess && isVaultUnlocked}
             modelControl={
               <ModelRuntimeCombobox
