@@ -31,36 +31,34 @@
 }
 
 .mast {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  border-radius: 19px;
   display: grid;
+  grid-template-columns: 29% minmax(0, 1fr) auto;
   align-items: center;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 5px;
-  min-height: clamp(121px, 18cqi, 140px);
-  padding: 16px 23px 16px 33.8%;
+  column-gap: clamp(15px, 3.6cqi, 30px);
+  min-height: clamp(132px, 19cqi, 148px);
+  padding: 12px clamp(18px, 3.6cqi, 28px) 12px clamp(16px, 3cqi, 24px);
   background: linear-gradient(180deg, var(--top), var(--sky) 62%, var(--floor));
+  border-radius: 19px;
 }
 
-.art { position: absolute; z-index: -1; pointer-events: none; }
 .art {
-  inset: 0 auto 0 0;
-  width: min(34%, 248px);
-  overflow: hidden;
-  mask-image: linear-gradient(to right, #000 61%, transparent);
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  color: var(--banner-ink);
+  pointer-events: none;
 }
 .art > svg {
-  position: absolute;
-  left: 0;
-  bottom: 0;
   display: block;
-  height: 100%;
-  width: auto;
-  max-width: none;
+  width: 100%;
+  max-width: 218px;
+  height: auto;
 }
-:global(.dark) .art > svg { filter: brightness(.86); }
+.art :is(path, circle, ellipse, rect) {
+  vector-effect: non-scaling-stroke;
+  stroke-width: var(--banner-stroke, .88px);
+}
+
 /* Reserve the space for each control even while a calendar read is pending. */
 .summary { min-width: 0; text-align: start; overflow-wrap: anywhere; }
 .summary h2, .summary p {
@@ -137,31 +135,44 @@
 }
 :global(.dark) .holiday { color: #ffd9c2; }
 
-@container calendar-banner (max-width: 620px) {
-  .mast { padding-inline: 36% 16px; }
-  .art { width: 36%; }
-  .art > svg { left: -17px; }
+@container calendar-banner (max-width: 630px) {
+  .mast {
+    grid-template-columns: 31% minmax(0, 1fr) auto;
+    column-gap: 16px;
+    padding-inline: 14px 18px;
+  }
+  .art { --banner-stroke: .77px; }
   .trailingGroup { gap: 4px; }
   .trailing button.today { padding: 0 6px; }
 }
-@container calendar-banner (max-width: 520px) {
+
+@container calendar-banner (max-width: 540px) {
   .mast {
-    --picture: max(143px, 39%);
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 40% minmax(0, 1fr);
+    column-gap: clamp(11px, 4cqi, 19px);
     align-content: center;
-    gap: 0;
-    padding: 5px 10px 5px var(--picture);
-    min-height: 142px;
+    min-height: 138px;
+    padding: 7px 12px;
   }
-  .art { width: var(--picture); mask-image: linear-gradient(to right, #000 65%, transparent); }
-  .art > svg { left: -14px; }
-  .trailing { justify-self: start; }
+  .art { grid-row: 1 / 3; }
+  .trailing { justify-self: start; max-width: 100%; }
   .trailingGroup { justify-content: flex-start; }
 }
-@container calendar-banner (max-width: 355px) {
-  .mast { --picture: 42%; padding-right: 7px; }
-  .art > svg { left: -17px; }
-  .summary p, .trailing button { font-size: var(--one-type-caption-size, 12px); }
-  .trailing button { gap: 3px; }
+
+@container calendar-banner (max-width: 360px) {
+  .mast { grid-template-columns: 39% minmax(0, 1fr); column-gap: 10px; padding-inline: 8px 7px; }
+  .art { --banner-stroke: .71px; }
+  .trailing button { gap: 4px; }
   .trailing button.today { padding: 0 4px; }
+}
+
+@container calendar-banner (max-width: 271px) {
+  .mast { grid-template-columns: minmax(0, 1fr); justify-items: center; padding: 14px; }
+  .art { grid-row: auto; width: 70%; }
+  .trailing { justify-self: center; }
+  .summary :is(h2, p, button), .trailingGroup { justify-content: center; text-align: center; }
+}
+
+@media (pointer: coarse) {
+  .mast { min-height: 146px; padding-block: 7px; }
 }
