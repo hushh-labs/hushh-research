@@ -1,12 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
-import { Brain, Check, Loader2, Send, X } from "@/components/icons";
+import { Check, Loader2, Send } from "@/components/icons";
+import { AgentTranscriptRevealContext } from "@/components/agent/agent-transcript-reveal";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { useIsMobile } from "@/hooks/use-mobile";
 import {
   applyMemoryEditToWiki,
   MemoryEditError,
@@ -15,11 +14,11 @@ import {
   type MemoryEditChange,
   type MemoryEditExchange,
 } from "@/lib/agent/memory-edit";
-import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import { ROUTES } from "@/lib/navigation/routes";
-import { useBackLayer } from "@/lib/navigation/back-layers";
-import { cn } from "@/lib/utils";
-import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import {
+  announceMemoryEditSaved,
+  isMemoryEditHandoffCurrent,
+  type MemoryEditHandoff,
+} from "@/lib/agent/memory-edit-handoff";
 
 const EXAMPLES = [
   "Add that I prefer window seats",
@@ -165,57 +164,47 @@ function Proposal({
   );
 }
 
-/** A small chat for changing saved memory. Nothing here joins the chat history. */
-export function EditMemorySheet({
-  open,
-  onOpenChange,
-  ownerId,
+/**
+ * Changes saved memory from inside the main Chat. What is typed and answered
+ * here lives only in this card: it never joins the chat history.
+ */
+export function MemoryEditChatCard({
+  handoff,
   vaultKey,
   getToken,
-  onSaved,
-  backRoute = ROUTES.ONE_FILES,
+  onDone,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  ownerId: string;
+  handoff: MemoryEditHandoff;
   vaultKey: string;
   getToken: () => string | null;
-  onSaved?: () => Promise<unknown>;
-  /** The page the sheet is opened on, so the app's Back closes it there. */
-  backRoute?: string;
+  onDone: () => void;
 }) {
-  const isMobile = useIsMobile();
+  const reveal = useContext(AgentTranscriptRevealContext);
+  const card = useRef<HTMLElement | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [draft, setDraft] = useState("");
   const [working, setWorking] = useState<"" | "reading" | "saving">("");
   const previous = useRef<MemoryEditExchange | null>(null);
   const inFlight = useRef(false);
   const preparing = useRef<AbortController | null>(null);
-  const listEnd = useRef<HTMLDivElement | null>(null);
   const input = useRef<HTMLTextAreaElement | null>(null);
 
-  useBackLayer(backRoute, open ? 3 : 0, () => {
-    onOpenChange(false);
-    return true;
-  });
-  // Leaving stops an unanswered request. A save already confirmed still finishes.
+  // Leaving Chat stops an unanswered request. A save already confirmed still finishes.
   useEffect(() => () => preparing.current?.abort(), []);
   useEffect(() => {
-    if (open) listEnd.current?.scrollIntoView?.({ block: "end" });
-  }, [entries, working, open]);
+    if (card.current) reveal?.(card.current);
+  }, [entries, working, reveal]);
 
   const openSession = useCallback(() => {
-    const epoch = snapshotVaultSessionEpoch();
     const token = getToken();
-    if (!token) throw new MemoryEditError("Unlock your vault, then try again.");
+    if (!token || !isMemoryEditHandoffCurrent(handoff)) throw new MemoryEditError("Unlock your vault, then try again.");
     return {
-      userId: ownerId,
+      userId: handoff.ownerId,
       vaultKey,
       vaultOwnerToken: token,
-      isCurrent: () =>
-        isVaultSessionEpochCurrent(epoch) && snapshotValidatedAuthSessionOwner()?.userId === ownerId,
+      isCurrent: () => isMemoryEditHandoffCurrent(handoff),
     };
-  }, [getToken, ownerId, vaultKey]);
+  }, [getToken, handoff, vaultKey]);
 
   const add = (entry: Entry) => setEntries((current) => [...current, entry]);
   const reply = (text: string) => add({ id: crypto.randomUUID(), kind: "reply", text });
@@ -255,7 +244,7 @@ export function EditMemorySheet({
         void run("saving", () => updateWiki(changes, request)),
       );
     }
-    await onSaved?.().catch(() => undefined);
+    announceMemoryEditSaved(handoff.ownerId);
   };
 
   const save = async (changes: MemoryEditChange[], request: string) => {
@@ -278,7 +267,7 @@ export function EditMemorySheet({
     const text = savedSummary(changes);
     previous.current = { request, reply: text };
     reply(text);
-    await onSaved?.().catch(() => undefined);
+    announceMemoryEditSaved(handoff.ownerId);
   };
 
   const prepare = (request: string) =>
@@ -323,7 +312,11 @@ export function EditMemorySheet({
           state: "open",
         });
       } catch (error) {
-        if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+        // Leaving Chat stops the request. Say so for when the person comes back.
+        if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+          fail("I stopped when you left. Nothing changed.", () => void prepare(request));
+          return;
+        }
         fail(
           error instanceof MemoryEditError
             ? error.message
@@ -355,72 +348,38 @@ export function EditMemorySheet({
   };
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} modal={isMobile}>
-      <SheetContent
-        side="right"
-        data-one-type-scale="16-14-12"
-        data-testid="edit-memory-sheet"
-        showOverlay={isMobile}
-        showCloseButton={false}
-        onInteractOutside={(event) => event.preventDefault()}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          input.current?.focus();
-        }}
-        className={cn(
-          "gap-0 overflow-hidden p-0",
-          isMobile
-            ? "w-full max-w-none border-l-0 pb-[max(var(--kb-height,0px),var(--app-safe-area-bottom-effective,0px))]"
-            : "inset-y-3 right-3 h-auto w-[420px] rounded-[var(--app-card-radius-standard)] border sm:max-w-none",
-        )}
-      >
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b px-4 py-3.5">
-          <div className="min-w-0">
-            <SheetTitle className="text-base font-semibold">Update with One</SheetTitle>
-            <SheetDescription className="text-xs text-muted-foreground">
-              Tell One what to add, change, or forget in your memory. Not saved to chats.
-            </SheetDescription>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-touch"
-            aria-label="Close edit memory"
-            className="-mr-2 -mt-1.5 shrink-0 rounded-full text-muted-foreground"
-            onClick={() => onOpenChange(false)}
-          >
-            <X className="size-4" />
-          </Button>
+    <section
+      ref={card}
+      aria-label="Update memory"
+      data-one-type-scale="16-14-12"
+      data-testid="memory-edit-chat-card"
+      className="my-3 w-full overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-card/75"
+    >
+      <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold">What should I change?</h2>
+          <p className="text-xs text-muted-foreground">
+            New facts save right away. I&apos;ll ask before I change or remove anything. Not saved to chats.
+          </p>
         </div>
-
-        <div role="log" aria-label="Memory changes" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
-          {entries.length === 0 && !working ? (
-            <div className="flex min-h-full flex-col justify-end gap-4">
-              <div className="space-y-1.5">
-                <Brain className="size-5 text-muted-foreground" aria-hidden="true" />
-                <p className="text-sm font-medium">What should I change?</p>
-                <p className="text-sm text-muted-foreground">
-                  New facts save right away. I&apos;ll ask before I change or remove anything.
-                </p>
-              </div>
-              <div className="flex flex-col items-start gap-2">
-                {EXAMPLES.map((example) => (
-                  <Button
-                    key={example}
-                    type="button"
-                    variant="outline"
-                    size="compact"
-                    onClick={() => {
-                      setDraft(example);
-                      input.current?.focus();
-                    }}
-                  >
-                    {example}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          ) : null}
+        <Button type="button" variant="ghost" size="compact" className="-mr-2 -mt-1 shrink-0" onClick={onDone}>
+          Done
+        </Button>
+      </div>
+      {entries.length === 0 && !working ? (
+        <div className="flex flex-wrap gap-2 px-4 pb-3">
+          {EXAMPLES.map((example) => (
+            <Button key={example} type="button" variant="outline" size="compact"
+              onClick={() => {
+                setDraft(example);
+                input.current?.focus();
+              }}>
+              {example}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      <div role="log" aria-label="Memory changes" className="space-y-3 px-4 pb-3 empty:hidden">
           {entries.map((entry) => {
             if (entry.kind === "proposal")
               return (
@@ -474,11 +433,9 @@ export function EditMemorySheet({
               {working === "reading" ? "Reading your memory…" : "Saving…"}
             </p>
           ) : null}
-          <div ref={listEnd} />
-        </div>
-
+      </div>
         <form
-          className="flex shrink-0 items-end gap-2 border-t p-3"
+          className="flex shrink-0 items-end gap-2 border-t border-[color:var(--app-card-border-standard)] p-3"
           onSubmit={(event) => {
             event.preventDefault();
             send();
@@ -510,7 +467,6 @@ export function EditMemorySheet({
             <Send className="size-4" />
           </Button>
         </form>
-      </SheetContent>
-    </Sheet>
+    </section>
   );
 }

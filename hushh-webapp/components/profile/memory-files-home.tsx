@@ -9,7 +9,7 @@ import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { buildMemoryTabRoute, TOP_SHELL_TAB_REGISTRY, type MemoryTab } from "@/lib/navigation/top-shell-tabs";
-import { EditMemorySheet } from "@/components/files/edit-memory-sheet";
+import { requestMemoryEdit } from "@/lib/agent/memory-edit-handoff";
 import { ArrowLeft, FolderSimpleIcon, Pencil } from "@/components/icons";
 import { SecretsListGroup } from "@/components/secrets/secrets-list-group";
 import { Button } from "@/components/ui/button";
@@ -143,8 +143,7 @@ export function MemoryFilesHome(props: MemoryHomeProps) {
 
 function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
   const router = useRouter();
-  const { vaultKey, vaultOwnerToken, getVaultOwnerToken } = useVault();
-  const [editing, setEditing] = useState(false);
+  const { vaultKey, vaultOwnerToken } = useVault();
   const unlocked = Boolean(ownerId && vaultKey && vaultOwnerToken);
   const memoryFormat = useMemoryFormat(ownerId ?? null, unlocked);
   const { pages, loading, failed, retry } = useMemoryPages({
@@ -254,8 +253,9 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
                   ) : null}
                   {canEdit ? (
                     <Button type="button" variant="outline" size="compact" className="ml-auto shrink-0"
-                      disabled={pagesPending || pagesFailed} aria-haspopup="dialog"
-                      data-testid="memory-files-update-with-one" onClick={() => setEditing(true)}>
+                      disabled={pagesPending || pagesFailed}
+                      data-testid="memory-files-update-with-one"
+                      onClick={() => { if (ownerId && requestMemoryEdit({ ownerId, returnTo: `${window.location.pathname}${window.location.search}` })) router.push(ROUTES.HOME); }}>
                       <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
                       Edit Files
                     </Button>
@@ -332,10 +332,6 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
           {tab === "sharing" ? <div data-testid="memory-sharing-tab">{sharing}</div> : null}
         </div>
       </SwipeViews>
-      {canEdit && ownerId && vaultKey ? (
-        <EditMemorySheet key={ownerId} open={editing} onOpenChange={setEditing} ownerId={ownerId}
-          vaultKey={vaultKey} getToken={getVaultOwnerToken} backRoute={ROUTES.PKM} />
-      ) : null}
     </div>
   );
 }

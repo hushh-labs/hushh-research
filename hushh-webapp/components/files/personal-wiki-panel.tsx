@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EditMemorySheet } from "@/components/files/edit-memory-sheet";
+import { useRouter } from "next/navigation";
+import { requestMemoryEdit, subscribeMemoryEditSaved } from "@/lib/agent/memory-edit-handoff";
+import { ROUTES } from "@/lib/navigation/routes";
 import {
   FilesMarkdownDocumentSheet,
   type FilesMarkdownDocumentTarget,
@@ -146,7 +148,8 @@ export function PersonalWikiPanel({
   initialPageId?: string | null;
   onInitialSelectionConsumed?: () => void;
 }) {
-  const { vaultKey, vaultOwnerToken, getVaultOwnerToken } = useVault();
+  const router = useRouter();
+  const { vaultKey, vaultOwnerToken } = useVault();
   const [overview, setOverview] = useState<WikiOverview | null>(() =>
     ownerId ? peekFilesWikiOverviewCache(ownerId) : null,
   );
@@ -161,7 +164,6 @@ export function PersonalWikiPanel({
   );
   const [loadError, setLoadError] = useState("");
   const [confirmRollback, setConfirmRollback] = useState(false);
-  const [editingMemory, setEditingMemory] = useState(false);
   const [filterQuery, setFilterQuery] = useState("");
   const [collapsedFolders, setCollapsedFolders] = useState<
     Record<string, boolean>
@@ -215,6 +217,10 @@ export function PersonalWikiPanel({
       .catch(() => undefined);
     return next;
   }, []);
+  // A save made in Chat while this page is still open behind it.
+  useEffect(() => subscribeMemoryEditSaved((savedOwner) => {
+    if (savedOwner === ownerId && vaultKey) void loadOverview(getActiveSignal()).catch(() => undefined);
+  }), [getActiveSignal, loadOverview, ownerId, vaultKey]);
 
   useEffect(() => {
     localAbort.current?.abort();
@@ -622,7 +628,7 @@ export function PersonalWikiPanel({
                 disabled={disabled || !ownerId || !vaultKey || !vaultOwnerToken}
                 onClick={() => {
                   setDocTarget(null);
-                  setEditingMemory(true);
+                  if (ownerId && requestMemoryEdit({ ownerId, returnTo: `${window.location.pathname}${window.location.search}` })) router.push(ROUTES.HOME);
                 }}
               >
                 <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
@@ -1255,17 +1261,6 @@ export function PersonalWikiPanel({
         }}
       />
 
-      {ownerId && vaultKey ? (
-        <EditMemorySheet
-          key={ownerId}
-          open={editingMemory}
-          onOpenChange={setEditingMemory}
-          ownerId={ownerId}
-          vaultKey={vaultKey}
-          getToken={getVaultOwnerToken}
-          onSaved={() => loadOverview(getActiveSignal())}
-        />
-      ) : null}
 
       <AlertDialog
         open={confirmRollback}

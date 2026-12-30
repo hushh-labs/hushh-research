@@ -18,6 +18,8 @@ import {
 import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
 import { beginLocationChatSetup, consumeLocationChatSetup, getPendingLocationChatSetupId } from "@/lib/agent/location-chat-setup-handoff";
 import { consumePendingChatLaunch, subscribePendingChatLaunch } from "@/lib/agent/pending-chat-launch";
+import { consumeMemoryEdit, isMemoryEditHandoffCurrent, subscribeMemoryEditRequest, type MemoryEditHandoff } from "@/lib/agent/memory-edit-handoff";
+import { MemoryEditChatCard } from "@/components/agent/memory-edit-chat-card";
 import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-check-in-availability";
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { calendarProposalReviewError, calendarProposalReviewExtras, legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
@@ -17624,6 +17626,28 @@ export function AgentChatWorkspace({
     drain();
     return subscribePendingChatLaunch(drain);
   }, [applicationOwnerId, isVaultUnlocked, rootChatReady]);
+  // Memory editing asked for on another screen. The card belongs to the chat it
+  // opened in, lives in memory only and goes away with the vault session.
+  const [memoryEdit, setMemoryEdit] = useState<{ handoff: MemoryEditHandoff; conversationId: string | null } | null>(null);
+  useEffect(() => {
+    if (!isCanonicalChatActive || !applicationOwnerId || !isVaultUnlocked || !vaultKey) return;
+    const open = () => {
+      const handoff = consumeMemoryEdit();
+      if (!handoff) return;
+      // Asking for the card is the reader's own move, so the list may go to it.
+      transcriptUserScrollRef.current = false;
+      setMemoryEdit({ handoff, conversationId: conversationIdRef.current });
+    };
+    open();
+    return subscribeMemoryEditRequest(open);
+  }, [applicationOwnerId, isCanonicalChatActive, isVaultUnlocked, vaultKey]);
+  // A chat that had no id yet keeps its card when it gets one.
+  useEffect(() => {
+    if (conversationId) setMemoryEdit((current) => current && !current.conversationId ? { ...current, conversationId } : current);
+  }, [conversationId]);
+  const memoryEditOpen = Boolean(memoryEdit && isVaultUnlocked && vaultKey &&
+    memoryEdit.handoff.ownerId === applicationOwnerId && isMemoryEditHandoffCurrent(memoryEdit.handoff));
+  const memoryEditHere = memoryEditOpen && (!memoryEdit?.conversationId || memoryEdit.conversationId === conversationId);
   const renderChatWelcome = (briefPrompt: string | null) => {
     const baseWelcomePrompts = welcomePrompts;
     const resolvedWelcomePrompts =
@@ -20179,7 +20203,7 @@ export function AgentChatWorkspace({
                 <ChatAuxiliarySectionErrorBoundary section="chat-onboarding-top" resetKey={conversationId}>
                   <FirstChatGreeting key={applicationOwnerId} controller={chatOnboarding} />
                 </ChatAuxiliarySectionErrorBoundary>
-              ) : !hasStartedConversation && !voiceActive ? (
+              ) : !hasStartedConversation && !voiceActive && !memoryEditHere ? (
                 !waitingForHistory && (!slotHistoryFailed || isPuppySurface) ? (
                   <>
                     {isPuppySurface ? renderChatWelcome(null) : (
@@ -21967,6 +21991,23 @@ export function AgentChatWorkspace({
               ) : null}
               </ChatAuxiliarySectionErrorBoundary>
               </BrowserTasksTimelineProvider>
+              {memoryEdit && memoryEditOpen && vaultKey ? (
+                <ChatAuxiliarySectionErrorBoundary section="memory-edit" resetKey={memoryEdit.handoff.id}>
+                  <div hidden={!memoryEditHere}>
+                    <MemoryEditChatCard
+                      key={memoryEdit.handoff.id}
+                      handoff={memoryEdit.handoff}
+                      vaultKey={vaultKey}
+                      getToken={getVaultOwnerToken}
+                      onDone={() => {
+                        const { returnTo } = memoryEdit.handoff;
+                        setMemoryEdit(null);
+                        router.push(returnTo);
+                      }}
+                    />
+                  </div>
+                </ChatAuxiliarySectionErrorBoundary>
+              ) : null}
               <div ref={messagesEndRef} className="pointer-events-none h-px shrink-0" aria-hidden="true" />
             </div>
             </div>

@@ -9,6 +9,13 @@ const memory = vi.hoisted(() => ({ markdown: "", listeners: new Set<() => void>(
 const apply = vi.hoisted(() => vi.fn());
 const replace = vi.hoisted(() => vi.fn());
 const older = vi.hoisted(() => ({ find: vi.fn(), add: vi.fn() }));
+const handoff = vi.hoisted(() => ({ request: vi.fn(() => true), push: vi.fn() }));
+vi.mock("@/lib/agent/memory-edit-handoff", () => ({
+  requestMemoryEdit: handoff.request, subscribeMemoryEditSaved: () => () => undefined,
+}));
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<typeof import("next/navigation")>()), useRouter: () => ({ push: handoff.push, replace: vi.fn(), prefetch: vi.fn() }),
+}));
 vi.mock("@/lib/pkm/older-notes", () => ({ findOlderNotes: older.find, addOlderNotes: older.add }));
 const download = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => true));
 
@@ -140,11 +147,12 @@ describe("MemoryPagesPanel", () => {
     expect(sheet.querySelector("[data-focus-line]")).toHaveTextContent("Runs daily in Pune");
   });
 
-  it("opens the Update with One memory sheet", async () => {
+  it("sends Update with One to the main Chat", async () => {
     panel();
     await screen.findByTestId("memory-page-health");
     fireEvent.click(screen.getByRole("button", { name: "Update with One" }));
-    expect(await screen.findByTestId("edit-memory-sheet")).toHaveTextContent("What should I change?");
+    expect(handoff.request).toHaveBeenCalledWith(expect.objectContaining({ returnTo: expect.stringMatching(/^\//) }));
+    expect(handoff.push).toHaveBeenCalledWith("/");
   });
 
   it("uploads a .md or .txt file for One to write up and refuses anything else", async () => {
