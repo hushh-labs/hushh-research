@@ -1,0 +1,206 @@
+import { resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
+import { Activity } from "react";
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
+import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
+import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
+import { __resetSettledChatWakeForTests } from "@/lib/agent/use-settled-chat-wake";
+import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { ApiService } from "@/lib/services/api-service";
+
+const wake = vi.hoisted(() => ({ value: {
+  isChecking: false, isWaking: false, isWarmingUp: false, wakeNow: () => undefined,
+  livePresence: "awake" as string | null, state: "active" as string | null, health: "healthy" as string | null,
+} }));
+vi.mock("@/lib/agent/use-chat-agent-wake", () => ({ useChatAgentWake: () => wake.value }));
+
+const settled = { ...wake.value };
+beforeEach(() => { resetCalendarChatFixture(); __resetSettledChatWakeForTests(); wake.value = { ...settled }; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); publishValidatedAuthSessionPrincipal(null); });
+
+const HEIGHT = 600;
+const tree = (active: boolean) => (
+  <AgentDockProvider>
+    <AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary>
+    <Activity mode={active ? "visible" : "hidden"}><AgentChatWorkspace retainedCanonicalRoot /></Activity>
+  </AgentDockProvider>
+);
+const pause = (ms = 60) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
+const history = (count: number) => Array.from({ length: count }, (_, index) => ({
+  id: `m${index + 1}`, role: index % 2 ? "assistant" : "user", status: "complete",
+  conversation_id: "main", content: `text ${index + 1}` }));
+
+/** The chat with a layout: jsdom has none, and a browser drops the scroll place of a hidden element. */
+async function openChat() {
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({ conversations: [
+    { id: "main", title: "One", is_main_chat: true, status: "active", message_count: 4 }] }));
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () =>
+    Response.json({ conversation_id: "main", messages: history(4) }));
+  const view = render(tree(true));
+  await screen.findByText("text 4");
+  await pause(200);
+  const transcript = screen.getByRole("region", { name: "Agent conversation history" });
+  const layout = { top: 1400, height: 2000 };
+  Object.defineProperty(transcript, "clientHeight", { configurable: true, get: () => HEIGHT });
+  Object.defineProperty(transcript, "scrollHeight", { configurable: true, get: () => layout.height });
+  Object.defineProperty(transcript, "scrollTop", { configurable: true, get: () => layout.top, set: value => { layout.top = value; } });
+  // Rows sit 400 px apart, and the end closes the thread.
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this === transcript) return new DOMRect(0, 0, 390, HEIGHT);
+    if (this.parentElement && transcript.contains(this) && this.matches("div[aria-hidden=true].h-px")) {
+      return new DOMRect(0, layout.height - layout.top, 390, 1);
+    }
+    const row = [...transcript.querySelectorAll("[data-message-id]")].indexOf(this);
+    return row < 0 ? new DOMRect() : new DOMRect(0, row * 400 - layout.top, 390, 380);
+  });
+  transcript.scrollTo = ((options: ScrollToOptions) => { layout.top = options.top ?? layout.top; }) as typeof transcript.scrollTo;
+  const scroll = (top: number) => { layout.top = top; fireEvent.scroll(transcript); };
+  const read = (top: number) => {
+    fireEvent.wheel(transcript);
+    scroll(1400);
+    scroll(top);
+  };
+  const leave = () => { view.rerender(tree(false)); layout.top = 0; };
+  return { view, transcript, layout, scroll, read, leave, back: () => view.rerender(tree(true)) };
+}
+
+it("is where the reader left it on the first frame, while the tab is still sliding in", async () => {
+  const { layout, read, leave, back, scroll } = await openChat();
+  read(500);
+  leave();
+  const finish = beginMotion();
+  try {
+    back();
+    // Nothing has run since the commit: this is what the first frame shows.
+    expect(layout.top).toBe(500);
+    scroll(500);
+    expect(layout.top).toBe(500);
+  } finally { act(() => finish()); }
+  await pause();
+  expect(layout.top).toBe(500);
+  leave();
+  back();
+  expect(layout.top).toBe(500);
+}, 20_000);
+
+it("is at the latest message on the first frame when it was left there", async () => {
+  const { layout, read, leave, back } = await openChat();
+  read(1380);
+  leave();
+  layout.height = 2600;
+  const finish = beginMotion();
+  try { back(); expect(layout.top).toBe(2000); } finally { act(() => finish()); }
+}, 20_000);
+
+it("does not take the browser's own reset for the reader scrolling", async () => {
+  const { layout, read, leave, back, scroll, transcript } = await openChat();
+  read(500);
+  leave();
+  // The reset arrives while the tab is away.
+  fireEvent.scroll(transcript);
+  back();
+  expect(layout.top).toBe(500);
+  // Once back, the reader's own move wins over the kept place.
+  await pause(700);
+  scroll(300);
+  leave();
+  back();
+  expect(layout.top).toBe(300);
+}, 20_000);
+
+/** Sends a message whose answer is held until `answer` is called. */
+async function ask() {
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+  let channel!: ReadableStreamDefaultController<Uint8Array>;
+  const encoder = new TextEncoder();
+  const push = (event: string, payload: unknown) =>
+    channel.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
+  vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+    if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+    if (path !== "agent-chat") return Response.json({});
+    const { threadId } = JSON.parse(String(init?.body));
+    return new Response(new ReadableStream<Uint8Array>({ start(controller) {
+      channel = controller;
+      controller.enqueue(encoder.encode(`event: start\ndata: ${JSON.stringify({ sessionId: threadId })}\n\n`));
+    } }), { headers: { "Content-Type": "text/event-stream" } });
+  });
+  const chat = await openChat();
+  fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "And later?" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(channel).toBeDefined());
+  await pause(300);
+  return { ...chat, answer: async () => {
+    await act(async () => {
+      push("message", { id: "late", author: "one", content: { parts: [{ text: "Here is the late answer." }] } });
+      push("done", {});
+      channel.close();
+    });
+    await pause(900);
+  } };
+}
+
+it("keeps the place when One answers while away, and offers the new reply in one tap", async () => {
+  try {
+    const { layout, read, leave, back, answer } = await ask();
+    read(500);
+    leave();
+    await answer();
+    layout.height = 2600;
+    back();
+    expect(layout.top).toBe(500);
+    const button = await screen.findByRole("button", { name: /^New reply/ });
+    expect(button).toHaveTextContent("New reply");
+    expect(screen.getByText("Here is the late answer.")).toBeInTheDocument();
+    expect(layout.top).toBe(500);
+    fireEvent.click(button);
+    expect(layout.top).toBe(2000);
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^New reply/ })).toBeNull());
+  } finally { vi.unstubAllEnvs(); }
+}, 20_000);
+
+it("lands on the new reply when it was left at the end", async () => {
+  try {
+    const { layout, read, leave, back, answer } = await ask();
+    read(1390);
+    leave();
+    await answer();
+    layout.height = 2600;
+    back();
+    expect(layout.top).toBe(2000);
+    expect(screen.queryByRole("button", { name: /^New reply/ })).toBeNull();
+  } finally { vi.unstubAllEnvs(); }
+}, 20_000);
+
+it("shows no loading words or pose when it asks an agent again that already answered", async () => {
+  const { leave, back } = await openChat();
+  const status = () => screen.getByTestId("agent-chat-header-status").textContent;
+  const pill = () => document.querySelector("[data-agent-chat-identity-pill]")!.getAttribute("data-agent-state");
+  await waitFor(() => expect(pill()).toBe("online"));
+  const quiet = status();
+  for (const again of [
+    { isChecking: true, livePresence: null },
+    { isWaking: true, isWarmingUp: true, livePresence: "waking" },
+    { livePresence: "unknown" },
+  ]) {
+    leave();
+    wake.value = { ...settled, ...again };
+    back();
+    await pause(120);
+    expect(pill()).toBe("online");
+    expect(status()).toBe(quiet);
+    expect(screen.queryByRole("status", { name: /^Opening/ })).toBeNull();
+  }
+  // Real trouble is still said.
+  leave();
+  wake.value = { ...settled, livePresence: "gone" };
+  back();
+  await waitFor(() => expect(pill()).toBe("error"));
+}, 20_000);
+
+it("shows the first start until the agent has answered once", async () => {
+  wake.value = { ...settled, isChecking: true, livePresence: null };
+  await openChat();
+  expect(document.querySelector("[data-agent-chat-identity-pill]")!.getAttribute("data-agent-state")).toBe("starting");
+}, 20_000);

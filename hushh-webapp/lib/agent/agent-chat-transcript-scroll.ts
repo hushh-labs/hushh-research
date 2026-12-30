@@ -461,6 +461,10 @@ export function prepareSeenTranscriptMessages(
  * paint), so each painted frame is already the settled one. It lasts until
  * the reader touches the thread or the caller releases it (a new turn, a
  * conversation switch); it never runs while the scroller has no layout box.
+ *
+ * An instant hold is placed on its first frame even while a tab is sliding in:
+ * waiting for the slide showed the wrong place and then jumped. Later layout
+ * changes still wait for the motion to finish.
  */
 export type TranscriptAnchorHoldOptions = {
   transcript: HTMLElement;
@@ -480,9 +484,9 @@ export function holdTranscriptAnchor(options: TranscriptAnchorHoldOptions): () =
   let released = false;
   let behavior: ScrollBehavior = options.initial || "instant";
   let cancelPending: (() => void) | undefined;
-  const apply = () => {
+  const apply = (firstFrame = false) => {
     if (released || !transcript.isConnected) return;
-    if (isMotionActive()) {
+    if (isMotionActive() && !(firstFrame && behavior === "instant")) {
       cancelPending ??= afterMotion(() => {
         cancelPending = undefined;
         apply();
@@ -496,7 +500,13 @@ export function holdTranscriptAnchor(options: TranscriptAnchorHoldOptions): () =
     if (Math.abs(top - transcript.scrollTop) >= 1) options.write(top, behavior);
     behavior = "instant";
   };
-  const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(apply);
+  // The first delivery comes in the frame the hold starts, after layout.
+  let placed = false;
+  const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+    const firstFrame = !placed && transcript.clientHeight > 0;
+    placed ||= firstFrame;
+    apply(firstFrame);
+  });
   const release = () => {
     if (released) return;
     released = true;
@@ -510,7 +520,7 @@ export function holdTranscriptAnchor(options: TranscriptAnchorHoldOptions): () =
     release();
     options.onReaderInterrupt?.(event);
   }
-  if (options.initial !== false && (!observer || behavior === "instant")) apply();
+  if (options.initial !== false && (!observer || behavior === "instant")) apply(true);
   observer?.observe(transcript);
   if (transcript.firstElementChild) observer?.observe(transcript.firstElementChild);
   for (const type of TRANSCRIPT_ANCHOR_READER_EVENTS) {
