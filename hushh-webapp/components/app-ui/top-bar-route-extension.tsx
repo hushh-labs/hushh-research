@@ -100,10 +100,6 @@ function getActiveOwnerEntry(): ExtensionOwnerEntry | null {
   return ownerStack.length > 0 ? ownerStack[ownerStack.length - 1] ?? null : null;
 }
 
-function getActiveOwnerSnapshot() {
-  return getActiveOwnerEntry()?.id ?? null;
-}
-
 function getActiveExtensionWidthSnapshot(): TopBarRouteExtensionWidth | null {
   return getActiveOwnerEntry()?.width ?? null;
 }
@@ -251,7 +247,7 @@ export function TopBarRouteExtensionHost() {
   const observerRef = useRef<ResizeObserver | null>(null);
   const activeOwner = useSyncExternalStore(
     subscribe,
-    getActiveOwnerSnapshot,
+    getActiveOwnerEntry,
     getServerSnapshot,
   );
 
@@ -287,8 +283,14 @@ export function TopBarRouteExtensionHost() {
 
   useLayoutEffect(() => {
     const node = hostRef.current;
-    if (!node || !activeOwner || node.childElementCount === 0) {
+    if (!node || !activeOwner) {
       publishNoHeader();
+      return;
+    }
+    if (node.childElementCount === 0) {
+      // Activity can reclaim the slot before its portal subscribes again. Replay
+      // the owner change without clearing the height the pane already holds.
+      notify();
       return;
     }
     // Observing again reports the real size after layout, without a forced read,
@@ -346,7 +348,7 @@ export function TopBarRouteExtension({
   );
   const activeOwner = useSyncExternalStore(
     subscribe,
-    getActiveOwnerSnapshot,
+    getActiveOwnerEntry,
     getServerSnapshot,
   );
 
@@ -365,7 +367,7 @@ export function TopBarRouteExtension({
   if (!target) {
     return <>{children}</>;
   }
-  if (activeOwner !== ownerId) {
+  if (activeOwner?.id !== ownerId) {
     return null;
   }
 
