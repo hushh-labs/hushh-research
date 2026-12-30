@@ -102,6 +102,7 @@ vi.doMock("next/navigation", () => ({
   },
   useRouter: () => router,
 }));
+vi.doMock("@/hooks/use-identity-verification-status", () => ({ useIdentityVerificationStatus: () => ({ status: null }) }));
 vi.doMock("@/components/profile/profile-workspace-page", () => ({
   ProfilePage: ({ paneLocation }: { paneLocation: ProfilePaneLocation }) => <div>{
     paneLocation.panel === "account" ? "Protected Account pane" : `Profile body: ${paneLocation.panel ?? "root"}`
@@ -132,6 +133,34 @@ beforeEach(() => {
   vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { callback(0); return 1; });
 });
 afterEach(() => vi.restoreAllMocks());
+
+it("opens Profile on touch without prewarming and still warms on hover or keyboard focus", async () => {
+  const { OpenProfileAction } = await import("@/components/app-ui/open-profile-action");
+  const cache = await import("@/lib/cache/connector-status-cache");
+  const warm = vi.spyOn(cache, "prewarmPrivateGoogleConnectorStatuses").mockResolvedValue(null);
+  window.history.replaceState(null, "", "/one");
+  vi.mocked(window.requestAnimationFrame).mockImplementation(() => 1);
+  const view = render(<Providers><OpenProfileAction /></Providers>);
+  const trigger = screen.getByRole("button", { name: "Open Profile" });
+  const pointer = (type: string, pointerType: string) => fireEvent(trigger, Object.assign(
+    new MouseEvent(type, { bubbles: true, cancelable: true }), { pointerType, isPrimary: true },
+  ));
+  try {
+    pointer("pointerover", "touch");
+    expect(warm).not.toHaveBeenCalled();
+    expect(screen.queryByText("Profile body: root")).toBeNull();
+    pointer("pointerdown", "touch");
+    expect(screen.getByTestId("profile-pane")).toHaveAttribute("data-state", "open");
+    expect(screen.getByTestId("profile-pane-shell")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close Profile" }));
+    pointer("pointerover", "mouse");
+    expect(warm).toHaveBeenCalledTimes(1);
+    fireEvent.focus(trigger);
+    expect(warm).toHaveBeenCalledTimes(2);
+  } finally {
+    view.unmount();
+  }
+});
 
 it("lets a live native link supersede a tab tap between its two frames", async () => {
   const { Capacitor } = await import("@capacitor/core");
