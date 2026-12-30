@@ -86,6 +86,8 @@ export function ManualGoalEditor({
 }) {
   const id = useId();
   const dateInputRef = useRef<HTMLInputElement | null>(null);
+  const dateTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const typeButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const isEditing = isEditingProp ?? Boolean(initial.title);
 
   const initialVisualType = useMemo<GoalVisualType>(() => {
@@ -122,6 +124,7 @@ export function ManualGoalEditor({
   const [selectedType, setSelectedType] = useState<GoalVisualType>(initialVisualType);
   const [typeExplicitlySelected, setTypeExplicitlySelected] = useState(false);
   const [date, setDate] = useState(initial.targetDate ?? "");
+  const [showNativeDateInput, setShowNativeDateInput] = useState(false);
   const [currency, setCurrency] = useState<SupportedCurrency>(initialCurrency);
   const [currencyNeedsReplacement, setCurrencyNeedsReplacement] = useState(false);
   const [measureUnit, setMeasureUnit] = useState(initialMeasureUnit);
@@ -378,10 +381,10 @@ export function ManualGoalEditor({
       aria-label={isEditing ? "Edit goal" : "New goal"}
     >
       <TaskSurfaceBody>
-        <fieldset disabled={saving} className="space-y-4">
-          <div className="space-y-1.5">
+        <fieldset disabled={saving} className="space-y-3.5">
+          <div className="space-y-0.5">
             <Input
-              className="h-12 rounded-none border-0 border-b border-border bg-transparent px-0 text-lg font-medium shadow-none focus-visible:border-[color:var(--app-accent)] focus-visible:ring-0"
+              className="h-11 rounded-none border-0 border-b border-border bg-transparent px-0 text-lg font-medium shadow-none focus-visible:border-[color:var(--app-accent)] focus-visible:ring-0"
               id={`${id}-name`}
               aria-label="Goal name"
               autoFocus
@@ -396,50 +399,94 @@ export function ManualGoalEditor({
                 setInvalidTitle(false);
               }}
             />
-            {title.length >= 180 ? (
-              <p className="text-right text-xs tabular-nums text-[color:var(--app-secondary-label)]">
-                {title.length} / 240
-              </p>
-            ) : null}
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              {!title.trim() ? (
+                <HelperText
+                  id={`${id}-name-error`}
+                  role={invalidTitle ? "alert" : undefined}
+                  className={cn(
+                    "text-xs",
+                    invalidTitle
+                      ? "text-destructive"
+                      : "text-[color:var(--app-secondary-label)]",
+                  )}
+                >
+                  Enter a goal name.
+                </HelperText>
+              ) : (
+                <span />
+              )}
+              {title.length > 0 ? (
+                <p className="text-right text-xs tabular-nums text-[color:var(--app-secondary-label)]">
+                  {title.length} / 240
+                </p>
+              ) : null}
+            </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <Label className="text-sm font-semibold text-foreground">
               Type
             </Label>
-            <div role="radiogroup" aria-label="Goal type" className="grid grid-cols-3 gap-2">
-              {GOAL_VISUAL_TYPES.map((typeMeta) => {
+            <div role="radiogroup" aria-label="Goal type" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {GOAL_VISUAL_TYPES.map((typeMeta, index) => {
                 const active = selectedType === typeMeta.id;
+                const tabStop = active || (selectedType === null && index === 0);
                 return (
                   <button
                     key={typeMeta.id}
+                    ref={(node) => {
+                      typeButtonRefs.current[index] = node;
+                    }}
                     type="button"
                     role="radio"
                     aria-checked={active}
+                    tabIndex={tabStop ? 0 : -1}
                     onClick={() => selectType(typeMeta.id)}
+                    onKeyDown={(event) => {
+                      let nextIndex: number | null = null;
+                      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                        nextIndex = (index + 1) % GOAL_VISUAL_TYPES.length;
+                      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                        nextIndex = (index - 1 + GOAL_VISUAL_TYPES.length) % GOAL_VISUAL_TYPES.length;
+                      }
+                      if (nextIndex !== null) {
+                        event.preventDefault();
+                        const nextMeta = GOAL_VISUAL_TYPES[nextIndex];
+                        if (nextMeta) {
+                          selectType(nextMeta.id);
+                          typeButtonRefs.current[nextIndex]?.focus();
+                        }
+                      }
+                    }}
                     className={cn(
-                      "flex min-h-11 items-center gap-2 rounded-[12px] border px-3 py-2 text-left text-sm font-medium transition-colors",
+                      "flex min-h-11 items-center gap-2 rounded-[12px] border px-3 py-2 text-left text-sm font-medium",
                       active
-                        ? typeMeta.tileActiveClass
+                        ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-foreground"
                         : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
                     )}
                   >
                     <GoalTypeGlyph
                       type={typeMeta.id}
-                      className={cn("size-4 shrink-0", active ? "" : typeMeta.textClass)}
+                      className={cn(
+                        "size-4 shrink-0",
+                        active
+                          ? "text-foreground"
+                          : "text-[color:var(--app-secondary-label)]",
+                      )}
                     />
-                    <span className="truncate">{typeMeta.label}</span>
+                    <span className="min-w-0 break-words leading-snug">{typeMeta.label}</span>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <Label className="text-sm font-semibold text-foreground">
               Target date
             </Label>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               {GOAL_DATE_PRESETS.map((preset) => {
                 const presetIso = addDaysIso(preset.days);
                 const active = date === presetIso;
@@ -447,11 +494,12 @@ export function ManualGoalEditor({
                   <button
                     key={preset.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setDate(active ? "" : presetIso)}
                     className={cn(
-                      "inline-flex min-h-9 items-center rounded-[10px] border px-3 text-xs font-medium transition-colors",
+                      "inline-flex min-h-11 w-full items-center justify-center rounded-[10px] border px-2.5 py-2 text-center text-xs font-medium leading-snug",
                       active
-                        ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                        ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-foreground"
                         : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
                     )}
                   >
@@ -460,17 +508,32 @@ export function ManualGoalEditor({
                 );
               })}
               <button
+                ref={dateTriggerRef}
                 type="button"
-                onClick={() => dateInputRef.current?.showPicker?.() ?? dateInputRef.current?.focus()}
+                aria-pressed={Boolean(date && !GOAL_DATE_PRESETS.some((p) => addDaysIso(p.days) === date))}
+                aria-expanded={showNativeDateInput || undefined}
+                onClick={() => {
+                  const input = dateInputRef.current;
+                  if (input && !showNativeDateInput && typeof input.showPicker === "function") {
+                    try {
+                      input.showPicker();
+                      return;
+                    } catch {
+                      // Fall through to expose the visible editable native date input.
+                    }
+                  }
+                  setShowNativeDateInput(true);
+                  requestAnimationFrame(() => dateInputRef.current?.focus());
+                }}
                 className={cn(
-                  "inline-flex min-h-9 items-center gap-1.5 rounded-[10px] border px-3 text-xs font-medium transition-colors",
+                  "inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-[10px] border px-2.5 py-2 text-center text-xs font-medium leading-snug",
                   date && !GOAL_DATE_PRESETS.some((p) => addDaysIso(p.days) === date)
-                    ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                    ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-foreground"
                     : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
                 )}
               >
                 <Calendar className="size-3.5 shrink-0" aria-hidden="true" />
-                {date ? formatGoalDayMonth(date) : "Date"}
+                <span className="break-words">{date ? formatGoalDayMonth(date) : "Date"}</span>
               </button>
               <Input
                 ref={dateInputRef}
@@ -478,8 +541,28 @@ export function ManualGoalEditor({
                 aria-label="Target date"
                 type="date"
                 value={date}
-                onChange={(event) => setDate(event.target.value)}
-                className="sr-only"
+                tabIndex={showNativeDateInput ? 0 : -1}
+                aria-hidden={!showNativeDateInput}
+                onChange={(event) => {
+                  setDate(event.target.value);
+                  setShowNativeDateInput(false);
+                  requestAnimationFrame(() => dateTriggerRef.current?.focus());
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setShowNativeDateInput(false);
+                    requestAnimationFrame(() => dateTriggerRef.current?.focus());
+                  }
+                }}
+                onBlur={() => {
+                  if (showNativeDateInput) {
+                    setShowNativeDateInput(false);
+                  } else {
+                    dateTriggerRef.current?.focus();
+                  }
+                }}
+                className={showNativeDateInput ? "col-span-2 h-10 rounded-[10px] sm:col-span-4" : "sr-only"}
               />
             </div>
           </div>
@@ -845,23 +928,19 @@ export function ManualGoalEditor({
             {error}
           </HelperText>
         ) : null}
-        {!title.trim() ? (
-          <HelperText id={`${id}-name-error`} role="alert" className="w-full text-center text-destructive">
-            Enter a goal name.
-          </HelperText>
-        ) : invalidTarget ? (
+        {title.trim() && invalidTarget ? (
           <HelperText role="alert" className="w-full text-center text-destructive">
             Enter a target greater than 0.
           </HelperText>
-        ) : invalidSaved ? (
+        ) : title.trim() && invalidSaved ? (
           <HelperText role="alert" className="w-full text-center text-destructive">
             Enter 0 or a positive number for progress.
           </HelperText>
-        ) : currencyNeedsReplacement ? (
+        ) : title.trim() && currencyNeedsReplacement ? (
           <HelperText role="alert" className="w-full text-center text-destructive">
             Enter your saved amount in {currency} (or 0) to replace prior {initialCurrency} progress.
           </HelperText>
-        ) : missingTarget ? (
+        ) : title.trim() && missingTarget ? (
           <HelperText role="alert" className="w-full text-center text-destructive">
             Enter a target amount.
           </HelperText>

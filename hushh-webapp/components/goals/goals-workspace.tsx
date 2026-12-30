@@ -195,7 +195,9 @@ function GoalsShell({
     >
       {showTitleHeader ? (
         <AppPageHeaderRegion>
-          <PageHeader title={title} titleRole="agent" actionsInlineMobile actions={actions} />
+          <div className="min-w-0 [&_h1]:min-w-0 [&_h1]:break-words [&_h1]:[overflow-wrap:anywhere]">
+            <PageHeader title={title} titleRole="agent" actionsInlineMobile actions={actions} />
+          </div>
         </AppPageHeaderRegion>
       ) : (
         <>
@@ -1571,11 +1573,11 @@ function OwnerGoalsWorkspace({
                 )}
                 <ActionButton
                   type="button"
-                  variant="secondary"
-                  size="standard"
+                  variant="outline"
+                  size="prominent"
                   disabled={saving || !confirmed || loadError || readbackPending}
                   onClick={() => openEditor(selected)}
-                  className="shrink-0 bg-[color:var(--app-accent-tint)] px-5 text-[color:var(--app-accent-deep)] hover:bg-[color:var(--app-accent-tint)]/80 dark:text-[color:var(--app-accent)]"
+                  className="shrink-0 rounded-full border-border bg-background px-5 text-foreground hover:bg-muted/60"
                 >
                   Edit goal
                 </ActionButton>
