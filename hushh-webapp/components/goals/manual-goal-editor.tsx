@@ -86,7 +86,7 @@ export function ManualGoalEditor({
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const isEditing = isEditingProp ?? Boolean(initial.title);
 
-  const initialVisualType = useMemo<GoalVisualType | null>(() => {
+  const initialVisualType = useMemo<GoalVisualType>(() => {
     if (initial.category || initial.goalKind || initial.zoneId) {
       return resolveGoalVisualType({
         category: initial.category ?? null,
@@ -97,12 +97,15 @@ export function ManualGoalEditor({
     if (typeof initial.targetValue === "number" && initial.targetValue > 0) {
       return isSupportedCurrency(initial.measureUnit) ? "save" : "custom";
     }
-    return null;
+    return "custom";
   }, [initial.category, initial.goalKind, initial.measureUnit, initial.targetValue, initial.zoneId]);
 
   const initialCurrency: SupportedCurrency = isSupportedCurrency(initial.measureUnit)
     ? (initial.measureUnit.toUpperCase() as SupportedCurrency)
     : "INR";
+  const initialMeasureUnit = isSupportedCurrency(initial.measureUnit)
+    ? ""
+    : (initial.measureUnit ?? GOAL_VISUAL_TYPE_META[initialVisualType].defaultUnit);
 
   const initialOutcome =
     initial.outcome.trim() && initial.outcome !== initial.title ? initial.outcome : "";
@@ -114,14 +117,12 @@ export function ManualGoalEditor({
         : null;
 
   const [title, setTitle] = useState(initial.title);
-  const [selectedType, setSelectedType] = useState<GoalVisualType | null>(initialVisualType);
+  const [selectedType, setSelectedType] = useState<GoalVisualType>(initialVisualType);
+  const [typeExplicitlySelected, setTypeExplicitlySelected] = useState(false);
   const [date, setDate] = useState(initial.targetDate ?? "");
   const [currency, setCurrency] = useState<SupportedCurrency>(initialCurrency);
-  const [measureUnit, setMeasureUnit] = useState(() =>
-    isSupportedCurrency(initial.measureUnit)
-      ? ""
-      : (initial.measureUnit ?? (initialVisualType ? GOAL_VISUAL_TYPE_META[initialVisualType].defaultUnit : "")),
-  );
+  const [currencyNeedsReplacement, setCurrencyNeedsReplacement] = useState(false);
+  const [measureUnit, setMeasureUnit] = useState(initialMeasureUnit);
   const [targetRaw, setTargetRaw] = useState(() =>
     typeof initial.targetValue === "number" && initial.targetValue > 0
       ? String(initial.targetValue)
@@ -154,6 +155,12 @@ export function ManualGoalEditor({
   const showMetricPanel = Boolean(selectedType);
   const parsedTarget = parsePositiveNumber(targetRaw);
   const parsedSaved = parsePositiveNumber(savedRaw) ?? 0;
+  const invalidSaved =
+    savedRaw.trim().length > 0 &&
+    (!Number.isFinite(Number(savedRaw.trim())) || Number(savedRaw.trim()) < 0);
+  const invalidTarget =
+    targetRaw.trim().length > 0 &&
+    (!Number.isFinite(Number(targetRaw.trim())) || Number(targetRaw.trim()) <= 0);
 
   const requiresTarget =
     showMetricPanel &&
@@ -167,6 +174,8 @@ export function ManualGoalEditor({
     if (date !== (initial.targetDate ?? "")) return true;
     if (outcome !== initialOutcome) return true;
     if (selectedType !== initialVisualType) return true;
+    if (currency !== initialCurrency) return true;
+    if (measureUnit.trim() !== initialMeasureUnit.trim()) return true;
     const initTarget =
       typeof initial.targetValue === "number" && initial.targetValue > 0
         ? String(initial.targetValue)
@@ -189,6 +198,7 @@ export function ManualGoalEditor({
     return false;
   }, [
     addedPlanSteps.length,
+    currency,
     date,
     draftSteps,
     initial.checkin,
@@ -197,10 +207,13 @@ export function ManualGoalEditor({
     initial.targetValue,
     initial.title,
     initialBaseline,
+    initialCurrency,
+    initialMeasureUnit,
     initialOutcome,
     initialVisualType,
     isEditing,
     linkedTasks,
+    measureUnit,
     outcome,
     planTaskIds,
     reminderCadence,
@@ -223,6 +236,7 @@ export function ManualGoalEditor({
 
   function selectType(nextType: GoalVisualType) {
     setSelectedType(nextType);
+    setTypeExplicitlySelected(true);
     const meta = GOAL_VISUAL_TYPE_META[nextType];
     if (!meta.isCurrency && (!measureUnit.trim() || selectedType === null || GOAL_VISUAL_TYPE_META[selectedType].isCurrency)) {
       setMeasureUnit(meta.defaultUnit);
@@ -251,7 +265,13 @@ export function ManualGoalEditor({
       ? Math.min(100, Math.max(0, Math.round((parsedSaved / parsedTarget) * 100)))
       : 0;
 
-  const canSubmit = !saving && Boolean(title.trim()) && !missingTarget;
+  const canSubmit =
+    !saving &&
+    Boolean(title.trim()) &&
+    !missingTarget &&
+    !invalidSaved &&
+    !invalidTarget &&
+    !currencyNeedsReplacement;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -260,15 +280,26 @@ export function ManualGoalEditor({
       setInvalidTitle(true);
       return;
     }
-    if (missingTarget) return;
+    if (missingTarget || invalidSaved || invalidTarget || currencyNeedsReplacement) return;
 
     const cleanTitle = title.trim();
     const meta = selectedType ? GOAL_VISUAL_TYPE_META[selectedType] : null;
-    const category = meta ? meta.label : (initial.category?.trim() || null);
-    const matchedZone =
-      meta?.zoneId ??
-      GOAL_ZONES.find((z) => z.label.toLowerCase() === (category ?? "").toLowerCase())?.id ??
-      initial.zoneId;
+    const explicitCustom = typeExplicitlySelected && meta?.id === "custom";
+    const category = !typeExplicitlySelected
+      ? (initial.category?.trim() || null)
+      : meta && meta.id !== "custom"
+        ? meta.label
+        : "Custom";
+    const matchedZone = !typeExplicitlySelected
+      ? initial.zoneId
+      : explicitCustom
+        ? null
+        : (meta?.zoneId ??
+          GOAL_ZONES.find((z) => z.label.toLowerCase() === (category ?? "").toLowerCase())?.id ??
+          initial.zoneId);
+    const resolvedGoalKind = !typeExplicitlySelected
+      ? initial.goalKind
+      : meta?.goalKind;
 
     const effectiveUnit = isCurrencyPanel
       ? currency
@@ -305,7 +336,7 @@ export function ManualGoalEditor({
       outcome: outcome.trim() || cleanTitle,
       category,
       ...(matchedZone !== undefined ? { zoneId: matchedZone } : {}),
-      ...(meta ? { goalKind: meta.goalKind } : {}),
+      ...(resolvedGoalKind !== undefined ? { goalKind: resolvedGoalKind } : {}),
       targetDate: date || null,
       ...(hasTarget
         ? {
@@ -372,7 +403,7 @@ export function ManualGoalEditor({
 
           <div className="space-y-2">
             <Label className="text-sm font-semibold text-foreground">
-              Type <span className="text-destructive" aria-hidden="true">*</span>
+              Type
             </Label>
             <div role="radiogroup" aria-label="Goal type" className="grid grid-cols-3 gap-2">
               {GOAL_VISUAL_TYPES.map((typeMeta) => {
@@ -404,7 +435,7 @@ export function ManualGoalEditor({
 
           <div className="space-y-2">
             <Label className="text-sm font-semibold text-foreground">
-              Target date <span className="text-destructive" aria-hidden="true">*</span>
+              Target date
             </Label>
             <div className="flex flex-wrap items-center gap-2">
               {GOAL_DATE_PRESETS.map((preset) => {
@@ -458,19 +489,36 @@ export function ManualGoalEditor({
                   <span className="text-sm font-semibold text-foreground">Amount</span>
                   <MorphyCombobox
                     value={currency}
-                    onValueChange={(next) => setCurrency(next as SupportedCurrency)}
+                    onValueChange={(next) => {
+                      const nextCurrency = next as SupportedCurrency;
+                      setCurrency(nextCurrency);
+                      if (
+                        isEditing &&
+                        isSupportedCurrency(initial.measureUnit) &&
+                        initialBaseline !== null &&
+                        initialBaseline > 0
+                      ) {
+                        if (nextCurrency !== initialCurrency) {
+                          setCurrencyNeedsReplacement(true);
+                          setSavedRaw("");
+                        } else {
+                          setCurrencyNeedsReplacement(false);
+                          setSavedRaw(String(initialBaseline));
+                        }
+                      }
+                    }}
                     options={CURRENCY_OPTIONS}
                     aria-label="Currency"
                     size="sm"
                     align="end"
                     searchable="auto"
-                    className="h-8 w-auto min-w-[84px] shrink-0 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)]"
+                    className="h-8 w-auto min-w-[84px] shrink-0 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)]"
                   />
                 </div>
               ) : (
                 <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
                   <Label htmlFor={`${id}-measure`} className="text-sm font-semibold text-foreground">
-                    Measure <span className="text-destructive" aria-hidden="true">*</span>
+                    Measure
                   </Label>
                   <Input
                     id={`${id}-measure`}
@@ -479,7 +527,7 @@ export function ManualGoalEditor({
                     placeholder="e.g. lessons, km, pages"
                     value={measureUnit}
                     onChange={(event) => setMeasureUnit(event.target.value)}
-                    className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)]"
+                    className="h-10 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)]"
                   />
                 </div>
               )}
@@ -487,7 +535,7 @@ export function ManualGoalEditor({
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="space-y-1">
                   <Label htmlFor={`${id}-target`} className="text-xs font-medium text-foreground">
-                    Target <span className="text-destructive" aria-hidden="true">*</span>
+                    Target{requiresTarget ? <span className="text-destructive" aria-hidden="true"> *</span> : null}
                   </Label>
                   <Input
                     id={`${id}-target`}
@@ -498,7 +546,7 @@ export function ManualGoalEditor({
                     placeholder="0"
                     value={targetRaw}
                     onChange={(event) => setTargetRaw(event.target.value)}
-                    className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
+                    className="h-10 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
                   />
                 </div>
                 <div className="space-y-1">
@@ -513,8 +561,13 @@ export function ManualGoalEditor({
                     step="any"
                     placeholder="0"
                     value={savedRaw}
-                    onChange={(event) => setSavedRaw(event.target.value)}
-                    className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
+                    onChange={(event) => {
+                      setSavedRaw(event.target.value);
+                      if (currencyNeedsReplacement && event.target.value.trim().length > 0) {
+                        setCurrencyNeedsReplacement(false);
+                      }
+                    }}
+                    className="h-10 rounded-[6px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
                   />
                 </div>
               </div>
@@ -663,7 +716,7 @@ export function ManualGoalEditor({
                         </>
                       ) : (
                         <>
-                          <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                          <span className="min-w-0 flex-1 break-words text-sm text-foreground">
                             {displayTitle}
                           </span>
                           <span className="shrink-0 text-xs text-[color:var(--app-secondary-label)]">
@@ -677,7 +730,7 @@ export function ManualGoalEditor({
 
                 {addedPlanSteps.map((step, index) => (
                   <li key={`new-${index}`} className="flex items-center gap-2 py-2">
-                    <span className="min-w-0 flex-1 truncate text-sm text-foreground">{step}</span>
+                    <span className="min-w-0 flex-1 break-words text-sm text-foreground">{step}</span>
                     <button
                       type="button"
                       aria-label={`Remove new step ${index + 1}`}
@@ -787,6 +840,18 @@ export function ManualGoalEditor({
         {!title.trim() ? (
           <HelperText id={`${id}-name-error`} role="alert" className="w-full text-center text-destructive">
             Enter a goal name.
+          </HelperText>
+        ) : invalidTarget ? (
+          <HelperText role="alert" className="w-full text-center text-destructive">
+            Enter a target greater than 0.
+          </HelperText>
+        ) : invalidSaved ? (
+          <HelperText role="alert" className="w-full text-center text-destructive">
+            Enter 0 or a positive number for progress.
+          </HelperText>
+        ) : currencyNeedsReplacement ? (
+          <HelperText role="alert" className="w-full text-center text-destructive">
+            Enter your saved amount in {currency} (or 0) to replace prior {initialCurrency} progress.
           </HelperText>
         ) : missingTarget ? (
           <HelperText role="alert" className="w-full text-center text-destructive">

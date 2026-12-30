@@ -36,10 +36,13 @@ function formatEntryKindLabel(kind: GoalEntryKind): string {
   return "Note";
 }
 
+const ENTRY_VALUE_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 });
+
 function formatEntryMeasurement(value: number, unit?: string): string {
   const trimmedUnit = unit?.trim();
-  if (!trimmedUnit) return String(value);
-  return trimmedUnit === "%" ? `${value}%` : `${value} ${trimmedUnit}`;
+  const formatted = Number.isFinite(value) ? ENTRY_VALUE_FORMAT.format(value) : String(value);
+  if (!trimmedUnit) return formatted;
+  return trimmedUnit === "%" ? `${formatted}%` : `${formatted} ${trimmedUnit}`;
 }
 
 export function GoalDetailExtensions({
