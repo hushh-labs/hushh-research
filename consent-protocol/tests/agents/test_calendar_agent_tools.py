@@ -1112,6 +1112,99 @@ def _list_invitations(monkeypatch, count: int, **selected):
     return context, result, context.state[STATE_INVITATION_OFFER]
 
 
+@pytest.mark.parametrize("select_later_date", [False, True])
+def test_chat_offers_one_maybe_series_and_one_single_in_ordinal_order(
+    monkeypatch, select_later_date
+):
+    from hushh_mcp.agents.calendar import invitation_advice
+    from hushh_mcp.agents.calendar.read_offer import STATE_INVITATION_OFFER
+    from hushh_mcp.services.calendar_invitation_review import review_invitations
+
+    calendar = _Calendar()
+    calendar._check_read_binding = AsyncMock()
+    calendar.get_event = AsyncMock(
+        return_value={
+            "id": "weekly",
+            "etag": "master",
+            "recurrence": ["RRULE:FREQ=WEEKLY"],
+            "attendees": [{"email": "owner@example.com", "response_status": "tentative"}],
+        }
+    )
+    events = []
+    for index, day in enumerate((14, 21, 22), 1):
+        event = _full_invitation(index)
+        event.update(
+            start={"dateTime": f"2030-10-{day}T09:00:00Z"},
+            end={"dateTime": f"2030-10-{day}T09:30:00Z"},
+            conflicts=[],
+            can_respond=True,
+        )
+        if day != 22:
+            event.update(recurring_event_id="weekly", response_status="tentative", title="Weekly")
+        events.append(event)
+    snapshot = {
+        "events": events,
+        "account_email": "owner@example.com",
+        "complete": True,
+        "time_zone": "UTC",
+        "start_at": "2030-10-14T00:00:00Z",
+        "end_at": "2030-10-23T00:00:00Z",
+    }
+    board = asyncio.run(
+        review_invitations(SimpleNamespace(calendar=calendar), snapshot, "user-1", ("grant",))
+    )
+    first, later, single = board["events"]
+    calendar.invitations = AsyncMock(return_value=board)
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: calendar)
+    monkeypatch.setattr(tools, "_MAX_LISTED_INVITATIONS", 2)
+    advise = AsyncMock(return_value={2: {"decision": "accepted"}})
+    monkeypatch.setattr(invitation_advice, "recommend", advise)
+    context = _context()
+    selected = (
+        {"selected_calendar_id": "primary", "selected_event_id": later["id"]}
+        if select_later_date
+        else {}
+    )
+    result = asyncio.run(tools.calendar_invitations(context, filter="all", **selected))
+    assert result["series_count"] == result["single_count"] == result["pending_count"] == 1
+    assert result["matching_count"] == 2 and not result["truncated"]
+    expected = [later if select_later_date else first, single]
+    offer = context.state[STATE_INVITATION_OFFER]
+    assert [json.loads(item)[1] for item in offer["ids"]] == [e["id"] for e in expected]
+    assert [(e["ordinal"], e["id"]) for e in result["events"]] == [
+        (1, expected[0]["id"]),
+        (2, single["id"]),
+    ]
+    payload = context.state["hussh:pending_directive:calendar_invitations"]["payload"]
+    assert len(board["events"]) == 3 and "review_revision" not in later
+    if select_later_date:
+        assert "review" not in payload and not result["events"][0]["series_available"]
+        return
+    review = payload["review"]
+    assert review["total"] == 2
+    assert [row["ref"] for row in review["rows"]] == [e["review_ref"] for e in expected]
+    assert all(row["proof"] for row in review["rows"])
+    assert [row.get("decision") for row in review["rows"]] == [None, "accepted"]
+    assert result["events"][1]["recommendation"]["decision"] == "accepted"
+    assert [fact["title"] for fact in advise.await_args.args[1]] == ["Weekly", single["title"]]
+    opened = asyncio.run(tools.open_calendar_invitation(context, 2))
+    assert opened["directive"]["payload"]["eventId"] == single["id"]
+    assert (
+        context.state["hussh:pending_directive:calendar_invitations"]["payload"]["review"]["focus"]
+        == single["review_ref"]
+    )
+
+
+def test_chat_keeps_independent_dates_and_other_calendar_copies():
+    weekly = {"calendar_id": "a", "response_status": "tentative", "recurring_event_id": "series"}
+    primary = {**weekly, "series_available": True, "review_revision": "series-revision"}
+    exception = {**weekly, "series_available": False, "review_revision": "exception-revision"}
+    other = {**weekly, "calendar_id": "b"}
+    pending = {**weekly, "response_status": "needsAction"}
+    independent = [primary, exception, other, pending]
+    assert tools._chat_invitation_rows([weekly, *independent], None) == independent
+
+
 def test_invitation_list_is_short_and_keeps_true_counts(monkeypatch):
     _, result, _ = _list_invitations(monkeypatch, 1)
     assert result["rsvps_sent"] == 0 and result["requires_owner_tap"] is True
