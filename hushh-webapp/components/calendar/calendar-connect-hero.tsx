@@ -88,7 +88,7 @@ export function CalendarConnectHero({
         size="prominent"
         disabled={busy}
         onClick={onConnect}
-        className="mx-auto mt-4 w-full max-w-[244px] shrink-0"
+        className={`${presentationStyles.connectCta} mx-auto mt-4 h-11 min-h-11 w-full max-w-[244px] shrink-0`}
         data-voice-control-id="open_calendar_connector"
         data-voice-action-id={
           journeyVariant === "onboarding" ? "setup.connect_calendar" : undefined
