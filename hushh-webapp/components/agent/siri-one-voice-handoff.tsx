@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { useAuth } from "@/hooks/use-auth";
@@ -13,6 +13,7 @@ import { useAgentRuntimeStateOptional } from "@/lib/agent/agent-runtime-context"
 import {
   AGENT_CONVERSATION_OUTCOME_EVENT,
   AGENT_CONVERSATION_READY_EVENT,
+  cancelAgentConversationRequest,
   isAgentConversationOwnerReady,
   isAgentCommandEnabled,
   requestAgentConversation,
@@ -29,11 +30,6 @@ import {
 // can transition to dispatch without waiting for AgentRuntimeStateProvider's
 // tier recomputation.
 const VAULT_UNLOCK_EVENT = "vault-unlocked";
-
-// Keep the web acceptance timer identical to the native claim fence. After
-// this point Siri has detached from the launch handshake, so a late start is
-// not allowed to create a microphone session.
-const ACCEPTANCE_TIMEOUT_MS = 25_000;
 
 function logLifecycle(
   state: string,
@@ -60,6 +56,7 @@ export function SiriOneVoiceHandoff(): null {
   );
   const [ownerRevision, setOwnerRevision] = useState(0);
   const [visibilityRevision, setVisibilityRevision] = useState(0);
+  const claimingRef = useRef<PendingOneVoiceInvocation | null>(null);
   const claimedRef = useRef<PendingOneVoiceInvocation | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const waitingForAuthLoggedRef = useRef<string | null>(null);
@@ -75,22 +72,26 @@ export function SiriOneVoiceHandoff(): null {
       outcome: OneVoiceInvocationOutcome,
     ) => {
       clearTimeoutIfNeeded();
+      if (claimedRef.current?.id === invocation.id) {
+        claimedRef.current = null;
+        setOwnerRevision((current) => current + 1);
+      }
+      setPending((current) => (current?.id === invocation.id ? null : current));
       await OneVoiceInvocationBridge.completeInvocation({
         id: invocation.id,
         outcome,
       }).catch(() => undefined);
       logLifecycle(outcome, invocation, outcome);
-      if (claimedRef.current?.id === invocation.id) claimedRef.current = null;
-      setPending((current) => (current?.id === invocation.id ? null : current));
     },
     [clearTimeoutIfNeeded],
   );
 
-  const refreshPending = useCallback(async () => {
+  const refreshPending = useCallback(async (consumedId?: string) => {
     const invocation =
       await OneVoiceInvocationBridge.getPendingInvocation().catch(() => null);
-    if (invocation) logLifecycle("bridge_ready", invocation);
-    setPending(invocation);
+    if (!invocation || invocation.id === consumedId) return;
+    logLifecycle("bridge_ready", invocation);
+    setPending((current) => current ?? invocation);
   }, []);
 
   useEffect(() => {
@@ -108,10 +109,22 @@ export function SiriOneVoiceHandoff(): null {
     });
     return () => {
       cancelled = true;
-      clearTimeoutIfNeeded();
       void removeListener?.();
     };
-  }, [clearTimeoutIfNeeded, refreshPending]);
+  }, [refreshPending]);
+
+  // A native claim is consumed once. Only leaving this account or unmounting
+  // detaches it, never an ordinary route or voice snapshot update.
+  useEffect(() => () => {
+    clearTimeoutIfNeeded();
+    claimingRef.current = null;
+    const active = claimedRef.current;
+    claimedRef.current = null;
+    if (active) {
+      cancelAgentConversationRequest({ source: active.source, requestId: active.id });
+      void OneVoiceInvocationBridge.reportProgress({ id: active.id, state: "detached" }).catch(() => undefined);
+    }
+  }, [clearTimeoutIfNeeded, user?.uid]);
 
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -136,7 +149,7 @@ export function SiriOneVoiceHandoff(): null {
   useEffect(() => {
     const onReady = () => {
       setOwnerRevision((current) => current + 1);
-      void refreshPending();
+      if (!claimingRef.current) void refreshPending();
     };
     window.addEventListener(AGENT_CONVERSATION_READY_EVENT, onReady);
     return () =>
@@ -147,13 +160,18 @@ export function SiriOneVoiceHandoff(): null {
     const onOutcome = (event: Event) => {
       const outcome = (event as CustomEvent<AgentConversationOutcome>).detail;
       const invocation = claimedRef.current;
-      if (!invocation || outcome?.requestId !== invocation.id) return;
+      if (
+        !invocation ||
+        outcome?.requestId !== invocation.id ||
+        outcome.source !== invocation.source
+      ) return;
       void (async () => {
         if (outcome.outcome === "accepted") {
           const appOwned = await OneVoiceInvocationBridge.reportProgress({
             id: invocation.id,
             state: "app_owned",
-          });
+          }).catch(() => ({ reported: false }));
+          if (claimedRef.current !== invocation) return;
           if (!appOwned.reported) {
             snapKaiBottomChromeVisible();
             await complete(invocation, "handoff_timeout");
@@ -168,9 +186,8 @@ export function SiriOneVoiceHandoff(): null {
       window.removeEventListener(AGENT_CONVERSATION_OUTCOME_EVENT, onOutcome);
   }, [complete]);
 
-  useEffect(() => {
-    if (!pending || claimedRef.current) return;
-    const state = resolveSiriOneVoiceHandoffState({
+  const currentState = useEffectEvent((pending: PendingOneVoiceInvocation) =>
+    resolveSiriOneVoiceHandoffState({
       now: Date.now(),
       expiresAt: pending.expiresAt,
       handoffDeadlineAt: pending.handoffDeadlineAt,
@@ -183,7 +200,12 @@ export function SiriOneVoiceHandoff(): null {
       tier: runtime?.tier ?? null,
       ownerReady: isAgentConversationOwnerReady(),
       voiceEnabled: isAgentCommandEnabled(),
-    });
+    }),
+  );
+
+  useEffect(() => {
+    if (!pending || claimedRef.current || claimingRef.current?.id === pending.id) return;
+    const state = currentState(pending);
     if (state === "expired") {
       void complete(pending, "expired");
       return;
@@ -221,39 +243,41 @@ export function SiriOneVoiceHandoff(): null {
     }
     if (state !== "dispatch") return;
 
-    let cancelled = false;
+    claimingRef.current = pending;
+    setPending(null);
     void OneVoiceInvocationBridge.claimInvocation({ id: pending.id }).then(
       ({ claimed }) => {
-        if (cancelled) return;
+        if (claimingRef.current !== pending) {
+          if (claimed) void OneVoiceInvocationBridge.reportProgress({ id: pending.id, state: "detached" }).catch(() => undefined);
+          return;
+        }
+        claimingRef.current = null;
         if (!claimed) {
-          void refreshPending();
+          setPending((current) => current?.id === pending.id ? null : current);
+          void refreshPending(pending.id);
+          return;
+        }
+        const latest = currentState(pending);
+        if (latest !== "dispatch") {
+          void complete(pending, latest === "expired" || latest === "handoff_timeout" ? latest : "cancelled");
           return;
         }
         claimedRef.current = pending;
-        logLifecycle("dispatched", pending);
-        requestAgentConversation({
-          source: "siri_app_shortcut",
-          requestId: pending.id,
-        });
         timeoutRef.current = setTimeout(() => {
-          const active = claimedRef.current;
-          if (!active || active.id !== pending.id) return;
+          if (claimedRef.current !== pending) return;
           snapKaiBottomChromeVisible();
-          logLifecycle("fallback_shown", active, "handoff_timeout");
-          void complete(active, "handoff_timeout");
-        }, ACCEPTANCE_TIMEOUT_MS);
+          void complete(pending, "handoff_timeout");
+          cancelAgentConversationRequest({ source: pending.source, requestId: pending.id });
+        }, pending.handoffDeadlineAt - Date.now());
+        logLifecycle("dispatched", pending);
+        requestAgentConversation({ source: pending.source, requestId: pending.id });
+      },
+      () => {
+        if (claimingRef.current !== pending) return;
+        claimingRef.current = null;
+        void complete(pending, "failed");
       },
     );
-    return () => {
-      cancelled = true;
-      const active = claimedRef.current;
-      if (active) {
-        void OneVoiceInvocationBridge.reportProgress({
-          id: active.id,
-          state: "detached",
-        });
-      }
-    };
   }, [
     authLoading,
     complete,

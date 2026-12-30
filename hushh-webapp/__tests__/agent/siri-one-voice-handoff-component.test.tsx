@@ -149,6 +149,39 @@ describe("SiriOneVoiceHandoff lifecycle", () => {
     window.removeEventListener(AGENT_CONVERSATION_REQUEST_EVENT, received);
   });
 
+  it("keeps one in-flight native claim across route and voice updates until the owner accepts", async () => {
+    const pending = invocation();
+    const received = vi.fn();
+    mocks.getPendingInvocation.mockResolvedValue(pending);
+    let resolveClaim!: (reply: { claimed: boolean }) => void;
+    mocks.claimInvocation.mockResolvedValue({ claimed: false }).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveClaim = resolve; }),
+    );
+    window.addEventListener(AGENT_CONVERSATION_REQUEST_EVENT, received);
+    const view = render(<SiriOneVoiceHandoff />);
+    try {
+      await waitFor(() => expect(mocks.claimInvocation).toHaveBeenCalledOnce());
+      mocks.getPendingInvocation.mockResolvedValue(null);
+      mocks.pathname = "/";
+      view.rerender(<SiriOneVoiceHandoff />);
+      await act(async () => resolveClaim({ claimed: true }));
+      expect(received).toHaveBeenCalledOnce();
+      mocks.runtime.oneVoiceContextSnapshot = { screen: "home" };
+      view.rerender(<SiriOneVoiceHandoff />);
+      expect(mocks.reportProgress).not.toHaveBeenCalled();
+      act(() => acknowledgeAgentConversation({
+        source: pending.source, requestId: pending.id, outcome: "accepted",
+      }));
+      await waitFor(() => expect(mocks.completeInvocation).toHaveBeenCalledWith({
+        id: pending.id, outcome: "accepted",
+      }));
+      expect(mocks.claimInvocation).toHaveBeenCalledOnce();
+    } finally {
+      view.unmount();
+      window.removeEventListener(AGENT_CONVERSATION_REQUEST_EVENT, received);
+    }
+  });
+
   it("waits in the background and dispatches when the open app becomes active", async () => {
     const pending = invocation({ id: "background-request" });
     mocks.visible = false;
