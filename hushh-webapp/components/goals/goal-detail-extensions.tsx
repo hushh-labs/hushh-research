@@ -163,16 +163,16 @@ export function GoalDetailExtensions({
               </SectionLabel>
             ) : null}
             {canLog && !addingEntry ? (
-              <Button
+              <ActionButton
                 type="button"
                 size="compact"
-                variant="plain"
-                className="rounded-full border border-border/80 bg-background text-foreground hover:bg-muted"
+                variant="outline"
                 disabled={saving}
                 onClick={() => setAddingEntry(true)}
+                className="rounded-full border-border/80 bg-background px-3.5 text-xs font-semibold text-foreground hover:bg-muted/60"
               >
                 Log progress
-              </Button>
+              </ActionButton>
             ) : null}
           </div>
           {canLog && addingEntry ? (
