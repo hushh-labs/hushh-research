@@ -346,7 +346,7 @@ describe("DirectMessagesPage", () => {
     mocks.setChatMuted.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: true });
     mocks.setChatFavorite.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: false, favorite: true });
     mocks.getConversationMessages.mockResolvedValue({
-      conversation: mocks.conversation,
+      conversation: { ...mocks.conversation, pinnedAt: null, archivedAt: null, muted: false },
       items: [],
       canSend: true,
       disconnectedNotice: null,
@@ -4242,7 +4242,7 @@ describe("DirectMessagesPage", () => {
   it("hydrates pinnedAt and archivedAt from preferences GET for a direct thread missing from the inbox list", async () => {
     mocks.listConversations.mockResolvedValue({ items: [], unreadCount: 0, nextCursor: null });
     mocks.getConversationMessages.mockResolvedValue({
-      conversation: mocks.conversation,
+      conversation: { ...mocks.conversation, pinnedAt: null, archivedAt: null, muted: false },
       items: [],
       canSend: true,
       disconnectedNotice: null,
@@ -4270,7 +4270,7 @@ describe("DirectMessagesPage", () => {
       expect(within(drawer).getByRole("button", { name: "Muted" })).toHaveAttribute("data-active", "true");
     });
 
-    // Trigger a focus history refresh omitting preference columns -> Pinned must persist and one tap sends Unpin.
+    // Trigger a focus history refresh with normalized null/false defaults -> Pinned must persist and one tap sends Unpin.
     mocks.updateConversationPreferences.mockResolvedValueOnce({
       conversationId: mocks.conversation.id,
       pinnedAt: null,
@@ -4457,6 +4457,91 @@ describe("DirectMessagesPage", () => {
     await waitFor(() => expect(favoritesCalls).toBeGreaterThanOrEqual(2));
 
     expect(within(drawer).getByRole("button", { name: "Pin" })).not.toHaveAttribute("data-active");
+  });
+
+  it("keeps confirmed Unpin on a Favorites-only row across delayed Load more pagination and filter round-trip", async () => {
+    let resolvePageTwo!: (value: { items: Array<typeof mocks.conversation>; unreadCount: number; nextCursor: null }) => void;
+    let resolveUnpin!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
+    let favoritesCalls = 0;
+    const pinnedFav = { ...mocks.conversation, favorite: true, pinnedAt: "2026-10-06T09:00:00Z", archivedAt: null };
+    const secondFav = {
+      ...mocks.conversation,
+      id: "conversation-2",
+      peerPersonRef: "person-2",
+      peerDisplayName: "Second Favorite",
+      favorite: true,
+      pinnedAt: null,
+      archivedAt: null,
+    };
+
+    mocks.listConversations.mockImplementation(async (params: { filter?: string; cursor?: string }) => {
+      if (params?.filter === "favorites") {
+        if (params.cursor === "fav-cursor-1") {
+          return new Promise((resolve) => { resolvePageTwo = resolve; });
+        }
+        favoritesCalls += 1;
+        if (favoritesCalls === 1) {
+          return { items: [pinnedFav], unreadCount: 0, nextCursor: "fav-cursor-1" };
+        }
+        throw new Error("Favorites refresh failed");
+      }
+      return { items: [], unreadCount: 0, nextCursor: null };
+    });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: { ...mocks.conversation, pinnedAt: null, archivedAt: null, muted: false },
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.updateConversationPreferences.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveUnpin = resolve; }),
+    );
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    const filterGroup = screen.getByRole("group", { name: "Filter People chats" });
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "Favorites", exact: true }));
+    await waitFor(() => expect(favoritesCalls).toBe(1));
+
+    // Start Load more page 2, then open Contact info and start Unpin.
+    fireEvent.click(await screen.findByRole("button", { name: "Load more chats" }));
+    await waitFor(() => expect(resolvePageTwo).toBeDefined());
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Pinned" }));
+    await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(1));
+
+    // Resolve Unpin while page 2 is still in flight -> page-2 merge must keep confirmed Unpin on page 1.
+    await act(async () => {
+      resolveUnpin({ conversationId: mocks.conversation.id, pinnedAt: null, archivedAt: null });
+    });
+    await act(async () => {
+      resolvePageTwo({ items: [secondFav], unreadCount: 0, nextCursor: null });
+    });
+
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Pin" })).not.toHaveAttribute("data-active");
+    });
+
+    // Also verify Favorites -> All -> Favorites round-trip while a subsequent Pin save is in flight.
+    let resolvePinAgain!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
+    mocks.updateConversationPreferences.mockImplementationOnce(
+      () => new Promise((resolve) => { resolvePinAgain = resolve; }),
+    );
+    fireEvent.click(within(drawer).getByRole("button", { name: "Pin" }));
+    await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(2));
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "All", exact: true }));
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "Favorites", exact: true }));
+    await act(async () => {
+      resolvePinAgain({ conversationId: mocks.conversation.id, pinnedAt: "2026-10-06T09:40:00Z", archivedAt: null });
+    });
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true");
+    });
   });
 
 });

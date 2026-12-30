@@ -38,6 +38,7 @@ import {
   seedConfirmedChatPreferences,
   snapshotChatPreferenceReadSeq,
   subscribeChatPreferences,
+  syncConfirmedChatPreferencesFromReadList,
 } from "@/lib/direct-messages/chat-preference-queue";
 
 import Link from "next/link";
@@ -1373,6 +1374,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         const inbox = await DirectMessagesService.listConversations({ idToken });
         if (generation !== inboxLoadGeneration.current) return;
         const reconciledItems = reconcileChatPreferenceReadList(userId, readSeq, inbox.items);
+        syncConfirmedChatPreferencesFromReadList(userId, readSeq, reconciledItems);
         successfulInboxOwner.current = userId;
         // Focus and metadata refresh the head without restarting an already
         // exhausted search or discarding the loaded tail's continuation.
@@ -1478,6 +1480,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         throw new Error("Repeated conversation cursor");
       }
       const reconciledPageItems = reconcileChatPreferenceReadList(userId, readSeq, page.items);
+      syncConfirmedChatPreferencesFromReadList(userId, readSeq, reconciledPageItems);
       inboxCursors.current.add(cursor);
       setInbox(current => current?.ownerId === userId && current.nextCursor === cursor ? {
         ...current,
@@ -2439,6 +2442,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     };
   }, [contactInfoOpen, activeConversationId, user, userId]);
 
+  const filteredInboxControlsRef = useRef({
+    applyConfirmedPreference: applyConfirmedFilteredPreference,
+    refresh: refreshFilteredInbox,
+    isFiltered: isFilteredInbox,
+    filter: inboxFilter,
+    invalidateFilter: invalidateFilteredInbox,
+  });
+  filteredInboxControlsRef.current = {
+    applyConfirmedPreference: applyConfirmedFilteredPreference,
+    refresh: refreshFilteredInbox,
+    isFiltered: isFilteredInbox,
+    filter: inboxFilter,
+    invalidateFilter: invalidateFilteredInbox,
+  };
+
   const updateChatPreference = useCallback(
     (
       conversation: DirectMessageConversation,
@@ -2553,15 +2571,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           }
           commitConfirmed(savedPatch);
           applyConfirmedPatch(savedPatch);
-          applyConfirmedFilteredPreference(conversationId, savedPatch);
+          const latestFilter = filteredInboxControlsRef.current;
+          latestFilter.applyConfirmedPreference(conversationId, savedPatch);
           if (isFavoriteChange) {
-            invalidateFilteredInbox("favorites");
-            if (!savedPatch.favorite && inboxFilter === "favorites") {
+            latestFilter.invalidateFilter("favorites");
+            if (!savedPatch.favorite && latestFilter.filter === "favorites") {
               filterBar.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
             }
           }
-          if (isFilteredInbox) {
-            void refreshFilteredInbox();
+          if (latestFilter.isFiltered) {
+            void latestFilter.refresh();
           }
           CacheSyncService.onDirectMessagesMutated(ownerSnapshot);
         },
@@ -2572,7 +2591,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         },
       });
     },
-    [applyConfirmedFilteredPreference, inboxFilter, invalidateFilteredInbox, isFilteredInbox, refreshFilteredInbox, user, userId],
+    [user, userId],
   );
   const chatPeople = useMemo(
     () =>
