@@ -41,7 +41,6 @@ import {
   buildRiaScrapePrefillPatch,
 } from "@/lib/ria/ria-onboarding-prefill";
 import { RiaOnboardingDraftLocalService } from "@/lib/services/ria-onboarding-draft-local-service";
-import { RiaOnboardingStatusLocalService } from "@/lib/services/ria-onboarding-status-local-service";
 import { seedRiaDraftFromStatus } from "@/lib/ria/ria-profile-view-model";
 import {
   isIAMSchemaNotReadyError,
@@ -488,22 +487,6 @@ export default function RiaOnboardingPage({
       setEntryMode("wizard");
       return;
     }
-    // Persona still resolving (cold start). Consult the native persistent hint
-    // so an established advisor is redirected without waiting for the network.
-    // Only a positive "exists" acts (never forces the wizard); if the hint is
-    // cross-device stale the profile page's own guard self-corrects.
-    if (userId) {
-      let active = true;
-      void RiaOnboardingStatusLocalService.load(userId).then((hint) => {
-        if (active && hint?.exists === true) {
-          setEntryMode("established");
-        }
-      });
-      return () => {
-        active = false;
-      };
-    }
-    return undefined;
   }, [
     entryMode,
     hasEditIntent,
@@ -513,7 +496,6 @@ export default function RiaOnboardingPage({
     personaRiaOnboardingStatus,
     personaLoading,
     personaRefreshing,
-    userId,
   ]);
 
   // Established advisors don't belong in the wizard — send them to their RIA

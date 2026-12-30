@@ -27,6 +27,7 @@ import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration, subscrib
 
 const NAMESPACE = "last-copy.v1/";
 const MAIL = "mail/";
+const MARKET = "market/";
 const INDEX = "last-copy-index.v1";
 /** Enough for every main screen and its recent detail pages. */
 const MAX_COPIES = 96;
@@ -78,6 +79,10 @@ function watchOwner(ownerId: string, generation: number): void {
   const expire = () => {
     unwatch?.();
     session?.stop();
+    const cache = CacheService.getInstance();
+    cache.invalidatePattern(`kai_market_home_${ownerId}_`);
+    cache.invalidatePattern(`kai_market_news_${ownerId}_`);
+    void deleteEncryptedOwnerUiRecords(ownerId, NAMESPACE + MARKET).catch(() => false);
     void purgeSealedMail(ownerId);
   };
   const offOwner = subscribeAuthSessionGeneration(() => {
@@ -148,6 +153,8 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
       names.delete(oldest);
     }
   };
+  const market = (key: string) =>
+    key.startsWith(`kai_market_home_${ownerId}_`) || key.startsWith(`kai_market_news_${ownerId}_`);
   const save = (key: string, name: string) => {
     if (!clean) return;
     void writeEncryptedOwnerUiRecord({
@@ -164,7 +171,7 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
     if (event.type !== "set" || !live()) return;
     if (!isScreenCopy(event.key, ownerId) || restored.delete(event.key)) return;
     const known = own.names.get(event.key);
-    const name = known ?? ((event.key.startsWith("mail_") ? MAIL : "") + crypto.randomUUID());
+    const name = known ?? ((event.key.startsWith("mail_") ? MAIL : market(event.key) ? MARKET : "") + crypto.randomUUID());
     own.names.delete(event.key);
     own.names.set(event.key, name);
     if ((!known && event.key.startsWith("mail_")) || own.names.size > MAX_COPIES) trim(own.names);
@@ -215,6 +222,7 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
     const wasRemoved = (key: string) => own.removed!.some((matches) => matches(key));
     const back = new Map<string, string>();
     await Promise.all([...saved].map(async ([key, name]) => {
+      if (market(key) && (typeof name !== "string" || !name.startsWith(MARKET))) return;
       const copy = await readEncryptedOwnerUiRecord<{ at: number; data: unknown }>({ ownerId, vaultKey, namespace: NAMESPACE + name });
       // Something newer may have loaded, or been removed, while this one was being opened.
       if (!copy || !live() || own.names.has(key) || wasRemoved(key)) return;

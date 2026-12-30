@@ -33,14 +33,17 @@ import { HushhPersonalKnowledgeModel } from "@/lib/capacitor";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { currentConsentInvalidationEpoch } from "@/lib/cache/consent-read-after-write";
 import { currentPkmInvalidationEpoch } from "@/lib/cache/pkm-invalidation-epoch";
-import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import {
+  snapshotVaultSessionEpoch, isVaultSessionEpochCurrent,
+  snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch,
+} from "@/lib/vault/session-epoch";
 import { logRequestAudit } from "@/lib/cache/request-audit-log";
 import type { PortfolioData as CachedPortfolioData } from "@/lib/cache/cache-context";
 import { AuthService } from "./auth-service";
 import { ApiService } from "./api-service";
 import { PkmStoreDomainError } from "./pkm-store-domain-error";
 import { CacheService, CACHE_KEYS, CACHE_TTL } from "./cache-service";
-import { DeviceResourceCacheService } from "./device-resource-cache-service";
 import {
   bindPkmManifestStorageRouting,
   buildPersonalKnowledgeModelStructureArtifacts,
@@ -388,7 +391,6 @@ export class PkmDomainManifestError extends Error {
 
 export class PersonalKnowledgeModelService {
   private static readonly PKM_API_PREFIX = "/api/pkm";
-  private static readonly METADATA_DEVICE_TTL_MS = CACHE_TTL.MEDIUM;
   private static metadataInflight = new Map<string, Promise<PersonalKnowledgeModelMetadata>>();
   private static encryptedDataInflight = new Map<string, Promise<EncryptedUserBlob | null>>();
   private static domainDataInflight = new Map<string, Promise<EncryptedDomainBlob | null>>();
@@ -422,7 +424,6 @@ export class PersonalKnowledgeModelService {
     }
     this.tickerSyncSignatureByUser.delete(userId);
     this.tickerSyncLastAt.delete(userId);
-    void DeviceResourceCacheService.invalidateResourcePrefix(userId, "pkm:").catch(() => undefined);
   }
 
   private static async pause(ms: number): Promise<void> {
@@ -1622,8 +1623,19 @@ export class PersonalKnowledgeModelService {
     return { summary, structureDecision, manifest };
   }
 
-  private static metadataDeviceResourceKey(userId: string): string {
-    return `pkm:metadata:${userId}`;
+  static {
+    let unlock = snapshotVaultUnlockGeneration();
+    const clearMetadata = () => {
+      this.metadataInflight.clear();
+      CacheService.getInstance().invalidatePattern(CACHE_KEYS.PKM_METADATA(""));
+    };
+    subscribeAuthSessionGeneration(clearMetadata);
+    subscribeVaultSessionEpoch(() => {
+      const next = snapshotVaultUnlockGeneration();
+      if (next === unlock) return;
+      unlock = next;
+      clearMetadata();
+    });
   }
 
   private static logMetadataRequest(stage: string, detail: Record<string, unknown>): void {
@@ -1668,53 +1680,29 @@ export class PersonalKnowledgeModelService {
     options: { allowStaleFallback?: boolean } = {},
   ): Promise<PersonalKnowledgeModelMetadata> {
     const vaultEpoch = snapshotVaultSessionEpoch();
+    const ownerGeneration = getAuthSessionGeneration();
+    const mutation = currentPkmInvalidationEpoch(userId);
+    const unlock = snapshotVaultUnlockGeneration();
+    const requireCurrentSession = () => {
+      if (getAuthSessionGeneration() !== ownerGeneration || snapshotVaultUnlockGeneration() !== unlock) {
+        throw new DOMException("Session changed", "AbortError");
+      }
+    };
     const cache = CacheService.getInstance();
     const cacheKey = CACHE_KEYS.PKM_METADATA(userId);
-    const deviceResourceKey = this.metadataDeviceResourceKey(userId);
-    const canUseDeviceCache = !Capacitor.isNativePlatform() && Boolean(vaultOwnerToken);
     const staleMemorySnapshot = cache.peek<PersonalKnowledgeModelMetadata>(cacheKey);
     const shouldBypassProxyCache =
       forceRefresh ||
       !staleMemorySnapshot ||
       !this.isAuthoritativeMetadataSnapshot(staleMemorySnapshot.data);
-    let deviceFallback: PersonalKnowledgeModelMetadata | null = null;
 
-    if (!forceRefresh && options.allowStaleFallback !== false) {
-      if (staleMemorySnapshot?.isFresh && this.isAuthoritativeMetadataSnapshot(staleMemorySnapshot.data)) {
-        this.logMetadataRequest("cache_hit", {
-          tier: "memory",
-          userId,
-          cacheKey,
-        });
-        return staleMemorySnapshot.data;
-      }
-
-      if (canUseDeviceCache) {
-        const stored = await DeviceResourceCacheService.read<PersonalKnowledgeModelMetadata>({
-          userId,
-          resourceKey: deviceResourceKey,
-        });
-        deviceFallback = stored;
-        if (stored) {
-          if (this.isAuthoritativeMetadataSnapshot(stored)) {
-            cache.set(cacheKey, stored, CACHE_TTL.MEDIUM);
-            this.logMetadataRequest("device_hit", {
-              userId,
-              cacheKey,
-              resourceKey: deviceResourceKey,
-            });
-            void this.getMetadata(userId, true, vaultOwnerToken).catch(() => undefined);
-            return stored;
-          }
-        }
-      }
+    if (!forceRefresh && options.allowStaleFallback !== false && staleMemorySnapshot?.isFresh &&
+        this.isAuthoritativeMetadataSnapshot(staleMemorySnapshot.data)) {
+      this.logMetadataRequest("cache_hit", { tier: "memory", userId, cacheKey });
+      return staleMemorySnapshot.data;
     }
 
-    this.logMetadataRequest("cache_miss", {
-      userId,
-      cacheKey,
-      resourceKey: canUseDeviceCache ? deviceResourceKey : null,
-    });
+    this.logMetadataRequest("cache_miss", { userId, cacheKey });
 
     const dedupeKey = this.inflightKey([
       "metadata",
@@ -1723,7 +1711,7 @@ export class PersonalKnowledgeModelService {
       vaultOwnerToken ? "vault_owner" : "anonymous",
       shouldBypassProxyCache ? "refresh" : "cached",
       options.allowStaleFallback === false ? "authoritative" : "fallback_allowed",
-      String(vaultEpoch),
+      ownerGeneration, mutation, vaultEpoch,
     ]);
     const existingRequest = this.metadataInflight.get(dedupeKey);
     if (existingRequest) {
@@ -1732,13 +1720,12 @@ export class PersonalKnowledgeModelService {
 
     const request = (async (): Promise<PersonalKnowledgeModelMetadata> => {
       let result: PersonalKnowledgeModelMetadata;
-      let cacheTtlMs = CACHE_TTL.MEDIUM;
-      let persistToDeviceCache = canUseDeviceCache;
       let shouldCacheResult = true;
-      const fallbackMetadata = staleMemorySnapshot?.data ?? deviceFallback;
+      const fallbackMetadata = staleMemorySnapshot?.data;
 
       if (Capacitor.isNativePlatform()) {
         const metadataToken = await this.resolveMetadataAuthToken(vaultOwnerToken);
+        requireCurrentSession();
         // Use Capacitor plugin for native platforms
         // Native plugins return snake_case from backend - transform to camelCase
         let nativeResult: unknown = null;
@@ -1885,10 +1872,10 @@ export class PersonalKnowledgeModelService {
       } else {
         // Web: Use ApiService.apiFetch() for tri-flow compliance
         let metadataToken = await this.resolveMetadataAuthToken(vaultOwnerToken);
+        requireCurrentSession();
         this.logMetadataRequest("network_fetch", {
           userId,
           cacheKey,
-          resourceKey: deviceResourceKey,
           authMode: metadataToken === vaultOwnerToken ? "vault_owner" : "firebase",
         });
         const fetchMetadataResponse = async (token?: string) =>
@@ -1903,6 +1890,7 @@ export class PersonalKnowledgeModelService {
         let response = await fetchMetadataResponse(metadataToken);
         if ((response.status === 401 || response.status === 403) && !vaultOwnerToken) {
           const refreshedToken = await this.resolveMetadataAuthToken(undefined, true);
+          requireCurrentSession();
           if (refreshedToken) {
             metadataToken = refreshedToken;
             response = await fetchMetadataResponse(refreshedToken);
@@ -1923,8 +1911,6 @@ export class PersonalKnowledgeModelService {
           console.warn(
             `[PersonalKnowledgeModelService] Metadata unauthorized for ${userId}; using fallback state when available (${response.status})`
           );
-          cacheTtlMs = CACHE_TTL.SHORT;
-          persistToDeviceCache = false;
           shouldCacheResult = false;
           if (!fallbackMetadata) {
             throw new Error("Your saved details are temporarily unavailable. Please try again.");
@@ -1936,8 +1922,6 @@ export class PersonalKnowledgeModelService {
           console.warn(
             `[PersonalKnowledgeModelService] Metadata temporarily unavailable for ${userId}; using fallback state when available (${response.status})`
           );
-          cacheTtlMs = CACHE_TTL.SHORT;
-          persistToDeviceCache = false;
           shouldCacheResult = false;
           if (!fallbackMetadata) {
             throw new Error("Your saved details are temporarily unavailable. Please try again.");
@@ -1949,8 +1933,6 @@ export class PersonalKnowledgeModelService {
           console.warn(
             `[PersonalKnowledgeModelService] Metadata request failed for ${userId}; using fallback state when available (${response.status})`
           );
-          cacheTtlMs = CACHE_TTL.SHORT;
-          persistToDeviceCache = false;
           shouldCacheResult = false;
           if (!fallbackMetadata) {
             throw new Error("Your saved details are temporarily unavailable. Please try again.");
@@ -2042,16 +2024,9 @@ export class PersonalKnowledgeModelService {
         }
       }
 
-      if (shouldCacheResult && isVaultSessionEpochCurrent(vaultEpoch)) {
-        cache.set(cacheKey, result, cacheTtlMs);
-      }
-      if (persistToDeviceCache && shouldCacheResult && isVaultSessionEpochCurrent(vaultEpoch)) {
-        await DeviceResourceCacheService.write({
-          userId,
-          resourceKey: deviceResourceKey,
-          value: result,
-          ttlMs: this.METADATA_DEVICE_TTL_MS,
-        });
+      requireCurrentSession();
+      if (shouldCacheResult && isVaultSessionEpochCurrent(vaultEpoch) && mutation === currentPkmInvalidationEpoch(userId)) {
+        cache.set(cacheKey, result, CACHE_TTL.MEDIUM);
       }
 
       return result;

@@ -322,9 +322,7 @@ export class CacheSyncService {
     cache.invalidatePattern(`kai_dashboard_profile_picks_${userId}_`);
     void import("@/lib/finance/finance-market-home-resource")
       .then(({ KaiMarketHomeResourceService }) => {
-        KaiMarketHomeResourceService.invalidateUser(userId, {
-          includeDevice: false,
-        });
+        KaiMarketHomeResourceService.invalidateUser(userId);
       })
       .catch(() => undefined);
     void import("@/lib/finance/finance-market-news-resource")

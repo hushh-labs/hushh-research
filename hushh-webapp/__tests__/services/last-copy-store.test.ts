@@ -52,6 +52,22 @@ describe("last copies", () => {
     expect(cache().get(KEY)).toBeNull();
   });
 
+  it("drops sealed market screens on lock without exposing tracked symbols in record names", async () => {
+    const key = "kai_market_home_owner-a_v7-EXAMPLE_7_default";
+    await startLastCopies("owner-a", "key-a");
+    cache().set(key, { watchlist: [{ symbol: "EXAMPLE" }] });
+    await flush();
+    expect(copies()).toHaveLength(1);
+    expect(copies()[0]).not.toContain("EXAMPLE");
+    restart();
+    await startLastCopies("owner-a", "key-a");
+    expect(cache().peek(key)?.isStale).toBe(true);
+    advanceVaultSessionEpoch();
+    expect(cache().peek(key)).toBeNull();
+    await startLastCopies("owner-a", "key-a");
+    expect(cache().peek(key)).toBeNull();
+  });
+
   it("restores Mail only for its owner and drops it on lock even during the next restore", async () => {
     const mail = "mail_overview_owner-a_inbox_account:grant:inbox";
     await startLastCopies("owner-a", "key-a");
