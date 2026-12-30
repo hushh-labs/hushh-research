@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { CalendarAgentIcon, CalendarDays, ChevronDown, ChevronRight, ChevronUp, Clock, Plus, RefreshCw } from "@/components/icons";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -8,29 +8,25 @@ import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
 import { isCountedBoardEvent, boardOccasionKind } from "@/lib/calendar/calendar-board-event";
 import {
   clockLabel, dayBounds, dayMeetingCount, dedupeOccurrences, eventInterval, isAllDayEvent, isBusyMeeting,
-  meetingPhase, nextMeetingLine, openingSlots, rangeLabel, sortByStart, weekStart,
-  timeSensitiveMeetings, occurrenceKey, type ScheduleInterval,
+  meetingPhase, nextMeetingLine, sortByStart, weekStart,
+  occurrenceKey, type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
 import { layoutTimeline } from "@/lib/calendar/calendar-timeline-model";
 import type { BriefItem } from "@/lib/calendar/calendar-schedule-brief";
 import type { BriefState } from "./use-schedule-brief";
-import type { CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary, CalendarOpening, GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
-import { calendarDate, meetingProvider } from "./calendar-schedule-presentation";
+import type { CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary, GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
+import { calendarDate } from "./calendar-schedule-presentation";
 import { CalendarDateDialog, CalendarDateTrigger } from "./calendar-date-dialog";
 import { CalendarBannerCount, CalendarBannerHoliday, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
 import heroStyles from "./calendar-hero-banner.module.css";
 import { CalendarDayTimeline, CalendarDayTimelineSkeleton } from "./calendar-day-timeline";
 import { CalendarOverlapCard, overlapClusters, type KeepMeeting } from "./calendar-overlap-cards";
 import { MonthGrid, WeekBoard, WeekStrip } from "./calendar-schedule-periods";
+import { FreeTime } from "./calendar-free-time";
 import styles from "./calendar-schedule-view.module.css";
 
 export type SchedulePeriod = "day" | "week" | "month" | "free";
 export type { ScheduleFileKinds } from "./use-schedule-files";
-const DURATIONS = [
-  { value: 15, label: "15 min" }, { value: 30, label: "30 min" }, { value: 60, label: "1 hr" },
-  { value: 90, label: "90 min" }, { value: 120, label: "2 hr" }, { value: 180, label: "3 hr" },
-] as const;
-
 function dateText(date: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options }).format(new Date(`${date}T12:00:00Z`));
 }
@@ -145,83 +141,39 @@ function BriefPanel({ state, clashes, confirmation, onDismissConfirmation, selec
   </section>;
 }
 
-function FreeTimeDisclosure({ children, add }: { children: (close: () => void) => ReactNode; add: ReactNode }) {
-  const [open, setOpen] = useState(false);
+/** Only the card's own arrows carry the open view through a day change. */
+function FreeTimeDisclosure({ date, available, add, children }: {
+  date: string;
+  available: boolean;
+  add: ReactNode;
+  children: (close: () => void, navigate: (date: string) => void) => ReactNode;
+}) {
+  const [openDate, setOpenDate] = useState<string | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const open = openDate === date;
+  if (openDate && !open) setOpenDate(null);
+  const reveal = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    node.querySelector("h2")?.focus({ preventScroll: true });
+    node.scrollIntoView?.({ block: "start" });
+  }, []);
+  const close = () => {
+    setOpenDate(null);
+    trigger.current?.focus();
+  };
+  if (!available && !open) return <>{add}</>;
   return <>
     <div className={styles.freeToggleRow}>
-      <button type="button" className={styles.findFreeToggle} aria-expanded={open}
-        data-calendar-find-free-toggle onClick={() => setOpen(value => !value)}>
+      <button type="button" ref={trigger} className={styles.findFreeToggle} aria-expanded={open}
+        data-calendar-find-free-toggle onClick={() => setOpenDate(open ? null : date)}>
         <Clock aria-hidden size={16} strokeWidth={1.9} />
         <span>Find free time</span>
         {open ? <ChevronUp aria-hidden size={16} strokeWidth={2} /> : <ChevronDown aria-hidden size={16} strokeWidth={2} />}
       </button>
       {add}
     </div>
-    {open ? <div className={styles.freeBelow} ref={node => node?.scrollIntoView?.({ block: "nearest" })}>{children(() => setOpen(false))}</div> : null}
+    {open ? <div className={styles.freeBelow} ref={reveal}>{children(close, setOpenDate)}</div> : null}
   </>;
-}
-
-function hourInZone(ms: number, zone: string): number {
-  const part = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms)).find(p => p.type === "hour");
-  return Number(part?.value ?? 0);
-}
-
-function periodBucket(ms: number, zone: string): "Morning" | "Afternoon" | "Evening" {
-  const h = hourInZone(ms, zone);
-  if (h < 12) return "Morning";
-  if (h < 17) return "Afternoon";
-  return "Evening";
-}
-
-function FreeTime({ props, events, openings, complete, accountId, scoped, onBack }: { props: CalendarScheduleViewProps; events: CalendarEventSummary[]; openings: CalendarOpening[]; complete: boolean; accountId: string | null; scoped: CalendarBoardAccount[]; onBack: () => void }) {
-  const [minutes, setMinutes] = useState<number>(30);
-  const [hours, setHours] = useState<"next" | "weekday" | "all">("next");
-  const { now, zone, date, today } = props;
-  const weekday = useMemo(() => complete ? openingSlots(openings, minutes, now, zone) : [], [complete, openings, minutes, now, zone]);
-  const all = useMemo(() => complete ? openingSlots(openings, minutes, now, zone, true) : [], [complete, openings, minutes, now, zone]);
-  const slots = hours === "all" ? all : hours === "weekday" ? weekday : (weekday.length ? weekday : all).slice(0, 3);
-  const groups = [
-    ["Morning", slots.filter(slot => periodBucket(slot.start, zone) === "Morning")],
-    ["Afternoon", slots.filter(slot => periodBucket(slot.start, zone) === "Afternoon")],
-    ["Evening", slots.filter(slot => periodBucket(slot.start, zone) === "Evening")],
-  ] as const;
-  const signal = date === today ? timeSensitiveMeetings(events, now) : null;
-  const busy = sortByStart(events.filter(event => isBusyMeeting(event)));
-  const selectedDateLabel = date === today
-    ? `Today · ${dateText(date, { weekday: "short", day: "numeric", month: "short" })}`
-    : dateText(date, { weekday: "long", day: "numeric", month: "short" });
-  return <section className={styles.free} aria-label="Free time" data-calendar-free-time>
-    <header className={styles.freeHead}>
-      <h2>Free time</h2>
-      <button type="button" className={styles.backLink} onClick={onBack}>Back to schedule</button>
-      {signal ? <button type="button" className={styles.signal} data-phase={signal.phase} onClick={click => props.onOpenEvent(signal.meetings[0]!, click.currentTarget)}>
-        <span className={styles.signalState}><i aria-hidden="true" />{signal.phase === "live" ? "Live now" : `In ${signal.startsInMinutes} min`}</span>
-        <strong>{signal.meetings.length === 1 ? signal.meetings[0]!.title : `${signal.meetings.length} meetings`}</strong>
-      </button> : null}
-    </header>
-    <div className={styles.freePanel}>
-      <div className={styles.freeStickyDate}>
-        <div className={styles.freeDateLabel}>
-          <span>{selectedDateLabel}</span>
-          {hours !== "next" && slots.length ? <small style={{ fontWeight: 500, color: "var(--s-muted)" }}>{slots.length} {slots.length === 1 ? "slot" : "slots"}</small> : null}
-        </div>
-        <div className={styles.durationSwitch} role="group" aria-label="Meeting length">{DURATIONS.map(({ value, label }) => <button key={value} type="button" aria-pressed={value === minutes} onClick={() => setMinutes(value)}>{label}</button>)}</div>
-        {all.length ? <div role="group" aria-label="Available hours" className={styles.hours}>
-          {(["next", "weekday", "all"] as const).map(value => <button type="button" key={value} aria-pressed={hours === value}
-            onClick={() => setHours(value)}>{value === "next" ? "Next openings" : value === "weekday" ? "Weekday hours" : "All hours"}</button>)}
-        </div> : null}
-      </div>
-      {!complete ? <p className={styles.empty} role="status">{props.live === false && !props.error ? "Checking free time…" : "Availability is incomplete until every account is checked."}</p>
-        : slots.length ? <>
-          {groups.filter(([, list]) => list.length).map(([name, list]) => <div key={name} className={styles.slotGroup}>{hours !== "next" ? <h3>{name}</h3> : null}
-            <div className={styles.slotGrid}>{list.map(slot => <button key={slot.start} type="button" className={styles.slot} data-opening={slot.start} aria-haspopup="dialog" disabled={props.disabled}
-              onClick={click => props.onBook(slot, accountId, click.currentTarget)}>{rangeLabel(slot.start, slot.end, zone).replace(/\b(am|pm)\b/gi, m => m.toUpperCase())}</button>)}</div></div>)}
-        </>
-          : <p className={styles.empty}>{props.date < props.today ? "Choose today or a later date." : hours === "weekday" ? "No openings in weekday hours, 9 am to 6 pm." : "No openings this long."}</p>}
-      {busy.length ? <details className={styles.busy}><summary>Busy times</summary><ul>{busy.map(event => <li key={occurrenceKey(event)}><button type="button" onClick={click => props.onOpenEvent(event, click.currentTarget)}>
-        <span>{event.title}<small>{[meetingProvider(event) || event.location, scoped.length > 1 ? event.account_email : ""].filter(Boolean).join(" · ")}</small></span><span>{rangeLabel(eventInterval(event)!.start, eventInterval(event)!.end, zone)}</span></button></li>)}</ul></details> : null}
-    </div>
-  </section>;
 }
 
 /** Heading and calendar selector, above the Calendar tabs. */
@@ -252,7 +204,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
     (props.range?.accounts ?? []).filter(account => props.scope === "all" || account.account_id === props.scope).flatMap(account => account.events))), [props.range, props.scope]);
   const stripEvents = rangeEvents.length || !props.range ? rangeEvents : dayEvents;
   // Account filters select visible meetings and the booking destination only.
-  const complete = confirmed && !error && Boolean(board?.complete && board.accounts.every(account => account.status === "complete"));
+  const complete = confirmed && !error && Boolean(board?.date === date && board.complete && board.accounts.every(account => account.status === "complete"));
   const openings = board?.shared_free_windows;
   const accountId = props.scope === "all" ? (scoped.length === 1 ? scoped[0]!.account_id : null) : props.scope;
   const layout = useMemo(() => layoutTimeline(meetings, date, zone, now, today), [meetings, date, zone, now, today]);
@@ -333,6 +285,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
     </button>
   ) : detailText;
 
+  const availability = { props, events: dayEvents, openings: openings ?? [], complete, accountId, scoped };
   const addButton = props.onAdd ? <button type="button" className={styles.addMeeting} disabled={props.disabled || props.addDisabled} onClick={click => props.onAdd?.(click.currentTarget)}><Plus aria-hidden size={14} strokeWidth={1.75} />Add</button> : null;
   return <div className={styles.schedule} data-calendar-schedule data-period={period}>
     <section ref={sheet} className={styles.sheet} aria-labelledby="schedule-heading">
@@ -361,29 +314,30 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
         </button> : null}
       </header> : null}
       {props.rangeError && !props.range ? <div className={styles.state} data-tone="warn" role="status"><p>Booked days could not be checked.</p></div> : null}
-      {!board && period !== "free" ? addButton : null}
-      {loading && !board ? <div className={styles.agenda} role="status" aria-label="Checking all connected calendars">{period === "free"
-          ? <ul className={styles.grid}>{[0, 1, 2].map(index => <li key={index} className={styles.skeleton} />)}</ul>
-          : <CalendarDayTimelineSkeleton />}</div>
+      {loading && !board ? (period === "free" ? null : <div className={styles.agenda} role="status" aria-label="Checking all connected calendars"><CalendarDayTimelineSkeleton /></div>)
         : !board && error ? <div className={styles.state} role="alert"><p>{error}</p><button type="button" className={styles.fileLink} onClick={props.onRetry}>Retry</button></div>
         : board ? <>
           {error ? <div className={styles.state} data-tone="warn" role="alert"><p>Latest refresh failed. Times below were last checked {checkedLabel(board.checked_at, zone, today)}.</p><button type="button" className={styles.fileLink} onClick={props.onRetry}>Retry</button></div> : null}
           {incomplete.map(account => <div key={account.account_id} className={styles.state} data-tone="warn" role="status"><p>{account.error || `${account.google_email} could not be checked.`} Its time is not confirmed.</p><button type="button" className={styles.fileLink} onClick={() => props.onRecover(account)}>{account.status === "needs_reauth" ? "Reconnect" : "Retry check"}</button></div>)}
           {scoped.some(account => account.unreadable_calendars.length) ? <div className={styles.state} role="status"><p>Event details are not shared for {scoped.flatMap(account => account.unreadable_calendars).map(calendar => calendar.name || calendar.id).join(", ")}. Their busy time is still checked.</p></div> : null}
-          {period === "free" ? <FreeTime props={props} events={dayEvents} openings={openings ?? []} complete={complete} accountId={accountId} scoped={scoped} onBack={() => props.onPeriod("day")} />
-            : <section className={styles.agenda} aria-label="Selected day agenda">
+          {period !== "free" && <section className={styles.agenda} aria-label="Selected day agenda">
               <div className={styles.dayLayout}>
                 <div className={styles.dayMain}>
                   <CalendarDayTimeline layout={layout} accounts={scoped} now={now} zone={zone} date={date} today={today} nextKey={nextMeeting ? occurrenceKey(nextMeeting) : null}
                     multiAccount={multiAccount} selectedKey={props.selectedKey} onOpen={props.onOpenEvent} onRemove={confirmed ? props.onRemove : undefined} canRemove={props.canRemove} emptyText={date === today ? "No meetings today." : "No meetings scheduled."} />
                 </div>
               </div>
-              <FreeTimeDisclosure add={addButton} key={`${date}:${props.scope}:${zone}`}>{close => <FreeTime props={props} events={dayEvents} openings={openings ?? []} complete={complete} accountId={accountId} scoped={scoped} onBack={close} />}</FreeTimeDisclosure>
-              {props.requests}
-              <BriefPanel state={props.brief} clashes={clashes} confirmation={activeConfirmation} onDismissConfirmation={dismissConfirmation} selectedKey={selectedTopic} onSelect={key => setTopic({ key: props.briefKey, topic: key })} onAction={props.onBriefAction} busy={props.briefBusy || props.disabled} />
-
             </section>}
         </> : null}
+      {period === "free" ? <FreeTime {...availability} onBack={() => props.onPeriod("day")} /> :
+        <FreeTimeDisclosure date={date} key={`${today}:${props.scope}:${zone}:${period}`} available={Boolean(board)} add={addButton}>
+          {(close, keepOpen) => <FreeTime {...availability} onBack={close}
+            onNavigate={day => { keepOpen(day); props.onDate(day); }} />}
+        </FreeTimeDisclosure>}
+      {period !== "free" && board ? <>
+        {props.requests}
+        <BriefPanel state={props.brief} clashes={clashes} confirmation={activeConfirmation} onDismissConfirmation={dismissConfirmation} selectedKey={selectedTopic} onSelect={key => setTopic({ key: props.briefKey, topic: key })} onAction={props.onBriefAction} busy={props.briefBusy || props.disabled} />
+      </> : null}
     </section>
     <CalendarDateDialog open={picking} onOpenChange={setPicking} value={date} today={today} onSelect={props.onDate} />
   </div>;
