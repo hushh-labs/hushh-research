@@ -411,7 +411,7 @@ export function CalendarMeetingInspector({
 
   return (
     <div className={styles.dialogRoot} data-calendar-inspector data-calendar-meeting-dialog data-mode={mode}>
-      <MeetingHeader title={headingText} when={when} compact={mode !== "view"}
+      <MeetingHeader title={headingText} when={when} date={local?.date ?? event.start?.date} compact={mode !== "view"}
         status={ended ? "Ended" : isDeclined ? "Declined" : undefined}>
         {canChange ? (
           <button

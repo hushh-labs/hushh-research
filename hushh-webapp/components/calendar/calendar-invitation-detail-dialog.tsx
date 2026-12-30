@@ -17,7 +17,7 @@ import {
 
 import type { Scope } from "@/lib/calendar/invitation-review";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
-import { meetingProvider } from "./calendar-schedule-presentation";
+import { calendarDate, meetingProvider } from "./calendar-schedule-presentation";
 import { MeetingBinIcon } from "./calendar-meeting-icons";
 import {
   MeetingBriefDisclosure, MeetingCalendar, MeetingCall, MeetingGuests, MeetingHeader, MeetingReplyRow,
@@ -194,7 +194,7 @@ export function InvitationDetailDialog({
       >
         <DialogDescription className="sr-only">Invitation details</DialogDescription>
         <div className={meeting.dialogRoot} data-calendar-invitation-detail>
-          <MeetingHeader title={title} when={when}>
+          <MeetingHeader title={title} when={when} date={event.start?.date ?? (span ? calendarDate(span.start, zone) : undefined)}>
             {onOfferTime ? (
               <button type="button" className={meeting.circleBtn} aria-label={allDay ? "Offer another day" : "Edit invitation time"} disabled={busy} onClick={onOfferTime}>
                 <Pencil aria-hidden size={17} strokeWidth={1.9} />
