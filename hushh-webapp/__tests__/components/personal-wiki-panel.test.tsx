@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { files, session } from "../fixtures/files-workspace";
+import { files, session, filesReady } from "../fixtures/files-workspace";
 
 vi.mock("@/lib/pkm/agent-core-markdown-files", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/pkm/agent-core-markdown-files")>();
@@ -104,9 +104,7 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
     const wikiFolderButton = await screen.findByRole("tab", {
       name: "Personal wiki",
     });
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "New folder" })).toBeEnabled(),
-    );
+    await filesReady();
 
     fireEvent.click(wikiFolderButton);
     const wikiView = await screen.findByTestId("files-personal-wiki-view");

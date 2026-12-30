@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { files, fileEntry, session } from "../fixtures/files-workspace";
+import { files, fileEntry, session, filesReady, chooseFilesOption } from "../fixtures/files-workspace";
 import { FilesEntryRow } from "@/components/files/files-entry-row";
 import { FilesWorkspace } from "@/components/files/files-workspace";
 import type { FileEntry } from "@/lib/files/service";
@@ -50,13 +50,13 @@ describe("Files settings and local navigation", () => {
       onRenameChange={noop} onRenameSave={noop} onRenameCancel={noop} />);
     fireEvent.keyDown(screen.getByRole("button", { name: "Actions for notes.txt" }), { key: "Enter" });
     await screen.findByRole("menuitem", { name: "Organize", exact: true });
-    expect(Boolean(screen.queryByRole("menuitem", { name: "Schedule organization…" }))).toBe(available);
+    expect(Boolean(screen.queryByRole("menuitem", { name: "Schedule organization" }))).toBe(available);
   });
 
   it("closes protected settings when the vault locks and does not reopen on unlock", async () => {
     const view = render(<FilesWorkspace />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "File settings" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "File settings" }));
+    await filesReady();
+    await chooseFilesOption("Settings");
     await screen.findByRole("dialog", { name: "File settings" });
     session.vaultKey = null;
     view.rerender(<FilesWorkspace />);
@@ -65,19 +65,15 @@ describe("Files settings and local navigation", () => {
     expect(screen.queryByRole("switch")).toBeNull();
     session.vaultKey = "synthetic-memory-only";
     view.rerender(<FilesWorkspace />);
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "File settings" }),
-      ).toBeEnabled(),
-    );
+    await filesReady();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("keeps provider retention truthful and storage details secondary", async () => {
     render(<FilesWorkspace />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "File settings" })).toBeEnabled());
+    await filesReady();
     expect(screen.queryByText("Storage details")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "File settings" }));
+    await chooseFilesOption("Settings");
     await screen.findByRole("dialog", { name: "File settings" });
     expect(screen.getByText(/duration is unavailable/)).toBeInTheDocument();
     expect(screen.queryByText(/NaN|Minimum retention: 0/)).toBeNull();
@@ -99,8 +95,8 @@ describe("Files settings and local navigation", () => {
       new Error("FILES_AUTHORITY_UNAVAILABLE"),
     );
     render(<FilesWorkspace />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "File settings" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "File settings" }));
+    await filesReady();
+    await chooseFilesOption("Settings");
     const analysis = await screen.findByRole("switch", {
       name: "Allow library analysis",
     });
@@ -128,8 +124,8 @@ describe("Files settings and local navigation", () => {
       return value;
     });
     render(<FilesWorkspace />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "File settings" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "File settings" }));
+    await filesReady();
+    await chooseFilesOption("Settings");
     const automatic = await screen.findByRole("switch", {
       name: "Automatically organize new uploads",
     });
@@ -336,10 +332,8 @@ describe("Files settings and local navigation", () => {
 
   it("unwinds the active folder edit before leaving the Files route", async () => {
     render(<FilesWorkspace />);
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "New folder" })).toBeEnabled(),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+    await filesReady();
+    await chooseFilesOption("New folder");
     expect(screen.getByRole("textbox", { name: "Name" })).toBeInTheDocument();
     expect(unwindBackLayer("/one/files")).toBe(true);
     await waitFor(() =>
@@ -380,9 +374,7 @@ describe("Files settings and local navigation", () => {
     );
     await waitFor(() => expect(unwindBackLayer("/one/files")).toBe(true));
     await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Up one level" }),
-      ).toBeDisabled(),
+      expect(screen.queryByRole("button", { name: "Up one level" })).toBeNull(),
     );
     expect(unwindBackLayer("/one/files")).toBe(false);
     expect(files.mutate).not.toHaveBeenCalled();

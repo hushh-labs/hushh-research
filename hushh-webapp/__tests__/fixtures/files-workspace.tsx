@@ -1,3 +1,4 @@
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, vi } from "vitest";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import type { FileEntry, FilesSettings } from "@/lib/files/service";
@@ -161,3 +162,14 @@ beforeEach(() => {
   session.ownerId = "synthetic-owner";
   publishValidatedAuthSessionPrincipal({ firebaseUid: "synthetic-owner", ownerId: session.ownerId, accountGeneration: 0 });
 });
+
+/** Upload is ready once the library may be changed. */
+export const filesReady = () =>
+  waitFor(() => {
+    if ((screen.getByRole("button", { name: "Upload", exact: true }) as HTMLButtonElement).disabled) throw new Error("Files is not ready");
+  });
+/** Opens the one Files menu and picks from it. */
+export async function chooseFilesOption(name: string) {
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Files options" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name, exact: true }));
+}
