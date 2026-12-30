@@ -1073,7 +1073,7 @@ test("Schedule marks today and returns to a remembered day without a loading sta
 });
 
 test("Insights keeps both libraries below From One and filters notes by participant", async ({ page }) => {
-  const beforeOpen = () => page.route("**/api/one/calendar/meetings", route => {
+  const meetings = () => page.route("**/api/one/calendar/meetings", route => {
     const { account_id, date, time_zone, mode, days } = route.request().postDataJSON();
     const event = {
       id: "review", calendar_id: "primary", title: "QA review", status: "confirmed",
@@ -1092,6 +1092,18 @@ test("Insights keeps both libraries below From One and filters notes by particip
       }] : [],
     } });
   });
+  // From One is hidden when Mail is disconnected. Keep this layout fixture
+  // connected without starting any monitoring or issuing real requests.
+  const beforeOpen = async () => {
+    await page.route("**/api/one/calendar/followups/status", route => route.fulfill({ json: {
+      account_id: route.request().postDataJSON().account_id, mail_connected: true, monitoring_enabled: false,
+      background_available: false, scan_state: "off", incomplete_source_count: 0,
+      notifications_enabled: false, historical_start_at: null, time_zone: null,
+    } }));
+    await page.route("**/api/one/calendar/followups/preferences", route =>
+      route.fulfill({ json: { monitoring_enabled: false } }));
+    await meetings();
+  };
   await openFixture(page, 1280, false, "standard", false, true, { beforeOpen });
   await page.getByRole("tab", { name: "Insights" }).click();
   const notes = page.getByRole("button", { name: "Notes, 1 meeting" });
