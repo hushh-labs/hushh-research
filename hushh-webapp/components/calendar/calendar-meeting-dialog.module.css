@@ -276,7 +276,7 @@
   font-weight: 560;
 }
 .reminderTrigger > svg { color: var(--md-muted); }
-.brief { margin-top: 5px; }
+.brief { margin-top: 5px; scroll-margin-block-end: 21px; }
 .briefToggle {
   display: flex;
   position: relative;
