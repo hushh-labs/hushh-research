@@ -1885,7 +1885,7 @@ describe("ProfileReceiptsPage", () => {
     fireEvent.click(screen.getByTestId("mail-disconnect-confirm-action"));
     await waitFor(() => expect(gmailView.disconnectGmail).toHaveBeenCalledTimes(1));
     const [disconnected, toastOptions] = mocks.toast.promise.mock.calls.at(-1)!;
-    expect(toastOptions).toMatchObject({ loading: "Disconnecting Gmail..." });
+    expect(toastOptions).toMatchObject({ loading: "Disconnecting Gmail" });
     expect(toastOptions.success(await disconnected)).toBe("Gmail disconnected.");
     expect(activityAttempts).toHaveLength(1);
     expect(activityAttempts[0]).toMatchObject({ actionId: "profile.gmail.disconnect", ownerId: "user-123" });

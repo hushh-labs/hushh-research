@@ -384,7 +384,9 @@ it.each(["first answer", "retry", "new chat", "new owner", "manual rename", "ren
     try {
       const view = workspace();
       await send("Start a new chat called Trip budget");
-      fireEvent.click(await screen.findByTestId("specialist-directive-confirm"));
+      await screen.findByTestId("specialist-directive-confirm");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Stop One" })).toBeNull());
+      fireEvent.click(screen.getByTestId("specialist-directive-confirm"));
       await waitFor(() => expect(screen.queryByTestId("specialist-directive-confirm")).toBeNull());
       expect(rename).not.toHaveBeenCalled();
       await send("Plan a trip");

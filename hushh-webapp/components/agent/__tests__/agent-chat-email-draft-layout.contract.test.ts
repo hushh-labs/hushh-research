@@ -360,6 +360,7 @@ describe("Initial history warm return", () => {
         setConversations: vi.fn(), setTotalFocusedConversationsCount: vi.fn(), setMessages: vi.fn(), updateConversationId: vi.fn(),
         conversationIdRef: { current: "selected-chat" as string | null },
         restoreHistoryConversation: vi.fn(),
+        historyReadyForSlotRef: { current: false },
         setHistoryReadyForSlot: vi.fn(), setRestoringHistoryList: vi.fn(), setIsLoadingHistory: vi.fn(), setSlotHistoryFailed: vi.fn(),
         restorePendingMcpReviews: vi.fn(async () => undefined),
         isPinnedOneStreamConversation: (item: { is_main_chat?: boolean }) => item.is_main_chat === true,

@@ -156,7 +156,7 @@ describe("Goals workspace", () => {
     mocks.loadWorkspace.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
     const revisit = render(<GoalsWorkspace />);
     expect(screen.getByText(goal.title)).toBeVisible();
-    expect(screen.queryByText("Loading your goals…")).toBeNull();
+    expect(screen.queryByText("Loading your goals")).toBeNull();
     expect(screen.getByRole("button", { name: "New goal" })).toBeDisabled();
     await act(async () => fail({ status: 403 }));
     expect(screen.queryByText(goal.title)).toBeNull();
