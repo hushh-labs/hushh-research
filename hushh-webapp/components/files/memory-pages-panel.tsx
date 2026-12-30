@@ -383,7 +383,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
 
   const updateWithOne = () => {
     setTarget(null);
-    if (ownerId && requestMemoryEdit({ ownerId, returnTo: `${window.location.pathname}${window.location.search}` })) router.push(ROUTES.HOME);
+    if (ownerId && requestMemoryEdit({ ownerId, returnTo: `${ROUTES.ONE_FILES}?folder=personal-wiki` })) router.push(ROUTES.HOME);
   };
 
   const pageRow = (page: MemoryV2Page) => {

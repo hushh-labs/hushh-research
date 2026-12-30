@@ -301,7 +301,7 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
     const button = await screen.findByRole("menuitem", { name: "Update with One" });
     await waitFor(() => expect(button).not.toHaveAttribute("data-disabled"));
     fireEvent.click(button);
-    expect(handoff.request).toHaveBeenCalled();
+    expect(handoff.request).toHaveBeenCalledWith(expect.objectContaining({ returnTo: "/one/files?folder=personal-wiki" }));
     expect(router.push).toHaveBeenCalledWith("/");
   });
 

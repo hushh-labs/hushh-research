@@ -17667,7 +17667,7 @@ export function AgentChatWorkspace({
   }, [conversationId]);
   const memoryEditOpen = Boolean(memoryEdit && isVaultUnlocked && vaultKey &&
     memoryEdit.handoff.ownerId === applicationOwnerId && isMemoryEditHandoffCurrent(memoryEdit.handoff));
-  const memoryEditHere = memoryEditOpen && (!memoryEdit?.conversationId || memoryEdit.conversationId === conversationId);
+  const memoryEditHere = memoryEditOpen && !openingConversationId && (!memoryEdit?.conversationId || memoryEdit.conversationId === conversationId);
   const renderChatWelcome = (briefPrompt: string | null) => {
     const baseWelcomePrompts = welcomePrompts;
     const resolvedWelcomePrompts =
@@ -20025,7 +20025,7 @@ export function AgentChatWorkspace({
               )}
               inert={isHistoryDrawerOpen || isPuppySurface}
             >
-            {openingConversationId || restoringFirstChat ? <ChatOpeningPlaceholder title={
+            {openingConversationId || (restoringFirstChat && !memoryEditHere) ? <ChatOpeningPlaceholder title={
               conversations.find(item => item.id === openingConversationId)?.title || "conversation"} /> : null}
             <div
               // Kept laid out while covered, so a failed read returns the reader to their place.
@@ -22025,6 +22025,7 @@ export function AgentChatWorkspace({
                       handoff={memoryEdit.handoff}
                       vaultKey={vaultKey}
                       getToken={getVaultOwnerToken}
+                      messagesReady={!waitingForHistory}
                       onDone={() => {
                         const { returnTo } = memoryEdit.handoff;
                         setMemoryEdit(null);

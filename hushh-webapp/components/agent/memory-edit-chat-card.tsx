@@ -172,11 +172,14 @@ export function MemoryEditChatCard({
   handoff,
   vaultKey,
   getToken,
+  messagesReady,
   onDone,
 }: {
   handoff: MemoryEditHandoff;
   vaultKey: string;
   getToken: () => string | null;
+  /** Older messages load above the card and push it down, so it shows itself again. */
+  messagesReady: boolean;
   onDone: () => void;
 }) {
   const reveal = useContext(AgentTranscriptRevealContext);
@@ -193,7 +196,7 @@ export function MemoryEditChatCard({
   useEffect(() => () => preparing.current?.abort(), []);
   useEffect(() => {
     if (card.current) reveal?.(card.current);
-  }, [entries, working, reveal]);
+  }, [entries, working, messagesReady, reveal]);
 
   const openSession = useCallback(() => {
     const token = getToken();
@@ -445,7 +448,7 @@ export function MemoryEditChatCard({
           <Textarea
             ref={input}
             aria-label="Describe what you want to change in your memory"
-            placeholder="Describe what you want to change in your memory"
+            placeholder="Type what to change"
             rows={2}
             maxLength={8000}
             value={draft}

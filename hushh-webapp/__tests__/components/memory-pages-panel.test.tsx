@@ -184,7 +184,7 @@ describe("MemoryPagesPanel", () => {
     panel();
     await screen.findByTestId("memory-page-health");
     await choose("Update with One");
-    expect(handoff.request).toHaveBeenCalledWith(expect.objectContaining({ returnTo: expect.stringMatching(/^\//) }));
+    expect(handoff.request).toHaveBeenCalledWith(expect.objectContaining({ returnTo: "/one/files?folder=personal-wiki" }));
     expect(handoff.push).toHaveBeenCalledWith("/");
   });
 

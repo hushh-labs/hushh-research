@@ -23,7 +23,7 @@ const onSaved = vi.fn();
 const onDone = vi.fn();
 const handoff = { id: "edit-1", ownerId: "owner", vaultEpoch: 7, returnTo: "/one/files" };
 const open = () =>
-  render(<MemoryEditChatCard handoff={handoff} vaultKey="key" getToken={() => "token"} onDone={onDone} />);
+  render(<MemoryEditChatCard handoff={handoff} vaultKey="key" getToken={() => "token"} messagesReady onDone={onDone} />);
 const ask = (text: string) => {
   const box = screen.getByRole("textbox", { name: "Describe what you want to change in your memory" });
   fireEvent.change(box, { target: { value: text } });
