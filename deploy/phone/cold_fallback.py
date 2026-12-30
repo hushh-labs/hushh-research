@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -28,9 +29,14 @@ def _pairs(value: str, separator: str) -> dict[str, str]:
 
 
 def cold_command(
-    command: list[str], *, sha: str, image: str, qualification_only: bool = False
+    command: list[str],
+    *,
+    sha: str,
+    image: str,
+    qualification_only: bool = False,
+    posture: str = "live",
 ) -> list[str]:
-    """Keep production credentials/capacity intact; pin the cold reader's identity."""
+    """Bind the reader to the same traffic posture as its primary."""
     if (
         not re.fullmatch(r"[0-9a-f]{40}", sha)
         or not re.fullmatch(
@@ -59,7 +65,9 @@ def cold_command(
     ):
         raise ValueError("phone_fallback_generation_secret_unqualified")
     if (
-        settings.get("HUSHH_DEPLOY_ENV") != "production"
+        posture not in {"stage_dark", "live"}
+        or settings.get("HUSHH_TRAFFIC_POSTURE", "live") != posture
+        or settings.get("HUSHH_DEPLOY_ENV") != "production"
         or settings.get("ENVIRONMENT") != "production"
         or settings.get("GOOGLE_CLOUD_PROJECT") != "hushh-pda"
         or settings.get("AUTH_PHONE_RECOVERY_ENABLED") not in {"true", "false"}
@@ -69,6 +77,7 @@ def cold_command(
     ):
         raise ValueError("phone_fallback_environment_identity_invalid")
     settings.update(
+        HUSHH_TRAFFIC_POSTURE=posture,
         HUSHH_DEPLOY_SHA=sha,
         HUSHH_DEPLOY_SOURCE="deploy-production-phone-rollback",
         ONE_BACKGROUND_PUSH_DISABLED="true",
@@ -88,6 +97,8 @@ def cold_command(
         + "|".join(f"{key}={value}" for key, value in settings.items()),
         "--labels": ",".join(f"{key}={value}" for key, value in labels.items()),
     }
+    if posture == "stage_dark":
+        replacements["--min-instances"] = "0"
     for key in replacements:
         _value(command, key)
     if any(arg.startswith("--project") for arg in command):
@@ -124,6 +135,7 @@ def main() -> int:
             sha=sys.argv[1],
             image=sys.argv[2],
             qualification_only=phase == "cold",
+            posture=os.environ.get("TRAFFIC_POSTURE", ""),
         )
         subprocess.run(prepared, check=True, timeout=480)  # noqa: S603
         # Qualify the actual immutable revision before creating any enabled

@@ -40,6 +40,7 @@ def _load_plan(monkeypatch):
 def _revision():
     values = {
         "HUSHH_DEPLOY_ENV": "production",
+        "HUSHH_TRAFFIC_POSTURE": "live",
         "ENVIRONMENT": "production",
         "GOOGLE_CLOUD_PROJECT": "hushh-pda",
         "HUSHH_DEPLOY_SOURCE": "deploy-production",

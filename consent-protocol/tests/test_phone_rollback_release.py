@@ -389,7 +389,10 @@ def test_failed_cold_qualification_prevents_the_shell_primary_deploy():
     assert "Phone fallback staging refused" in result.stderr
 
 
-def test_inspect_cold_retries_transient_tag_dns_propagation_url_error(release_plan, monkeypatch):
+@pytest.mark.parametrize("posture", ["stage_dark", "live"])
+def test_inspect_cold_retries_transient_tag_dns_propagation_url_error(
+    release_plan, monkeypatch, posture
+):
     from urllib.error import URLError
 
     import revision_qualification
@@ -401,6 +404,9 @@ def test_inspect_cold_retries_transient_tag_dns_propagation_url_error(release_pl
         {"deploy-source": "deploy-production-phone-rollback", "github-run-id": "42"}
     )
     values = state.revision["spec"]["containers"][0]["env"]
+    monkeypatch.setenv("TRAFFIC_POSTURE", posture)
+    traffic = next(row for row in values if row["name"] == "HUSHH_TRAFFIC_POSTURE")
+    traffic["value"] = posture
     for row in values:
         if row["name"] == "HUSHH_DEPLOY_SOURCE":
             row["value"] = "deploy-production-phone-rollback"
@@ -428,6 +434,15 @@ def test_inspect_cold_retries_transient_tag_dns_propagation_url_error(release_pl
     monkeypatch.setattr(revision_qualification, "build_opener", lambda _handler: opener)
     receipt = revision_qualification.inspect_cold(sha=FALLBACK, image=IMAGE, run_id="42")
     assert receipt["health"] == "passed"
+    assert opener.open.call_count == 2
+    if posture == "stage_dark":
+        state.revision["metadata"]["annotations"] = {"autoscaling.knative.dev/minScale": "1"}
+        with pytest.raises(ValueError, match="dark_min_scale"):
+            revision_qualification.inspect_cold(sha=FALLBACK, image=IMAGE, run_id="42")
+        state.revision["metadata"]["annotations"].clear()
+    traffic["value"] = "live" if posture == "stage_dark" else "stage_dark"
+    with pytest.raises(ValueError, match="revision_not_qualified"):
+        revision_qualification.inspect_cold(sha=FALLBACK, image=IMAGE, run_id="42")
     assert opener.open.call_count == 2
 
 

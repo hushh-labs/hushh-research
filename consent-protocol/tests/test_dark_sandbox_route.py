@@ -246,18 +246,22 @@ source scripts/deploy/reconcile-sandbox-cluster.sh
     assert cold_pool["spec"]["replicas"] == 0
 
 
-def test_primary_and_phone_fallback_do_not_share_dark_bindings():
+@pytest.mark.parametrize("route,expected", [("fixture", "stage_dark"), ("", "live")])
+def test_primary_and_phone_fallback_share_the_selected_posture(route, expected):
     run = r"""
 source scripts/deploy/backend-phone-rollback.sh
-stage_phone_rollback() { printf 'rollback %s\n' "$*"; }
+stage_phone_rollback() { printf 'rollback %s %s\n' "$TRAFFIC_POSTURE" "$*"; }
 capture() { printf 'primary %s\n' "$*"; }
-_DARK_EDGE_ROUTE=fixture
-dark_candidate_env=route=isolated
-deploy_phone_phase standard fake fake production hushh-pda true capture '--set-env-vars=^|^route=live' --no-traffic
+_DARK_EDGE_ROUTE=$1
+dark_candidate_env=HUSHH_TRAFFIC_POSTURE=stage_dark
+deploy_phone_phase standard fake fake production hushh-pda true capture '--set-env-vars=^|^HUSHH_TRAFFIC_POSTURE=live' --no-traffic
 """
-    lines = subprocess.check_output(["/bin/bash", "-euc", run], cwd=ROOT, text=True).splitlines()  # noqa: S603
-    assert "route=live" in lines[0] and "route=isolated" not in lines[0]
-    assert lines[1] == "primary --set-env-vars=^|^route=isolated --no-traffic"
+    lines = subprocess.check_output(  # noqa: S603
+        ["/bin/bash", "-euc", run, "phone", route], cwd=ROOT, text=True
+    ).splitlines()
+    flags = f"--set-env-vars=^|^HUSHH_TRAFFIC_POSTURE={expected} --no-traffic"
+    assert lines[0].startswith(f"rollback {expected} ") and lines[0].endswith(flags)
+    assert lines[1] == f"primary {flags}"
 
 
 @pytest.mark.parametrize("problem", [None, "missing", "wrong-tag", "traffic", "live", "empty"])
