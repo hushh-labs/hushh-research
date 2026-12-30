@@ -541,12 +541,7 @@ export function CalendarMeetingInspector({
         ) : null}
 
         {canChange && mode === "view" ? (
-          <div className={styles.actionPills}>
-            {onEdit ? (
-              <button type="button" className={styles.pillSoft} disabled={editOff} onClick={click => edit(click.currentTarget)}>
-                Edit
-              </button>
-            ) : null}
+          <div className={`${styles.actionPills} ${styles.actionPillsSplit}`}>
             <button type="button" className={styles.pillSoft} disabled={disabled} aria-label={`Move ${headingText}`} onClick={() => setMode("move")}>
               Move
             </button>
