@@ -2123,6 +2123,20 @@ def test_reset_account_maps_failure_to_500(monkeypatch):
     assert response.json()["detail"] == "Account reset failed"
 
 
+def test_reset_account_asks_for_the_owners_cloud_to_go_first(monkeypatch):
+    async def _mock_reset(self, user_id: str):
+        return {"success": False, "error_code": PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE}
+
+    app = _build_app()
+    app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "user_123"}
+    monkeypatch.setattr(AccountService, "reset_account", _mock_reset)
+
+    response = TestClient(app).post("/api/account/reset")
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE
+
+
 # --- Delete-order V2: the pod is deprovisioned FIRST, the row deleted LAST --------
 # Directive: "delete account also first deprovisions the pod." The guard is call
 # ORDER: host teardown must precede the data cascade, and the recovery-anchor row
