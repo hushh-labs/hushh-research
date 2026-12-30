@@ -838,6 +838,33 @@ describe("Day navigation", () => {
     expect(screen.queryByRole("heading", { name: "Meeting weekly-1014" })).not.toBeInTheDocument();
   });
 
+  it("keeps Change on the next Maybe date from one cached multi-week series read", async () => {
+    const series = { recurring_event_id: "weekly", response_status: "tentative" } as const;
+    const ref = "a".repeat(64), revision = "b".repeat(64);
+    mock.readInvitations.mockResolvedValueOnce({
+      custody: "shared", account_email: "me@example.test", pending_count: 0, unreadable_calendars: [],
+      complete: true, time_zone: "UTC", start_at: at("00:00"), end_at: at("00:00", "28"),
+      events: [
+        dayInvite("weekly-1014", "14", { ...series, series_available: true, review_ref: ref, review_revision: revision }),
+        dayInvite("weekly-1021", "21", series),
+      ],
+      review: { card: `${NOW / 1000}.${"a".repeat(24)}`, chat: "calendar-invitations", total: 1, rows: [{ ref, revision, proof: "c".repeat(64) }] },
+    });
+    mock.readInvitationHolds.mockResolvedValueOnce({ open: new Map(), offersEnabled: true });
+    board();
+    expect(await screen.findByRole("heading", { name: "Meeting weekly-1014" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change" })).toBeEnabled();
+    await openDay("2030-10-21");
+    expect(screen.queryByRole("heading", { name: "Meeting weekly-1014" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Meeting weekly-1021" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    const detail = within(await screen.findByRole("dialog"));
+    expect(detail.getByRole("radio", { name: "Yes" })).toBeEnabled();
+    expect(detail.getByRole("radio", { name: "No" })).toBeEnabled();
+    expect(detail.getByRole("radio", { name: "Maybe" })).toBeDisabled();
+    expect(mock.readInvitations).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps withdrawal on the invitation date", async () => {
     const hold = { holdId: "h".repeat(32), startAt: at("15:00", "18"), endAt: at("15:30", "18"), expiresAt: at("23:00", "17") };
     load("shared", [dayInvite("offered", "16", { response_status: "declined" })], free, new Map([["primary:offered", hold]]), true);
