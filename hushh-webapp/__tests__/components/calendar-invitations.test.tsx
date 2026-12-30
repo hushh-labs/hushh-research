@@ -10,7 +10,7 @@ import { invitationDescription } from "@/components/calendar/calendar-invitation
 import { CalendarInvitations } from "@/components/calendar/calendar-invitations";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { CacheService } from "@/lib/services/cache-service";
-import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
+import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 
@@ -400,10 +400,11 @@ describe("shared page/chat Invitations with real typed transport", () => {
 });
 
 it("replaces the selected chat review when a later request chooses another invitation or terms", async () => {
+  invitations.push({ ...structuredClone(pending), id: "another", title: "Another invitation" });
   const mounted = render(view({ initialFilter: "all", initialCalendarId: pending.calendar_id, initialEventId: pending.id }));
   await screen.findByRole("article", { name: "Invitation details: Client Sync" });
-  mounted.rerender(view({ initialFilter: "all", initialCalendarId: pending.calendar_id, initialEventId: "declined", initialDecision: "offer_times", initialTerms: { date: "2030-10-18", startTime: "15:00", endTime: "18:00", message: "Friday afternoon, please." } }));
-  await screen.findByRole("article", { name: "Invitation details: Declined Review" });
+  mounted.rerender(view({ initialFilter: "all", initialCalendarId: pending.calendar_id, initialEventId: "another", initialDecision: "offer_times", initialTerms: { date: "2030-10-18", startTime: "15:00", endTime: "18:00", message: "Friday afternoon, please." } }));
+  await screen.findByRole("article", { name: "Invitation details: Another invitation" });
   expect(screen.getByLabelText("Alternative date")).toHaveValue("2030-10-18");
   expect(screen.getByLabelText("Alternative start time")).toHaveValue("15:00");
   expect(screen.getByRole("textbox", { name: "Message to organiser" })).toHaveValue("Friday afternoon, please.");
@@ -796,7 +797,14 @@ it("guards the shared batch transport against expired sessions, stale revisions 
   await expect(submitInvitations(session,[selected])).rejects.toThrow("Unconfirmed");
   const confirmed={ref,scope:"instance",response:"declined",status:"declined",attempt:0};
   mock.apiFetch.mockResolvedValueOnce(response({results:[confirmed]}));
-  expect(await submitInvitations(session,[selected])).toEqual([confirmed]);
+  const refresh = vi.fn();
+  const stop = CacheService.getInstance().subscribe(change => {
+    if (change.type === "set" && change.key === calendarRefreshKey(session.owner)) refresh();
+  });
+  try {
+    expect(await submitInvitations(session,[selected])).toEqual([confirmed]);
+    expect(refresh).toHaveBeenCalledOnce();
+  } finally { stop(); }
   expect(mock.apiFetch.mock.calls[1]![0]).toBe("/api/one/calendar/attendance/rsvp/batch");
   expect(mock.apiFetch.mock.calls[1]![1].headers.Authorization).toBe("Bearer verified");
   expect(mock.pod).not.toHaveBeenCalled();
