@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { CalendarDays, ChevronDown, ChevronUp, Clock, Plus, RefreshCw } from "@/components/icons";
+import { CalendarDays, ChevronDown, ChevronRight, ChevronUp, Clock, Plus, RefreshCw } from "@/components/icons";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
@@ -255,12 +255,12 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const complete = confirmed && !error && Boolean(board?.complete && board.accounts.every(account => account.status === "complete"));
   const openings = board?.shared_free_windows;
   const accountId = props.scope === "all" ? (scoped.length === 1 ? scoped[0]!.account_id : null) : props.scope;
-  const accountIds = useMemo(() => (props.accounts.length ? props.accounts : board?.accounts ?? []).map(account => account.account_id), [props.accounts, board]);
   const layout = useMemo(() => layoutTimeline(meetings, date, zone, now, today), [meetings, date, zone, now, today]);
   const nextMeeting = date < today ? null : meetings.find(event => isBusyMeeting(event) && eventInterval(event)!.start > now && meetingPhase(event, now) === "scheduled");
   const visibleCount = dayMeetingCount(dayEvents, bounds);
   const busyMeetings = meetings.filter(event => isBusyMeeting(event));
-  const upNextText = nextMeetingLine((busyMeetings.length ? busyMeetings : meetings).map(event => eventInterval(event)!.start), { now, today: date === today, zone })
+  const bannerMeetings = busyMeetings.length ? busyMeetings : meetings;
+  const upNextText = nextMeetingLine(bannerMeetings.map(event => eventInterval(event)!.start), { now, today: date === today, zone })
     ?? (complete ? "All day open" : !confirmed && !error ? "Checking schedule…" : "Availability incomplete");
   const [picking, setPicking] = useState(false);
   const incomplete = scoped.filter(account => account.status !== "complete");
@@ -322,8 +322,16 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const scheduleBannerHeadline = board ? (
     visibleCount === 0 ? "No meetings" : <CalendarBannerCount onClick={showMeetings}>{visibleCount} {visibleCount === 1 ? "meeting" : "meetings"}</CalendarBannerCount>
   ) : weekCount === null ? "Meetings" : weekCount === 0 ? "No meetings" : `${weekCount} ${weekCount === 1 ? "meeting" : "meetings"}`;
-  const live = meetings.filter(event => meetingPhase(event, now) === "live").length;
-  const scheduleBannerDetail = !board ? "Checking schedule…" : live ? `${live} in progress` : upNextText;
+  const liveMeetings = meetings.filter(event => meetingPhase(event, now) === "live");
+  const live = liveMeetings.length;
+  const detailText = !board ? "Checking schedule…" : live ? `${live} in progress` : upNextText;
+  const target = liveMeetings[0] ?? bannerMeetings.find(event => date !== today || eventInterval(event)!.start > now);
+  const scheduleBannerDetail = target && confirmed && board?.date === date && !error ? (
+    <button type="button" className={styles.meetingLink} aria-haspopup="dialog"
+      onClick={click => live > 1 ? props.onOpenGroup(liveMeetings, click.currentTarget) : props.onOpenEvent(target, click.currentTarget)}>
+      {detailText}<ChevronRight size={14} aria-hidden />
+    </button>
+  ) : detailText;
 
   const addButton = props.onAdd ? <button type="button" className={styles.addMeeting} disabled={props.disabled || props.addDisabled} onClick={click => props.onAdd?.(click.currentTarget)}><Plus aria-hidden size={14} strokeWidth={1.75} />Add</button> : null;
   return <div className={styles.schedule} data-calendar-schedule data-period={period}>
@@ -361,7 +369,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
             : <section className={styles.agenda} aria-label="Selected day agenda">
               <div className={styles.dayLayout}>
                 <div className={styles.dayMain}>
-                  <CalendarDayTimeline layout={layout} accounts={scoped} accountIds={accountIds} now={now} zone={zone} date={date} today={today} nextKey={nextMeeting ? occurrenceKey(nextMeeting) : null}
+                  <CalendarDayTimeline layout={layout} accounts={scoped} now={now} zone={zone} date={date} today={today} nextKey={nextMeeting ? occurrenceKey(nextMeeting) : null}
                     multiAccount={multiAccount} selectedKey={props.selectedKey} onOpen={props.onOpenEvent} onRemove={confirmed ? props.onRemove : undefined} canRemove={props.canRemove} emptyText={date === today ? "No meetings today." : "No meetings scheduled."} />
                 </div>
               </div>
