@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { isRefreshing, markVisit, showsTheSame, subscribeRefreshing, trackRead } from "@/lib/progress/refresh-activity";
+import { hasHeaderRim } from "@/lib/agent/agent-edge-state";
+import { isRefreshing, markVisit, noteNewData, showsTheSame, subscribeRefreshing, trackRead } from "@/lib/progress/refresh-activity";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 
 const cache = CacheService.getInstance();
@@ -51,6 +52,20 @@ describe("newer data signal", () => {
     await trackRead(Promise.resolve());
     cache.set(key, { ...saved, items: [] });
     expect(isRefreshing()).toBe(false);
+  });
+
+  it("shows newer data from a store outside the cache only during a visit", async () => {
+    noteNewData();
+    expect(isRefreshing()).toBe(false);
+    markVisit();
+    await trackRead(Promise.resolve());
+    noteNewData();
+    expect(isRefreshing()).toBe(true);
+  });
+
+  it("keeps the header sign for Chat and the top line for every other screen", () => {
+    expect(["/", "/agent"].every(hasHeaderRim)).toBe(true);
+    expect(["/connect", "/one", "/one/feed", "/one/finance"].some(hasHeaderRim)).toBe(false);
   });
 
   it("ignores signatures on links but not a different picture", () => {

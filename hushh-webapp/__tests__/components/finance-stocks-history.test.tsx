@@ -49,7 +49,7 @@ describe("Stocks loading recovery", () => {
     state.market.loading = true;
     state.market.refreshing = true;
     rerender(<KaiStocksView history={<p>Saved entries</p>} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Loading stocks…");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading stocks");
     const retry = screen.getByRole("button", { name: "Retry loading stocks" });
     expect(retry).toBeDisabled();
     fireEvent.click(retry);
@@ -69,7 +69,7 @@ describe("Stocks loading recovery", () => {
     state.market.error = null;
     state.market.refreshing = true;
     rerender(<KaiStocksView />);
-    expect(screen.getByRole("status")).toHaveTextContent("Updating stocks…");
+    expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByText("MSFT")).toBeVisible();
     state.market.refreshing = false;
     rerender(<KaiStocksView />);

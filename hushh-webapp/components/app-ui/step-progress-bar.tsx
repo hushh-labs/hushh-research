@@ -11,8 +11,8 @@ import { isRefreshing, markVisit, subscribeRefreshing } from "@/lib/progress/ref
  *
  * The screen below already shows its last copy, so a read by itself shows
  * nothing. The line runs one way, left to right, and never bounces.
- * The element stays mounted and costs nothing while it is hidden. Chat, Dashboard,
- * Connect and Feed show the same signal on their header instead, never both.
+ * The element stays mounted and costs nothing while it is hidden. Every screen uses
+ * this line. Only Chat shows the same signal on its header instead, never both.
  */
 export function StepProgressBar() {
   const { isLoading } = useStepProgress();

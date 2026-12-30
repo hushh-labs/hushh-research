@@ -124,7 +124,7 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
     render(<FinanceMoneySummaryCard />);
 
     expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
-    expect(screen.getByTestId("finance-home-money-updating")).toBeTruthy();
+    expect(screen.getByTestId("finance-home-money-basis")).not.toHaveTextContent(/Updating/);
     expect(screen.getByTestId("finance-home-total-value").textContent).toBe("$14,500.00");
 
     act(() => {
@@ -141,13 +141,13 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
         },
       ]);
     });
-    expect(screen.getByTestId("finance-home-money-updating")).toBeTruthy();
+    expect(screen.getByTestId("finance-home-money-basis")).not.toHaveTextContent(/Updating/);
 
     act(() => {
       vi.advanceTimersByTime(850);
     });
 
-    expect(screen.queryByTestId("finance-home-money-updating")).toBeNull();
+    expect(screen.getByTestId("finance-home-money-basis")).not.toHaveTextContent(/Updating/);
     expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
     expect(screen.getByTestId("finance-home-total-value").textContent).toBe("$14,500.00");
   });
@@ -183,12 +183,12 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
 
     render(<FinanceMoneySummaryCard />);
 
-    expect(screen.queryByTestId("finance-home-money-updating")).toBeNull();
+    expect(screen.getByTestId("finance-home-money-basis")).not.toHaveTextContent(/Updating/);
     expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
     expect(screen.getByTestId("finance-home-total-value").textContent).toBe("$52,345.67");
   });
 
-  it("exits loading after 1200ms even for an unflagged USD row while unrelated tickers are cached", () => {
+  it("shows the balance at once for an unflagged USD row while unrelated tickers are cached", () => {
     const portfolio: PortfolioData = {
       account_info: { currency: "USD", statement_period_end: "2026-10-31" },
       account_summary: { ending_value: 8000, cash_balance: 8000 },
@@ -210,12 +210,12 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
     render(<FinanceMoneySummaryCard />);
 
     // USD Sweep has "sweep" in name -> isLiveQuotableHolding is false -> renders immediately without getting stuck.
-    expect(screen.queryByTestId("finance-home-money-updating")).toBeNull();
+    expect(screen.getByTestId("finance-home-money-basis")).not.toHaveTextContent(/Updating/);
     expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
     expect(screen.getByTestId("finance-home-total-value").textContent).toBe("$8,000.00");
   });
 
-  it("exits loading after 1200ms when currency mismatch keeps hasLivePricing false despite cached quotes", () => {
+  it("keeps the statement label when currency mismatch keeps hasLivePricing false despite cached quotes", () => {
     const portfolio: PortfolioData = {
       account_info: { currency: "EUR", statement_period_end: "2026-10-31" },
       account_summary: { ending_value: 5000, cash_balance: 0 },
@@ -237,18 +237,18 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
 
     render(<FinanceMoneySummaryCard />);
 
-    expect(screen.getByTestId("finance-home-money-updating")).toBeTruthy();
+    expect(screen.getByTestId("finance-home-money-basis")).not.toHaveTextContent(/Updating/);
     expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
 
     act(() => {
       vi.advanceTimersByTime(1250);
     });
 
-    expect(screen.queryByTestId("finance-home-money-updating")).toBeNull();
+    expect(screen.getByTestId("finance-home-money-basis")).not.toHaveTextContent(/Updating/);
     expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
   });
 
-  it("transitions immediately from loading to live summary as soon as a holding quote arrives", () => {
+  it("moves from the statement to live prices as soon as a holding quote arrives", () => {
     const portfolio: PortfolioData = {
       account_info: { currency: "USD", statement_period_end: "2026-10-31" },
       account_summary: { ending_value: 19743.17, cash_balance: 12345.68 },
@@ -281,7 +281,7 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
 
     render(<FinanceMoneySummaryCard />);
 
-    expect(screen.getByTestId("finance-home-money-updating")).toBeTruthy();
+    expect(screen.getByTestId("finance-home-money-basis")).not.toHaveTextContent(/Updating/);
     expect(screen.getByTestId("finance-home-total-value").textContent).toBe("$19,743.17");
 
     act(() => {
@@ -298,7 +298,7 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
       ]);
     });
 
-    expect(screen.queryByTestId("finance-home-money-updating")).toBeNull();
+    expect(screen.getByTestId("finance-home-money-basis")).not.toHaveTextContent(/Updating/);
     expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
     expect(screen.getByTestId("finance-home-money-basis").textContent).toBe("Live prices");
     expect(screen.getByTestId("finance-home-total-value").textContent).toBe("$18,428.96");

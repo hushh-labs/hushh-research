@@ -824,8 +824,16 @@ export function KaiMarketPreviewView() {
   const displayLoading = inIndia ? indiaHome.loading : usingLocalPreviewFallback ? false : loading;
   const displayRefreshing = inIndia ? indiaHome.refreshing : usingLocalPreviewFallback ? false : refreshing;
   const displayError = inIndia ? indiaHome.error : usingLocalPreviewFallback ? null : error;
-  const reloadMarket = () =>
-    inIndia ? void indiaHome.refresh({ force: true }) : void loadInsights({ manual: true });
+  // The button spins for the person's own tap. A refresh nobody asked for uses the line at the top.
+  const [asked, setAsked] = useState(false);
+  useEffect(() => { if (!displayRefreshing) setAsked(false); }, [displayRefreshing]);
+  const askedRefresh = asked && displayRefreshing;
+  const reloadMarket = () => {
+    setAsked(true);
+    if (displayRefreshing) return;
+    if (inIndia) void indiaHome.refresh({ force: true });
+    else void loadInsights({ manual: true });
+  };
   const [selectedOverviewMetricId, setSelectedOverviewMetricId] = useState<
     string | null
   >(null);
@@ -1228,8 +1236,8 @@ export function KaiMarketPreviewView() {
                 <SegmentedTabs value={marketRegion} onValueChange={(value) => chooseMarket(value === "IN" ? "IN" : "US")}
                   ariaLabel="Market" variant="filter" className="w-auto"
                   options={[{ value: "US", label: "US" }, { value: "IN", label: "India" }]} />
-                <ShellActionSurface aria-label="Refresh market home" disabled={displayRefreshing} onClick={reloadMarket} className="h-9 w-9">
-                  {displayRefreshing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
+                <ShellActionSurface aria-label="Refresh market home" disabled={askedRefresh} onClick={reloadMarket} className="h-9 w-9">
+                  {askedRefresh ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
                 </ShellActionSurface>
               </div>
             </div>
@@ -1382,7 +1390,7 @@ export function KaiMarketPreviewView() {
   const sections: NativeWorkspaceSurfaceSection[] = [{ key: "market-controls", title: inIndia ? "India markets" : "US markets", rows: [
     { key: "market-region", label: "Market region", choiceStyle: "segmented", choices: (["US", "IN"] as const).map(region => ({ key: region, label: region === "US" ? "US" : "India", selected: marketRegion === region, run: () => chooseMarket(region) })) },
     ...(marketStatus ? [{ key: "status", label: marketStatus.label }] : []),
-    { key: "refresh", label: "Refresh market home", enabled: !displayRefreshing, pending: displayRefreshing, run: reloadMarket },
+    { key: "refresh", label: "Refresh market home", enabled: !askedRefresh, pending: askedRefresh, run: reloadMarket },
   ] }];
   for (let index = 0; index < indexStripItems.length; index += 2) sections.push({ key: `indices:${index}`, ...(index === 0 ? { title: "Index levels in points" } : {}), layout: "tiles", rows: indexStripItems.slice(index, index + 2).map(metric => ({
     key: `index:${metric.id || metric.label}`, label: metric.label,

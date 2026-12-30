@@ -45,6 +45,11 @@ function showNewData(): void {
   setActive(true);
 }
 
+/** For a store outside CacheService: something different just replaced what a person was looking at. */
+export function noteNewData(): void {
+  if (answersVisit()) showNewData();
+}
+
 /** When and how something was read. It says nothing about what is on screen. */
 const CLOCK_FIELD = /(?:^|_)(?:generated|fetched|checked|served|retrieved|refreshed|computed|cached|loaded|evaluated)_?at(?:_ms)?$|^(?:as_?of|server_?time|now|cursor|next_?cursor|request_?id|trace_?id|correlation_?id|etag|cache_?(?:status|hit|age.*))$/i;
 const toSnake = (field: string) => field.replace(/([a-z])([A-Z])/g, "$1_$2");
@@ -71,7 +76,7 @@ export function showsTheSame(left: unknown, right: unknown): boolean {
 }
 
 function onReplaced(key: string, previous: unknown, next: unknown): void {
-  if (isDisplayedCopy(key) && answersVisit() && !showsTheSame(previous, next)) showNewData();
+  if (isDisplayedCopy(key) && !showsTheSame(previous, next)) noteNewData();
 }
 let stopWatching: (() => void) | null = null;
 

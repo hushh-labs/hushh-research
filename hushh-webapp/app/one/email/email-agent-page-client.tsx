@@ -2,7 +2,7 @@
 
 import { NativeEmailWorkspace } from "@/components/gmail/native-email-workspace";
 import { useCallback } from "react";
-import { CheckCircle2, Loader2, Mail } from "@/components/icons";
+import { CheckCircle2, Mail } from "@/components/icons";
 import { useRouter } from "next/navigation";
 
 import { AskOneButton } from "@/components/agent/ask-one-button";
@@ -67,13 +67,6 @@ export function EmailAgentPageClient() {
   const isInitialLoading =
     authLoading ||
     (!hasWarmState && (mailSession ? mailSession.resolving : gmail.loadingStatus));
-  const isLiveSyncing = Boolean(
-    connected &&
-      (mailSession?.revalidating ||
-        mailSession?.briefUpdating ||
-        gmail.syncingRun ||
-        gmail.refreshingStatus),
-  );
   const connectedEmail =
     mailSession?.selected?.email ||
     mailSession?.accounts.find((row) => row.email)?.email ||
@@ -142,16 +135,6 @@ export function EmailAgentPageClient() {
                     </p>
                   </div>
                 </div>
-                {isLiveSyncing ? (
-                  <span
-                    role="status"
-                    data-testid="mail-agent-live-sync-pill"
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent)]/10 px-2.5 py-1 text-xs font-medium text-[color:var(--app-accent)]"
-                  >
-                    <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
-                    <span>Syncing</span>
-                  </span>
-                ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <AskOneButton onClick={openOneForDraft}>

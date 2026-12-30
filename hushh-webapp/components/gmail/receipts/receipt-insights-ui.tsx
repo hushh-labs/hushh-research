@@ -62,8 +62,7 @@ export function useNoticeInsights(rows: readonly RecentReceiptRow[]): NoticeSurf
   const checking = notice?.status === "checking";
   let caption: string | null = null;
   if (checked) {
-    if (checking) caption = "Checking for updates";
-    else if (failed) caption = saved?.checkedAt ? `Couldn’t update. From ${shortDate(saved.checkedAt.slice(0, 10))}.` : "Couldn’t update.";
+    if (failed) caption = saved?.checkedAt ? `Couldn’t update. From ${shortDate(saved.checkedAt.slice(0, 10))}.` : "Couldn’t update.";
     else if (saved?.checkedAt && Date.now() - Date.parse(saved.checkedAt) > 36 * 60 * 60 * 1000) caption = `Checked ${shortDate(saved.checkedAt.slice(0, 10))}`;
   } else if (visibleReceipts.length) {
     caption = checking ? "Checking your mailbox" : failed ? "Couldn’t check your mailbox. From your saved receipts." : "From your saved receipts";

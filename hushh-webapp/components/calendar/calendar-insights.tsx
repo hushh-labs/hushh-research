@@ -503,7 +503,6 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
       <SegmentedTabs variant="filter" ariaLabel="Recording and notes filters" value={filter} onValueChange={changeFilter} options={[{ value: "all", label: "All" }, { value: "recording", label: "Recordings" }, { value: "notes", label: "Notes" }]} />
       {filter !== "all" ? <p className={styles.muted}>All meetings remain listed. The {filter === "recording" ? "recording" : "notes"} filter focuses the file detail.</p> : null}
       {searchPending ? <p role="status" className={styles.muted}>Searching meetings…</p> : !library && !error && canRefresh ? <p role="status" className={styles.muted}>Checking meetings…</p> : null}
-      {loading && library ? <p role="status" className={styles.muted}>Checking for updates…</p> : null}
       {errorCard}
       {visibleLimitation(library?.limitations) ? <div role="status" className={styles.muted}><p>{visibleLimitation(library?.limitations)}</p>{library?.meeting_file_access === "missing" && onAllowMeetingFiles ? <CalendarCompactAction onClick={() => onAllowMeetingFiles(account.account_id, returnContext())}>Allow recording and notes access</CalendarCompactAction> : null}</div> : library && !library.limitations.length && !library.complete && !library.next_cursor ? <p role="status" className={styles.muted}>This check is incomplete. Refresh to try again.</p> : null}
       {library ? <p role="status" className={styles.muted}>
@@ -569,7 +568,6 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
       })) }] });
     const statusRows: CalendarNativeRow[] = [{ key: "library-scope", label: "Every timed meeting on this day, with file access checked separately." }];
     if (library) statusRows.push({ key: "library-count", label: `${query ? "Search results: " : ""}${library.meetings.length} meetings loaded · ${availableMeetings.length} Available · ${unavailableMeetings.length} Not available yet.`, detail: !library.calendar_complete ? "Calendar coverage is incomplete; totals reflect loaded meetings only." : undefined });
-    if (loading && library) statusRows.push({ key: "checking", label: "Checking for updates…", pending: true });
     if (filter !== "all") statusRows.push({ key: "filter-detail", label: `All meetings remain listed. The ${filter === "recording" ? "recording" : "notes"} filter focuses the file detail.` });
     if (library?.limitations.length) statusRows.push({ key: "limitations", label: limitationText[library.limitations[0] || ""] || "Some meeting files could not be checked." });
     else if (library && !library.complete && !library.next_cursor) statusRows.push({ key: "incomplete", label: "This check is incomplete. Refresh to try again." });

@@ -120,10 +120,7 @@ function ModelSection({ error, connectionMessage, onRetry, ...list }: Parameters
 }) {
   return (
     <>
-      <div className="flex min-h-8 items-center justify-between px-2">
-        <p className="text-xs font-medium">Models on {list.machine}</p>
-        {list.loading && list.catalog?.models.length ? <Loader2 className="size-3 animate-spin text-muted-foreground" aria-label="Checking for changes" /> : null}
-      </div>
+      <p className="flex min-h-8 items-center px-2 text-xs font-medium">Models on {list.machine}</p>
       <ModelList {...list} />
       {connectionMessage ? <p className="px-2 py-2 text-xs leading-5 text-muted-foreground" role="status">{connectionMessage}</p> : null}
       {error ? <p className="px-2 py-2 text-xs leading-5 text-muted-foreground" role="status">{error}</p> : null}

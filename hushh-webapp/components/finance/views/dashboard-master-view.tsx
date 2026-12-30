@@ -805,9 +805,7 @@ export function DashboardMasterView({
     }).format(new Date(rawDate));
   }, [displayedPortfolio?.account_info?.statement_period_end]);
 
-  const pricingBasisLabel = isPortfolioLiveQuotesSettling
-    ? "Updating live prices…"
-    : livePortfolioValuation.isFullyLive
+  const pricingBasisLabel = livePortfolioValuation.isFullyLive
       ? "Live prices"
       : livePortfolioValuation.hasLivePricing
         ? `Live (${livePortfolioValuation.livePricedCount}/${livePortfolioValuation.quotableCount}) · ${statementDateShort ? `Statement ${statementDateShort}` : "Statement"}`
@@ -2340,11 +2338,7 @@ export function DashboardMasterView({
           </p>
         </details>
       ) : null;
-    const balanceDate = isPortfolioLiveQuotesSettling
-      ? activeSource === "plaid"
-        ? <>Updating live prices… · <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} /></>
-        : `Updating live prices… · ${statementBalanceDate}`
-      : activeSource === "plaid"
+    const balanceDate = activeSource === "plaid"
         ? isLiveRepriced
           ? <><span className="block">{mixedLiveNote} · <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} /></span>{liveReconciliationSummary}</>
           : <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} />
