@@ -745,13 +745,15 @@ for (const width of [390, 820, 1200]) {
         await expect(artwork).toBeVisible();
         await expect(artwork).toHaveCSS("pointer-events", "none");
         await expect(heroBanner.locator("img, image")).toHaveCount(0);
-        // Read both edges in one frame while the tab is sliding into place.
-        const overlap = await heroBanner.evaluate(element => {
-          const art = element.querySelector('svg[viewBox="0 0 360 200"]')!.parentElement!;
-          const text = element.querySelector("[data-calendar-summary]")!;
-          return art.getBoundingClientRect().right - text.getBoundingClientRect().left;
+        // Measure in a single frame while the tab slides into place.
+        const gaps = await artwork.evaluate(svg => {
+          const banner = svg.closest("[data-calendar-hero-banner]")!;
+          const frame = banner.getBoundingClientRect();
+          const art = svg.getBoundingClientRect();
+          const text = banner.querySelector("[data-calendar-summary]")!.getBoundingClientRect();
+          return [art.left - frame.left, art.top - frame.top, frame.bottom - art.bottom, text.left - art.right];
         });
-        expect(overlap).toBeLessThanOrEqual(2);
+        expect(Math.min(...gaps), "Full drawing fits beside the summary").toBeGreaterThan(0);
         await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`banner-${tab}-${width}-${dark}.png`) });
         if (tab !== "Schedule") continue;
         const hero = (await heroBanner.boundingBox())!;
