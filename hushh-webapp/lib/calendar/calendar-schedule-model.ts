@@ -257,9 +257,16 @@ export function seriesKey(event: Pick<CalendarEventSummary, "account_id" | "cale
   return event.recurring_event_id ? [event.account_id || "default", event.calendar_id || "primary", event.recurring_event_id].join("\u001f") : null;
 }
 
+/** One meeting's name on every connected account it is on. A private agent names it `occurrence_ref`. */
+export function sharedOccurrenceKey(event: CalendarEventSummary): string {
+  const shared = event.occurrence_ref || event.ical_uid;
+  const interval = eventInterval(event);
+  return shared && interval ? `${shared}\u001f${interval.start}` : occurrenceKey(event);
+}
+
 /**
  * An inactive copy must not hide a live meeting on another account. Within each group keep
- * the organizer's copy. A private agent names the shared occurrence `occurrence_ref`.
+ * the organizer's copy.
  */
 export function dedupeOccurrences(events: CalendarEventSummary[]): CalendarEventSummary[] {
   const priority = (event: CalendarEventSummary) => {
@@ -270,8 +277,7 @@ export function dedupeOccurrences(events: CalendarEventSummary[]): CalendarEvent
   };
   const once = new Map<string, CalendarEventSummary>();
   for (const event of events) {
-    const shared = event.occurrence_ref || event.ical_uid;
-    const key = shared && eventInterval(event) ? `${shared}\u001f${eventInterval(event)!.start}` : occurrenceKey(event);
+    const key = sharedOccurrenceKey(event);
     const held = once.get(key);
     if (!held || priority(event) > priority(held)) once.set(key, event);
   }

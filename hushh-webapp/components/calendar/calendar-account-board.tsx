@@ -59,7 +59,7 @@ import type { ScheduleTaskActions, ScheduleTasks } from "@/lib/calendar/use-sche
 import { prepCandidates, usePrepSourcesState } from "./use-schedule-prep";
 import { useFocusBlockState, useScheduleBrief } from "./use-schedule-brief";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
-import { dayBounds, dedupeOccurrences, eventInterval, monthGrid, occurrenceKey, shiftDate, weekStart, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
+import { dayBounds, dedupeOccurrences, eventInterval, isBusyMeeting, monthGrid, occurrenceKey, sharedOccurrenceKey, shiftDate, weekStart, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
 import { CalendarBookingDialog, type BookingOpening } from "./calendar-booking-dialog";
 import { CalendarFollowupsService, type FollowupRequest } from "@/lib/services/calendar-followups-service";
 import { calendarJoinHref } from "./calendar-join-link";
@@ -608,17 +608,27 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     notifyCalendarChanged(userId);
     setRevision(value => value + 1);
   };
-  /** One meeting leaves the day: the owner's own is cancelled, anyone else's is declined. */
+  /** The same meeting on every calendar in view. Answering one copy would leave the others, and their overlap, behind. */
+  const copiesOf = (event: CalendarEventSummary) => {
+    const others = scopeAccounts(board, scope).flatMap(account => account.events).filter(item => occurrenceKey(item) !== occurrenceKey(event) &&
+      sharedOccurrenceKey(item) === sharedOccurrenceKey(event) && isBusyMeeting(item, item.account_email));
+    return [event, ...others];
+  };
+  /** One meeting leaves the day: the owner's own is cancelled, anyone else's is declined on each calendar it is on. */
   const dropMeeting = async (event: CalendarEventSummary, reason: string) => {
-    const target = targetOf(event);
-    const outcome = await removeMeeting(target, reason);
-    if (outcome === "declined") showReply(event, "declined");
-    else {
+    const copies = copiesOf(event);
+    if (ownsMeeting(event, targetOf(event).accountEmail)) {
+      const outcome = await removeMeeting(targetOf(event), reason);
       setSnapshot(previous => previous.key !== viewKey || !previous.value ? previous
-        : { ...previous, value: applyConfirmedChange(previous.value, { action: "cancel", accountId: target.accountId, event }) });
-      rememberMeetings(userId, [], [occurrenceKey(event)]);
+        : { ...previous, value: copies.reduce((day, copy) => applyConfirmedChange(day, { action: "cancel", accountId: targetOf(copy).accountId, event: copy }), previous.value) });
+      rememberMeetings(userId, [], copies.map(occurrenceKey));
+      return outcome;
     }
-    return outcome;
+    for (const copy of copies) {
+      await removeMeeting(targetOf(copy), reason);
+      showReply(copy, "declined");
+    }
+    return "declined" as const;
   };
   const changeFailed = (failure: unknown, done: readonly string[] = []) => morphyToast.error(
     [...done.map(line => `${line}.`), userSafeToastErrorMessage(failure, "Calendar couldn't be changed. Try again.")].join(" "),
@@ -660,7 +670,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     }
   };
   /** What the timeline may remove: a meeting still ahead that the owner organises or was invited to. */
-  const canRemove = (event: CalendarEventSummary) => {
+  const canRemove = (event: CalendarEventSummary) => ownsMeeting(event, targetOf(event).accountEmail) ? canRemoveCopy(event) : copiesOf(event).every(canRemoveCopy);
+  const canRemoveCopy = (event: CalendarEventSummary) => {
     const { accountEmail } = targetOf(event);
     return Boolean(event.id && event.start?.dateTime) && !isCalendarEventEnded(event, now, zone) && event.status !== "cancelled" &&
       (ownsMeeting(event, accountEmail) || (event.can_decline === true && canReplyToInvitation(calendarResponse(event, accountEmail), "declined")));
@@ -696,7 +707,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
             {(() => {
               const clash = overlapClusters(scheduleEvents.filter(event => (eventInterval(event)?.end ?? 0) > now)).find(group => group.some(event => eventIdentity(event) === identity(selected)));
               return clash && live ? <div className={styles.overlapDetail}>
-                <CalendarOverlapCard events={clash} zone={zone} disabled={actionBusy || busy} canRemove={canRemove} onKeep={async (kept, others) => { await keepMeeting(kept, others); close(); }} />
+                <CalendarOverlapCard userId={userId} events={clash} zone={zone} now={now} disabled={actionBusy || busy} canRemove={canRemove} onKeep={async (kept, others) => { await keepMeeting(kept, others); close(); }} />
                 {overlaps.length && board?.conflicts_complete && !error ? <CalendarCompactAction disabled={actionBusy || busy} onClick={() => setResolving(true)}>Decline with a note</CalendarCompactAction> : null}
               </div> : null;
             })()}
@@ -715,7 +726,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     {detailBody}
   </CalendarMeetingInspector> : null;
 
-  const scheduleView = <CalendarScheduleView date={date} today={today} zone={zone} now={now} period={period} disabled={busy || actionBusy}
+  const scheduleView = <CalendarScheduleView userId={userId} date={date} today={today} zone={zone} now={now} period={period} disabled={busy || actionBusy}
     onPeriod={next => { setPeriod(next); if (next === "free" && date < today) setDate(today); }} onDate={setDate}
     scope={scope} onScope={setScope} status={status} accounts={status.accounts || []}
     board={board} live={live} addDisabled={!connectionLive} loading={loading} error={error} onRetry={() => setRevision(value => value + 1)}

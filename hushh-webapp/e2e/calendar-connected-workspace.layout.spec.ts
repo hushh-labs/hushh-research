@@ -120,10 +120,15 @@ test("the Calendar navigation strip keeps its height on every tab", async ({ pag
 });
 
 for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, theme: "dark" }, { width: 1280, theme: "light" }, { width: 1280, theme: "dark" }]) {
-  test(`Keep asks first and free time starts with weekday hours at ${width}px ${theme}`, async ({ page }, testInfo) => {
+  test(`Attend both is remembered, Keep only this asks first, and free time starts with weekday hours at ${width}px ${theme}`, async ({ page }, testInfo) => {
     const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, true);
     if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
-    const keep = page.locator("[data-calendar-clash] li").getByRole("button", { name: /^Keep / }).first();
+    const clash = page.locator("[data-calendar-clash]").first();
+    await clash.getByRole("button", { name: /^(Attend both|Keep both|Keep all)$/ }).click();
+    await expect(clash.getByRole("button", { name: "Undo" })).toBeFocused();
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`attending-${width}-${theme}.png`) });
+    await clash.getByRole("button", { name: "Undo" }).click();
+    const keep = page.locator("[data-calendar-clash] li").getByRole("button", { name: /^Keep only this/ }).first();
     await keep.click();
     const question = page.getByRole("alertdialog");
     await expect(question).toContainText(/will be (declined|cancelled)/);

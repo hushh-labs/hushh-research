@@ -1325,8 +1325,8 @@ describe("three-account Calendar board", () => {
       mocks.readBrief.mockReturnValue(new Promise(() => {}));
       render(page());
       expect(await screen.findByRole("button", { name: /^Planning review/ })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Keep Planning review" })).toBeEnabled();
-      expect(screen.getByRole("button", { name: "Keep Client call" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Keep only this: Planning review" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Keep only this: Client call" })).toBeEnabled();
       expect(screen.queryByText("Reading your day…")).toBeNull();
     });
 
@@ -1334,10 +1334,28 @@ describe("three-account Calendar board", () => {
       const remove = vi.spyOn(replies, "removeMeeting").mockResolvedValue("declined");
       try {
         render(page());
-        fireEvent.click(await screen.findByRole("button", { name: "Keep Planning review" }));
-        fireEvent.click(await screen.findByRole("button", { name: "Keep this one" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Keep only this: Planning review" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Keep only this" }));
         expect(await screen.findByText(/Kept Planning review; Client call declined/)).toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+      } finally {
+        remove.mockRestore();
+      }
+    });
+
+    it("declines a meeting on every calendar it is on, so its overlap does not come back", async () => {
+      const both = { ...meetingB, ical_uid: "client-call" };
+      mocks.boardDay.mockImplementation(async ({ date: day, timeZone }: { date: string; timeZone: string }) => ({ ...board, date: day, time_zone: timeZone,
+        accounts: board.accounts.map(account => account.account_id === "second" ? { ...account, events: [both] }
+          : account.account_id === "third" ? { ...account, events: [{ ...both, id: "copy", account_id: "third", account_email: "third@example.com",
+            attendees: [{ email: "third@example.com", self: true, response_status: "needsAction" }] }] } : account) }));
+      const remove = vi.spyOn(replies, "removeMeeting").mockResolvedValue("declined");
+      try {
+        render(page());
+        fireEvent.click(await screen.findByRole("button", { name: "Keep only this: Planning review" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Keep only this" }));
+        await screen.findByText(/Kept Planning review; Client call declined/);
+        expect(remove.mock.calls.map(([target]) => [target.accountId, target.event.id])).toEqual([["second", "two"], ["third", "copy"]]);
       } finally {
         remove.mockRestore();
       }

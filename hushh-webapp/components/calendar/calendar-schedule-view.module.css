@@ -173,7 +173,6 @@
 .briefSign span { white-space: nowrap; }
 .clashConfirmation { display: flex; align-items: center; justify-content: space-between; gap: .5rem .75rem; flex-wrap: wrap; margin-top: .45rem; padding: .6rem .8rem; border: 1px solid color-mix(in srgb, var(--s-live) 28%, transparent); border-radius: 12px; background: var(--s-live-bg); color: var(--s-live); font-size: 13px; line-height: 19px; font-weight: 500; }
 .clashConfirmActions { display: inline-flex; align-items: center; gap: .5rem; }
-.clashUndoBtn { min-height: 36px; padding: 0 .75rem; border: 1px solid color-mix(in srgb, var(--s-live) 36%, transparent); border-radius: 999px; background: var(--s-paper); color: var(--s-live); font-size: 12px; font-weight: 600; cursor: pointer; }
 .clashDismissBtn { min-height: 36px; padding: 0 .5rem; border: 0; background: transparent; color: var(--s-live); font-size: 12px; font-weight: 600; cursor: pointer; }
 .topics { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .2rem; }
 .topics button { position: relative; isolation: isolate; min-height: 40px; padding: .3rem .62rem; border: 0; background: transparent; color: var(--s-brief-muted); font-size: var(--one-type-label-size); line-height: 20px; font-weight: 550; }
