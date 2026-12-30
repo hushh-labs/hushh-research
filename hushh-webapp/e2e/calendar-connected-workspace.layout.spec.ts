@@ -544,12 +544,6 @@ for (const width of [320, 375, 390, 1440]) {
     await guests.click();
     await expect(guests).toHaveAttribute("aria-expanded", "true");
     await expect(detail.getByText("Organizer", { exact: true })).toBeVisible();
-    const prep = detail.getByRole("button", { name: "Prep brief" });
-    await prep.click();
-    await expect(page.getByRole("dialog")).toHaveCount(1);
-    await expect(detail.getByLabel("Invitation prep brief")).toBeVisible();
-    await prep.click();
-    await expect(detail.getByLabel("Invitation prep brief")).toHaveCount(0);
     await detail.getByRole("button", { name: "Close", exact: true }).click();
     // Offer another time is one screen: suggested times, date and time, who is free, the day, and one button at the bottom.
     await card.getByRole("button", { name: /^Offer / }).click();
@@ -766,26 +760,10 @@ for (const width of [390, 820, 1200]) {
         await expect(page.getByRole("group", { name: "Meeting length" })).toBeVisible();
         await page.getByRole("button", { name: /^QA Design Review/ }).click();
         const dialog = page.getByRole("dialog");
-        const brief = dialog.getByRole("button", { name: "Prep brief" });
-        await expect(brief).toHaveAttribute("aria-expanded", "false");
-        await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath(`details-${width}-${dark}.png`) });
-        await brief.click();
         await expect(dialog).toHaveCount(1);
-        await expect(brief).toHaveAttribute("aria-expanded", "true");
-        await expect(dialog.getByLabel("Meeting brief")).toBeVisible();
         await expect(dialog.locator("[data-meeting-day]")).toHaveAttribute("data-meeting-day", "14");
-        const deeper = dialog.getByRole("button", { name: "Ask One for deeper brief" });
-        await deeper.scrollIntoViewIfNeeded();
-        const offset = await deeper.evaluate(button => {
-          const frame = button.closest('[role="dialog"]')!.getBoundingClientRect();
-          const action = button.getBoundingClientRect();
-          return Math.abs(action.x + action.width / 2 - frame.x - frame.width / 2);
-        });
-        expect(offset).toBeLessThanOrEqual(2);
         await expect(dialog.getByRole("button", { name: /connect|allow access/i })).toHaveCount(0);
-        await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath(`brief-${width}-${dark}.png`) });
-        await brief.click();
-        await expect(dialog.getByLabel("Meeting brief")).toBeHidden();
+        await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath(`details-${width}-${dark}.png`) });
         await dialog.getByRole("button", { name: "Close meeting details" }).click();
         await expect(dialog).toHaveCount(0);
         // SwipeViews retains the Schedule pane between theme passes.

@@ -702,8 +702,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
             </>}
           </> : null;
   const inspectorNode = tab === "board" && selected && selectedEvent && selectedAccount ? <CalendarMeetingInspector key={identity(selected) + accountGeneration} userId={userId} getVaultOwnerToken={getVaultOwnerToken} event={selectedEvent} account={selectedAccount}
-    zone={zone} now={now} board={board} range={range} people={people}
-    followups={scheduleTasks.followups} taskActions={taskActions} privateOwner={privateOwner} getIdToken={getIdToken} onChat={prompt => onChat(prompt)}
+    zone={zone} now={now} board={board} people={people}
+    followups={scheduleTasks.followups} taskActions={taskActions} privateOwner={privateOwner} getIdToken={getIdToken}
     disabled={busy || actionBusy || !live} resolving={resolving} readDay={readDay}
     onClose={() => { close(); requestAnimationFrame(() => trigger.current?.focus()); }}
     onReviewMove={(slot, button) => changeMeeting(selectedEvent, "reschedule", button, { slot })}

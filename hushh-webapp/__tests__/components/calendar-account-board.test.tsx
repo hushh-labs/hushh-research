@@ -17,7 +17,7 @@ import { CacheService } from "@/lib/services/cache-service";
 import { forgetCalendarCopies, invalidateScheduleSnapshots } from "@/lib/calendar/calendar-schedule-resource";
 
 const mocks = vi.hoisted(() => ({
-  readMeetingMail: vi.fn(), readActivity: vi.fn(), readRange: vi.fn(), readLibrary: vi.fn(), readBrief: vi.fn(), readWorkspace: vi.fn(), fileStates: { notes: "unavailable", recording: "unavailable" } as { notes: string; recording: string },
+  readActivity: vi.fn(), readRange: vi.fn(), readLibrary: vi.fn(), readBrief: vi.fn(), readWorkspace: vi.fn(), fileStates: { notes: "unavailable", recording: "unavailable" } as { notes: string; recording: string },
   taskActions: { recordFocusBlock: vi.fn(), trackFollowup: vi.fn(), completeFollowup: vi.fn() },
   boardDay: vi.fn(), reviewBoardBooking: vi.fn(), executeProposal: vi.fn(), reviewWorkspaceConflict: vi.fn(), confirmWorkspaceConflict: vi.fn(),
   reviewWorkspaceAttendance: vi.fn(), confirmWorkspaceAttendance: vi.fn(),
@@ -51,7 +51,6 @@ vi.mock("@/lib/services/google-calendar-service", async importOriginal => ({
   },
 }));
 vi.mock("@/lib/one/connector-custody", () => ({ sessionUsesPrivateConnectorCustody: async () => false, knownConnectorCustody: () => mocks.privateOwner, ownerUsesPrivateConnectorCustody: async () => false, hasPrivateConnectorCustody: () => false, rememberPrivateConnectorCustody: vi.fn() }));
-vi.mock("@/lib/calendar/calendar-meeting-mail", () => ({ readMeetingMail: mocks.readMeetingMail }));
 vi.mock("@/lib/calendar/calendar-schedule-reads", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/calendar/calendar-schedule-reads")>(), readScheduleRange: mocks.readRange, readScheduleBrief: mocks.readBrief, readMeetingWorkspace: mocks.readWorkspace }));
 vi.mock("@/components/calendar/calendar-meeting-files", async importOriginal => ({ ...await importOriginal<typeof import("@/components/calendar/calendar-meeting-files")>(), readLibrary: mocks.readLibrary, CalendarMeetingFiles: ({ onFiles }: { onFiles?: (files: { notes: string; recording: string; done: boolean }) => void }) => { useEffect(() => { onFiles?.({ ...mocks.fileStates, done: true }); }, [onFiles]); return <div data-testid="meeting-files" />; } }));
 vi.mock("@/lib/perf/use-periodic-task", () => ({ usePeriodicTask: vi.fn(), useCoarseClock: () => Date.now() }));
@@ -176,7 +175,6 @@ describe("three-account Calendar board", () => {
     mocks.nativeEnabled = false;
     mocks.mailSession.mockReset();
     mocks.privateOwner = false;
-    mocks.readMeetingMail.mockResolvedValue([]);
     mocks.openBrowser.mockResolvedValue(undefined);
     mocks.boardDay.mockImplementation(async ({ date, timeZone }: { date: string; timeZone: string }) => ({ ...board, date, time_zone: timeZone }));
     mocks.readRange.mockImplementation(async ({ startDate, endDate, timeZone }: { startDate: string; endDate: string; timeZone: string }) => ({ start_date: startDate, end_date: endDate, time_zone: timeZone, complete: true, checked_at: board.checked_at,
@@ -1025,7 +1023,12 @@ describe("three-account Calendar board", () => {
       await waitFor(() => expect(finish).toBeDefined());
       fireEvent.click(trigger);
       const yes = await screen.findByRole("radio", { name: "Yes" });
-      await act(async () => { fireEvent.click(yes); });
+      fireEvent.click(yes);
+      expect(save).not.toHaveBeenCalled();
+      const send = screen.getByRole("button", { name: "Send" });
+      const noteField = screen.queryByLabelText("Note to the organiser");
+      if (noteField) fireEvent.change(noteField, { target: { value: "" } });
+      await act(async () => { fireEvent.click(send); });
       expect(save).toHaveBeenCalledOnce();
       await act(async () => { finish(board); });
       expect(screen.getByRole("radio", { name: "Yes" })).toHaveAttribute("aria-checked", "true");
@@ -1255,7 +1258,6 @@ describe("three-account Calendar board", () => {
     expect(within(dialog).getAllByText(/default@example\.com/).length).toBeGreaterThanOrEqual(1);
     expect(within(dialog).getByText(/guests?/)).toBeInTheDocument();
     expect(within(dialog).getByText("Reminder")).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Prep brief" })).toBeInTheDocument();
     const join = within(dialog).getByRole("link", { name: "Join with Google Meet" });
     expect(join).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=default%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Ddefault%2540example.com");
     expect(dialog.querySelector("[data-calendar-inspector]")).toContainElement(join);
@@ -1432,7 +1434,7 @@ describe("three-account Calendar board", () => {
       });
     });
 
-    it("reads Mail and verified notes only after the brief is opened in the compact inspector", async () => {
+    it("never reads Mail or meeting notes from the meeting window", async () => {
       const recurring = { ...meetingA, recurring_event_id: "growth-sync", can_manage: true,
         description: 'Review<br><br><a href="https://example.com">costs &amp; dates</a>' };
       mocks.boardDay.mockImplementation(async ({ date: day, timeZone }: { date: string; timeZone: string }) => ({ ...board, date: day, time_zone: timeZone, conflicts: [], accounts: [{ ...board.accounts[0], events: [recurring] }] }));
@@ -1450,19 +1452,7 @@ describe("three-account Calendar board", () => {
         expect(screen.queryByText("Calendar could not complete this request.")).toBeNull();
         expect(mocks.readWorkspace).not.toHaveBeenCalled();
       }
-      expect(mocks.readMeetingMail).not.toHaveBeenCalled();
-      mocks.readMeetingMail.mockResolvedValue([{ subject: "Planning changes", sender: "Organizer" }]);
-      mocks.readWorkspace.mockResolvedValue({ original: { text: "Bring the updated schedule." } });
-      fireEvent.click(within(inspector).getByRole("button", { name: "Prep brief" }));
-      expect(within(inspector).getByText("Review costs & dates")).toBeInTheDocument();
-      expect(await within(inspector).findByText(/Planning changes/)).toBeInTheDocument();
-      expect(mocks.readMeetingMail).toHaveBeenCalledWith(expect.objectContaining({
-        accountEmail: "default@example.com", title: "Planning review", organizer: "organizer-one@example.com",
-      }));
-      expect(await within(inspector).findByText(/Bring the updated schedule/)).toBeInTheDocument();
-      expect(mocks.readWorkspace).toHaveBeenCalledWith(expect.objectContaining({
-        current: expect.objectContaining({ accountId: "default", occurrenceId: row.occurrence_id, expectedGrant: row.grant_id }),
-      }));
+      expect(within(inspector).queryByRole("button", { name: "Prep brief" })).toBeNull();
       expect(within(inspector).getByRole("heading", { name: "Planning review" })).toBeInTheDocument();
     });
   });
@@ -1516,8 +1506,6 @@ describe("three-account Calendar board", () => {
         expect(within(dialog).getByRole("button", { name: "Edit Planning review" })).toBeInTheDocument();
         expect(within(dialog).getByRole("button", { name: "Cancel Planning review" })).toBeInTheDocument();
         expect(within(dialog).getByRole("button", { name: "Move Planning review" })).toBeInTheDocument();
-        expect(within(dialog).getByRole("button", { name: "Prep brief" })).toBeInTheDocument();
-        expect(within(dialog).getByRole("button", { name: "Prep brief" })).toBeInTheDocument();
         fireEvent.click(within(dialog).getByRole("button", { name: "Close meeting details" }));
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       } finally { restore(); }

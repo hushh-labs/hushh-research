@@ -21,7 +21,7 @@ import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { calendarDate, meetingProvider } from "./calendar-schedule-presentation";
 import { MeetingBinIcon } from "./calendar-meeting-icons";
 import {
-  MeetingBriefDisclosure, MeetingCalendar, MeetingCall, MeetingGuests, MeetingHeader, MeetingReplyRow,
+  MeetingCalendar, MeetingCall, MeetingGuests, MeetingHeader, MeetingReplyRow,
 } from "./calendar-meeting-parts";
 import { SeriesScope } from "./calendar-series-scope";
 import presentationStyles from "./calendar-presentation.module.css";
@@ -131,7 +131,6 @@ export function InvitationDetailDialog({
   onOfferTime?: () => void;
   onClose: () => void;
 }) {
-  const [briefOpen, setBriefOpen] = useState(false);
   const span = intervalOf(event.start, event.end);
   const title = event.title?.trim() || "Untitled invitation";
   const when = allDayInvitationLabel(event) || event.next_time || (span ? fullDateTimeLine(span.start, span.end, zone) : "");
@@ -276,13 +275,6 @@ export function InvitationDetailDialog({
                 <button type="button" className={meeting.pillPrimary} disabled={busy} onClick={onOfferTime}>{allDay ? "Offer another day" : "Offer another time"}</button>
               </div>
             ) : null}
-
-            <MeetingBriefDisclosure open={briefOpen} onChange={setBriefOpen} label="Invitation prep brief">
-              <strong>{title}</strong>
-              <p>{when}</p>
-              {guests.length ? <p>Attendees: {guests.map(guest => guest.name).join(", ")}</p> : null}
-              <p>{event.description?.trim() ? `Agenda: ${event.description.trim()}` : "No agenda notes on this invite yet."}</p>
-            </MeetingBriefDisclosure>
           </div>
         </div>
       </DialogContent>
