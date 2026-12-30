@@ -227,6 +227,8 @@ async def create_staged_attachment(
     normalized_mime = normalize_mime_type(mime_type, safe_name)
     lane = classify_attachment_lane(normalized_mime, safe_name)
     file_id = hashlib.sha256(f"{library.owner}:chat-staging:{request_id}".encode()).hexdigest()[:32]
+    if await library.is_tombstoned(file_id):
+        raise FilesRefused("FILES_TOMBSTONED", 410)
     path = library._path(file_id)
     try:
         existing, _ = await library._read(path)
@@ -289,6 +291,8 @@ async def read_attachment_bytes(
 ) -> tuple[dict[str, Any], bytes]:
     """Read and decrypt a ready staged attachment or One Files entry for the owner."""
     safe_id = identifier(file_id)
+    if await library.is_tombstoned(safe_id):
+        raise FilesRefused("FILES_TOMBSTONED", 410)
     entry, _ = await library._read(library._path(safe_id))
     if entry.get("kind") != "file" or entry.get("state") != "ready":
         raise FilesRefused("CHAT_ATTACHMENT_NOT_READY", 409)
@@ -365,6 +369,8 @@ async def promote_staged_attachment(
 ) -> dict[str, Any]:
     """O(1) promotion from 90-day encrypted chat staging into permanent One Files."""
     safe_id = identifier(file_id)
+    if await library.is_tombstoned(safe_id):
+        raise FilesRefused("FILES_TOMBSTONED", 410)
     if target_parent != "root":
         identifier(target_parent)
     await library._parent(target_parent, safe_id)
@@ -417,6 +423,8 @@ async def unpromote_staged_attachment(
 ) -> dict[str, Any]:
     """O(1) undo of Save-to-Files: move a promoted attachment back into 90-day chat staging."""
     safe_id = identifier(file_id)
+    if await library.is_tombstoned(safe_id):
+        raise FilesRefused("FILES_TOMBSTONED", 410)
     path = library._path(safe_id)
     entry, generation = await library._read(path)
     if entry.get("kind") != "file" or entry.get("state") != "ready":
