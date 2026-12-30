@@ -259,7 +259,7 @@ export function useLifecycleEmailPreference(userId: string | null) {
 
   const save = async (
     draft?: LifecycleEmailDraft,
-    options?: { silent?: boolean },
+    options?: { silent?: boolean; keepAliveAfterUnmount?: boolean },
   ): Promise<boolean> => {
     if (!canAct() || action !== scope.action || !visible.value || visible.loading || scope.saving) {
       return false;
@@ -271,13 +271,23 @@ export function useLifecycleEmailPreference(userId: string | null) {
       timeZone: visible.quietHoursDraft ? visible.timeZoneDraft : visible.value.timeZone,
     };
     const attempt = scope.sequence;
+    const savedOwner = scope.owner;
+    const savedUserId = userId;
+    const savedGeneration = generation;
+    const keepAlive = options?.keepAliveAfterUnmount === true;
     const isCurrent = () => current() && scope.sequence === attempt;
+    const isOwnerCurrent = () =>
+      !!savedOwner &&
+      savedOwner.userId === savedUserId &&
+      savedOwner.generation === savedGeneration &&
+      isValidatedAuthSessionOwnerCurrent(savedOwner);
     const native = Capacitor.isNativePlatform();
     const privacy = nativePrivacyObservation();
     const effectCurrent = () => {
       const observed = nativePrivacyObservation();
+      const baseCurrent = keepAlive ? isOwnerCurrent() : isCurrent();
       return (
-        isCurrent() &&
+        baseCurrent &&
         (!native ||
           (observed.epoch === privacy.epoch &&
             observed.state?.generation === privacy.state?.generation &&
@@ -291,7 +301,7 @@ export function useLifecycleEmailPreference(userId: string | null) {
     setSnapshot((s) => ({ ...s, busy: true, error: null, saved: false }));
     try {
       const operation = LifecycleEmailPreferenceService.save(
-        userId!,
+        savedUserId!,
         effectCurrent,
         visible.value,
         nextDraft,
@@ -305,25 +315,28 @@ export function useLifecycleEmailPreference(userId: string | null) {
         });
       }
       const value = await operation;
-      if (isCurrent()) {
-        if (userId && generation !== null) {
-          lifecyclePreferenceWarmCache.set(userId, { generation, value });
+      const stillValid = keepAlive ? isOwnerCurrent() : isCurrent();
+      if (stillValid) {
+        if (savedUserId && savedGeneration !== null) {
+          lifecyclePreferenceWarmCache.set(savedUserId, { generation: savedGeneration, value });
         }
-        setSnapshot((s) => ({
-          ...s,
-          value,
-          actionRemindersDraft: value.actionRemindersEnabled,
-          nudgesAndGuidesDraft: value.nudgesAndGuidesEnabled,
-          quietHoursDraft: value.quietHoursEnabled,
-          timeZoneDraft: value.timeZone,
-          busy: false,
-          saved: true,
-        }));
-        if (userId && generation !== null) {
-          publishLifecyclePreferenceUpdate(scope, userId, generation, value);
+        if (isCurrent()) {
+          setSnapshot((s) => ({
+            ...s,
+            value,
+            actionRemindersDraft: value.actionRemindersEnabled,
+            nudgesAndGuidesDraft: value.nudgesAndGuidesEnabled,
+            quietHoursDraft: value.quietHoursEnabled,
+            timeZoneDraft: value.timeZone,
+            busy: false,
+            saved: true,
+          }));
+        }
+        if (savedUserId && savedGeneration !== null) {
+          publishLifecyclePreferenceUpdate(scope, savedUserId, savedGeneration, value);
         }
       }
-      return true;
+      return stillValid;
     } catch (error) {
       if (isCurrent()) {
         const verificationRequired = error instanceof EmailVerificationRequired;
