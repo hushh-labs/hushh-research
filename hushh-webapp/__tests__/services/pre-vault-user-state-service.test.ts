@@ -73,6 +73,10 @@ describe("account reset fence", () => {
     await PreVaultUserStateService.bootstrapState(userId, { idToken: "synthetic" });
     expect(OneSetupCompletionHintService.isResolved(userId)).toBe(true);
     const { ApiError } = await import("@/lib/services/api-client");
+    const early = deferred<ReturnType<typeof state>>();
+    apiJsonMock.mockReturnValueOnce(early.promise);
+    const reading = PreVaultUserStateService.bootstrapState(userId, { idToken: "synthetic", force: true });
+    await vi.waitFor(() => expect(apiJsonMock).toHaveBeenCalledTimes(2));
     apiJsonMock.mockRejectedValueOnce(
       new ApiError("reset", 409, { detail: { code: "ACCOUNT_RESET_SINCE_READ" } }),
     );
@@ -81,8 +85,14 @@ describe("account reset fence", () => {
         userId, { setupCapabilityIds: ["finance"] }, { idToken: "synthetic" },
       ),
     ).rejects.toThrow("reset");
-    expect(JSON.parse(apiJsonMock.mock.calls[1][1].body).expectedSetupStateUpdatedAt).toBe(10);
+    expect(JSON.parse(apiJsonMock.mock.calls[2][1].body).expectedSetupStateUpdatedAt).toBe(10);
     expect(PreVaultUserStateService.getCachedBootstrapState(userId)).toBeNull();
+    expect(OneSetupCompletionHintService.isResolved(userId)).toBe(false);
+
+    // A read already on its way describes the erased account, so it is asked again.
+    apiJsonMock.mockResolvedValueOnce(state(userId, false, 20));
+    early.resolve(state(userId, true, 10));
+    await expect(reading).resolves.toMatchObject({ setupCompleted: false });
     expect(OneSetupCompletionHintService.isResolved(userId)).toBe(false);
   });
 });

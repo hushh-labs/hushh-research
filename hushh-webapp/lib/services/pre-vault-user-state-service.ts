@@ -2,7 +2,7 @@
 
 import { Capacitor } from "@capacitor/core";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
-import { accountResetGeneration } from "@/lib/services/account-reset-fence";
+import { accountResetGeneration, markAccountReset } from "@/lib/services/account-reset-fence";
 import { apiErrorCode, apiJson } from "@/lib/services/api-client";
 import { AuthService } from "@/lib/services/auth-service";
 import {
@@ -531,7 +531,9 @@ export class PreVaultUserStateService {
     ).catch((error: unknown) => {
       if (apiErrorCode(error) === "ACCOUNT_RESET_SINCE_READ") {
         // Another device reset the account. What this one remembers is erased too.
+        // Reads already on their way describe the erased account, so they are retired.
         // The rest clears in the background: a slow store must not hold the caller.
+        markAccountReset(userId);
         CacheService.getInstance().invalidate(CACHE_KEYS.PRE_VAULT_BOOTSTRAP(userId));
         OneSetupCompletionHintService.clear(userId);
         void import("@/lib/services/user-local-state-service")
