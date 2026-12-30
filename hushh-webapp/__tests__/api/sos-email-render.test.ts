@@ -112,6 +112,18 @@ describe("Save my Soul email", () => {
     }
     expect(withoutFix.text).toContain("SMS (Save My Soul) alert");
   });
+
+  it("renders a unified single-body dark-mode-ready canvas with lowercase hussh footer", () => {
+    const { html } = renderSosEmail(base);
+    expect(html).toContain('class="one-shell"');
+    expect(html).toContain('class="one-footer one-gutter"');
+    expect(html).toContain('<meta name="color-scheme" content="light dark" />');
+    expect(html).toContain("@media (prefers-color-scheme: dark)");
+    expect(html).toContain("[data-ogsc]");
+    expect(html).toContain('hu<span class="one-sig-ssh" style="color:#b8894d;">ssh</span>');
+    expect(html).not.toContain("Hussh");
+    expect(html).not.toContain("one-card-outer");
+  });
 });
 
 describe("Save my Soul email and the age of the position", () => {
