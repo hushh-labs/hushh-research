@@ -54,7 +54,8 @@ export type OverlapConfirmation = {
 export type CalendarScheduleViewProps = {
   date: string; today: string; zone: string; now: number; period: SchedulePeriod; disabled: boolean;
   onPeriod: (period: SchedulePeriod) => void; onDate: (date: string) => void;
-  requests?: ReactNode;
+  /** Meeting requests from Mail, and whether there are any: they share the one From One panel. */
+  requests?: ReactNode; hasRequests?: boolean;
   onAdd?: (trigger: HTMLButtonElement) => void;
   /** Keep one of the meetings that run into each other; the others are declined or cancelled. */
   onKeep?: KeepMeeting;
@@ -105,27 +106,29 @@ function factRows(state: BriefState): BriefItem[] {
 }
 
 /** One reads the day in the background. Nothing is drawn until there is something real to show, so the page never flashes or jumps. */
-function BriefPanel({ state, clashes, confirmation, onDismissConfirmation, selectedKey, onSelect, onAction, busy }: {
-  state: BriefState; clashes: ReactNode[]; confirmation?: OverlapConfirmation | null; onDismissConfirmation?: () => void;
+function BriefPanel({ state, requests, hasRequests, clashes, confirmation, onDismissConfirmation, selectedKey, onSelect, onAction, busy }: {
+  state: BriefState; requests?: ReactNode; hasRequests: boolean; clashes: ReactNode[]; confirmation?: OverlapConfirmation | null; onDismissConfirmation?: () => void;
   selectedKey: string; onSelect: (key: string) => void;
   onAction: (item: BriefItem, trigger: HTMLButtonElement) => void; busy: boolean;
 }) {
   const settled = state.status !== "idle" && state.status !== "loading";
   // A clash is One's to raise, whether or not the day has been read yet.
-  const own = state.status === "ready" || clashes.length > 0 || Boolean(confirmation);
+  const own = state.status === "ready" || hasRequests || clashes.length > 0 || Boolean(confirmation);
   // Clashes have their own cards, so they are never repeated as a finding.
   const items = settled ? (state.status === "ready" ? state.items : factRows(state)).filter(item => !clashes.length || item.action.kind !== "overlap") : [];
-  if (!items.length && !clashes.length && !confirmation) return null;
+  // The requests read their own Mail, so they stay mounted while the panel has nothing to show.
+  const shown = Boolean(hasRequests || items.length || clashes.length || confirmation);
   const selected = items.find(item => item.key === selectedKey) ?? items[0];
-  return <section className={styles.brief} aria-labelledby="schedule-brief-sign" data-source={own ? "one" : "calendar"}>
-    <header className={styles.briefHead}>
+  return <section className={styles.brief} hidden={!shown} aria-labelledby={shown ? "schedule-brief-sign" : undefined} data-source={own ? "one" : "calendar"}>
+    {shown ? <header className={styles.briefHead}>
       {own ? <h2 id="schedule-brief-sign" className={styles.briefSign} aria-label="From One"><span>From</span><HushhMark aria-hidden="true" className="h-5 w-5" /><span>One</span></h2>
         : <h2 id="schedule-brief-sign" className={styles.briefSign}><span>On your calendar</span></h2>}
       {clashes.length > 1 ? <small className={styles.clashCount}>{clashes.length} overlaps</small> : null}
       {items.length > 1 ? <div className={styles.topics} role="group" aria-label="Choose a finding">
         {items.map(item => <button key={item.key} type="button" aria-pressed={item.key === selected?.key} aria-controls="schedule-brief-message" onClick={() => onSelect(item.key)}>{item.topic}</button>)}
       </div> : null}
-    </header>
+    </header> : null}
+    {requests}
     {confirmation ? <div className={styles.clashConfirmation} role="status" aria-live="polite" data-calendar-overlap-confirmation>
       <span>{confirmation.message}</span>
       <span className={styles.clashConfirmActions}>
@@ -335,8 +338,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
         <FreeTimeDisclosure key={`${today}:${props.scope}:${zone}:${period}`}
           available={Boolean(board)} add={addButton} availability={availability} />}
       {period !== "free" && board ? <>
-        {props.requests}
-        <BriefPanel state={props.brief} clashes={clashes} confirmation={activeConfirmation} onDismissConfirmation={dismissConfirmation} selectedKey={selectedTopic} onSelect={key => setTopic({ key: props.briefKey, topic: key })} onAction={props.onBriefAction} busy={props.briefBusy || props.disabled} />
+        <BriefPanel state={props.brief} requests={props.requests} hasRequests={Boolean(props.hasRequests)} clashes={clashes} confirmation={activeConfirmation} onDismissConfirmation={dismissConfirmation} selectedKey={selectedTopic} onSelect={key => setTopic({ key: props.briefKey, topic: key })} onAction={props.onBriefAction} busy={props.briefBusy || props.disabled} />
       </> : null}
     </section>
     <CalendarDateDialog open={picking} onOpenChange={setPicking} value={date} today={today} onSelect={props.onDate} />

@@ -303,6 +303,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const opened = mailRequests?.find(item => item.action.id === mailKey);
   const suggestions = mailRequests?.filter(item => item.meeting) ?? [];
   const [actionBusy, setActionBusy] = useState(false);
+  const [requestsShown, setRequestsShown] = useState(false);
   const mailBusy = busy || !connectionLive || actionBusy || Boolean(booking);
   const privateRequests = suggestions.length ? <ScheduleRequestList busy={mailBusy} key={ownerKey + scope}
     entries={suggestions.map(({ action, person, detail }) => ({
@@ -721,7 +722,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     range={range} rangeError={rangeSnapshot.key === rangeKey ? rangeSnapshot.error : null}
     requests={privateOwner ? privateRequests : <CalendarScheduleRequests key={JSON.stringify([userId, scope, accountGeneration, revision, connectionRevision])}
       userId={userId} accountIds={visibleAccounts.filter(account => account.connected).map(account => account.account_id)}
-      now={now} zone={zone} today={today} getIdToken={getIdToken} reviews={followupBooking} busy={busy || !connectionLive || actionBusy || Boolean(booking)} />}
+      now={now} zone={zone} today={today} getIdToken={getIdToken} reviews={followupBooking} busy={busy || !connectionLive || actionBusy || Boolean(booking)} onShown={setRequestsShown} />}
+    hasRequests={privateOwner ? suggestions.length > 0 : requestsShown}
     brief={brief} briefKey={`${date}:${scope}`} onBriefAction={openBriefAction} briefBusy={Boolean(booking) || actionBusy}
     selectedKey={selected && selectedEvent ? identity(selected) : null}
     onOpenEvent={open} onOpenGroup={(events, button) => open(events[0]!, button)} onOpenOccasion={setOccasionAccountId}

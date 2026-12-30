@@ -165,7 +165,7 @@
 
 /* From One */
 @keyframes briefReveal { from { opacity: 0; transform: translateY(-4px); } }
-.brief { animation: briefReveal 220ms cubic-bezier(.2, .8, .2, 1) both; margin-top: .85rem; min-width: 0; padding: .7rem 1.05rem .9rem; border: 1px solid var(--s-brief-line); border-inline-start: 3px solid var(--s-link); border-radius: 15px; background: var(--s-brief-surface); color: var(--s-brief-ink); }
+.brief { animation: briefReveal 220ms cubic-bezier(.2, .8, .2, 1) both; margin-top: .85rem; min-width: 0; padding: .7rem 1.05rem .9rem; border: 1px solid var(--s-brief-line); border-radius: 15px; background: var(--s-brief-surface); color: var(--s-brief-ink); }
 .briefHead, .briefMessage { display: flex; align-items: center; justify-content: space-between; gap: .35rem .9rem; }
 .briefHead { flex-wrap: wrap; }
 .briefSign { display: inline-flex; align-items: center; gap: .35rem; --foundation-title2-size: var(--one-type-heading-size); --foundation-title2-line: 20px; --foundation-title2-weight: 600; --foundation-title2-tracking: 0; --foundation-title3-size: var(--one-type-heading-size); --foundation-title3-line: 20px; --foundation-title3-weight: 600; --foundation-title3-tracking: 0; --foundation-headline-size: var(--one-type-heading-size); --foundation-headline-line: 20px; --foundation-headline-weight: 600; --foundation-headline-tracking: 0; margin: 0; color: var(--s-link); font-family: var(--font-app-body), Inter, sans-serif; }
@@ -314,9 +314,10 @@
   font-size: 14px; font-weight: 600; color: var(--ins-blue, #0755a8); background: transparent;
 }
 .schedule .addMeeting:hover:not(:disabled) { background: var(--s-wash); }
-.requests { margin-top: 6px; border-radius: 18px; overflow: hidden; background: var(--ins-card); color: var(--ins-ink); font-size: 14px; font-weight: 600; }
+.requests { margin-top: .5rem; border: 1px solid var(--s-brief-line); border-radius: 14px; overflow: hidden; background: var(--ins-card); color: var(--ins-ink); font-size: 14px; font-weight: 600; }
 .requests header, .request { display: flex; align-items: center; gap: 10px; min-height: 44px; padding-inline: 16px; }
-.requests header { font-size: 16px; background: var(--s-brief-surface); color: var(--s-brief-ink); }
+.requests header { flex-wrap: wrap; border-bottom: 1px solid var(--s-brief-line); }
+.request + .request { border-top: 1px solid var(--s-brief-line); }
 .requests header button, .requests .connectMail { font-size: 14px; min-height: 44px; color: var(--ins-blue); margin-left: auto; }
 .requests .connectMail { padding-inline: 16px; }
 .requests small { font-size: 12px; line-height: 18px; color: var(--ins-muted); font-weight: 400; }
@@ -327,7 +328,9 @@
 .request:hover { background: var(--ins-soft); }
 
 .clashCount { font-size: 12px; line-height: 18px; font-weight: 600; opacity: .72; }
-.clashCards { display: grid; gap: 10px; padding: 12px; }
+/* Requests, overlaps and the finding are three separate things, so each keeps clear space above it. */
+.clashCards { display: grid; gap: 12px; margin-top: .5rem; }
+.requests ~ .clashCards, .requests ~ .clashConfirmation, .clashCards ~ .briefMessage, .requests ~ .briefMessage { margin-top: 1rem; }
 .freeBelow { scroll-margin-bottom: calc(var(--app-bottom-inset, 0px) + 96px); }
 
 .meetingLink {

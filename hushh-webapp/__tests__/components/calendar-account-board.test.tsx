@@ -1315,7 +1315,8 @@ describe("three-account Calendar board", () => {
       expect(mocks.readBrief.mock.calls[0]![0].facts.tasks).toHaveLength(1);
     });
 
-    const brief = () => screen.queryByLabelText("From One") ?? screen.queryByRole("heading", { name: /From One|On your calendar/ });
+    /** What One, or the calendar itself, has to say. Mail requests share the panel, so its sign alone says nothing. */
+    const brief = () => document.querySelector("#schedule-brief-message, [data-calendar-clash]");
 
     /** One account and one meeting: nothing overlaps. */
     const calmDay = () => mocks.boardDay.mockImplementation(async ({ date: day, timeZone }: { date: string; timeZone: string }) => ({ ...board, date: day, time_zone: timeZone, accounts: [board.accounts[0]], conflicts: [] }));
