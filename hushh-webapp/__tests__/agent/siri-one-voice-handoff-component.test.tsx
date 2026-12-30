@@ -48,6 +48,7 @@ vi.mock("@/lib/navigation/finance-bottom-chrome-visibility", () => ({
   snapKaiBottomChromeVisible: vi.fn(),
 }));
 
+import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
 import { SiriOneVoiceHandoff } from "@/components/agent/siri-one-voice-handoff";
 import {
   AGENT_CONVERSATION_REQUEST_EVENT,
@@ -109,6 +110,28 @@ describe("SiriOneVoiceHandoff lifecycle", () => {
   afterEach(() => {
     markOwnerUnavailable?.();
     markOwnerUnavailable = null;
+  });
+
+  it("retries a failed native read once on return and explains failure without claiming voice", async () => {
+    mocks.getPendingInvocation.mockRejectedValue(new Error("read failed"));
+    render(<SiriOneVoiceHandoff />);
+    const visibility = (visible: boolean) => {
+      mocks.visible = visible;
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    await act(async () => { visibility(false); });
+    expect(mocks.getPendingInvocation).toHaveBeenCalledTimes(1);
+    expect(useAgentVoiceState.getState().siriNotice).toBeNull();
+    await act(async () => { visibility(true); });
+    expect(useAgentVoiceState.getState().siriNotice).toBe("failed");
+    await act(async () => {
+      visibility(false);
+      visibility(true);
+      markAgentConversationOwnerReady()();
+    });
+    expect(mocks.getPendingInvocation).toHaveBeenCalledTimes(2);
+    expect(mocks.claimInvocation).not.toHaveBeenCalled();
+    expect(mocks.completeInvocation).not.toHaveBeenCalled();
   });
 
   it("routes an authenticated invocation into the existing Agent Bar exactly once", async () => {

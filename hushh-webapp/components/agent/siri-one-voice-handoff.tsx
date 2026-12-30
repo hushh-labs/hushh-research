@@ -56,6 +56,10 @@ export function SiriOneVoiceHandoff(): null {
   );
   const [ownerRevision, setOwnerRevision] = useState(0);
   const [visibilityRevision, setVisibilityRevision] = useState(0);
+  const readRef = useRef<{
+    phase: "reading" | "waiting" | "exhausted";
+    consumedId?: string;
+  } | null>(null);
   const claimingRef = useRef<PendingOneVoiceInvocation | null>(null);
   const claimedRef = useRef<PendingOneVoiceInvocation | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -97,9 +101,21 @@ export function SiriOneVoiceHandoff(): null {
     [clearTimeoutIfNeeded],
   );
 
-  const refreshPending = useCallback(async (consumedId?: string) => {
-    const invocation =
-      await OneVoiceInvocationBridge.getPendingInvocation().catch(() => null);
+  const refreshPending = useCallback(async (consumedId?: string, retry = false) => {
+    if (readRef.current || !OneVoiceInvocationBridge.isSupported()) return;
+    const read = { phase: "reading", consumedId } as const;
+    readRef.current = read;
+    let invocation: PendingOneVoiceInvocation | null;
+    try {
+      invocation = await OneVoiceInvocationBridge.getPendingInvocation();
+    } catch {
+      if (readRef.current !== read) return;
+      readRef.current = { phase: retry ? "exhausted" : "waiting", consumedId };
+      if (retry) useAgentVoiceState.setState({ siriNotice: "failed" });
+      return;
+    }
+    if (readRef.current !== read) return;
+    readRef.current = null;
     if (!invocation || invocation.id === consumedId) return;
     logLifecycle("bridge_ready", invocation);
     setPending((current) => current ?? invocation);
@@ -112,6 +128,7 @@ export function SiriOneVoiceHandoff(): null {
     void refreshPending();
     void OneVoiceInvocationBridge.addAvailabilityListener((invocation) => {
       if (cancelled) return;
+      readRef.current = null;
       logLifecycle("foregrounded", invocation);
       setPending(invocation);
     }).then((handle) => {
@@ -120,6 +137,7 @@ export function SiriOneVoiceHandoff(): null {
     });
     return () => {
       cancelled = true;
+      readRef.current = null;
       void removeListener?.();
     };
   }, [refreshPending]);
@@ -128,6 +146,7 @@ export function SiriOneVoiceHandoff(): null {
   // detaches it, never an ordinary route or voice snapshot update.
   useEffect(() => () => {
     clearTimeoutIfNeeded();
+    if (user?.uid) readRef.current = null;
     claimingRef.current = null;
     const active = claimedRef.current;
     claimedRef.current = null;
@@ -139,12 +158,17 @@ export function SiriOneVoiceHandoff(): null {
 
   useEffect(() => {
     const onVisibilityChange = () => {
+      const read = readRef.current;
+      if (document.visibilityState === "visible" && read?.phase === "waiting") {
+        readRef.current = null;
+        void refreshPending(read.consumedId, true);
+      }
       setVisibilityRevision((current) => current + 1);
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () =>
       document.removeEventListener("visibilitychange", onVisibilityChange);
-  }, []);
+  }, [refreshPending]);
 
   // Vault unlock may resolve a waiting_for_runtime invocation when the
   // oneVoiceContextSnapshot (derived from vaultOwnerToken) becomes available.
@@ -160,7 +184,7 @@ export function SiriOneVoiceHandoff(): null {
   useEffect(() => {
     const onReady = () => {
       setOwnerRevision((current) => current + 1);
-      if (!claimingRef.current) void refreshPending();
+      if (!claimingRef.current && !claimedRef.current) void refreshPending();
     };
     window.addEventListener(AGENT_CONVERSATION_READY_EVENT, onReady);
     return () =>
