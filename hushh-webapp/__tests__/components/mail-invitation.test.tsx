@@ -39,10 +39,10 @@ const answered = (status: string, over: object = {}) => async (_path: string, in
 };
 const sent = () => seen.send.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string).items[0]);
 
-function List({ items }: { items: readonly InboxItem[] }) {
+function List({ items, compact }: { items: readonly InboxItem[]; compact?: boolean }) {
   const { of, act: onAct } = useMailInvitations(items);
   return <>{items.map((item) => <div key={item.source} data-testid={item.subject}>
-    <MailInvitation invitation={of(item)} subject={item.subject} onAct={(wants) => void onAct(item, wants)} />
+    <MailInvitation invitation={of(item)} subject={item.subject} compact={compact} onAct={(wants) => void onAct(item, wants)} />
   </div>)}</>;
 }
 const button = (name: string) => screen.findByRole("button", { name });
@@ -109,6 +109,47 @@ it("answers a series as a whole, and says what a meeting overlaps before it is a
   await waitFor(() => expect(screen.getByRole("group")).not.toHaveAttribute("aria-busy"));
   expect(screen.queryByRole("button")).toBeNull();
   expect(sent()[0]).toMatchObject({ scope: "series", acknowledge_conflicts: true });
+});
+
+it("finds the signed Maybe series behind an unanswered exception and repeated weekly dates", async () => {
+  const series = { mail_ref: hex("a"), recurring_event_id: hex("9") };
+  const maybe = { ...series, response_status: "tentative", series_available: true,
+    conflicts: [{ title: "Sync" }], conflict_summary: "Overlaps Sync" };
+  seen.read.mockImplementation(async () => calendar([
+    event("a", { ...series, series_available: false }),
+    event("b", { ...maybe, id: hex("4") }),
+    event("b", { ...maybe, id: hex("5") }),
+  ]));
+  render(<List compact items={[email(hex("a"), "Standup")]} />);
+  const accept = await button("Accept Standup");
+  expect(screen.getByText("Time conflict")).toHaveAttribute("title", "You said maybe · Overlaps Sync");
+  fireEvent.click(accept);
+  await waitFor(() => expect(screen.getByRole("group")).not.toHaveAttribute("aria-busy"));
+  expect(sent()).toEqual([expect.objectContaining({
+    ref: hex("b"), scope: "series", response: "accepted", acknowledge_conflicts: true,
+  })]);
+});
+
+it("keeps distinct signed series matches read-only", async () => {
+  const maybe = { mail_ref: hex("a"), response_status: "tentative", series_available: true };
+  seen.read.mockImplementation(async () => calendar([
+    event("a", { ...maybe, recurring_event_id: hex("8") }),
+    event("b", { ...maybe, recurring_event_id: hex("9") }),
+  ]));
+  render(<List items={[email(hex("a"), "Standup")]} />);
+  expect(await screen.findByText("You said maybe")).toBeVisible();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(seen.send).not.toHaveBeenCalled();
+});
+
+it("never turns an occurrence-only Maybe into a whole-series reply", async () => {
+  seen.read.mockImplementation(async () => calendar([
+    event("a", { recurring_event_id: hex("9"), series_available: false, response_status: "tentative" }),
+  ]));
+  render(<List items={[email(hex("a"), "Exception")]} />);
+  expect(await screen.findByText("You said maybe")).toBeVisible();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(seen.send).not.toHaveBeenCalled();
 });
 
 it.each([["changed", /changed/], ["failed", /wasn’t saved/], ["unknown", /didn’t confirm/]])("puts the row back to what the calendar has when the answer is %s", async (status, said) => {
