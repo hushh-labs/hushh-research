@@ -1402,9 +1402,14 @@ form.composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px a
 .page .latestControl {
   position: absolute;
   z-index: 3;
-  bottom: max(5.25rem, calc(var(--direct-message-dock-height, 0px) + 0.75rem));
+  bottom: 0.75rem;
   left: auto;
   right: 1.25rem;
+}
+.page[data-direct-message-composer-docked="true"] .latestControl {
+  bottom: max(5.25rem, calc(var(--direct-message-dock-height, 0px) + 0.75rem));
+}
+.latestControl {
   width: max-content;
   max-width: calc(100% - 2rem);
   min-height: var(--messages-control-size);
@@ -3140,7 +3145,7 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   color: #fff;
 }
 
-.page .latestControl {
+.latestControl {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
@@ -3178,6 +3183,7 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   .messageFeedItem article[data-swipe-releasing="true"],
   .swipeReplyBadge,
   .latestControl,
+  .page .latestControl,
   .voiceButton,
   .attachButton,
   .backButton,

@@ -614,7 +614,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }, [isCurrentInbox, inboxFilter, inboxItems, storedInbox?.nextCursor]);
   const { items: filteredItems, pending: filterPending, hydrated: filterHydrated, nextCursor: filterNextCursor, error: filterError,
     refresh: refreshFilteredInbox, loadMore: loadMoreFilteredInbox, forget: forgetFilteredInbox,
-    invalidateFilter: invalidateFilteredInbox, markRemoved: markFilteredMessageRemoved } = useFilteredMessageInbox({
+    invalidateFilter: invalidateFilteredInbox, markRemoved: markFilteredMessageRemoved,
+    patchConversation: patchFilteredInbox } = useFilteredMessageInbox({
     ownerId: userId,
     credentialScope: circleCountScope,
     filter: inboxFilter,
@@ -2131,9 +2132,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       )
     : activeInboxSource;
 
+  const filteredItemsRef = useRef(filteredItems);
+  filteredItemsRef.current = filteredItems;
   const activeInboxConversation = useMemo(
-    () => (activeConversationId ? inboxItems.find((item) => item.id === activeConversationId) ?? null : null),
-    [activeConversationId, inboxItems],
+    () =>
+      activeConversationId
+        ? inboxItems.find((item) => item.id === activeConversationId) ??
+          filteredItems.find((item) => item.id === activeConversationId) ??
+          null
+        : null,
+    [activeConversationId, inboxItems, filteredItems],
   );
   const activeThreadConversation = useMemo(() => {
     if (!thread.conversation) return null;
@@ -2155,10 +2163,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     };
   }, [thread.conversation, activeInboxConversation]);
 
+  const pinArchiveSessionRef = useRef(0);
   const pinArchiveQueueRef = useRef<Map<string, Promise<void>>>(new Map());
   const pinArchiveBaselineRef = useRef<Map<string, { pinnedAt: string | null; archivedAt: string | null }>>(new Map());
+  const pinArchiveFieldGenRef = useRef<Map<string, { pinned: number; archived: number }>>(new Map());
   useEffect(() => {
+    pinArchiveSessionRef.current += 1;
+    pinArchiveQueueRef.current.clear();
     pinArchiveBaselineRef.current.clear();
+    pinArchiveFieldGenRef.current.clear();
   }, [userId]);
 
   const updateChatPreference = useCallback(
@@ -2168,19 +2181,29 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     ) => {
       if (!user || !userId || ownerRef.current !== userId) return Promise.resolve();
       const ownerSnapshot = userId;
+      const session = pinArchiveSessionRef.current;
       const conversationId = conversation.id;
       const isPinnedChange = typeof change.pinned === "boolean";
       const isArchivedChange = typeof change.archived === "boolean";
-      // Derive rollback baseline from the latest confirmed inbox snapshot when idle
+      // Derive rollback baseline from the latest confirmed inbox/filtered snapshot when idle
       // so cross-device updates refreshed via inbox sync are never rolled back to stale state.
       if (!pinArchiveQueueRef.current.has(conversationId)) {
-        const latestConfirmed = inboxRef.current.find((item) => item.id === conversationId) ?? conversation;
+        const latestConfirmed =
+          inboxRef.current.find((item) => item.id === conversationId) ??
+          filteredItemsRef.current.find((item) => item.id === conversationId) ??
+          conversation;
         pinArchiveBaselineRef.current.set(conversationId, {
           pinnedAt: latestConfirmed.pinnedAt ?? null,
           archivedAt: latestConfirmed.archivedAt ?? null,
         });
       }
+      const fieldGens = pinArchiveFieldGenRef.current.get(conversationId) ?? { pinned: 0, archived: 0 };
+      const pinnedGen = isPinnedChange ? ++fieldGens.pinned : fieldGens.pinned;
+      const archivedGen = isArchivedChange ? ++fieldGens.archived : fieldGens.archived;
+      pinArchiveFieldGenRef.current.set(conversationId, fieldGens);
+
       const applyPatch = (patch: { pinnedAt?: string | null; archivedAt?: string | null }) => {
+        if (patch.pinnedAt === undefined && patch.archivedAt === undefined) return;
         setInbox((current) =>
           current && current.ownerId === ownerSnapshot
             ? {
@@ -2189,6 +2212,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               }
             : current,
         );
+        patchFilteredInbox(conversationId, patch);
         setThread((current) =>
           current.conversation?.id === conversationId
             ? { ...current, conversation: { ...current.conversation, ...patch } }
@@ -2200,20 +2224,22 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         ...(isPinnedChange ? { pinnedAt: change.pinned ? optimisticNow : null } : {}),
         ...(isArchivedChange ? { archivedAt: change.archived ? optimisticNow : null } : {}),
       });
+      const isSessionCurrent = () =>
+        ownerRef.current === ownerSnapshot && pinArchiveSessionRef.current === session;
       const previous = pinArchiveQueueRef.current.get(conversationId) ?? Promise.resolve();
       const next = previous
         .catch(() => undefined)
         .then(async () => {
-          if (ownerRef.current !== ownerSnapshot) return;
+          if (!isSessionCurrent()) return;
           try {
             const idToken = await user.getIdToken();
-            if (ownerRef.current !== ownerSnapshot) return;
+            if (!isSessionCurrent()) return;
             const saved = await DirectMessagesService.updateConversationPreferences({
               idToken,
               conversationId,
               ...change,
             });
-            if (ownerRef.current !== ownerSnapshot) return;
+            if (!isSessionCurrent()) return;
             const baseline = pinArchiveBaselineRef.current.get(conversationId);
             if (baseline) {
               pinArchiveBaselineRef.current.set(conversationId, {
@@ -2221,18 +2247,22 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 archivedAt: isArchivedChange ? saved.archivedAt : baseline.archivedAt,
               });
             }
+            const latestGens = pinArchiveFieldGenRef.current.get(conversationId);
             applyPatch({
-              ...(isPinnedChange ? { pinnedAt: saved.pinnedAt } : {}),
-              ...(isArchivedChange ? { archivedAt: saved.archivedAt } : {}),
+              ...(isPinnedChange && latestGens?.pinned === pinnedGen ? { pinnedAt: saved.pinnedAt } : {}),
+              ...(isArchivedChange && latestGens?.archived === archivedGen ? { archivedAt: saved.archivedAt } : {}),
             });
-            if (isFilteredInbox) void refreshFilteredInbox();
+            if (isFilteredInbox && (!latestGens || (latestGens.pinned === pinnedGen && latestGens.archived === archivedGen))) {
+              void refreshFilteredInbox();
+            }
             CacheSyncService.onDirectMessagesMutated(ownerSnapshot);
           } catch (error) {
-            if (ownerRef.current !== ownerSnapshot) return;
+            if (!isSessionCurrent()) return;
             const baseline = pinArchiveBaselineRef.current.get(conversationId);
+            const latestGens = pinArchiveFieldGenRef.current.get(conversationId);
             applyPatch({
-              ...(isPinnedChange ? { pinnedAt: baseline?.pinnedAt ?? null } : {}),
-              ...(isArchivedChange ? { archivedAt: baseline?.archivedAt ?? null } : {}),
+              ...(isPinnedChange && latestGens?.pinned === pinnedGen ? { pinnedAt: baseline?.pinnedAt ?? null } : {}),
+              ...(isArchivedChange && latestGens?.archived === archivedGen ? { archivedAt: baseline?.archivedAt ?? null } : {}),
             });
             morphyToast.error(
               error instanceof Error ? error.message : "Could not update chat setting.",
@@ -2240,15 +2270,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           }
         })
         .finally(() => {
-          if (pinArchiveQueueRef.current.get(conversationId) === next) {
+          if (pinArchiveSessionRef.current === session && pinArchiveQueueRef.current.get(conversationId) === next) {
             pinArchiveQueueRef.current.delete(conversationId);
             pinArchiveBaselineRef.current.delete(conversationId);
+            pinArchiveFieldGenRef.current.delete(conversationId);
           }
         });
       pinArchiveQueueRef.current.set(conversationId, next);
       return next;
     },
-    [isFilteredInbox, refreshFilteredInbox, user, userId],
+    [isFilteredInbox, patchFilteredInbox, refreshFilteredInbox, user, userId],
   );
   const chatPeople = useMemo(
     () =>
