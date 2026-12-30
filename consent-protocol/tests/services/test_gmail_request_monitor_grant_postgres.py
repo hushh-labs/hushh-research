@@ -9,8 +9,10 @@ from unittest.mock import AsyncMock
 
 import asyncpg
 import pytest
+import sqlalchemy
 
 from hushh_mcp.services import gmail_personal_information_request_service as monitor
+from hushh_mcp.services.feed_source_context import _mail_projection
 from tests.services.test_external_connector_lifecycle_postgres import (
     connector_postgres_url as connector_postgres_url,
 )
@@ -120,6 +122,16 @@ async def _exercise_dark_expansion(pool, conn):
     )
 
 
+async def _feed_shows_request(conn, user_id, workflow_id):
+    joins, _, required = _mail_projection(lambda table: table.startswith("gmail_personal"), {})
+    # The Feed runs this text through SQLAlchemy, where a stray colon becomes a parameter.
+    query = f"""SELECT {required["mail_information_request_detected"]}
+        FROM (SELECT $1::text user_id, $2::text source_row_id,
+              'mail_information_request_detected'::text event_type) f {" ".join(joins)}"""
+    assert not sqlalchemy.text(query).compile().params
+    return await conn.fetchval(query, user_id, workflow_id)
+
+
 async def _assert_unbound_opt_in_reads_and_authorizes_nothing(conn, monkeypatch):
     """The new version may serve before the strict step, next to rows 26.12.5 left behind."""
     gmail = AsyncMock()
@@ -133,6 +145,10 @@ async def _assert_unbound_opt_in_reads_and_authorizes_nothing(conn, monkeypatch)
         shared = AsyncMock()
         shared.acquire = lambda: contextlib.nullcontext(conn)
         monkeypatch.setattr(monitor, "get_pool", AsyncMock(return_value=shared))
+        await conn.execute("""
+            ALTER TABLE gmail_personal_information_requests
+              ADD COLUMN IF NOT EXISTS reply_send_action_id text
+        """)
         old = str(
             await conn.fetchval("""
                 SELECT workflow_id FROM gmail_personal_information_requests
@@ -147,6 +163,14 @@ async def _assert_unbound_opt_in_reads_and_authorizes_nothing(conn, monkeypatch)
         assert not shown["monitoring_enabled"] and shown["needs_restart"]
         assert (await service.list_workflows(user_id="uncertain"))["total_count"] == 0
         assert not await service._claim_enabled_users(max_users=10)
+        with pytest.raises(monitor.PersonalGmailInformationRequestError):
+            await service.refresh_candidate_scopes(user_id="uncertain", workflow_id=old)
+
+        # An opt-in turned off with a request still open must not revive it either.
+        await conn.execute("""
+            UPDATE gmail_personal_information_request_preferences
+            SET monitoring_enabled=false, monitoring_enabled_at=NULL WHERE user_id='uncertain'
+        """)
 
         # Turning it on again binds the current grant without turning it off first.
         grant = str(
@@ -178,12 +202,19 @@ async def _assert_unbound_opt_in_reads_and_authorizes_nothing(conn, monkeypatch)
         )
         assert await service.is_open_workflow(user_id="uncertain", workflow_id=new)
         assert not await service.is_open_workflow(user_id="legacy", workflow_id=new)
+        assert await _feed_shows_request(conn, "uncertain", new)
+        async with conn.transaction():
+            await conn.execute("""
+                UPDATE kai_gmail_connections SET scope_csv='openid' WHERE user_id='uncertain'
+            """)
+            assert not await service.is_open_workflow(user_id="uncertain", workflow_id=new)
         # No reset trigger exists yet. A changed grant must close the request by itself.
         await conn.execute(
             "UPDATE kai_gmail_connections SET revoked=true WHERE user_id='uncertain'"
         )
         assert not await service.is_open_workflow(user_id="uncertain", workflow_id=new)
         assert not (await service.get_preference(user_id="uncertain"))["monitoring_enabled"]
+        assert not await _feed_shows_request(conn, "uncertain", new)
     finally:
         await transaction.rollback()
 
