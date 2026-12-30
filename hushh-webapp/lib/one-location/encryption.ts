@@ -459,7 +459,10 @@ export async function forgetLocationRecipientKey(userId: string): Promise<void> 
   const removals: Array<Promise<unknown>> = [];
   if (typeof indexedDB !== "undefined") removals.push(deleteIdbRecord(userId));
   if (isNative()) removals.push(HushhKeychain.delete({ key: keychainBackupKey(userId) }));
-  await Promise.allSettled(removals);
+  const results = await Promise.allSettled(removals);
+  if (results.some((result) => result.status === "rejected")) {
+    throw new Error("Device location key could not be removed.");
+  }
 }
 
 export async function ensureLocationRecipientKey(userId: string): Promise<{

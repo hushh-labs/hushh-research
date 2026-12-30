@@ -277,13 +277,13 @@ describe("UserLocalStateService", () => {
     expect(localStorage.getItem("one_location_onboarding_v2:user_2")).toBe("1");
   });
 
-  it("removes device key material for a deleted account, even if one store fails", async () => {
+  it("removes the rest of the device key material when one store fails, and says so", async () => {
     mocks.forgetLocationRecipientKey.mockRejectedValue(new Error("idb blocked"));
     mocks.clearDeviceVaultSecrets.mockResolvedValue(undefined);
 
     await expect(
       UserLocalStateService.clearDeviceSecretsForDeletedAccount("uid-1"),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
 
     expect(mocks.forgetLocationRecipientKey).toHaveBeenCalledWith("uid-1");
     expect(mocks.clearDeviceVaultSecrets).toHaveBeenCalledWith("uid-1");

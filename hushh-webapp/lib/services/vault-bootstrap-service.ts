@@ -423,12 +423,15 @@ export class VaultBootstrapService {
     } catch {
       // The legacy default wrapper is still removed below.
     }
-    await Promise.allSettled([
+    const removals = await Promise.allSettled([
       ...[...wrapperIds].map((wrapperId) =>
         HushhKeychain.deleteBiometric({ key: keychainSecretKey(userId, wrapperId) }),
       ),
       HushhKeychain.delete({ key: deviceWrapperReferenceKey(userId) }),
     ]);
+    if (removals.some((removal) => removal.status === "rejected")) {
+      throw new Error("Device unlock keys could not be removed.");
+    }
   }
 
   static async clearGeneratedDefaultMaterial(

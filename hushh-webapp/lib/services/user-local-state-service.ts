@@ -37,10 +37,11 @@ export class UserLocalStateService {
    * Remove device-held key material that only a deleted or reset account may
    * lose: the One Location private key and the native vault quick-unlock secret.
    * Never called on sign-out, where both must survive for the next unlock. Never
-   * throws, because the erasure it follows has already committed.
+   * throws, because the erasure it follows has already committed. Returns false
+   * when something is still on the device.
    */
-  static async clearDeviceSecretsForDeletedAccount(userId: string): Promise<void> {
-    if (!userId) return;
+  static async clearDeviceSecretsForDeletedAccount(userId: string): Promise<boolean> {
+    if (!userId) return true;
     const results = await Promise.allSettled([
       import("@/lib/one-location/sms-alarm-state").then(({ forgetSmsAlarms }) => forgetSmsAlarms(userId)),
       import("@capacitor/core").then(async ({ Capacitor }) => {
@@ -63,6 +64,7 @@ export class UserLocalStateService {
         console.warn("[UserLocalStateService] Failed clearing deleted-account device secrets:", result.reason);
       }
     }
+    return results.every((result) => result.status === "fulfilled");
   }
 
   static async clearForUser(userId: string, options: { deleteDurableReceipts?: boolean } = {}): Promise<void> {

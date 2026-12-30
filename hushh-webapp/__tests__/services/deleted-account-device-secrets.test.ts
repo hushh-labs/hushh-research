@@ -96,11 +96,11 @@ describe("deleted-account device secrets", () => {
     expect(mocks.keychainDelete).not.toHaveBeenCalled();
   });
 
-  it("also removes the native Keychain mirror and never throws", async () => {
+  it("also removes the native Keychain mirror and reports a failed removal", async () => {
     mocks.native = true;
     mocks.keychainDelete.mockRejectedValue(new Error("keychain locked"));
 
-    await expect(forgetLocationRecipientKey("uid-deleted")).resolves.toBeUndefined();
+    await expect(forgetLocationRecipientKey("uid-deleted")).rejects.toThrow("could not be removed");
 
     expect(mocks.keychainDelete).toHaveBeenCalledWith({
       key: "one_location_recipient_key:uid-deleted",
@@ -122,14 +122,14 @@ describe("deleted-account device secrets", () => {
     });
   });
 
-  it("still removes the default secret when the wrapper reference is unreadable", async () => {
+  it("still tries the default secret when the wrapper reference is unreadable, and reports the failure", async () => {
     mocks.native = true;
     mocks.keychainGet.mockRejectedValue(new Error("keychain unavailable"));
     mocks.keychainDeleteBiometric.mockRejectedValue(new Error("busy"));
 
     await expect(
       VaultBootstrapService.clearDeviceVaultSecretsForDeletedAccount("uid-deleted"),
-    ).resolves.toBeUndefined();
+    ).rejects.toThrow("could not be removed");
 
     expect(mocks.keychainDeleteBiometric).toHaveBeenCalledWith({
       key: "vault_default_secret:uid-deleted",
