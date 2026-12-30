@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
+import { snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { activeCopyGeneration, subscribeCopySession } from "@/lib/cache/last-copy-store";
 import { CacheService, displayCopyPrefix, unlockedCopyPrefix } from "@/lib/services/cache-service";
 
@@ -15,6 +16,28 @@ export function useSealedDisplay<T>(ownerId: string | null | undefined, key: str
 /** The same, for what must never be written to the device, such as Circles and places. It ends with the unlock. */
 export function useUnlockedDisplay<T>(ownerId: string | null | undefined, key: string | null, live: T | null | undefined): T | null {
   return useDisplay(unlockedCopyPrefix, ownerId, key, live);
+}
+
+/** The signed-in owner, for a part that can render outside the sign-in provider. */
+export function useSessionOwnerId(): string | null {
+  return useSyncExternalStore(
+    subscribeAuthSessionGeneration, () => snapshotValidatedAuthSessionOwner()?.userId ?? null, empty,
+  );
+}
+
+const unlockedName = (ownerId: string | null | undefined, key: string | null) =>
+  ownerId && key && activeCopyGeneration(ownerId) !== null ? unlockedCopyPrefix(ownerId) + key : null;
+
+/** For a screen that keeps its own state: the copy to start from, or null. Memory only, ends with the unlock. */
+export function peekUnlockedDisplay<T>(ownerId: string | null | undefined, key: string | null): T | null {
+  const name = unlockedName(ownerId, key);
+  return name ? CacheService.getInstance().peek<T>(name)?.data ?? null : null;
+}
+
+/** Keeps a live answer for the next visit. Memory only, ends with the unlock. */
+export function keepUnlockedDisplay<T>(ownerId: string | null | undefined, key: string | null, live: T): void {
+  const name = unlockedName(ownerId, key);
+  if (name) CacheService.getInstance().setIfChanged(name, live);
 }
 
 /** Access to this content ended, so the old copy must not paint again. */

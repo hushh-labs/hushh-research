@@ -5,6 +5,7 @@ import { PrivatePuppyInferencePanel } from "./private-puppy-inference-panel";
 import { puppyHistoryRequest, type PuppyConversation, type PuppyOwner, type PuppyPage } from "@/lib/services/puppy-history";
 import { readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord, deleteEncryptedOwnerUiRecords } from "@/lib/storage/encrypted-owner-ui-cache";
 import { isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import { forgetUnlockedDisplay, keepUnlockedDisplay, peekUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { Button } from "@/components/ui/button";
 
 type Props = ComponentProps<typeof PrivatePuppyInferencePanel> & {
@@ -18,7 +19,7 @@ type Props = ComponentProps<typeof PrivatePuppyInferencePanel> & {
 export function SavedPuppyPanel({ row, owner, onSaved, refresh, onBusy, ...panel }: Props) {
   const id = row.id;
   const namespace = "chat-history:puppy:v1:" + id;
-  const [page, setPage] = useState<PuppyPage | null>(() => row.revision ? null : { conversation: row, turns: [], before: null });
+  const [page, setPage] = useState<PuppyPage | null>(() => row.revision ? peekUnlockedDisplay<PuppyPage>(owner.ownerId, namespace) : { conversation: row, turns: [], before: null });
   const [ready, setReady] = useState(!row.revision);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
@@ -30,7 +31,8 @@ export function SavedPuppyPanel({ row, owner, onSaved, refresh, onBusy, ...panel
     onBusy?.(key, busy);
   }, [onBusy]);
   const [loadingMore, setLoadingMore] = useState(false);
-  const latest = useRef(page?.conversation.revision ?? 0);
+  // Nothing counts as current until the saved chat was read again.
+  const latest = useRef(0);
   const revision = row.revision ?? 0;
 
   useEffect(() => {
@@ -50,6 +52,7 @@ export function SavedPuppyPanel({ row, owner, onSaved, refresh, onBusy, ...panel
       // The child owns local stream state. Replace its cached transcript and
       // model atomically only on an authoritative read, never on a local save.
       setPage(value);
+      keepUnlockedDisplay(owner.ownerId, namespace, value);
       setHydration(n => n + 1);
       setReady(true);
       void writeEncryptedOwnerUiRecord({ ...owner, namespace, value });
@@ -59,6 +62,7 @@ export function SavedPuppyPanel({ row, owner, onSaved, refresh, onBusy, ...panel
       settled = true;
       if (cause instanceof Error && cause.message === "PUPPY_THREAD_MISSING") {
         setPage(null);
+        forgetUnlockedDisplay(owner.ownerId, namespace);
         void deleteEncryptedOwnerUiRecords(owner.ownerId, namespace);
         refresh();
       }

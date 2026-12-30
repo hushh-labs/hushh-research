@@ -16,6 +16,7 @@ import {
   type PuppyModel,
   type PuppyModelOptions,
 } from "@/lib/services/puppy-one-service";
+import { useSessionOwnerId, useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { cn } from "@/lib/utils";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 
@@ -60,7 +61,10 @@ export function PuppyModelPicker({
   currentModel?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [payload, setPayload] = useState<PickerPayload | null>(null);
+  const [live, setPayload] = useState<PickerPayload | null>(null);
+  const ownerId = useSessionOwnerId();
+  // The last list shows at once. Choosing waits for the current one.
+  const payload = useUnlockedDisplay(ownerId, "puppy-models", live);
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState("");
   const [effort, setEffort] = useState("medium");
@@ -84,8 +88,8 @@ export function PuppyModelPicker({
   }, []);
 
   useEffect(() => {
-    if (open && !payload) void load();
-  }, [open, payload, load]);
+    if (open && !live) void load();
+  }, [open, live, load]);
 
   const apply = useCallback(
     async (
@@ -180,7 +184,7 @@ export function PuppyModelPicker({
         </div>
 
         <div className="max-h-72 overflow-y-auto py-1">
-          {loading ? (
+          {loading && !payload ? (
             <p className="px-3 py-4 text-center text-[11px] text-muted-foreground">
               <Loader2 className="mx-auto size-4 animate-spin" aria-hidden />
             </p>
@@ -215,7 +219,7 @@ export function PuppyModelPicker({
                       // and drop a row. Both entries render; neither throws.
                       key={`${provider.id}:${model.id}:${index}`}
                       type="button"
-                      disabled={Boolean(applying)}
+                      disabled={!live || Boolean(applying)}
                       onClick={() =>
                         void apply(
                           provider.id,

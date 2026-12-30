@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useSessionOwnerId, useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
 import { formatDocumentRequestPrice, parseDocumentRequestPrice } from "@/lib/consent/document-request-price";
 import { apiErrorCode } from "@/lib/services/api-client";
@@ -13,6 +14,7 @@ import { useVault } from "@/lib/vault/vault-context";
 export function useDocumentRequestPricingModel({ enabled = true, onSaved }: { enabled?: boolean; onSaved?: () => void } = {}) {
   const vault = useVault();
   const vaultOwnerToken = enabled ? vault.vaultOwnerToken : null;
+  const ownerId = useSessionOwnerId();
   const session = useRef(0);
   const inFlight = useRef(false);
   const [saved, setSaved] = useState<DriveRequestPricing | null>(null);
@@ -50,6 +52,9 @@ export function useDocumentRequestPricingModel({ enabled = true, onSaved }: { en
     }
     return () => { session.current = operation + 1; };
   }, [vaultOwnerToken, reload]);
+
+  // The last price shows while the current one is read. Changing it waits for the current version.
+  const shown = useUnlockedDisplay(ownerId, vaultOwnerToken ? "request-pricing" : null, saved);
 
   // New requests take cents from $0.50; older whole-dollar requests keep their own rule.
   const amountCents = parseDocumentRequestPrice(dollars);
@@ -101,7 +106,9 @@ export function useDocumentRequestPricingModel({ enabled = true, onSaved }: { en
     }
   };
 
-  return { available: !!vaultOwnerToken, saved, dollars, loading, saving, error, notice, amountCents, dirty, save,
+  return { available: !!vaultOwnerToken, saved: shown, ready: !!saved,
+    dollars: saved || !shown?.enabled ? dollars : String(shown.amountCents / 100),
+    loading: loading && !shown, saving, error, notice, amountCents, dirty, save,
     change: (value: string) => { setDollars(value); setNotice(null); },
     retry: () => setReload(value => value + 1) };
 }

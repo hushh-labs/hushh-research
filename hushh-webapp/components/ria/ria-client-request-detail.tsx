@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { ClipboardList, Loader2 } from "@/components/icons";
 
 import { SectionHeader } from "@/components/app-ui/page-sections";
@@ -14,6 +14,7 @@ import {
 } from "@/components/ria/ria-page-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { forgetUnlockedDisplay, useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { buildRiaClientWorkspaceRoute } from "@/lib/navigation/routes";
 import { useRiaClientWorkspaceState } from "@/components/ria/use-ria-client-workspace-state";
 import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
@@ -53,10 +54,12 @@ export function RiaClientRequestDetail({
 }) {
   const {
     user,
+    userId,
+    denied,
     riaCapability,
     personaLoading,
-    detail,
-    loading,
+    detail: liveDetail,
+    loading: reading,
     detailError,
     iamUnavailable,
     isTestProfile,
@@ -64,6 +67,15 @@ export function RiaClientRequestDetail({
     clientId,
     forceTestProfile,
   });
+
+  // Read only, so the last answer may stand until the new one arrives. It ends when access does.
+  const copyKey = `adviser-request:${clientId}`;
+  const saved = useUnlockedDisplay(userId, isTestProfile ? null : copyKey, denied ? null : liveDetail);
+  useEffect(() => {
+    if (denied) forgetUnlockedDisplay(userId, copyKey);
+  }, [copyKey, denied, userId]);
+  const detail = denied ? null : saved;
+  const loading = reading && !detail;
 
   const request = detail?.request_history.find((entry) => entry.request_id === requestId) || null;
   const voiceSurfaceMetadata = useMemo(
@@ -98,7 +110,7 @@ export function RiaClientRequestDetail({
   );
   usePublishVoiceSurfaceMetadata(voiceSurfaceMetadata);
 
-  if (personaLoading) return null;
+  if (personaLoading && !detail) return null;
 
   if (riaCapability === "setup") {
     return (
@@ -152,7 +164,7 @@ export function RiaClientRequestDetail({
         <div className="rounded-[var(--app-card-radius-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[var(--app-card-shadow-standard)]">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Loading request detail...
+            Loading request detail
           </div>
         </div>
       ) : null}

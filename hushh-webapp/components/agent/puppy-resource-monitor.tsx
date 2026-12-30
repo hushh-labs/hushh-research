@@ -46,6 +46,7 @@ import {
   type PuppyResourceLink,
   type PuppyResources,
 } from "@/lib/services/puppy-one-service";
+import { useSessionOwnerId, useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { cn } from "@/lib/utils";
 
 /**
@@ -183,14 +184,14 @@ function useMachineReading(live: boolean, active: boolean, onMachine: boolean): 
   readAt: number;
   link: PuppyLink | null;
 } {
-  const [payload, setPayload] = useState<PuppyResources | null>(null);
+  const [reading, setReading] = useState<{ payload: PuppyResources; at: number } | null>(null);
+  const shown = useUnlockedDisplay(useSessionOwnerId(), "puppy-machine", reading);
   // One's record of the device, from the store every Puppy surface shares:
   // one poll for the page, and one moment of change for every reader of it.
   const link = usePuppyLink();
   // Epoch ms of the last successful read, used only when the gateway did not
   // stamp the payload. Preferring the gateway's own clock keeps "in 14 min"
   // free of skew between this browser and the machine.
-  const [readAt, setReadAt] = useState(0);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -206,8 +207,7 @@ function useMachineReading(live: boolean, active: boolean, onMachine: boolean): 
     // on the floor is the point: `fetchPuppyResources` never rejects, so this
     // is the only guard there is.
     if (!mounted.current) return;
-    setPayload(next);
-    setReadAt(Date.now());
+    setReading({ payload: next, at: Date.now() });
   }, []);
 
   // The link check runs whether or not anything is open, and keeps running.
@@ -236,7 +236,7 @@ function useMachineReading(live: boolean, active: boolean, onMachine: boolean): 
     return () => clearInterval(timer);
   }, [active, live, onMachine, read]);
 
-  return { payload: onMachine ? payload : { configured: false }, readAt, link };
+  return { payload: onMachine ? shown?.payload ?? null : { configured: false }, readAt: shown?.at ?? 0, link };
 }
 
 /**
@@ -258,6 +258,7 @@ function usePuppyScheduledWork(live: boolean, active: boolean, onMachine: boolea
   onToggle: (job: PuppyJob) => void;
 } {
   const [payload, setPayload] = useState<PuppyJobs | null>(null);
+  const shown = useUnlockedDisplay(useSessionOwnerId(), "puppy-jobs", payload);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
   );
@@ -290,7 +291,8 @@ function usePuppyScheduledWork(live: boolean, active: boolean, onMachine: boolea
 
   const onToggle = useCallback(
     (job: PuppyJob) => {
-      if (inFlight.current.has(job.id)) return;
+      // A saved list may show a job that changed since, so the switch waits for the current one.
+      if (!payload || inFlight.current.has(job.id)) return;
       inFlight.current = new Set(inFlight.current).add(job.id);
       setBusyIds(inFlight.current);
       setErrors((current) => {
@@ -327,10 +329,10 @@ function usePuppyScheduledWork(live: boolean, active: boolean, onMachine: boolea
         setBusyIds(remaining);
       })();
     },
-    [read],
+    [payload, read],
   );
 
-  return { payload: onMachine ? payload : { configured: false, jobs: [] }, busyIds, errors, onToggle };
+  return { payload: onMachine ? shown : { configured: false, jobs: [] }, busyIds, errors, onToggle };
 }
 
 function panelPresentationSupported(): boolean {

@@ -25,9 +25,10 @@ export function projectNativeRequestPricing(model: Model, open: () => void) {
       { id: "request-pricing-status", label: "Price per request", artworkId: "request-pricing", enabled: true, readOnly: true,
         detail: model.loading ? "Loading price…" : model.saved?.enabled ? `${formatDocumentRequestPrice(model.saved.amountCents)} per request` : model.saved ? "Ask each time" : "Price unavailable" },
       ...(model.saved ? [
-        { id: "request-pricing-edit", label: "Default price (USD)", enabled: !model.saving, chevron: true },
-        ...(model.saved.enabled ? [{ id: "request-pricing-ask", label: "Ask each time", enabled: !model.saving }] : []),
-      ] : !model.loading ? [{ id: "request-pricing-retry", label: "Retry", enabled: true }] : []),
+        { id: "request-pricing-edit", label: "Default price (USD)", enabled: model.ready && !model.saving, chevron: true },
+        ...(model.saved.enabled ? [{ id: "request-pricing-ask", label: "Ask each time", enabled: model.ready && !model.saving }] : []),
+      ] : []),
+      ...(model.error && !model.ready ? [{ id: "request-pricing-retry", label: "Retry", enabled: true }] : []),
     ] },
     { id: "request-pricing-fees", title: "Fees", rows: [
       { id: "request-pricing-fee", label: "From your earnings", detail: "3% Hushh fee + Stripe fees.", enabled: true, readOnly: true },

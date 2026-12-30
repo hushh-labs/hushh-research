@@ -29,7 +29,7 @@ function OwnedRequestPricingForm({ onSaved }: { onSaved?: () => void }) {
 
 function RequestPricingForm({ model }: { model: ReturnType<typeof useDocumentRequestPricingModel> }) {
   const priceId = useId();
-  const { available, saved, dollars, loading, saving, error, notice, amountCents, dirty, save, change, retry } = model;
+  const { available, saved, ready, dollars, loading, saving, error, notice, amountCents, dirty, save, change, retry } = model;
   if (!available) return null;
 
   return (
@@ -47,7 +47,7 @@ function RequestPricingForm({ model }: { model: ReturnType<typeof useDocumentReq
               <FormLabel as="label" htmlFor={priceId}>Default price (USD)</FormLabel>
               <Input data-consent-input="true" id={priceId} type="text" inputMode="decimal" value={dollars}
                 placeholder="Amount" onChange={(event) => change(event.target.value)}
-                disabled={saving} aria-invalid={dollars !== "" && amountCents === null}
+                disabled={saving || !ready} aria-invalid={dollars !== "" && amountCents === null}
                 aria-describedby={`${priceId}-help`} />
               <HelperText id={`${priceId}-help`}>$0.50–$500, including cents.</HelperText>
             </div>
@@ -56,15 +56,14 @@ function RequestPricingForm({ model }: { model: ReturnType<typeof useDocumentReq
                 {saving ? "Saving…" : "Save"}
               </Button>
               {saved.enabled ? (
-                <Button data-consent-quiet-action="true" data-consent-role="compact-action" type="button" size="sm" effect="fade" variant="none" disabled={saving} onClick={() => void save(false)}>
+                <Button data-consent-quiet-action="true" data-consent-role="compact-action" type="button" size="sm" effect="fade" variant="none" disabled={saving || !ready} onClick={() => void save(false)}>
                   Ask each time
                 </Button>
               ) : null}
             </div>
           </form>
-        ) : !loading ? (
-          <SettingsRow title="Retry" iconTone="capability" onClick={retry} />
         ) : null}
+        {error && !ready ? <SettingsRow title="Retry" iconTone="capability" onClick={retry} /> : null}
       </SettingsGroup>
       {saved ? <HelperText className="profile-account-note">{saved.enabled
         ? "Trusted requests use this price automatically. Other requests need your approval."

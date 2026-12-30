@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ token: "owner-token" as string | null, epoch: 1, owner: vi.fn(), save: vi.fn(), overview: vi.fn() }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultOwnerToken: state.token }) }));
-vi.mock("@/lib/vault/session-epoch", () => ({
+vi.mock("@/lib/vault/session-epoch", async (original) => ({
+  ...(await original<typeof import("@/lib/vault/session-epoch")>()),
   snapshotVaultSessionEpoch: () => state.epoch,
   isVaultSessionEpochCurrent: (epoch: number) => epoch === state.epoch,
 }));
@@ -15,6 +16,8 @@ vi.mock("@/lib/services/external-connector-service", () => ({
 }));
 
 import { DocumentRequestPricingCard } from "@/components/consent/document-request-pricing-card";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { startLastCopies, stopLastCopies } from "@/lib/cache/last-copy-store";
 import { CONSENT_STATE_CHANGED_EVENT } from "@/lib/consent/consent-events";
 import { ApiError } from "@/lib/services/api-client";
 
@@ -63,6 +66,36 @@ describe("owner Drive request price", () => {
       expect(calls).toEqual(["reconcile", "saved"]);
     } finally {
       window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, reconcile);
+    }
+  });
+
+  // Money: a price kept from the last visit may be read, never saved over a newer one.
+  it("shows the last price on return and waits for the current one before a change", async () => {
+    publishValidatedAuthSessionOwner("price-owner");
+    await startLastCopies("price-owner", "ab".repeat(32));
+    try {
+      state.owner.mockResolvedValueOnce({ enabled: true, amountCents: 1200, version: 4 });
+      const first = render(<DocumentRequestPricingCard />);
+      expect(await screen.findByText("$12 per request")).toBeVisible();
+      first.unmount();
+
+      let answer!: (value: unknown) => void;
+      state.owner.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+      render(<DocumentRequestPricingCard />);
+      expect(screen.getByText("$12 per request")).toBeVisible();
+      expect(screen.queryByText("Loading price…")).toBeNull();
+      expect(screen.getByLabelText("Default price (USD)")).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Ask each time" })).toBeDisabled();
+
+      await act(async () => answer({ enabled: true, amountCents: 3000, version: 9 }));
+      expect(screen.getByText("$30 per request")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Ask each time" }));
+      await waitFor(() => expect(state.save).toHaveBeenCalledWith("owner-token", {
+        enabled: false, amountCents: 3000, expectedVersion: 9,
+      }));
+    } finally {
+      stopLastCopies();
+      publishValidatedAuthSessionOwner(null);
     }
   });
 

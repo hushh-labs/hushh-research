@@ -11,6 +11,7 @@ import { PuppyMenuModels } from "@/components/agent/puppy-menu-models";
 import { PuppyMachineSheet } from "@/components/agent/puppy-resource-monitor";
 import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
 import { isLocalHost } from "@/lib/hermes/local-host";
+import { useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
@@ -73,14 +74,16 @@ export function PuppyOneSurface(props: PuppySurfaceProps) {
 
 const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: PuppySurfaceProps & { ownerId?: string }) {
   const active = props.active ?? true;
-  const [status, setStatus] = useState<PersonalAgentStatus | null>(null);
+  const [liveStatus, setStatus] = useState<PersonalAgentStatus | null>(null);
+  // The last known pod opens the chat. Sending waits for the current answer.
+  const status = useUnlockedDisplay(ownerId, "puppy-pod", liveStatus);
   const [checking, setChecking] = useState(true);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const hasStatusRef = useRef(false);
   useLayoutEffect(() => {
-    hasStatusRef.current = status !== null;
-  }, [status]);
+    hasStatusRef.current = liveStatus !== null;
+  }, [liveStatus]);
 
   useEffect(() => {
     if (!ownerId) return;
@@ -159,11 +162,11 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
         <Button variant="ghost" onClick={() => setAttempt(value => value + 1)}>Try again</Button>
       </div>}
       <PuppyChatSurface key={status.hushhId} hushhId={status.hushhId} {...props} ownerId={ownerId} sandbox={status.hostingMode === "hussh_pods"}
-        composerDisabled={props.composerDisabled || checking || failed} />
+        composerDisabled={props.composerDisabled || checking || failed || !liveStatus} />
     </>;
   }
   const message = !ownerId ? "Sign in to connect Puppy."
-    : checking ? "Checking your agent…"
+    : checking && !status ? "Checking your agent…"
     : failed ? "Couldn’t check your agent."
     : status?.hostingMode === "hussh_pods" ? "Puppy is unavailable on this private pod."
     : status?.hostingMode === "pending" ? "Finish setting up Agent One to connect Puppy."
@@ -173,7 +176,7 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
       inert={!active} data-agent-surface="puppy">
       <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
         <p className="text-sm text-muted-foreground" role="status">{message}</p>
-        {ownerId && !checking && (failed
+        {ownerId && (!checking || status) && (failed
           ? <Button variant="outline" onClick={() => setAttempt(value => value + 1)}>Try again</Button>
           : <Button variant="outline" asChild><Link href={ROUTES.PROFILE_HOSTING}>Hosting</Link></Button>)}
       </div>

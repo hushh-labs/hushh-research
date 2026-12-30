@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
+import { useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { usePathname } from "next/navigation";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import mailStyles from "./mail-workspace.module.css";
@@ -135,6 +136,10 @@ function MailboxFollowups({
   }
   const [items, setItems] = useState<TodoItem[]>([]);
   const [tasksReady, setTasksReady] = useState(false);
+  // Private mail, so the last list is kept in memory only. Changing a row waits for the current one.
+  const savedRows = useUnlockedDisplay(session.userId, `mail-followups:${allMailAccounts ? "all" : `${account}:${connection}`}`,
+    tasksReady ? items : null);
+  const rows = tasksReady ? items : known ?? savedRows ?? [];
   const scheduler = useMemo(
     () => new PodScheduledTasksClient(session.userId),
     [session.userId],
@@ -377,7 +382,7 @@ function MailboxFollowups({
   /** Shows at once, saves behind it, and offers Undo. A save that fails puts the row back and says so. */
   function changeBoard(task: TodoItem, change: BoardChange) {
     const current = () => readable(task.mailFollowup);
-    if (!current() || boardWrites.current.has(task.id)) return;
+    if (!current() || (!tasksReady && !known) || boardWrites.current.has(task.id)) return;
     boardWrites.current.add(task.id);
     setError("");
     setNotice("");
@@ -652,7 +657,7 @@ function MailboxFollowups({
           submitLabel={answering ? "Draft reply" : "Draft follow-up"}
           onWrite={(writing) => openMail(focus, { writing })}
         />
-      ) : (busy || (!error && !(box && (tasksReady || savedTasks)))) && view !== "plan" ? (
+      ) : (busy || (!error && !rows.length && !(box && (tasksReady || savedTasks)))) && view !== "plan" ? (
         <p role="status" className={ui.progress}>{statusText}</p>
       ) : null}
       {box && focus && focusItem && view === "plan" && (
@@ -736,7 +741,7 @@ function MailboxFollowups({
   return (
     <div ref={screenRef}>
       <MailFollowupsBoard
-        tasks={tasksReady ? items : known ?? []}
+        tasks={rows}
         mailboxes={boardBoxes}
         ready={tasksReady && boardBoxes.length > 0}
         days={days}

@@ -2,12 +2,16 @@
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { NativeMailLayer, useNativeMailPaneActive, type MailNativeSection } from "./native-mail-workspace";
 
+import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { forgetUnlockedDisplay, keepUnlockedDisplay, peekUnlockedDisplay } from "@/lib/cache/use-sealed-display";
+import { accessEnded } from "@/lib/goals/planning-display";
 import { withDeadline } from "@/lib/utils/with-deadline";
 import mailStyles from "./mail-workspace.module.css";
 
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -481,6 +485,8 @@ export function GmailRecentReceipts({
     GmailReceiptSourceEvidence[]
   >([]);
   const [detailLoading, setDetailLoading] = useState(false);
+  // False while the last answer stands in for the current one. Changes wait for the current one.
+  const [detailCurrent, setDetailCurrent] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [liveUnavailable, setLiveUnavailable] = useState<string | null>(null);
   const [detailAttempt, setDetailAttempt] = useState(0);
@@ -827,7 +833,8 @@ export function GmailRecentReceipts({
     if (displayPage > pageCount) setDisplayPage(pageCount);
   }, [displayPage, pageCount]);
 
-  useEffect(() => {
+  // Before paint, so a receipt opened before never shows a frame without its details.
+  useLayoutEffect(() => {
     if (!selectedReceiptKey || !selectedReceiptAvailable) {
       setReceiptDetail(null);
       setEmailExcerpt(null);
@@ -839,36 +846,38 @@ export function GmailRecentReceipts({
     }
 
     const controller = new AbortController();
-    setReceiptDetail(null);
-    setEmailExcerpt(null);
-    setSourceEvidence([]);
+    const owner = snapshotValidatedAuthSessionOwner()?.userId;
+    const copyKey = `receipt-detail:${accountKey}:${selectedReceiptKey}`;
+    type Detail = Awaited<ReturnType<typeof loadReceiptDetail>>;
+    const show = (detail: Detail | null) => {
+      setReceiptDetail(detail?.item ?? null);
+      setLiveUnavailable(detail?.live_unavailable ?? null);
+      setSourceEvidence(detail?.source_evidence || []);
+      // Only email provenance may be labelled Email preview. A useful detail
+      // can come from an attached invoice and remains in the structured rows.
+      const excerpt = detail?.email_excerpt?.text?.trim() ? detail.email_excerpt : null;
+      const text = excerpt?.text ?? detail?.item.cleaned_preview;
+      setEmailExcerpt(text ? { label: excerpt?.label || "Email preview", text } : null);
+    };
+    const saved = peekUnlockedDisplay<Detail>(owner, copyKey);
+    show(saved);
+    setDetailCurrent(false);
     setDetailError(null);
-    setLiveUnavailable(null);
-    setDetailLoading(true);
+    setDetailLoading(!saved);
     void withDeadline(loadReceiptDetail(selectedReceiptKey, controller.signal), Date.now() + 30_000)
       .then((detail) => {
         if (controller.signal.aborted) return;
-        setReceiptDetail(detail.item);
-        setLiveUnavailable(detail.live_unavailable ?? null);
+        show(detail);
+        setDetailCurrent(true);
+        if (!detail.live_unavailable) keepUnlockedDisplay(owner, copyKey, detail);
         onReceiptDetailLoaded?.(detail.item);
-        const excerpt = detail.email_excerpt;
-        setSourceEvidence(detail.source_evidence || []);
-        // Only email provenance may be labelled Email preview. A useful detail
-        // can come from an attached invoice and remains in the structured rows.
-        const availablePassage = detail.item.cleaned_preview;
-        setEmailExcerpt(
-          excerpt?.text?.trim()
-            ? {
-                label: excerpt.label || "Email preview",
-                text: excerpt.text,
-              }
-            : availablePassage
-              ? { label: "Email preview", text: availablePassage }
-              : null,
-        );
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
+        if (accessEnded(error)) {
+          forgetUnlockedDisplay(owner, copyKey);
+          show(null);
+        }
         setDetailError(
           error instanceof Error && error.name === "TimeoutError"
             ? "Opening the original receipt took too long."
@@ -885,6 +894,7 @@ export function GmailRecentReceipts({
 
     return () => controller.abort();
   }, [
+    accountKey,
     detailAttempt,
     loadReceiptDetail,
     onReceiptDetailLoaded,
@@ -1216,7 +1226,7 @@ export function GmailRecentReceipts({
                   <dd className="min-w-0 text-right">
                     <button
                       type="button"
-                      disabled={categoryPending}
+                      disabled={categoryPending || !detailCurrent}
                       data-testid="receipt-category-edit-trigger"
                       onClick={() => {
                         setCategorySaveError(null);
