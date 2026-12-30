@@ -448,7 +448,7 @@ for (const width of [320, 390, 1024]) {
     await expect(selected).toHaveCount(0);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("tab", { name: "Add", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Scan card", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Take photo", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Choose from photos", exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
@@ -464,7 +464,7 @@ for (const width of [320, 393, 1440]) {
     await save.scrollIntoViewIfNeeded();
     await expect(save).toBeInViewport();
     expect(await save.getAttribute("form")).toBe(await form.getAttribute("id"));
-    await expect(form.getByLabel("Card number", { exact: true })).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
+    await expect(form.getByLabel("Card number", { exact: true })).toHaveCSS("font-size", width < 768 ? "16px" : "14px");
     for (const input of await form.locator('input:not([type="file"]), [role="combobox"]').all()) {
       const box = (await input.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
@@ -519,7 +519,7 @@ test("typing groups card numbers and inserts expiry separators while allowing mi
 test("Back cancels Add and restores the previously selected masked card", async ({ page }) => {
   const errors = await open(page, 393, "light", {}, { shell: true }); await mount(page);
   await page.getByRole("button", { name: "Everyday", exact: true }).click();
-  await page.getByTestId("wallet-selected-card").getByRole("button", { name: "Add a card", exact: true }).click();
+  await page.getByRole("tab", { name: "Add", exact: true }).click();
   await page.getByLabel("Name on card", { exact: true }).fill("Draft Owner");
   expect(await page.evaluate(() => window.__walletBack!())).toBe(true);
   await expect(page.getByTestId("wallet-selected-card")).toBeVisible();
@@ -716,7 +716,7 @@ for (const width of [390, 1440]) {
     const dialog = page.getByRole("dialog", { name: "Manage access" });
     await expect(dialog).toContainText("Card numbers and cardholder names. Saved security codes are not shared.");
     await expect(dialog.getByText("What is included", { exact: true })).toHaveCSS("font-size", "12px");
-    await expect(dialog.getByRole("button", { name: "Revoke access" })).toHaveCSS("font-size", "13px");
+    await expect(dialog.getByRole("button", { name: "Revoke access" })).toHaveCSS("font-size", "12px");
     await expect(dialog.getByRole("button", { name: "Revoke access" })).toHaveCSS("min-height", "44px");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
@@ -970,8 +970,8 @@ for (const width of [320, 1440]) {
         await expect(form.getByLabel("Name", { exact: true })).toBeVisible();
         const name = form.getByLabel("Name", { exact: true });
         await expect(name).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
-        expect(await name.evaluate(node => getComputedStyle((node as HTMLInputElement).labels![0]).fontSize)).toBe("15px");
-        await expect(form.getByRole("button", { name: "Save changes", exact: true })).toHaveCSS("font-size", "17px");
+        expect(await name.evaluate(node => getComputedStyle((node as HTMLInputElement).labels![0]).fontSize)).toBe("14px");
+        await expect(form.getByRole("button", { name: "Save changes", exact: true })).toHaveCSS("font-size", "12px");
         await form.getByRole("button", { name: "Cancel", exact: true }).click();
       }
       const revoke = page.getByRole("button", { name: "Revoke access", exact: true });
@@ -1071,7 +1071,7 @@ for (const width of [380, 440, 460, 480, 620, 639, 640, 767]) {
     await mount(page);
     await page.getByRole("tab", { name: "Add", exact: true }).click();
     const form = page.getByTestId("secure-card-add-form");
-    await expect(form.getByLabel("Card number", { exact: true })).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
+    await expect(form.getByLabel("Card number", { exact: true })).toHaveCSS("font-size", width < 768 ? "16px" : "14px");
     const save = page.getByTestId("secure-card-save");
     await save.scrollIntoViewIfNeeded();
     await expect(save).toBeInViewport();
