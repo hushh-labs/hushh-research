@@ -10246,6 +10246,14 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:profile.reset_account",
+      "from_revision": "6436c61d797dd76b",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:profile.reset_account",
       "from_revision": "f3633843012f1860",
       "from_version": 1,
       "to_version": 1,
