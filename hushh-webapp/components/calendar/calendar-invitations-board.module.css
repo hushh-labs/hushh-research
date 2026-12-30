@@ -345,7 +345,8 @@
 .offerCopy {
   display: grid;
   gap: 1px;
-  max-width: 11.5rem;
+  /* Keep the offer aligned as each attendee's availability arrives. */
+  width: 11.5rem;
   min-width: 0;
 }
 .offerBtn {

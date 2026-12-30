@@ -17,7 +17,7 @@ for (const scheme of ["light", "dark"] as const) {
       // This fixture returns mail_connected=false. An unlinked mailbox cannot report a task count.
       const followups = page.getByRole("button", { name: "Mail follow-ups" });
       await expect(followups).toBeVisible();
-      await expect(page.getByRole("heading", { name: "0 tasks for you" })).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "No open tasks" })).toHaveCount(0);
       await followups.click();
       const connect = page.getByRole("dialog", { name: "Follow-ups" });
       await expect(connect.getByText("Connect Mail to see your follow-ups.")).toBeVisible();

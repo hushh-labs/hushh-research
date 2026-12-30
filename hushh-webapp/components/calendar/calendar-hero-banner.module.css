@@ -1,43 +1,186 @@
 .banner {
-  display: grid;
-  grid-template-columns: clamp(80px, 22%, 180px) minmax(0, 1fr) auto;
-  align-items: center;
-  min-height: 120px;
-  padding-right: 24px;
-  overflow: hidden;
-  border-radius: 18px;
-  background: radial-gradient(ellipse 121px 82px at 4% 100%, #82d2ca45 99%, transparent),
-    radial-gradient(ellipse 75px 72px at 113px 15%, #a3e1ce44 99%, transparent), #d2e8d6;
-  color: #17382b;
-  --banner-link: #0755a8;
+  container: calendar-banner / inline-size;
+  min-width: 0;
+  color: #173042;
+  --banner-secondary: #495d6b;
+  --banner-link: #005db8;
 }
-.art { width: 100%; height: auto; }
-.summary { text-align: start; padding: 12px 6px 12px 0; overflow-wrap: anywhere; }
-.summary h2, .summary p { margin: 0; font: 600 16px/22px var(--font-app-body), sans-serif; color: inherit; letter-spacing: normal; }
-.summary p { margin-top: 4px; font-size: 12px; line-height: 18px; font-weight: 400; opacity: .84; }
+:global(.dark) .banner {
+  color: #f8faff;
+  --banner-secondary: #bcc9da;
+  --banner-link: #aedbff;
+}
+
+.banner[data-calendar-hero-banner="schedule"] {
+  --top: #d7f0ef; --sky: #ebf7ef; --floor: #c4ebe7;
+  --far: #afdcd5; --near: #8fcccb;
+}
+.banner[data-calendar-hero-banner="invitations"] {
+  --top: #fce0d2; --sky: #fff2e2; --floor: #ffe7d9;
+  --far: #f9c5ac; --near: #edb9a4;
+}
+.banner[data-calendar-hero-banner="insights"] {
+  --top: #deddfb; --sky: #f1edff; --floor: #e2e3fd;
+  --far: #c5c4ec; --near: #acaee4;
+}
+:global(.dark) .banner[data-calendar-hero-banner="schedule"] {
+  --top: #203949; --sky: #213644; --floor: #1c3344;
+  --far: #405c65; --near: #53838d;
+}
+:global(.dark) .banner[data-calendar-hero-banner="invitations"] {
+  --top: #483337; --sky: #3e3038; --floor: #3b2d37;
+  --far: #745259; --near: #8d6060;
+}
+:global(.dark) .banner[data-calendar-hero-banner="insights"] {
+  --top: #2b2e53; --sky: #2d3051; --floor: #262b48;
+  --far: #534d82; --near: #6965a3;
+}
+
+.mast {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 19px;
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+  min-height: clamp(121px, 18cqi, 140px);
+  padding: 16px 23px 16px 33.8%;
+  background: linear-gradient(180deg, var(--top), var(--sky) 62%, var(--floor));
+}
+
+.art, .distance, .grain { position: absolute; z-index: -1; pointer-events: none; }
+.art {
+  inset: 0 auto 0 0;
+  width: min(34%, 248px);
+  overflow: hidden;
+  mask-image: linear-gradient(to right, #000 61%, transparent);
+}
+.art > svg {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  display: block;
+  height: 100%;
+  width: auto;
+  max-width: none;
+}
+:global(.dark) .art > svg { filter: brightness(.86); }
+.distance {
+  bottom: 0;
+  right: 0;
+  width: 41%;
+  mask-image: linear-gradient(to left, #000, transparent);
+}
+.grain { inset: 0; width: 100%; height: 100%; opacity: .095; mix-blend-mode: multiply; }
+@media (prefers-reduced-motion: no-preference) {
+  .stars { animation: gleam 5s var(--morphy-spring-default-ease) infinite; }
+}
+@keyframes gleam { 0%, 60%, 100% { opacity: 1; } 78% { opacity: .42; } }
+
+/* Reserve the space for each control even while a calendar read is pending. */
+.summary { min-width: 0; text-align: start; overflow-wrap: anywhere; }
+.summary h2, .summary p {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  min-height: 44px;
+  font: 670 var(--one-type-title-size, 16px)/1.28 var(--font-app-body), sans-serif;
+  letter-spacing: -.016em;
+  text-wrap: balance;
+  color: inherit;
+}
+.summary p {
+  color: var(--banner-secondary);
+  font-size: var(--one-type-body-size, 14px);
+  line-height: 1.4;
+  font-weight: 480;
+}
+.summary :is(h2, p) button {
+  min-height: 44px;
+  gap: 6px;
+  letter-spacing: inherit;
+  text-align: start;
+}
+.summary h2 button {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 4px;
+}
+.summary h2 button:hover { text-decoration-color: currentColor; }
+.summary p button { font-weight: 540; }
+.count, .trailing button, .trailing .link {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.mast button:active { opacity: .74; }
+.mast button:focus-visible { outline: 2px solid var(--banner-link); outline-offset: 2px; border-radius: 6px; }
 .trailing { --s-ink: var(--banner-link); color: var(--banner-link); }
 .trailing h2 { margin: 0; }
 .trailing button, .trailing .link {
-  display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
-  gap: 6px; border: 0; border-radius: 9px; padding: 0; background: transparent; color: var(--banner-link);
-  font: 500 14px/21px var(--font-app-body), sans-serif; cursor: pointer;
+  justify-content: center;
+  min-height: 44px;
+  gap: 7px;
+  border-radius: 9px;
+  color: var(--banner-link);
+  font: 620 14px/21px var(--font-app-body), sans-serif;
+  white-space: nowrap;
 }
 .trailing button svg { color: currentColor; }
-.holiday { position: relative; }
-.holiday::after { content: ""; position: absolute; inset: -8px 0; }
-.holiday { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; margin-top: 6px; padding: 2px 10px; border: 0; border-radius: 999px; background: #fff; color: #8a3b12; font: 600 12px/18px var(--font-app-body), sans-serif; text-align: start; cursor: pointer; }
-.trailing button.today { min-height: 44px; padding: 0 16px; border-radius: 999px; background: #fff; font-weight: 600; }
-.trailingGroup { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: nowrap; }
-@media (max-width: 420px) { .trailingGroup { gap: 4px; } .trailing button.today { padding: 0 11px; font-size: 13px; } }
-:global(.dark) .holiday { background: #2b4a40; color: #ffd9c2; }
-:global(.dark) .trailing button.today { background: #2b4a40; }
-:global(.dark) .banner { background: #193b32; color: #ebfaf4; --banner-link: #a4d5ff; }
-@media (max-width: 540px) {
-  .banner { padding-right: 12px; min-height: 108px; }
+.trailingGroup { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.trailing button.today, .holiday {
+  background: color-mix(in srgb, var(--app-card-surface-default-solid, white) 78%, transparent);
+  border-radius: 999px;
+  padding: 0 12px;
+  font-weight: 600;
 }
-@media (max-width: 360px) {
-  .banner { grid-template-columns: 60px minmax(0,1fr) auto; padding-right: 8px; }
+.holiday {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 44px;
+  border: 0;
+  color: #8a3b12;
+  font: 600 12px/18px var(--font-app-body), sans-serif;
+  text-align: start;
+  cursor: pointer;
 }
-.count { position: relative; min-height: 32px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 34%, transparent); text-underline-offset: 4px; cursor: pointer; }
-.count::after { content: ""; position: absolute; inset: -6px -4px; }
-.count:hover { text-decoration-color: currentColor; }
+:global(.dark) .holiday { color: #ffd9c2; }
+
+@container calendar-banner (max-width: 620px) {
+  .mast { padding-inline: 36% 16px; }
+  .art { width: 36%; }
+  .art > svg { left: -17px; }
+  .trailingGroup { gap: 4px; }
+  .trailing button.today { padding: 0 6px; }
+}
+@container calendar-banner (max-width: 520px) {
+  .mast {
+    --picture: max(143px, 39%);
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    gap: 0;
+    padding: 5px 10px 5px var(--picture);
+    min-height: 142px;
+  }
+  .art { width: var(--picture); mask-image: linear-gradient(to right, #000 65%, transparent); }
+  .art > svg { left: -14px; }
+  .distance { width: 46%; }
+  .trailing { justify-self: start; }
+  .trailingGroup { justify-content: flex-start; }
+}
+@container calendar-banner (max-width: 355px) {
+  .mast { --picture: 42%; padding-right: 7px; }
+  .art > svg { left: -17px; }
+  .summary p, .trailing button { font-size: var(--one-type-caption-size, 12px); }
+  .trailing button { gap: 3px; }
+  .trailing button.today { padding: 0 4px; }
+}

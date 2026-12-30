@@ -746,17 +746,19 @@ export function SwipeViews({
 
     measuredHeightRef.current = null;
     let cancel: (() => void) | undefined;
-    const recordHeight = (height: number) => {
-      const measured = Math.ceil(height);
-      measuredHeightRef.current = measured;
+    const publishHeight = () => {
+      const measured = measuredHeightRef.current;
       // A stream can resize the same pane many times under a finger.
       // Publish only its latest size at arrival, or on a tap with no settle.
-      if (isDraggingRef.current || isAnimatingRef.current) return;
+      if (measured === null || isDraggingRef.current || isAnimatingRef.current) return;
       applyHeight(Math.max(measured, heightFloorRef.current ?? 0));
     };
     const measure = () => {
       cancel?.();
-      cancel = scheduleLayoutRead(() => recordHeight(activeNode.scrollHeight));
+      cancel = scheduleLayoutRead(() => {
+        measuredHeightRef.current = activeNode.scrollHeight;
+        publishHeight();
+      });
     };
     if (typeof ResizeObserver === "undefined") {
       measure();
@@ -770,13 +772,22 @@ export function SwipeViews({
     // Active panes are auto-height and unclamped. Use their delivered size
     // for both growth and floor release, without forcing layout on selection.
     if (typeof ResizeObserverEntry === "undefined") measure();
+    let writeFrame: number | undefined;
     const observer = new ResizeObserver(([entry]) => {
       const height = entry?.borderBoxSize?.[0]?.blockSize;
-      if (height === undefined) measure();
-      else recordHeight(height);
+      if (height === undefined) return measure();
+      // Swipe arrival needs the current measurement immediately. The viewport
+      // is itself observed, so resizing it during delivery causes a resize loop.
+      measuredHeightRef.current = Math.ceil(height);
+      if (writeFrame !== undefined || isDraggingRef.current || isAnimatingRef.current) return;
+      writeFrame = window.requestAnimationFrame(() => {
+        writeFrame = undefined;
+        publishHeight();
+      });
     });
     observer.observe(activeNode);
     return () => {
+      if (writeFrame !== undefined) window.cancelAnimationFrame(writeFrame);
       cancel?.();
       observer.disconnect();
     };
