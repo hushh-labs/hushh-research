@@ -141,6 +141,8 @@ Repository rules, skills, workflow packs, tests, generated contracts, and runtim
 
 The person or agent who fills in the task owns its estimate. When there is no history, say so and give a wide range instead of a guess that looks exact.
 
+Until 12 January 2027 this is a calibration period: a missing estimate gets a reminder, never a block, and real finishes are logged to build the history. From then on an EPIC or a release needs a complete estimate before it starts. Small fixes and hotfixes are never blocked over an estimate.
+
 ## Back navigation contracts
 
 Back uses one hierarchy across shell, iOS edge gesture and Android system Back: top overlay, route-scoped feature layer, then authored route parent. Register local nested states with `useBackLayer`; reuse the feature's existing cancel/review-reset callback. Never fall back to raw history for application route Back. The narrowly reviewed pane/auth/error/map history owners are ratcheted against new bypasses.

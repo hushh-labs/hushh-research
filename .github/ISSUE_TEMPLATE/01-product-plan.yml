@@ -64,8 +64,6 @@ body:
         Most likely to break it:
         Based on (similar work and how long it took):
         Actual finish (fill in when done):
-    validations:
-      required: true
   - type: textarea
     id: steps
     attributes:
