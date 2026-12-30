@@ -127,6 +127,7 @@ class BackgroundRoute:
 BACKGROUND_ROUTES: tuple[BackgroundRoute, ...] = (
     BackgroundRoute("GET", re.compile(r"api/one/pod/live/readiness"), BACKGROUND_READ_TIMEOUT_S),
     BackgroundRoute("GET", re.compile(r"api/one/pod/goals-plan"), BACKGROUND_READ_TIMEOUT_S),
+    BackgroundRoute("GET", re.compile(r"api/one/pod/feed/for-you"), BACKGROUND_READ_TIMEOUT_S),
     BackgroundRoute(
         "GET",
         re.compile(r"api/one/pod/connectors/(?:gmail|drive|contacts)(?:/accounts)?"),
@@ -1939,11 +1940,11 @@ def create_sandbox_edge_gateway_app(
 
         from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
             DISPATCH_DEADLINE_SECONDS,
-            WORKER_PATH,
+            SANDBOX_WORKER_PATHS,
             sandbox_scheduled_delivery_enabled,
         )
 
-        scheduled_worker = clean_sub.rstrip("/") == WORKER_PATH.lstrip("/")
+        scheduled_worker = clean_sub.rstrip("/") in {p.lstrip("/") for p in SANDBOX_WORKER_PATHS}
         if scheduled_worker:
             from hushh_mcp.services.scheduler_identity import (
                 SchedulerIdentityError,
