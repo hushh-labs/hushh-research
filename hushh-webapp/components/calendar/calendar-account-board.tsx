@@ -595,6 +595,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     return { userId, accountId, accountEmail, event, date, zone, getIdToken, getVaultOwnerToken };
   };
   const showReply = (event: CalendarEventSummary, answer: "accepted" | "declined" | "tentative") => {
+    // A day read started before confirmation must not restore or cache the old RSVP.
+    request.current += 1;
     const { accountId, accountEmail } = targetOf(event);
     setSnapshot(previous => previous.key !== viewKey || !previous.value ? previous
       : { ...previous, value: applyReply(previous.value, { accountId, calendarId: event.calendar_id || "primary", eventId: event.id || "", email: accountEmail, answer }) });
