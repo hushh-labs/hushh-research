@@ -16,6 +16,7 @@ from sqlalchemy import text
 from db.db_client import get_db, get_db_connection
 from hushh_mcp.consent.audit_logger import get_trace_id
 from hushh_mcp.services import account_choice_erasure as choices
+from hushh_mcp.services import account_reset_proof as reset_proof
 from hushh_mcp.services.account_answer_erasure import guard_answer_erasure
 from hushh_mcp.services.account_connection_sharing_erasure import (
     CONNECTION_SHARING_ERASURE_TABLES,
@@ -1932,7 +1933,56 @@ class AccountService:
             connection_factory=get_db_connection,
         )
 
-    async def reset_account(self, user_id: str) -> Dict[str, Any]:
+    def prepare_reset(self, user_id: str) -> Dict[str, Any]:
+        """Settle every refusal, then issue the proof the reset itself requires.
+
+        Erases nothing. The reset repeats these checks under the same locks, so
+        a change in between still refuses.
+        """
+        try:
+            with get_db_connection() as conn:
+                conn.execute(_ACCOUNT_ERASURE_SQL_LIMITS)
+                self._lock_reset_owner(conn, user_id)
+                guard_answer_erasure(conn, user_id=user_id)
+                self._assert_personal_agent_external_resources_absent(
+                    conn, params={"user_id": user_id}
+                )
+                return {"success": True, **reset_proof.issue_reset_proof(conn, user_id)}
+        except Exception as exc:
+            return self._reset_failure(self._reset_refusal_code(user_id, exc), {})
+
+    def read_reset_receipt(self, user_id: str, operation_id: str) -> Dict[str, Any] | None:
+        """The outcome of one confirmed reset, after any reset still running."""
+        with get_db_connection() as conn:
+            conn.execute(_ACCOUNT_ERASURE_SQL_LIMITS)
+            self._lock_reset_owner(conn, user_id)
+            return reset_proof.read_reset_receipt(
+                conn, user_id, reset_proof.normalize_operation_id(operation_id)
+            )
+
+    def _lock_reset_owner(self, conn, user_id: str) -> None:
+        """Take the same locks, in the same order, as every other account erasure."""
+        self._lock_fabric_receipt_users(conn, user_ids=(user_id,))
+        AccountDeletionLifecycleService._lock_user_ids_in_transaction(conn, user_ids=(user_id,))
+
+    @staticmethod
+    def _reset_refusal_code(user_id: str, exc: Exception) -> str:
+        """Name why nothing was erased. The transaction has already rolled back."""
+        if isinstance(exc, PersonalAgentDeprovisioningRequiredError):
+            code = PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE
+        elif isinstance(exc, reset_proof.AccountResetRefusedError):
+            code = exc.code
+        elif "ANSWER_PAYMENT_RECONCILIATION_REQUIRED" in str(exc):
+            code = reset_proof.RESET_PAYMENTS_PENDING
+        elif _postgres_sqlstate(exc) == "55P03":
+            code = reset_proof.RESET_BUSY
+        else:
+            logger.error("❌ Account reset failed for %s", user_id, exc_info=exc)
+            return "account_reset_failed"
+        logger.warning("Account reset refused for %s: %s", user_id, code)
+        return code
+
+    async def reset_account(self, user_id: str, operation_id: str) -> Dict[str, Any]:
         """Return the account to the state right after sign-up and phone verification.
 
         Everything a full deletion removes is removed here too: private data, the
@@ -1940,14 +1990,21 @@ class AccountService:
         The person keeps their sign-in and verified phone, plus the records listed
         in ``account_reset_erasure.RESET_RETAINED_TABLES``. They create a new vault
         password next, and set each feature up again.
+
+        ``operation_id`` is the proof from ``prepare_reset``. Repeating a completed
+        operation returns its first receipt and erases nothing.
         """
+        try:
+            operation_id = reset_proof.normalize_operation_id(operation_id)
+        except reset_proof.AccountResetRefusedError as exc:
+            return self._reset_failure(exc.code, {})
         cleanup = await self._erase_shared_files_if_present(user_id)
         if cleanup is not None:
             return {**cleanup, "account_reset": False}
 
         async def reset_and_release() -> Dict[str, Any]:
             result, provider_credentials, erased_agent_ids = await asyncio.to_thread(
-                self._reset_account_transaction, user_id
+                self._reset_account_transaction, user_id, operation_id
             )
             if not result["success"]:
                 return result
@@ -1964,7 +2021,7 @@ class AccountService:
         return await self._settle_despite_cancellation(reset_and_release())
 
     def _reset_account_transaction(
-        self, user_id: str
+        self, user_id: str, operation_id: str
     ) -> tuple[Dict[str, Any], ProviderCredentialSnapshot, list[str]]:
         logger.warning("♻️ ACCOUNT RESET requested for %s", user_id)
         results: dict[str, Any] = {}
@@ -1975,8 +2032,12 @@ class AccountService:
             with get_db_connection() as conn:
                 conn.execute(_ACCOUNT_ERASURE_SQL_LIMITS)
                 params = {"user_id": user_id}
-                self._lock_fabric_receipt_users(conn, user_ids=(user_id,))
-                lock_connection_graph_users(conn, user_ids=[user_id])
+                self._lock_reset_owner(conn, user_id)
+                receipt = reset_proof.read_reset_receipt(conn, user_id, operation_id)
+                if receipt is not None:
+                    return {**receipt, "replayed": True}, provider_credentials, []
+                reset_proof.require_reset_proof(conn, user_id, operation_id)
+                earlier_receipts = reset_proof.read_recent_receipts(conn, user_id)
                 guard_answer_erasure(conn, user_id=user_id)
                 # Refuses while the owner's own cloud still runs an agent, before
                 # the shared wipe removes the lifecycle rows that prove it.
@@ -2089,18 +2150,19 @@ class AccountService:
                 if erased_agent_ids:
                     assign_new_private_agent_identity(conn, user_id)
                 self._clear_live_memory_source_journal(conn, user_id, results, permanent=False)
+                receipt = {
+                    "success": True,
+                    "account_deleted": False,
+                    "account_reset": True,
+                    "operation_id": operation_id,
+                    "completed_at": now_ms,
+                }
+                reset_proof.record_reset_receipt(conn, user_id, receipt, earlier=earlier_receipts)
 
             logger.info("✅ ACCOUNT RESET completed for %s", user_id)
-        except PersonalAgentDeprovisioningRequiredError:
-            logger.warning("Account reset blocked by an agent in the owner's cloud: %s", user_id)
-            return (
-                self._reset_failure(PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE, results),
-                provider_credentials,
-                [],
-            )
-        except Exception:
-            logger.exception("❌ Account reset failed for %s", user_id)
-            return self._reset_failure("account_reset_failed", results), provider_credentials, []
+        except Exception as exc:
+            code = self._reset_refusal_code(user_id, exc)
+            return self._reset_failure(code, results), provider_credentials, []
 
         if graph_viewer_ids:
             try:
@@ -2109,16 +2171,7 @@ class AccountService:
                 _notify_connection_graph_changed(user_ids=graph_viewer_ids)
             except Exception:  # a failed doorbell cannot undo a committed reset
                 logger.warning("account.graph_sync_failed", exc_info=True)
-        return (
-            {
-                "success": True,
-                "account_deleted": False,
-                "account_reset": True,
-                "details": results,
-            },
-            provider_credentials,
-            erased_agent_ids,
-        )
+        return {**receipt, "details": results}, provider_credentials, erased_agent_ids
 
     @staticmethod
     def _reset_failure(code: str, results: Dict[str, Any]) -> Dict[str, Any]:
