@@ -22,6 +22,12 @@ from hushh_mcp.services.pod_files.contracts import CHUNK_BYTES, display_name, id
 from hushh_mcp.services.pod_files.library import FilesRefused
 from hushh_mcp.services.pod_files.runtime import operation, require_files_access
 from hushh_mcp.services.pod_s3_object_store import PodMultiCloudStorageError
+from hushh_mcp.services.wiki_memory.writer import (
+    RECALLED_SECRET_REDACTED,
+    redact_recalled_text,
+    redact_tabular_cell,
+    strip_secrets_for_search,
+)
 
 _HEX_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _SEP_RE = re.compile(r"[\s_\-./\\]+")
@@ -185,16 +191,55 @@ def _match_score(query: str, entry: dict[str, Any], rel_path: str) -> int:
     return best
 
 
-def _matched_line(text: str, query: str) -> str | None:
-    """Return the first line that contains the query (or all of its words)."""
+def _screen_extracted_text(
+    text: str,
+    *,
+    filename: str = "",
+    max_chars: int = _MAX_EXTRACTED_CHARS,
+) -> tuple[str, bool, int]:
+    """Redact credentials, cards, IDs, IBANs, PEMs, and secret tokens before emission.
+
+    Uses a bounded lookahead window past ``max_chars`` so multi-MiB files stay O(1) while
+    multi-line secrets (such as PEM private keys) straddling the truncation boundary are
+    still caught and redacted cleanly.
+    """
+    if not text:
+        return "", False, 0
+    truncated = len(text) > max_chars
+    window = text[: max_chars + 4096] if truncated else text
+    redacted, hits = redact_recalled_text(
+        window,
+        filename=filename,
+        replacement=RECALLED_SECRET_REDACTED,
+    )
+    if len(redacted) > max_chars:
+        truncated = True
+        redacted = redacted[:max_chars]
+    return redacted, truncated, hits
+
+
+def _matched_line(text: str, query: str, *, filename: str = "") -> str | None:
+    """Return the first redacted line that contains the query (or all of its words).
+
+    Screens and removes secret spans BEFORE tokenization and keyword matching (KGP Q7)
+    so searching for a stored credential, card, Aadhaar, IBAN, PEM, or secret token
+    never acts as a secret-existence oracle and never leaks raw secret text in snippets.
+    """
     needle = str(query or "").strip().lower()
     tokens = [tok for tok in _normalize_text(needle).split() if tok]
     if not needle or not tokens:
         return None
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        lowered = line.lower()
-        if not line:
+    search_text, display_text, _ = strip_secrets_for_search(
+        text,
+        filename=filename,
+        replacement=RECALLED_SECRET_REDACTED,
+    )
+    search_lines = search_text.splitlines()
+    display_lines = display_text.splitlines()
+    for idx, raw_search_line in enumerate(search_lines):
+        search_line = raw_search_line.strip()
+        lowered = search_line.lower()
+        if not search_line:
             continue
         if needle in lowered:
             at = lowered.index(needle)
@@ -202,12 +247,22 @@ def _matched_line(text: str, query: str) -> str | None:
             at = lowered.index(tokens[0])
         else:
             continue
-        if len(line) <= _MAX_MATCHED_LINE_CHARS:
-            return line
-        start = max(0, min(at - 60, len(line) - _MAX_MATCHED_LINE_CHARS))
-        clipped = line[start : start + _MAX_MATCHED_LINE_CHARS]
+        display_line = display_lines[idx].strip() if idx < len(display_lines) else search_line
+        if not display_line:
+            continue
+        if len(display_line) <= _MAX_MATCHED_LINE_CHARS:
+            return str(display_line)
+        display_lower = display_line.lower()
+        if needle in display_lower:
+            display_at = display_lower.index(needle)
+        elif tokens[0] in display_lower:
+            display_at = display_lower.index(tokens[0])
+        else:
+            display_at = min(at, len(display_line))
+        start = max(0, min(display_at - 60, len(display_line) - _MAX_MATCHED_LINE_CHARS))
+        clipped = display_line[start : start + _MAX_MATCHED_LINE_CHARS]
         prefix = "…" if start > 0 else ""
-        suffix = "…" if start + _MAX_MATCHED_LINE_CHARS < len(line) else ""
+        suffix = "…" if start + _MAX_MATCHED_LINE_CHARS < len(display_line) else ""
         return f"{prefix}{clipped}{suffix}"
     return None
 
@@ -240,7 +295,7 @@ async def _content_matches(
         text = _decode_bytes_text(await library.read_chunk(file_id, 0))
         if text is None:
             continue
-        line = _matched_line(text, query)
+        line = _matched_line(text, query, filename=str(entry.get("name") or ""))
         if line is not None:
             hits.append((entry, rel_path, line))
     return hits
@@ -354,12 +409,13 @@ def _extract_file_content(name: str, raw: bytes) -> dict[str, Any]:
             truncated = False
             with pdfplumber.open(io.BytesIO(raw)) as pdf:
                 total_pages = len(pdf.pages)
+                scan_limit = _MAX_EXTRACTED_CHARS + 4096
                 for page in pdf.pages[:_MAX_PDF_PAGES]:
                     pages_read += 1
                     page_text = (page.extract_text() or "").strip()
                     if not page_text:
                         continue
-                    remaining = _MAX_EXTRACTED_CHARS - chars
+                    remaining = scan_limit - chars
                     if remaining <= 0:
                         truncated = True
                         break
@@ -374,14 +430,20 @@ def _extract_file_content(name: str, raw: bytes) -> dict[str, Any]:
                     truncated = True
             combined = "\n\n".join(parts).strip()
             if combined:
-                return {
+                redacted, screen_truncated, secret_hits = _screen_extracted_text(
+                    combined, filename=name
+                )
+                payload: dict[str, Any] = {
                     "extracted": True,
                     "detected_format": "pdf",
                     "page_count": total_pages,
                     "pages_extracted": pages_read,
-                    "truncated": truncated,
-                    "untrusted_content": combined,
+                    "truncated": truncated or screen_truncated,
+                    "untrusted_content": redacted,
                 }
+                if secret_hits > 0:
+                    payload["redacted_secret_spans"] = secret_hits
+                return payload
             return {
                 "extracted": False,
                 "detected_format": "pdf",
@@ -406,24 +468,42 @@ def _extract_file_content(name: str, raw: bytes) -> dict[str, Any]:
             lines: list[str] = []
             chars = 0
             truncated = False
+            cell_secret_hits = 0
             for sheet_name in wb.sheetnames[:_MAX_XLSX_SHEETS]:
                 ws = wb[sheet_name]
                 header = f"## Sheet: {sheet_name}"
                 lines.append(header)
                 chars += len(header) + 1
                 row_count = 0
+                col_headers: list[str] = []
                 for row in ws.iter_rows(values_only=True):
                     if row_count >= _MAX_XLSX_ROWS:
                         truncated = True
                         break
                     row_count += 1
-                    cells = [
-                        str(cell).strip() for cell in row if cell is not None and str(cell).strip()
-                    ]
+                    raw_cells = [str(cell).strip() if cell is not None else "" for cell in row]
+                    if not any(raw_cells):
+                        continue
+                    if not col_headers:
+                        col_headers = list(raw_cells)
+                        cells = [c for c in raw_cells if c]
+                    else:
+                        cells = []
+                        for col_idx, cell_val in enumerate(raw_cells):
+                            if not cell_val:
+                                continue
+                            col_hdr = col_headers[col_idx] if col_idx < len(col_headers) else ""
+                            screened_cell, hits = redact_tabular_cell(
+                                col_hdr,
+                                cell_val,
+                                replacement=RECALLED_SECRET_REDACTED,
+                            )
+                            cell_secret_hits += hits
+                            cells.append(screened_cell)
                     if not cells:
                         continue
                     line = " | ".join(cells)
-                    if chars + len(line) + 1 > _MAX_EXTRACTED_CHARS:
+                    if chars + len(line) + 1 > _MAX_EXTRACTED_CHARS + 4096:
                         truncated = True
                         break
                     lines.append(line)
@@ -433,13 +513,20 @@ def _extract_file_content(name: str, raw: bytes) -> dict[str, Any]:
             if len(wb.sheetnames) > _MAX_XLSX_SHEETS:
                 truncated = True
             combined = "\n".join(lines).strip()
-            return {
-                "extracted": bool(combined),
+            redacted, screen_truncated, text_secret_hits = _screen_extracted_text(
+                combined, filename=name
+            )
+            total_secret_hits = cell_secret_hits + text_secret_hits
+            xlsx_payload: dict[str, Any] = {
+                "extracted": bool(redacted),
                 "detected_format": "xlsx",
                 "sheet_count": len(wb.sheetnames),
-                "truncated": truncated,
-                "untrusted_content": combined,
+                "truncated": truncated or screen_truncated,
+                "untrusted_content": redacted,
             }
+            if total_secret_hits > 0:
+                xlsx_payload["redacted_secret_spans"] = total_secret_hits
+            return xlsx_payload
         except Exception:  # noqa: BLE001
             return {
                 "extracted": False,
@@ -464,13 +551,16 @@ def _extract_file_content(name: str, raw: bytes) -> dict[str, Any]:
                 for tag in soup(["script", "style", "noscript"]):
                     tag.decompose()
                 text = soup.get_text("\n", strip=True)
-                truncated = len(text) > _MAX_EXTRACTED_CHARS
-                return {
+                redacted, truncated, secret_hits = _screen_extracted_text(text, filename=name)
+                html_payload: dict[str, Any] = {
                     "extracted": True,
                     "detected_format": "html",
                     "truncated": truncated,
-                    "untrusted_content": text[:_MAX_EXTRACTED_CHARS],
+                    "untrusted_content": redacted,
                 }
+                if secret_hits > 0:
+                    html_payload["redacted_secret_spans"] = secret_hits
+                return html_payload
             except Exception:  # noqa: BLE001
                 pass
 
@@ -497,13 +587,18 @@ def _extract_file_content(name: str, raw: bytes) -> dict[str, Any]:
                             if line:
                                 paragraphs.append(line)
                     doc_text = "\n".join(paragraphs)
-                    truncated = len(doc_text) > _MAX_EXTRACTED_CHARS
-                    return {
+                    redacted, truncated, secret_hits = _screen_extracted_text(
+                        doc_text, filename=name
+                    )
+                    docx_payload: dict[str, Any] = {
                         "extracted": True,
                         "detected_format": "docx",
                         "truncated": truncated,
-                        "untrusted_content": doc_text[:_MAX_EXTRACTED_CHARS],
+                        "untrusted_content": redacted,
                     }
+                    if secret_hits > 0:
+                        docx_payload["redacted_secret_spans"] = secret_hits
+                    return docx_payload
                 if detected == "pptx":
                     slide_names = sorted(
                         n for n in names if n.startswith("ppt/slides/slide") and n.endswith(".xml")
@@ -519,38 +614,51 @@ def _extract_file_content(name: str, raw: bytes) -> dict[str, Any]:
                         if texts:
                             slides_out.append(f"[Slide {idx}] " + " | ".join(texts))
                     deck_text = "\n".join(slides_out)
-                    truncated = len(deck_text) > _MAX_EXTRACTED_CHARS
-                    return {
+                    redacted, truncated, secret_hits = _screen_extracted_text(
+                        deck_text, filename=name
+                    )
+                    pptx_payload: dict[str, Any] = {
                         "extracted": True,
                         "detected_format": "pptx",
                         "truncated": truncated,
-                        "untrusted_content": deck_text[:_MAX_EXTRACTED_CHARS],
+                        "untrusted_content": redacted,
                     }
+                    if secret_hits > 0:
+                        pptx_payload["redacted_secret_spans"] = secret_hits
+                    return pptx_payload
                 # Generic .zip archive: bounded entry manifest + small UTF-8 file previews
                 manifest_lines = [f"Archive entries ({len(names)} total):"]
                 for entry_name in names[:80]:
                     info = zf.getinfo(entry_name)
                     manifest_lines.append(f"- {entry_name} ({info.file_size} bytes)")
                 archive_summary = "\n".join(manifest_lines)
-                truncated = len(archive_summary) > _MAX_EXTRACTED_CHARS or len(names) > 80
-                return {
+                redacted, screen_truncated, secret_hits = _screen_extracted_text(
+                    archive_summary, filename=name
+                )
+                zip_payload: dict[str, Any] = {
                     "extracted": True,
                     "detected_format": "zip",
-                    "truncated": truncated,
-                    "untrusted_content": archive_summary[:_MAX_EXTRACTED_CHARS],
+                    "truncated": screen_truncated or len(names) > 80,
+                    "untrusted_content": redacted,
                 }
+                if secret_hits > 0:
+                    zip_payload["redacted_secret_spans"] = secret_hits
+                return zip_payload
         except Exception:  # noqa: BLE001
             pass
 
     decoded_text = _decode_bytes_text(raw)
     if decoded_text is not None:
-        truncated = len(decoded_text) > _MAX_EXTRACTED_CHARS
-        return {
+        redacted, truncated, secret_hits = _screen_extracted_text(decoded_text, filename=name)
+        text_payload: dict[str, Any] = {
             "extracted": True,
             "detected_format": "text" if detected == "binary" else detected,
             "truncated": truncated,
-            "untrusted_content": decoded_text[:_MAX_EXTRACTED_CHARS],
+            "untrusted_content": redacted,
         }
+        if secret_hits > 0:
+            text_payload["redacted_secret_spans"] = secret_hits
+        return text_payload
 
     return {
         "extracted": False,
@@ -938,7 +1046,23 @@ async def read_file(file_id: str) -> dict[str, Any]:
     metadata fallback for large or binary files. Never executes files or expands archives.
     """
     if (port := _foreground.get()) is not None:
-        return await port.read_file(file_id)
+        port_res = await port.read_file(file_id)
+        if (
+            isinstance(port_res, dict)
+            and isinstance(port_res.get("untrusted_content"), str)
+            and port_res["untrusted_content"]
+        ):
+            fname = str((port_res.get("file") or {}).get("name") or "")
+            redacted, _, secret_hits = _screen_extracted_text(
+                port_res["untrusted_content"], filename=fname
+            )
+            if secret_hits > 0:
+                port_res = {
+                    **port_res,
+                    "untrusted_content": redacted,
+                    "redacted_secret_spans": secret_hits,
+                }
+        return port_res
     require_bg = _job_target.get() is not None
     raw_ref = str(file_id or "").strip()
     if not raw_ref:

@@ -17,6 +17,4 @@
 .line button:active { opacity: 0.75; }
 .line button:disabled { opacity: 0.5; cursor: default; }
 .line .accept { background: var(--app-accent); color: var(--app-accent-fg); }
-.line .undo { min-height: 32px; padding-inline: 4px; background: transparent; color: var(--app-accent-deep); }
-:global(.dark) .line .undo { color: var(--app-accent-bright); }
 .note { min-width: 0; line-height: 16px; overflow-wrap: break-word; }

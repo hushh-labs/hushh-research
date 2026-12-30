@@ -75,6 +75,8 @@ export function shouldRequirePhoneMandate(params: {
   phoneVerified?: boolean | null;
   hasVault: boolean | null;
   setupResolved?: boolean;
+  /** Already admitted once; a reset starts the vault over, not the sign-up. */
+  phoneMandateExempt?: boolean;
   /** @deprecated Established accounts are exempt on every route. */
   exemptVaultUsers?: boolean;
   hostname?: string | null;
@@ -100,7 +102,7 @@ export function shouldRequirePhoneMandate(params: {
 
   // Phone admission belongs to unfinished account onboarding, on every route.
   // A missing Firebase phone is not evidence that an established account is new.
-  if (params.hasVault === true || params.setupResolved === true) {
+  if (params.hasVault === true || params.setupResolved === true || params.phoneMandateExempt === true) {
     return false;
   }
 

@@ -15,6 +15,9 @@ Routes:
     POST /api/account/email-aliases/verification/confirm - Confirm alias verification
     DELETE /api/account/delete - Delete account and user-owned data after vault unlock
     POST /api/account/delete-lost-vault - Delete after fresh identity and linked-phone proof
+    POST /api/account/reset/prepare - Check a reset can run and issue its confirmation proof
+    POST /api/account/reset - Erase the vault and data, keep the sign-in
+    GET /api/account/reset/{operation_id} - Read a completed reset after a lost response
     GET /api/account/export - Export encrypted account data bundle
 
 Security:
@@ -66,6 +69,7 @@ from api.utils.firebase_auth import (
     verify_firebase_principal,
 )
 from hushh_mcp.services import account_firebase_mutations
+from hushh_mcp.services import account_reset_proof as reset_proof
 from hushh_mcp.services.account_deletion_cleanup_stall import report_paused_drain
 from hushh_mcp.services.account_deletion_lifecycle_service import (
     AccountDeletionLifecycleService,
@@ -79,6 +83,7 @@ from hushh_mcp.services.account_generation_service import (
     AccountGenerationService,
     AccountPrincipal,
 )
+from hushh_mcp.services.account_reset_cleanup import MAX_BANK_CONNECTIONS
 from hushh_mcp.services.account_service import (
     PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE as PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE,
 )
@@ -2700,28 +2705,103 @@ async def _perform_account_deletion(
     return result
 
 
+_RESET_REFUSALS: dict[str, str] = {
+    PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE: (
+        "Remove your cloud setup before you reset your account."
+    ),
+    **{
+        code: f"{message} Nothing was erased."
+        for code, message in reset_proof.RESET_REFUSAL_MESSAGES.items()
+    },
+}
+
+
+def _reset_response(result: dict[str, Any]) -> JSONResponse:
+    """Keep the machine code, so the app can say what to do next."""
+    headers = {"Cache-Control": "private, no-store"}
+    if result.get("success"):
+        return JSONResponse(content=result, headers=headers)
+    code = str(result.get("error_code") or "")
+    if code in _RESET_REFUSALS:
+        content = {"detail": {"code": code, "message": _RESET_REFUSALS[code]}}
+        return JSONResponse(status_code=409, content=content, headers=headers)
+    content = {"detail": {"code": "ACCOUNT_RESET_FAILED", "message": "Account reset failed"}}
+    return JSONResponse(status_code=500, content=content, headers=headers)
+
+
+@router.post("/reset/prepare")
+async def prepare_account_reset(token_data: dict = Depends(require_vault_owner_token)):
+    """Check that a reset can run and issue its single-use confirmation proof."""
+    return _reset_response(
+        await run_in_threadpool(AccountService().prepare_reset, token_data["user_id"])
+    )
+
+
 @router.post("/reset")
 async def reset_account(
+    payload: Any = Body(None),
     token_data: dict = Depends(require_vault_owner_token),
 ):
     """
-    Reset the logged-in user's One account to a fresh, just-onboarded state.
+    Reset the logged-in user's One account to the state right after sign-up.
 
-    Clears all personal data (PKM, finance, Gmail, connected systems, consents, KYC,
-    location, marketplace, relationships) while KEEPING the One identity: the Firebase
-    user, the encrypted vault keys + unlock methods, and the actor profile spine. The
-    user re-runs onboarding on next login. Requires VAULT_OWNER token.
+    Removes everything a deletion removes, including the vault, its unlock methods
+    and the private agent, while keeping the sign-in and verified phone. The person
+    creates a new vault password next.
+
+    Requires a VAULT_OWNER token and the proof from ``/reset/prepare``. An older app
+    sends no body and promises that the vault survives, so it is refused.
     """
     user_id = token_data["user_id"]
+    body = payload if isinstance(payload, dict) else {}
+    if body.get("confirmation") != reset_proof.RESET_CONFIRMATION:
+        return _reset_response({"error_code": reset_proof.RESET_CONFIRMATION_REQUIRED})
+    # From the vault being erased, which alone holds them. Never logged or stored.
+    tokens = body.get("bank_access_tokens")
+    sent = tokens if isinstance(tokens, list) else []
+    bank_access_tokens = [
+        token
+        for token in sent
+        if isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._-]{8,256}", token)
+    ][:MAX_BANK_CONNECTIONS]
+    # An entry that cannot be used is a bank that stays connected, so it is reported.
+    banks_listed = body.get("banks_listed") is True and len(bank_access_tokens) == len(sent)
     logger.warning("Account reset requested for user %s", user_id)
+    return _reset_response(
+        await AccountService().reset_account(
+            user_id,
+            str(body.get("operation_id") or ""),
+            bank_access_tokens=bank_access_tokens,
+            banks_listed=banks_listed,
+        )
+    )
 
-    service = AccountService()
-    result = await service.reset_account(user_id)
 
-    if not result.get("success"):
-        raise HTTPException(status_code=500, detail="Account reset failed")
+@router.get("/reset/{operation_id}")
+async def read_account_reset(
+    operation_id: UUID, user_id: str = Depends(require_firebase_auth_read_only)
+):
+    """Read a reset's receipt after a lost response.
 
-    return result
+    The reset ends the vault access that requested it, so this needs only the
+    sign-in. It never starts or repeats a reset.
+    """
+    try:
+        receipt = await run_in_threadpool(
+            AccountService().read_reset_receipt, user_id, str(operation_id)
+        )
+    except Exception:
+        logger.warning("account.reset_receipt_unavailable user=%s", user_id)
+        return _reset_response({"error_code": reset_proof.RESET_BUSY})
+    if receipt is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "ACCOUNT_RESET_NOT_COMPLETED",
+                "message": "Your account was not reset.",
+            },
+        )
+    return _reset_response(receipt)
 
 
 class _AccountExportResponse(StreamingResponse):

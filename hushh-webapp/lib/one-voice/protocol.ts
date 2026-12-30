@@ -352,6 +352,13 @@ export type NameEditResultFrame = {
 export type ReconnectRequiredFrame = { type: "session.reconnect_required"; reason: "go_away" | "max_duration" };
 export type PongFrame = { type: "pong" };
 export type ErrorFrame = { type: "error"; code: string; message: string };
+export type UsageNoticeFrame = {
+  type: "usage.notice";
+  remaining_pct: number;
+  rapid_voice_drain: boolean;
+  high_demand?: boolean;
+  message: string;
+};
 
 export type ServerFrame =
   | SessionReadyFrame
@@ -369,6 +376,7 @@ export type ServerFrame =
   | ClientStepRequestFrame
   | NameEditResultFrame
   | ReconnectRequiredFrame
+  | UsageNoticeFrame
   | PongFrame
   | ErrorFrame;
 
@@ -389,6 +397,7 @@ const SERVER_TYPES = new Set<string>([
   "client_step.request",
   "name_edit.result",
   "session.reconnect_required",
+  "usage.notice",
   "pong",
   "error",
 ]);
@@ -419,6 +428,9 @@ export const CLOSE_CODES = {
   providerUnavailable: 4013,
   capacity: 4029,
   replaced: 4030,
+  concurrentSession: 4031,
+  allowanceExhausted: 4032,
+  highDemand: 4033,
   ended: 1000,
 } as const;
 

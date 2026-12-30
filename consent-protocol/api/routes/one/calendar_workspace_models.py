@@ -198,7 +198,7 @@ class CalendarRsvpReview(BaseModel):
     response_status: Literal["accepted", "declined", "tentative"]
     time_zone: str = Field(default="UTC", min_length=1, max_length=128)
     expected_account_email: str | None = Field(default=None, max_length=512)
-    # The owner changes an answer they already gave, from the meeting itself.
+    # Compatibility with older clients. The current provider answer governs every reply.
     allow_change: StrictBool = False
     # Optional, and kept with a decline only: the organizer sees it on the Calendar response.
     decline_reason: str = Field(default="", max_length=500)

@@ -1,5 +1,5 @@
 "use client";
-import { userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
+import { OwnerPodEnrollmentError, userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
 import { MemoryShareReview } from "@/components/agent/memory-share-review";
 import { isMemoryShare, memoryShareProposal, reviewedShare, stillSaved, type ShareSelection } from "@/lib/agent/memory-share";
 import { BookingWorkspace } from "@/components/calendar/booking-workspace";
@@ -406,6 +406,8 @@ import { SecureCardAddForm } from "@/components/wallet/secure-card-add-form";
 import { SecureCardReveal } from "@/components/wallet/secure-card-reveal";
 import walletPresentationStyles from "@/components/wallet/wallet-connect-presentation.module.css";
 import { SecretCaptureCard } from "@/components/secrets/secret-capture-card";
+import { VaultLoginSaveCard } from "@/components/secrets/login-cards/vault-login-save-card";
+import { forgetLoginCardPrefills, loginOfferFromTypedText, stageLoginCardPrefill } from "@/lib/secrets/login-chat-offer";
 import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
 import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
 import { isTranscriptLayoutShift, type ScrollSample } from "@/lib/agent/transcript-layout-shift";
@@ -2409,6 +2411,8 @@ export function AgentChatWorkspace({
     setQueuedDeliveryUnconfirmed(false);
     // Another chat, a new chat, another owner or a lock: no card crosses over.
     dropPendingAppActions();
+    // Nor does a password typed for a login card in the chat that just closed.
+    forgetLoginCardPrefills();
   }));
   const pendingChatKeyRetryRef = useRef<{
     text: string;
@@ -2692,8 +2696,14 @@ export function AgentChatWorkspace({
   const [refreshingHistoryList, setRefreshingHistoryList] = useState(false);
   const [historyReadyForSlot, setHistoryReadyForSlot] = useState(() => historyListOwner.current !== null);
   const historyReadyForSlotRef = useRef(historyListOwner.current !== null);
-  const [slotHistoryFailed, setSlotHistoryFailed] = useState(false);
+  const [slotHistoryFailure, setSlotHistoryFailure] = useState<{ enrollmentMessage: string | null } | null>(null);
+  const slotHistoryFailed = slotHistoryFailure !== null;
+  const slotHistoryEnrollmentMessage = slotHistoryFailure?.enrollmentMessage ?? null;
   const slotHistoryFailedRef = useRef(false);
+  const setSlotHistoryFailed = useCallback((failed: boolean, enrollmentMessage: string | null = null) => {
+    slotHistoryFailedRef.current = failed;
+    setSlotHistoryFailure(failed ? { enrollmentMessage } : null);
+  }, []);
   const [slotHistoryRetry, setSlotHistoryRetry] = useState(0);
   const lastSlotHistoryRetryRef = useRef(0);
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
@@ -5056,7 +5066,6 @@ export function AgentChatWorkspace({
       historyReadyForSlotRef.current = nextHistoryReady;
       setHistoryReadyForSlot(nextHistoryReady);
       if (!transcriptPending) {
-        slotHistoryFailedRef.current = false;
         setSlotHistoryFailed(false);
       }
       if (!alreadyReadyForOwner && !slotHistoryFailedRef.current) {
@@ -5064,7 +5073,7 @@ export function AgentChatWorkspace({
       }
       return true;
     },
-    [restoreHistoryConversation],
+    [restoreHistoryConversation, setSlotHistoryFailed],
   );
 
   const lastWorkspaceIdentityRef = useRef<{
@@ -5199,7 +5208,6 @@ export function AgentChatWorkspace({
     setHistoryReadyForSlot(false);
     setRefreshingHistoryList(false);
     setRestoringHistoryList(false);
-    slotHistoryFailedRef.current = false;
     setSlotHistoryFailed(false);
     historyRestoreEpochRef.current += 1;
     const shouldSkipInitialHistoryLoad = skipInitialHistoryLoadRef.current;
@@ -5223,6 +5231,7 @@ export function AgentChatWorkspace({
     updateRunningAppCards,
     abortAgentTurnWork,
     applyCachedHistorySnapshot,
+    setSlotHistoryFailed,
     clearTranscriptProgrammaticScroll,
     isVaultUnlocked,
     updateConversationId,
@@ -5284,7 +5293,6 @@ export function AgentChatWorkspace({
     setIsOneStreamDraft(keepOneStreamDraft);
     updateConversationId(preservedConversationId);
     setMessages([createGreetingMessage()]);
-    slotHistoryFailedRef.current = false;
     setSlotHistoryFailed(false);
     setIsChatLoading(false);
     setIsStreaming(false);
@@ -5332,6 +5340,7 @@ export function AgentChatWorkspace({
     setInput,
     setLongPromptAttachment,
     setComposerExpanded,
+    setSlotHistoryFailed,
   ]);
 
   const updateWorkspaceMessage = (
@@ -7313,7 +7322,6 @@ export function AgentChatWorkspace({
       setRestoringHistoryList(false);
       historyReadyForSlotRef.current = true;
       setHistoryReadyForSlot(true);
-      slotHistoryFailedRef.current = false;
       setSlotHistoryFailed(false);
       return;
     }
@@ -7473,13 +7481,13 @@ export function AgentChatWorkspace({
       }
     };
 
+    let settled = false;
     const loadRecentConversation = async () => {
       if (skipInitialHistoryLoadRef.current) {
         skipInitialHistoryLoadRef.current = false;
         historyLoadKeyRef.current = loadKey;
         historyReadyForSlotRef.current = true;
         setHistoryReadyForSlot(true);
-        slotHistoryFailedRef.current = false;
         setSlotHistoryFailed(false);
         return;
       }
@@ -7487,7 +7495,6 @@ export function AgentChatWorkspace({
       if (!restoreCurrent()) return;
       if (!silentFailedRetry) {
         if (!cached && !historyReadyForSlotRef.current) setIsLoadingHistory(true);
-        slotHistoryFailedRef.current = false;
         setSlotHistoryFailed(false);
       }
       let retainedCache = false;
@@ -7517,7 +7524,6 @@ export function AgentChatWorkspace({
             retainedCache = true;
             historyReadyForSlotRef.current = true;
             setHistoryReadyForSlot(true);
-            slotHistoryFailedRef.current = false;
             setSlotHistoryFailed(false);
             setIsLoadingHistory(false);
             // A fresh settled thread needs no network request. Watched turns
@@ -7542,18 +7548,20 @@ export function AgentChatWorkspace({
             if (!isAgentChatHistorySnapshotCurrent(applicationOwnerId, next)) throw new AgentChatHistoryInvalidatedError();
             historyReadyForSlotRef.current = true;
             setHistoryReadyForSlot(true);
-            slotHistoryFailedRef.current = false;
             setSlotHistoryFailed(false);
             break;
           } catch (error) {
             if (!(error instanceof AgentChatHistoryInvalidatedError) || attempt === 3 || !restoreCurrent()) throw error;
           }
         }
-      } catch {
+      } catch (error) {
         if (restoreCurrent() && !retainedCache && !historyReadyForSlotRef.current) {
-          historyLoadKeyRef.current = null;
-          slotHistoryFailedRef.current = true;
-          setSlotHistoryFailed(true);
+          const enrollmentMessage = error instanceof ChatEnrollmentRefusal
+            ? error.message
+            : error instanceof OwnerPodEnrollmentError ? new ChatEnrollmentRefusal(error).message : null;
+          historyLoadKeyRef.current = enrollmentMessage ? loadKey : null;
+          settled = true;
+          setSlotHistoryFailed(true, enrollmentMessage);
         }
       } finally {
         // A user turn can supersede the snapshot without cancelling this read.
@@ -7567,7 +7575,6 @@ export function AgentChatWorkspace({
     setRestoringHistoryList(true);
     // The history service coalesces the vault warmup and encrypted read.
     // Start in this effect, without a timer or an unrelated OAuth round trip.
-    let settled = false;
     void loadRecentConversation().finally(() => {
       settled = true;
       if (!cancelled) setRestoringHistoryList(false);
@@ -7579,7 +7586,7 @@ export function AgentChatWorkspace({
       }
       setRestoringHistoryList(false);
     };
-  }, [hasChatAccess, recoveryInspectionPending, restoreHistoryConversation, restorePendingMcpReviews, slotHistoryRetry, updateConversationId, applicationOwnerId, vaultKey, vaultOwnerToken]);
+  }, [hasChatAccess, recoveryInspectionPending, restoreHistoryConversation, restorePendingMcpReviews, setSlotHistoryFailed, slotHistoryRetry, updateConversationId, applicationOwnerId, vaultKey, vaultOwnerToken]);
 
   // A restored connector step carries only its opaque id. Label it with the
   // owner's own connector name from the vault, as the live row did; the
@@ -16185,6 +16192,27 @@ export function AgentChatWorkspace({
     onRefused?: (reason?: GuardedTurnRefusalReason) => void;
   }) => {
     const chatEpoch = chatSessionRef.current.value;
+    // A password typed into the message box stays on this device: no turn to One, no memory
+    // capture. One answers here and offers the secure save card, filled from what was typed.
+    const typedLogin = ownWords && !fromPaste && !attachments.length && !mediaAttachments.length && applicationOwnerId
+      ? loginOfferFromTypedText(typedText)
+      : null;
+    if (typedLogin && applicationOwnerId) {
+      const offerId = `chat-login:${crypto.randomUUID()}`;
+      stageLoginCardPrefill(offerId, { ownerUserId: applicationOwnerId, username: typedLogin.username, password: typedLogin.password });
+      echoTypedReply(typedLogin.shownText, "login-kept");
+      const answerId = `msg-${Date.now()}-login-card-${crypto.randomUUID()}`;
+      appendMessage({
+        id: answerId,
+        role: "assistant",
+        text: "Please don't type passwords in chat. I kept this one off the chat and out of memory. Check it below and tap Save to Vault.",
+        ...stampNow(),
+        status: "done",
+        renderAsPlainAssistantMessage: true,
+      });
+      setWalletWidgets((current) => [...current, { id: offerId, anchorMessageId: answerId, kind: "login_save", offerId, website: typedLogin.website }]);
+      return true;
+    }
     const screened = keepSecretsFromTurn([typedText, ...attachments.map((item) => item.text)]);
     // Keep the cancellation boundary for a reply that may decide a pending card.
     const reviewing = pendingAppActionsRef.current.length || pendingMcpReviewsRef.current.length ||
@@ -18139,7 +18167,7 @@ export function AgentChatWorkspace({
   });
 
   useEffect(() => {
-    if (!hasChatAccess || isPuppySurface || !applicationOwnerId || !vaultOwnerToken) {
+    if (!hasChatAccess || isPuppySurface || !applicationOwnerId || !vaultOwnerToken || slotHistoryEnrollmentMessage) {
       activeMirrorRef.current?.controller.abort();
       activeMirrorRef.current = null;
       activeRemoteRunsRef.current.clear();
@@ -18168,7 +18196,7 @@ export function AgentChatWorkspace({
       activeMirrorRef.current = null;
       activeRemoteRunsRef.current.clear();
     };
-  }, [applicationOwnerId, authSessionGeneration, hasChatAccess, isPuppySurface, vaultOwnerToken, vaultSessionEpoch]);
+  }, [applicationOwnerId, authSessionGeneration, hasChatAccess, isPuppySurface, slotHistoryEnrollmentMessage, vaultOwnerToken, vaultSessionEpoch]);
 
   useEffect(() => {
     if (
@@ -19174,6 +19202,8 @@ export function AgentChatWorkspace({
           </ul>
         ) : null}
       </div>
+    ) : widget.kind === "login_save" ? (
+      <VaultLoginSaveCard key={widget.id} offerId={widget.offerId} website={widget.website} live />
     ) : widget.kind === "add" ? (
       <SecureCardAddForm
         artworkEnabled={false}
@@ -21092,10 +21122,13 @@ export function AgentChatWorkspace({
                 resetKey={`${applicationOwnerId ?? "anon"}:${conversationId ?? "draft"}`}
               >
               {slotHistoryFailed && !isPuppySurface && (!conversationOnScreen || calendarRestorePending) ? <div role="alert" className="space-y-2 text-sm">
-                <p>{calendarRestorePending
-                  ? "Your conversation could not be restored. Your Calendar selection is retained."
-                  : "Your conversation could not be restored."}</p>
-                <Button variant="secondary" disabled={isLoadingHistory} onClick={() => setSlotHistoryRetry(value => value + 1)}>Retry conversation</Button>
+                <p>
+                  {slotHistoryEnrollmentMessage ?? "Your conversation could not be restored."}
+                  {calendarRestorePending ? " Your Calendar selection is retained." : null}
+                </p>
+                {!slotHistoryEnrollmentMessage ? (
+                  <Button variant="secondary" disabled={isLoadingHistory} onClick={() => setSlotHistoryRetry(value => value + 1)}>Retry conversation</Button>
+                ) : null}
               </div> : null}
 
               {walletWidgets

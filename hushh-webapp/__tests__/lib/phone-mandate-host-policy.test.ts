@@ -153,6 +153,12 @@ describe("verification releases the mandate everywhere", () => {
     ).toBe(true);
   });
 
+  it("does not repeat phone admission for an account that was reset", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    expect(shouldRequirePhoneMandate({ ...UNVERIFIED, phoneMandateExempt: true })).toBe(false);
+    expect(shouldRequirePhoneMandate({ ...UNVERIFIED, phoneMandateExempt: false })).toBe(true);
+  });
+
   it("honours the explicit vault-holder exemption", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
     expect(

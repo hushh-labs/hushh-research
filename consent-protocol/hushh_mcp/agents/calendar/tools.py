@@ -5038,6 +5038,32 @@ def _sealed_review(
     return {"card": card, "chat": chat, "rows": rows, "total": len(events)}
 
 
+def _chat_invitation_rows(
+    events: list[dict[str, Any]], chosen: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """Keep one Chat reply target for a Maybe series, before assigning ordinals."""
+
+    def series_key(event: dict[str, Any]) -> tuple[str, str, str | None] | None:
+        if event.get("response_status") != "tentative" or not event.get("recurring_event_id"):
+            return None
+        if event.get("review_revision") and not event.get("series_available"):
+            return None  # An individually reviewed exception is its own target.
+        return event["calendar_id"], event["recurring_event_id"], event.get("master_revision")
+
+    # Collapse display dates only if their reviewed series is in this same read.
+    targets = {}
+    for event in events:
+        key = series_key(event)
+        if key and event.get("series_available") and event.get("review_revision"):
+            targets[key] = event
+    if chosen and not chosen.get("review_revision"):
+        key = series_key(chosen)
+        if key in targets:
+            # Explicit detail stays on that date and cannot borrow a series proof.
+            targets[key] = chosen
+    return [event for event in events if targets.get(series_key(event), event) is event]
+
+
 async def calendar_invitations(
     tool_context: ToolContext,
     filter: Literal["pending", "responded", "all"] = "pending",
@@ -5093,6 +5119,7 @@ async def calendar_invitations(
             ),
             None,
         )
+        events = _chat_invitation_rows(events, chosen)
         offered = events[:_MAX_LISTED_INVITATIONS]
         if chosen is not None and chosen not in offered:
             offered[-1] = chosen

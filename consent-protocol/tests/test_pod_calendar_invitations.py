@@ -424,7 +424,6 @@ async def test_a_reply_changes_only_the_owners_answer_on_the_invitation_the_dige
             "time_zone": "UTC",
             "reason": "I have another commitment.",
             "accept_conflicts": False,
-            "allow_change": False,
             "expected_account_email": None,
         }
     ]
@@ -443,7 +442,7 @@ async def test_a_reply_changes_only_the_owners_answer_on_the_invitation_the_dige
         **WINDOW, id=_digest(), response_status="accepted", allow_change=True
     )
     await doors.run_invitation_reply(change)
-    assert schedule.replies[-1]["allow_change"]
+    assert "allow_change" not in schedule.replies[-1]
     assert not schedule.replies[-1]["accept_conflicts"]
 
 
@@ -611,7 +610,7 @@ def _meeting_ref(identity="meeting-1"):
 
 
 @pytest.mark.parametrize("answer", ["accepted", "declined", "tentative"])
-async def test_the_answer_on_an_opened_meeting_can_be_changed_and_sends_no_email(day_door, answer):
+async def test_an_open_meeting_uses_the_same_reply_rules_and_sends_no_email(day_door, answer):
     result = await doors.run_meeting_reply(
         doors.MeetingReply(
             time_zone="UTC", event_ref=_meeting_ref(), date=DAY, response_status=answer
@@ -626,7 +625,6 @@ async def test_the_answer_on_an_opened_meeting_can_be_changed_and_sends_no_email
             "response_status": answer,
             "time_zone": "UTC",
             "accept_conflicts": True,
-            "allow_change": True,
         }
     ]
     assert result["calendar"] == answer and result["email"] == "not_sent"
@@ -634,7 +632,7 @@ async def test_the_answer_on_an_opened_meeting_can_be_changed_and_sends_no_email
 
 
 async def test_a_second_answer_uses_the_name_the_first_read_saved(day_door):
-    for answer in ("declined", "accepted"):
+    for answer in ("tentative", "accepted"):
         await doors.run_meeting_reply(
             doors.MeetingReply(
                 time_zone="UTC", event_ref=_meeting_ref(), date=DAY, response_status=answer

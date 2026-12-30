@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { buildOneVaultRoute } from "@/lib/navigation/routes";
 import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
 import type { WebsiteLoginInput, WebsiteLoginSummary } from "@/lib/pkm/website-credential";
+import { forgetLoginCardPrefill, forgetLoginCardPrefills, takeLoginCardPrefill } from "@/lib/secrets/login-chat-offer";
 import { websiteName, websiteOriginFrom } from "@/lib/secrets/login-share";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
@@ -51,6 +52,31 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
     setRemembered(memory.read());
     return () => { live$.current = false; };
   }, [memory]);
+  // A password typed into chat arrives here once, in memory, and is never sent to One.
+  // It is taken only once Vault is unlocked, so the lock below cannot wipe it first.
+  useEffect(() => {
+    if (model.locked) return;
+    const prefill = takeLoginCardPrefill(offerId, userId);
+    if (!prefill) return;
+    setUsername(prefill.username);
+    setPassword(prefill.password);
+  }, [offerId, userId, model.locked]);
+  // A staged password waits only while this card stays open and the app is in view:
+  // leaving the card, hiding the app or locking an unlocked Vault drops it.
+  useEffect(() => () => forgetLoginCardPrefill(offerId), [offerId]);
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") forgetLoginCardPrefills();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+  const wasLocked = useRef(model.locked);
+  useEffect(() => {
+    if (model.locked && !wasLocked.current) forgetLoginCardPrefills();
+    wasLocked.current = model.locked;
+  }, [model.locked]);
   // Nothing typed survives a lock, a hidden app or leaving the card.
   useEffect(() => {
     if (model.locked) {

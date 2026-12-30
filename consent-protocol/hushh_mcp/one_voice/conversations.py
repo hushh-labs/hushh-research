@@ -269,7 +269,7 @@ class ConversationStore:
     async def daily_audio_seconds(self, *, user_id: str) -> int:
         row = await self._one(
             """
-            SELECT COALESCE(SUM(audio_in_seconds), 0) AS seconds
+            SELECT COALESCE(SUM(audio_in_seconds + audio_out_seconds), 0) AS seconds
             FROM one_voice_conversations
             WHERE user_id = :user_id AND created_at >= NOW() - interval '24 hours'
             """,
