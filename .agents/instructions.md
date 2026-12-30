@@ -129,6 +129,18 @@ Durable persona rationale lives in `docs/development/engineering-principles.md`;
 
 Repository rules, skills, workflow packs, tests, generated contracts, and runtime evidence override this kernel when they are more specific.
 
+### Estimate plans and EPICs
+
+1. List the steps that must run in sequence. Cite comparable runs for each step's usual time, 90th percentile and first-pass rate. Flag missing history.
+2. For the best case, add the usual times assuming every step passes first try.
+3. For the worst case, add the slow times, one full slow repeat of the step that fails most often and time to diagnose and fix it.
+4. Give both cases in every plan and EPIC. Name the most likely cause of delay and the history used. Never give a single time.
+5. When scope changes, close the old estimate as "scope changed", name the change and estimate again.
+6. Commit only the worst case date outside the team, on boards and in EPICs. Best and likely dates stay marked as internal.
+7. Record the actual finish and score the whole delivery, from the promise to the finish, with pickup, queue and review waits included. State how many past runs the numbers rest on. Aim to finish within the worst case at least 9 times in 10, and widen the slow times if coverage falls short.
+
+The person or agent who fills in the task owns its estimate. When there is no history, say so and give a wide range instead of a guess that looks exact.
+
 ## Back navigation contracts
 
 Back uses one hierarchy across shell, iOS edge gesture and Android system Back: top overlay, route-scoped feature layer, then authored route parent. Register local nested states with `useBackLayer`; reuse the feature's existing cancel/review-reset callback. Never fall back to raw history for application route Back. The narrowly reviewed pane/auth/error/map history owners are ratcheted against new bypasses.
