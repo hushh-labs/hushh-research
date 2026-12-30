@@ -267,10 +267,24 @@ export function BiggestMoversCard({
         </SurfaceCardContent>
       </SurfaceCard>
       <KaiControlSurface open={open} onOpenChange={setOpen} title="Biggest gains and losses" presentation="sheet" surfaceClassName={cn(financeStyles.detail, financeStyles.sheetFrame)}>
-        {gains.length ? <p className={cn(styles.sheetSection, styles.positive)}>Gains</p> : null}
-        {gains.map((position) => <MoverRow key={position.id} position={position} currency={currency} className={styles.sheetRow} onOpen={() => choose(position.id)} />)}
-        {losses.length ? <p className={cn(styles.sheetSection, styles.negative)}>Losses</p> : null}
-        {losses.map((position) => <MoverRow key={position.id} position={position} currency={currency} className={styles.sheetRow} onOpen={() => choose(position.id)} />)}
+        <div className={styles.sheetSections}>
+          {gains.length ? (
+            <section className={styles.sheetGroup} aria-label="Gains">
+              <p className={cn(styles.sheetSection, styles.positive)}>Gains</p>
+              <div className={styles.sheetList}>
+                {gains.map((position) => <MoverRow key={position.id} position={position} currency={currency} className={styles.sheetRow} onOpen={() => choose(position.id)} />)}
+              </div>
+            </section>
+          ) : null}
+          {losses.length ? (
+            <section className={styles.sheetGroup} aria-label="Losses">
+              <p className={cn(styles.sheetSection, styles.negative)}>Losses</p>
+              <div className={styles.sheetList}>
+                {losses.map((position) => <MoverRow key={position.id} position={position} currency={currency} className={styles.sheetRow} onOpen={() => choose(position.id)} />)}
+              </div>
+            </section>
+          ) : null}
+        </div>
       </KaiControlSurface>
     </>
   );

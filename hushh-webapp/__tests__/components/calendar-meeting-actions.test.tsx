@@ -72,7 +72,7 @@ describe("Yes, No or Maybe", () => {
     expect(screen.getByRole("radio", { name: "Yes" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText("To: boss@example.com")).toBeInTheDocument();
     await waitFor(() => expect(onAnswered).toHaveBeenCalledWith("accepted"));
-    expect(mocks.reviewRsvp).toHaveBeenCalledWith(expect.objectContaining({ responseStatus: "accepted", allowChange: true, accountId: "work" }));
+    expect(mocks.reviewRsvp).toHaveBeenCalledWith(expect.objectContaining({ responseStatus: "accepted", allowChange: false, accountId: "work" }));
     expect(mocks.send).not.toHaveBeenCalled();
 
     const send = screen.getByRole("button", { name: "Send" });
@@ -85,6 +85,40 @@ describe("Yes, No or Maybe", () => {
       idempotencyKey: expect.stringMatching(/^calendar-reply-[0-9a-f]{48}$/),
       draft: expect.objectContaining({ to: "boss@example.com", subject: "Accepted: Design review", body: "Yes, I'll be there. See you then." }),
     }));
+  });
+
+  it.each([["Yes", "accepted"], ["No", "declined"]] as const)("locks %s after saving and on reopening, even without a note", async (label, current) => {
+    const onAnswered = vi.fn();
+    const view = render(reply({ onAnswered }));
+    const choice = screen.getByRole("radio", { name: label });
+    fireEvent.click(choice);
+    fireEvent.click(choice);
+    await waitFor(() => expect(onAnswered).toHaveBeenCalledWith(current));
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    for (const option of screen.getAllByRole("radio")) {
+      expect(option).toBeDisabled();
+      fireEvent.click(option);
+    }
+    view.unmount();
+    render(reply({ current }));
+    expect(screen.getByRole("radio", { name: label })).toHaveAttribute("aria-checked", "true");
+    for (const option of screen.getAllByRole("radio")) expect(option).toBeDisabled();
+    expect(mocks.confirmRsvp).toHaveBeenCalledOnce();
+    expect(mocks.executeProposal).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it.each(["Yes", "No"])("allows Maybe then %s once, with no repeat Maybe", async label => {
+    const onAnswered = vi.fn();
+    render(reply({ onAnswered }));
+    fireEvent.click(screen.getByRole("radio", { name: "Maybe" }));
+    await waitFor(() => expect(onAnswered).toHaveBeenCalledWith("tentative"));
+    expect(screen.getByRole("radio", { name: "Maybe" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: label }));
+    await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(2));
+    for (const option of screen.getAllByRole("radio")) expect(option).toBeDisabled();
+    expect(mocks.confirmRsvp).toHaveBeenCalledTimes(2);
+    expect(mocks.executeProposal).not.toHaveBeenCalled();
   });
 
   it("can be dismissed without sending, and never drafts a note to the owner", async () => {
@@ -102,10 +136,11 @@ describe("Yes, No or Maybe", () => {
 
   it("puts the old answer back and offers no note when Calendar refuses", async () => {
     mocks.confirmRsvp.mockRejectedValue(new Error("Calendar refused that."));
-    render(reply({ current: "accepted" }));
+    render(reply({ current: "tentative" }));
     fireEvent.click(screen.getByRole("radio", { name: "No" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Calendar refused that.");
-    expect(screen.getByRole("radio", { name: "Yes" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "Maybe" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "No" })).toBeEnabled();
     expect(screen.queryByRole("textbox", { name: "Note to the organiser" })).toBeNull();
   });
 
@@ -300,6 +335,16 @@ describe("overlaps", () => {
 });
 
 describe("one meeting on two accounts", () => {
+  it("never lets a declined or cancelled copy hide an accepted meeting", () => {
+    const yes = { ...invite, ical_uid: "same", self_response: "accepted" };
+    for (const copy of [{ self_response: "declined" }, { status: "cancelled", can_manage: true }]) {
+      const other = { ...invite, ical_uid: "same", account_id: "other", ...copy };
+      expect(dedupeOccurrences([other, yes])).toEqual([yes]);
+      expect(dedupeOccurrences([yes, other])).toEqual([yes]);
+      expect(dedupeOccurrences([other])).toEqual([other]);
+    }
+  });
+
   it("shows a private agent's two copies once, keeping the one the owner organises", () => {
     const shared = { occurrence_ref: "f".repeat(64) };
     const invited = event("a", "Planning", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z", { ...shared, account_id: "home" });

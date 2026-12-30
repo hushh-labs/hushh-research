@@ -46,7 +46,14 @@ WIKI_RECALL_STATUSES = frozenset({"ok", "absent", "stale", "conflicted", "unavai
 WIKI_SAVE_OUTCOMES = frozenset({"pending", "saved", "failed", "withdrawn", "disabled"})
 TOMBSTONE_TARGET_KINDS = frozenset({"claim", "page", "source", "capture_conversation"})
 TOMBSTONE_REASON_CODES = frozenset(
-    {"owner_request", "superseded", "retracted", "capture_withdrawn", "source_deleted"}
+    {
+        "owner_request",
+        "superseded",
+        "retracted",
+        "capture_withdrawn",
+        "source_deleted",
+        "reclassified_private",
+    }
 )
 NON_EXTERNALIZABLE_WIKI_DOMAINS = frozenset(
     {
@@ -735,6 +742,7 @@ class WikiProjectionReceipt:
     updated_at: int
     tombstone_id: str | None = None
     specialist_disagreement: dict[str, Any] | None = None
+    local_only: bool = False
 
     @classmethod
     def from_mapping(cls, raw: dict[str, Any]) -> WikiProjectionReceipt:
@@ -759,11 +767,18 @@ class WikiProjectionReceipt:
         if not isinstance(raw_sources, (list, tuple)) or len(raw_sources) > MAX_SOURCES_PER_PAGE:
             raise WikiRefused("WIKI_SCHEMA_INVALID", 400)
         source_ids = tuple(dict.fromkeys(validate_source_id(item) for item in raw_sources))
-        raw_exposure = raw.get("exposure_eligibility", state == "materialized")
+        raw_local_only = raw.get("local_only", False)
+        if type(raw_local_only) is not bool:
+            raise WikiRefused("WIKI_SCHEMA_INVALID", 400)
+        if raw_local_only and state == "materialized":
+            raise WikiRefused("WIKI_SCHEMA_INVALID", 400)
+        raw_exposure = raw.get(
+            "exposure_eligibility", state == "materialized" and not raw_local_only
+        )
         if type(raw_exposure) is not bool:
             raise WikiRefused("WIKI_SCHEMA_INVALID", 400)
-        # Non-materialized wiki projections are never externally exposable.
-        effective_exposure = bool(raw_exposure) and state == "materialized"
+        # Non-materialized or local-only wiki projections are never externally exposable.
+        effective_exposure = bool(raw_exposure) and state == "materialized" and not raw_local_only
         tombstone_id = (
             validate_tombstone_id(raw["tombstone_id"])
             if raw.get("tombstone_id") is not None
@@ -800,6 +815,7 @@ class WikiProjectionReceipt:
             updated_at=updated_at,
             tombstone_id=tombstone_id,
             specialist_disagreement=disagreement,
+            local_only=raw_local_only,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -820,6 +836,8 @@ class WikiProjectionReceipt:
             payload["tombstone_id"] = self.tombstone_id
         if self.specialist_disagreement is not None:
             payload["specialist_disagreement"] = dict(self.specialist_disagreement)
+        if self.local_only:
+            payload["local_only"] = True
         return payload
 
 

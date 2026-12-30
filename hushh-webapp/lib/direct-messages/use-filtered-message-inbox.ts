@@ -1,14 +1,59 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, subscribeAuthSessionGeneration, getAuthSessionGeneration, type AuthSessionOwnerSnapshot } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { DirectMessagesService, type DirectMessage, type DirectMessageConversation, type DirectMessageInboxFilter } from "@/lib/services/direct-messages-service";
 import { trackCacheResourceResolved } from "@/lib/observability/client";
 import { subscribeToDirectMessagesUpdated } from "./direct-message-events";
+import {
+  type ChatPreferencePatch,
+  getChatPreferenceVersion,
+  overlayPendingChatPreferences,
+  reconcileChatPreferenceReadList,
+  snapshotChatPreferenceReadSeq,
+  subscribeChatPreferences,
+  syncConfirmedChatPreferencesFromReadList,
+} from "./chat-preference-queue";
 
 export type DirectMessageInboxPreview = DirectMessageConversation & { latestMessageRemoval?: { messageId: string } };
 const EMPTY_ITEMS: DirectMessageInboxPreview[] = [];
+
+function matchesInboxFilter(filter: DirectMessageInboxFilter, item: DirectMessageInboxPreview): boolean {
+  if (filter === "all") return true;
+  if (item.archivedAt) return false;
+  if (filter === "favorites") return item.favorite !== false;
+  return true;
+}
+
+function patchFilteredPreferenceItems(
+  targetFilter: DirectMessageInboxFilter,
+  items: DirectMessageInboxPreview[],
+  conversationId: string,
+  patch: ChatPreferencePatch,
+): { items: DirectMessageInboxPreview[]; changed: boolean } {
+  let changed = false;
+  const next: DirectMessageInboxPreview[] = [];
+  for (const item of items) {
+    if (item.id !== conversationId) {
+      next.push(item);
+      continue;
+    }
+    const updated: DirectMessageInboxPreview = {
+      ...item,
+      ...(patch.pinnedAt !== undefined ? { pinnedAt: patch.pinnedAt } : {}),
+      ...(patch.archivedAt !== undefined ? { archivedAt: patch.archivedAt } : {}),
+      ...(patch.muted !== undefined ? { muted: patch.muted } : {}),
+      ...(patch.favorite !== undefined ? { favorite: patch.favorite } : {}),
+    };
+    changed = true;
+    if (matchesInboxFilter(targetFilter, updated)) {
+      next.push(updated);
+    }
+  }
+  return changed ? { items: next, changed: true } : { items, changed: false };
+}
+
 type View = {
   scope: object;
   items: DirectMessageInboxPreview[];
@@ -24,6 +69,7 @@ type Lifetime = {
   live: boolean;
   request: AbortController | null;
   cursors: Set<string>;
+  removedIds: Set<string>;
   refreshQueued: boolean;
 };
 
@@ -92,6 +138,7 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
     const startedAt = performance.now();
     publish({ ...previous, pending: true, error: null });
     try {
+      const readSeq = snapshotChatPreferenceReadSeq(ownerId);
       const idToken = await token.current();
       if (!current()) return;
       const page = await DirectMessagesService.listConversations({ idToken, filter,
@@ -100,9 +147,26 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
       if (page.nextCursor && (page.nextCursor === cursor || more && life.cursors.has(page.nextCursor))) {
         throw new Error("Repeated chat cursor");
       }
-      if (!more) life.cursors.clear();
+      if (!more) {
+        life.cursors.clear();
+        life.removedIds.clear();
+      }
       if (cursor) life.cursors.add(cursor);
-      const nextItems = more ? [...previous.items, ...page.items.filter(item => !previous.items.some(existing => existing.id === item.id))] : page.items;
+      const reconciledPageItems = reconcileChatPreferenceReadList(ownerId, readSeq, page.items);
+      syncConfirmedChatPreferencesFromReadList(ownerId, readSeq, reconciledPageItems);
+      const filteredPageItems = reconciledPageItems.filter(item => matchesInboxFilter(filter, item));
+      const latestBase = snapshot.current.scope === scope ? snapshot.current.items : previous.items;
+      const nextItems = more
+        ? [
+            ...latestBase,
+            ...filteredPageItems.filter(
+              item => !latestBase.some(existing => existing.id === item.id) && !life.removedIds.has(item.id),
+            ),
+          ]
+        : filteredPageItems;
+      const latestCursor = more
+        ? page.nextCursor
+        : page.nextCursor;
       if (ownerId) {
         warmCache.current.set(filter, {
           ownerId,
@@ -110,7 +174,7 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
           authGeneration: getAuthSessionGeneration(),
           epoch: life.epoch,
           items: nextItems,
-          nextCursor: page.nextCursor,
+          nextCursor: latestCursor,
         });
       }
       trackCacheResourceResolved({
@@ -122,7 +186,7 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
         durationMs: Math.max(0, performance.now() - startedAt),
       });
       publish({ scope, items: nextItems,
-        nextCursor: page.nextCursor, pending: false, hydrated: true, error: null });
+        nextCursor: latestCursor, pending: false, hydrated: true, error: null });
     } catch {
       if (current()) {
         trackCacheResourceResolved({
@@ -133,7 +197,8 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
           freshness: warm ? "stale" : "missing",
           durationMs: Math.max(0, performance.now() - startedAt),
         });
-        publish({ ...previous, pending: false, error: "Chats could not be refreshed. Try again." });
+        const latest = snapshot.current.scope === scope ? snapshot.current : previous;
+        publish({ ...latest, pending: false, error: "Chats could not be refreshed. Try again." });
       }
     } finally {
       if (life.request === controller) {
@@ -154,7 +219,7 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
       publish({ scope, items: [], nextCursor: null, pending: false, hydrated: false, error: "Chat list unavailable. Sign in and try again." });
       return;
     }
-    const life: Lifetime = { scope, owner, epoch: snapshotVaultSessionEpoch(), live: true, request: null, cursors: new Set(), refreshQueued: false };
+    const life: Lifetime = { scope, owner, epoch: snapshotVaultSessionEpoch(), live: true, request: null, cursors: new Set(), removedIds: new Set(), refreshQueued: false };
     lifetime.current = life;
     const retire = () => {
       life.live = false; life.request?.abort(); life.request = null;
@@ -195,6 +260,46 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
       publish({ ...previous, pending: false, hydrated: true, error: null, items: nextItems });
     }
   }, [scope, filter, ownerId, credentialScope, publish]);
+  /**
+   * Apply a server-confirmed preference change to active and cached filtered
+   * rows without aborting any in-flight reads.
+   */
+  const applyConfirmedPreference = useCallback((conversationId: string, patch: ChatPreferencePatch) => {
+    const activeLife = lifetime.current;
+    const owner = ownerId ?? activeLife?.owner.userId ?? null;
+    if (!owner) return;
+    if (activeLife && (!isValidatedAuthSessionOwnerCurrent(activeLife.owner) || !isVaultSessionEpochCurrent(activeLife.epoch))) {
+      return;
+    }
+    const authGen = getAuthSessionGeneration();
+    const epoch = snapshotVaultSessionEpoch();
+    for (const [entryFilter, entry] of warmCache.current.entries()) {
+      if (
+        entry.ownerId !== owner ||
+        entry.credentialScope !== credentialScope ||
+        entry.authGeneration !== authGen ||
+        entry.epoch !== epoch
+      ) {
+        warmCache.current.delete(entryFilter);
+        continue;
+      }
+      const patched = patchFilteredPreferenceItems(entryFilter, entry.items, conversationId, patch);
+      if (patched.changed) {
+        warmCache.current.set(entryFilter, { ...entry, items: patched.items });
+      }
+    }
+    const activeScope = latestScope.current;
+    const current = snapshot.current;
+    if (current.scope === activeScope && filter !== "all") {
+      const patched = patchFilteredPreferenceItems(filter, current.items, conversationId, patch);
+      if (patched.changed) {
+        if (activeLife && activeLife.scope === activeScope && !patched.items.some(item => item.id === conversationId)) {
+          activeLife.removedIds.add(conversationId);
+        }
+        publish({ ...current, items: patched.items });
+      }
+    }
+  }, [ownerId, credentialScope, filter, publish]);
   const forget = useCallback((id: string) => projectConfirmed(items => items.filter(item => item.id !== id)), [projectConfirmed]);
   const invalidateFilter = useCallback((target: DirectMessageInboxFilter) => {
     warmCache.current.delete(target);
@@ -203,6 +308,11 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
     projectConfirmed(items => items.map(item => item.id === conversationId && item.latestMessage?.id === messageId
       ? { ...item, latestMessage: replacement, latestMessageRemoval: { messageId } } : item));
   }, [projectConfirmed]);
+  const preferenceVersion = useSyncExternalStore(
+    subscribeChatPreferences,
+    getChatPreferenceVersion,
+    () => 0,
+  );
   const refresh = useCallback((): Promise<void> => {
     const owner = snapshotValidatedAuthSessionOwner();
     if (enabled && filter !== "all" && ownerId && owner?.userId === ownerId && latestScope.current === scope
@@ -217,10 +327,17 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
   const loadMore = useCallback(() => request(true), [request]);
   const warmView = state.scope !== scope && enabled && filter !== "all" ? readWarm(filter) : null;
   const seedHydrated = Boolean(seedItems && (seedItems.length > 0 || seedComplete));
-  const view = state.scope === scope
+  const baseView = state.scope === scope
     ? state
     : warmView
       ? { scope, items: warmView.items, nextCursor: warmView.nextCursor, pending: false, hydrated: true, error: null }
       : { scope, items: seedItems ?? EMPTY_ITEMS, nextCursor: null, pending: enabled, hydrated: seedHydrated, error: null };
-  return { ...view, refresh, loadMore, forget, invalidateFilter, markRemoved };
+  // Overlay pending preference choices only at display time so confirmed caches
+  // and in-flight filter fetches are never polluted or aborted.
+  const displayItems = useMemo(
+    () => overlayPendingChatPreferences(ownerId, baseView.items),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ownerId, baseView.items, preferenceVersion],
+  );
+  return { ...baseView, items: displayItems, refresh, loadMore, forget, invalidateFilter, markRemoved, applyConfirmedPreference };
 }

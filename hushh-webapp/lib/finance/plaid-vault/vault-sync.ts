@@ -23,7 +23,12 @@ import {
   clearPlaidOAuthResumeSession,
   type PlaidOAuthResumeSession,
 } from "@/lib/finance/brokerage/plaid-oauth-session";
-import { clearPendingSeal, recordPendingSeal, recoverPendingSeals } from "@/lib/finance/plaid-vault/pending-seal";
+import {
+  clearPendingSeal,
+  readPendingSealTokens,
+  recordPendingSeal,
+  recoverPendingSeals,
+} from "@/lib/finance/plaid-vault/pending-seal";
 import {
   buildFinancialDomainSummary,
   getActiveStatementSnapshotId,
@@ -746,6 +751,36 @@ export async function revokeAllVaultPlaidAtPlaid(params: {
     persist: false,
   });
   return { revoked: revoked + pending.disconnected, failed: failed + pending.failed };
+}
+
+/**
+ * Every bank token the vault holds, for a reset to disconnect after it commits.
+ * `listed` is true only when all of them were read. An empty list without it
+ * means "could not look", never "no banks".
+ */
+export async function readVaultPlaidTokens(params: {
+  userId: string;
+  vaultKey: string;
+  vaultOwnerToken: string;
+}): Promise<{ tokens: string[]; listed: boolean }> {
+  const [sealed, pending] = await Promise.allSettled([
+    loadFinancialForVault(params).then((financial) =>
+      Object.values(vaultConnections(financial)).map((connection) => connection?.access_token),
+    ),
+    readPendingSealTokens(params.userId, params.vaultKey),
+  ]);
+  const found: unknown[] = [
+    ...(sealed.status === "fulfilled" ? sealed.value : []),
+    ...(pending.status === "fulfilled" ? pending.value : []),
+  ];
+  const usable = found.filter((token): token is string => typeof token === "string" && token !== "");
+  return {
+    tokens: [...new Set(usable)],
+    listed:
+      sealed.status === "fulfilled" &&
+      pending.status === "fulfilled" &&
+      usable.length === found.length,
+  };
 }
 
 /** Disconnect every sealed connection (the person deleted their Plaid data). */

@@ -601,10 +601,7 @@ async def test_shared_enrollment_and_placement_changes_share_one_transaction_bou
             pytest.fail("Disabling Files does not erase its inventory")
 
 
-@pytest.mark.parametrize("operation", ["reset", "delete"])
-async def test_account_cleanup_database_failure_preserves_keys_and_returns_refusal(
-    monkeypatch, operation
-):
+async def test_account_cleanup_database_failure_preserves_keys_and_returns_refusal(monkeypatch):
     from unittest.mock import AsyncMock, MagicMock
 
     from hushh_mcp.services import account_service
@@ -616,26 +613,17 @@ async def test_account_cleanup_database_failure_preserves_keys_and_returns_refus
     monkeypatch.setattr(service, "_clear_user_data_tables", clear)
     database = MagicMock(side_effect=RuntimeError("synthetic unavailable database"))
     monkeypatch.setattr(account_service, "get_db_connection", database)
-    if operation == "reset":
-        result = await service.reset_account("alice")
-        assert result["account_reset"] is False
-    else:
-        result = await service._delete_full_account("alice", requested_target="both")
+    result = await service._delete_full_account("alice", requested_target="both")
     assert result["success"] is False
-    assert result["error_code"] == (
-        "SHARED_FILES_CLEANUP_UNCONFIRMED"
-        if operation == "reset"
-        else "ACCOUNT_DELETION_CLEANUP_UNAVAILABLE"
-    )
+    assert result["error_code"] == "ACCOUNT_DELETION_CLEANUP_UNAVAILABLE"
     transaction.assert_not_awaited()
     clear.assert_not_called()
     assert database.call_count == 1
 
 
-@pytest.mark.parametrize("operation", ["reset", "delete"])
 @pytest.mark.parametrize("code", ["FILES_ERASURE_RETENTION_PENDING", "FILES_ERASURE_IN_PROGRESS"])
 async def test_account_cleanup_keeps_keys_until_present_library_is_erased(
-    shared_storage, local_postgres, monkeypatch, operation, code
+    shared_storage, local_postgres, monkeypatch, code
 ):
     from contextlib import contextmanager
     from unittest.mock import AsyncMock, MagicMock
@@ -671,11 +659,7 @@ async def test_account_cleanup_keeps_keys_until_present_library_is_erased(
         AsyncMock(side_effect=FilesRefused(code, 409)),
     )
     try:
-        result = (
-            await service.reset_account("alice")
-            if operation == "reset"
-            else await _finalize_recorded_cleanup(service, monkeypatch, "alice")
-        )
+        result = await _finalize_recorded_cleanup(service, monkeypatch, "alice")
         assert result["error_code"] == code
         assert ("Access is fenced" in result["message"]) is (code == "FILES_ERASURE_IN_PROGRESS")
         assert result["success"] is False

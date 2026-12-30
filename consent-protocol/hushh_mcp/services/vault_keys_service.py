@@ -45,6 +45,8 @@ INITIAL_CONTACTS_COLUMNS = {
     "initial_contacts_welcome_acknowledged",
     "initial_contacts_circle_id",
 }
+# Read only where the schema has them; an offline copy may predate the migration.
+OFFLINE_OPTIONAL_COLUMNS = INITIAL_CONTACTS_COLUMNS | {"environment_enrolled_at"}
 
 
 # Only insertions can opt into the single-question greeting. The two
@@ -54,6 +56,18 @@ FIRST_CHAT_ONBOARDING = json.dumps(
         {"version": 1, "firstChat": True, "status": "in_progress", "skipped": ["focus", "tone"]}
     )
 )
+
+
+# Every write moves the revision, so writes sent together take turns.
+_SETUP_WRITE_ATTEMPTS = 6
+
+
+class _SetupStateChanged(Exception):
+    """The account row changed between reading setup state and writing it."""
+
+    def __init__(self, seen_at_ms: int) -> None:
+        super().__init__("setup state changed")
+        self.seen_at_ms = seen_at_ms
 
 
 class VaultKeysService:
@@ -73,6 +87,11 @@ class VaultKeysService:
 
     def _offline_initial_contacts_columns(self) -> Optional[set[str]]:
         """Inspect only the optional signup columns in an offline SQLite DB."""
+        present = self._offline_optional_columns()
+        return None if present is None else present & INITIAL_CONTACTS_COLUMNS
+
+    def _offline_optional_columns(self) -> Optional[set[str]]:
+        """Optional columns an offline SQLite DB has, or None on PostgreSQL."""
         if str(os.getenv("DB_OFFLINE", "0")).strip().lower() not in {"1", "true", "yes", "on"}:
             return None
         db = self._get_db()
@@ -80,20 +99,20 @@ class VaultKeysService:
         if dialect_name != "sqlite":
             return None
         columns = db.execute_raw('PRAGMA table_info("vault_keys")').data
-        return INITIAL_CONTACTS_COLUMNS.intersection(row["name"] for row in columns)
+        return OFFLINE_OPTIONAL_COLUMNS.intersection(row["name"] for row in columns)
 
     def _user_entry_projection(self) -> str:
         columns = (
-            "user_id,vault_status,first_login_at,last_login_at,login_count,"
+            "user_id,vault_status,vault_key_hash,first_login_at,last_login_at,login_count,"
             "setup_completed,setup_skipped,setup_completed_at,"
             "nav_setup_completed_at,nav_setup_skipped_at,"
             "setup_capability_ids,setup_capability_declined_ids,setup_capabilities_updated_at,setup_state_updated_at,one_runtime_setup_choice,one_chat_onboarding,"
             "onboarding_journey_version,onboarding_phase,onboarding_active_capability,"
             "onboarding_resume_route,onboarding_callback_state,onboarding_callback_attempt_id,onboarding_journey_updated_at,"
             "initial_contacts_source,initial_contacts_welcome_acknowledged,initial_contacts_circle_id,"
-            "created_at,updated_at"
+            "environment_enrolled_at,created_at,updated_at"
         )
-        present = self._offline_initial_contacts_columns()
+        present = self._offline_optional_columns()
         if present is None:
             return columns
         # SQLite can interpret a quoted missing column as a string literal.
@@ -101,7 +120,7 @@ class VaultKeysService:
         return ",".join(
             column
             for column in columns.split(",")
-            if column not in INITIAL_CONTACTS_COLUMNS or column in present
+            if column not in OFFLINE_OPTIONAL_COLUMNS or column in present
         )
 
     def _get_cached_vault_state(self, user_id: str) -> Optional[Dict[str, Any]]:
@@ -314,6 +333,9 @@ class VaultKeysService:
             "onboardingJourneyUpdatedAt": cls._normalize_int_ms_or_none(
                 row.get("onboarding_journey_updated_at")
             ),
+            # Phone admission belongs to a first sign-up. Someone who has already
+            # opened a vault here passed it, and a reset does not undo that.
+            "phoneMandateExempt": row.get("environment_enrolled_at") is not None,
             "createdAt": cls._normalize_int_ms_or_none(row.get("created_at")),
             "updatedAt": cls._normalize_int_ms_or_none(row.get("updated_at")),
         }
@@ -549,6 +571,7 @@ class VaultKeysService:
             "onboardingCallbackState": state["onboardingCallbackState"],
             "onboardingCallbackAttemptId": state["onboardingCallbackAttemptId"],
             "onboardingJourneyUpdatedAt": state["onboardingJourneyUpdatedAt"],
+            "phoneMandateExempt": state["phoneMandateExempt"],
         }
 
     async def update_pre_vault_state(
@@ -574,6 +597,7 @@ class VaultKeysService:
         expected_onboarding_callback_attempt_id: Optional[str] = None,
         initial_contacts_source: Optional[str] = None,
         initial_contacts_welcome_acknowledged: Optional[bool] = None,
+        expected_setup_state_updated_at: Optional[int] = None,
     ) -> Dict[str, Any]:
         return await run_in_threadpool(
             self._update_pre_vault_state_sync,
@@ -597,9 +621,21 @@ class VaultKeysService:
             expected_onboarding_callback_attempt_id,
             initial_contacts_source,
             initial_contacts_welcome_acknowledged,
+            expected_setup_state_updated_at,
         )
 
-    def _update_pre_vault_state_sync(
+    def _update_pre_vault_state_sync(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        """Write setup state, reading again when another write changed the row."""
+        first_seen_at: Optional[int] = None
+        for _ in range(_SETUP_WRITE_ATTEMPTS):
+            try:
+                return self._write_pre_vault_state(*args, first_seen_at=first_seen_at, **kwargs)
+            except _SetupStateChanged as changed:
+                # A reset after the first read ends this write, however often it is retried.
+                first_seen_at = changed.seen_at_ms
+        raise RuntimeError("Failed to update pre-vault state")
+
+    def _write_pre_vault_state(
         self,
         user_id: str,
         setup_completed: Optional[bool] = None,
@@ -621,6 +657,9 @@ class VaultKeysService:
         expected_onboarding_callback_attempt_id: Optional[str] = None,
         initial_contacts_source: Optional[str] = None,
         initial_contacts_welcome_acknowledged: Optional[bool] = None,
+        expected_setup_state_updated_at: Optional[int] = None,
+        *,
+        first_seen_at: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Persist DB-first setup markers (capability setup + nav tour) with basic
@@ -637,6 +676,18 @@ class VaultKeysService:
         user_id_clean = (user_id or "").strip()
         if not user_id_clean:
             raise ValueError("userId is required")
+
+        # A device that read its setup before a reset must not write it back. The
+        # update below repeats this for a reset that lands after this check.
+        seen_at = (
+            expected_setup_state_updated_at
+            if expected_setup_state_updated_at is not None
+            else first_seen_at
+        )
+        if seen_at is not None:
+            self._refuse_setup_from_before_reset(user_id_clean, seen_at)
+        else:
+            seen_at = current["setupStateUpdatedAt"] or 0
 
         next_completed = (
             setup_completed if setup_completed is not None else current["setupCompleted"]
@@ -673,7 +724,8 @@ class VaultKeysService:
             "setup_completed_at": next_completed_at,
             "nav_setup_completed_at": next_tour_completed_at,
             "nav_setup_skipped_at": next_tour_skipped_at,
-            "setup_state_updated_at": now_ms,
+            # Always moves forward, whatever the clocks of two servers say.
+            "setup_state_updated_at": max(now_ms, (current["setupStateUpdatedAt"] or 0) + 1),
             "updated_at": now_ms,
         }
         enroll_initial_contacts = False
@@ -826,8 +878,20 @@ class VaultKeysService:
                 }
             )
         if set(update_payload) <= {"updated_at", "setup_state_updated_at"}:
+            # Nothing to write, but an answer read before a reset is still wrong.
+            self._refuse_setup_from_before_reset(user_id_clean, seen_at)
             return current
+        # A reset can leave every column but the revision as it was: an account without a
+        # vault that never finished setup. So the database compares the revision and the
+        # vault this write was based on, and applies the write as one step.
         update_query = db.table("vault_keys").update(update_payload).eq("user_id", user_id_clean)
+        for column in ("setup_state_updated_at", "vault_key_hash"):
+            read_value = row.get(column)
+            update_query = (
+                update_query.is_(column, None)
+                if read_value is None
+                else update_query.eq(column, read_value)
+            )
         if completing:
             update_query = (
                 update_query.is_("setup_completed", None)
@@ -855,6 +919,9 @@ class VaultKeysService:
             )
         updated = update_query.execute()
         if not updated.data:
+            self._refuse_setup_from_before_reset(user_id_clean, seen_at)
+            if self._can_retry_setup_write(user_id_clean, row, update_payload):
+                raise _SetupStateChanged(seen_at)
             if enroll_initial_contacts:
                 latest = self._get_pre_vault_state_sync(user_id_clean)
                 if (
@@ -881,6 +948,38 @@ class VaultKeysService:
         if completing:
             self._sync_referral_qualification(user_id_clean)
         return result
+
+    def _refuse_setup_from_before_reset(self, user_id: str, seen_at_ms: int) -> None:
+        from hushh_mcp.services.account_reset_proof import was_reset_after
+
+        if was_reset_after(self._get_db(), user_id, seen_at_ms):
+            raise ValueError("account reset since read")
+
+    def _can_retry_setup_write(
+        self, user_id: str, read: Dict[str, Any], update_payload: Dict[str, Any]
+    ) -> bool:
+        """Whether another write got in between, so this one must be worked out again."""
+        rows = (
+            self._get_db()
+            .table("vault_keys")
+            .select("vault_key_hash,setup_state_updated_at,one_chat_onboarding")
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if not rows:
+            return False
+        latest = rows[0]
+        # First chat progress is never replayed over someone else's newer progress.
+        if "one_chat_onboarding" in update_payload and latest.get(
+            "one_chat_onboarding"
+        ) != read.get("one_chat_onboarding"):
+            return False
+        return any(
+            latest.get(column) != read.get(column)
+            for column in ("setup_state_updated_at", "vault_key_hash")
+        )
 
     @staticmethod
     def _sync_referral_qualification(user_id: str) -> None:
@@ -1353,6 +1452,11 @@ class VaultKeysService:
                 {"user_id": user_id_clean},
             ).fetchone()
             if existing_vault is not None:
+                from hushh_mcp.services.account_reset_proof import was_vault_erased
+
+                # Read under the row lock, so a reset that just finished counts too.
+                if was_vault_erased(conn, user_id_clean, vault_key_hash_clean):
+                    raise ValueError("account reset since read")
 
                 def row_get(row: Any, key: str) -> Any:
                     if isinstance(row, dict):

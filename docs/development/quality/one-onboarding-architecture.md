@@ -543,12 +543,52 @@ is an explicit action; Gmail does not auto-save inferred memory.
 ### Reset / come back to onboarding
 
 `handleResetAccount` in
-[`app/profile/profile-workspace-page.tsx`](../../../hushh-webapp/app/profile/profile-workspace-page.tsx) keeps the
-identity and vault but returns the account to a just‑set‑up state: it calls
-`AccountService.resetAccount` (clears the authoritative pre‑vault completion),
-clears local + cache state, re‑arms setup, and redirects to
-`/one/setup`. Because the server store is cleared, the One root gate
-genuinely reappears — and **only** after an explicit reset or account delete.
+[`components/profile/profile-workspace-page.tsx`](../../../hushh-webapp/components/profile/profile-workspace-page.tsx)
+returns the account to the state right after sign-up. Profile and Voice both use
+[`lib/flows/reset-account.ts`](../../../hushh-webapp/lib/flows/reset-account.ts):
+
+1. `POST /api/account/reset/prepare` runs every refusal check, erases nothing and
+   returns a five minute proof tied to the owner and the current vault. Profile
+   and the Voice card take it when they open, and the tap submits that same proof.
+   A vault created in between makes the server refuse.
+2. `POST /api/account/reset` needs that proof and the typed confirmation. An older
+   app that sends no body gets a `409`. The server checks again under the owner
+   lock, erases, commits, and only then disconnects banks and connected apps. The
+   device says whether it could read the whole bank list. If not, the receipt says
+   `unconfirmed`, never `complete`.
+3. After a lost response, `GET /api/account/reset/{operation_id}` returns the
+   receipt, with `cleanup_now` for what is still being cleaned up. Sending the same
+   proof again returns that receipt and erases nothing. The device keeps the
+   operation id until one of these answers, and asks before it starts another reset.
+4. The device locks the vault first, then clears its copies. If a store or an
+   unlock key cannot be removed, the person is told and the next start retries. A
+   late cleanup stops as soon as a new vault is being created on the device.
+   A receipt also says whether a new vault exists (`vault_replaced`). When it does
+   and the session that asked is over, the device locks and removes nothing.
+
+An upload in progress refuses the reset. Otherwise the transaction closes the file
+library, and its objects are erased after the commit, in batches. The library row
+and the receipt record what is left, and the cleanup worker finishes it. Files
+stays closed until then. A setup write or a vault request that began before the
+reset is refused by the database, in the same statement or transaction that writes.
+Setup writes compare the setup revision they read. A device that is refused this way
+locks the vault it had open before it forgets the rest.
+
+Home then asks for a new vault password. A reset erases what a deletion erases,
+including the vault and private agent, and keeps the sign-in and phone. The
+records a reset keeps, with reasons, are
+`RESET_RETAINED_TABLES` in
+[`account_reset_erasure.py`](../../../consent-protocol/hushh_mcp/services/account_reset_erasure.py).
+A reset also erases the referrals the owner sent, their points and sign-up
+source, returns email choices to off, and removes unused coin wallets. It leaves
+another person's referral credit, a wallet that holds money, usage counters for
+the current window, and completion history, which the database keeps immutable
+until the account is deleted.
+
+An account that already opened a vault reports `phoneMandateExempt`, so a reset
+does not ask for the phone again. For accounts on the chat journey, creating a
+vault finishes root setup only: each dashboard feature that is still
+`not-started` opens its own setup first.
 
 ### Resume gracefully
 
