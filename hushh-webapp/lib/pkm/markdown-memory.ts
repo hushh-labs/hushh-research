@@ -337,7 +337,7 @@ async function storedDocumentFields(current: unknown, document: {
 
 const originOf = (reason: string | undefined): MemoryV3SourceKind =>
   reason?.startsWith("chat_") ? "chat" : reason === "owner_import" ? "import"
-    : reason === "older_notes" ? "older_notes" : reason === "pod_background" ? "app" : "owner";
+    : reason === "older_notes" ? "older_notes" : reason === "pod_background" || reason === "app_feed" ? "app" : "owner";
 
 /** What an owner with nothing stored starts from. */
 async function blankDocument(userId: string): Promise<string> {

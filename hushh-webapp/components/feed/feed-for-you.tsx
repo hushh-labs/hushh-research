@@ -9,11 +9,16 @@ import { queuePendingChatLaunch } from "@/lib/agent/pending-chat-launch";
 import { calendarConnectionChanges, feedCalendarCacheKey, forgetCalendarCopies } from "@/lib/calendar/calendar-schedule-resource";
 import { subscribeCalendarConnectionChanged, useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connection-status";
 import { useCalendarUpcomingEvents, type RedactedCalendarEvent } from "@/lib/calendar/use-calendar-upcoming-events";
-import { forYouMemoryState, todayCalendarCards, type ForYouMemory } from "@/lib/feed/for-you";
+import {
+  forYouMemoryState, inboxSummary, todayCalendarCards, upcomingCalendarCards, type ForYouMemory,
+} from "@/lib/feed/for-you";
+import { usePodForYou } from "@/lib/feed/use-pod-for-you";
+import { useGmailNudges } from "@/lib/gmail/use-gmail-nudges";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
 import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
+import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import { CACHE_KEYS, CACHE_TTL, CacheService } from "@/lib/services/cache-service";
 import { useVault } from "@/lib/vault/vault-context";
 
@@ -49,7 +54,7 @@ function localDay(now: number): string {
   return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
 }
 
-/** For you, read from the owner's own memory and Calendar. */
+/** For you, read from the owner's own memory, Calendar and Gmail, plus the sandbox's picks. */
 export function FeedForYou({ active }: { active: boolean }) {
   const router = useRouter();
   const { user, userId } = useAuth();
@@ -64,14 +69,33 @@ export function FeedForYou({ active }: { active: boolean }) {
   const memory = forYouMemoryState({
     format, pages: memoryPages.pages, loading: memoryPages.loading, failed: memoryPages.failed,
   });
+  // Private Sandbox owners only: they are the ones with the paged memory.md.
+  const picks = usePodForYou({ userId: owner, enabled: active && unlocked && format === "v2" });
 
   const idTokenProvider = useCallback(() => user?.getIdToken() ?? Promise.resolve(""), [user]);
   const calendarStatus = useCalendarConnectionStatus({
     userId: active ? owner : null,
     idTokenProvider: active && owner ? idTokenProvider : null,
   });
+  // A week ahead, so a day with nothing left still shows what is coming.
   const upcoming = useCalendarUpcomingEvents({
-    userId: owner, vaultOwnerToken, isConnected: active && unlocked && !calendarStatus.loading && calendarStatus.connected, windowHours: 24,
+    userId: owner,
+    vaultOwnerToken,
+    isConnected: active && unlocked && !calendarStatus.loading && calendarStatus.connected,
+    windowHours: 24 * 8,
+  });
+  const gmail = useGmailConnectorStatus({
+    userId: active ? owner : null,
+    idTokenProvider: active && owner ? idTokenProvider : null,
+    routeHref: "/one/feed",
+  });
+  const gmailConnected = gmail.status?.connected === true && gmail.status.needs_reauth !== true;
+  const nudges = useGmailNudges({
+    userId: owner,
+    vaultOwnerToken,
+    isConnected: active && gmailConnected,
+    idTokenProvider: owner ? idTokenProvider : null,
+    limit: 10,
   });
 
   // One shared minute clock for the app: ticks after a frame and never while hidden.
@@ -120,6 +144,18 @@ export function FeedForYou({ active }: { active: boolean }) {
     () => !events ? [] : todayCalendarCards(events, now).filter((card) => !hidden.has(card.id)),
     [events, now, hidden],
   );
+  const comingUp = useMemo(
+    () => !events ? [] : upcomingCalendarCards(events, now).filter((card) => !hidden.has(card.id)),
+    [events, now, hidden],
+  );
+  const inbox = useMemo(
+    () => (hidden.has("gmail:needs-reply") ? null : inboxSummary(nudges.nudges)),
+    [nudges.nudges, hidden],
+  );
+  const suggestions = useMemo(
+    () => (picks.data?.cards ?? []).filter((card) => !hidden.has(`pick:${card.id}`)),
+    [picks.data, hidden],
+  );
 
   const ask = useCallback((prompt: string) => {
     queuePendingChatLaunch({ prompt });
@@ -131,12 +167,20 @@ export function FeedForYou({ active }: { active: boolean }) {
       memory={last?.memory ?? memory}
       loading={reading && !last && !savedEvents}
       cards={cards}
+      upcoming={comingUp}
+      weekClear={calendar === "connected" && events !== null && !cards.length && !comingUp.length}
+      inbox={inbox}
+      suggestions={suggestions}
+      picks={format === "v2"
+        ? { preparing: picks.preparing, status: picks.data?.status ?? null, generatedAt: picks.data?.generatedAt ?? null }
+        : null}
       calendar={calendar}
       now={now}
       onAsk={ask}
       onHide={hide}
       onOpenCalendar={() => router.push(ROUTES.CALENDAR)}
       onConnectCalendar={() => router.push(ROUTES.ONE_SETUP_CALENDAR)}
+      onOpenMail={() => router.push(ROUTES.GMAIL)}
     />
   );
 }
