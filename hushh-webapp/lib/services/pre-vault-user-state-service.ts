@@ -109,6 +109,8 @@ export type PreVaultUserState = {
   // "unknown" (older backend, or shadow lookup failed) so callers fall back to
   // their own identity read rather than treating it as unverified.
   phoneVerified: boolean | null;
+  /** The account opened a vault here before. A reset keeps this, not the vault. */
+  phoneMandateExempt?: boolean;
 };
 
 type BootstrapStateResponse = Partial<PreVaultUserState>;
@@ -289,6 +291,7 @@ function normalizeResponse(
     ),
     onboardingJourneyUpdatedAt: toMillis(payload.onboardingJourneyUpdatedAt),
     phoneVerified: toNullableBool(payload.phoneVerified),
+    phoneMandateExempt: payload.phoneMandateExempt === true,
   };
 }
 
