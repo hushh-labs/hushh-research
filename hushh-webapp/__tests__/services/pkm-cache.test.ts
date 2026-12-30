@@ -27,6 +27,7 @@ vi.mock("@/lib/firebase/config", () => ({
 
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { bumpPkmInvalidationEpoch } from "@/lib/cache/pkm-invalidation-epoch";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 import {
@@ -39,6 +40,35 @@ describe("PKM cache behavior", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     CacheService.getInstance().clear();
+  });
+
+  it("drops PKM summaries and refuses late responses across lock and account changes", async () => {
+    const owner = "metadata-owner";
+    const cache = CacheService.getInstance();
+    const key = CACHE_KEYS.PKM_METADATA(owner);
+    const response = () => new Response(JSON.stringify({
+      user_id: owner, domains: [{ domain_key: "financial", readable_summary: "Private" }],
+    }));
+    publishValidatedAuthSessionOwner(owner);
+    try {
+      for (const retire of [() => advanceVaultSessionEpoch(), () => publishValidatedAuthSessionOwner("other")]) {
+        apiFetchMock.mockResolvedValueOnce(response());
+        const saved = await PersonalKnowledgeModelService.getMetadata(owner, false, "token");
+        advanceVaultSessionEpoch({ renewal: true });
+        expect(cache.get(key)).toEqual(saved);
+        let finish!: (response: Response) => void;
+        apiFetchMock.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+        const pending = PersonalKnowledgeModelService.getMetadata(owner, true, "token");
+        await Promise.resolve();
+        retire();
+        expect(cache.peek(key)).toBeNull();
+        finish(response());
+        await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+        expect(cache.peek(key)).toBeNull();
+      }
+    } finally {
+      publishValidatedAuthSessionOwner(null);
+    }
   });
 
   it("dedupes equivalent cold and forced metadata fetches", async () => {

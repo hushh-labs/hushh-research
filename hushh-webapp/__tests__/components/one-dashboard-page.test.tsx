@@ -444,9 +444,8 @@ describe("OneDashboardPage", () => {
       screen.getByRole("link", { name: "Open Messages" }).getAttribute("href"),
     ).toBe(ROUTES.ONE_MESSAGES);
 
-    // The roster shows a concise, numeric action KPI rather than generic
-    // progress words such as Ready, Open, or Explore.
-    expect(countRosterMetrics(container, "0", "actions")).toBe(1);
+    expect(screen.getByTestId("one-agent-tile-location")).toHaveTextContent("No data");
+    expect(countRosterMetrics(container, "0", "actions")).toBe(0);
     expect(countRosterMetrics(container, "—", "actions")).toBeGreaterThan(0);
     expect(screen.queryByText("Ready")).toBeNull();
     expect(screen.queryByText("Explore")).toBeNull();
@@ -483,7 +482,7 @@ describe("OneDashboardPage", () => {
 
     // Completed workspace setup is represented as an operational KPI rather
     // than the generic Ready label.
-    expect(countRosterMetrics(container, "0", "actions")).toBe(5);
+    expect(countRosterMetrics(container, "0", "actions")).toBe(4);
     expect(screen.getByRole("heading", { name: "Agents (12)" })).toBeTruthy();
     expect(screen.queryByText("Finish setup")).toBeNull();
 

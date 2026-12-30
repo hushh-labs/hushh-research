@@ -23,42 +23,74 @@ export function stopOneLocationNotificationSound(grantId?: string): void {
   }
 }
 
-/** Prime the same context from an ordinary app gesture, before a push arrives. */
+const unlockEvents = ["pointerdown", "touchend", "keydown"] as const;
+let owners = 0;
+let locationOwners = 0;
+let listening = false;
+let foreground = false;
+
+function syncUnlockListeners(): void {
+  const needed = owners > 0 && context?.state !== "running";
+  if (needed === listening) return;
+  listening = needed;
+  for (const event of unlockEvents) {
+    if (needed) window.addEventListener(event, prepareOneLocationNotificationSound, { capture: true, passive: true });
+    else window.removeEventListener(event, prepareOneLocationNotificationSound, true);
+  }
+}
+
 export function prepareOneLocationNotificationSound(): void {
   if (typeof window === "undefined") return;
   const Audio = window.AudioContext ||
     (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Audio) return;
   try {
-    if (!context || context.state === "closed") context = new Audio();
+    if (!context || context.state === "closed") {
+      context = new Audio();
+      context.onstatechange = syncUnlockListeners;
+    }
     if (context.state !== "running") void context.resume().catch(() => undefined);
   } catch {
     // Device sound policy remains authoritative; the system alert is the fallback.
   }
+  syncUnlockListeners();
 }
 
-/** One authenticated provider owns audio; sign-out/unmount releases it. */
-export function installOneLocationNotificationSound(): () => void {
-  // Hiding a tab is not acknowledgement. Browsers may suspend audio/timers;
-  // retain the loop so it resumes when execution is available again.
-  const onVisibility = () => {
-    if (document.visibilityState === "visible") prepareOneLocationNotificationSound();
-  };
-  document.addEventListener("visibilitychange", onVisibility);
-  window.addEventListener("pageshow", onVisibility);
-  const events = ["pointerdown", "touchend", "keydown"] as const;
-  for (const event of events) {
-    window.addEventListener(event, prepareOneLocationNotificationSound, { capture: true, passive: true });
+function onVisibility(event: Event): void {
+  const visible = event.type !== "pagehide" && document.visibilityState === "visible";
+  if (visible === foreground) return;
+  foreground = visible;
+  if (visible) prepareOneLocationNotificationSound();
+}
+
+export function retainNotificationAudio(owner: "location" | "mail"): () => void {
+  if (owner === "location") locationOwners++;
+  if (++owners === 1) {
+    foreground = document.visibilityState === "visible";
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", onVisibility);
+    window.addEventListener("pagehide", onVisibility);
+    prepareOneLocationNotificationSound();
   }
+  let released = false;
   return () => {
-    stopOneLocationNotificationSound();
+    if (released) return;
+    released = true;
+    if (owner === "location" && --locationOwners === 0) stopOneLocationNotificationSound();
+    if (--owners > 0) return;
+    syncUnlockListeners();
     document.removeEventListener("visibilitychange", onVisibility);
     window.removeEventListener("pageshow", onVisibility);
-    for (const event of events) window.removeEventListener(event, prepareOneLocationNotificationSound, true);
+    window.removeEventListener("pagehide", onVisibility);
     const previous = context;
     context = null;
+    if (previous) previous.onstatechange = null;
     if (previous && previous.state !== "closed") void previous.close().catch(() => undefined);
   };
+}
+
+export function installOneLocationNotificationSound(): () => void {
+  return retainNotificationAudio("location");
 }
 
 /** Never queue a tone in a suspended context: it could ring after Stop/unlock. */

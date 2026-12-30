@@ -273,6 +273,7 @@ function TopShellTabsBody({
         )}
         role="tablist"
         data-tab-presentation={usesModuleSegmentedTabs ? "pill" : undefined}
+        data-app-measured={usesModuleSegmentedTabs || undefined}
       >
         {tabSet.tabs.map((tab, index) => {
           const isActive = tab.value === selectedValue;

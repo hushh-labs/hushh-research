@@ -60,6 +60,7 @@ test.beforeAll(async () => {
           "./api-service",
           "./auth-service",
           "./agent-chat-client",
+          "@/lib/chat/mail-choices",
           "@/lib/services/todo-list-pkm-service",
           "@/lib/cache/cache-sync-service",
           "@/lib/capacitor",

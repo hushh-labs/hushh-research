@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { ConnectedSystemsResourceService } from "@/lib/services/connected-systems-resource-service";
 import { ConnectedSystemsService } from "@/lib/services/connected-systems-service";
 import { CacheService } from "@/lib/services/cache-service";
@@ -17,7 +18,6 @@ vi.mock("@/lib/services/device-resource-cache-service", () => ({
   DeviceResourceCacheService: {
     read: vi.fn(),
     write: vi.fn(),
-    invalidateResourcePrefix: vi.fn(),
   },
 }));
 
@@ -26,79 +26,33 @@ describe("ConnectedSystemsResourceService", () => {
     vi.clearAllMocks();
     ConnectedSystemsResourceService.clearProtected("user-1");
     CacheService.getInstance().clear();
-    vi.mocked(DeviceResourceCacheService.read).mockResolvedValue(null);
-    vi.mocked(DeviceResourceCacheService.write).mockResolvedValue(undefined);
-    vi.mocked(DeviceResourceCacheService.invalidateResourcePrefix).mockResolvedValue(undefined);
   });
 
-  it("hydrates safe registry metadata from L2 before background network data replaces it", async () => {
-    const stored = { registryRevision: 2, systems: [] };
-    vi.mocked(DeviceResourceCacheService.read).mockResolvedValueOnce(stored);
-
-    expect(await ConnectedSystemsResourceService.hydrateRegistry("user-1")).toEqual(stored);
-    expect(
-      CacheService.getInstance().get(
-        ConnectedSystemsResourceService.registryCacheKey("user-1")
-      )
-    ).toEqual(stored);
-  });
-
-  it("publishes cold registry metadata before the network refresh settles", async () => {
-    const stored = { registryRevision: 2, systems: [] };
-    const refreshed = { registryRevision: 3, systems: [] };
-    let resolveNetwork: ((value: typeof refreshed) => void) | null = null;
-    vi.mocked(DeviceResourceCacheService.read).mockResolvedValueOnce(stored);
-    vi.mocked(ConnectedSystemsService.getRegistry).mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolveNetwork = resolve;
-      }),
-    );
-
-    const pending = ConnectedSystemsResourceService.loadRegistry({
-      userId: "user-1",
-      authToken: "auth-token",
-    });
-    await vi.waitFor(() => {
-      expect(
-        CacheService.getInstance().peek(
-          ConnectedSystemsResourceService.registryCacheKey("user-1"),
-        )?.data,
-      ).toEqual(stored);
-    });
-
-    resolveNetwork?.(refreshed);
-    await expect(pending).resolves.toEqual(refreshed);
-  });
-
-  it("persists only ready normalized schemas", async () => {
-    vi.mocked(ConnectedSystemsService.getSchema)
-      .mockResolvedValueOnce({
-        systemId: "crm-1",
-        target: "CRM",
-        objectType: "Person",
-        supportedFields: [],
-        schemaMappingStatus: "unavailable",
-      })
-      .mockResolvedValueOnce({
-        systemId: "crm-1",
-        target: "CRM",
-        objectType: "Person",
-        supportedFields: ["Email"],
-        schemaMappingStatus: "ready",
-      });
-
-    const input = {
-      userId: "user-1",
-      vaultOwnerToken: "owner-token",
-      systemId: "crm-1",
-      objectType: "Person",
-      configurationRevision: 4,
+  it("keeps registry and schema in memory only and retires late reads at lock", async () => {
+    const params = { userId: "user-1", authToken: "auth-token" };
+    const schema = { ...params, systemId: "crm-1", objectType: "Person", configurationRevision: 4, vaultOwnerToken: "owner-token" };
+    const registry = { registryRevision: 3, systems: [] };
+    const fields = {
+      systemId: schema.systemId, target: "CRM", objectType: schema.objectType,
+      supportedFields: ["Email"], schemaMappingStatus: "ready",
     };
-    await ConnectedSystemsResourceService.loadSchema(input);
-    expect(DeviceResourceCacheService.write).not.toHaveBeenCalled();
+    vi.mocked(ConnectedSystemsService.getRegistry).mockResolvedValue(registry);
+    vi.mocked(ConnectedSystemsService.getSchema).mockResolvedValue(fields);
+    await expect(ConnectedSystemsResourceService.hydrateRegistry(params.userId)).resolves.toBeNull();
+    await ConnectedSystemsResourceService.loadRegistry(params);
+    await ConnectedSystemsResourceService.loadSchema(schema);
+    await expect(ConnectedSystemsResourceService.hydrateRegistry(params.userId)).resolves.toEqual(registry);
+    await expect(ConnectedSystemsResourceService.hydrateSchema(schema)).resolves.toEqual(fields);
 
-    await ConnectedSystemsResourceService.loadSchema({ ...input, forceRefresh: true });
-    expect(DeviceResourceCacheService.write).toHaveBeenCalledOnce();
+    const pending = ConnectedSystemsResourceService.loadRegistry(params);
+    const pendingSchema = ConnectedSystemsResourceService.loadSchema(schema);
+    advanceVaultSessionEpoch();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    await expect(pendingSchema).rejects.toMatchObject({ name: "AbortError" });
+    await expect(ConnectedSystemsResourceService.hydrateRegistry(params.userId)).resolves.toBeNull();
+    await expect(ConnectedSystemsResourceService.hydrateSchema(schema)).resolves.toBeNull();
+    expect(DeviceResourceCacheService.read).not.toHaveBeenCalled();
+    expect(DeviceResourceCacheService.write).not.toHaveBeenCalled();
   });
 
   it("keeps binding status memory-only and clears it on vault lock", async () => {

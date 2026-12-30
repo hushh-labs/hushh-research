@@ -14,7 +14,8 @@ export const PROFILE_PANE_OPEN_EVENT = "hushh:profile-pane-open";
 export const PROFILE_PANE_PREWARM_EVENT = "hushh:profile-pane-prewarm";
 // Presentation only: a preview neither admits Profile nor changes URL/focus.
 export const PROFILE_PANE_PREVIEW_EVENT = "hushh:profile-pane-preview";
-export function requestProfilePanePrewarm(): void {
+export function requestProfilePanePrewarm(event?: { type: string; pointerType?: string }): void {
+  if (event?.pointerType === "touch") return;
   if (typeof window !== "undefined") window.dispatchEvent(new Event(PROFILE_PANE_PREWARM_EVENT));
 }
 /** `distance` is leftward finger travel; `velocity` (px/s along x, release only) seeds the settle spring. */

@@ -96,7 +96,17 @@ function revealTab(deck: HTMLElement, tab: string): Under | null {
     : [];
   // An empty pane was never opened, so there is no page to show.
   if (!pane || !scroller || asleep.length === 0) return null;
-  for (const node of asleep) node.style.removeProperty("display");
+  // A background Activity commit can hide the same sheet again during the drag.
+  const show = () => {
+    for (const node of asleep) {
+      if (node.style.display === "none") node.style.removeProperty("display");
+    }
+  };
+  const observer = new MutationObserver(() => {
+    if (deck.hidden && pane.hidden && pane.isConnected) show();
+  });
+  show();
+  for (const node of asleep) observer.observe(node, { attributes: true, attributeFilter: ["style"] });
   pane.dataset.pageSlideUnder = tab;
   const restoreDeck = force(deck, { display: "block" });
   const restorePane = force(pane, { display: "flex", visibility: "visible", "content-visibility": "visible" });
@@ -105,6 +115,7 @@ function revealTab(deck: HTMLElement, tab: string): Under | null {
   return {
     layer: deck,
     settle() {
+      observer.disconnect();
       delete pane.dataset.pageSlideUnder;
       restoreDeck();
       restorePane();

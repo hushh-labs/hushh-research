@@ -16,6 +16,7 @@
 
 import React, { useCallback } from "react";
 import { cn } from "@/lib/utils";
+import { isMotionActive, springLinearEasing, SPRING_PRESETS } from "../physics/closed-form-spring";
 import { type ColorVariant, type ComponentEffect } from "./types";
 
 interface MdRipple extends HTMLElement {
@@ -45,6 +46,7 @@ const INTERACTIVE_CONTROL_SELECTOR = [
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const FLAT_PRESS_FADE_MS = 100;
 const SCROLL_CANCEL_DISTANCE_PX = 8;
+const CENTER_PRESS = springLinearEasing(SPRING_PRESETS.press);
 const RIPPLE_EXPAND_MS = 220;
 const RIPPLE_FADE_OUT_MS = 140;
 const RIPPLE_CANCEL_FADE_MS = 90;
@@ -242,31 +244,39 @@ function ensureLightweightRippleElement(): void {
       this.startX = clientX;
       this.startY = clientY;
 
-      const rect = this.getBoundingClientRect();
-      const width = rect.width > 0 ? rect.width : 64;
-      const height = rect.height > 0 ? rect.height : 36;
-      const originX =
-        rect.width > 0 && Number.isFinite(event.clientX)
-          ? Math.max(0, Math.min(width, clientX - rect.left))
-          : width * 0.5;
-      const originY =
-        rect.height > 0 && Number.isFinite(event.clientY)
-          ? Math.max(0, Math.min(height, clientY - rect.top))
-          : height * 0.5;
-      const maxCorner = Math.hypot(
-        Math.max(originX, width - originX),
-        Math.max(originY, height - originY),
-      );
-      const diameter = Math.max(24, Math.ceil(maxCorner * 2.15));
-      const tx = Math.round(originX - diameter * 0.5);
-      const ty = Math.round(originY - diameter * 0.5);
+      const centered = this.attachedTo?.dataset.rippleCentered === "true" || isMotionActive();
+      // A wave twice the host size stays centered at -25% of its own size.
+      let size = "200%";
+      let tx = "-25%";
+      let ty = "-25%";
+      if (!centered) {
+        const rect = this.getBoundingClientRect();
+        const width = rect.width > 0 ? rect.width : 64;
+        const height = rect.height > 0 ? rect.height : 36;
+        const originX =
+          rect.width > 0 && Number.isFinite(event.clientX)
+            ? Math.max(0, Math.min(width, clientX - rect.left))
+            : width * 0.5;
+        const originY =
+          rect.height > 0 && Number.isFinite(event.clientY)
+            ? Math.max(0, Math.min(height, clientY - rect.top))
+            : height * 0.5;
+        const maxCorner = Math.hypot(
+          Math.max(originX, width - originX),
+          Math.max(originY, height - originY),
+        );
+        const diameter = Math.max(24, Math.ceil(maxCorner * 2.15));
+        size = `${diameter}px`;
+        tx = `${Math.round(originX - diameter * 0.5)}px`;
+        ty = `${Math.round(originY - diameter * 0.5)}px`;
+      }
 
-      this.waveEl.style.setProperty("--ripple-size", `${diameter}px`);
-      this.waveEl.style.setProperty("--ripple-x", `${tx}px`);
-      this.waveEl.style.setProperty("--ripple-y", `${ty}px`);
+      this.waveEl.style.setProperty("--ripple-size", size);
+      this.waveEl.style.setProperty("--ripple-x", tx);
+      this.waveEl.style.setProperty("--ripple-y", ty);
       this.waveEl.style.transition = "none";
       this.waveEl.style.opacity = "var(--md-ripple-pressed-opacity, 0.1)";
-      this.waveEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale3d(1, 1, 1)`;
+      this.waveEl.style.transform = `translate3d(${tx}, ${ty}, 0) scale3d(1, 1, 1)`;
 
       this.surfaceEl.classList.add("pressed");
       this.setAttribute("data-pressed", "true");
@@ -275,12 +285,12 @@ function ensureLightweightRippleElement(): void {
         try {
           this.expandAnim = this.waveEl.animate(
             [
-              { transform: `translate3d(${tx}px, ${ty}px, 0) scale3d(0.22, 0.22, 1)` },
-              { transform: `translate3d(${tx}px, ${ty}px, 0) scale3d(1, 1, 1)` },
+              { transform: `translate3d(${tx}, ${ty}, 0) scale3d(0.22, 0.22, 1)` },
+              { transform: `translate3d(${tx}, ${ty}, 0) scale3d(1, 1, 1)` },
             ],
             {
-              duration: RIPPLE_EXPAND_MS,
-              easing: "cubic-bezier(0.2, 0, 0, 1)",
+              duration: centered ? CENTER_PRESS.durationMs : RIPPLE_EXPAND_MS,
+              easing: centered ? CENTER_PRESS.easing : "cubic-bezier(0.2, 0, 0, 1)",
               fill: "forwards",
             },
           );
@@ -360,7 +370,7 @@ function ensureLightweightRippleElement(): void {
         try {
           this.fadeAnim?.cancel();
           this.fadeAnim = this.waveEl.animate(
-            [{ opacity: getComputedStyle(this.waveEl).opacity || "0.1" }, { opacity: "0" }],
+            [{ opacity: "0", offset: 1 }],
             { duration: fadeDurationMs, easing: "linear", fill: "forwards" },
           );
           this.fadeTimer = window.setTimeout(() => {

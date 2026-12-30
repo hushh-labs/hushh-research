@@ -220,8 +220,17 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       expect(document.activeElement).not.toBe(draft);
       act(() => draft.focus());
       expect(document.activeElement).not.toBe(draft);
-      await waitFor(() => expect(chat).toHaveAttribute("inert"), { timeout: 3000 });
-      expect(shield.style.display).toBe("none");
+      const arriving = screen.getByTestId("retained-feed-surface");
+      arriving.tabIndex = 0;
+      arriving.focus();
+      const back = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+      act(() => { arriving.dispatchEvent(back); });
+      expect(back.defaultPrevented).toBe(false);
+      expect(chat).toHaveAttribute("inert");
+      expect(arriving).toHaveFocus();
+      await waitFor(() => expect(shield.style.display).toBe("none"), { timeout: 3000 });
+      view.rerender(deck("chat"));
+      expect(chat).not.toHaveAttribute("inert");
     } finally { window.matchMedia = real; }
   });
 

@@ -1,5 +1,5 @@
 import {
-  prepareOneLocationNotificationSound,
+  retainNotificationAudio,
   ringingMailReminders,
   startMailReminderAlarm,
   stopMailReminderAlarm,
@@ -45,14 +45,6 @@ export function silenceReminderAlarms(): void {
   stopMailReminderAlarm();
 }
 
-/** Audio may only start after the owner has touched the page: ready it on the first tap or key press. */
 export function primeReminderAudio(): () => void {
-  prepareOneLocationNotificationSound();
-  const events = ["pointerdown", "touchend", "keydown"] as const;
-  for (const event of events) {
-    window.addEventListener(event, prepareOneLocationNotificationSound, { capture: true, passive: true });
-  }
-  return () => {
-    for (const event of events) window.removeEventListener(event, prepareOneLocationNotificationSound, true);
-  };
+  return retainNotificationAudio("mail");
 }

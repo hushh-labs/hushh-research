@@ -6,7 +6,7 @@ import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activi
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useVault } from "@/lib/vault/vault-context";
-import { useConsentPendingSummaryCount } from "@/lib/consent/use-consent-pending-summary-count";
+import type { ConsentCenterPageSummary } from "@/lib/services/consent-center-service";
 import {
   resolveAllCapabilitySetupStates,
   type CapabilityStatus,
@@ -121,7 +121,11 @@ export function useCapabilitySetupStates(
   const { isVaultUnlocked, getVaultKey, getVaultOwnerToken } = useVault();
   const userId = isVaultUnlocked ? owner : null;
   const paused = Boolean(userId && (loading || sessionVerificationRequired));
-  const pendingConsents = useConsentPendingSummaryCount({ enabled: Boolean(userId) && !paused });
+  // The roster owns refreshes. Keep only the last count in this keyed Dashboard session.
+  const summaryKey = userId && !paused ? CACHE_KEYS.CONSENT_CENTER_SUMMARY(userId, "one:consents") : null;
+  const [pendingConsents, setPendingConsents] = useState(() =>
+    summaryKey ? CacheService.getInstance().peek<ConsentCenterPageSummary>(summaryKey)?.data?.counts?.pending ?? 0 : 0,
+  );
   const revision = useSyncExternalStore(subscribeGrants, () => grantRevision, () => 0);
 
   const [preVaultState, setPreVaultState] = useState<PreVaultUserState | null>(
@@ -161,6 +165,7 @@ export function useCapabilitySetupStates(
   useEffect(() => {
     if (paused) return;
     if (!userId) {
+      setPendingConsents(0);
       setPreVaultState(null);
       setBootstrapResolved(false);
       setBootstrapOwnerId(null);
@@ -169,6 +174,12 @@ export function useCapabilitySetupStates(
     let cancelled = false;
     const cache = CacheService.getInstance();
     const cacheKey = CACHE_KEYS.PRE_VAULT_BOOTSTRAP(userId);
+    const readCount = () => {
+      if (!summaryKey) return;
+      const count = cache.peek<ConsentCenterPageSummary>(summaryKey)?.data?.counts?.pending;
+      if (typeof count === "number") setPendingConsents(count);
+    };
+    readCount();
     const cached =
       PreVaultUserStateService.getCachedBootstrapState?.(userId) ?? null;
     if (cached) {
@@ -202,6 +213,7 @@ export function useCapabilitySetupStates(
         }
       }));
     const unsubscribe = cache.subscribe((event) => {
+      if (event.type === "set" && event.key === summaryKey) readCount();
       if (event.type === "set" && event.key === cacheKey) {
         const next =
           PreVaultUserStateService.getCachedBootstrapState?.(userId) ?? null;
@@ -217,7 +229,7 @@ export function useCapabilitySetupStates(
       cancel();
       unsubscribe();
     };
-  }, [paused, userId]);
+  }, [paused, summaryKey, userId]);
 
   // ---- ALWAYS: explore-only tour set (local-first, cheap) -----------------
   // Local store is the source of truth; load it immediately so explore-only
@@ -491,10 +503,7 @@ export function useCapabilitySetupStates(
       isVaultUnlocked,
       preVaultState,
       kaiProfile,
-      // A cold consent summary is unknown, not zero. The setup-state resolver
-      // intentionally accepts only a number, so retain its conservative
-      // no-attention fallback until the shared summary resolves.
-      pendingConsents: pendingConsents ?? 0,
+      pendingConsents,
       oauthConnections,
       exploredCapabilityIds: exploredIds,
       locationRecipientKeyReady: locationReadinessOwner === userId ? locationRecipientKeyReady : undefined,

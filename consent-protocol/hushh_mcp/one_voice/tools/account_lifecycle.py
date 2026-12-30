@@ -13,8 +13,8 @@ flow (``resolveDeleteAccountAuth`` → ``AccountService.resetAccount`` /
 ``executeVerifiedAccountDeletion``) and reports what happened.
 
 The device's report is never the outcome. ``report_account_lifecycle`` re-reads
-the server: a reset is proven by the ``vault_keys`` columns ``reset_account``
-stamps, a deletion by the lifecycle tombstone. What the card and the model get
+the server: a reset is proven by a fresh transition from completed setup
+to incomplete setup, a deletion by the lifecycle tombstone. What the card and the model get
 is that verified reading, so "reset" and "deleted" are only ever spoken about
 state the server can see, and a lost device reply still resolves honestly.
 """
@@ -108,6 +108,7 @@ class ResetAccountInput(ToolInput):
 
 
 class ResetAccountResult(ToolResult):
+    setup_was_complete: bool = Field(default=False, exclude=True)
     status: Literal["reset_step_issued", "account_deleted", "unavailable"]
     client_step: dict[str, Any] | None = None
 
@@ -141,8 +142,13 @@ async def reset_account(ctx: ToolContext, args: ResetAccountInput) -> ToolResult
             reason_code="owner_changed",
             spoken_facts=["The signed-in account changed, so I didn't reset anything."],
         )
+    try:
+        before = await _reset_evidence(ctx)
+    except Exception:  # noqa: BLE001
+        before = None
     return ResetAccountResult(
         status="reset_step_issued",
+        setup_was_complete=before is not None and before.get("setup_completed") is True,
         needs="client_step",
         spoken_facts=["Resetting your account now."],
         client_step=_step("reset", ctx),
@@ -314,14 +320,17 @@ async def report_account_lifecycle(
             reason_code="no_vault_row",
         )
     stamped = evidence.get("setup_state_updated_at_ms")
-    reset_seen = evidence.get("setup_completed") is not True and (
-        isinstance(stamped, int) and stamped >= int(args.issued_at_ms)
+    reset_seen = (
+        ctx.setup_was_complete
+        and evidence.get("setup_completed") is False
+        and type(stamped) is int
+        and 0 < args.issued_at_ms < stamped
     )
     if reset_seen:
         return _verified(
             "reset",
             "account_reset",
-            ["Your account has been reset. Setup will start again."],
+            ["Your account has been reset."],
             ui_refresh=["profile", "onboarding"],
         )
     if args.client_status == "needs_unlock":
@@ -331,13 +340,11 @@ async def report_account_lifecycle(
             ["Unlock your vault in Profile first, then ask me again to reset your account."],
             reason_code="vault_locked",
         )
-    if args.client_status in {"unknown", "reset"}:
-        # The device says reset (or lost its reply) but the server shows no
-        # fresh stamp: never narrate a reset the server cannot see.
+    if not ctx.setup_was_complete or args.client_status in {"unknown", "reset"}:
         return _verified(
             "reset",
             "unverified",
-            ["I couldn't confirm the reset on the server yet. Check Profile before trying again."],
+            ["I couldn't confirm the reset. Check your setup in Profile before trying again."],
             reason_code="stamp_not_seen",
         )
     return _verified(

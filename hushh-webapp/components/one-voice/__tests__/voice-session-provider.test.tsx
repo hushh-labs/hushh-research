@@ -1241,11 +1241,23 @@ describe("VoiceSessionProvider ownership", () => {
     expect(harness.leases[0]?.released.length).toBeGreaterThan(0);
   });
 
-  it("a second request while running is the toggle: it ends the session", async () => {
-    mount();
+  it("keeps the same microphone for Siri while the on-screen request still toggles it off", async () => {
+    const received = outcomes();
+    const { capture } = mount();
     await act(async () => {
       await controller!.start();
     });
+    const siri = { source: "siri_app_shortcut", requestId: "keep-listening" } as const;
+    await act(async () => {
+      requestAgentConversation(siri);
+      cancelAgentConversationRequest(siri);
+    });
+    expect(screen.getByTestId("phase").textContent).toBe("listening");
+    expect(received).toEqual([{ ...siri, outcome: "accepted" }]);
+    expect(FakeClient.instances).toHaveLength(1);
+    expect(capture.stopped).toBe(0);
+    expect(harness.leases).toHaveLength(1);
+    expect(harness.leases[0]?.released).toHaveLength(0);
     await act(async () => {
       requestAgentConversation();
     });

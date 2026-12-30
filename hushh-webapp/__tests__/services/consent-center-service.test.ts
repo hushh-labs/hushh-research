@@ -12,7 +12,7 @@ vi.mock("@/lib/services/api-service", () => ({
 // Cache mocks — keeps each test hermetic; listEntries hits the cache path.
 vi.mock("@/lib/services/cache-service", () => ({
   CacheService: {
-    getInstance: vi.fn(() => ({ get: vi.fn(() => undefined), set: mockCacheSet })),
+    getInstance: vi.fn(() => ({ get: vi.fn(() => undefined), peek: vi.fn(), set: mockCacheSet })),
   },
   CACHE_KEYS: {
     CONSENT_CENTER_LIST: (...a: unknown[]) => `list:${a.join(":")}`,
@@ -30,6 +30,7 @@ vi.mock("@/lib/cache/cache-sync-service", () => ({
 import { ConsentCenterService } from "@/lib/services/consent-center-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { noteConsentMutated } from "@/lib/cache/consent-read-after-write";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -45,7 +46,7 @@ describe("ConsentCenterService actorless One routes", () => {
   });
 
   it.each([
-    ["summary", "unchanged"], ["list", "unchanged"],
+    ["summary", "locked"], ["summary", "unchanged"], ["list", "unchanged"],
     ["summary", "mutated"], ["list", "mutated"],
     ["summary", "signed-out"], ["list", "signed-out"],
   ] as const)("preserves a slow %s response and caches only its current %s scope", async (kind, state) => {
@@ -59,7 +60,12 @@ describe("ConsentCenterService actorless One routes", () => {
     const pending = kind === "summary" ? ConsentCenterService.getSummary(options)
       : ConsentCenterService.listEntries({ ...options, surface: "pending" });
     if (state === "mutated") noteConsentMutated(options.userId, 12345);
+    if (state === "locked") advanceVaultSessionEpoch();
     if (state === "signed-out") publishValidatedAuthSessionOwner(null);
+    if (kind === "summary") {
+      const { isEffectCurrent } = mockApiFetch.mock.calls[0][1];
+      expect(isEffectCurrent()).toBe(state === "mutated" || state === "unchanged");
+    }
     finish(jsonResponse(payload));
     await expect(pending).resolves.toEqual(payload);
     if (state === "unchanged") expect(mockCacheSet).toHaveBeenCalled();

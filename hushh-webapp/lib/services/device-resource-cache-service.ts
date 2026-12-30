@@ -10,44 +10,62 @@ interface DeviceResourceCacheRecord<T = unknown> {
   value: T;
 }
 
-export interface DeviceResourceCacheHit<T = unknown> {
-  resourceKey: string;
-  value: T;
-  cachedAt: string;
-  ttlMs: number;
-}
-
 const DB_NAME = "hushh-device-resource-cache";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = "resource_cache";
+const PRIVATE_RESOURCES = /^(?:kai_market_(?:home(?:_india)?|news)|consent_center_summary|connected_systems|pkm:metadata|ria):/;
 
 function buildStorageKey(userId: string, resourceKey: string): string {
   return `${userId}:${resourceKey}`;
 }
+
+let opening: Promise<IDBDatabase | null> | null = null;
 
 async function openDb(): Promise<IDBDatabase | null> {
   if (typeof window === "undefined" || typeof window.indexedDB === "undefined") {
     return null;
   }
 
-  return await new Promise((resolve, reject) => {
-    const request = window.indexedDB.open(DB_NAME, DB_VERSION);
+  if (opening) return opening;
+  const request = window.indexedDB.open(DB_NAME, DB_VERSION);
+  opening = new Promise((resolve, reject) => {
 
+    let blocked = false;
+    request.onblocked = () => {
+      blocked = true;
+      resolve(null);
+    };
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         const store = db.createObjectStore(STORE_NAME, { keyPath: "key" });
         store.createIndex("userId", "userId", { unique: false });
+      } else {
+        // Old rows can expose private data through both the resource key and its value.
+        const rows = request.transaction!.objectStore(STORE_NAME).openCursor();
+        rows.onsuccess = () => {
+          const row = rows.result;
+          if (!row) return;
+          if (PRIVATE_RESOURCES.test(row.value.resourceKey)) {
+            row.delete();
+          }
+          row.continue();
+        };
       }
     };
 
     request.onsuccess = () => {
+      opening = null;
+      if (blocked) return request.result.close();
       request.result.onversionchange = () => request.result.close();
       resolve(request.result);
     };
-    request.onerror = () =>
+    request.onerror = () => {
+      opening = null;
       reject(request.error ?? new Error("Failed to open device resource cache"));
+    };
   });
+  return opening;
 }
 
 function readRecord<T>(database: IDBDatabase, key: string): Promise<T | null> {
@@ -137,6 +155,7 @@ export class DeviceResourceCacheService {
     value: T;
     ttlMs: number;
   }): Promise<void> {
+    if (PRIVATE_RESOURCES.test(params.resourceKey)) return;
     try {
       const database = await openDb();
       if (!database) {
@@ -154,61 +173,6 @@ export class DeviceResourceCacheService {
       });
     } catch (error) {
       console.warn("[DeviceResourceCacheService] Failed to write device cache:", error);
-    }
-  }
-
-  static async readLatestByPrefix<T>(params: {
-    userId: string;
-    resourcePrefix: string;
-  }): Promise<DeviceResourceCacheHit<T> | null> {
-    try {
-      const database = await openDb();
-      if (!database) {
-        return null;
-      }
-
-      const records = await listRecordsByUser(database, params.userId);
-      let latest: DeviceResourceCacheRecord<T> | null = null;
-      const expiredKeys: string[] = [];
-
-      for (const record of records) {
-        if (!record.resourceKey.startsWith(params.resourcePrefix)) {
-          continue;
-        }
-
-        const ageMs = Date.now() - Date.parse(record.cachedAt);
-        if (!Number.isFinite(ageMs) || ageMs > record.ttlMs) {
-          expiredKeys.push(record.key);
-          continue;
-        }
-
-        if (!latest || Date.parse(record.cachedAt) > Date.parse(latest.cachedAt)) {
-          latest = record as DeviceResourceCacheRecord<T>;
-        }
-      }
-
-      if (expiredKeys.length > 0) {
-        await Promise.all(expiredKeys.map((key) => deleteRecord(database, key))).catch(
-          () => undefined
-        );
-      }
-
-      if (!latest) {
-        return null;
-      }
-
-      return {
-        resourceKey: latest.resourceKey,
-        value: latest.value,
-        cachedAt: latest.cachedAt,
-        ttlMs: latest.ttlMs,
-      };
-    } catch (error) {
-      console.warn(
-        "[DeviceResourceCacheService] Failed to read device cache prefix:",
-        error
-      );
-      return null;
     }
   }
 

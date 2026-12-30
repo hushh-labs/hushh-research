@@ -10,14 +10,10 @@ import {
 } from "@/lib/services/api-service";
 import { logRequestAudit } from "@/lib/cache/request-audit-log";
 import { CacheService, CACHE_KEYS, CACHE_TTL } from "@/lib/services/cache-service";
-import {
-  DeviceResourceCacheService,
-} from "@/lib/services/device-resource-cache-service";
-
+import { marketSession } from "./market-session";
 import { withStableOverviewFromCache } from "./market-overview-stability";
 export { withStableOverviewFromCache } from "./market-overview-stability";
 
-const DEVICE_TTL_MS = 24 * 60 * 60 * 1000;
 // Retire snapshots created before canonical per-symbol pick quote reconciliation (N5).
 const MARKET_HOME_RESOURCE_VERSION = "v7";
 const inflightRefreshes = new Map<string, Promise<KaiHomeInsightsV2 | null>>();
@@ -62,28 +58,10 @@ function readCachedPortfolioHoldings(userId: string): Array<Record<string, unkno
   ) as Array<Record<string, unknown>>;
 }
 
-function toStoredBaselineRecordKey(daysBack: number): string {
-  // Exclude snapshots containing ETF proxies or retrieval times labeled as quote times.
-  return `kai_market_home:baseline:${MARKET_HOME_RESOURCE_VERSION}:${daysBack}`;
-}
-
-function toStoredPersonalizedRecordKey(params: {
-  pickSource: string;
-  daysBack: number;
-  symbolsKey: string;
-}): string {
-  return `kai_market_home:personalized:${MARKET_HOME_RESOURCE_VERSION}:${params.pickSource}:${params.daysBack}:${params.symbolsKey}`;
-}
-
 type CachedMarketCandidate = {
   payload: KaiHomeInsightsV2;
   cacheKey: string;
   isFresh: boolean;
-};
-
-type StoredMarketCandidate = {
-  payload: KaiHomeInsightsV2;
-  resourceKey: string;
 };
 
 function readAnyCachedPersonalizedMarketHome(params: {
@@ -120,36 +98,6 @@ function readAnyCachedPersonalizedMarketHome(params: {
     }
   }
   return bestCandidate;
-}
-
-async function readAnyStoredPersonalizedMarketHome(params: {
-  userId: string;
-  daysBack?: number;
-  pickSource?: string;
-}): Promise<StoredMarketCandidate | null> {
-  const daysBack = params.daysBack ?? 7;
-  const pickSource = params.pickSource ?? "default";
-  const stored = await DeviceResourceCacheService.readLatestByPrefix<KaiHomeInsightsV2>({
-    userId: params.userId,
-    resourcePrefix: `kai_market_home:personalized:${MARKET_HOME_RESOURCE_VERSION}:${pickSource}:${daysBack}:`,
-  });
-  return stored
-    ? {
-        payload: stored.value,
-        resourceKey: stored.resourceKey,
-      }
-    : null;
-}
-
-async function readStoredBaselineMarketHome(params: {
-  userId: string;
-  daysBack?: number;
-}): Promise<KaiHomeInsightsV2 | null> {
-  const daysBack = params.daysBack ?? 7;
-  return await DeviceResourceCacheService.read<KaiHomeInsightsV2>({
-    userId: params.userId,
-    resourceKey: toStoredBaselineRecordKey(daysBack),
-  });
 }
 
 function hasUsableNumber(value: unknown): value is number {
@@ -366,25 +314,6 @@ export class KaiMarketHomeResourceService {
       return memory.data;
     }
 
-    if (!params.forceRefresh) {
-      const stored = await readStoredBaselineMarketHome({
-        userId: params.userId,
-        daysBack,
-      });
-      if (stored) {
-        cache.set(cacheKey, stored, CACHE_TTL.MEDIUM);
-        logRequest("device_hit", {
-          mode: "baseline",
-          userId: params.userId,
-          cacheKey,
-        });
-        if (params.backgroundRefresh !== false) {
-          void this.refreshBaseline(params);
-        }
-        return stored;
-      }
-    }
-
     logRequest("cache_miss", {
       mode: "baseline",
       userId: params.userId,
@@ -399,7 +328,9 @@ export class KaiMarketHomeResourceService {
   }): Promise<KaiHomeInsightsV2 | null> {
     const daysBack = params.daysBack ?? 7;
     const cacheKey = CACHE_KEYS.KAI_MARKET_HOME_BASELINE(params.userId, daysBack);
-    const inflightKey = `baseline:${params.userId}:${daysBack}`;
+    const session = marketSession(params.userId);
+    if (!session) return null;
+    const inflightKey = `baseline:${session}:${params.userId}:${daysBack}`;
     const cache = CacheService.getInstance();
     const existing = inflightRefreshes.get(inflightKey);
     if (existing) {
@@ -419,26 +350,18 @@ export class KaiMarketHomeResourceService {
     });
     const request = (async () => {
       const baseline =
-        cache.peek<KaiHomeInsightsV2>(cacheKey)?.data ??
-        (await readStoredBaselineMarketHome({
-          userId: params.userId,
-          daysBack,
-        }));
+        cache.peek<KaiHomeInsightsV2>(cacheKey)?.data ?? null;
       try {
         const payload = await ApiService.getKaiMarketBaselineInsights({
           userId: params.userId,
           daysBack,
         });
+        if (session !== marketSession(params.userId)) return null;
         const stabilized = withStablePayloadFromCache(payload, baseline);
         cache.set(cacheKey, stabilized, CACHE_TTL.MEDIUM);
-        await DeviceResourceCacheService.write({
-          userId: params.userId,
-          resourceKey: toStoredBaselineRecordKey(daysBack),
-          value: stabilized,
-          ttlMs: DEVICE_TTL_MS,
-        });
         return stabilized;
       } catch (error) {
+        if (session !== marketSession(params.userId)) return null;
         if (isMarketInsightsEmptyError(error)) {
           logRequest("empty_hit", {
             mode: "baseline",
@@ -481,6 +404,7 @@ export class KaiMarketHomeResourceService {
     backgroundRefresh?: boolean;
     allowDefaultNetworkFallback?: boolean;
   }): Promise<KaiHomeInsightsV2 | null> {
+    if (!marketSession(params.userId)) return null;
     const pickSource = params.pickSource ?? "default";
     const daysBack = params.daysBack ?? 7;
     const symbolsKey = toMarketHomeSymbolsKey(params.symbols || []);
@@ -512,25 +436,6 @@ export class KaiMarketHomeResourceService {
     }
 
     if (!params.forceRefresh) {
-      const stored = await DeviceResourceCacheService.read<KaiHomeInsightsV2>({
-        userId: params.userId,
-        resourceKey: toStoredPersonalizedRecordKey({ pickSource, daysBack, symbolsKey }),
-      });
-      if (stored) {
-        cache.set(cacheKey, stored, CACHE_TTL.MEDIUM);
-        logRequest("device_hit", {
-          mode: "personalized",
-          userId: params.userId,
-          cacheKey,
-        });
-        if (params.backgroundRefresh !== false) {
-          void this.refreshPersonalized(params);
-        }
-        return stored;
-      }
-    }
-
-    if (!params.forceRefresh) {
       const anyMemory = readAnyCachedPersonalizedMarketHome({
         userId: params.userId,
         daysBack,
@@ -549,28 +454,6 @@ export class KaiMarketHomeResourceService {
           void this.refreshPersonalized(params);
         }
         return anyMemory.payload;
-      }
-    }
-
-    if (!params.forceRefresh) {
-      const storedFallback = await readAnyStoredPersonalizedMarketHome({
-        userId: params.userId,
-        daysBack,
-        pickSource,
-      });
-      if (storedFallback?.payload) {
-        cache.set(cacheKey, storedFallback.payload, CACHE_TTL.MEDIUM);
-        logRequest("device_hit", {
-          mode: "personalized",
-          tier: "device_fallback",
-          userId: params.userId,
-          cacheKey,
-          fallbackResourceKey: storedFallback.resourceKey,
-        });
-        if (params.backgroundRefresh !== false) {
-          void this.refreshPersonalized(params);
-        }
-        return storedFallback.payload;
       }
     }
 
@@ -604,7 +487,9 @@ export class KaiMarketHomeResourceService {
     const symbols = Array.isArray(params.symbols) ? params.symbols : [];
     const symbolsKey = toMarketHomeSymbolsKey(symbols);
     const cacheKey = CACHE_KEYS.KAI_MARKET_HOME(params.userId, symbolsKey, daysBack, pickSource);
-    const inflightKey = `${params.userId}:${pickSource}:${daysBack}:${symbolsKey}`;
+    const session = marketSession(params.userId);
+    if (!session) return null;
+    const inflightKey = `${session}:${params.userId}:${pickSource}:${daysBack}:${symbolsKey}`;
     const cache = CacheService.getInstance();
     const existing = inflightRefreshes.get(inflightKey);
     if (existing) {
@@ -632,11 +517,7 @@ export class KaiMarketHomeResourceService {
         null;
       const sharedBaseline =
         cache.peek<KaiHomeInsightsV2>(CACHE_KEYS.KAI_MARKET_HOME_BASELINE(params.userId, daysBack))
-          ?.data ??
-        (await readStoredBaselineMarketHome({
-          userId: params.userId,
-          daysBack,
-        }));
+          ?.data ?? null;
       const stabilityBaseline = personalizedBaseline ?? sharedBaseline;
       const vaultOwnerToken = String(params.vaultOwnerToken || "").trim();
       if (!vaultOwnerToken) {
@@ -660,16 +541,12 @@ export class KaiMarketHomeResourceService {
           daysBack,
           pickSource,
         });
+        if (session !== marketSession(params.userId)) return null;
         const stabilized = withStablePayloadFromCache(payload, stabilityBaseline);
         cache.set(cacheKey, stabilized, CACHE_TTL.MEDIUM);
-        await DeviceResourceCacheService.write({
-          userId: params.userId,
-          resourceKey: toStoredPersonalizedRecordKey({ pickSource, daysBack, symbolsKey }),
-          value: stabilized,
-          ttlMs: DEVICE_TTL_MS,
-        });
         return stabilized;
       } catch (error) {
+        if (session !== marketSession(params.userId)) return null;
         if (isMarketInsightsEmptyError(error)) {
           logRequest("empty_hit", {
             mode: "personalized",
@@ -700,30 +577,11 @@ export class KaiMarketHomeResourceService {
             daysBack,
             pickSource,
           });
+          if (session !== marketSession(params.userId)) return null;
           const stabilized = withStablePayloadFromCache(fallback, stabilityBaseline);
           const fallbackKey = CACHE_KEYS.KAI_MARKET_HOME(params.userId, toMarketHomeSymbolsKey([]), daysBack, pickSource);
           cache.set(cacheKey, stabilized, CACHE_TTL.MEDIUM);
           cache.set(fallbackKey, stabilized, CACHE_TTL.MEDIUM);
-          await DeviceResourceCacheService.write({
-            userId: params.userId,
-            resourceKey: toStoredPersonalizedRecordKey({
-              pickSource,
-              daysBack,
-              symbolsKey,
-            }),
-            value: stabilized,
-            ttlMs: DEVICE_TTL_MS,
-          });
-          await DeviceResourceCacheService.write({
-            userId: params.userId,
-            resourceKey: toStoredPersonalizedRecordKey({
-              pickSource,
-              daysBack,
-              symbolsKey: toMarketHomeSymbolsKey([]),
-            }),
-            value: stabilized,
-            ttlMs: DEVICE_TTL_MS,
-          });
           return stabilized;
         }
         throw error;
@@ -762,11 +620,8 @@ export class KaiMarketHomeResourceService {
     return await this.refreshPersonalized(params);
   }
 
-  static invalidateUser(userId: string, options?: { includeDevice?: boolean }): void {
+  static invalidateUser(userId: string): void {
     const cache = CacheService.getInstance();
     cache.invalidatePattern(`kai_market_home_${userId}_`);
-    if (options?.includeDevice) {
-      void DeviceResourceCacheService.invalidateResourcePrefix(userId, "kai_market_home:");
-    }
   }
 }

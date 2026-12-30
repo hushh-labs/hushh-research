@@ -118,9 +118,3 @@ async def kai_chat(
         # API key fragments, table/column names, or file paths with user IDs.
         logger.error("kai_chat.error user=%s: %s", request.userId, e)
         raise HTTPException(status_code=500, detail="Internal error processing chat")
-
-
-@router.get("/agents/kai/info")
-async def kai_info():
-    """Get Kai Financial agent manifest info."""
-    return get_kai_agent().get_agent_info()

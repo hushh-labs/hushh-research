@@ -387,18 +387,18 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
 
   const painted = active || leaving;
   const parked = drawn && !painted;
-  // Someone on a hardware keyboard must not step through hidden buttons. The
-  // first Tab press closes parked tabs to it before focus moves. It waits for
-  // that press because inert restyles the whole tab on every change.
+  const sliding = leaving && !active;
+  const offscreen = sliding || parked;
+  // Inert restyles the pane. Defer it until keyboard traversal needs it.
   const [stepsWithTab, setStepsWithTab] = useState(false);
-  useEffect(() => {
-    if (!parked || stepsWithTab) return;
+  useLayoutEffect(() => {
+    if (!offscreen || stepsWithTab) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Tab") flushSync(() => setStepsWithTab(true));
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [parked, stepsWithTab]);
+  }, [offscreen, stepsWithTab]);
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (painted || !content) return;
@@ -434,12 +434,11 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   // inert and pointer-events pass down, so setting them on a screen that is
   // still sliding away restyles all of it in the frame the next one opens. A
   // clear sheet blocks touch until it is hidden, when both cost nothing.
-  const sliding = leaving && !active;
   const paneRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const focused = document.activeElement;
-    if ((sliding || parked) && focused instanceof HTMLElement && paneRef.current?.contains(focused)) focused.blur();
-  }, [sliding, parked]);
+    if (offscreen && focused instanceof HTMLElement && paneRef.current?.contains(focused)) focused.blur();
+  }, [offscreen]);
   const combinedStyle = useMemo<CSSProperties>(
     () => ({
       ...baseStyle,
@@ -466,8 +465,8 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
         className="flex flex-col flex-1 min-h-0"
         style={combinedStyle}
         hidden={!active}
-        inert={!painted && (!parked || stepsWithTab)}
-        onFocusCapture={sliding || parked ? (event) => {
+        inert={!active && (!offscreen || stepsWithTab)}
+        onFocusCapture={offscreen ? (event) => {
           event.stopPropagation();
           (event.target as HTMLElement).blur();
         } : undefined}
