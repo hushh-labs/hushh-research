@@ -159,8 +159,25 @@ export function renderSosEmail(input: {
 
   const subject = `${owner} needs help — Save my Soul`;
 
+  const isStaleFix = Boolean(measuredAt);
+  const preheader = hasCoordinates
+    ? isStaleFix
+      ? `${owner} triggered an SMS (Save My Soul) alert with their last known location${measuredAt}.`
+      : `${owner} triggered an SMS (Save My Soul) alert and shared their live location.`
+    : `${owner} triggered an SMS (Save My Soul) alert without a location fix.`;
+  const openingDetail = hasCoordinates
+    ? isStaleFix
+      ? `and included their last known location${measuredAt}.`
+      : "and shared their live location with you."
+    : "without a location fix.";
+  const textOpening = hasCoordinates
+    ? isStaleFix
+      ? `${greeting}${owner} triggered a Save my Soul alert and included their last known location${measuredAt}.`
+      : `${greeting}${owner} triggered a Save my Soul alert and shared their live location with you.`
+    : `${greeting}${owner} triggered a Save my Soul alert without a location fix.`;
+
   const text = [
-    `${greeting}${owner} triggered a Save my Soul alert.`,
+    textOpening,
     note ? `\n  "${note}"\n` : "",
     coords ? `Location: ${coords}${accuracy}${measuredAt}` : "Location: Unavailable (sent without location)",
     map ? `Map: ${map}` : "",
@@ -188,14 +205,17 @@ export function renderSosEmail(input: {
     privacyUrl = "https://one.hussh.ai/privacy";
   }
 
+  const wrapStyle =
+    "overflow-wrap:anywhere;word-wrap:break-word;word-break:break-word;";
+
   const noteRowHtml = note
     ? `
           <tr>
-            <td class="one-gutter" style="padding:0 40px 22px 40px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+            <td class="one-gutter" style="padding:0 40px 22px 40px;${wrapStyle}">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;table-layout:fixed;">
                 <tr>
-                  <td style="border-left:3px solid #dc2626;padding:4px 0 4px 16px;">
-                    <div class="one-ink" style="font-family:${fontStack};font-size:16px;line-height:24px;font-weight:600;color:#14171f;">&ldquo;${escapeHtml(note)}&rdquo;</div>
+                  <td style="border-left:3px solid #dc2626;padding:4px 0 4px 16px;${wrapStyle}">
+                    <div class="one-ink" style="font-family:${fontStack};font-size:16px;line-height:24px;font-weight:600;color:#14171f;max-width:100%;${wrapStyle}">&ldquo;${escapeHtml(note)}&rdquo;</div>
                   </td>
                 </tr>
               </table>
@@ -203,32 +223,29 @@ export function renderSosEmail(input: {
           </tr>`
     : "";
 
+  const measuredMeta = measuredAt.replace(/^\s*—\s*/, "").trim();
   const locationDetailHtml = coords
     ? `<div class="one-muted" style="font-family:${fontStack};font-size:11px;line-height:15px;font-weight:600;letter-spacing:0.07em;text-transform:uppercase;color:#5c6370;margin-bottom:4px;">Last known location</div>` +
-      `<div class="one-ink" style="font-family:${monoStack};font-size:14.5px;line-height:22px;font-weight:600;color:#14171f;">${escapeHtml(coords)}</div>` +
-      `<div class="one-body" style="font-family:${fontStack};font-size:13.5px;line-height:20px;color:#5c6370;margin-top:2px;">${escapeHtml([accuracy.trim(), measuredAt.trim(), expiry].filter(Boolean).join(" · "))}</div>`
+      `<div class="one-ink" style="font-family:${monoStack};font-size:14.5px;line-height:22px;font-weight:600;color:#14171f;${wrapStyle}">${escapeHtml(coords)}</div>` +
+      `<div class="one-body" style="font-family:${fontStack};font-size:13.5px;line-height:20px;color:#5c6370;margin-top:2px;${wrapStyle}">${escapeHtml([accuracy.trim(), measuredMeta, expiry].filter(Boolean).join(" · "))}</div>`
     : `<div class="one-muted" style="font-family:${fontStack};font-size:11px;line-height:15px;font-weight:600;letter-spacing:0.07em;text-transform:uppercase;color:#5c6370;margin-bottom:4px;">Location</div>` +
-      `<div class="one-ink" style="font-family:${fontStack};font-size:15px;line-height:22px;font-weight:600;color:#14171f;">Unavailable (sent without location)</div>` +
-      `<div class="one-body" style="font-family:${fontStack};font-size:13.5px;line-height:20px;color:#5c6370;margin-top:2px;">${escapeHtml(expiry)}</div>`;
+      `<div class="one-ink" style="font-family:${fontStack};font-size:15px;line-height:22px;font-weight:600;color:#14171f;${wrapStyle}">Unavailable (sent without location)</div>` +
+      `<div class="one-body" style="font-family:${fontStack};font-size:13.5px;line-height:20px;color:#5c6370;margin-top:2px;${wrapStyle}">${escapeHtml(expiry)}</div>`;
 
   const mapRowHtml = map
     ? `
           <tr>
             <td align="left" class="one-gutter" style="padding:0 40px 14px 40px;">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="max-width:100%;">
                 <tr>
                   <td align="center" bgcolor="#dc2626" class="one-cta-alert-td" style="background-color:#dc2626;background-image:linear-gradient(#dc2626,#dc2626);border-radius:999px;">
-                    <a href="${escapeHtml(map)}" class="one-cta-a" style="display:inline-block;padding:13px 28px;font-family:${fontStack};font-size:15px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:999px;white-space:nowrap;">Open in Google Maps&nbsp;&nbsp;<span style="font-weight:400;">&rarr;</span></a>
+                    <a href="${escapeHtml(map)}" class="one-cta-a" style="display:inline-block;padding:13px 24px;font-family:${fontStack};font-size:15px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:999px;">Open in Google Maps&nbsp;&nbsp;<span style="font-weight:400;">&rarr;</span></a>
                   </td>
                 </tr>
               </table>
             </td>
           </tr>`
     : "";
-
-  const preheader = hasCoordinates
-    ? `${owner} triggered an SMS (Save My Soul) alert and shared their live location.`
-    : `${owner} triggered an SMS (Save My Soul) alert.`;
 
   const html = `<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
@@ -288,11 +305,11 @@ export function renderSosEmail(input: {
 </head>
 <body class="one-bg" style="margin:0;padding:0;background-color:#f2f4f8;color:#14171f;font-family:${fontStack};-webkit-font-smoothing:antialiased;">
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">${escapeHtml(preheader)}&zwnj;&nbsp;&zwnj;&nbsp;</div>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="one-bg" style="background-color:#f2f4f8;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="one-bg" style="width:100%;table-layout:fixed;background-color:#f2f4f8;">
     <tr>
       <td align="center" class="one-outer-pad" style="padding:28px 14px;">
         <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" align="center"><tr><td><![endif]-->
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="one-shell" style="width:100%;max-width:600px;background-color:#ffffff;border:1px solid #e4e8f0;border-radius:16px;overflow:hidden;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="one-shell" style="width:100%;max-width:600px;table-layout:fixed;background-color:#ffffff;border:1px solid #e4e8f0;border-radius:16px;overflow:hidden;">
           <tr><td style="height:4px;line-height:4px;font-size:0;background-color:#dc2626;">&nbsp;</td></tr>
           <tr>
             <td align="left" class="one-gutter one-ink" style="padding:28px 40px 14px 40px;font-family:${fontStack};font-size:26px;line-height:30px;font-weight:700;letter-spacing:-0.03em;color:#14171f;">
@@ -305,20 +322,20 @@ export function renderSosEmail(input: {
             </td>
           </tr>
           <tr>
-            <td align="left" class="one-gutter one-headline one-ink" style="padding:0 40px 14px 40px;font-family:${fontStack};font-size:30px;line-height:36px;font-weight:700;letter-spacing:-0.025em;color:#14171f;">
+            <td align="left" class="one-gutter one-headline one-ink" style="padding:0 40px 14px 40px;font-family:${fontStack};font-size:30px;line-height:36px;font-weight:700;letter-spacing:-0.025em;color:#14171f;${wrapStyle}">
               ${escapeHtml(owner)} needs help
             </td>
           </tr>
           <tr>
-            <td align="left" class="one-gutter one-body" style="padding:0 40px 20px 40px;font-family:${fontStack};font-size:16px;line-height:25px;color:#374151;">
-              ${escapeHtml(greeting)}${escapeHtml(owner)} ${hasCoordinates ? "triggered an SMS (Save My Soul) alert and shared their live location with you." : "triggered an SMS (Save My Soul) alert without a location fix."}
+            <td align="left" class="one-gutter one-body" style="padding:0 40px 20px 40px;font-family:${fontStack};font-size:16px;line-height:25px;color:#374151;${wrapStyle}">
+              ${escapeHtml(greeting)}${escapeHtml(owner)} triggered an SMS (Save My Soul) alert ${escapeHtml(openingDetail)}
             </td>
           </tr>${noteRowHtml}
           <tr>
-            <td class="one-gutter" style="padding:0 40px 24px 40px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="one-divider" style="border-top:1px solid #eef1f6;border-bottom:1px solid #eef1f6;">
+            <td class="one-gutter" style="padding:0 40px 24px 40px;${wrapStyle}">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="one-divider" style="width:100%;table-layout:fixed;border-top:1px solid #eef1f6;border-bottom:1px solid #eef1f6;">
                 <tr>
-                  <td style="padding:14px 0;">
+                  <td style="padding:14px 0;${wrapStyle}">
                     ${locationDetailHtml}
                   </td>
                 </tr>
@@ -326,17 +343,17 @@ export function renderSosEmail(input: {
             </td>
           </tr>${mapRowHtml}
           <tr>
-            <td align="left" class="one-gutter" style="padding:0 40px 22px 40px;font-family:${fontStack};font-size:15px;line-height:22px;">
+            <td align="left" class="one-gutter" style="padding:0 40px 22px 40px;font-family:${fontStack};font-size:15px;line-height:22px;${wrapStyle}">
               <a href="${escapeHtml(input.openInOneUrl)}" class="one-link" style="color:#0070e2;font-weight:600;text-decoration:none;">${hasCoordinates ? "See their live position in One" : "Open alert in One"} &rarr;</a>
             </td>
           </tr>
           <tr>
-            <td align="left" class="one-gutter one-muted" style="padding:0 40px 28px 40px;font-family:${fontStack};font-size:13.5px;line-height:20px;color:#5c6370;">
+            <td align="left" class="one-gutter one-muted" style="padding:0 40px 28px 40px;font-family:${fontStack};font-size:13.5px;line-height:20px;color:#5c6370;${wrapStyle}">
               ${escapeHtml(emergency)}
             </td>
           </tr>
           <tr>
-            <td class="one-footer one-gutter" style="background-color:#faf9f6;border-top:1px solid #ece8e0;padding:18px 40px 20px 40px;">
+            <td class="one-footer one-gutter" style="background-color:#faf9f6;border-top:1px solid #ece8e0;padding:18px 40px 20px 40px;${wrapStyle}">
               <span class="one-sig-hu" style="font-family:${fontStack};font-size:15px;line-height:20px;font-weight:700;letter-spacing:-0.025em;color:#14171f;">hu<span class="one-sig-ssh" style="color:#b8894d;">ssh</span><span class="one-sig-one" style="font-weight:500;font-size:12px;color:#5c6370;">&nbsp;&middot;&nbsp;one</span></span>
               <span class="one-sig-legal" style="font-family:${fontStack};font-size:11.5px;line-height:18px;color:#5c6370;">&nbsp;&nbsp;&bull;&nbsp;&nbsp;SMS (Save My Soul) alert&nbsp;&middot;&nbsp;<a href="${escapeHtml(privacyUrl)}" class="one-sig-link" style="color:#374151;text-decoration:underline;">Privacy</a></span>
             </td>

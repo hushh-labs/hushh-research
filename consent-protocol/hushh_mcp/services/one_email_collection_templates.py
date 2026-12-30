@@ -16,7 +16,7 @@ design system across all user-facing emails:
 
 Architecture, performance, dark-mode & brand invariants:
 - Unified single-body canvas: ONE continuous full-bleed sheet on mobile
-  (`<= 600px`) and ONE continuous 600px card on desktop — zero detached inner
+  (`<= 600px`) and ONE continuous 600px card on desktop, with zero detached inner
   rounded cards, zero white cracks between hero/callout/footer blocks, and a
   flush warm-paper `hussh · one` signature footer.
 - Inline MIME CID delivery (`multipart/related`, `<img src="cid:...">`):
@@ -1301,7 +1301,7 @@ def render_collection_email(
     )
 
     if spec.navy_header:
-        # Flush full-bleed edge-to-edge navy top header — zero white gutter margin around it
+        # Flush full-bleed edge-to-edge navy top header with zero white outer gutter
         header_rows = f"""
           <tr>
             <td class="one-gutter" style="background-color:#0f2744;background-image:linear-gradient(135deg,#0d223b 0%,#173a63 100%);padding:34px 40px 32px 40px;">
