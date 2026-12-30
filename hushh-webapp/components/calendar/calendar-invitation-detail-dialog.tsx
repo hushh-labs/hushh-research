@@ -26,6 +26,7 @@ import {
 import { SeriesScope } from "./calendar-series-scope";
 import presentationStyles from "./calendar-presentation.module.css";
 import meeting from "./calendar-meeting-dialog.module.css";
+import replyStyles from "./calendar-meeting-reply.module.css";
 import styles from "./calendar-invitation-detail-dialog.module.css";
 
 const QUICK_REASONS = ["Another commitment", "Travelling"] as const;
@@ -105,6 +106,7 @@ export function InvitationDetailDialog({
   accountEmail,
   clashes,
   suggestedOpening,
+  series = false,
   busy,
   photoFor,
   onAccept,
@@ -118,6 +120,8 @@ export function InvitationDetailDialog({
   accountEmail?: string | null;
   clashes: InvitationClash[];
   suggestedOpening?: InvitationOpening;
+  /** A repeating invitation asks which dates are meant next, so its answer needs no Send here. */
+  series?: boolean;
   busy: boolean;
   /** A profile photo this screen already has; anyone without one gets their initials on a colour of their own. */
   photoFor?: (email: string) => string | null;
@@ -178,11 +182,14 @@ export function InvitationDetailDialog({
     }
   };
   const canDecide = event.can_respond && canReplyToInvitation(event.response_status, "declined");
+  // Yes and Maybe are only picked here; Send is what answers. No opens its own window, which asks first.
+  const [picked, setPicked] = useState<"accepted" | "tentative" | null>(null);
+  const reply = (value: "accepted" | "tentative") => { if (value === "accepted") onAccept(); else onMaybe?.(); };
   const answer = (value: (typeof ANSWERS)[number]["value"]) => {
     if (busy || !event.can_respond || !canReplyToInvitation(event.response_status, value)) return;
-    if (value === "accepted") onAccept();
-    else if (value === "declined") onDeclineNo();
-    else onMaybe?.();
+    if (value === "declined") { setPicked(null); onDeclineNo(); }
+    else if (series) reply(value);
+    else setPicked(value);
   };
 
   return (
@@ -230,12 +237,16 @@ export function InvitationDetailDialog({
               <section className={styles.reply} aria-label="Your reply">
                 <MeetingReplyRow>
                   {ANSWERS.map(option => (
-                    <button key={option.value} type="button" role="radio" aria-checked={event.response_status === option.value}
+                    <button key={option.value} type="button" role="radio" aria-checked={(picked ?? event.response_status) === option.value}
                       disabled={busy || !canReplyToInvitation(event.response_status, option.value) || (option.value === "tentative" && !onMaybe)} onClick={() => answer(option.value)}>
                       {option.label}
                     </button>
                   ))}
                 </MeetingReplyRow>
+                {picked ? <div className={replyStyles.actions}>
+                  <button type="button" className={replyStyles.quiet} disabled={busy} onClick={() => setPicked(null)}>Not now</button>
+                  <button type="button" className={replyStyles.send} disabled={busy} onClick={() => reply(picked)}>{busy ? "Sending" : "Send"}</button>
+                </div> : null}
               </section>
             ) : null}
 

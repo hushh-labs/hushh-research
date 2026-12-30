@@ -1013,7 +1013,7 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
     }
     expect(answers[2]!.x + answers[2]!.width).toBeLessThanOrEqual(panelBounds.x + panelBounds.width + 1);
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `calendar-meeting-inspector-${testInfo.project.name}-${width}.png`) });
-    // Nothing is answered until a choice is made, and a choice is saved once.
+    // Nothing is answered until Send, and it is answered once.
     const confirmed = () => calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm")).length;
     expect(confirmed()).toBe(0);
     const no = going.getByRole("radio", { name: "No", exact: true });
@@ -1022,14 +1022,20 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
     expect(confirmed()).toBe(0);
     await no.click();
     await expect(no).toHaveAttribute("aria-checked", "true");
-    await expect(panel.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-    await expect(going.locator('[role="radio"]:enabled')).toHaveCount(0);
-    expect(confirmed()).toBe(1);
-    // The note to the organiser is offered under it and can be put away without sending.
+    const send = panel.getByRole("button", { name: "Send", exact: true });
+    await expect(send).toBeEnabled();
+    // A choice can be put away: Not now sends nothing and every answer stays open.
     await expect(panel.getByLabel("Note to the organiser")).toBeVisible();
     expect((await join.boundingBox())!.x).toBe(joinBounds.x);
     await panel.getByRole("button", { name: "Not now", exact: true }).click();
     await expect(panel.getByLabel("Note to the organiser")).toHaveCount(0);
+    await expect(going.locator('[role="radio"]:enabled')).toHaveCount(3);
+    expect(confirmed()).toBe(0);
+    await no.click();
+    await panel.getByLabel("Note to the organiser").fill("");
+    await send.click();
+    await expect(going.locator('[role="radio"]:enabled')).toHaveCount(0);
+    expect(confirmed()).toBe(1);
     expect(calls.some(call => call.path.endsWith("/attendance/workspace/confirm"))).toBe(false);
     expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -1234,14 +1240,18 @@ for (const width of [390, 1280]) {
     const choice = (name: string) => panel.getByRole("radio", { name, exact: true });
     await open();
     await expect(panel.locator("[data-meeting-day]")).toHaveAttribute("data-meeting-day", "14");
+    const send = async () => {
+      await panel.getByLabel("Note to the organiser").fill("");
+      await panel.getByRole("button", { name: "Send", exact: true }).click();
+    };
     await choice("Maybe").click();
+    await send();
     await expect(choice("Maybe")).toBeDisabled();
     await expect(choice("No")).toBeEnabled();
     await choice("Yes").click();
-    await expect(panel.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    await send();
     await expect(choice("Yes")).toBeChecked();
     await expect(panel.locator('[role="radio"]:enabled')).toHaveCount(0);
-    await panel.getByRole("button", { name: "Not now" }).click();
     const reads = () => calls.filter(c => c.path.endsWith("/board/day")).length;
     const before = reads();
     await panel.getByRole("button", { name: "Close meeting details" }).click();

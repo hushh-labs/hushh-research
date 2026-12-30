@@ -65,83 +65,98 @@ const reply = (props: Partial<Parameters<typeof CalendarMeetingReply>[0]> = {}) 
   <CalendarMeetingReply target={target(invite)} organizerEmail="boss@example.com" current={null} disabled={false} onAnswered={vi.fn()} {...props} />;
 
 describe("Yes, No or Maybe", () => {
-  it("saves the answer at once, offers a note to the organiser, and sends it once with no second question", async () => {
+  const send = () => fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  const pick = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
+
+  it("changes nothing until Send, then saves the answer once and sends the note once", async () => {
     const onAnswered = vi.fn();
     render(reply({ onAnswered }));
-    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    pick("No");
+    pick("Yes");
     expect(screen.getByRole("radio", { name: "Yes" })).toHaveAttribute("aria-checked", "true");
+    for (const option of screen.getAllByRole("radio")) expect(option).toBeEnabled();
     expect(screen.getByText("To: boss@example.com")).toBeInTheDocument();
-    await waitFor(() => expect(onAnswered).toHaveBeenCalledWith("accepted"));
-    expect(mocks.reviewRsvp).toHaveBeenCalledWith(expect.objectContaining({ responseStatus: "accepted", allowChange: false, accountId: "work" }));
-    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.reviewRsvp).not.toHaveBeenCalled();
+    expect(onAnswered).not.toHaveBeenCalled();
 
-    const send = screen.getByRole("button", { name: "Send" });
-    fireEvent.click(send);
-    fireEvent.click(send);
+    const button = screen.getByRole("button", { name: "Send" });
+    fireEvent.click(button);
+    fireEvent.click(button);
     expect(await screen.findByText("Sent")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(onAnswered).toHaveBeenCalledExactlyOnceWith("accepted");
+    expect(mocks.reviewRsvp).toHaveBeenCalledWith(expect.objectContaining({ responseStatus: "accepted", allowChange: false, accountId: "work" }));
+    expect(mocks.confirmRsvp).toHaveBeenCalledOnce();
+    expect(mocks.send).toHaveBeenCalledOnce();
+    expect(mocks.confirmRsvp.mock.invocationCallOrder[0]!).toBeLessThan(mocks.send.mock.invocationCallOrder[0]!);
     expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({
       idempotencyKey: expect.stringMatching(/^calendar-reply-[0-9a-f]{48}$/),
       draft: expect.objectContaining({ to: "boss@example.com", subject: "Accepted: Design review", body: "Yes, I'll be there. See you then." }),
     }));
+    for (const option of screen.getAllByRole("radio")) expect(option).toBeDisabled();
   });
 
-  it.each([["Yes", "accepted"], ["No", "declined"]] as const)("locks %s after saving and on reopening, even without a note", async (label, current) => {
+  it.each([[null, null], ["tentative", "Maybe"]] as const)("puts the saved answer (%s) back on Not now and tells nobody", async (current, label) => {
+    const onAnswered = vi.fn();
+    render(reply({ current, onAnswered }));
+    pick("Yes");
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("textbox", { name: "Note to the organiser" })).toBeNull();
+    const checked = screen.queryAllByRole("radio", { checked: true }).map(option => option.textContent);
+    expect(checked).toEqual(label ? [label] : []);
+    expect(screen.getByRole("radio", { name: "No" })).toBeEnabled();
+    await act(async () => {});
+    expect(mocks.reviewRsvp).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(onAnswered).not.toHaveBeenCalled();
+  });
+
+  it.each([["Yes", "accepted"], ["No", "declined"]] as const)("allows Maybe then %s, and is final after that, even reopened", async (label, final) => {
     const onAnswered = vi.fn();
     const view = render(reply({ onAnswered }));
-    const choice = screen.getByRole("radio", { name: label });
-    fireEvent.click(choice);
-    fireEvent.click(choice);
-    await waitFor(() => expect(onAnswered).toHaveBeenCalledWith(current));
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
-    for (const option of screen.getAllByRole("radio")) {
-      expect(option).toBeDisabled();
-      fireEvent.click(option);
-    }
-    view.unmount();
-    render(reply({ current }));
-    expect(screen.getByRole("radio", { name: label })).toHaveAttribute("aria-checked", "true");
-    for (const option of screen.getAllByRole("radio")) expect(option).toBeDisabled();
-    expect(mocks.confirmRsvp).toHaveBeenCalledOnce();
-    expect(mocks.executeProposal).not.toHaveBeenCalled();
-    expect(mocks.send).not.toHaveBeenCalled();
-  });
-
-  it.each(["Yes", "No"])("allows Maybe then %s once, with no repeat Maybe", async label => {
-    const onAnswered = vi.fn();
-    render(reply({ onAnswered }));
-    fireEvent.click(screen.getByRole("radio", { name: "Maybe" }));
-    await waitFor(() => expect(onAnswered).toHaveBeenCalledWith("tentative"));
+    pick("Maybe");
+    send();
+    await screen.findByText("Sent");
     expect(screen.getByRole("radio", { name: "Maybe" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("radio", { name: label }));
-    await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(2));
+    pick(label);
+    send();
+    await waitFor(() => expect(onAnswered).toHaveBeenLastCalledWith(final));
+    await screen.findByText("Sent");
+    for (const option of screen.getAllByRole("radio")) expect(option).toBeDisabled();
+    view.unmount();
+    render(reply({ current: final }));
     for (const option of screen.getAllByRole("radio")) expect(option).toBeDisabled();
     expect(mocks.confirmRsvp).toHaveBeenCalledTimes(2);
     expect(mocks.executeProposal).not.toHaveBeenCalled();
   });
 
-  it("can be dismissed without sending, and never drafts a note to the owner", async () => {
-    const view = render(reply());
-    fireEvent.click(screen.getByRole("radio", { name: "No" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
-    expect(screen.queryByRole("textbox", { name: "Note to the organiser" })).toBeNull();
+  it("sends the answer alone when the note is empty or the owner is the organiser", async () => {
+    const onAnswered = vi.fn();
+    const view = render(reply({ onAnswered }));
+    pick("No");
+    fireEvent.change(screen.getByRole("textbox", { name: "Note to the organiser" }), { target: { value: " " } });
+    send();
+    await waitFor(() => expect(onAnswered).toHaveBeenCalledWith("declined"));
     view.unmount();
-    render(reply({ organizerEmail: "ME@example.com" }));
-    fireEvent.click(screen.getByRole("radio", { name: "Maybe" }));
-    await waitFor(() => expect(mocks.confirmRsvp).toHaveBeenCalledTimes(2));
+    render(reply({ organizerEmail: "ME@example.com", onAnswered }));
+    pick("Maybe");
     expect(screen.queryByRole("textbox", { name: "Note to the organiser" })).toBeNull();
+    send();
+    await waitFor(() => expect(onAnswered).toHaveBeenCalledWith("tentative"));
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it("puts the old answer back and offers no note when Calendar refuses", async () => {
-    mocks.confirmRsvp.mockRejectedValue(new Error("Calendar refused that."));
-    render(reply({ current: "tentative" }));
-    fireEvent.click(screen.getByRole("radio", { name: "No" }));
+  it("sends no note when Calendar refuses the answer, and lets the owner try again", async () => {
+    mocks.confirmRsvp.mockRejectedValueOnce(new Error("Calendar refused that."));
+    const onAnswered = vi.fn();
+    render(reply({ current: "tentative", onAnswered }));
+    pick("No");
+    send();
     expect(await screen.findByRole("alert")).toHaveTextContent("Calendar refused that.");
-    expect(screen.getByRole("radio", { name: "Maybe" })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByRole("radio", { name: "No" })).toBeEnabled();
-    expect(screen.queryByRole("textbox", { name: "Note to the organiser" })).toBeNull();
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(onAnswered).not.toHaveBeenCalled();
+    send();
+    expect(await screen.findByText("Sent")).toBeInTheDocument();
+    expect(onAnswered).toHaveBeenCalledExactlyOnceWith("declined");
   });
 
   it("answers through the private agent and sends from the mailbox of the invited account", async () => {
@@ -154,10 +169,10 @@ describe("Yes, No or Maybe", () => {
     mocks.mailbox.mockResolvedValue({ account: "b", connection: "c2", address: "me@example.com" });
     render(reply());
     fireEvent.click(screen.getByRole("radio", { name: "Maybe" }));
+    expect(mocks.podRequest).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(mocks.podRequest).toHaveBeenCalledWith("actions/calendar/meeting-response", expect.anything()));
     expect(JSON.parse(mocks.podRequest.mock.calls[0]![1].body)).toEqual({ account_id: "work", time_zone: "UTC", event_ref: invite.id, date: "2026-12-28", response_status: "tentative" });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText("Sent")).toBeInTheDocument();
     expect(mocks.mailbox).toHaveBeenCalledWith("b", "c2", expect.anything());
     expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({ draft: expect.objectContaining({ proposalId: expect.stringMatching(/^gmod_/) }) }));
@@ -204,7 +219,9 @@ describe("Yes, No or Maybe", () => {
     render(reply());
     fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
     expect(await screen.findByText("Not confirmed. Check Sent Mail.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    // Send still saves the answer here, and never puts a second copy of the note on its way.
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Send" })).toBeNull());
     expect(mocks.send).toHaveBeenCalledOnce();
     expect(mocks.sendStatus).toHaveBeenLastCalledWith(expect.objectContaining({ actionId: "action" }));
   });
@@ -232,6 +249,11 @@ describe("Yes, No or Maybe", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
     expect(onConnectMail).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status")).toHaveTextContent("Yes is saved. Connect Gmail to send your note.");
+    // Trying again sends only the note.
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(mocks.mailAccounts).toHaveBeenCalledTimes(2));
+    expect(mocks.podRequest).toHaveBeenCalledOnce();
     expect(screen.getByRole("radio", { name: "Yes" })).toHaveAttribute("aria-checked", "true");
     expect(mocks.send).not.toHaveBeenCalled();
   });

@@ -547,6 +547,7 @@ export function CalendarInvitationsBoard(props: Props) {
           accountEmail={emailOf}
           clashes={clashes}
           suggestedOpening={suggestedOpening}
+          series={isSeries(event)}
           busy={held}
           onAccept={() => startAccept(event)}
           onDeclineNo={() => setSheet({ kind: "decline", event, reason: "" })}
