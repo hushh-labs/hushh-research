@@ -41,14 +41,14 @@ import {
   type GoalStarterTemplate,
 } from "@/lib/goals/goal-presentation";
 import { GoalDetailExtensions } from "./goal-detail-extensions";
+import { GoalFormSheet, useClosingValue } from "./goal-form-sheet";
 import { GoalTypeIconBadge } from "./goal-type-icon";
 import { GoalUpdateProgressDialog } from "./goal-update-progress-dialog";
 import { goalTasksHref, readGoalLinkId } from "@/lib/goals/goal-navigation";
 import { Button } from "@hushh/morphy/ui/button";
 import { Button as ActionButton } from "@/components/ui/button";
-import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
-import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
+import { TaskAlertDialogContent, TaskSurfaceFooter } from "@hushh/morphy/ui/task-surfaces";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revision";
@@ -579,6 +579,8 @@ function OwnerGoalsWorkspace({
 
   const selected = goals.find((goal) => goal.id === selectedId);
   const updateGoal = goals.find((goal) => goal.id === updateGoalId) ?? null;
+  const draftSheet = useClosingValue(draft);
+  const progressSheet = useClosingValue(updateGoal);
   const goalRuns = useGoalScheduledRuns(credentials.userId, selected?.id ?? null);
   const tasks = useMemo(
     () => (workspace?.tasks ?? []).filter((task) => task.status !== "deleted"),
@@ -1623,50 +1625,39 @@ function OwnerGoalsWorkspace({
         </div>
       )}
 
-      {draft ? (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open) requestCloseDraft();
-          }}
+      {draftSheet.shown ? (
+        <GoalFormSheet
+          open={draftSheet.open}
+          title={draftSheet.shown.goal ? "Edit goal" : "Create goal"}
+          description="Set the goal name, type, target date, and optional progress target."
+          busy={saving || readbackPending}
+          onRequestClose={requestCloseDraft}
         >
-          <TaskDialogContent
-            size="form"
-            srDescription="Set the goal name, type, target date, and optional progress target."
-            showCloseButton={!saving && !readbackPending}
-            className="max-h-[90dvh] max-sm:top-auto max-sm:bottom-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:rounded-t-[24px]"
-          >
-            <DialogHeader>
-              <DialogTitle>{draft.goal ? "Edit goal" : "Create goal"}</DialogTitle>
-            </DialogHeader>
-            <TaskSurfaceBody>
-              <ManualGoalEditor
-                key={draft.id}
-                initial={draft.initial}
-                isEditing={Boolean(draft.goal)}
-                linkedTasks={draft.goal ? linkedTasksForSelected : undefined}
-                saving={saving || readbackPending}
-                error={readbackPending ? null : error}
-                onDirtyChange={setEditorDirty}
-                onSave={savePlan}
-                onCancel={requestCloseDraft}
-              />
-              {readbackPending && error ? (
-                <div className="mt-3 space-y-2">
-                  <HelperText role="alert">{error}</HelperText>
-                  <div className="flex justify-end gap-2">
-                    <ActionButton size="standard" variant="secondary" disabled={saving} onClick={closeReadback}>
-                      Close
-                    </ActionButton>
-                    <ActionButton size="standard" disabled={saving} onClick={() => void retryReadback()}>
-                      Retry
-                    </ActionButton>
-                  </div>
-                </div>
-              ) : null}
-            </TaskSurfaceBody>
-          </TaskDialogContent>
-        </Dialog>
+          <ManualGoalEditor
+            key={draftSheet.shown.id}
+            initial={draftSheet.shown.initial}
+            isEditing={Boolean(draftSheet.shown.goal)}
+            linkedTasks={draftSheet.shown.goal ? linkedTasksForSelected : undefined}
+            saving={saving || readbackPending}
+            error={readbackPending ? null : error}
+            onDirtyChange={setEditorDirty}
+            onSave={savePlan}
+            onCancel={requestCloseDraft}
+          />
+          {readbackPending && error ? (
+            <TaskSurfaceFooter>
+              <HelperText role="alert" className="w-full">{error}</HelperText>
+              <div className="ml-auto flex gap-2">
+                <ActionButton size="standard" variant="secondary" disabled={saving} onClick={closeReadback}>
+                  Close
+                </ActionButton>
+                <ActionButton size="standard" disabled={saving} onClick={() => void retryReadback()}>
+                  Retry
+                </ActionButton>
+              </div>
+            </TaskSurfaceFooter>
+          ) : null}
+        </GoalFormSheet>
       ) : null}
 
       <AlertDialog open={discardConfirmOpen} onOpenChange={setDiscardConfirmOpen}>
@@ -1693,13 +1684,15 @@ function OwnerGoalsWorkspace({
         </TaskAlertDialogContent>
       </AlertDialog>
 
-      {updateGoal ? (
+      {progressSheet.shown ? (
         <GoalUpdateProgressDialog
-          goal={updateGoal}
+          key={progressSheet.visit}
+          open={progressSheet.open}
+          goal={progressSheet.shown}
           tasksById={tasksById}
           saving={saving || readbackPending}
           error={error}
-          onSave={(entry) => logGoalEntry(updateGoal, { kind: "progress", ...entry })}
+          onSave={(entry) => logGoalEntry(progressSheet.shown!, { kind: "progress", ...entry })}
           onClose={() => {
             if (!saving) {
               setUpdateGoalId(null);

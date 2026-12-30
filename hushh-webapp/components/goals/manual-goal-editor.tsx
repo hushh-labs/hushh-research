@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { HelperText } from "@/components/app-ui/typography";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
+import { TaskSurfaceBody, TaskSurfaceFooter } from "@hushh/morphy/ui/task-surfaces";
 import { Bell, Calendar, Check, Pencil, Plus, Trash2 } from "@/components/icons";
 import { MAX_GOAL_STEPS, type GoalCheckinConfig } from "@/lib/goals/goal-model";
 import {
@@ -340,454 +341,455 @@ export function ManualGoalEditor({
       noValidate
       onSubmit={submit}
       data-one-type-scale="16-14-12"
-      className="space-y-4"
+      className="contents"
       aria-label={isEditing ? "Edit goal" : "New goal"}
     >
-      <fieldset disabled={saving} className="space-y-4">
-        <div className="space-y-1.5">
-          <Input
-            className="h-12 rounded-none border-0 border-b border-border bg-transparent px-0 text-lg font-medium shadow-none focus-visible:border-[color:var(--app-accent)] focus-visible:ring-0"
-            id={`${id}-name`}
-            aria-label="Goal name"
-            autoFocus
-            required
-            maxLength={240}
-            placeholder="Goal name"
-            value={title}
-            aria-invalid={invalidTitle}
-            aria-describedby={invalidTitle ? `${id}-name-error` : undefined}
-            onChange={(event) => {
-              setTitle(event.target.value);
-              setInvalidTitle(false);
-            }}
-          />
-          {title.length >= 180 ? (
-            <p className="text-right text-xs tabular-nums text-[color:var(--app-secondary-label)]">
-              {title.length} / 240
-            </p>
-          ) : null}
-        </div>
-
-        <div className="space-y-2">
-          <Label className="text-sm font-semibold text-foreground">
-            Type <span className="text-destructive" aria-hidden="true">*</span>
-          </Label>
-          <div role="radiogroup" aria-label="Goal type" className="grid grid-cols-3 gap-2">
-            {GOAL_VISUAL_TYPES.map((typeMeta) => {
-              const active = selectedType === typeMeta.id;
-              return (
-                <button
-                  key={typeMeta.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => selectType(typeMeta.id)}
-                  className={cn(
-                    "flex min-h-11 items-center gap-2 rounded-[12px] border px-3 py-2 text-left text-sm font-medium transition-colors",
-                    active
-                      ? typeMeta.tileActiveClass
-                      : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
-                  )}
-                >
-                  <GoalTypeGlyph
-                    type={typeMeta.id}
-                    className={cn("size-4 shrink-0", active ? "" : typeMeta.textClass)}
-                  />
-                  <span className="truncate">{typeMeta.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <Label className="text-sm font-semibold text-foreground">
-            Target date <span className="text-destructive" aria-hidden="true">*</span>
-          </Label>
-          <div className="flex flex-wrap items-center gap-2">
-            {GOAL_DATE_PRESETS.map((preset) => {
-              const presetIso = addDaysIso(preset.days);
-              const active = date === presetIso;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => setDate(active ? "" : presetIso)}
-                  className={cn(
-                    "inline-flex min-h-9 items-center rounded-[10px] border px-3 text-xs font-medium transition-colors",
-                    active
-                      ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
-                      : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
-                  )}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => dateInputRef.current?.showPicker?.() ?? dateInputRef.current?.focus()}
-              className={cn(
-                "inline-flex min-h-9 items-center gap-1.5 rounded-[10px] border px-3 text-xs font-medium transition-colors",
-                date && !GOAL_DATE_PRESETS.some((p) => addDaysIso(p.days) === date)
-                  ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
-                  : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
-              )}
-            >
-              <Calendar className="size-3.5 shrink-0" aria-hidden="true" />
-              {date ? formatGoalDayMonth(date) : "Date"}
-            </button>
+      <TaskSurfaceBody>
+        <fieldset disabled={saving} className="space-y-4">
+          <div className="space-y-1.5">
             <Input
-              ref={dateInputRef}
-              id={`${id}-date`}
-              aria-label="Target date"
-              type="date"
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
-              className="sr-only"
+              className="h-12 rounded-none border-0 border-b border-border bg-transparent px-0 text-lg font-medium shadow-none focus-visible:border-[color:var(--app-accent)] focus-visible:ring-0"
+              id={`${id}-name`}
+              aria-label="Goal name"
+              autoFocus
+              required
+              maxLength={240}
+              placeholder="Goal name"
+              value={title}
+              aria-invalid={invalidTitle}
+              aria-describedby={invalidTitle ? `${id}-name-error` : undefined}
+              onChange={(event) => {
+                setTitle(event.target.value);
+                setInvalidTitle(false);
+              }}
             />
-          </div>
-        </div>
-
-        {showMetricPanel && activeTypeMeta ? (
-          <div className={cn("space-y-3 rounded-[16px] border p-3.5", activeTypeMeta.panelClass)}>
-            {isCurrencyPanel ? (
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-sm font-semibold text-foreground">Amount</span>
-                <MorphyCombobox
-                  value={currency}
-                  onValueChange={(next) => setCurrency(next as SupportedCurrency)}
-                  options={CURRENCY_OPTIONS}
-                  aria-label="Currency"
-                  size="sm"
-                  align="end"
-                  searchable="auto"
-                  className="h-8 w-auto min-w-[84px] shrink-0 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)]"
-                />
-              </div>
-            ) : (
-              <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
-                <Label htmlFor={`${id}-measure`} className="text-sm font-semibold text-foreground">
-                  Measure <span className="text-destructive" aria-hidden="true">*</span>
-                </Label>
-                <Input
-                  id={`${id}-measure`}
-                  aria-label="Measure unit"
-                  maxLength={32}
-                  placeholder="e.g. lessons, km, pages"
-                  value={measureUnit}
-                  onChange={(event) => setMeasureUnit(event.target.value)}
-                  className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)]"
-                />
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="space-y-1">
-                <Label htmlFor={`${id}-target`} className="text-xs font-medium text-foreground">
-                  Target <span className="text-destructive" aria-hidden="true">*</span>
-                </Label>
-                <Input
-                  id={`${id}-target`}
-                  type="number"
-                  inputMode="decimal"
-                  min="0"
-                  step="any"
-                  placeholder="0"
-                  value={targetRaw}
-                  onChange={(event) => setTargetRaw(event.target.value)}
-                  className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor={`${id}-saved`} className="text-xs font-medium text-foreground">
-                  {isCurrencyPanel ? "Saved" : "Done so far"}
-                </Label>
-                <Input
-                  id={`${id}-saved`}
-                  type="number"
-                  inputMode="decimal"
-                  min="0"
-                  step="any"
-                  placeholder="0"
-                  value={savedRaw}
-                  onChange={(event) => setSavedRaw(event.target.value)}
-                  className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
-                />
-              </div>
-            </div>
-
-            {remainingValue !== null ? (
-              <div className="space-y-1.5 pt-0.5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div>
-                    <span className="block text-[11px] font-medium text-[color:var(--app-secondary-label)]">
-                      Remaining
-                    </span>
-                    <span className={cn("text-sm font-semibold tabular-nums", activeTypeMeta.textClass)}>
-                      {isCurrencyPanel
-                        ? formatGoalCurrency(remainingValue, currency)
-                        : formatGoalValue(remainingValue, measureUnit)}
-                    </span>
-                  </div>
-                  <span className={cn("text-xs font-semibold tabular-nums", activeTypeMeta.textClass)}>
-                    {previewPct}%
-                  </span>
-                </div>
-                <Progress
-                  value={previewPct}
-                  aria-label="Target progress preview"
-                  className="h-1.5 bg-[color:var(--app-card-surface-default-solid)]/80"
-                  indicatorClassName={activeTypeMeta.barClass}
-                />
-              </div>
+            {title.length >= 180 ? (
+              <p className="text-right text-xs tabular-nums text-[color:var(--app-secondary-label)]">
+                {title.length} / 240
+              </p>
             ) : null}
           </div>
-        ) : null}
 
-        <div className="space-y-3 border-t border-border/70 pt-3">
-          <div className="flex items-center justify-between gap-3">
-            {showNote ? (
-              <div className="flex-1 space-y-1">
-                <Label htmlFor={`${id}-outcome`} className="sr-only">
-                  Why this goal?
-                </Label>
-                <Input
-                  id={`${id}-outcome`}
-                  aria-label="Why this goal?"
-                  maxLength={240}
-                  placeholder="Why this goal?"
-                  value={outcome}
-                  onChange={(event) => setOutcome(event.target.value)}
-                  className="h-10 rounded-[10px]"
-                />
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowNote(true)}
-                className="inline-flex min-h-9 items-center gap-2 text-sm font-medium text-[color:var(--app-accent-deep)] hover:opacity-80 dark:text-[color:var(--app-accent)]"
-              >
-                <Pencil className="size-4 shrink-0" aria-hidden="true" />
-                Add note
-              </button>
-            )}
-
-            <div className="flex shrink-0 items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
-                <Bell className="size-4 shrink-0 text-[color:var(--app-secondary-label)]" aria-hidden="true" />
-                Reminder
-              </span>
-              <Switch
-                aria-label="Reminder"
-                checked={reminderEnabled}
-                onCheckedChange={setReminderEnabled}
-              />
-            </div>
-          </div>
-
-          {reminderEnabled ? (
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-sm font-medium text-foreground">Frequency</span>
-              <MorphyCombobox
-                value={reminderCadence}
-                onValueChange={(next) => setReminderCadence(next as ReminderCadence)}
-                options={FREQUENCY_OPTIONS}
-                aria-label="Frequency"
-                align="end"
-                searchable={false}
-                className="h-9 w-auto min-w-[132px] shrink-0 rounded-[10px]"
-              />
-            </div>
-          ) : null}
-        </div>
-
-        {isEditing && linkedTasks && (planTaskIds.length > 0 || addedPlanSteps.length > 0 || editingPlan) ? (
-          <div className="space-y-2.5 rounded-[16px] border border-border/70 p-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-baseline gap-2">
-                <span className="text-sm font-semibold text-foreground">Plan</span>
-                <span className="text-xs text-[color:var(--app-secondary-label)]">
-                  {planTaskIds.length + addedPlanSteps.length} tasks
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingPlan((prev) => !prev)}
-                className="text-xs font-semibold text-[color:var(--app-accent-deep)] hover:opacity-80 dark:text-[color:var(--app-accent)]"
-              >
-                {editingPlan ? "Done" : "Edit plan"}
-              </button>
-            </div>
-
-            <ul className="divide-y divide-border/60">
-              {planTaskIds.map((taskId) => {
-                const task = linkedTasksById.get(taskId);
-                if (!task) return null;
-                const displayTitle = renamedTasks[taskId] ?? task.title;
-                const isDone = task.status === "done";
+          <div className="space-y-2">
+            <Label className="text-sm font-semibold text-foreground">
+              Type <span className="text-destructive" aria-hidden="true">*</span>
+            </Label>
+            <div role="radiogroup" aria-label="Goal type" className="grid grid-cols-3 gap-2">
+              {GOAL_VISUAL_TYPES.map((typeMeta) => {
+                const active = selectedType === typeMeta.id;
                 return (
-                  <li key={taskId} className="flex items-center gap-2 py-2">
-                    {editingPlan ? (
-                      <>
-                        <Input
-                          aria-label={`Edit task ${task.title}`}
-                          value={displayTitle}
-                          maxLength={240}
-                          className="h-9 min-w-0 flex-1 rounded-[8px] text-sm"
-                          onChange={(event) =>
-                            setRenamedTasks((prev) => ({
-                              ...prev,
-                              [taskId]: event.target.value,
-                            }))
-                          }
-                        />
-                        {isDone ? (
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                            <Check className="size-3" aria-hidden="true" />
-                            Done
-                          </span>
-                        ) : null}
-                        <button
-                          type="button"
-                          aria-label={`Remove ${task.title}`}
-                          onClick={() =>
-                            setPlanTaskIds((prev) => prev.filter((idValue) => idValue !== taskId))
-                          }
-                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] hover:text-destructive"
-                        >
-                          <Trash2 className="size-4" aria-hidden="true" />
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <span className="min-w-0 flex-1 truncate text-sm text-foreground">
-                          {displayTitle}
-                        </span>
-                        <span className="shrink-0 text-xs text-[color:var(--app-secondary-label)]">
-                          {isDone ? "Done" : task.date ? formatGoalDayMonth(task.date) : ""}
-                        </span>
-                      </>
+                  <button
+                    key={typeMeta.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => selectType(typeMeta.id)}
+                    className={cn(
+                      "flex min-h-11 items-center gap-2 rounded-[12px] border px-3 py-2 text-left text-sm font-medium transition-colors",
+                      active
+                        ? typeMeta.tileActiveClass
+                        : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
                     )}
-                  </li>
+                  >
+                    <GoalTypeGlyph
+                      type={typeMeta.id}
+                      className={cn("size-4 shrink-0", active ? "" : typeMeta.textClass)}
+                    />
+                    <span className="truncate">{typeMeta.label}</span>
+                  </button>
                 );
               })}
-
-              {addedPlanSteps.map((step, index) => (
-                <li key={`new-${index}`} className="flex items-center gap-2 py-2">
-                  <span className="min-w-0 flex-1 truncate text-sm text-foreground">{step}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove new step ${index + 1}`}
-                    onClick={() => setAddedPlanSteps((prev) => prev.filter((_, i) => i !== index))}
-                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] hover:text-destructive"
-                  >
-                    <Trash2 className="size-4" aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-
-            {editingPlan && planTaskIds.length + addedPlanSteps.length < MAX_GOAL_STEPS ? (
-              <div className="flex items-center gap-2 pt-1">
-                <Input
-                  aria-label="Add step"
-                  placeholder="Add a step..."
-                  value={newPlanStep}
-                  maxLength={240}
-                  className="h-9 min-w-0 flex-1 rounded-[8px] text-sm"
-                  onChange={(event) => setNewPlanStep(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && newPlanStep.trim()) {
-                      event.preventDefault();
-                      addPlanStep();
-                    }
-                  }}
-                />
-                <Button
-                  type="button"
-                  size="compact"
-                  variant="secondary"
-                  disabled={!newPlanStep.trim()}
-                  onClick={addPlanStep}
-                >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                  Add step
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {!isEditing && draftSteps.length > 0 ? (
-          <div className="space-y-2 rounded-[16px] border border-border/70 p-3.5">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-sm font-semibold text-foreground">Plan</span>
-              <span className="text-xs text-[color:var(--app-secondary-label)]">
-                {draftSteps.length} tasks
-              </span>
             </div>
-            <ul className="divide-y divide-border/60">
-              {draftSteps.map((step, index) => (
-                <li key={`${step}-${index}`} className="flex items-center justify-between gap-2 py-1.5 text-sm">
-                  <span className="min-w-0 flex-1 break-words text-foreground">{step}</span>
+          </div>
+
+          <div className="space-y-2">
+            <Label className="text-sm font-semibold text-foreground">
+              Target date <span className="text-destructive" aria-hidden="true">*</span>
+            </Label>
+            <div className="flex flex-wrap items-center gap-2">
+              {GOAL_DATE_PRESETS.map((preset) => {
+                const presetIso = addDaysIso(preset.days);
+                const active = date === presetIso;
+                return (
                   <button
+                    key={preset.id}
                     type="button"
-                    aria-label={`Remove step ${index + 1}`}
-                    onClick={() => setDraftSteps((prev) => prev.filter((_, i) => i !== index))}
-                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] hover:text-destructive"
+                    onClick={() => setDate(active ? "" : presetIso)}
+                    className={cn(
+                      "inline-flex min-h-9 items-center rounded-[10px] border px-3 text-xs font-medium transition-colors",
+                      active
+                        ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                        : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
+                    )}
                   >
-                    <Trash2 className="size-4" aria-hidden="true" />
+                    {preset.label}
                   </button>
-                </li>
-              ))}
-            </ul>
-            {draftSteps.length < MAX_GOAL_STEPS ? (
-              <div className="flex items-center gap-2 pt-1">
-                <Input
-                  id={`${id}-new-step`}
-                  aria-label="Add a first step (optional)"
-                  placeholder="Add a step..."
-                  value={newStep}
-                  maxLength={240}
-                  className="h-9 min-w-0 flex-1 rounded-[8px] text-sm"
-                  onChange={(event) => setNewStep(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && newStep.trim()) {
-                      event.preventDefault();
-                      addDraftStep();
-                    }
-                  }}
-                />
-                <Button
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => dateInputRef.current?.showPicker?.() ?? dateInputRef.current?.focus()}
+                className={cn(
+                  "inline-flex min-h-9 items-center gap-1.5 rounded-[10px] border px-3 text-xs font-medium transition-colors",
+                  date && !GOAL_DATE_PRESETS.some((p) => addDaysIso(p.days) === date)
+                    ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                    : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
+                )}
+              >
+                <Calendar className="size-3.5 shrink-0" aria-hidden="true" />
+                {date ? formatGoalDayMonth(date) : "Date"}
+              </button>
+              <Input
+                ref={dateInputRef}
+                id={`${id}-date`}
+                aria-label="Target date"
+                type="date"
+                value={date}
+                onChange={(event) => setDate(event.target.value)}
+                className="sr-only"
+              />
+            </div>
+          </div>
+
+          {showMetricPanel && activeTypeMeta ? (
+            <div className={cn("space-y-3 rounded-[16px] border p-3.5", activeTypeMeta.panelClass)}>
+              {isCurrencyPanel ? (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-sm font-semibold text-foreground">Amount</span>
+                  <MorphyCombobox
+                    value={currency}
+                    onValueChange={(next) => setCurrency(next as SupportedCurrency)}
+                    options={CURRENCY_OPTIONS}
+                    aria-label="Currency"
+                    size="sm"
+                    align="end"
+                    searchable="auto"
+                    className="h-8 w-auto min-w-[84px] shrink-0 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)]"
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
+                  <Label htmlFor={`${id}-measure`} className="text-sm font-semibold text-foreground">
+                    Measure <span className="text-destructive" aria-hidden="true">*</span>
+                  </Label>
+                  <Input
+                    id={`${id}-measure`}
+                    aria-label="Measure unit"
+                    maxLength={32}
+                    placeholder="e.g. lessons, km, pages"
+                    value={measureUnit}
+                    onChange={(event) => setMeasureUnit(event.target.value)}
+                    className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)]"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <Label htmlFor={`${id}-target`} className="text-xs font-medium text-foreground">
+                    Target <span className="text-destructive" aria-hidden="true">*</span>
+                  </Label>
+                  <Input
+                    id={`${id}-target`}
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    placeholder="0"
+                    value={targetRaw}
+                    onChange={(event) => setTargetRaw(event.target.value)}
+                    className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`${id}-saved`} className="text-xs font-medium text-foreground">
+                    {isCurrencyPanel ? "Saved" : "Done so far"}
+                  </Label>
+                  <Input
+                    id={`${id}-saved`}
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    placeholder="0"
+                    value={savedRaw}
+                    onChange={(event) => setSavedRaw(event.target.value)}
+                    className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {remainingValue !== null ? (
+                <div className="space-y-1.5 pt-0.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div>
+                      <span className="block text-[11px] font-medium text-[color:var(--app-secondary-label)]">
+                        Remaining
+                      </span>
+                      <span className={cn("text-sm font-semibold tabular-nums", activeTypeMeta.textClass)}>
+                        {isCurrencyPanel
+                          ? formatGoalCurrency(remainingValue, currency)
+                          : formatGoalValue(remainingValue, measureUnit)}
+                      </span>
+                    </div>
+                    <span className={cn("text-xs font-semibold tabular-nums", activeTypeMeta.textClass)}>
+                      {previewPct}%
+                    </span>
+                  </div>
+                  <Progress
+                    value={previewPct}
+                    aria-label="Target progress preview"
+                    className="h-1.5 bg-[color:var(--app-card-surface-default-solid)]/80"
+                    indicatorClassName={activeTypeMeta.barClass}
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="space-y-3 border-t border-border/70 pt-3">
+            <div className="flex items-center justify-between gap-3">
+              {showNote ? (
+                <div className="flex-1 space-y-1">
+                  <Label htmlFor={`${id}-outcome`} className="sr-only">
+                    Why this goal?
+                  </Label>
+                  <Input
+                    id={`${id}-outcome`}
+                    aria-label="Why this goal?"
+                    maxLength={240}
+                    placeholder="Why this goal?"
+                    value={outcome}
+                    onChange={(event) => setOutcome(event.target.value)}
+                    className="h-10 rounded-[10px]"
+                  />
+                </div>
+              ) : (
+                <button
                   type="button"
-                  size="compact"
-                  variant="secondary"
-                  disabled={!newStep.trim()}
-                  onClick={addDraftStep}
+                  onClick={() => setShowNote(true)}
+                  className="inline-flex min-h-9 items-center gap-2 text-sm font-medium text-[color:var(--app-accent-deep)] hover:opacity-80 dark:text-[color:var(--app-accent)]"
                 >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                  Add
-                </Button>
+                  <Pencil className="size-4 shrink-0" aria-hidden="true" />
+                  Add note
+                </button>
+              )}
+
+              <div className="flex shrink-0 items-center gap-2.5">
+                <span className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
+                  <Bell className="size-4 shrink-0 text-[color:var(--app-secondary-label)]" aria-hidden="true" />
+                  Reminder
+                </span>
+                <Switch
+                  aria-label="Reminder"
+                  checked={reminderEnabled}
+                  onCheckedChange={setReminderEnabled}
+                />
+              </div>
+            </div>
+
+            {reminderEnabled ? (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-medium text-foreground">Frequency</span>
+                <MorphyCombobox
+                  value={reminderCadence}
+                  onValueChange={(next) => setReminderCadence(next as ReminderCadence)}
+                  options={FREQUENCY_OPTIONS}
+                  aria-label="Frequency"
+                  align="end"
+                  searchable={false}
+                  className="h-9 w-auto min-w-[132px] shrink-0 rounded-[10px]"
+                />
               </div>
             ) : null}
           </div>
+
+          {isEditing && linkedTasks && (planTaskIds.length > 0 || addedPlanSteps.length > 0 || editingPlan) ? (
+            <div className="space-y-2.5 rounded-[16px] border border-border/70 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-sm font-semibold text-foreground">Plan</span>
+                  <span className="text-xs text-[color:var(--app-secondary-label)]">
+                    {planTaskIds.length + addedPlanSteps.length} tasks
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingPlan((prev) => !prev)}
+                  className="text-xs font-semibold text-[color:var(--app-accent-deep)] hover:opacity-80 dark:text-[color:var(--app-accent)]"
+                >
+                  {editingPlan ? "Done" : "Edit plan"}
+                </button>
+              </div>
+
+              <ul className="divide-y divide-border/60">
+                {planTaskIds.map((taskId) => {
+                  const task = linkedTasksById.get(taskId);
+                  if (!task) return null;
+                  const displayTitle = renamedTasks[taskId] ?? task.title;
+                  const isDone = task.status === "done";
+                  return (
+                    <li key={taskId} className="flex items-center gap-2 py-2">
+                      {editingPlan ? (
+                        <>
+                          <Input
+                            aria-label={`Edit task ${task.title}`}
+                            value={displayTitle}
+                            maxLength={240}
+                            className="h-9 min-w-0 flex-1 rounded-[8px] text-sm"
+                            onChange={(event) =>
+                              setRenamedTasks((prev) => ({
+                                ...prev,
+                                [taskId]: event.target.value,
+                              }))
+                            }
+                          />
+                          {isDone ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                              <Check className="size-3" aria-hidden="true" />
+                              Done
+                            </span>
+                          ) : null}
+                          <button
+                            type="button"
+                            aria-label={`Remove ${task.title}`}
+                            onClick={() =>
+                              setPlanTaskIds((prev) => prev.filter((idValue) => idValue !== taskId))
+                            }
+                            className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] hover:text-destructive"
+                          >
+                            <Trash2 className="size-4" aria-hidden="true" />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                            {displayTitle}
+                          </span>
+                          <span className="shrink-0 text-xs text-[color:var(--app-secondary-label)]">
+                            {isDone ? "Done" : task.date ? formatGoalDayMonth(task.date) : ""}
+                          </span>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+
+                {addedPlanSteps.map((step, index) => (
+                  <li key={`new-${index}`} className="flex items-center gap-2 py-2">
+                    <span className="min-w-0 flex-1 truncate text-sm text-foreground">{step}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove new step ${index + 1}`}
+                      onClick={() => setAddedPlanSteps((prev) => prev.filter((_, i) => i !== index))}
+                      className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] hover:text-destructive"
+                    >
+                      <Trash2 className="size-4" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+
+              {editingPlan && planTaskIds.length + addedPlanSteps.length < MAX_GOAL_STEPS ? (
+                <div className="flex items-center gap-2 pt-1">
+                  <Input
+                    aria-label="Add step"
+                    placeholder="Add a step..."
+                    value={newPlanStep}
+                    maxLength={240}
+                    className="h-9 min-w-0 flex-1 rounded-[8px] text-sm"
+                    onChange={(event) => setNewPlanStep(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && newPlanStep.trim()) {
+                        event.preventDefault();
+                        addPlanStep();
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="secondary"
+                    disabled={!newPlanStep.trim()}
+                    onClick={addPlanStep}
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    Add step
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!isEditing && draftSteps.length > 0 ? (
+            <div className="space-y-2 rounded-[16px] border border-border/70 p-3.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-sm font-semibold text-foreground">Plan</span>
+                <span className="text-xs text-[color:var(--app-secondary-label)]">
+                  {draftSteps.length} tasks
+                </span>
+              </div>
+              <ul className="divide-y divide-border/60">
+                {draftSteps.map((step, index) => (
+                  <li key={`${step}-${index}`} className="flex items-center justify-between gap-2 py-1.5 text-sm">
+                    <span className="min-w-0 flex-1 break-words text-foreground">{step}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove step ${index + 1}`}
+                      onClick={() => setDraftSteps((prev) => prev.filter((_, i) => i !== index))}
+                      className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] hover:text-destructive"
+                    >
+                      <Trash2 className="size-4" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {draftSteps.length < MAX_GOAL_STEPS ? (
+                <div className="flex items-center gap-2 pt-1">
+                  <Input
+                    id={`${id}-new-step`}
+                    aria-label="Add a first step (optional)"
+                    placeholder="Add a step..."
+                    value={newStep}
+                    maxLength={240}
+                    className="h-9 min-w-0 flex-1 rounded-[8px] text-sm"
+                    onChange={(event) => setNewStep(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && newStep.trim()) {
+                        event.preventDefault();
+                        addDraftStep();
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="secondary"
+                    disabled={!newStep.trim()}
+                    onClick={addDraftStep}
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    Add
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </fieldset>
+      </TaskSurfaceBody>
+
+      <TaskSurfaceFooter>
+        {error ? (
+          <HelperText role="alert" className="w-full text-center text-destructive">
+            {error}
+          </HelperText>
         ) : null}
-      </fieldset>
-
-      {error ? (
-        <HelperText role="alert" className="text-center text-destructive">
-          {error}
-        </HelperText>
-      ) : null}
-
-      <div className="space-y-2 pt-1">
         {!title.trim() ? (
-          <HelperText id={`${id}-name-error`} role="alert" className="text-center text-destructive">
+          <HelperText id={`${id}-name-error`} role="alert" className="w-full text-center text-destructive">
             Enter a goal name.
           </HelperText>
         ) : missingTarget ? (
-          <HelperText role="alert" className="text-center text-destructive">
+          <HelperText role="alert" className="w-full text-center text-destructive">
             Enter a target amount.
           </HelperText>
         ) : null}
@@ -797,9 +799,9 @@ export function ManualGoalEditor({
           disabled={!canSubmit}
           className="w-full justify-center"
         >
-          {saving ? "Saving…" : isEditing ? "Save changes" : "Save goal"}
+          {saving ? "Saving" : isEditing ? "Save changes" : "Save goal"}
         </Button>
-      </div>
+      </TaskSurfaceFooter>
     </form>
   );
 }
