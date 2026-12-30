@@ -660,7 +660,8 @@ async def _offer_wake(due_at: int) -> bool:
         )
     except PodHubUnavailable:
         return False
-    return response.status_code == 204
+    status_code: int = response.status_code
+    return status_code == 204
 
 
 async def book_morning_wake(

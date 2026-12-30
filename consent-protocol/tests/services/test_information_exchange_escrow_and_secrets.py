@@ -586,7 +586,7 @@ async def test_received_list_shows_only_named_shares_sent_to_me():
     )
 
     now = datetime.now(UTC)
-    rows = [
+    rows: list[dict[str, Any]] = [
         {
             "share_id": "secsh_" + "1" * 24,
             "secret_id": "sec_" + "d" * 16,
