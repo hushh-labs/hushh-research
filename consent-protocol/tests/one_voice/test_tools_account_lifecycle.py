@@ -32,6 +32,9 @@ def _fixture_credential(kind: str) -> str:
     return f"{kind}-fixture"
 
 
+OPERATION = "11111111-1111-4111-8111-111111111111"
+
+
 class LifecycleDouble:
     def __init__(self, *, tombstoned: bool = False, error: Exception | None = None) -> None:
         self.tombstoned = tombstoned
@@ -46,10 +49,17 @@ class LifecycleDouble:
 
 
 class AccountDouble:
+    refusal: str | None = None
+
     def __init__(self, evidence: dict[str, Any] | None = None, error: Exception | None = None):
         self.evidence = evidence
         self.error = error
         self.calls: list[str] = []
+
+    def prepare_reset(self, user_id: str) -> dict[str, Any]:
+        if self.refusal:
+            return {"success": False, "error_code": self.refusal}
+        return {"success": True, "operation_id": OPERATION}
 
     def read_reset_evidence(self, user_id: str) -> dict[str, Any] | None:
         self.calls.append(user_id)
@@ -107,13 +117,24 @@ def test_descriptions_forbid_success_words_from_the_issued_result():
 
 
 async def test_prepare_reset_names_the_exact_effect_and_snapshots_the_owner():
-    ctx = _ctx(account_lifecycle=LifecycleDouble())
+    ctx = _ctx(account_lifecycle=LifecycleDouble(), account=AccountDouble())
     prepared = await lifecycle.prepare_reset(ctx, lifecycle.ResetAccountInput())
     assert isinstance(prepared, Prepared)
     assert "keep your sign-in, phone" in prepared.summary
     assert "permanently erase your vault" in prepared.summary
     assert "start onboarding again" in prepared.summary
-    assert prepared.snapshot == {"user_id": USER}
+    # The card is tied to the vault that exists while it is shown.
+    assert prepared.snapshot == {"user_id": USER, "operation_id": OPERATION}
+
+
+async def test_a_refused_reset_never_shows_a_card():
+    account = AccountDouble()
+    account.refusal = "ACCOUNT_RESET_PAYMENTS_PENDING"
+    ctx = _ctx(account_lifecycle=LifecycleDouble(), account=account)
+    result = await lifecycle.prepare_reset(ctx, lifecycle.ResetAccountInput())
+    assert isinstance(result, Rejected)
+    assert result.reason_code == "reset_refused"
+    assert "payment" in result.spoken_facts[0] and "Nothing was erased" in result.spoken_facts[0]
 
 
 async def test_prepare_delete_says_it_cannot_be_undone():
@@ -147,8 +168,12 @@ async def test_prepare_refuses_when_the_lifecycle_read_fails():
 
 
 async def test_reset_tap_issues_a_step_bound_to_owner_and_operation_and_is_not_success():
-    ctx = _ctx(prepared={"user_id": USER}, account=AccountDouble({"setup_completed": True}))
+    ctx = _ctx(
+        prepared={"user_id": USER, "operation_id": OPERATION},
+        account=AccountDouble({"setup_completed": True}),
+    )
     result = await lifecycle.reset_account(ctx, lifecycle.ResetAccountInput())
+    assert result.client_step["operation_id"] == OPERATION
     assert result.status == "reset_step_issued"
     assert result.needs == "client_step"
     step = result.client_step
@@ -257,7 +282,7 @@ async def test_pending_deletion_uses_server_barrier_evidence_without_sign_in_or_
 
 async def test_reset_is_verified_even_after_setup_has_resumed():
     account = AccountDouble({"setup_completed": True, "setup_state_updated_at_ms": 1})
-    ctx = _ctx(prepared={"user_id": USER}, account=account)
+    ctx = _ctx(prepared={"user_id": USER, "operation_id": OPERATION}, account=account)
     issued = await lifecycle.reset_account(ctx, lifecycle.ResetAccountInput())
     ctx.setup_was_complete = issued.setup_was_complete
     started = issued.client_step["issued_at_ms"]
