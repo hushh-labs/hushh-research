@@ -2384,22 +2384,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           ...(prefs.pinnedAt !== undefined ? { pinnedAt: prefs.pinnedAt } : {}),
           ...(prefs.archivedAt !== undefined ? { archivedAt: prefs.archivedAt } : {}),
         });
+        const known =
+          confirmedInboxRef.current.find((item) => item.id === conversationId) ?? null;
         const patch: {
           muted?: boolean;
           favorite?: boolean;
           pinnedAt?: string | null;
           archivedAt?: string | null;
         } = {};
-        if (typeof reconciled.muted === "boolean") {
+        // For threads already present in the authoritative inbox list, only fill
+        // missing fields so a lagging secondary GET never clobbers the row.
+        // For threads outside confirmedInboxRef, apply all returned fields so
+        // explicit null/false clears from another device always take effect.
+        if (typeof reconciled.muted === "boolean" && (!known || typeof known.muted !== "boolean")) {
           patch.muted = reconciled.muted;
         }
-        if (typeof reconciled.favorite === "boolean") {
+        if (typeof reconciled.favorite === "boolean" && (!known || typeof known.favorite !== "boolean")) {
           patch.favorite = reconciled.favorite;
         }
-        if (reconciled.pinnedAt !== undefined) {
+        if (reconciled.pinnedAt !== undefined && (!known || known.pinnedAt === undefined)) {
           patch.pinnedAt = reconciled.pinnedAt;
         }
-        if (reconciled.archivedAt !== undefined) {
+        if (reconciled.archivedAt !== undefined && (!known || known.archivedAt === undefined)) {
           patch.archivedAt = reconciled.archivedAt;
         }
         if (

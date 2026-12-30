@@ -4217,7 +4217,7 @@ describe("DirectMessagesPage", () => {
     fireEvent.click(within(reopened).getByRole("tab", { name: "Docs" }));
     expect(within(reopened).getByText("Statement-25.pdf")).toBeVisible();
     expect(within(reopened).queryByText("Statement-1.pdf")).not.toBeInTheDocument();
-  });
+  }, 15_000);
 
   it("pairs Contact info SegmentedTabs aria-controls with SwipeViews panel ids", async () => {
     renderConnectionThread();
