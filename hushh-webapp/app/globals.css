@@ -2837,6 +2837,12 @@ html.kb-open:not(.native-keyboard-inset) [data-agent-history-drawer][data-state=
   transition-delay: 0s !important;
 }
 
+/* A pane its spring already took off screen rests there at once. Any closing
+   transition here would replay the exit from the open position. */
+html [data-side-pane-landed][data-side-pane-landed][data-side-pane-landed]:not([data-state="open"]) {
+  transition: none !important;
+}
+
 html.kb-open [data-agent-history-drawer] [data-agent-history-search-controls] {
   padding-top: 0.5rem;
   padding-bottom: 0.625rem;

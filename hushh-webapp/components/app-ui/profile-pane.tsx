@@ -19,7 +19,7 @@ import {
   recordSidePanePointerToggle,
 } from "@/components/app-ui/side-pane-surface";
 import headerStyles from "./profile-pane-header-controls.module.css";
-import { renderedDrawerOffset } from "@/components/app-ui/drawer-motion";
+import { landSidePaneClosed, renderedDrawerOffset } from "@/components/app-ui/drawer-motion";
 import { nativeShellOverlayBlocked, useNativeNavigationBlocked } from "@/lib/capacitor/native-navigation";
 import { beginMotion, runCompositorSpring, SPRING_PRESETS, type SpringDriverHandle } from "@hushh/morphy/physics/closed-form-spring";
 import { afterNextPaint, claimSurfaceSpring, interruptSurfaceSpring, releaseSurfaceSpring, rubberBand } from "@hushh/morphy/physics/gesture-frame";
@@ -406,6 +406,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
     };
     const clear = () => {
       if (useLivePanel) {
+        if (panel.dataset.profilePull && panel.dataset.state !== "open") landSidePaneClosed(panel, scrim);
         delete panel.dataset.profilePull;
         delete scrim.dataset.profilePull;
       } else {
