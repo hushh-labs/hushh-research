@@ -99,9 +99,9 @@ export function InvitationCard(props: InvitationCardProps) {
     </div>
   ) : reply === "done" ? (
     <div className={styles.outcome} data-response={status}>
-      <div className={styles.rsvp}>
+      {status === "tentative" && canRespond ? <div className={styles.rsvp}>
         <button type="button" className={styles.maybe} disabled={busy} aria-haspopup="dialog" onClick={props.onDetail}>Change</button>
-      </div>
+      </div> : null}
       <span className={styles.replyState}>
         {status === "declined" ? <X aria-hidden size={15} /> : status === "tentative" ? <Clock aria-hidden size={15} /> : <InvitationGlyph name="check" size={16} />}
         {OUTCOME[status!]}

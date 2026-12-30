@@ -16,7 +16,6 @@ redirect is not active (``delivery_mode != "test"`` or
 from __future__ import annotations
 
 import base64
-import html
 import logging
 import os
 from dataclasses import dataclass
@@ -28,6 +27,10 @@ from google.oauth2 import service_account
 
 from hushh_mcp.services.email_delivery_queue_service import (
     get_email_delivery_queue_service,
+)
+from hushh_mcp.services.one_email_collection_templates import (
+    attach_rendered_email_bodies,
+    render_transactional_ria_dossier_html,
 )
 from hushh_mcp.services.support_email_service import (
     SupportEmailConfig,
@@ -127,34 +130,13 @@ class RIADossierEmailService:
             )
         return "\n".join(lines)
 
-    def _build_html(self, *, dossier_url: str) -> str:
-        url = html.escape(dossier_url)
-        return f"""
-<!doctype html>
-<html>
-  <body style="margin:0;padding:0;background:#f4f7fb;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f7fb;padding:32px 16px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:28px;overflow:hidden;border:1px solid rgba(15,23,42,0.06);box-shadow:0 24px 80px rgba(15,23,42,0.08);">
-            <tr>
-              <td style="padding:36px;">
-                <p style="margin:0 0 14px;font-size:12px;letter-spacing:0.24em;text-transform:uppercase;color:#2563eb;font-weight:700;">Hussh</p>
-                <h1 style="margin:0;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:-0.02em;color:#020617;">Your dossier is ready</h1>
-                <p style="margin:14px 0 0;font-size:15px;line-height:1.7;color:#475569;">Built from your SEC record after you claimed your adviser profile.</p>
-                <div style="margin-top:24px;">
-                  <a href="{url}" style="display:inline-block;border-radius:999px;background:#0f172a;color:#ffffff;text-decoration:none;padding:14px 22px;font-size:15px;font-weight:700;">Open your dossier</a>
-                </div>
-                <p style="margin:24px 0 0;font-size:13px;line-height:1.7;color:#64748b;">Sent once, because you claimed your profile.</p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>
-        """.strip()
+    def _build_html(self, *, dossier_url: str, one_origin: str | None = None) -> str:
+        origin = (one_origin or _DEFAULT_FRONTEND_ORIGIN).rstrip("/")
+        return render_transactional_ria_dossier_html(
+            dossier_url=dossier_url,
+            one_origin=origin,
+            asset_mode="cid",
+        ).html_body
 
     def send_dossier_ready(
         self,
@@ -174,22 +156,27 @@ class RIADossierEmailService:
 
         message = EmailMessage()
         message["To"] = recipient
-        message["From"] = f"Hussh <{cfg.from_email}>"
+        message["From"] = f"hussh One <{cfg.from_email}>"
         message["Subject"] = self._build_subject()
         if cfg.from_email:
             message["Reply-To"] = cfg.from_email
 
-        message.set_content(
-            self._build_plain_text(
-                first_name=first_name,
-                dossier_url=dossier_url,
-                recipient=recipient,
-                intended_recipient=intended_recipient,
-            )
+        plain_text = self._build_plain_text(
+            first_name=first_name,
+            dossier_url=dossier_url,
+            recipient=recipient,
+            intended_recipient=intended_recipient,
         )
-        message.add_alternative(
-            self._build_html(dossier_url=dossier_url),
-            subtype="html",
+        rendered_html = render_transactional_ria_dossier_html(
+            dossier_url=dossier_url,
+            one_origin=origin,
+            asset_mode="cid",
+        )
+        attach_rendered_email_bodies(
+            message,
+            text_body=plain_text,
+            html_body=rendered_html.html_body,
+            inline_assets=rendered_html.inline_assets,
         )
 
         encoded = base64.urlsafe_b64encode(message.as_bytes()).decode("utf-8")

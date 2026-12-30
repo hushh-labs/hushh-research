@@ -6,16 +6,16 @@ import { DialogTitle } from "@/components/ui/dialog";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { CalendarGuestAvatar } from "./calendar-guest-avatar";
 import { CalendarJoinLink } from "./calendar-join-link";
-import { MeetingHeaderIllustration } from "./calendar-meeting-art";
+import { CalendarTeamSync } from "./calendar-meeting-art";
 import { MeetingVideoIcon } from "./calendar-meeting-icons";
 import styles from "./calendar-meeting-dialog.module.css";
 
 /** Schedule and Invitations supply their own actions and retain their own permissions. */
-export function MeetingHeader({ title, when, status, compact, children }: {
-  title: string; when: string; status?: string; compact?: boolean; children: ReactNode;
+export function MeetingHeader({ title, when, date, status, compact, children }: {
+  title: string; when: string; date: string | undefined; status?: string; compact?: boolean; children: ReactNode;
 }) {
   return <header className={styles.headerBanner} data-compact={compact || undefined}>
-    {!compact ? <div className={styles.headerArt}><MeetingHeaderIllustration /></div> : null}
+    {!compact ? <div className={styles.headerArt}><CalendarTeamSync day={Number(date?.slice(8, 10))} /></div> : null}
     <div className={styles.headerActions}>{children}</div>
     <div className={styles.heading}>
       <DialogTitle className={styles.title}>{title}</DialogTitle>

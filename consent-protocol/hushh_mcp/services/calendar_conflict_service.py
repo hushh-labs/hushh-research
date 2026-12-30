@@ -15,6 +15,7 @@ from hushh_mcp.services.calendar_account_board_service import (
     CalendarAccountBoardService,
     account_schedule,
 )
+from hushh_mcp.services.calendar_invitations import can_reply
 from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 
@@ -62,6 +63,19 @@ def _response(event: dict[str, Any], account_email: str) -> str:
     return "owned"
 
 
+def _check_kept_meeting(
+    event: dict[str, Any], plan: dict[str, Any], *, acceptance_complete: bool
+) -> None:
+    # A completed acceptance changes the revision. Old tokens did not include a title.
+    if (
+        ("kept_title" in plan and event["title"] != plan["kept_title"])
+        or event["start"] != plan["kept_start"]
+        or event["end"] != plan["kept_end"]
+        or (not acceptance_complete and event["etag"] != plan["kept_etag"])
+    ):
+        raise GoogleConnectionError("The kept meeting changed. Review again.", status_code=409)
+
+
 class CalendarConflictService:
     def __init__(self, board: CalendarAccountBoardService | None = None) -> None:
         self.board = board or CalendarAccountBoardService()
@@ -96,15 +110,14 @@ class CalendarConflictService:
                 "The conflict changed. Review the board again.", status_code=409
             )
         kept_account, kept_event = _event(snapshot, keep)
-        kept_binding = await account_schedule(
-            keep["account_id"], self.board.connections
-        )._read_binding(user_id)
+        keep_schedule = account_schedule(keep["account_id"], self.board.connections)
+        kept_binding = await keep_schedule._read_binding(user_id)
         kept_response = _response(kept_event, kept_account["google_email"])
         if kept_response == "declined":
             raise GoogleConnectionError("The chosen meeting was already declined", status_code=409)
         children = []
-        if kept_response == "needsAction" and kept_event.get("can_decline"):
-            accepted = await account_schedule(keep["account_id"], self.board.connections).review(
+        if can_reply(kept_response, "accepted") and kept_event.get("can_decline"):
+            accepted = await keep_schedule.review(
                 user_id=user_id,
                 event_id=keep["event_id"],
                 calendar_id=keep["calendar_id"],
@@ -113,6 +126,20 @@ class CalendarConflictService:
                 date=date,
                 time_zone=time_zone,
             )
+            # The child reads Google again. Its revision lives in the sealed review,
+            # while the parent preview displays the title and times from the board.
+            if (
+                accepted.get("title") != kept_event["title"]
+                or accepted.get("start") != kept_event["start"]
+                or accepted.get("end") != kept_event["end"]
+                or CalendarScheduleService._open(
+                    accepted["review_token"], "calendar-review-v1"
+                ).get("etag")
+                != kept_event["etag"]
+            ):
+                raise GoogleConnectionError(
+                    "The kept meeting changed. Review again.", status_code=409
+                )
             children.append({"kind": "keep", "ref": keep, "review": accepted})
         elif kept_response not in {"accepted", "owned"}:
             raise GoogleConnectionError(
@@ -131,9 +158,8 @@ class CalendarConflictService:
         ]
         for choice in decline:
             account, event = _event(snapshot, choice)
-            if (
-                not event.get("can_decline")
-                or _response(event, account["google_email"]) == "declined"
+            if not event.get("can_decline") or not can_reply(
+                _response(event, account["google_email"]), "declined"
             ):
                 raise GoogleConnectionError(
                     "The selected invitation cannot be declined", status_code=403
@@ -197,6 +223,7 @@ class CalendarConflictService:
             "time_zone": time_zone,
             "keep": keep,
             "kept_binding": list(kept_binding),
+            "kept_title": kept_event["title"],
             "kept_start": kept_event["start"],
             "kept_end": kept_event["end"],
             "kept_etag": kept_event["etag"],
@@ -250,23 +277,9 @@ class CalendarConflictService:
             raise GoogleConnectionError(
                 "The kept Calendar account changed. Review again.", status_code=409
             )
-        if keep_event["start"] != plan["kept_start"] or keep_event["end"] != plan["kept_end"]:
-            raise GoogleConnectionError(
-                "The kept meeting time changed. Review again.", status_code=409
-            )
         keep_child = next((child for child in plan["children"] if child["kind"] == "keep"), None)
-        if not keep_child and keep_event["etag"] != plan["kept_etag"]:
-            raise GoogleConnectionError("The kept meeting changed. Review again.", status_code=409)
-        if keep_child:
-            keep_state = await keep_schedule._sql(
-                "SELECT state FROM calendar_attendance_reviews WHERE review_id = :review_id AND user_id = :user_id",
-                {"review_id": keep_child["review_id"], "user_id": user_id},
-            )
-            if keep_state.data and keep_state.data[0].get("state") == "complete":
-                if _response(keep_event, keep_account["google_email"]) != "accepted":
-                    raise GoogleConnectionError(
-                        "The kept meeting changed. Review again.", status_code=409
-                    )
+        if not keep_child:
+            _check_kept_meeting(keep_event, plan, acceptance_complete=False)
         # Preflight all unclaimed children before any mutation. Completed child
         # reviews are replayed without another provider write.
         for child in plan["children"]:
@@ -275,9 +288,20 @@ class CalendarConflictService:
                 "SELECT state FROM calendar_attendance_reviews WHERE review_id = :review_id AND user_id = :user_id",
                 {"review_id": child["review_id"], "user_id": user_id},
             )
-            if rows.data and rows.data[0].get("state") == "complete":
+            complete = bool(rows.data and rows.data[0].get("state") == "complete")
+            if child["kind"] == "keep":
+                _check_kept_meeting(keep_event, plan, acceptance_complete=complete)
+                if complete and _response(keep_event, keep_account["google_email"]) != "accepted":
+                    raise GoogleConnectionError(
+                        "The kept meeting changed. Review again.", status_code=409
+                    )
+            if complete:
                 continue
             sealed = CalendarScheduleService._open(child["review_token"], "calendar-review-v1")
+            if child["kind"] == "keep" and sealed["etag"] != plan["kept_etag"]:
+                raise GoogleConnectionError(
+                    "The kept meeting changed. Review again.", status_code=409
+                )
             await schedule.calendar._check_read_binding(user_id, tuple(sealed["binding"]))
             current, patch, _ = await schedule._event(
                 user_id,
@@ -311,13 +335,7 @@ class CalendarConflictService:
                             "The kept Calendar account changed. Review again.", status_code=409
                         )
                     current_keep_account, current_keep = _event(fresh, plan["keep"])
-                    if (
-                        current_keep["start"] != plan["kept_start"]
-                        or current_keep["end"] != plan["kept_end"]
-                    ):
-                        raise GoogleConnectionError(
-                            "The kept meeting time changed. Review again.", status_code=409
-                        )
+                    _check_kept_meeting(current_keep, plan, acceptance_complete=bool(keep_child))
                     if _response(current_keep, current_keep_account["google_email"]) not in {
                         "accepted",
                         "owned",
