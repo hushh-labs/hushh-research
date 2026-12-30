@@ -157,8 +157,9 @@ test("a swipe below the last card opens the next Mail tab, with a gap and one li
   await drag(330, 200, false);
   // The next page is on its way, still and out of reach, a clear step from this one.
   const pages = pager.locator('[role="tabpanel"] > div');
-  const [first, second] = [await box(pages.nth(0)), await box(pages.nth(1))];
-  expect(second.x - (first.x + first.width)).toBeCloseTo(32, 0);
+  // Read together, because the pages are still following the finger.
+  const gap = await pages.evaluateAll(([first, second]) => second!.getBoundingClientRect().left - first!.getBoundingClientRect().right);
+  expect(gap).toBeCloseTo(32, 0);
   await expect(pages.nth(1).locator("[inert]")).toBeVisible();
   await expect(page.getByTestId("mail-connection-status")).toHaveCount(1);
   await page.mouse.move(60, 820, { steps: 5 });
