@@ -675,10 +675,10 @@ jobs.
    requires a changed file is selected directly. An unresolved computed import,
    require, or unproved `createRequire` alias in a unit-only helper selects every
    whole Vitest owner of that helper. Runtime-reachable unresolved loaders,
-   parser or module-resolution errors, and graphs exceeding the 64 MiB,
+   parser or module-resolution errors, and graphs exceeding the 128 MiB,
    250,000-state, or 500,000-edge bounds retain diagnostic coverage. E2E-only imports remain
    with the browser owner unless a unit/runtime root imports that helper. The
-   tracked web JS/TS tree measures 44.57 MiB, above the former 32 MiB cap; the
+   tracked web JS/TS tree measures 69.30 MiB, above the former 64 MiB cap; the
    larger finite limit is not a latency guarantee.
 4. Backend changes require `Protocol`, `Protocol (Python) (2/3)`,
    `Protocol (Python) (3/3)`, `Protocol Database (1/8)` through

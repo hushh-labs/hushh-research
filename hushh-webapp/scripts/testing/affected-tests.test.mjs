@@ -718,7 +718,7 @@ test("other-owner inputs do not hide changed unit tests or unknown runtime JSON"
   }
 });
 
-test("dynamic import scanning retains a finite 64 MiB fail-closed limit", () => {
+test("dynamic import scanning retains a finite 128 MiB fail-closed limit", () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "hushh-dynamic-import-limit-"));
   const repo = path.join(tmp, "repo");
   const source = path.join(repo, "hushh-webapp/lib/large-source.ts");
@@ -730,7 +730,7 @@ test("dynamic import scanning retains a finite 64 MiB fail-closed limit", () => 
     mkdirSync(bin);
     writeFileSync(path.join(repo, "hushh-webapp/tsconfig.json"), JSON.stringify({ compilerOptions: { moduleResolution: "bundler" } }));
     writeFileSync(source, "");
-    truncateSync(source, 64 * 1024 * 1024 + 1);
+    truncateSync(source, 128 * 1024 * 1024 + 1);
     writeFileSync(
       path.join(bin, "git"),
       "#!/usr/bin/env node\nprocess.stdout.write('hushh-webapp/lib/large-source.ts\\0');\n",
