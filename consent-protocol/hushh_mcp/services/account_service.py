@@ -88,6 +88,8 @@ from hushh_mcp.services.hushh_tech_uat_database_attestation import (
 from hushh_mcp.services.vault_keys_service import FIRST_CHAT_ONBOARDING
 
 logger = logging.getLogger(__name__)
+# One bounded batch. A larger library reports pending and continues on the next try.
+_RESET_FILES_TIMEOUT_SECONDS = 45.0
 
 # Spent occupied-number deletion proofs outlive either account's erasure; see
 # AccountService._retain_spent_phone_deletion_proofs. Static SQL only.
@@ -1602,15 +1604,8 @@ class AccountService:
                 )
         results["live_memory_source_journal"] = True
 
-    def _clear_user_data_tables(self, conn, user_id: str, results: dict[str, bool]) -> None:
-        """Clear all per-user data tables EXCEPT the account spine.
-
-        Shared by full-account deletion and account reset. Deletes finance, Gmail,
-        PKM, connected systems, consent audit, KYC, location, marketplace, and
-        relationship rows. Does NOT touch vault_keys, vault_key_wrappers,
-        actor_profiles, actor_identity_cache, or actor_verified_email_aliases so the
-        One identity and vault survive a reset.
-        """
+    def _remove_erased_files_row(self, conn, user_id: str, results: dict[str, bool]) -> None:
+        """Drop the file library's row, only once its objects are proven erased."""
         params = {"user_id": user_id}
         if self._table_exists(conn, "shared_files_storage"):
             row = (
@@ -1639,6 +1634,22 @@ class AccountService:
                     text("DELETE FROM shared_files_storage WHERE user_id=:user_id"), params
                 )
             results["shared_files_storage"] = True
+
+    def _clear_user_data_tables(
+        self, conn, user_id: str, results: dict[str, bool], *, files_erased_last: bool = False
+    ) -> None:
+        """Clear all per-user data tables EXCEPT the account spine.
+
+        Shared by full-account deletion and account reset. Deletes finance, Gmail,
+        PKM, connected systems, consent audit, KYC, location, marketplace, and
+        relationship rows. Does NOT touch vault_keys, vault_key_wrappers,
+        actor_profiles, actor_identity_cache, or actor_verified_email_aliases so the
+        One identity and vault survive a reset. With ``files_erased_last`` the caller
+        erases shared files itself, after everything that can still refuse.
+        """
+        params = {"user_id": user_id}
+        if not files_erased_last:
+            self._remove_erased_files_row(conn, user_id, results)
 
         self._clear_external_connector_data(conn, user_id, results, permanent=False)
         if self._table_exists(conn, "pwm_claim_invitations"):
@@ -1922,13 +1933,14 @@ class AccountService:
         }
 
     async def _erase_shared_files_if_present(
-        self, user_id: str, *, backend_only: bool = False
+        self, user_id: str, *, backend_only: bool = False, refuse_unsettled: bool = False
     ) -> Dict[str, Any] | None:
         from hushh_mcp.services.shared_files.erasure import erase_if_present
 
         return await erase_if_present(
             user_id,
             backend_only=backend_only,
+            refuse_unsettled=refuse_unsettled,
             table_exists=self._table_exists,
             connection_factory=get_db_connection,
         )
@@ -1998,13 +2010,29 @@ class AccountService:
             operation_id = reset_proof.normalize_operation_id(operation_id)
         except reset_proof.AccountResetRefusedError as exc:
             return self._reset_failure(exc.code, {})
-        cleanup = await self._erase_shared_files_if_present(user_id)
-        if cleanup is not None:
-            return {**cleanup, "account_reset": False}
+        loop = asyncio.get_running_loop()
+
+        def erase_files() -> None:
+            # Runs on the event loop while the transaction thread holds the owner's
+            # locks. The file library only updates its own row, so it cannot wait on
+            # them, and an unfinished batch refuses here before anything commits.
+            work = asyncio.run_coroutine_threadsafe(
+                self._erase_shared_files_if_present(user_id, refuse_unsettled=True), loop
+            )
+            try:
+                refusal = work.result(timeout=_RESET_FILES_TIMEOUT_SECONDS)
+            except TimeoutError:
+                work.cancel()
+                raise reset_proof.AccountResetRefusedError(
+                    reset_proof.RESET_FILES_PENDING
+                ) from None
+            if refusal is not None:
+                logger.warning("account.reset_files_refused code=%s", refusal.get("error_code"))
+                raise reset_proof.AccountResetRefusedError(reset_proof.RESET_FILES_PENDING)
 
         async def reset_and_release() -> Dict[str, Any]:
             result, provider_credentials, erased_agent_ids = await asyncio.to_thread(
-                self._reset_account_transaction, user_id, operation_id
+                self._reset_account_transaction, user_id, operation_id, erase_files
             )
             if not result["success"]:
                 return result
@@ -2021,7 +2049,7 @@ class AccountService:
         return await self._settle_despite_cancellation(reset_and_release())
 
     def _reset_account_transaction(
-        self, user_id: str, operation_id: str
+        self, user_id: str, operation_id: str, erase_files: Callable[[], None]
     ) -> tuple[Dict[str, Any], ProviderCredentialSnapshot, list[str]]:
         logger.warning("♻️ ACCOUNT RESET requested for %s", user_id)
         results: dict[str, Any] = {}
@@ -2058,7 +2086,7 @@ class AccountService:
                         table_exists=lambda table_name: self._table_exists(conn, table_name),
                     )
                 )
-                self._clear_user_data_tables(conn, user_id, results)
+                self._clear_user_data_tables(conn, user_id, results, files_erased_last=True)
                 self._delete_optional_user_tables(
                     conn,
                     table_names=list(RESET_UNATTACHED_TABLES),
@@ -2158,6 +2186,10 @@ class AccountService:
                     "completed_at": now_ms,
                 }
                 reset_proof.record_reset_receipt(conn, user_id, receipt, earlier=earlier_receipts)
+                # Stored files cannot be rolled back, so they go last: every check
+                # and every other statement has already succeeded under this lock.
+                erase_files()
+                self._remove_erased_files_row(conn, user_id, results)
 
             logger.info("✅ ACCOUNT RESET completed for %s", user_id)
         except Exception as exc:

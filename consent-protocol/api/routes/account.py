@@ -2720,6 +2720,10 @@ _RESET_REFUSALS: dict[str, str] = {
     reset_proof.RESET_PAYMENTS_PENDING: (
         "A payment for an answer has to be settled before you reset. Nothing was erased."
     ),
+    # A large library is erased in batches, so some files may already be gone.
+    reset_proof.RESET_FILES_PENDING: (
+        "Your files are still being removed. Reset again to finish. Everything else is unchanged."
+    ),
     reset_proof.RESET_BUSY: "Your account is busy. Try again in a moment. Nothing was erased.",
 }
 
