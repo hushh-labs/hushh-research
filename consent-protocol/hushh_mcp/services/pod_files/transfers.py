@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 
 
 async def put_chunk(library: FilesLibrary, file_id: str, index: int, data: bytes) -> dict[str, Any]:
+    if await library.is_tombstoned(file_id):
+        raise FilesRefused("FILES_TOMBSTONED", 410)
     path = library._path(file_id)
     entry, generation = await library._read(path)
     if type(index) is not int or index < 0 or not 0 < len(data) <= CHUNK_BYTES:
@@ -55,6 +57,8 @@ async def put_chunk(library: FilesLibrary, file_id: str, index: int, data: bytes
 
 
 async def complete(library: FilesLibrary, file_id: str) -> dict[str, Any]:
+    if await library.is_tombstoned(file_id):
+        raise FilesRefused("FILES_TOMBSTONED", 410)
     path = library._path(file_id)
     entry, generation = await library._read(path)
     if entry["state"] == "ready":
@@ -73,6 +77,8 @@ def _chunk_path(file_id: str, index: int, content_version: int = 0) -> str:
 
 
 async def read_chunk(library: FilesLibrary, file_id: str, index: int) -> bytes:
+    if await library.is_tombstoned(file_id):
+        raise FilesRefused("FILES_TOMBSTONED", 410)
     entry, _ = await library._read(library._path(file_id))
     if entry["state"] != "ready" or entry["kind"] != "file" or not 0 <= index < entry["chunks"]:
         raise FilesRefused("FILES_CHUNK_UNAVAILABLE", 404)
@@ -97,6 +103,8 @@ async def replace_content(
     """Atomically write a new immutable content version for a bounded ready text file."""
     if len(data) > CHUNK_BYTES:
         raise FilesRefused("FILES_CHUNK_TOO_LARGE", 413)
+    if await library.is_tombstoned(file_id):
+        raise FilesRefused("FILES_TOMBSTONED", 410)
     path = library._path(file_id)
     entry, generation = await library._read(path)
     if entry["revision"] != revision:

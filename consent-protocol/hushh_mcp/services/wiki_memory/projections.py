@@ -419,7 +419,11 @@ class WikiProjectionEngine:
         validate_idempotency_key(idempotency_key)
         validated_id = validate_projection_receipt_id(receipt_id)
         existing = await self.library.get_projection_receipt(validated_id)
-        if existing.get("tombstone_id") or existing["state"] in {"stale", "conflicted", "failed"}:
+        if (
+            existing.get("tombstone_id")
+            or existing.get("local_only") is True
+            or existing["state"] in {"stale", "conflicted", "failed"}
+        ):
             raise WikiRefused("WIKI_PROJECTION_NOT_CONFIRMABLE", 409)
         return await self.derive_projection(
             page_id=existing["page_id"],
@@ -464,7 +468,7 @@ class WikiProjectionEngine:
         try:
             live_page = await self.library.read_page(validated_page_id, require_settled=True)
         except WikiRefused as exc:
-            if exc.code not in {"WIKI_NOT_FOUND", "WIKI_BATCH_INCOMPLETE"}:
+            if exc.code not in {"WIKI_NOT_FOUND", "WIKI_BATCH_INCOMPLETE", "WIKI_KEY_ERASED"}:
                 raise
 
         now_ms = int(time.time() * 1000)
@@ -518,11 +522,12 @@ class WikiProjectionEngine:
                 claim_id=claim_id,
                 source_ids=tuple(rec["source_ids"]),
                 source_revision=next_source_rev,
-                state="stale",
+                state="private_candidate" if rec.get("local_only") else "stale",
                 exposure_eligibility=False,
                 updated_at=now_ms,
                 tombstone_id=tb_obj["tombstone_id"] if tb_obj else rec.get("tombstone_id"),
                 specialist_disagreement=rec.get("specialist_disagreement"),
+                local_only=bool(rec.get("local_only", False)),
             )
             saved = await self.library.put_projection_receipt(
                 stale_receipt,
@@ -530,6 +535,99 @@ class WikiProjectionEngine:
             )
             updated_receipts.append(saved)
         return updated_receipts
+
+    async def downgrade_projection_to_private(
+        self,
+        *,
+        domain: str,
+        json_path: str,
+        page_id: str,
+        page_revision: int,
+        claim_id: str,
+        source_ids: list[str] | tuple[str, ...],
+        tombstone_id: str,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Downgrade a PKM projection receipt to owner-private ``local_only=True``."""
+        validate_idempotency_key(idempotency_key)
+        clean_domain = validate_projection_domain(domain)
+        clean_path = validate_projection_json_path(json_path)
+        validated_page = validate_page_id(page_id)
+        validated_claim = validate_claim_id(claim_id)
+        receipt_id = self.receipt_id_for_slot(clean_domain, clean_path, validated_claim)
+        now_ms = int(time.time() * 1000)
+
+        existing: dict[str, Any] | None = None
+        try:
+            existing = await self.library.get_projection_receipt(receipt_id)
+        except WikiRefused as exc:
+            if exc.code != "WIKI_NOT_FOUND":
+                raise
+
+        next_page_rev = max(
+            int(page_revision),
+            int(existing["page_revision"]) if existing is not None else int(page_revision),
+        )
+        next_source_rev = int(existing["source_revision"]) + 1 if existing is not None else 1
+        merged_sources = tuple(
+            dict.fromkeys([*(existing["source_ids"] if existing else ()), *source_ids])
+        )
+        private_receipt = WikiProjectionReceipt(
+            receipt_id=receipt_id,
+            domain=clean_domain,
+            json_path=clean_path,
+            page_id=validated_page,
+            page_revision=next_page_rev,
+            claim_id=validated_claim,
+            source_ids=merged_sources,
+            source_revision=next_source_rev,
+            state="private_candidate",
+            exposure_eligibility=False,
+            updated_at=now_ms,
+            tombstone_id=tombstone_id,
+            specialist_disagreement=existing.get("specialist_disagreement") if existing else None,
+            local_only=True,
+        )
+        return dict(
+            await self.library.put_projection_receipt(
+                private_receipt, idempotency_key=idempotency_key
+            )
+        )
+
+    async def reclassify_to_private(
+        self,
+        *,
+        domain: str,
+        json_path: str,
+        idempotency_key: str,
+        page_id: str | None = None,
+        claim_id: str | None = None,
+        active_recipient_count: int = 0,
+        protected_scopes: set[str] | frozenset[str] | None = None,
+        active_grant_checker: Any = None,
+        pkm_downgrade_hook: Any = None,
+        specialist_authority: str | None = None,
+        check_live_grants: bool = True,
+        reason: str = "reclassified_private",
+    ) -> dict[str, Any]:
+        """Atomically reclassify a projected fact to owner-private (delegates to WikiOwnerMigrator)."""
+        from hushh_mcp.services.wiki_memory.migration_and_maintenance import WikiOwnerMigrator
+
+        migrator = WikiOwnerMigrator(self.library, projections=self)
+        return await migrator.reclassify_to_private(
+            domain=domain,
+            json_path=json_path,
+            idempotency_key=idempotency_key,
+            page_id=page_id,
+            claim_id=claim_id,
+            active_recipient_count=active_recipient_count,
+            protected_scopes=protected_scopes,
+            active_grant_checker=active_grant_checker,
+            pkm_downgrade_hook=pkm_downgrade_hook,
+            specialist_authority=specialist_authority,
+            check_live_grants=check_live_grants,
+            reason=reason,
+        )
 
     async def projection_states_for_domain(self, domain: str) -> dict[str, dict[str, Any]]:
         """Return ``{json_path: receipt_dict}`` for manifest and scope-registry wiring."""
