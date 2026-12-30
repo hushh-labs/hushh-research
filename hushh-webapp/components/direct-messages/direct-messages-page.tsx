@@ -2,7 +2,7 @@
 
 import { DirectCallTrigger } from "./direct-calling-provider";
 import { afterMessagePaint } from "@/lib/direct-messages/after-message-paint";
-import { formatAttachmentBytes } from "@/lib/direct-messages/media-links-docs";
+import { extractThreadMediaLinksDocs, formatAttachmentBytes } from "@/lib/direct-messages/media-links-docs";
 import { DirectMessageInboxLocationPreview } from "./direct-message-inbox-location-preview";
 
 import { PersonProfileLink } from "@/components/connections/person-profile-link";
@@ -132,6 +132,7 @@ import {
   MessageCircle,
   Mic,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   MoreVertical,
   Pencil,
@@ -167,6 +168,8 @@ import {
   type DirectMessageConversation,
   type DirectMessageInboxFilter,
 } from "@/lib/services/direct-messages-service";
+import { DirectMessagePreferencesService } from "@/lib/services/direct-message-preferences-service";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import {
   buildPersonProfileRoute,
   ROUTES,
@@ -175,6 +178,7 @@ import { requestAgentConversationAfterRoute } from "@/lib/agent/agent-voice-sett
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { EmptyState } from "@hushh/morphy/ui/surface-primitives";
 import { cn } from "@/lib/utils";
 
@@ -225,6 +229,17 @@ const EMPTY_THREAD: ThreadState = {
   disconnectedNotice: null,
   nextBefore: null,
 };
+
+const CONTACT_INFO_MEDIA_TABS = [
+  { value: "media", label: "Media" },
+  { value: "docs", label: "Docs" },
+  { value: "links", label: "Links" },
+] as const;
+
+const CONTACT_INFO_SHARED_TABS = [
+  { value: "cards", label: "Cards" },
+  { value: "starred", label: "Starred" },
+] as const;
 
 function PeerProfileLink({ href, label, className, children }: {
   href: string | null;
@@ -638,7 +653,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }, [isCurrentInbox, inboxFilter, inboxItems, storedInbox?.nextCursor]);
   const { items: filteredItems, pending: filterPending, hydrated: filterHydrated, nextCursor: filterNextCursor, error: filterError,
     refresh: refreshFilteredInbox, loadMore: loadMoreFilteredInbox, forget: forgetFilteredInbox,
-    invalidateFilter: invalidateFilteredInbox, markRemoved: markFilteredMessageRemoved } = useFilteredMessageInbox({
+    invalidateFilter: invalidateFilteredInbox, markRemoved: markFilteredMessageRemoved,
+    patchConversation: patchFilteredInbox } = useFilteredMessageInbox({
     ownerId: userId,
     credentialScope: circleCountScope,
     filter: inboxFilter,
@@ -826,7 +842,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
   const [contactInfoPresent, setContactInfoPresent] = useState(false);
   const [contactInfoVisible, setContactInfoVisible] = useState(false);
-  const [contactInfoTab, setContactInfoTab] = useState<"media" | "cards" | "starred">("media");
+  const [contactInfoSubView, setContactInfoSubView] = useState<"main" | "media">("main");
+  const [contactInfoMediaTab, setContactInfoMediaTab] = useState<"media" | "docs" | "links">("media");
+  const [contactInfoTab, setContactInfoTab] = useState<"cards" | "starred">("cards");
   useEffect(() => {
     setSidebarStarredOpen(false);
     setSelectMode(false);
@@ -837,6 +855,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setContactInfoOpen(false);
     setContactInfoPresent(false);
     setContactInfoVisible(false);
+    setContactInfoSubView("main");
+    setContactInfoMediaTab("media");
   }, [activeConversationId, lane]);
   useEffect(() => {
     if (contactInfoOpen) {
@@ -845,6 +865,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       return () => window.cancelAnimationFrame(frame);
     }
     setContactInfoVisible(false);
+    setContactInfoSubView("main");
+    setContactInfoMediaTab("media");
     if (!contactInfoPresent) return;
     const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const timer = window.setTimeout(() => setContactInfoPresent(false), reduced ? 0 : 420);
@@ -1955,7 +1977,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const peerProfileHref = thread.peerPersonRef
     ? buildPersonProfileRoute(thread.peerPersonRef, { from: ROUTES.ONE_MESSAGES })
     : null;
-  const admittedMessages = isCurrentRead ? messages : [];
+  const admittedMessages = useMemo(() => (isCurrentRead ? messages : []), [isCurrentRead, messages]);
   const pinnedMessage = bookmarks.pinnedMessageId
     ? admittedMessages.find(
         (message) =>
@@ -2173,76 +2195,335 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       )
     : activeInboxSource;
 
-  const updateChatPreference = useCallback(
-    async (
-      conversation: DirectMessageConversation,
-      change: { pinned?: boolean; archived?: boolean },
-    ) => {
-      if (!user || !userId || ownerRef.current !== userId) return;
-      const previousPinnedAt = conversation.pinnedAt ?? null;
-      const previousArchivedAt = conversation.archivedAt ?? null;
-      const optimisticNow = new Date().toISOString();
-      const optimisticPatch = {
-        ...(typeof change.pinned === "boolean"
-          ? { pinnedAt: change.pinned ? optimisticNow : null }
-          : {}),
-        ...(typeof change.archived === "boolean"
-          ? { archivedAt: change.archived ? optimisticNow : null }
-          : {}),
-      };
-      setInbox((current) =>
-        current && current.ownerId === userId
-          ? {
-              ...current,
-              items: applyConversationPreferenceUpdate(
-                current.items,
-                conversation.id,
-                optimisticPatch,
-              ),
-            }
-          : current,
-      );
+  const filteredItemsRef = useRef(filteredItems);
+  filteredItemsRef.current = filteredItems;
+  const activeInboxConversation = useMemo(
+    () =>
+      activeConversationId
+        ? inboxItems.find((item) => item.id === activeConversationId) ??
+          filteredItems.find((item) => item.id === activeConversationId) ??
+          null
+        : null,
+    [activeConversationId, inboxItems, filteredItems],
+  );
+  const activeThreadConversation = useMemo(() => {
+    if (!thread.conversation) return null;
+    if (!activeInboxConversation) return thread.conversation;
+    return {
+      ...thread.conversation,
+      muted: typeof activeInboxConversation.muted === "boolean"
+        ? activeInboxConversation.muted
+        : thread.conversation.muted,
+      favorite: typeof activeInboxConversation.favorite === "boolean"
+        ? activeInboxConversation.favorite
+        : thread.conversation.favorite,
+      pinnedAt: activeInboxConversation.pinnedAt !== undefined
+        ? activeInboxConversation.pinnedAt
+        : thread.conversation.pinnedAt,
+      archivedAt: activeInboxConversation.archivedAt !== undefined
+        ? activeInboxConversation.archivedAt
+        : thread.conversation.archivedAt,
+    };
+  }, [thread.conversation, activeInboxConversation]);
+
+  const contactInfoMedia = useMemo(
+    () => extractThreadMediaLinksDocs(admittedMessages),
+    [admittedMessages],
+  );
+  const contactInfoCards = useMemo(
+    () => admittedMessages.filter((msg) => !msg.deletedForEveryoneAt && directMessagePlainText(msg.content) === null),
+    [admittedMessages],
+  );
+  const contactInfoStarred = useMemo(
+    () => admittedMessages.filter((msg) => !msg.deletedForEveryoneAt && starredMessageSet.has(msg.id)),
+    [admittedMessages, starredMessageSet],
+  );
+  const contactInfoResetKey = `${activeConversationId ?? ""}:${contactInfoOpen ? "open" : "closed"}`;
+  const contactInfoMediaList = useLongList(contactInfoMedia.media.length, `${contactInfoResetKey}:media`);
+  const contactInfoDocsList = useLongList(contactInfoMedia.docs.length, `${contactInfoResetKey}:docs`);
+  const contactInfoLinksList = useLongList(contactInfoMedia.links.length, `${contactInfoResetKey}:links`);
+  const contactInfoCardsList = useLongList(contactInfoCards.length, `${contactInfoResetKey}:cards`);
+  const contactInfoStarredList = useLongList(contactInfoStarred.length, `${contactInfoResetKey}:starred`);
+
+  const chatPrefSessionRef = useRef(0);
+  const chatPrefQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const chatPrefBaselineRef = useRef<
+    Map<string, { pinnedAt: string | null; archivedAt: string | null; muted: boolean; favorite: boolean }>
+  >(new Map());
+  const chatPrefFieldGenRef = useRef<
+    Map<string, { pinned: number; archived: number; muted: number; favorite: number }>
+  >(new Map());
+  useEffect(() => {
+    chatPrefSessionRef.current += 1;
+    chatPrefQueueRef.current.clear();
+    chatPrefBaselineRef.current.clear();
+    chatPrefFieldGenRef.current.clear();
+  }, [userId]);
+
+  useEffect(() => {
+    if (
+      !contactInfoOpen ||
+      !activeConversationId ||
+      !user ||
+      !userId ||
+      (activeInboxConversation !== null &&
+        typeof activeInboxConversation.muted === "boolean" &&
+        typeof activeInboxConversation.favorite === "boolean")
+    ) {
+      return;
+    }
+    const ownerSnapshot = userId;
+    const session = chatPrefSessionRef.current;
+    const conversationId = activeConversationId;
+    const controller = new AbortController();
+    let active = true;
+    const isCurrent = () =>
+      active && ownerRef.current === ownerSnapshot && chatPrefSessionRef.current === session;
+    void (async () => {
       try {
         const idToken = await user.getIdToken();
-        if (ownerRef.current !== userId) return;
-        const saved = await DirectMessagesService.updateConversationPreferences({
+        if (!isCurrent()) return;
+        const prefs = await DirectMessagePreferencesService.get({
           idToken,
-          conversationId: conversation.id,
-          ...change,
+          conversationId,
+          signal: controller.signal,
+          isCurrent,
         });
-        if (ownerRef.current !== userId) return;
-        setInbox((current) =>
-          current && current.ownerId === userId
-            ? {
-                ...current,
-                items: applyConversationPreferenceUpdate(current.items, conversation.id, {
-                  pinnedAt: saved.pinnedAt,
-                  archivedAt: saved.archivedAt,
-                }),
-              }
-            : current,
-        );
-        if (isFilteredInbox) void refreshFilteredInbox();
-        CacheSyncService.onDirectMessagesMutated(userId);
-      } catch (error) {
-        if (ownerRef.current !== userId) return;
-        setInbox((current) =>
-          current && current.ownerId === userId
-            ? {
-                ...current,
-                items: applyConversationPreferenceUpdate(current.items, conversation.id, {
-                  pinnedAt: previousPinnedAt,
-                  archivedAt: previousArchivedAt,
-                }),
-              }
-            : current,
-        );
-        morphyToast.error(
-          error instanceof Error ? error.message : "Could not update chat setting.",
-        );
+        if (!isCurrent() || chatPrefQueueRef.current.has(conversationId)) return;
+        const known =
+          inboxRef.current.find((item) => item.id === conversationId) ??
+          filteredItemsRef.current.find((item) => item.id === conversationId) ??
+          null;
+        const patch: { muted?: boolean; favorite?: boolean } = {};
+        if (typeof prefs.muted === "boolean" && typeof known?.muted !== "boolean") {
+          patch.muted = prefs.muted;
+        }
+        if (typeof prefs.favorite === "boolean" && typeof known?.favorite !== "boolean") {
+          patch.favorite = prefs.favorite;
+        }
+        if (patch.muted !== undefined || patch.favorite !== undefined) {
+          setInbox((current) =>
+            current && current.ownerId === ownerSnapshot
+              ? {
+                  ...current,
+                  items: current.items.map((item) =>
+                    item.id === conversationId ? { ...item, ...patch } : item,
+                  ),
+                }
+              : current,
+          );
+          patchFilteredInbox(conversationId, patch);
+          setThread((current) =>
+            current.conversation?.id === conversationId
+              ? { ...current, conversation: { ...current.conversation, ...patch } }
+              : current,
+          );
+        }
+      } catch {
+        // Keep current inbox/thread settings if preference read fails or aborts.
       }
+    })();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [contactInfoOpen, activeConversationId, activeInboxConversation, patchFilteredInbox, user, userId]);
+
+  const updateChatPreference = useCallback(
+    (
+      conversation: DirectMessageConversation,
+      change: { pinned?: boolean; archived?: boolean; muted?: boolean; favorite?: boolean },
+    ) => {
+      if (!user || !userId || ownerRef.current !== userId) return Promise.resolve();
+      const ownerSnapshot = userId;
+      const session = chatPrefSessionRef.current;
+      const conversationId = conversation.id;
+      const isPinnedChange = typeof change.pinned === "boolean";
+      const isArchivedChange = typeof change.archived === "boolean";
+      const isMutedChange = typeof change.muted === "boolean";
+      const isFavoriteChange = typeof change.favorite === "boolean";
+      if (!isPinnedChange && !isArchivedChange && !isMutedChange && !isFavoriteChange) {
+        return Promise.resolve();
+      }
+      // Derive rollback baseline fresh from the latest confirmed inbox/filtered snapshot
+      // whenever the per-chat queue is idle so cross-device updates are never clobbered.
+      if (!chatPrefQueueRef.current.has(conversationId)) {
+        const latestConfirmed =
+          inboxRef.current.find((item) => item.id === conversationId) ??
+          filteredItemsRef.current.find((item) => item.id === conversationId) ??
+          conversation;
+        chatPrefBaselineRef.current.set(conversationId, {
+          pinnedAt: latestConfirmed.pinnedAt ?? null,
+          archivedAt: latestConfirmed.archivedAt ?? null,
+          muted: Boolean(latestConfirmed.muted),
+          favorite: Boolean(latestConfirmed.favorite),
+        });
+      }
+      const fieldGens = chatPrefFieldGenRef.current.get(conversationId) ?? {
+        pinned: 0,
+        archived: 0,
+        muted: 0,
+        favorite: 0,
+      };
+      const pinnedGen = isPinnedChange ? ++fieldGens.pinned : fieldGens.pinned;
+      const archivedGen = isArchivedChange ? ++fieldGens.archived : fieldGens.archived;
+      const mutedGen = isMutedChange ? ++fieldGens.muted : fieldGens.muted;
+      const favoriteGen = isFavoriteChange ? ++fieldGens.favorite : fieldGens.favorite;
+      chatPrefFieldGenRef.current.set(conversationId, fieldGens);
+
+      const applyPatch = (patch: {
+        pinnedAt?: string | null;
+        archivedAt?: string | null;
+        muted?: boolean;
+        favorite?: boolean;
+      }) => {
+        if (
+          patch.pinnedAt === undefined &&
+          patch.archivedAt === undefined &&
+          patch.muted === undefined &&
+          patch.favorite === undefined
+        ) {
+          return;
+        }
+        setInbox((current) => {
+          if (!current || current.ownerId !== ownerSnapshot) return current;
+          let items = current.items;
+          if (patch.pinnedAt !== undefined || patch.archivedAt !== undefined) {
+            items = applyConversationPreferenceUpdate(items, conversationId, {
+              ...(patch.pinnedAt !== undefined ? { pinnedAt: patch.pinnedAt } : {}),
+              ...(patch.archivedAt !== undefined ? { archivedAt: patch.archivedAt } : {}),
+            });
+          }
+          if (patch.muted !== undefined || patch.favorite !== undefined) {
+            items = items.map((item) =>
+              item.id === conversationId
+                ? {
+                    ...item,
+                    ...(patch.muted !== undefined ? { muted: patch.muted } : {}),
+                    ...(patch.favorite !== undefined ? { favorite: patch.favorite } : {}),
+                  }
+                : item,
+            );
+          }
+          return { ...current, items };
+        });
+        patchFilteredInbox(conversationId, patch);
+        setThread((current) =>
+          current.conversation?.id === conversationId
+            ? { ...current, conversation: { ...current.conversation, ...patch } }
+            : current,
+        );
+      };
+
+      const optimisticNow = new Date().toISOString();
+      applyPatch({
+        ...(isPinnedChange ? { pinnedAt: change.pinned ? optimisticNow : null } : {}),
+        ...(isArchivedChange ? { archivedAt: change.archived ? optimisticNow : null } : {}),
+        ...(isMutedChange ? { muted: Boolean(change.muted) } : {}),
+        ...(isFavoriteChange ? { favorite: Boolean(change.favorite) } : {}),
+      });
+
+      const isSessionCurrent = () =>
+        ownerRef.current === ownerSnapshot && chatPrefSessionRef.current === session;
+      const previous = chatPrefQueueRef.current.get(conversationId) ?? Promise.resolve();
+      const next = previous
+        .catch(() => undefined)
+        .then(async () => {
+          if (!isSessionCurrent()) return;
+          try {
+            const idToken = await user.getIdToken();
+            if (!isSessionCurrent()) return;
+            const savedPatch: {
+              pinnedAt?: string | null;
+              archivedAt?: string | null;
+              muted?: boolean;
+              favorite?: boolean;
+            } = {};
+            if (isPinnedChange || isArchivedChange) {
+              const saved = await DirectMessagesService.updateConversationPreferences({
+                idToken,
+                conversationId,
+                ...(isPinnedChange ? { pinned: change.pinned } : {}),
+                ...(isArchivedChange ? { archived: change.archived } : {}),
+              });
+              if (!isSessionCurrent()) return;
+              if (isPinnedChange) savedPatch.pinnedAt = saved.pinnedAt;
+              if (isArchivedChange) savedPatch.archivedAt = saved.archivedAt;
+            }
+            if (isMutedChange) {
+              const saved = await DirectMessagePreferencesService.setMuted({
+                idToken,
+                conversationId,
+                muted: Boolean(change.muted),
+                isCurrent: isSessionCurrent,
+              });
+              if (!isSessionCurrent()) return;
+              savedPatch.muted = typeof saved.muted === "boolean" ? saved.muted : Boolean(change.muted);
+            }
+            if (isFavoriteChange) {
+              const saved = await DirectMessagePreferencesService.setFavorite({
+                idToken,
+                conversationId,
+                favorite: Boolean(change.favorite),
+                isCurrent: isSessionCurrent,
+              });
+              if (!isSessionCurrent()) return;
+              savedPatch.favorite =
+                typeof saved.favorite === "boolean" ? saved.favorite : Boolean(change.favorite);
+            }
+            const baseline = chatPrefBaselineRef.current.get(conversationId);
+            if (baseline) {
+              chatPrefBaselineRef.current.set(conversationId, {
+                pinnedAt: savedPatch.pinnedAt !== undefined ? savedPatch.pinnedAt : baseline.pinnedAt,
+                archivedAt: savedPatch.archivedAt !== undefined ? savedPatch.archivedAt : baseline.archivedAt,
+                muted: savedPatch.muted !== undefined ? savedPatch.muted : baseline.muted,
+                favorite: savedPatch.favorite !== undefined ? savedPatch.favorite : baseline.favorite,
+              });
+            }
+            const latestGens = chatPrefFieldGenRef.current.get(conversationId);
+            applyPatch({
+              ...(isPinnedChange && latestGens?.pinned === pinnedGen ? { pinnedAt: savedPatch.pinnedAt } : {}),
+              ...(isArchivedChange && latestGens?.archived === archivedGen ? { archivedAt: savedPatch.archivedAt } : {}),
+              ...(isMutedChange && latestGens?.muted === mutedGen ? { muted: savedPatch.muted } : {}),
+              ...(isFavoriteChange && latestGens?.favorite === favoriteGen ? { favorite: savedPatch.favorite } : {}),
+            });
+            if (isFavoriteChange) invalidateFilteredInbox("favorites");
+            const queueSettledForFields =
+              !latestGens ||
+              (latestGens.pinned === pinnedGen &&
+                latestGens.archived === archivedGen &&
+                latestGens.muted === mutedGen &&
+                latestGens.favorite === favoriteGen);
+            if (isFilteredInbox && queueSettledForFields) {
+              void refreshFilteredInbox();
+            }
+            CacheSyncService.onDirectMessagesMutated(ownerSnapshot);
+          } catch (error) {
+            if (!isSessionCurrent()) return;
+            const baseline = chatPrefBaselineRef.current.get(conversationId);
+            const latestGens = chatPrefFieldGenRef.current.get(conversationId);
+            applyPatch({
+              ...(isPinnedChange && latestGens?.pinned === pinnedGen ? { pinnedAt: baseline?.pinnedAt ?? null } : {}),
+              ...(isArchivedChange && latestGens?.archived === archivedGen ? { archivedAt: baseline?.archivedAt ?? null } : {}),
+              ...(isMutedChange && latestGens?.muted === mutedGen ? { muted: Boolean(baseline?.muted) } : {}),
+              ...(isFavoriteChange && latestGens?.favorite === favoriteGen ? { favorite: Boolean(baseline?.favorite) } : {}),
+            });
+            morphyToast.error(
+              error instanceof Error ? error.message : "Could not update chat setting.",
+            );
+          }
+        })
+        .finally(() => {
+          if (chatPrefSessionRef.current === session && chatPrefQueueRef.current.get(conversationId) === next) {
+            chatPrefQueueRef.current.delete(conversationId);
+            chatPrefBaselineRef.current.delete(conversationId);
+            chatPrefFieldGenRef.current.delete(conversationId);
+          }
+        });
+      chatPrefQueueRef.current.set(conversationId, next);
+      return next;
     },
-    [isFilteredInbox, refreshFilteredInbox, user, userId],
+    [invalidateFilteredInbox, isFilteredInbox, patchFilteredInbox, refreshFilteredInbox, user, userId],
   );
   const chatPeople = useMemo(
     () =>
@@ -2409,6 +2690,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     return true;
   });
   useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection && contactInfoOpen ? 2 : 0, () => {
+    if (contactInfoSubView === "media") {
+      setContactInfoSubView("main");
+      return true;
+    }
     setContactInfoOpen(false);
     return true;
   });
@@ -2845,6 +3130,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     } finally { if (generation === selectionGeneration.current) jumping.current = false; }
   };
 
+  const jumpFlashCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => { jumpFlashCleanupRef.current?.(); }, []);
   useLayoutEffect(() => {
     const list = messageListRef.current;
     const target = jumpTarget && list?.querySelector<HTMLElement>(`[data-chat-message="${CSS.escape(jumpTarget)}"]`);
@@ -2854,6 +3141,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     list.scrollTo({ top, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     const bubble = target.querySelector<HTMLElement>("[data-chat-bubble]") ?? target;
     bubble.tabIndex = -1; bubble.focus({ preventScroll: true });
+    jumpFlashCleanupRef.current?.();
+    target.removeAttribute("data-jump-flash");
+    target.setAttribute("data-jump-flash", "true");
+    const timer = window.setTimeout(() => target.removeAttribute("data-jump-flash"), 1200);
+    jumpFlashCleanupRef.current = () => {
+      window.clearTimeout(timer);
+      target.removeAttribute("data-jump-flash");
+    };
     setJumpTarget(null);
   }, [jumpTarget, messages, messageSearchQuery]);
 
@@ -3861,6 +4156,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                             }
                           : current,
                       );
+                      patchFilteredInbox(conversation.id, { muted });
+                      setThread((current) =>
+                        current.conversation?.id === conversation.id
+                          ? { ...current, conversation: { ...current.conversation, muted } }
+                          : current,
+                      );
                     }}
                     onFavoriteChanged={favorite => {
                       setInbox((current) =>
@@ -3871,6 +4172,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                 item.id === conversation.id ? { ...item, favorite } : item,
                               ),
                             }
+                          : current,
+                      );
+                      patchFilteredInbox(conversation.id, { favorite });
+                      setThread((current) =>
+                        current.conversation?.id === conversation.id
+                          ? { ...current, conversation: { ...current.conversation, favorite } }
                           : current,
                       );
                       invalidateFilteredInbox("favorites");
@@ -4258,15 +4565,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           <Info className="h-4 w-4" aria-hidden="true" />
                           <span>{contactInfoOpen ? "Close contact info" : "Contact info"}</span>
                         </DropdownMenuItem>
-                        {thread.conversation ? (
+                        {activeThreadConversation ? (
                           <>
-                            <DropdownMenuItem onSelect={() => void updateChatPreference(thread.conversation!, { pinned: !thread.conversation!.pinnedAt })}>
-                              {thread.conversation.pinnedAt ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />}
-                              <span>{thread.conversation.pinnedAt ? "Unpin chat" : "Pin chat"}</span>
+                            <DropdownMenuItem onSelect={() => void updateChatPreference(activeThreadConversation, { pinned: !activeThreadConversation.pinnedAt })}>
+                              {activeThreadConversation.pinnedAt ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />}
+                              <span>{activeThreadConversation.pinnedAt ? "Unpin chat" : "Pin chat"}</span>
                             </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => void updateChatPreference(thread.conversation!, { archived: !thread.conversation!.archivedAt })}>
+                            <DropdownMenuItem onSelect={() => void updateChatPreference(activeThreadConversation, { archived: !activeThreadConversation.archivedAt })}>
                               <Archive className="h-4 w-4" aria-hidden="true" />
-                              <span>{thread.conversation.archivedAt ? "Unarchive chat" : "Archive chat"}</span>
+                              <span>{activeThreadConversation.archivedAt ? "Unarchive chat" : "Archive chat"}</span>
                             </DropdownMenuItem>
                             <DropdownMenuItem onSelect={backToConnections}>
                               <X className="h-4 w-4" aria-hidden="true" />
@@ -4276,8 +4583,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                             <DropdownMenuItem
                               variant="destructive"
                               onSelect={() => {
-                                if (!userId || !thread.conversation) return;
-                                setChatDeleteRequest({ ownerId: userId, conversation: thread.conversation });
+                                if (!userId || !activeThreadConversation) return;
+                                setChatDeleteRequest({ ownerId: userId, conversation: activeThreadConversation });
                               }}
                             >
                               <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -5159,16 +5466,149 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             }}
           >
             <header className={styles.contactInfoHeader}>
-              <h2>Contact info</h2>
+              {contactInfoSubView === "media" ? (
+                <div className={styles.contactInfoHeaderLeft}>
+                  <button
+                    type="button"
+                    className={styles.contactInfoClose}
+                    aria-label="Back to contact info"
+                    onClick={() => setContactInfoSubView("main")}
+                  >
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <h2>Media, links and docs</h2>
+                </div>
+              ) : (
+                <h2>Contact info</h2>
+              )}
               <button
                 type="button"
                 className={styles.contactInfoClose}
                 aria-label="Close contact info"
-                onClick={() => setContactInfoOpen(false)}
+                onClick={() => {
+                  setContactInfoSubView("main");
+                  setContactInfoMediaTab("media");
+                  setContactInfoOpen(false);
+                }}
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </header>
+            {contactInfoSubView === "media" ? (
+              <div className={styles.contactInfoBody}>
+                <SegmentedTabs
+                  variant="compact"
+                  value={contactInfoMediaTab}
+                  onValueChange={(next) => setContactInfoMediaTab(next as "media" | "docs" | "links")}
+                  ariaLabel="Media, docs and links"
+                  options={[...CONTACT_INFO_MEDIA_TABS]}
+                />
+                <SwipeViews
+                  tabSetId="contact-info-media"
+                  options={CONTACT_INFO_MEDIA_TABS}
+                  activeValue={contactInfoMediaTab}
+                  onSelectionChange={(next) => setContactInfoMediaTab(next as "media" | "docs" | "links")}
+                  panelInset="none"
+                  heightMode="active"
+                >
+                  <div className={styles.contactInfoPane}>
+                    {contactInfoMedia.media.length === 0 ? (
+                      <p className={styles.contactInfoEmpty}>No shared media yet.</p>
+                    ) : (
+                      <>
+                        {contactInfoMedia.media.slice(0, contactInfoMediaList.count).map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className={styles.contactInfoItem}
+                            onClick={() => {
+                              if (item.attachment.kind === "photo") {
+                                setMediaGalleryDirectItem({ messageId: item.messageId, previewUrl: null });
+                                setMediaGalleryTab("media");
+                                setMediaGalleryOpen(true);
+                                return;
+                              }
+                              if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+                                setContactInfoOpen(false);
+                              }
+                              void jumpToOriginal(item.messageId);
+                            }}
+                          >
+                            <span className={styles.contactInfoItemLabel}>
+                              {item.attachment.name || item.caption || "Shared media"}
+                            </span>
+                            <time dateTime={item.createdAt}>{formatMessageTime(item.createdAt)}</time>
+                          </button>
+                        ))}
+                        <LongListEnd
+                          shown={contactInfoMediaList.count}
+                          hasMore={contactInfoMediaList.hasMore}
+                          onMore={contactInfoMediaList.showMore}
+                        />
+                      </>
+                    )}
+                  </div>
+                  <div className={styles.contactInfoPane}>
+                    {contactInfoMedia.docs.length === 0 ? (
+                      <p className={styles.contactInfoEmpty}>No shared documents yet.</p>
+                    ) : (
+                      <>
+                        {contactInfoMedia.docs.slice(0, contactInfoDocsList.count).map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className={styles.contactInfoItem}
+                            onClick={() => {
+                              if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+                                setContactInfoOpen(false);
+                              }
+                              void jumpToOriginal(item.messageId);
+                            }}
+                          >
+                            <span className={styles.contactInfoItemLabel}>{item.name || "Shared document"}</span>
+                            <time dateTime={item.createdAt}>{formatMessageTime(item.createdAt)}</time>
+                          </button>
+                        ))}
+                        <LongListEnd
+                          shown={contactInfoDocsList.count}
+                          hasMore={contactInfoDocsList.hasMore}
+                          onMore={contactInfoDocsList.showMore}
+                        />
+                      </>
+                    )}
+                  </div>
+                  <div className={styles.contactInfoPane}>
+                    {contactInfoMedia.links.length === 0 ? (
+                      <p className={styles.contactInfoEmpty}>No shared links yet.</p>
+                    ) : (
+                      <>
+                        {contactInfoMedia.links.slice(0, contactInfoLinksList.count).map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className={styles.contactInfoItem}
+                            onClick={() => {
+                              if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+                                setContactInfoOpen(false);
+                              }
+                              void jumpToOriginal(item.messageId);
+                            }}
+                          >
+                            <span className={styles.contactInfoItemLabel}>{item.displayUrl || item.url}</span>
+                            <time dateTime={item.createdAt}>{formatMessageTime(item.createdAt)}</time>
+                          </button>
+                        ))}
+                        <LongListEnd
+                          shown={contactInfoLinksList.count}
+                          hasMore={contactInfoLinksList.hasMore}
+                          onMore={contactInfoLinksList.showMore}
+                        />
+                      </>
+                    )}
+                  </div>
+                </SwipeViews>
+              </div>
+            ) : (
             <div className={styles.contactInfoBody}>
               <div className={styles.contactInfoIdentity}>
                 <ConnectionPersonAvatar
@@ -5181,108 +5621,140 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 <h3>{selectedLabel}</h3>
                 <p>{thread.canSend ? "Connected" : "Messaging unavailable"}</p>
               </div>
-              {thread.conversation ? (
+              {activeThreadConversation ? (
                 <div className={styles.contactInfoQuickActions}>
                   <button
                     type="button"
                     className={styles.contactInfoPill}
-                    data-active={Boolean(thread.conversation.pinnedAt) || undefined}
-                    onClick={() => void updateChatPreference(thread.conversation!, { pinned: !thread.conversation!.pinnedAt })}
+                    data-active={Boolean(activeThreadConversation.pinnedAt) || undefined}
+                    onClick={() => void updateChatPreference(activeThreadConversation, { pinned: !activeThreadConversation.pinnedAt })}
                   >
                     <Pin className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{thread.conversation.pinnedAt ? "Pinned" : "Pin"}</span>
+                    <span>{activeThreadConversation.pinnedAt ? "Pinned" : "Pin"}</span>
                   </button>
                   <button
                     type="button"
                     className={styles.contactInfoPill}
-                    data-active={Boolean(thread.conversation.archivedAt) || undefined}
-                    onClick={() => void updateChatPreference(thread.conversation!, { archived: !thread.conversation!.archivedAt })}
+                    data-active={Boolean(activeThreadConversation.favorite) || undefined}
+                    onClick={() => void updateChatPreference(activeThreadConversation, { favorite: !activeThreadConversation.favorite })}
                   >
-                    <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{thread.conversation.archivedAt ? "Archived" : "Archive"}</span>
+                    <Star className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{activeThreadConversation.favorite ? "Favorited" : "Favorite"}</span>
                   </button>
                   <button
                     type="button"
                     className={styles.contactInfoPill}
-                    onClick={() => {
-                      setMediaGalleryDirectItem(null);
-                      setMediaGalleryTab("media");
-                      setMediaGalleryOpen(true);
-                    }}
+                    data-active={Boolean(activeThreadConversation.muted) || undefined}
+                    onClick={() => void updateChatPreference(activeThreadConversation, { muted: !activeThreadConversation.muted })}
                   >
-                    <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Gallery</span>
+                    <BellOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{activeThreadConversation.muted ? "Muted" : "Mute"}</span>
                   </button>
                 </div>
               ) : null}
-              <div className={styles.contactInfoTabs} role="tablist" aria-label="Shared items">
-                {(["media", "cards", "starred"] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    type="button"
-                    role="tab"
-                    aria-selected={contactInfoTab === tab}
-                    className={styles.contactInfoTab}
-                    data-active={contactInfoTab === tab || undefined}
-                    onClick={() => setContactInfoTab(tab)}
-                  >
-                    {tab === "media" ? "Media" : tab === "cards" ? "Cards" : "Starred"}
-                  </button>
-                ))}
-              </div>
-              <div className={styles.contactInfoList}>
-                {(() => {
-                  const items = admittedMessages.filter((msg) => {
-                    if (msg.deletedForEveryoneAt) return false;
-                    if (contactInfoTab === "media") return Boolean(msg.attachment);
-                    if (contactInfoTab === "cards") return directMessagePlainText(msg.content) === null;
-                    return starredMessageSet.has(msg.id);
-                  });
-                  if (items.length === 0) {
-                    return (
-                      <p className={styles.contactInfoEmpty}>
-                        {contactInfoTab === "media"
-                          ? "No shared media yet."
-                          : contactInfoTab === "cards"
-                            ? "No shared cards yet."
-                            : "No starred messages yet."}
-                      </p>
-                    );
-                  }
-                  return items.slice(0, 12).map((msg) => (
-                    <button
-                      key={msg.id}
-                      type="button"
-                      className={styles.contactInfoItem}
-                      onClick={() => {
-                        if (contactInfoTab === "media" && msg.attachment?.kind === "photo") {
-                          setMediaGalleryDirectItem({ messageId: msg.id, previewUrl: null });
-                          setMediaGalleryTab("media");
-                          setMediaGalleryOpen(true);
-                          return;
-                        }
-                        if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
-                          setContactInfoOpen(false);
-                        }
-                        void jumpToOriginal(msg.id);
-                      }}
-                    >
-                      <span className={styles.contactInfoItemLabel}>
-                        {msg.attachment?.name || directMessagePlainText(msg.content) || "Shared card"}
-                      </span>
-                      <time dateTime={msg.createdAt}>{formatMessageTime(msg.createdAt)}</time>
-                    </button>
-                  ));
-                })()}
-              </div>
-              {thread.conversation ? (
+              <button
+                type="button"
+                className={styles.contactInfoSectionButton}
+                onClick={() => {
+                  setContactInfoMediaTab("media");
+                  setContactInfoSubView("media");
+                }}
+              >
+                <span className={styles.contactInfoSectionLabel}>
+                  <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                  <span>Media, links and docs</span>
+                </span>
+                <span className={styles.contactInfoSectionMeta}>
+                  <span>{contactInfoMedia.media.length + contactInfoMedia.docs.length + contactInfoMedia.links.length}</span>
+                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                </span>
+              </button>
+              <SegmentedTabs
+                variant="compact"
+                value={contactInfoTab}
+                onValueChange={(next) => setContactInfoTab(next as "cards" | "starred")}
+                ariaLabel="Shared items"
+                options={[...CONTACT_INFO_SHARED_TABS]}
+              />
+              <SwipeViews
+                tabSetId="contact-info-shared"
+                options={CONTACT_INFO_SHARED_TABS}
+                activeValue={contactInfoTab}
+                onSelectionChange={(next) => setContactInfoTab(next as "cards" | "starred")}
+                panelInset="none"
+                heightMode="active"
+              >
+                <div className={styles.contactInfoPane}>
+                  {contactInfoCards.length === 0 ? (
+                    <p className={styles.contactInfoEmpty}>No shared cards yet.</p>
+                  ) : (
+                    <>
+                      {contactInfoCards.slice(0, contactInfoCardsList.count).map((msg) => (
+                        <button
+                          key={msg.id}
+                          type="button"
+                          className={styles.contactInfoItem}
+                          onClick={() => {
+                            if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+                              setContactInfoOpen(false);
+                            }
+                            void jumpToOriginal(msg.id);
+                          }}
+                        >
+                          <span className={styles.contactInfoItemLabel}>
+                            {msg.attachment?.name || "Shared card"}
+                          </span>
+                          <time dateTime={msg.createdAt}>{formatMessageTime(msg.createdAt)}</time>
+                        </button>
+                      ))}
+                      <LongListEnd
+                        shown={contactInfoCardsList.count}
+                        hasMore={contactInfoCardsList.hasMore}
+                        onMore={contactInfoCardsList.showMore}
+                      />
+                    </>
+                  )}
+                </div>
+                <div className={styles.contactInfoPane}>
+                  {contactInfoStarred.length === 0 ? (
+                    <p className={styles.contactInfoEmpty}>No starred messages yet.</p>
+                  ) : (
+                    <>
+                      {contactInfoStarred.slice(0, contactInfoStarredList.count).map((msg) => (
+                        <button
+                          key={msg.id}
+                          type="button"
+                          className={styles.contactInfoItem}
+                          onClick={() => {
+                            if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+                              setContactInfoOpen(false);
+                            }
+                            void jumpToOriginal(msg.id);
+                          }}
+                        >
+                          <span className={styles.contactInfoItemLabel}>
+                            {msg.attachment?.name || directMessagePlainText(msg.content) || "Shared card"}
+                          </span>
+                          <time dateTime={msg.createdAt}>{formatMessageTime(msg.createdAt)}</time>
+                        </button>
+                      ))}
+                      <LongListEnd
+                        shown={contactInfoStarredList.count}
+                        hasMore={contactInfoStarredList.hasMore}
+                        onMore={contactInfoStarredList.showMore}
+                      />
+                    </>
+                  )}
+                </div>
+              </SwipeViews>
+              {activeThreadConversation ? (
                 <div className={styles.contactInfoFooter}>
                   <button
                     type="button"
                     className={styles.contactInfoDelete}
                     onClick={() => {
-                      if (!userId || !thread.conversation) return;
-                      setChatDeleteRequest({ ownerId: userId, conversation: thread.conversation });
+                      if (!userId || !activeThreadConversation) return;
+                      setChatDeleteRequest({ ownerId: userId, conversation: activeThreadConversation });
                     }}
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -5291,6 +5763,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 </div>
               ) : null}
             </div>
+            )}
           </aside>
         ) : null}
         <CircleMessagesPane active={lane === "circles"} theme={isDark ? "dark" : "light"}

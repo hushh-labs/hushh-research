@@ -203,6 +203,9 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
     projectConfirmed(items => items.map(item => item.id === conversationId && item.latestMessage?.id === messageId
       ? { ...item, latestMessage: replacement, latestMessageRemoval: { messageId } } : item));
   }, [projectConfirmed]);
+  const patchConversation = useCallback((conversationId: string, patch: Partial<DirectMessageInboxPreview>) => {
+    projectConfirmed(items => items.map(item => item.id === conversationId ? { ...item, ...patch } : item));
+  }, [projectConfirmed]);
   const refresh = useCallback((): Promise<void> => {
     const owner = snapshotValidatedAuthSessionOwner();
     if (enabled && filter !== "all" && ownerId && owner?.userId === ownerId && latestScope.current === scope
@@ -222,5 +225,5 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
     : warmView
       ? { scope, items: warmView.items, nextCursor: warmView.nextCursor, pending: false, hydrated: true, error: null }
       : { scope, items: seedItems ?? EMPTY_ITEMS, nextCursor: null, pending: enabled, hydrated: seedHydrated, error: null };
-  return { ...view, refresh, loadMore, forget, invalidateFilter, markRemoved };
+  return { ...view, refresh, loadMore, forget, invalidateFilter, markRemoved, patchConversation };
 }

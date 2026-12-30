@@ -4039,4 +4039,172 @@ describe("DirectMessagesPage", () => {
     expect(screen.getByRole("heading", { name: "1 selected" })).toBeVisible();
   });
 
+  it("keeps Favorite enabled in Contact info when a preceding Mute save fails and omits duplicate Search", async () => {
+    let rejectMute!: (reason?: unknown) => void;
+    mocks.setChatMuted.mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectMute = reject; }),
+    );
+    mocks.setChatFavorite.mockResolvedValueOnce({ muted: false, favorite: true });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    expect(within(drawer).queryByRole("button", { name: "Search" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Mute" }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Favorite" }));
+
+    await waitFor(() => expect(mocks.setChatMuted).toHaveBeenCalledOnce());
+    expect(mocks.setChatFavorite).not.toHaveBeenCalled();
+
+    await act(async () => {
+      rejectMute(new Error("Mute failed"));
+    });
+
+    await waitFor(() => expect(mocks.setChatFavorite).toHaveBeenCalledOnce());
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Mute" })).not.toHaveAttribute("data-active");
+      expect(within(drawer).getByRole("button", { name: "Favorited" })).toHaveAttribute("data-active", "true");
+    });
+  });
+
+  it("shows Muted, Favorited, and Pinned in Contact info from the inbox row and unmutes in one tap", async () => {
+    mocks.listConversations.mockResolvedValue({
+      items: [{ ...mocks.conversation, muted: true, favorite: true, pinnedAt: "2026-10-06T09:00:00Z" }],
+      unreadCount: 0,
+    });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: { ...mocks.conversation, muted: false, favorite: false, pinnedAt: null },
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.setChatMuted.mockResolvedValueOnce({ conversationId: mocks.conversation.id, muted: false });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+    await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+
+    expect(within(drawer).getByRole("button", { name: "Muted" })).toHaveAttribute("data-active", "true");
+    expect(within(drawer).getByRole("button", { name: "Favorited" })).toHaveAttribute("data-active", "true");
+    expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true");
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Muted" }));
+    await waitFor(() => {
+      expect(mocks.setChatMuted).toHaveBeenCalledWith(expect.objectContaining({
+        conversationId: mocks.conversation.id,
+        muted: false,
+      }));
+    });
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Mute" })).not.toHaveAttribute("data-active");
+    });
+  });
+
+  it("refreshes the Contact info rollback baseline after cross-device inbox sync and resets Media view on close", async () => {
+    mocks.listConversations
+      .mockResolvedValueOnce({
+        items: [{ ...mocks.conversation, muted: false, favorite: false, pinnedAt: null }],
+        unreadCount: 0,
+      })
+      .mockResolvedValueOnce({
+        items: [{ ...mocks.conversation, muted: true, favorite: false, pinnedAt: null }],
+        unreadCount: 0,
+      });
+    mocks.setChatMuted.mockRejectedValueOnce(new Error("Offline"));
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+    await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
+
+    const infoButton = screen.getByRole("button", { name: "Contact info" });
+    fireEvent.click(infoButton);
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    expect(within(drawer).getByRole("button", { name: "Mute" })).not.toHaveAttribute("data-active");
+
+    // Simulate cross-device inbox refresh while queue is idle: chat becomes muted=true on server.
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => {
+      expect(within(drawer).getByRole("button", { name: "Muted" })).toHaveAttribute("data-active", "true");
+    });
+
+    // A subsequent failed unmute must roll back to the refreshed muted=true baseline, not stale false.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Muted" }));
+    await waitFor(() => {
+      expect(mocks.morphyToast.error).toHaveBeenCalledWith("Offline");
+    });
+    expect(within(drawer).getByRole("button", { name: "Muted" })).toHaveAttribute("data-active", "true");
+
+    // Open Media, links and docs, close Contact info via header toggle, reopen -> must reset to main view.
+    fireEvent.click(within(drawer).getByRole("button", { name: /Media, links and docs/ }));
+    expect(within(drawer).getByRole("heading", { name: "Media, links and docs" })).toBeVisible();
+    fireEvent.click(infoButton);
+    await waitFor(() => {
+      expect(screen.queryByRole("complementary", { name: "Contact info" })).not.toBeInTheDocument();
+    });
+    fireEvent.click(infoButton);
+    const reopened = await screen.findByRole("complementary", { name: "Contact info" });
+    expect(within(reopened).getByRole("heading", { name: "Contact info" })).toBeVisible();
+  });
+
+  it("paginates Contact info Media, links and docs with useLongList and unwinds Back step by step", async () => {
+    const docMessages = Array.from({ length: 25 }, (_, idx) => ({
+      ...visibleMessage,
+      id: `doc-msg-${idx + 1}`,
+      content: "",
+      createdAt: `2026-10-06T10:${String(idx).padStart(2, "0")}:00.000Z`,
+      attachment: {
+        kind: "document" as const,
+        name: `Statement-${idx + 1}.pdf`,
+        mimeType: "application/pdf",
+        size: 1024,
+      },
+    }));
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: mocks.conversation,
+      items: docMessages,
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    fireEvent.click(within(drawer).getByRole("button", { name: /Media, links and docs/ }));
+    expect(within(drawer).getByRole("heading", { name: "Media, links and docs" })).toBeVisible();
+
+    fireEvent.click(within(drawer).getByRole("tab", { name: "Docs" }));
+    // First page shows 20 newest items; oldest Statement-1.pdf appears after clicking Show more.
+    expect(within(drawer).getByText("Statement-25.pdf")).toBeVisible();
+    expect(within(drawer).queryByText("Statement-1.pdf")).not.toBeInTheDocument();
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Show more" }));
+    expect(await within(drawer).findByText("Statement-1.pdf")).toBeVisible();
+
+    // First Back unwinds Media, links and docs -> main Contact info; second Back closes drawer.
+    act(() => {
+      expect(unwindBackLayer("/one/messages")).toBe(true);
+    });
+    expect(await within(drawer).findByRole("heading", { name: "Contact info" })).toBeVisible();
+    act(() => {
+      expect(unwindBackLayer("/one/messages")).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("complementary", { name: "Contact info" })).not.toBeInTheDocument();
+    });
+  });
+
 });

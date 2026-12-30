@@ -2550,7 +2550,8 @@ article[data-message-role] .messageActions .messageActionButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 36px;
+  min-width: var(--messages-control-size);
+  min-height: var(--messages-control-size);
   padding: 0 10px;
   border: 0;
   border-radius: 999px;
@@ -3161,4 +3162,79 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
 .selectRowCheckbox[data-checked="true"] {
   border-color: var(--chat-accent, #007aff);
   background: var(--chat-accent, #007aff);
+}
+@keyframes dmJumpFlash {
+  0% { opacity: 0; }
+  18% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.messageFeedItem article[data-jump-flash="true"] {
+  position: relative;
+}
+.messageFeedItem article[data-jump-flash="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -4px -8px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--chat-accent) 16%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  animation: dmJumpFlash 1.2s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .messageFeedItem article[data-jump-flash="true"]::after {
+    animation: none;
+  }
+}
+.contactInfoHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.contactInfoPill[data-active="true"] {
+  border-color: transparent;
+  background: var(--chat-accent);
+  color: var(--app-accent-fg, #ffffff);
+}
+.contactInfoSectionButton {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--chat-line);
+  border-radius: 14px;
+  background: var(--chat-surface);
+  color: var(--chat-text);
+  font-size: var(--one-type-body-size);
+  font-weight: 500;
+  text-align: left;
+}
+.contactInfoSectionButton:hover,
+.contactInfoSectionButton:focus-visible {
+  background: var(--chat-surface-2);
+}
+.contactInfoSectionLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.contactInfoSectionMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: var(--one-type-caption-size);
+  color: var(--chat-muted);
+  font-variant-numeric: tabular-nums;
+}
+.contactInfoPane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
