@@ -82,7 +82,7 @@ def _isolated_usage_service():
 
 
 def test_migration_510_schema_and_deletion_guard_contract() -> None:
-    sql_path = ROOT / "db" / "migrations" / "510_one_usage_allowance_ledger.sql"
+    sql_path = ROOT / "db" / "migrations" / "parked" / "991_one_usage_allowance_ledger.sql"
     assert sql_path.is_file()
     ddl = sql_path.read_text(encoding="utf-8")
     for table in (
