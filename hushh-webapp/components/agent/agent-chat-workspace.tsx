@@ -1444,7 +1444,7 @@ export function isPersonalCalendarBlockProposal(
 export function syncHeaderScrollCompaction(
   scroller: HTMLElement | null,
   options?: {
-    reset?: boolean | "draft-assigned";
+    reset?: boolean | "preserve";
     scrollTop?: number;
     maxScrollTop?: number;
     hasMeasuredBounds?: boolean;
@@ -1456,7 +1456,7 @@ export function syncHeaderScrollCompaction(
   const splitSection = scroller.closest<HTMLElement>("[data-one-chat-split-section]");
   if (!splitSection || (splitSection.dataset.agentSurfaceMode === "puppy" && scroller.hasAttribute("data-one-transcript-viewport"))) return;
   let state = headerScrollCompactionStates.get(splitSection);
-  if (options?.reset === "draft-assigned" && state?.scroller === scroller &&
+  if (options?.reset === "preserve" && state?.scroller === scroller &&
       state.headerEl === splitSection.querySelector(":scope > .agent-chat-header") &&
       state.identityEl === (state.headerEl?.querySelector('[data-agent-chat-header-region="identity"]') ?? null)) return;
   const hasMeasuredBounds =
@@ -2506,6 +2506,7 @@ export function AgentChatWorkspace({
   const { conversations: puppyConversations, activeId: puppyConversationId } = puppyHistory;
   const puppyLayerRef = useRef<HTMLDivElement>(null);
   const assignedDraftIdRef = useRef<string | null>(null);
+  const lastHeaderConversation = useRef<string | null>(null);
   const headerConversationId = isPuppySurface ? puppyConversationId : conversationId;
   useLayoutEffect(() => {
     const layer = puppyLayerRef.current;
@@ -2515,7 +2516,9 @@ export function AgentChatWorkspace({
     const sameDraft = !isPuppySurface && !wasPuppySurfaceRef.current &&
       headerConversationId && headerConversationId === assignedDraftIdRef.current;
     assignedDraftIdRef.current = null;
-    syncHeaderScrollCompaction(viewport, { reset: sameDraft ? "draft-assigned" : true });
+    const preserve = sameDraft || lastHeaderConversation.current === headerConversationId;
+    lastHeaderConversation.current = headerConversationId;
+    syncHeaderScrollCompaction(viewport, { reset: preserve ? "preserve" : true });
   }, [headerConversationId, isPuppySurface]);
   const [messages, setMessages] = useState<AgentMessage[]>(() => {
     if (initialActiveSession && initialActiveSession.messages.length > 0) {
@@ -18042,12 +18045,12 @@ export function AgentChatWorkspace({
   // A long invitation review already has its own controls in the reading column.
   const reviewingInvites = pendingSpecialistDirective?.directive.payload.type === "calendar.invitations";
   const showJumpToLatest = !openingConversationId && jumpEligible && !reviewingInvites;
-  const messagesBelowFrameRef = useRef<number | null>(null);
+  const cancelMessagesBelow = useRef<(() => void) | null>(null);
   const seenTranscriptMessagesRef = useRef<SeenTranscriptMessages>({
     scope: "", conversationId: null, ids: new Set(),
   });
   const countMessagesBelow = useCallback(() => {
-    messagesBelowFrameRef.current = null;
+    cancelMessagesBelow.current = null;
     if (transcriptProgrammaticScrollRef.current) return;
     const scope = JSON.stringify([applicationOwnerId, vaultSessionEpoch]);
     seenTranscriptMessagesRef.current = prepareSeenTranscriptMessages(
@@ -18145,9 +18148,13 @@ export function AgentChatWorkspace({
   }, [transcriptOccluder, conversationId, isPuppySurface, applicationOwnerId, vaultSessionEpoch]);
   const countMessagesBelowRef = useRef(countMessagesBelow);
   const scheduleMessagesBelowCount = useCallback(() => {
-    if (messagesBelowFrameRef.current !== null) return;
-    // A queued frame must use the latest committed conversation/owner scope.
-    messagesBelowFrameRef.current = window.requestAnimationFrame(() => countMessagesBelowRef.current());
+    if (cancelMessagesBelow.current) return;
+    const count = () => {
+      if (isMotionActive()) cancelMessagesBelow.current = afterMotion(count);
+      else countMessagesBelowRef.current();
+    };
+    const frame = window.requestAnimationFrame(count);
+    cancelMessagesBelow.current = () => window.cancelAnimationFrame(frame);
   }, []);
   useLayoutEffect(() => {
     countMessagesBelowRef.current = countMessagesBelow;
@@ -18211,8 +18218,8 @@ export function AgentChatWorkspace({
     return () => document.removeEventListener("visibilitychange", scheduleMessagesBelowCount);
   }, [scheduleMessagesBelowCount]);
   useEffect(() => () => {
-    if (messagesBelowFrameRef.current !== null)
-      window.cancelAnimationFrame(messagesBelowFrameRef.current);
+    cancelMessagesBelow.current?.();
+    cancelMessagesBelow.current = null;
   }, []);
   const jumpToLatestMessage = useCallback(() => {
     const transcript = transcriptRef.current;

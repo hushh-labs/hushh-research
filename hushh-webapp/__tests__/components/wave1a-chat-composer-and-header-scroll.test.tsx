@@ -205,7 +205,7 @@ describe("Wave 1A chat composer clickability & header scroll-up expansion", () =
       for (const key of ["scrollTop", "clientHeight", "scrollHeight"]) {
         Object.defineProperty(scroller, key, { get: read });
       }
-      sync(scroller, { reset: "draft-assigned" });
+      sync(scroller, { reset: "preserve" });
       expect.soft(read).not.toHaveBeenCalled();
       expect.soft(section.style.getPropertyValue("--one-header-compact")).toBe("0.5000");
       sync(scroller, { reset: true });
