@@ -832,7 +832,7 @@ describe("VoiceSessionProvider with a scripted relay", () => {
     // between those steps on a loaded runner, hand the directive to the generic
     // executor and fail the card before `settle` ran: run 38540199373 failed
     // that way on attempt 1 and passed on re-run, and an 80 ms pause before the
-    // "Opening…" check fails all three before-result=false cases every time.
+    // "Opening" check fails all three before-result=false cases every time.
     // The claim window is not what this test asserts, so freeze the clock.
     vi.useFakeTimers();
     await act(async () => {
@@ -860,13 +860,13 @@ describe("VoiceSessionProvider with a scripted relay", () => {
       server.push({ type: "turn", state: "model_end", turn_id: "profile-turn" });
     });
     if (!beforeResult) {
-      expect(screen.getByText("Opening…")).toBeTruthy();
+      expect(screen.getByText("Opening")).toBeTruthy();
       await act(async () => { settle!(status); });
     }
     expect(server.frames("ui.settled")).toEqual([
       { type: "ui.settled", directive_id: "profile-directive", status },
     ]);
-    expect(screen.queryByText("Opening…")).toBeNull();
+    expect(screen.queryByText("Opening")).toBeNull();
     expect(screen.queryByText("Opening their profile.")).toBeNull();
     if (status === "failed") expect(screen.getByText("I couldn't open that screen. Please try again.")).toBeTruthy();
     expect(selectSuccessReceipt(controller!.state)).toBeNull();

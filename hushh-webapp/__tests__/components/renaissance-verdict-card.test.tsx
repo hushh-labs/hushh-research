@@ -38,13 +38,13 @@ describe("RenaissanceVerdictCard", () => {
     expect(screen.queryByText(/Constructive signal|Caution signal/)).toBeNull();
   });
 
-  it("bounds verbatim excerpts while retaining the full provider profile", () => {
+  it("shows two complete sentences and retains the full provider profile", () => {
     const first = "A".repeat(300) + ".";
     const summary = `${first} The company supplies processors. Its full profile remains accessible.`;
     const { container } = render(<RenaissanceVerdictCard row={makeRow({ company_facts: { symbol: "NVDA", summary } })} />);
     const excerpts = container.querySelectorAll("li");
     expect(excerpts).toHaveLength(2);
-    expect(excerpts[0].textContent).toBe(`${"A".repeat(220)}…`);
+    expect(excerpts[0].textContent).toBe(first);
     expect(excerpts[1].textContent).toBe("The company supplies processors.");
     expect(container.querySelector("details p")?.textContent).toBe(summary);
   });
