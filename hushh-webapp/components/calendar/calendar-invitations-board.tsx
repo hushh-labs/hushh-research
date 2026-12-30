@@ -359,6 +359,10 @@ export function CalendarInvitationsBoard(props: Props) {
     flight.current = true; setWorking(true); onBusyChange?.(true);
     try { await work(); }
     catch (failure) {
+      if (failure instanceof GoogleCalendarError && failure.reasonCode === "calendar_invitation_already_responded") {
+        setSheet(null);
+        notifyCalendarChanged(userId);
+      }
       const message = failure instanceof GoogleCalendarError || failure instanceof Error ? failure.message : "Calendar could not complete this request.";
       morphyToast.error(message, { className: presentationStyles.toast });
     } finally { flight.current = false; setWorking(false); onBusyChange?.(false); }
@@ -413,6 +417,7 @@ export function CalendarInvitationsBoard(props: Props) {
     if (!data || !review) return;
     const owner = snapshotValidatedAuthSessionOwner();
     let notice: { ok: boolean; text: string };
+    let refreshed = false;
     if (reviewExpired(review, Date.now())) notice = { ok: false, text: "This list was out of date, so nothing was sent. Reply again." };
     else {
       try {
@@ -420,11 +425,13 @@ export function CalendarInvitationsBoard(props: Props) {
           owner: userId, custody: data.custody, getIdToken: () => tokenGetter.current(), account: accountId, zone: data.time_zone, start: data.start_at, end: data.end_at,
           review, current: () => !owner || isValidatedAuthSessionOwnerCurrent(owner),
         }, event, response, note);
+        refreshed = true;
         notice = seriesNotice(result.status);
       } catch (failure) { notice = { ok: false, text: seriesFailure(failure) }; }
     }
     (notice.ok ? morphyToast.success : morphyToast.error)(notice.text, { className: presentationStyles.toast });
-    setSheet(null); notifyCalendarChanged(userId);
+    setSheet(null);
+    if (!refreshed) void load(true);
   });
   const startAccept = (event: CalendarInvitation) => { if (isSeries(event)) setSheet({ kind: "series", event, response: "accepted" }); else void accept(event); };
   const startMaybe = (event: CalendarInvitation) => { if (isSeries(event)) setSheet({ kind: "series", event, response: "tentative" }); else void maybe(event); };

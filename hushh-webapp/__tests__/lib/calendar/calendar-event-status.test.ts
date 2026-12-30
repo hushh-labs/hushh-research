@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
+import { calendarResponse, canReplyToInvitation, isCalendarEventEnded, mergeMeetingResponse } from "@/lib/calendar/calendar-event-status";
+
+it.each(["accepted", "declined"] as const)("preserves a final %s reply across private detail and day refreshes", answer => {
+  for (const previous of ["needsAction", "tentative"]) {
+    expect(mergeMeetingResponse(previous, answer)).toBe(answer);
+    expect(mergeMeetingResponse(answer, previous)).toBe(answer);
+  }
+  expect(mergeMeetingResponse("tentative", "needsAction")).toBe("tentative");
+  expect(mergeMeetingResponse("needsAction", "tentative")).toBe("tentative");
+});
 
 describe("calendar event elapsed state", () => {
   it("changes at the exact timed end regardless of display timezone", () => {
@@ -38,5 +47,25 @@ describe("calendar event elapsed state", () => {
     expect(isCalendarEventEnded({ end: null }, now, "UTC")).toBe(false);
     expect(isCalendarEventEnded({ end: { dateTime: "invalid" } }, now, "UTC")).toBe(false);
     expect(isCalendarEventEnded({ end: { date: "2026-02-30" } }, now, "UTC")).toBe(false);
+  });
+});
+
+describe("invitation response policy", () => {
+  it.each([
+    ["needsAction", [true, true, true]],
+    ["tentative", [true, true, false]],
+    ["accepted", [false, false, false]],
+    ["declined", [false, false, false]],
+  ] as const)("allows only the remaining options for %s", (current, allowed) => {
+    expect((["accepted", "declined", "tentative"] as const).map(next => canReplyToInvitation(current, next))).toEqual(allowed);
+  });
+
+  it("reads the invited account on shared calendars and the owner response on private days", () => {
+    const event = { title: "Sync", account_email: "me@example.com", attendees: [
+      { email: "shared@example.com", self: true, response_status: "declined" },
+      { email: "ME@example.com", response_status: "accepted" },
+    ] };
+    expect(calendarResponse(event)).toBe("accepted");
+    expect(calendarResponse({ ...event, attendees: [], self_response: "tentative" })).toBe("tentative");
   });
 });
