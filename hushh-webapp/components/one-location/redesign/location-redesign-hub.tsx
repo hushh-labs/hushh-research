@@ -7040,6 +7040,7 @@ function SosFlow({
         onResolveEmergencyNumber={onResolveSosLocation}
       />
       <Dialog
+        modal
         open={contactsPickerOpen && !native}
         onOpenChange={setContactsPickerOpen}
       >

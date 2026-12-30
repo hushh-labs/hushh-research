@@ -38,6 +38,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
 }));
 vi.mock("@/lib/vault/session-epoch", () => ({
   snapshotVaultSessionEpoch: () => state.epoch,
+  snapshotVaultUnlockGeneration: () => 1,
   isVaultSessionEpochCurrent: (epoch: number) => epoch === state.epoch,
   subscribeVaultSessionEpoch: () => () => undefined,
 }));

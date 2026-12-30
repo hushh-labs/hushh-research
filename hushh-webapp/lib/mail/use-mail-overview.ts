@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useSyncExternalStore } from "react";
 
 import {
   fetchRecentMail,
@@ -16,28 +16,27 @@ import {
   type MailReplySource,
   type OpenedOverviewMessage,
 } from "@/lib/mail/mail-overview-client";
+import {
+  subscribeMailRevision,
+  MAIL_OVERVIEW_CACHE_PREFIX,
+  purgeOwnerMailCopies,
+  useVaultUnlockGeneration,
+} from "@/lib/mail/mail-cache-lifecycle";
 import { CacheService } from "@/lib/services/cache-service";
 import {
+  isVaultSessionEpochCurrent,
   snapshotVaultSessionEpoch,
   subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 
-const CACHE_PREFIX = "mail_overview_";
+const CACHE_PREFIX = MAIL_OVERVIEW_CACHE_PREFIX;
 const CACHE_TTL_MS = 10 * 60_000;
-/** Where the person was (a submitted search, an open email); memory only. */
-const UI_TTL_MS = 30 * 60_000;
 /** A returning tab revalidates after this long, so the list is never silently old. */
 const REVALIDATE_AFTER_MS = 60_000;
 
-// Credential changes purge protected display information synchronously. The
-// list lives in memory only, never in device storage.
-subscribeVaultSessionEpoch(() =>
-  CacheService.getInstance().invalidatePattern(CACHE_PREFIX),
-);
-
-/** Forgets every remembered row, search and open email for one owner. */
+/** Forgets every remembered Mail copy for one owner. */
 export function clearMailOverviewMemory(userId: string): void {
-  CacheService.getInstance().invalidatePattern(`${CACHE_PREFIX}${userId}_`);
+  purgeOwnerMailCopies(userId);
 }
 
 /**
@@ -79,6 +78,7 @@ type State = {
 
 type Action =
   | { type: "reset"; state: State }
+  | { type: "recent_hydrated"; cached: CachedRecent; refreshing: boolean }
   | { type: "recent_start"; expanded?: boolean }
   /** `fetchedAt` is when the read finished, taken once: the screen and the cache agree. */
   | { type: "recent_done"; page: MailOverviewPage; fetchedAt: number }
@@ -107,7 +107,7 @@ function freshState(scopeKey: string, cached: CachedRecent | null): State {
       ...EMPTY_SECTION,
       page: cached?.page ?? null,
       fetchedAt: cached?.fetchedAt ?? 0,
-      expanded: cached?.expanded ?? false,
+      expanded: false,
     },
     search: null,
     opened: null,
@@ -118,6 +118,19 @@ function reduce(state: State, action: Action): State {
   switch (action.type) {
     case "reset":
       return action.state;
+    case "recent_hydrated":
+      if (state.recent.page) return state;
+      return {
+        ...state,
+        recent: {
+          ...state.recent,
+          page: action.cached.page,
+          fetchedAt: action.cached.fetchedAt,
+          loading: false,
+          refreshing: action.refreshing,
+          error: null,
+        },
+      };
     case "recent_start":
       return {
         ...state,
@@ -221,8 +234,24 @@ function reduce(state: State, action: Action): State {
   }
 }
 
-type CachedRecent = { page: MailOverviewPage; expanded: boolean; fetchedAt: number };
-type CachedPlace = { query: string | null; openedSourceId: string | null };
+type CachedRecent = { page: MailOverviewPage; fetchedAt: number };
+type SavedRecent = {
+  page: {
+    account: string;
+    scope: MailOverviewPage["scope"];
+    items: Pick<MailOverviewRow, "subject" | "sender" | "receivedAt" | "unread">[];
+  };
+  fetchedAt: number;
+};
+
+function displayRecent(page: SavedRecent["page"]) {
+  return {
+    account: page.account, scope: page.scope,
+    items: page.items.slice(0, MAIL_OVERVIEW_INITIAL_ROWS).map(({ subject, sender, receivedAt, unread }) => ({
+      subject, sender, receivedAt, unread,
+    })),
+  };
+}
 
 function asError(error: unknown): MailOverviewError {
   return error instanceof MailOverviewError
@@ -250,14 +279,28 @@ export function useMailOverview({
   connected,
   active,
 }: UseMailOverviewInput) {
-  const epoch = snapshotVaultSessionEpoch();
+  const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, snapshotVaultSessionEpoch);
+  const unlockGen = useVaultUnlockGeneration();
   const ready = Boolean(connected && userId && accountKey && vaultOwnerToken);
-  const scopeKey = `${userId ?? ""}\u0000${accountKey ?? ""}\u0000${epoch}\u0000${Boolean(vaultOwnerToken)}`;
-  const cacheKey = `${CACHE_PREFIX}${userId ?? "guest"}_${accountKey ?? "none"}_${epoch}`;
+  const scopeKey = JSON.stringify([userId, accountKey, expectedAccount, unlockGen, ready]);
+  // Display cache keys on owner + account only (never session epoch, never search text or opened email).
+  const cacheKey = `${CACHE_PREFIX}${userId ?? "guest"}_${accountKey ?? "none"}`;
 
   const cached = useCallback(
-    () => CacheService.getInstance().peek<CachedRecent>(cacheKey)?.data ?? null,
-    [cacheKey],
+    () => {
+      const data = CacheService.getInstance().peek<SavedRecent>(cacheKey)?.data;
+      if (!data?.page || (expectedAccount && data.page.account !== expectedAccount)) return null;
+      const page = displayRecent(data.page);
+      return {
+        fetchedAt: data.fetchedAt,
+        page: {
+          ...page,
+          items: page.items.map((row, index) => ({ ...row, preview: null, sourceId: `copy:${index}` })),
+          coverage: { requested: MAIL_OVERVIEW_INITIAL_ROWS, returned: page.items.length, moreAvailable: false, cap: MAIL_OVERVIEW_ROW_CAP },
+        },
+      };
+    },
+    [cacheKey, expectedAccount],
   );
   const [stored, dispatch] = useReducer(reduce, undefined, () =>
     freshState(scopeKey, ready ? cached() : null),
@@ -270,7 +313,6 @@ export function useMailOverview({
 
   // Everything an in-flight request needs to know whether it is still wanted.
   const live = useRef({ scopeKey, token: vaultOwnerToken, expectedAccount });
-  live.current = { scopeKey, token: vaultOwnerToken, expectedAccount };
   const generation = useRef(0);
   const tickets = useRef({ recent: 0, search: 0, open: 0 });
   const controllers = useRef<Record<"recent" | "search" | "open", AbortController | null>>({
@@ -279,12 +321,10 @@ export function useMailOverview({
     open: null,
   });
   const stateRef = useRef(state);
-  stateRef.current = state;
-  // The restore effect runs before the callbacks below exist; it reaches them by ref.
-  const submitSearchRef = useRef<(query: string) => Promise<void>>(async () => undefined);
-  const openRowRef = useRef<(row: Pick<MailOverviewRow, "sourceId">) => Promise<void>>(
-    async () => undefined,
-  );
+  useLayoutEffect(() => {
+    live.current = { scopeKey, token: vaultOwnerToken, expectedAccount };
+    stateRef.current = state;
+  }, [state, scopeKey, vaultOwnerToken, expectedAccount]);
 
   const abortAll = useCallback(() => {
     for (const key of ["recent", "search", "open"] as const) {
@@ -293,22 +333,27 @@ export function useMailOverview({
     }
   }, []);
 
-  // Declared before the load effect on purpose: both run in one commit, so a
-  // reconnect to the same account (the same scope key) loads again.
-  const loadedFor = useRef<string | null>(null);
-  const restored = useRef<string | null>(null);
   useEffect(() => {
     generation.current += 1;
-    loadedFor.current = null;
-    restored.current = null;
-    abortAll();
     dispatch({ type: "reset", state: freshState(scopeKey, ready ? cached() : null) });
-    // Leaving the connected state (disconnect, revocation, sign-out) clears the
-    // memory copy too, so a later reconnect starts from the provider.
-    if (!ready && userId) clearMailOverviewMemory(userId);
-    return abortAll;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new scope is the only trigger
-  }, [scopeKey, ready]);
+    const stop = subscribeMailRevision(() => {
+      generation.current += 1;
+      abortAll();
+      dispatch({ type: "reset", state: freshState(scopeKey, null) });
+    });
+    return () => { stop(); abortAll(); };
+  }, [scopeKey, ready, cached, abortAll]);
+
+  useEffect(() => {
+    if (!ready) return;
+    return CacheService.getInstance().subscribe((event) => {
+      if (event.type !== "set" || event.key !== cacheKey || live.current.scopeKey !== scopeKey) return;
+      const copy = cached();
+      if (copy && !stateRef.current.recent.page) {
+        dispatch({ type: "recent_hydrated", cached: copy, refreshing: Boolean(controllers.current.recent) });
+      }
+    });
+  }, [cacheKey, cached, ready, scopeKey]);
 
   const begin = useCallback((kind: "recent" | "search" | "open") => {
     controllers.current[kind]?.abort();
@@ -316,9 +361,11 @@ export function useMailOverview({
     controllers.current[kind] = controller;
     const ticket = ++tickets.current[kind];
     const mine = generation.current;
+    const requestEpoch = snapshotVaultSessionEpoch();
     const isCurrent = () =>
       mine === generation.current &&
       ticket === tickets.current[kind] &&
+      isVaultSessionEpochCurrent(requestEpoch) &&
       !controller.signal.aborted;
     return { signal: controller.signal, isCurrent };
   }, []);
@@ -352,6 +399,7 @@ export function useMailOverview({
         });
         if (!isCurrent()) return;
         if (!accountMatches(page.account)) {
+          CacheService.getInstance().invalidate(cacheKey);
           dispatch({
             type: "recent_failed",
             error: new MailOverviewError("account_changed"),
@@ -359,15 +407,18 @@ export function useMailOverview({
           return;
         }
         const fetchedAt = Date.now();
-        CacheService.getInstance().set<CachedRecent>(
+        CacheService.getInstance().set<SavedRecent>(
           cacheKey,
-          { page, expanded, fetchedAt },
+          { page: displayRecent(page), fetchedAt },
           CACHE_TTL_MS,
         );
         dispatch({ type: "recent_done", page, fetchedAt });
       } catch (error) {
         const failure = asError(error);
         if (failure.reason === "aborted" || !isCurrent()) return;
+        if (failure.reason === "connect_required" || failure.reason === "reconnect_required" || failure.reason === "account_changed") {
+          CacheService.getInstance().invalidate(cacheKey);
+        }
         dispatch({ type: "recent_failed", error: failure });
       }
     },
@@ -375,51 +426,33 @@ export function useMailOverview({
   );
 
   // Recent mail loads when the Overview is showing, independently of any
-  // receipt scan, and revalidates what a cache painted.
-  const placeKey = `${cacheKey}_place`;
+  // receipt scan, and revalidates what a cache painted. Search queries and
+  // open messages are never persisted in CacheService.
   useEffect(() => {
     if (!ready || !active) return;
-    if (loadedFor.current === scopeKey) return;
-    loadedFor.current = scopeKey;
     void loadRecent();
-    // Coming back from a reply (or another tab) returns to the same place: the
-    // search that was submitted and the email that was open. Both are re-read.
-    const place = CacheService.getInstance().peek<CachedPlace>(placeKey)?.data ?? null;
-    restored.current = scopeKey;
-    if (place?.query) void submitSearchRef.current(place.query);
-    if (place?.openedSourceId) void openRowRef.current({ sourceId: place.openedSourceId });
-  }, [active, loadRecent, placeKey, ready, scopeKey]);
-
-  const searchQuery = state.search?.query ?? null;
-  const openedSourceId = state.opened?.sourceId ?? null;
-  useEffect(() => {
-    if (!ready || restored.current !== scopeKey) return;
-    CacheService.getInstance().set<CachedPlace>(
-      placeKey,
-      { query: searchQuery, openedSourceId },
-      UI_TTL_MS,
-    );
-  }, [openedSourceId, placeKey, ready, scopeKey, searchQuery]);
+  }, [active, loadRecent, ready, scopeKey, epoch, vaultOwnerToken]);
 
   // A tab returning to the foreground never shows a list that has quietly aged.
   useEffect(() => {
     if (!ready || !active || typeof document === "undefined") return;
     const onVisible = () => {
       const current = stateRef.current;
+      const snap = CacheService.getInstance().peek<SavedRecent>(cacheKey);
       if (
         document.visibilityState === "visible" &&
         !current.search &&
         !current.opened &&
         !current.recent.loading &&
         !current.recent.refreshing &&
-        Date.now() - current.recent.fetchedAt > REVALIDATE_AFTER_MS
+        ((snap && !snap.isFresh) || Date.now() - current.recent.fetchedAt > REVALIDATE_AFTER_MS)
       ) {
         void loadRecent();
       }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [active, loadRecent, ready]);
+  }, [active, cacheKey, loadRecent, ready]);
 
   const submitSearch = useCallback(
     async (rawQuery: string) => {
@@ -444,8 +477,6 @@ export function useMailOverview({
     [accountMatches, begin, ready, request],
   );
 
-  submitSearchRef.current = submitSearch;
-
   const clearSearch = useCallback(() => {
     controllers.current.search?.abort();
     controllers.current.open?.abort();
@@ -456,7 +487,7 @@ export function useMailOverview({
 
   const openRow = useCallback(
     async (row: Pick<MailOverviewRow, "sourceId">) => {
-      if (!ready) return;
+      if (!ready || row.sourceId.startsWith("copy:")) return;
       const { signal, isCurrent } = begin("open");
       dispatch({ type: "open_start", sourceId: row.sourceId });
       try {
@@ -480,8 +511,6 @@ export function useMailOverview({
     [accountMatches, begin, ready, request],
   );
 
-  openRowRef.current = openRow;
-
   const closeOpened = useCallback(() => {
     controllers.current.open?.abort();
     tickets.current.open += 1;
@@ -491,12 +520,13 @@ export function useMailOverview({
   /** A fresh reply reference for the message on screen. Throws a typed error. */
   const replySource = useCallback(
     async (sourceId: string): Promise<MailReplySource> => {
-      if (!ready) throw new MailOverviewError("auth_missing");
+      if (!ready || sourceId.startsWith("copy:")) throw new MailOverviewError("auth_missing");
       const mine = generation.current;
+      const requestEpoch = snapshotVaultSessionEpoch();
       const { account, reply } = await prepareMailReply({ ...request(), sourceId });
       // The answer belongs to this scope or it is dropped: never a reply from
       // another account, and never one prepared after the screen moved on.
-      if (mine !== generation.current || !accountMatches(account)) {
+      if (mine !== generation.current || !isVaultSessionEpochCurrent(requestEpoch) || !accountMatches(account)) {
         throw new MailOverviewError("account_changed");
       }
       return reply;

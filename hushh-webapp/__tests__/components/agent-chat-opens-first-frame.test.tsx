@@ -1,4 +1,6 @@
 import { resetCalendarChatFixture, fixture } from "./calendar-chat-workspace-fixture";
+import { Activity } from "react";
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
@@ -148,3 +150,30 @@ it("shows the placeholder, not a blank page, while the first chat is restored", 
   await act(async () => { release(); });
   await waitFor(() => expect(screen.queryByRole("status", { name: "Opening conversation" })).toBeNull());
 }, 15_000);
+
+it("waits for the slide to settle before recounting messages and resumes after an interrupted return", async () => {
+  const tree = (active: boolean) => (
+    <Activity mode={active ? "visible" : "hidden"}><AgentChatWorkspace retainedCanonicalRoot /></Activity>
+  );
+  const view = render(tree(true));
+  const transcript = screen.getByRole("region", { name: "Agent conversation history" });
+  const rows = vi.spyOn(transcript, "querySelectorAll");
+  const counted = () => rows.mock.calls.filter(([selector]) => selector === "[data-message-id]").length;
+  await waitFor(() => expect(counted()).toBeGreaterThan(0));
+  view.rerender(tree(false));
+  rows.mockClear();
+  const finish = beginMotion();
+  try {
+    view.rerender(tree(true));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 155)); });
+    expect(counted()).toBe(0);
+    view.rerender(tree(false));
+    view.rerender(tree(true));
+    view.rerender(tree(false));
+    view.rerender(tree(true));
+    act(() => finish());
+    await waitFor(() => expect(counted()).toBe(1));
+  } finally {
+    finish();
+  }
+});

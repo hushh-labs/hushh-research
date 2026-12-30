@@ -5041,8 +5041,14 @@ html[data-top-shell-has-extension="true"] [data-connect-page] {
 
 /* The top frame includes padding. Measure the page column before the scroll
  * gutter so both visible frames share the dock edges at compact widths. */
-[data-app-inline-measure="bottom-chrome"] {
+[data-app-inline-container] {
   container-type: inline-size;
+}
+
+/* Set on the few elements that read these widths, never on the page frame: every
+ * element inside a frame inherits them, so each tab switch restyled every tab. */
+:where([data-app-inline-measure="bottom-chrome"])
+  :is(.app-top-shell-frame, .app-top-shell-rail, .agent-chat-header, [data-app-measured]) {
   --app-workspace-content-max-width: var(--app-bottom-shell-max-width);
   --app-workspace-frame-max-width: calc(
     var(--app-workspace-content-max-width) + 2 * var(--app-bottom-shell-inline-inset)
@@ -5058,7 +5064,7 @@ html[data-top-shell-has-extension="true"] [data-connect-page] {
 }
 
 :where([data-app-inline-measure="bottom-chrome"]) .app-page-shell[data-app-shell-width] {
-  width: var(--app-workspace-content-width);
+  width: min(var(--app-bottom-shell-max-width), calc(100cqi - 2 * var(--app-bottom-shell-inline-inset)));
   max-width: 100%;
   padding-inline: 0;
 }
@@ -8777,6 +8783,7 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
     0 3px 10px -3px color-mix(in srgb, var(--app-accent) 44%, transparent);
 }
 .agent-chat-composer-actions [data-agent-composer-primary="true"]:disabled::before,
+.agent-chat-composer-actions [data-agent-composer-primary="true"][aria-disabled="true"]::before,
 .agent-chat-composer-actions [data-agent-composer-action="send"]:disabled::before,
 .agent-chat-composer-actions [data-agent-composer-action="stop"]:disabled::before,
 .agent-chat-composer-actions [data-voice-unavailable="true"]::before {
@@ -9511,7 +9518,7 @@ html[data-accent="gold"] .dark .kai-bottom-nav-pill {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .kai-bottom-nav-pill [role="radio"]:not([aria-checked="true"]):hover {
+  .kai-bottom-nav-pill [role="radio"]:not([aria-checked="true"], :active):hover {
     color: var(--foreground) !important;
   }
   .kai-bottom-nav-pill [role="radio"]:not([aria-checked="true"]):hover svg {
@@ -13430,7 +13437,7 @@ html.native-ios [data-agent-settled-row="true"] {
 
 :where([data-app-inline-measure="bottom-chrome"])
   [data-agent-chat-route="root"] .agent-chat-transcript-column {
-  width: var(--app-workspace-content-width);
+  width: min(var(--app-bottom-shell-max-width), calc(100cqi - 2 * var(--app-bottom-shell-inline-inset)));
   max-width: 100%;
 }
 
@@ -13464,7 +13471,8 @@ html.native-ios [data-agent-settled-row="true"] {
     );
   }
 
-  :root:where(:not([data-workspace-split-open="true"])[data-mark-chat-dock])
+  /* Never put the mark inside :where(): Safari then restyles twice as much of the page. */
+  :root[data-mark-chat-dock]:not([data-workspace-split-open="true"])
     :is(
       [data-agent-history-drawer],
       [data-chat-detail-pane][data-app-side-pane],
@@ -13486,7 +13494,7 @@ html.native-ios [data-agent-settled-row="true"] {
   }
 
   /* The right-edge gesture preview lands at the account pane's open edge. */
-  :root:where(:not([data-workspace-split-open="true"])[data-mark-chat-dock])
+  :root[data-mark-chat-dock]:not([data-workspace-split-open="true"])
     [data-profile-preview] {
     right: var(--app-side-pane-right-inset);
   }
@@ -13494,7 +13502,7 @@ html.native-ios [data-agent-settled-row="true"] {
 
 /* Desktop Chat uses the viewport header rail and the account pane's 430px frame. */
 @media (min-width: 1024px) {
-  :root:where(:not([data-workspace-split-open="true"])[data-mark-chat-dock])
+  :root[data-mark-chat-dock]:not([data-workspace-split-open="true"])
     :is([data-native-panel-group="profile"], [data-profile-preview], [data-agent-history-drawer], [data-chat-detail-pane][data-app-side-pane]) {
     --app-side-pane-max-width: 430px;
   }

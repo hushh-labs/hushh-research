@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   BuildingsIcon as Building2,
@@ -52,7 +52,10 @@ import { buildConnectedSystemRoute, ROUTES } from "@/lib/navigation/routes";
 import { resolveCrmLogoAsset } from "@/lib/branding/crm-logo-registry";
 import { cn } from "@/lib/utils";
 import { trackEvent } from "@/lib/observability/client";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { ConnectedSystemsResourceService } from "@/lib/services/connected-systems-resource-service";
 import {
   clearCrmEncryptedFieldsEphemeralKeys,
@@ -244,11 +247,18 @@ export function crmTypeDisplayLabel(
   return String(system?.systemType || system?.systemName || "").trim();
 }
 
+function systemLabel(system: ConnectedSystemSummary) {
+  return {
+    displayName: system.displayName || system.customerDisplayName || "CRM system",
+    description: crmTypeDisplayLabel(system) || "CRM",
+  };
+}
+
 export function ConnectedSystemLogo({
   system,
   size = "row",
 }: {
-  system?: ConnectedSystemSummary | null;
+  system?: Partial<ConnectedSystemSummary> | null;
   size?: "row" | "hero";
 }) {
   const logo = resolveCrmLogoAsset(system);
@@ -582,6 +592,12 @@ export function ConnectedSystemsPanel({
   const [boundSystemIds, setBoundSystemIds] = useState<Set<string>>(new Set());
 
   const cacheScope = cacheUserId?.trim() || "pending-user";
+  const authGeneration = useSyncExternalStore(
+    subscribeAuthSessionGeneration, getAuthSessionGeneration, getAuthSessionGeneration,
+  );
+  const unlockGeneration = useSyncExternalStore(
+    subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, snapshotVaultUnlockGeneration,
+  );
   const systemsCacheKey =
     ConnectedSystemsResourceService.registryCacheKey(cacheScope);
   const loadSystems = useCallback(async () => {
@@ -590,14 +606,18 @@ export function ConnectedSystemsPanel({
       const { AuthService } = await import("@/lib/services/auth-service");
       authToken = (await AuthService.getIdToken()) || "";
     }
+    if (getAuthSessionGeneration() !== authGeneration || snapshotVaultUnlockGeneration() !== unlockGeneration) {
+      throw new DOMException("Session changed", "AbortError");
+    }
     if (!authToken) throw new Error("Sign in to review connected systems.");
     return ConnectedSystemsResourceService.loadRegistry({
       userId: cacheScope,
       authToken,
     });
-  }, [cacheScope, vaultOwnerToken]);
+  }, [cacheScope, vaultOwnerToken, authGeneration, unlockGeneration]);
   const systemsResource = useStaleResource<ConnectedSystemsRegistryResponse>({
     cacheKey: systemsCacheKey,
+    requestScope: `${authGeneration}:${unlockGeneration}`,
     enabled: Boolean(cacheUserId),
     load: loadSystems,
     resourceLabel: "connected-systems-registry",
@@ -606,6 +626,12 @@ export function ConnectedSystemsPanel({
     () => systemsResource.data?.systems || [],
     [systemsResource.data],
   );
+
+  const liveLabels = useMemo(
+    () => systemsResource.data?.systems.map(systemLabel) ?? null,
+    [systemsResource.data],
+  );
+  const displayLabels = useSealedDisplay(cacheUserId, "systems", liveLabels);
 
   const selectedSystem =
     systems.find((system) => system.systemId === systemId) ||
@@ -2094,6 +2120,22 @@ export function ConnectedSystemsPanel({
   }
 
   if (mode === "list") {
+    if (!systemsResource.data && displayLabels) {
+      return (
+        <SettingsGroup separatorInset>
+          {displayLabels.length ? displayLabels.map((row, index) => (
+            <SettingsRow
+              key={index}
+              leading={<ConnectedSystemLogo system={row} />}
+              title={row.displayName}
+              description={row.description}
+            />
+          )) : (
+            <SettingsRow icon={ConnectedSystemsAgentIcon} iconTone="capability" title="No CRM systems available" />
+          )}
+        </SettingsGroup>
+      );
+    }
     return (
       <div className="space-y-4 sm:space-y-5">
         {systems.length === 0 &&
@@ -2140,10 +2182,7 @@ export function ConnectedSystemsPanel({
         {systems.length > 0 ? (
           <SettingsGroup separatorInset>
             {systems.map((system) => {
-              const title =
-                system.displayName ||
-                system.customerDisplayName ||
-                "CRM system";
+              const label = systemLabel(system);
               const availability = registryAvailabilityLabel(system);
               const rowState =
                 availability === "Needs setup"
@@ -2157,8 +2196,8 @@ export function ConnectedSystemsPanel({
                 <SettingsRow
                   key={system.systemId}
                   leading={<ConnectedSystemLogo system={system} />}
-                  title={title}
-                  description={crmTypeDisplayLabel(system) || "CRM"}
+                  title={label.displayName}
+                  description={label.description}
                   trailing={
                     <span
                       className={

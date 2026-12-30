@@ -52,6 +52,25 @@ it.each([["wrapping text", "a sentence longer than one line"], ["a line break", 
     expect(expanded()).toBe("false");
   });
 
+it("closes a cleared draft without measuring it and expands the next long paste", () => {
+  let resize: (() => void) | undefined;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() { resize = undefined; }
+  });
+  render(<Composer />);
+  type("a sentence longer than one line");
+  expect(expanded()).toBe("true");
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockClear();
+  type("");
+  act(() => resize?.());
+  expect(expanded()).toBe("false");
+  expect(width).not.toHaveBeenCalled();
+  type("another sentence longer than one line");
+  expect(expanded()).toBe("true");
+});
+
 it("reads the height once per key and never writes a style", () => {
   render(<Composer />);
   type("a");

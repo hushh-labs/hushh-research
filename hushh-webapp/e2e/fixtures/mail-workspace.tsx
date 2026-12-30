@@ -146,7 +146,7 @@ function Fixture() {
  const inlineMeasure = document.documentElement.dataset.dockWidthProof === '1'
   ? resolveAppRouteLayout(route, 'web').inlineMeasure
   : undefined;
- return <div data-app-shell-root="true" data-app-inline-measure={inlineMeasure} style={style}>
+ return <div data-app-shell-root="true" data-app-inline-container data-app-inline-measure={inlineMeasure} style={style}>
   <div data-app-scroll-root="true" data-app-scroll-mode="standard" style={{position:'fixed',inset:0,overflowY:'auto',paddingBottom:'120px'}}>
    <div data-app-shell-top-spacer="true" aria-hidden="true" />
    <div data-app-shell-content="true">{reference ? <AppPageShell width="reading" fitContent data-location-page headerContentSpacing="compact">

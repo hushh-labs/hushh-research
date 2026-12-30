@@ -119,6 +119,7 @@ const briefState = (over: { attention?: unknown[]; updates?: unknown[]; complete
   }),
   completed: briefPart({ account: "google-sub-1", items: over.completed ?? [] }),
   refresh: vi.fn(),
+  live: true,
 });
 
 let gmailView: ReturnType<typeof buildGmailView>;

@@ -395,6 +395,35 @@ describe("One agent profile feed preview", () => {
     expect(screen.getByRole("heading", { name: "One" })).toBeInTheDocument();
   });
 
+  it("refreshes the closed model control on owner or vault changes and shows the latest choice on open", () => {
+    const draws: string[] = [];
+    function Model({ label }: { label: string }) {
+      draws.push(label);
+      return <span>{label}</span>;
+    }
+    const sheet = (closedScope: string, label: string, open = false) => (
+      <OneAgentProfileSheet
+        open={open}
+        closedScope={closedScope}
+        onOpenChange={mocks.close}
+        modelControl={<Model label={label} />}
+      />
+    );
+    const view = render(sheet("first:1", "First choice"));
+    expect(screen.getByText("First choice")).toBeInTheDocument();
+    draws.length = 0;
+    view.rerender(sheet("first:1", "New choice"));
+    expect(draws).toHaveLength(0);
+    view.rerender(sheet("first:2", "Locked"));
+    expect(screen.queryByText("First choice")).toBeNull();
+    expect(screen.getByText("Locked")).toBeInTheDocument();
+    view.rerender(sheet("second:2", "Second choice"));
+    expect(screen.queryByText("Locked")).toBeNull();
+    expect(screen.getByText("Second choice")).toBeInTheDocument();
+    view.rerender(sheet("second:2", "Current choice", true));
+    expect(screen.getByText("Current choice")).toBeVisible();
+  });
+
   it("renders the live Activity workspace (Action logs) only when visible, without manual terminal bloat, and keeps Feed separate", async () => {
     const view = render(
       <OneAgentProfileSheet

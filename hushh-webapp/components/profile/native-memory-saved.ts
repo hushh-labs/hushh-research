@@ -15,6 +15,7 @@ import type { PkmNaturalModel } from "./use-pkm-natural-model";
 
 type Action = (choice: NativeWorkspaceChoice) => void | Promise<unknown>;
 export type NativeMemorySavedHandoff = (target: "soul-editor" | "sharing" | "detail" | "payments" | "navigation" | "secrets", action: () => void) => Promise<boolean>;
+export type MemoryCategoryPreview = readonly { title: string; detail: string }[];
 export type NativeMemorySavedModel = Pick<PkmNaturalModel,
   | "ownerId" | "soul" | "authLoading" | "canOpen" | "selectedCard" | "selectedMetadataDomain"
   | "bootstrapLoading" | "bootstrapError" | "metadata"
@@ -27,8 +28,9 @@ export type NativeMemorySavedModel = Pick<PkmNaturalModel,
 
 /** A missing field is not a license to hide a control: null means retain the
  * complete authored React owner until native can represent this state. */
-export function nativeMemorySaved({ model, commerce, handle, handoff, openPayments, openSecrets: _openSecrets }: {
+export function nativeMemorySaved({ model, preview, commerce, handle, handoff, openPayments, openSecrets: _openSecrets }: {
   model: NativeMemorySavedModel;
+  preview?: MemoryCategoryPreview | null;
   mirror?: LiveMirrorViewState;
   commerce: MemoryCommerceSummaryModel;
   handle: (key: string) => string;
@@ -105,7 +107,11 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
     return row(`category:${index}`, domain.title, `${countLabel}${sharingSummary}`,
       hand(domain.key === "location" ? "navigation" : "detail", () => domain.key === "location" ? model.navigate(ROUTES.PKM_LOCATION) : model.setSelectedDomainKey(domain.key)), { chevron: true });
   };
-  if ((model.bootstrapLoading || (!model.metadata && !model.bootstrapError) || model.memoryCardsLoading) && model.memoryCards.length === 0 && model.categories.length === 0) {
+  if (preview?.length) {
+    group("preview", preview.map(({ title, detail }, index) => row(`preview:${index}`, title, detail)), "Categories");
+  } else if (preview) {
+    group("empty", [row("empty", "No categories saved yet.")]);
+  } else if ((model.bootstrapLoading || (!model.metadata && !model.bootstrapError) || model.memoryCardsLoading) && model.memoryCards.length === 0 && model.categories.length === 0) {
     group("loading", [row("loading", "Opening Memory…")]);
   } else if (model.memoryCardsLoadError && model.memoryCards.length === 0) {
     group("memory-error", [row("memory-error", "Some saved details couldn’t be opened."),

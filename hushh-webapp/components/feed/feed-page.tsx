@@ -263,7 +263,8 @@ function FeedPageSession({
 }) {
   const visible = useVoiceSurfaceActive() && !authLoading;
   const [ready, setReady] = useState(visible);
-  useLayoutEffect(() => {
+  // The parent deck starts its spring in a layout effect, after child layout effects.
+  useEffect(() => {
     if (!visible) return;
     let cancel: (() => void) | undefined;
     const resume = () => {

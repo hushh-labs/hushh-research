@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { adviserReadDenied } from "@/components/ria/adviser-display";
 import { useAuth } from "@/hooks/use-auth";
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
@@ -55,6 +56,7 @@ export function useRiaClientWorkspaceState({
     !cachedDetail?.data && !cachedWorkspace?.data && !isTestProfile
   );
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [denied, setDenied] = useState(false);
   const [iamUnavailable, setIamUnavailable] = useState(false);
   const growthWorkspaceEventKeyRef = useRef<string | null>(null);
 
@@ -129,6 +131,7 @@ export function useRiaClientWorkspaceState({
           userId: ownerId,
         });
         if (cancelled) return;
+        setDenied(false);
         setDetail(clientDetail);
 
         if (
@@ -143,6 +146,7 @@ export function useRiaClientWorkspaceState({
               setWorkspace(workspacePayload);
             }
           } catch (workspaceError) {
+            if (adviserReadDenied(workspaceError)) throw workspaceError;
             if (!cancelled) {
               setWorkspace(null);
               setDetailError(
@@ -157,6 +161,7 @@ export function useRiaClientWorkspaceState({
         }
       } catch (loadError) {
         if (!cancelled) {
+          if (adviserReadDenied(loadError)) setDenied(true);
           setDetail(null);
           setWorkspace(null);
           setIamUnavailable(isIAMSchemaNotReadyError(loadError));
@@ -185,13 +190,22 @@ export function useRiaClientWorkspaceState({
         RiaService.getWorkspace(idToken, clientId, {
           userId,
           force: true,
-        }).catch(() => null),
+        }).catch((error) => {
+          if (adviserReadDenied(error)) throw error;
+          return null;
+        }),
       ]);
+      setDenied(false);
       setDetail(clientDetail);
       setWorkspace(workspacePayload);
       setDetailError(null);
       setIamUnavailable(false);
     } catch (error) {
+      if (adviserReadDenied(error)) {
+        setDenied(true);
+        setDetail(null);
+        setWorkspace(null);
+      }
       setDetailError(error instanceof Error ? error.message : "Failed to refresh workspace");
     } finally {
       setLoading(false);
@@ -200,6 +214,8 @@ export function useRiaClientWorkspaceState({
 
   return {
     user,
+    userId,
+    denied,
     riaCapability,
     personaLoading,
     isTestProfile,

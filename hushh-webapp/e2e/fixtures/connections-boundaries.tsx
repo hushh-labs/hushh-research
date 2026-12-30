@@ -129,6 +129,7 @@ export const TodoListPkmService = {
   setStatus: async () => { throw new Error("No task writes in the public layout fixture"); },
   remove: async () => { throw new Error("No task writes in the public layout fixture"); },
 };
+export const loadMailChoices = TodoListPkmService.load;
 // Profile settings import these cold native service paths into the bundle.
 // This browser fixture admits no native calls; fail if one is actually used.
 function unavailableNativeBridge(name: string) {

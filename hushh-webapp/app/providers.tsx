@@ -55,7 +55,7 @@ import {
   createRootShellMirror,
   type RootShellMirror,
 } from "@/lib/navigation/root-shell-mirror";
-import { useDeepLinkReturn } from "@/lib/navigation/use-deep-link-return";
+import { NATIVE_DEEP_LINK_NAVIGATION_EVENT, useDeepLinkReturn } from "@/lib/navigation/use-deep-link-return";
 import { useAndroidBack } from "@/lib/navigation/android-back";
 import { ConsentNotificationProvider } from "@/components/consent/notification-provider";
 import { AuthenticatedFeedStream } from "@/components/feed/authenticated-feed-stream";
@@ -368,13 +368,15 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const handlePopState = () => {
+    const cancelPendingTab = () => {
       cancelDeferredRetainedHistory();
       setOptimisticRetainedTab(null);
     };
-    window.addEventListener("popstate", handlePopState);
+    window.addEventListener("popstate", cancelPendingTab);
+    window.addEventListener(NATIVE_DEEP_LINK_NAVIGATION_EVENT, cancelPendingTab);
     return () => {
-      window.removeEventListener("popstate", handlePopState);
+      window.removeEventListener("popstate", cancelPendingTab);
+      window.removeEventListener(NATIVE_DEEP_LINK_NAVIGATION_EVENT, cancelPendingTab);
       cancelDeferredRetainedHistory();
     };
   }, [cancelDeferredRetainedHistory]);
@@ -1177,6 +1179,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
             style={topShellRouteStyle}
             data-top-shell-profile={topShellRouteProfile.id}
             data-app-shell-root="true"
+            data-app-inline-container={shellPlatform === "web" || undefined}
             data-app-inline-measure={shellPlatform === "web" ? routeLayout.inlineMeasure : undefined}
             data-app-chat-active={isCanonicalChatRoute || undefined}
             data-app-shell-offset-mode={signedInShellContentOffset.mode}

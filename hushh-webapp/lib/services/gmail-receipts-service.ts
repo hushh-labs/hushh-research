@@ -1449,11 +1449,12 @@ export class GmailReceiptsService {
     }
 
     const status = (await response.json()) as GmailConnectionStatus;
-    CacheService.getInstance().set(
-      gmailStatusCacheKey(params.userId),
-      status,
-      CACHE_TTL.SHORT,
-    );
+    const cache = CacheService.getInstance();
+    const cacheKey = gmailStatusCacheKey(params.userId);
+    const before = cache.peek<GmailConnectionStatus>(cacheKey)?.data;
+    // Screens that stay open, like the Dashboard under Profile, listen for removals.
+    if (before && (before.connected !== status.connected || before.revoked !== status.revoked)) cache.invalidate(cacheKey);
+    cache.set(cacheKey, status, CACHE_TTL.SHORT);
     return status;
   }
 

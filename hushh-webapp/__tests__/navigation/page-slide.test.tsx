@@ -6,7 +6,7 @@ import { openPageSlide, resetPageSlideForTest, slidePageAway } from "@/lib/navig
 
 // Guards private data on screen: a signed-in tab is visible under a leaving
 // page only while that page moves, and never after a cancel or a vault lock.
-function Shell({ route, deck = true }: { route: boolean; deck?: boolean }) {
+function Shell({ route, deck = true, updated = false }: { route: boolean; deck?: boolean; updated?: boolean }) {
   return (
     <div data-testid="frame">
       {deck ? (
@@ -14,7 +14,12 @@ function Shell({ route, deck = true }: { route: boolean; deck?: boolean }) {
           <div data-retained-tab-pane="dashboard" hidden={route}>
             <div data-retained-scroll-top="120">
               <div data-retained-tab-content="">
-                <Activity mode={route ? "hidden" : "visible"}><p data-testid="private">Balance</p></Activity>
+                <Activity mode={route ? "hidden" : "visible"}>
+                  <div data-retained-tab-sheet="" data-testid="private">
+                    <span hidden>Private</span>
+                    {updated ? <p>Updated balance</p> : "Balance"}
+                  </div>
+                </Activity>
               </div>
             </div>
           </div>
@@ -44,6 +49,22 @@ it("hides the tab again when the person lets go early, and leaves nothing behind
   expect(asleep(secret)).toBe(true);
   expect(view.container.querySelector("[data-page-slide], [data-page-slide-under], [data-page-slide-shade]")).toBeNull();
   expect(view.container.querySelector<HTMLElement>("[data-app-route-stage]")!.style.transform).toBe("");
+});
+
+it("keeps a hidden Activity update visible during Back and hides it again on cancel", async () => {
+  const view = render(<Shell route />);
+  const sheet = view.getByTestId("private");
+  const slide = openPageSlide("/one")!;
+  slide.move(1);
+  expect(asleep(sheet)).toBe(false);
+  await act(async () => { view.rerender(<Shell route updated />); });
+  expect(view.getByText("Updated balance")).toBeInTheDocument();
+  expect(asleep(sheet)).toBe(false);
+  expect(view.getByText("Private")).toHaveAttribute("hidden");
+  slide.cancel();
+  act(() => { vi.advanceTimersByTime(1500); });
+  expect(sheet.style.display).toBe("none");
+  expect(sheet.style.getPropertyPriority("display")).toBe("important");
 });
 
 it("leaves once, after the page is away, and hands over to React without a trace", async () => {

@@ -1,4 +1,4 @@
-import type { ChangeFailure, ChangeTarget, MailInboxChanges } from "./mail-inbox-changes";
+import type { ChangeFailure, ChangeOutcome, ChangeTarget, MailInboxChanges } from "./mail-inbox-changes";
 import { MAIL_PAGE_SIZE, type MailInboxAction } from "./mail-inbox-model";
 
 /**
@@ -51,7 +51,7 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) =
  * its way is always waited for, so what is reported is what happened.
  */
 export async function changeMany(
-  changes: MailInboxChanges, action: MailInboxAction, items: readonly ChangeTarget[], signal: AbortSignal, onProgress: (done: number) => void,
+  changes: MailInboxChanges, action: MailInboxAction, items: readonly ChangeTarget[], signal: AbortSignal, onProgress: (done: number, batch: ChangeOutcome) => void,
 ): Promise<BulkOutcome> {
   const outcome: BulkOutcome = { done: [], failed: [], left: [], why: null };
   const freeAt = new Map<string, number>();
@@ -63,11 +63,12 @@ export async function changeMany(
     if (signal.aborted) break;
     freeAt.set(box, Date.now() + costMs(action, batch.length));
     batches.shift();
-    const { done, failed, why } = await changes.run(action, batch);
+    const result = await changes.run(action, batch);
+    const { done, failed, why } = result;
     outcome.done.push(...done);
     outcome.failed.push(...failed);
     if (why && outcome.why !== "unknown") outcome.why = why;
-    onProgress(outcome.done.length);
+    onProgress(outcome.done.length, result);
     if (why === "unknown" || !done.length) break;
   }
   outcome.left = batches.flat();
