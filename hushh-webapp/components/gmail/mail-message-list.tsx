@@ -32,7 +32,7 @@ export type MailRowHandlers = {
   /** Asks until when. Absent where a snooze cannot be saved. */
   onSnooze?: (item: InboxItem) => void;
   /** Answers the invitation in an email, or takes the answer back. */
-  onInvitation?: (item: InboxItem, wants: InvitationAnswer | "undo") => void;
+  onInvitation?: (item: InboxItem, wants: InvitationAnswer) => void;
 };
 
 /** Why each row is in the results of a search. */

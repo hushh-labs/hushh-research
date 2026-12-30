@@ -1,5 +1,5 @@
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
-import { readReview, submitInvitations, type Decision, type Result, type Review, type ReviewSession } from "./invitation-review";
+import { canReviewInvitation, readReview, submitInvitations, type Decision, type Result, type Review, type ReviewSession } from "./invitation-review";
 
 /**
  * Whole-series replies from the Invitations tab. The list already shows a pending series as one
@@ -14,8 +14,7 @@ const FRESH_FOR_MS = 25 * 60_000;
 export const seriesReview = (value: unknown): Review | undefined => readReview(value, TAB_CHAT);
 
 export function canAnswerSeries(event: CalendarInvitation, review: Review | undefined): boolean {
-  return Boolean(review && event.series_available && event.can_respond && event.response_status === "needsAction" &&
-    review.rows.some(row => row.ref === event.review_ref && row.revision === event.review_revision));
+  return Boolean(event.series_available && review?.rows.some(row => canReviewInvitation(event, row)));
 }
 
 export function reviewExpired(review: Review, now: number): boolean {

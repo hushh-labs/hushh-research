@@ -18,7 +18,5 @@
 .line button:active { opacity: 0.75; }
 .line button:disabled { opacity: 0.5; cursor: default; }
 .line .accept { background: var(--app-accent); color: var(--app-accent-fg); }
-.line .undo { min-height: 32px; padding-inline: 4px; background: transparent; color: var(--app-accent-deep); }
-:global(.dark) .line .undo { color: var(--app-accent-bright); }
 /* Two lines fit beside the buttons, which a phone needs to name what an invitation overlaps. */
 .note { display: -webkit-box; min-width: 0; overflow: hidden; line-height: 16px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }

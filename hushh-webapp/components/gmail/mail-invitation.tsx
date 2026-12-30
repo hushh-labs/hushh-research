@@ -11,17 +11,14 @@ export function MailInvitation({ invitation, subject, inert, onAct }: {
   invitation: Invitation | null | undefined;
   subject: string;
   inert?: boolean;
-  onAct: (wants: InvitationAnswer | "undo") => void;
+  onAct: (wants: InvitationAnswer) => void;
 }) {
   if (invitation === null) return null;
-  const { answer, note, canAccept, canUndo, busy } = invitation ?? { answer: null, note: "", canAccept: false, canUndo: false, busy: true };
+  const { answer, note, canAccept, busy } = invitation ?? { answer: null, note: "", canAccept: false, busy: true };
   return (
     <div className={styles.line} role="group" aria-label={`Invitation: ${subject}`} aria-busy={busy || undefined} inert={inert}>
       {!invitation ? null : answer ? (
-        <>
-          <span role="status">{ANSWERED[answer]}</span>
-          {canUndo ? <button type="button" className={styles.undo} aria-label={`Undo your answer to ${subject}`} onClick={() => onAct("undo")}>Undo</button> : null}
-        </>
+        <span role="status">{ANSWERED[answer]}</span>
       ) : (
         <>
           <button type="button" className={styles.accept} aria-label={`Accept ${subject}`} disabled={busy || !canAccept} onClick={() => onAct("accepted")}>Accept</button>
