@@ -118,6 +118,7 @@ export function ManualGoalEditor({
   const [title, setTitle] = useState(initial.title);
   const [selectedType, setSelectedType] = useState<GoalVisualType | null>(initialVisualType);
   const [date, setDate] = useState(initial.targetDate ?? "");
+  const [showNativeDateInput, setShowNativeDateInput] = useState(false);
   const [currency, setCurrency] = useState<SupportedCurrency>(initialCurrency);
   const [measureUnit, setMeasureUnit] = useState(() =>
     isSupportedCurrency(initial.measureUnit)
@@ -477,18 +478,19 @@ export function ManualGoalEditor({
                 ref={dateTriggerRef}
                 type="button"
                 aria-pressed={Boolean(date && !GOAL_DATE_PRESETS.some((p) => addDaysIso(p.days) === date))}
+                aria-expanded={showNativeDateInput || undefined}
                 onClick={() => {
                   const input = dateInputRef.current;
-                  if (!input) return;
-                  if (typeof input.showPicker === "function") {
+                  if (input && !showNativeDateInput && typeof input.showPicker === "function") {
                     try {
                       input.showPicker();
                       return;
                     } catch {
-                      // Fall back to focusing the native date input.
+                      // Fall through to expose the visible editable native date input.
                     }
                   }
-                  input.focus();
+                  setShowNativeDateInput(true);
+                  requestAnimationFrame(() => dateInputRef.current?.focus());
                 }}
                 className={cn(
                   "inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-[10px] border px-2.5 py-2 text-center text-xs font-medium leading-snug",
@@ -506,11 +508,28 @@ export function ManualGoalEditor({
                 aria-label="Target date"
                 type="date"
                 value={date}
+                tabIndex={showNativeDateInput ? 0 : -1}
+                aria-hidden={!showNativeDateInput}
                 onChange={(event) => {
                   setDate(event.target.value);
-                  dateTriggerRef.current?.focus();
+                  setShowNativeDateInput(false);
+                  requestAnimationFrame(() => dateTriggerRef.current?.focus());
                 }}
-                className="sr-only"
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setShowNativeDateInput(false);
+                    requestAnimationFrame(() => dateTriggerRef.current?.focus());
+                  }
+                }}
+                onBlur={() => {
+                  if (showNativeDateInput) {
+                    setShowNativeDateInput(false);
+                  } else {
+                    dateTriggerRef.current?.focus();
+                  }
+                }}
+                className={showNativeDateInput ? "col-span-2 h-10 rounded-[10px] sm:col-span-4" : "sr-only"}
               />
             </div>
           </div>
@@ -534,7 +553,7 @@ export function ManualGoalEditor({
               ) : (
                 <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
                   <Label htmlFor={`${id}-measure`} className="text-sm font-semibold text-foreground">
-                    Measure <span className="text-destructive" aria-hidden="true">*</span>
+                    Measure
                   </Label>
                   <Input
                     id={`${id}-measure`}
@@ -551,7 +570,7 @@ export function ManualGoalEditor({
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="space-y-1">
                   <Label htmlFor={`${id}-target`} className="text-xs font-medium text-foreground">
-                    Target <span className="text-destructive" aria-hidden="true">*</span>
+                    Target{requiresTarget ? <span className="text-destructive" aria-hidden="true"> *</span> : null}
                   </Label>
                   <Input
                     id={`${id}-target`}
