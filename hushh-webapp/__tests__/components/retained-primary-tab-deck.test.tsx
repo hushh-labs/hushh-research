@@ -134,14 +134,14 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     mountCounts.pendingConnect = new Promise<void>((resolve) => { release = resolve; });
     try {
       const view = render(deck("connect"));
-      expect(screen.getByText("Loading Connect…")).toBeVisible();
+      expect(screen.getByText("Loading Connect")).toBeVisible();
       expect(view.container.querySelector('[data-app-scroll-root="true"]'))
         .toHaveAttribute("data-app-scroll-mode", "standard");
       view.rerender(deck("chat"));
       expect(await screen.findByTestId("retained-chat-surface")).toBeVisible();
       expect(screen.queryByTestId("retained-connect-surface")).toBeNull();
       view.rerender(deck("connect"));
-      expect(screen.getByText("Loading Connect…")).toBeVisible();
+      expect(screen.getByText("Loading Connect")).toBeVisible();
       vi.mocked(requestInfinityScrollScan).mockClear();
       await waitFor(() => expect(requestInfinityScrollScan).toHaveBeenCalled());
       vi.mocked(requestInfinityScrollScan).mockClear();
@@ -150,7 +150,7 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         release();
       });
       expect(await screen.findByTestId("retained-connect-surface")).toBeVisible();
-      expect(screen.queryByText("Loading Connect…")).toBeNull();
+      expect(screen.queryByText("Loading Connect")).toBeNull();
       await waitFor(() => expect(requestInfinityScrollScan).toHaveBeenCalled());
     } finally {
       mountCounts.pendingConnect = null;
@@ -268,6 +268,69 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       expect(chat.style.getPropertyValue("--kb-height")).toBe("");
     } finally { document.documentElement.classList.remove("native-ios"); }
   });
+
+  it.each(["native-ios", "native-android"] as const)(
+    "defers inert on the suspended tab across full-page Finance round-trips on %s until Tab is pressed",
+    async (platformClass) => {
+      document.documentElement.classList.add(platformClass);
+      const deck = (activeSlot: "chat" | "dashboard" | null) => (
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot={activeSlot}
+          showNotificationPermissionDialog={false}
+        />
+      );
+      try {
+        const view = render(deck("chat"));
+        const chat = (await screen.findByTestId("retained-chat-surface")).closest<HTMLElement>(
+          "[data-retained-tab-pane]",
+        )!;
+        const draft = screen.getByRole("button", { name: "Mutate draft" });
+        view.rerender(deck("dashboard"));
+        const dashboard = (await screen.findByTestId("retained-one-surface")).closest<HTMLElement>(
+          "[data-retained-tab-pane]",
+        )!;
+        const dashboardFocusTarget = screen.getByTestId("retained-one-surface");
+        dashboardFocusTarget.tabIndex = 0;
+        dashboardFocusTarget.focus();
+        expect(dashboardFocusTarget).toHaveFocus();
+        expect(dashboard).not.toHaveAttribute("inert");
+
+        // Navigate to a full-page route like /one/finance (activeSlot = null):
+        // the suspended Dashboard tab stays hidden and blurs focus without
+        // toggling inert (eliminating the WebKit/Blink inert removal walk on Back).
+        view.rerender(deck(null));
+        expect(dashboard).toHaveAttribute("hidden");
+        expect(dashboard).toHaveAttribute("aria-hidden", "true");
+        expect(dashboard).not.toHaveAttribute("inert");
+        expect(document.activeElement).not.toBe(dashboardFocusTarget);
+        act(() => dashboardFocusTarget.focus());
+        expect(document.activeElement).not.toBe(dashboardFocusTarget);
+        if (platformClass === "native-android") {
+          // Sibling already-inactive tabs keep inert unchanged (zero churn).
+          expect(chat).toHaveAttribute("inert");
+        }
+
+        // Back from Finance -> Dashboard: inert was never added, so returning
+        // performs zero inert attribute transitions.
+        view.rerender(deck("dashboard"));
+        expect(dashboard).not.toHaveAttribute("inert");
+        expect(dashboard).not.toHaveAttribute("hidden");
+
+        // Entering Finance again and pressing Tab snaps inert synchronously.
+        view.rerender(deck(null));
+        expect(dashboard).not.toHaveAttribute("inert");
+        act(() => {
+          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+        });
+        expect(dashboard).toHaveAttribute("inert");
+        expect(draft).toBeInTheDocument();
+        view.unmount();
+      } finally {
+        document.documentElement.classList.remove(platformClass);
+      }
+    },
+  );
 
   it("updates only the active prompt without re-rendering warmed workspaces on Android", async () => {
     const deck = (activeSlot: "dashboard" | "feed", prompts = true) => (

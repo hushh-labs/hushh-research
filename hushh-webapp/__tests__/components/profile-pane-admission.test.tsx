@@ -19,12 +19,21 @@ vi.mock("@/lib/capacitor/native-drawers", async (original) => ({
   }),
 }));
 const url = vi.hoisted(() => ({
+  pathname: "/",
   query: "profile_pane=1&profile_panel=preferences",
+  pathnameReads: 0,
+  searchReads: 0,
 }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => vault }));
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/",
-  useSearchParams: () => new URLSearchParams(url.query),
+  usePathname: () => {
+    url.pathnameReads += 1;
+    return url.pathname;
+  },
+  useSearchParams: () => {
+    url.searchReads += 1;
+    return new URLSearchParams(url.query);
+  },
 }));
 const profilePage = vi.hoisted(() => ({ renders: 0 }));
 vi.mock("@/components/profile/profile-workspace-page", () => ({
@@ -48,7 +57,10 @@ beforeEach(() => {
   native.enabled = false;
   native.scoreSupported = true;
   vault.isVaultUnlocked = false;
+  url.pathname = "/";
   url.query = "profile_pane=1&profile_panel=preferences";
+  url.pathnameReads = 0;
+  url.searchReads = 0;
   pendingFrames = new Map();
   profilePage.renders = 0;
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
@@ -532,4 +544,79 @@ it("leaves the screen behind Profile unchanged when its panel goes Back", () => 
     unregister();
     view.unmount();
   }
+});
+
+it("keeps a closed warmed ProfilePane completely out of route transitions and callback churn, yet opens live and tears down on owner change", () => {
+  vi.useFakeTimers();
+  vault.isVaultUnlocked = true;
+  url.pathname = "/one";
+  url.query = "";
+  const onOpenChange = vi.fn();
+  const view = render(<ProfilePane open={false} owner="owner-a" onOpenChange={onOpenChange} />);
+
+  // Allow idle prewarm to mount the retained closed ProfilePage once.
+  act(() => {
+    vi.advanceTimersByTime(200);
+  });
+  expect(profilePage.renders).toBe(1);
+  expect(url.pathnameReads).toBe(0);
+  expect(url.searchReads).toBe(0);
+
+  // Move across primary tabs and Finance while passing a fresh onOpenChange
+  // closure on each move (matching providers.tsx's pathname-scoped callback).
+  profilePage.renders = 0;
+  for (const nextPath of ["/", "/one", "/connect", "/one/feed", "/one/finance", "/"]) {
+    url.pathname = nextPath;
+    view.rerender(
+      <ProfilePane
+        open={false}
+        owner="owner-a"
+        onOpenChange={(nextOpen) => onOpenChange(nextOpen)}
+      />,
+    );
+  }
+  expect(profilePage.renders).toBe(0);
+  expect(url.pathnameReads).toBe(0);
+  expect(url.searchReads).toBe(0);
+
+  // Opening immediately subscribes to the live route and shows the requested panel.
+  url.pathname = "/one/feed";
+  url.query = "profile_pane=1&profile_panel=security";
+  view.rerender(<ProfilePane open owner="owner-a" onOpenChange={onOpenChange} />);
+  expect(url.pathnameReads).toBeGreaterThan(0);
+  expect(url.searchReads).toBeGreaterThan(0);
+  expect(screen.getByRole("heading", { name: "Security & privacy" })).toBeTruthy();
+  expect(screen.getByTestId("pane-body")).toHaveAttribute("data-panel", "security");
+
+  // Owner change resets the retained surface cleanly.
+  view.rerender(<ProfilePane open={false} owner="owner-b" onOpenChange={onOpenChange} />);
+  expect(screen.queryByTestId("pane-body")).toBeNull();
+  view.unmount();
+});
+
+it("keeps a closed NativeProfilePane from redrawing ProfilePage across tab popstate moves", async () => {
+  native.enabled = true;
+  native.scoreSupported = true;
+  vault.isVaultUnlocked = true;
+  window.history.replaceState(null, "", "/one");
+  const onOpenChange = vi.fn();
+  const view = render(<ProfilePane open={false} owner="owner-a" onOpenChange={onOpenChange} />);
+  expect(await screen.findByTestId("pane-body")).toHaveAttribute("data-native-open", "false");
+  profilePage.renders = 0;
+
+  for (const nextPath of ["/", "/one/feed", "/one/finance", "/one"]) {
+    await act(async () => {
+      window.history.replaceState(null, "", nextPath);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    view.rerender(
+      <ProfilePane
+        open={false}
+        owner="owner-a"
+        onOpenChange={(nextOpen) => onOpenChange(nextOpen)}
+      />,
+    );
+  }
+  expect(profilePage.renders).toBe(0);
+  view.unmount();
 });

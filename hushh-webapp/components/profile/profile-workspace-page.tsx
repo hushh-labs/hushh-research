@@ -23,8 +23,8 @@ import { useDocumentFeedStream } from "@/lib/feed/use-document-feed-stream";
 import {
   Suspense,
   memo,
-  use,
   useCallback,
+  useContext,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -548,6 +548,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
   registerSteps,
   completeStep,
   reset,
+  pendingConsents,
   presentation = "route",
   paneLocation,
   panePresentation,
@@ -555,7 +556,10 @@ const ProfilePageContent = memo(function ProfilePageContent({
   nativeMenuOpen = false,
   onNativeMenuClose,
   closed,
-}: ProfilePageProps & { closed: boolean } & Pick<ReturnType<typeof useStepProgress>, "registerSteps" | "completeStep" | "reset">) {
+}: ProfilePageProps & {
+  closed: boolean;
+  pendingConsents: number | null;
+} & Pick<ReturnType<typeof useStepProgress>, "registerSteps" | "completeStep" | "reset">) {
   const [retainedConnectors, setRetainedConnectors] = useState<ConnectorsPanelPresentation>();
   const isPanePresentation = presentation !== "route";
   const [canShowPkmAgentLab, setCanShowPkmAgentLab] = useState(false);
@@ -592,7 +596,6 @@ const ProfilePageContent = memo(function ProfilePageContent({
   const voiceGetIdToken = useMemo(() => user?.getIdToken ? () => user.getIdToken() : null, [user]);
   const { personaState, refresh: refreshPersonaState } = usePersonaState();
   const { vaultKey, vaultOwnerToken, isVaultUnlocked, getVaultOwnerToken, lockVault } = useVault();
-  const pendingConsents = useConsentPendingSummaryCount();
 
   const [showVaultUnlock, setShowVaultUnlock] = useState(false);
 
@@ -5815,23 +5818,85 @@ export function CatchUpLater({ closed, children }: { closed: boolean; children: 
   return closed ? later : children;
 }
 
-export function ProfilePage(props: ProfilePageProps) {
+type StepProgressHandlers = Pick<
+  ReturnType<typeof useStepProgress>,
+  "registerSteps" | "completeStep" | "reset"
+>;
+
+const noopStepProgress: StepProgressHandlers = {
+  registerSteps: () => undefined,
+  completeStep: () => undefined,
+  reset: () => undefined,
+};
+
+function OpenStepProgressBridge({
+  handlersRef,
+}: {
+  handlersRef: { current: StepProgressHandlers };
+}) {
+  const { registerSteps, completeStep, reset } = useStepProgress();
+  useLayoutEffect(() => {
+    handlersRef.current = { registerSteps, completeStep, reset };
+  }, [handlersRef, registerSteps, completeStep, reset]);
+  return null;
+}
+
+function OpenPendingConsentsBridge({
+  onCount,
+}: {
+  onCount: (count: number | null) => void;
+}) {
+  const count = useConsentPendingSummaryCount();
+  useLayoutEffect(() => {
+    onCount(count);
+  }, [count, onCount]);
+  return null;
+}
+
+export const ProfilePage = memo(function ProfilePage(props: ProfilePageProps) {
   const active = useVoiceSurfaceActive();
   const closed = props.presentation === "pane"
     ? !active
     : props.presentation === "native-page" && !props.nativeMenuOpen;
-  const { registerSteps, completeStep, reset } = useStepProgress();
-  // Payment, consent and world model hooks each read Next navigation. Keep the
-  // same pane mounted while only subscribing to the live route when visible.
+  // React 19 lazy context propagation walks past nested shadowing providers inside
+  // a bailed-out memo subtree unless a wrapper subscribes to the outer contexts
+  // and stops propagation (`nextFiber = null`). Subscribing in this thin firewall
+  // shell while masking the provider values when closed guarantees that the heavy
+  // memoized ProfilePageContent subtree performs zero renders on route changes.
+  const liveLayoutRouter = useContext(LayoutRouterContext);
+  const liveNavigationPromises = useContext(NavigationPromisesContext);
+  const livePathname = useContext(PathnameContext);
+  const liveSearchParams = useContext(SearchParamsContext);
+  const stepProgressRef = useRef<StepProgressHandlers>(noopStepProgress);
+  const registerSteps = useCallback((total: number) => {
+    stepProgressRef.current.registerSteps(total);
+  }, []);
+  const completeStep = useCallback(() => {
+    stepProgressRef.current.completeStep();
+  }, []);
+  const reset = useCallback(() => {
+    stepProgressRef.current.reset();
+  }, []);
+  const [pendingConsents, setPendingConsents] = useState<number | null>(null);
+  // Payment, consent, step progress, and world model hooks each subscribe to
+  // live route or foreground-chat activity. Keep the closed pane mounted while
+  // only subscribing to live route and shell bridges when visible.
   return (
     <Suspense fallback={null}>
-      <LayoutRouterContext.Provider value={closed ? null : use(LayoutRouterContext)}>
-        <NavigationPromisesContext.Provider value={closed ? null : use(NavigationPromisesContext)}>
-          <PathnameContext.Provider value={closed ? ROUTES.HOME : use(PathnameContext)}>
-            <SearchParamsContext.Provider value={closed ? closedQuery : use(SearchParamsContext)}>
+      <LayoutRouterContext.Provider value={closed ? null : liveLayoutRouter}>
+        <NavigationPromisesContext.Provider value={closed ? null : liveNavigationPromises}>
+          <PathnameContext.Provider value={closed ? ROUTES.HOME : livePathname}>
+            <SearchParamsContext.Provider value={closed ? closedQuery : liveSearchParams}>
+              {!closed ? (
+                <>
+                  <OpenStepProgressBridge handlersRef={stepProgressRef} />
+                  <OpenPendingConsentsBridge onCount={setPendingConsents} />
+                </>
+              ) : null}
               <ProfilePageContent
                 {...props}
                 closed={closed}
+                pendingConsents={pendingConsents}
                 panePresentation={closed ? undefined : props.panePresentation}
                 onNativeMenuClose={closed ? undefined : props.onNativeMenuClose}
                 registerSteps={registerSteps}
@@ -5844,6 +5909,6 @@ export function ProfilePage(props: ProfilePageProps) {
       </LayoutRouterContext.Provider>
     </Suspense>
   );
-}
+});
 
 export default ProfilePage;

@@ -5,7 +5,7 @@
  * menu and never a redirect back to the route (which proxy.ts sends back here).
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useEffect, type ContextType, type ReactNode } from "react";
+import { memo, useEffect, type ContextType, type ReactNode } from "react";
 import * as navigation from "next/navigation";
 import { AppRouterContext, LayoutRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { PathnameContext, SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
@@ -113,7 +113,11 @@ import { WorldModelProvider } from "@/components/profile/world-model-provider";
 import { WorldModelResearchService } from "@/lib/services/world-model-research-service";
 import { WorldModelDecisionService } from "@/lib/services/world-model-decision-service";
 import { VaultService } from "@/lib/services/vault-service";
-import { StepProgressProvider } from "@/lib/progress/step-progress-context";
+import { StepProgressProvider, useStepProgress } from "@/lib/progress/step-progress-context";
+import {
+  beginForegroundChatPriority,
+  resetForegroundChatPriorityForTests,
+} from "@/lib/agent/foreground-chat-priority";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { ReferralService } from "@/lib/services/referral-service";
 import { AuthService } from "@/lib/services/auth-service";
@@ -144,6 +148,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetForegroundChatPriorityForTests();
   publishValidatedAuthSessionPrincipal(null);
   vi.restoreAllMocks();
 });
@@ -154,20 +159,44 @@ function activeScreen() {
   );
 }
 
-it("retains Profile across ten closed tab changes and opens on the current route", async () => {
+it("retains Profile across ten closed tab changes, foreground chat priority flips, and step-progress updates, and opens on the current route", async () => {
   const real = await vi.importActual<typeof navigation>("next/navigation");
   vi.spyOn(navigation, "useRouter").mockImplementation(real.useRouter);
   const profileRender = vi.spyOn(portrait, "useNativeProfilePortrait");
   const location = { panel: null, detail: null };
-  const page = <ProfilePage presentation="pane" paneLocation={location} />;
+  // Wrap ProfilePage behind a memoized shell (matching ProfilePane /
+  // RetainedProfilePaneSurface in production) to prove React 19 lazy context
+  // propagation never bypasses ProfilePage's shadowing providers into ProfilePageContent.
+  const MemoizedShell = memo(function MemoizedShell({ open }: { open: boolean }) {
+    return (
+      <VoiceSurfaceActivityBoundary active={open}>
+        <ProfilePage presentation="pane" paneLocation={location} />
+      </VoiceSurfaceActivityBoundary>
+    );
+  });
   const router = { ...nav.router, bfcacheId: "root" };
+  const triggerRef = { current: null as (() => void) | null };
+  function StepProgressDriver({ onReady }: { onReady: (fn: () => void) => void }) {
+    const { beginTask, endTask } = useStepProgress();
+    useEffect(() => {
+      onReady(() => {
+        beginTask("other-route", 1);
+        endTask("other-route");
+      });
+    }, [beginTask, endTask, onReady]);
+    return null;
+  }
+  const bindDriver = (fn: () => void) => {
+    triggerRef.current = fn;
+  };
   const frame = (path: string, open = false) => (
     <AppRouterContext.Provider value={router}>
       <LayoutRouterContext.Provider value={{ url: path, parentRenderTree: { data: { bfcacheId: 1 } } } as ContextType<typeof LayoutRouterContext>}>
         <PathnameContext.Provider value={path}>
           <SearchParamsContext.Provider value={new URLSearchParams(open ? "profile_pane=1" : "")}>
             <StepProgressProvider>
-              <VoiceSurfaceActivityBoundary active={open}>{page}</VoiceSurfaceActivityBoundary>
+              <StepProgressDriver onReady={bindDriver} />
+              <MemoizedShell open={open} />
             </StepProgressProvider>
           </SearchParamsContext.Provider>
         </PathnameContext.Provider>
@@ -180,12 +209,21 @@ it("retains Profile across ten closed tab changes and opens on the current route
   const row = within(activeScreen()!).getByText("Personal research");
   profileRender.mockClear();
   for (let i = 0; i < 10; i++) view.rerender(frame(i % 2 ? "/one/connect" : "/one/feed"));
+  let releaseChatPriority: (() => void) | null = null;
+  act(() => {
+    releaseChatPriority = beginForegroundChatPriority();
+  });
+  act(() => {
+    triggerRef.current?.();
+    releaseChatPriority?.();
+  });
   expect(profileRender).toHaveBeenCalledTimes(0);
   view.rerender(frame("/one/connect", true));
   expect(within(activeScreen()!).getByText("Personal research")).toBe(row);
   fireEvent.click(row);
   expect(window.location.pathname).toBe("/one/connect");
   expect(new URLSearchParams(window.location.search).get("profile_panel")).toBe("world-model");
+  view.unmount();
 });
 
 describe("Profile pane: Personal World Model", () => {

@@ -237,6 +237,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   active,
   leaving,
   drawn,
+  deferInertUnderDeck = false,
   resolveGlideDirection,
   baseStyle,
   scrollMode,
@@ -251,6 +252,8 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   leaving: boolean;
   /** Hidden, but kept drawn beside the screen. */
   drawn: boolean;
+  /** Hidden under a full-page route (e.g. Finance) after being the active tab. */
+  deferInertUnderDeck?: boolean;
   resolveGlideDirection: (paneId: PrimaryRetainedTabSlot) => "forward" | "back" | null;
   baseStyle: CSSProperties;
   scrollMode: "fullscreen-flow" | "standard";
@@ -388,16 +391,18 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   const parked = drawn && !painted;
   const sliding = leaving && !active;
   const offscreen = sliding || parked;
-  // Inert restyles the pane. Defer it until keyboard traversal needs it.
+  const deferInert = offscreen || deferInertUnderDeck;
+  // Inert restyles the pane (including when returning from a full-page route
+  // like Finance). Defer it until keyboard traversal needs it.
   const [stepsWithTab, setStepsWithTab] = useState(false);
   useLayoutEffect(() => {
-    if (!offscreen || stepsWithTab) return;
+    if (!deferInert || stepsWithTab) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Tab") flushSync(() => setStepsWithTab(true));
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [offscreen, stepsWithTab]);
+  }, [deferInert, stepsWithTab]);
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (painted || !content) return;
@@ -436,8 +441,8 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   const paneRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const focused = document.activeElement;
-    if (offscreen && focused instanceof HTMLElement && paneRef.current?.contains(focused)) focused.blur();
-  }, [offscreen]);
+    if (deferInert && focused instanceof HTMLElement && paneRef.current?.contains(focused)) focused.blur();
+  }, [deferInert]);
   const combinedStyle = useMemo<CSSProperties>(
     () => ({
       ...baseStyle,
@@ -464,8 +469,8 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
         className="flex flex-col flex-1 min-h-0"
         style={combinedStyle}
         hidden={!active}
-        inert={!active && (!offscreen || stepsWithTab)}
-        onFocusCapture={offscreen ? (event) => {
+        inert={!active && (!deferInert || stepsWithTab)}
+        onFocusCapture={deferInert ? (event) => {
           event.stopPropagation();
           (event.target as HTMLElement).blur();
         } : undefined}
@@ -681,14 +686,17 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
   const [swap, setSwap] = useState<{
     active: PrimaryRetainedTabSlot | null;
     leaving: PrimaryRetainedTabSlot | null;
-  }>({ active: activeSlot, leaving: null });
+    suspended: PrimaryRetainedTabSlot | null;
+  }>({ active: activeSlot, leaving: null, suspended: null });
   if (swap.active !== activeSlot) {
     setSwap({
       active: activeSlot,
       leaving: activeSlot && swap.active && tabsSlide() ? swap.active : null,
+      suspended: activeSlot === null ? (swap.active ?? swap.suspended) : null,
     });
   }
   const leavingSlot = swap.active === activeSlot ? swap.leaving : null;
+  const suspendedSlot = swap.active === activeSlot ? swap.suspended : null;
   // Under a full page nothing stays drawn, so going back draws one tab, not four.
   const [drawnSlots, setDrawnSlots] = useState<readonly PrimaryRetainedTabSlot[]>([]);
   if (activeSlot === null ? drawnSlots.length > 0 : tabsStayDrawn() && !drawnSlots.includes(activeSlot)) {
@@ -966,6 +974,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
             active={activeSlot === "chat"}
             leaving={leavingSlot === "chat"}
             drawn={drawnSlots.includes("chat")}
+            deferInertUnderDeck={activeSlot === null && suspendedSlot === "chat"}
             resolveGlideDirection={resolveGlideDirection}
             baseStyle={CHAT_SLOT_CONTAIN_STYLE}
             scrollMode="fullscreen-flow"
@@ -981,6 +990,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
             active={activeSlot === "dashboard"}
             leaving={leavingSlot === "dashboard"}
             drawn={drawnSlots.includes("dashboard")}
+            deferInertUnderDeck={activeSlot === null && suspendedSlot === "dashboard"}
             resolveGlideDirection={resolveGlideDirection}
             baseStyle={STANDARD_ONE_SLOT_STYLE}
             scrollMode="standard"
@@ -997,6 +1007,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
             active={activeSlot === "connect"}
             leaving={leavingSlot === "connect"}
             drawn={drawnSlots.includes("connect")}
+            deferInertUnderDeck={activeSlot === null && suspendedSlot === "connect"}
             resolveGlideDirection={resolveGlideDirection}
             baseStyle={STANDARD_ONE_SLOT_STYLE}
             scrollMode="standard"
@@ -1013,6 +1024,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
             active={activeSlot === "feed"}
             leaving={leavingSlot === "feed"}
             drawn={drawnSlots.includes("feed")}
+            deferInertUnderDeck={activeSlot === null && suspendedSlot === "feed"}
             resolveGlideDirection={resolveGlideDirection}
             baseStyle={STANDARD_ONE_SLOT_STYLE}
             scrollMode="standard"
