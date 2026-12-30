@@ -57,6 +57,9 @@ async def account(db, monkeypatch):
           TRUNCATE vault_key_wrappers, calendar_event_index, a_capability_runs, shared_history,
             personal_agent_registry;
         """)
+        await conn.execute(
+            "UPDATE actor_identity_cache SET display_name='Kept Name',custom_photo_url='data:old'"
+        )
         for number, uid in enumerate((OWNER, OTHER)):
             await conn.execute("INSERT INTO vault_key_wrappers VALUES($1,'passphrase')", uid)
             await conn.execute("INSERT INTO a_capability_runs VALUES($1,$2)", number, uid)
@@ -95,13 +98,16 @@ async def test_reset_leaves_only_the_sign_in_and_a_new_vault_to_create(account):
 
     async with account.pool.acquire() as conn:
         vault = await conn.fetchrow("SELECT * FROM vault_keys WHERE user_id=$1", OWNER)
-        phone = await conn.fetchrow(
-            "SELECT phone_number,phone_verified FROM actor_identity_cache WHERE user_id=$1", OWNER
+        sign_in = await conn.fetchrow(
+            """SELECT display_name,phone_number,phone_verified,custom_photo_url
+               FROM actor_identity_cache WHERE user_id=$1""",
+            OWNER,
         )
         tombstones = await conn.fetchval("SELECT count(*) FROM account_deletion_tombstones")
     assert vault["vault_status"] == "placeholder" and vault["vault_key_hash"] is None
     assert vault["setup_completed"] is False
-    assert tuple(phone) == (PHONE, True) and tombstones == 0
+    # Name and phone are the sign-in and stay; a photo added in the app is not.
+    assert tuple(sign_in) == ("Kept Name", PHONE, True, None) and tombstones == 0
     # The next vault must not wait behind a phone check the person already passed.
     state = VaultKeysService._serialize_user_entry(dict(vault))
     assert state["phoneMandateExempt"] is True and state["vaultStatus"] == "placeholder"

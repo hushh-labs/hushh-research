@@ -219,6 +219,20 @@ def blank_vault_row(
             conn.execute(statement, params)
 
 
+def clear_uploaded_photo(
+    conn: Any, user_id: str, *, column_exists: Callable[[Any, str, str], bool]
+) -> None:
+    """Remove the photo added in the app; it shares a row with the kept sign-in."""
+    if column_exists(conn, "actor_identity_cache", "custom_photo_url"):
+        conn.execute(
+            text(
+                "UPDATE actor_identity_cache SET custom_photo_url = NULL, updated_at = NOW() "
+                "WHERE user_id = :user_id"
+            ),
+            {"user_id": user_id},
+        )
+
+
 def assign_new_private_agent_identity(conn: Any, user_id: str) -> None:
     """Give a reset owner an agent address that has never held data.
 
