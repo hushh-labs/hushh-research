@@ -197,7 +197,7 @@ describe("native resumed-session privacy shield contract", () => {
     expect(controller).toContain('title.text = "Unable to restore the private view"');
     expect(controller).toContain("stack.isHidden = true");
     // The iOS cover is the launch screen; it never renders a loading state.
-    expect(controller).toContain('UIImage(named: "Splash")');
+    expect(controller).toContain('UIImage(named: "SplashMark")');
     expect(controller).not.toContain("Protecting private information");
     expect(controller).not.toContain("UIActivityIndicatorView");
     expect(controller).toContain("retry.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)");
@@ -297,7 +297,7 @@ describe("native resumed-session privacy shield contract", () => {
     expect(activity).not.toContain("setBackgroundResource(R.drawable.splash)");
     expect(launchSplash).toContain("@color/splash_background");
     expect(launchSplash).toContain('android:gravity="center"');
-    expect(launchSplash).toContain('android:src="@drawable/splash_mark"');
+    expect(launchSplash).toContain('android:drawable="@drawable/splash_mark"');
     expect(launchSplash).not.toContain('gravity="fill"');
     expect(lightSplashColors).toMatch(/name="splash_background">#[0-9A-Fa-f]{6}</);
     expect(darkSplashColors).toMatch(/name="splash_background">#[0-9A-Fa-f]{6}</);

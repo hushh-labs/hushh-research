@@ -11,7 +11,15 @@ import pytest
 
 import queue_combined_result as queue
 
+REAL_SOURCE_BRANCH = queue.source_branch
 BASE, FIRST, SECOND, HEAD1, HEAD2 = (letter * 40 for letter in "abcde")
+
+
+@pytest.fixture(autouse=True)
+def ordinary_landing(monkeypatch):
+    """Most cases here are ordinary, already routed PRs. The two rules have their own tests."""
+    monkeypatch.setattr(queue, "source_branch", lambda *_: "fix/ordinary")
+    monkeypatch.setattr(queue, "require_review_group", lambda _: None)
 
 
 def test_queue_read_recovers_502_but_latest_failed_attempt_still_refuses():
@@ -256,6 +264,46 @@ def test_maintainer_self_landing_keeps_protected_owner_approval_separate(branch,
          patch.object(queue, "api", return_value=[]):
         with pytest.raises(queue.Refused, match="current review"):
             queue.authorize("hushh-labs/hushh-research", branch, BASE, included(), policy=policy)
+
+
+@pytest.mark.parametrize("branch,source,requester,allowed", [
+    ("uat", "hotfix/uat-login", "parthmawai", False),
+    ("uat", "uat-hotfix/login", "parthmawai", False),
+    ("uat", "fix/uat-hotfix-login", "parthmawai", False),
+    ("uat", "hotfix/uat-login", "ankitkumarsingh1702", True),
+    ("uat", "train/26.12.9", "parthmawai", True),
+    ("dev", "hotfix/uat-login", "parthmawai", True),
+])
+def test_only_pipeline_editors_land_an_urgent_uat_hotfix(monkeypatch, branch, source, requester, allowed):
+    """Guards hotfix authority: an ordinary maintainer cannot land one, even with an owner's approval."""
+    base_policy = queue._module("verify-pr-base-policy.py", "hotfix_prefix_owner")
+    assert queue.URGENT_UAT_HOTFIX_PREFIXES == base_policy.URGENT_UAT_HOTFIX_PREFIXES
+    monkeypatch.setattr(queue, "source_branch", REAL_SOURCE_BRANCH)
+    policy = null_review_policy()
+    policy["pr_train" if branch == "dev" else "uat_merge"]["review_bypass_users"] = ["parthmawai"]
+    row = entry(1, HEAD1, requester)
+    row["pullRequest"].update(author={"login": requester}, reviewDecision="APPROVED", baseRefName=branch)
+    included = queue.members(BASE, FIRST, [row], branch, parents)
+    review = [{"id": 1, "user": {"login": "kushaltrivedi5"}, "state": "APPROVED", "commit_id": HEAD1}]
+
+    def read(path):
+        return {"head": {"sha": HEAD1, "ref": source}} if path.endswith("/pulls/1") else review
+    with patch.object(queue, "git", return_value="hushh-webapp/app/page.tsx"), patch.object(queue, "api", side_effect=read):
+        def land():
+            return queue.authorize("hushh-labs/hushh-research", branch, BASE, included, policy=policy)
+        if allowed:
+            assert "source_branch" not in land()[0]
+        else:
+            with pytest.raises(queue.Refused, match="Only pipeline editors"):
+                land()
+
+
+def test_unreadable_uat_source_branch_refuses():
+    """Guards hotfix authority when GitHub returns another head or no branch name."""
+    for head in ({"sha": HEAD2, "ref": "fix/x"}, {"sha": HEAD1, "ref": None}, None):
+        with patch.object(queue, "api", return_value={"head": head}):
+            with pytest.raises(queue.Refused, match="source branch"):
+                REAL_SOURCE_BRANCH("hushh-labs/hushh-research", {"number": 1, "head": HEAD1})
 
 
 def test_dev_authority_is_read_from_the_exact_current_main_revision():

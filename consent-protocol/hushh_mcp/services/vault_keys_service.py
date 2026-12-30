@@ -49,7 +49,7 @@ INITIAL_CONTACTS_COLUMNS = {
 
 # Only insertions can opt into the single-question greeting. The two
 # retired questions are already skipped, including for older clients.
-_FIRST_CHAT = json.dumps(
+FIRST_CHAT_ONBOARDING = json.dumps(
     normalize_one_chat_onboarding(
         {"version": 1, "firstChat": True, "status": "in_progress", "skipped": ["focus", "tone"]}
     )
@@ -395,6 +395,9 @@ class VaultKeysService:
         return await run_in_threadpool(self._ensure_user_entry_sync, user_id)
 
     def _ensure_user_entry_sync(self, user_id: str) -> Dict[str, Any]:
+        return self._serialize_user_entry(self._ensure_user_row_sync(user_id))
+
+    def _ensure_user_row_sync(self, user_id: str) -> Dict[str, Any]:
         """
         Ensure a vault_keys row exists for authenticated user presence tracking.
 
@@ -423,7 +426,7 @@ class VaultKeysService:
                 # Only a newly inserted account has an authoritative incomplete
                 # root setup fact. Never backfill legacy nullable rows.
                 "setup_completed": False,
-                "one_chat_onboarding": _FIRST_CHAT,
+                "one_chat_onboarding": FIRST_CHAT_ONBOARDING,
                 "vault_key_hash": None,
                 "primary_method": "passphrase",
                 "primary_wrapper_id": "default",
@@ -462,10 +465,8 @@ class VaultKeysService:
                 )
                 if not existing_response.data:
                     raise RuntimeError("Failed to ensure user entry in vault_keys")
-                row = existing_response.data[0]
-                return self._serialize_user_entry(row)
-            row = insert_result.data[0]
-            return self._serialize_user_entry(row)
+                return existing_response.data[0]
+            return insert_result.data[0]
 
         current = existing_response.data[0]
         current_first_login = (
@@ -482,7 +483,7 @@ class VaultKeysService:
             db.table("vault_keys").update(update_payload).eq("user_id", user_id_clean).execute()
         )
         if update_response.data:
-            return self._serialize_user_entry(update_response.data[0])
+            return update_response.data[0]
 
         refreshed = (
             db.table("vault_keys")
@@ -493,7 +494,7 @@ class VaultKeysService:
         )
         if not refreshed.data:
             raise RuntimeError("Failed to refresh user entry in vault_keys")
-        return self._serialize_user_entry(refreshed.data[0])
+        return refreshed.data[0]
 
     async def read_setup_capability_ids(self, user_id: str) -> list[str]:
         """Observe setup without ensuring an account or recording a sign-in."""
@@ -631,7 +632,8 @@ class VaultKeysService:
                 raise ValueError(
                     "initial contacts unavailable in offline schema; regenerate the offline schema"
                 )
-        current = self._ensure_user_entry_sync(user_id)
+        row = self._ensure_user_row_sync(user_id)
+        current = self._serialize_user_entry(row)
         user_id_clean = (user_id or "").strip()
         if not user_id_clean:
             raise ValueError("userId is required")
@@ -833,9 +835,8 @@ class VaultKeysService:
                 else update_query.eq("setup_completed", False)
             )
         if "one_chat_onboarding" in update_payload:
-            update_query = update_query.eq(
-                "one_chat_onboarding", json.dumps(current["oneChatOnboarding"])
-            )
+            # Compare the exact TEXT read, including formatting lost during normalization.
+            update_query = update_query.eq("one_chat_onboarding", row["one_chat_onboarding"])
         if enroll_initial_contacts:
             update_query = update_query.eq("setup_completed", False).is_(
                 "initial_contacts_welcome_acknowledged", None
@@ -1303,7 +1304,7 @@ class VaultKeysService:
         now_ms = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
 
         key_data = {
-            "first_chat": _FIRST_CHAT,
+            "first_chat": FIRST_CHAT_ONBOARDING,
             "user_id": user_id_clean,
             "vault_status": "active",
             "vault_key_hash": vault_key_hash_clean,

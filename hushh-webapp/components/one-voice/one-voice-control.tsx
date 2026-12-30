@@ -42,6 +42,7 @@ import {
   AgentBarSurface,
   useRetainedAgentBarFrame,
 } from "@/components/agent/agent-bar-surface";
+import { SiriVoiceNotice } from "@/components/agent/siri-voice-notice";
 import { useAgentDockSurface } from "@/components/agent/agent-dock";
 import { useNativeDockPort } from "@/components/agent/native-dock-port";
 import { useAuth } from "@/hooks/use-auth";
@@ -435,6 +436,7 @@ export function OneVoiceControl({
           BOTTOM_CHROME_COLUMN_CLASSNAME,
         )}
       >
+        {voiceExtrasVisible && <SiriVoiceNotice />}
         {micConsentPending && voiceExtrasVisible ? (
           <div
             role="dialog"

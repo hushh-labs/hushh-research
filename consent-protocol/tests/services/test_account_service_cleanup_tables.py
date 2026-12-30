@@ -1071,7 +1071,7 @@ async def test_reset_account_clears_data_but_keeps_account_spine(monkeypatch):
     assert "UPDATE actor_profiles" in executed_sql
     assert "UPDATE runtime_persona_state" in executed_sql
     assert "UPDATE vault_keys" in executed_sql
-    assert "setup_completed = NULL" in executed_sql
+    assert "setup_completed = FALSE" in executed_sql
     assert "one_runtime_setup_choice = NULL" in executed_sql
     assert "one_hosting_choice = NULL" in executed_sql
     assert "contact_discoverable = FALSE" in executed_sql

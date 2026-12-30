@@ -8,11 +8,8 @@ export const AGENT_CONVERSATION_READY_EVENT = "hushh:agent-conversation-ready";
 /**
  * An explicit STOP, not the toggle.
  *
- * `requestAgentConversation` asks the owner to toggle, which starts a session
- * when none is running and no-ops during the window where the mic lease is
- * held but the transport is not live yet. Neither is what a caller means when
- * it needs a live One session to end, so the broker carries its own verb. The
- * caller still owns no audio: this is the same window-event shape.
+ * An on-screen request toggles. A wordless Siri request only starts or keeps
+ * capture. Callers that need to end a session use the explicit stop event.
  */
 export const AGENT_CONVERSATION_STOP_EVENT = "hushh:agent-conversation-stop";
 export const AGENT_CONVERSATION_OUTCOME_EVENT =
@@ -37,6 +34,7 @@ export type AgentConversationOutcome = {
   source: AgentConversationRequestSource;
   requestId: string;
   outcome: "accepted" | "failed";
+  reason?: "busy" | "muted" | "shown";
 };
 
 export type AgentConversationCancellation = {

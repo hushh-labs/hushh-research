@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,10 +6,6 @@ import path from "node:path";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
 
 const WEBAPP_ROOT = path.resolve(__dirname, "..");
-const PROFILE_PANE_SOURCE = path.join(
-  WEBAPP_ROOT,
-  "components/app-ui/profile-pane.tsx",
-);
 const GLOBAL_CSS_SOURCE = path.join(WEBAPP_ROOT, "app/globals.css");
 const CLOSE_RIGHT = "max(1rem, env(safe-area-inset-right, 0px))";
 const CLOSE_POSITION_CLASSNAME =
@@ -461,7 +457,7 @@ test.describe("Profile pane custom close layout", () => {
     await page.setContent(`<style>
       :root { --native-overlay-top: 116px; --native-overlay-bottom: 149px; }
       section { position: fixed; inset: 0; }
-      ${globals.slice(start, end).replace(/env\(safe-area-inset-(top|bottom|left|right), 0px\)/g, (_, edge: string) => `${edge === "top" ? 20 : edge === "bottom" ? 28 : 12}px`)}
+      ${globals.slice(start, end).replace(/env\(safe-area-inset-(top|bottom|left|right), 0px\)/g, (_, edge: string) => `${edge === "top" ? 20 : edge === "bottom" ? 28 : 24}px`)}
     </style>
     <section id="profile" class="profile-pane-sheet" data-testid="profile-pane" data-slot="sheet-content" data-sheet-side="right">
       <header class="profile-pane-header" data-slot="sheet-header"></header>
@@ -489,31 +485,40 @@ test.describe("Profile pane custom close layout", () => {
       const content = await page.evaluate(() => ({
         profileTop: parseFloat(getComputedStyle(document.querySelector(".profile-pane-header")!).paddingTop),
         closeTop: parseFloat(getComputedStyle(document.querySelector(".profile-pane-close")!).top),
+        closeGap: innerWidth - document.querySelector(".profile-pane-close")!.getBoundingClientRect().right,
         historyTop: parseFloat(getComputedStyle(document.querySelector("aside")!).paddingTop),
         historyBottom: parseFloat(getComputedStyle(document.querySelector("aside")!).paddingBottom),
       }));
       const legacy = mode.classes === "native-reserved-chrome";
       expect(content.profileTop).toBe(legacy ? 16 : 36);
-      expect(content.closeTop).toBe(legacy ? 16 : 37);
-      expect(content.historyTop).toBe(legacy ? 0 : 20);
+      expect(content.closeTop).toBe(legacy ? 16 : 28);
+      if (!legacy) expect(content.closeGap).toBeCloseTo(24, 0);
+      expect(content.historyTop).toBe(0);
       expect(content.historyBottom).toBe(legacy ? 0 : 28);
     }
   });
 
-  test("keeps touch Profile full-height and the desktop card inset", async ({
+  function paneStyles(css: string) {
+    const width = css.match(/--app-side-pane-max-width:\s*[^;]+;/)?.[0];
+    const start = css.indexOf('/*\n * Profile pane: a bounded liquid-glass card');
+    const end = css.indexOf('html[data-mark-profile-home]', start);
+    expect(width).toBeDefined();
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return `:root { ${width} }\n${css.slice(start, end)}`;
+  }
+
+  test("keeps Profile flush and full-height with a bounded desktop width", async ({
     browser,
   }) => {
     const context = await browser.newContext();
     const page = await context.newPage();
     try {
     const css = fs.readFileSync(GLOBAL_CSS_SOURCE, "utf8");
-    const start = css.indexOf('/*\n * Profile pane: a bounded liquid-glass card');
-    const end = css.indexOf('html:has(.profile-home-screen', start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
     const mobileStart = css.indexOf("/* Profile is a full mobile surface");
     const mobileEnd = css.indexOf("/* Opt-in stationary chrome:", mobileStart);
-    expect(mobileStart).toBeGreaterThan(end);
+    expect(mobileStart).toBeGreaterThan(-1);
+    expect(mobileEnd).toBeGreaterThan(mobileStart);
     const mobileRules = css.slice(mobileStart, mobileEnd);
 
     await page.setContent(`<!doctype html><html><head><style>
@@ -521,7 +526,7 @@ test.describe("Profile pane custom close layout", () => {
       body { margin: 0; }
       .profile-pane-sheet { position: fixed; top: 0; right: 0; bottom: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
       .profile-pane-scroll-root { overflow-y: auto; min-height: 0; flex: 1; }
-      ${css.slice(start, end)}
+      ${paneStyles(css)}
     </style><style id="mobile-profile-geometry">${mobileRules}</style></head><body>
       <section class="profile-pane-sheet" data-slot="sheet-content">
         <header class="profile-pane-header">Profile</header>
@@ -531,8 +536,8 @@ test.describe("Profile pane custom close layout", () => {
     </body></html>`);
 
     for (const size of [
-      { width: 390, height: 844, gutter: 0, cardHeight: 844 },
-      { width: 1280, height: 900, gutter: 8, cardHeight: 884 },
+      { width: 390, height: 844, paneWidth: 390, radius: "0px" },
+      { width: 1280, height: 900, paneWidth: 460, radius: "12px" },
     ]) {
       await page.setViewportSize({ width: size.width, height: size.height });
       const geometry = await page.locator(".profile-pane-sheet").evaluate((panel) => {
@@ -545,42 +550,41 @@ test.describe("Profile pane custom close layout", () => {
           bottom: window.innerHeight - bounds.bottom,
           width: bounds.width,
           height: bounds.height,
-          radius: getComputedStyle(panel).borderTopRightRadius,
+          radius: getComputedStyle(panel).borderTopLeftRadius,
+          edgeRadius: getComputedStyle(panel).borderTopRightRadius,
           canScroll: scroll.scrollHeight > scroll.clientHeight,
           closeRightGap: bounds.right - close.getBoundingClientRect().right,
         };
       });
-      expect(geometry.top).toBeGreaterThanOrEqual(size.gutter - 1);
-      expect(geometry.right).toBeCloseTo(size.gutter, 0);
-      expect(geometry.bottom).toBeGreaterThanOrEqual(size.gutter - 1);
-      expect(geometry.width).toBeCloseTo(size.gutter === 0 ? size.width : 430, 0);
-      expect(geometry.height).toBeCloseTo(size.cardHeight, 0);
-      expect(geometry.radius).toBe(size.gutter === 0 ? "0px" : "25px");
+      expect(geometry.top).toBeCloseTo(0, 0);
+      expect(geometry.right).toBeCloseTo(0, 0);
+      expect(geometry.bottom).toBeCloseTo(0, 0);
+      expect(geometry.width).toBeCloseTo(size.paneWidth, 0);
+      expect(geometry.height).toBeCloseTo(size.height, 0);
+      expect(geometry.radius).toBe(size.radius);
+      expect(geometry.edgeRadius).toBe("0px");
       expect(geometry.canScroll).toBe(true);
       expect(geometry.closeRightGap).toBeCloseTo(16, 0);
     }
-    // Negative control: removing the mobile policy reproduces the actual
-    // shortened, inset phone pane; the old recipe must not pass this contract.
-    await page.setViewportSize({ width: 390, height: 844 });
     await page.locator("#mobile-profile-geometry").evaluate(node => node.remove());
-    const broken = await page.locator(".profile-pane-sheet").boundingBox();
-    expect(broken?.height).toBeLessThan(844);
-    expect(broken?.width).toBeLessThan(390);
     const touchContext = await browser.newContext({ hasTouch: true });
     try {
       const touchPage = await touchContext.newPage();
       await touchPage.setContent(await page.content());
+      await touchPage.setViewportSize({ width: 844, height: 390 });
+      const withoutMobile = await touchPage.locator(".profile-pane-sheet").boundingBox();
+      expect(withoutMobile?.width).toBeCloseTo(460, 0);
       await touchPage.addStyleTag({ content: mobileRules });
       for (const size of [
-        { width: 844, height: 390, gutter: 0 },
-        { width: 1194, height: 834, gutter: 8 },
+        { width: 844, height: 390, paneWidth: 844 },
+        { width: 1194, height: 834, paneWidth: 460 },
       ]) {
         await touchPage.setViewportSize(size);
         const bounds = await touchPage.locator(".profile-pane-sheet").boundingBox();
         expect(bounds?.y).toBeCloseTo(0, 0);
         expect(bounds?.height).toBeCloseTo(size.height, 0);
-        expect(bounds?.width).toBeCloseTo(size.gutter === 0 ? size.width : 430, 0);
-        expect(size.width - (bounds!.x + bounds!.width)).toBeCloseTo(size.gutter, 0);
+        expect(bounds?.width).toBeCloseTo(size.paneWidth, 0);
+        expect(size.width - (bounds!.x + bounds!.width)).toBeCloseTo(0, 0);
       }
     } finally { await touchContext.close(); }
     } finally { await context.close(); }
@@ -588,12 +592,8 @@ test.describe("Profile pane custom close layout", () => {
 
   test("keeps inner tabs centered and readable in the inset card", async ({ page }) => {
     const css = fs.readFileSync(GLOBAL_CSS_SOURCE, "utf8");
-    const paneStart = css.indexOf('/*\n * Profile pane: a bounded liquid-glass card');
-    const paneEnd = css.indexOf('html:has(.profile-home-screen', paneStart);
     const typeStart = css.indexOf('/* Base-layer important type rules');
-    expect(paneStart).toBeGreaterThan(-1);
-    expect(paneEnd).toBeGreaterThan(paneStart);
-    expect(typeStart).toBeGreaterThan(paneEnd);
+    expect(typeStart).toBeGreaterThan(-1);
 
     await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>
       *, *::before, *::after { box-sizing: border-box; }
@@ -603,7 +603,7 @@ test.describe("Profile pane custom close layout", () => {
       .profile-pane-sheet { position: fixed; display: flex; flex-direction: column; }
       .profile-pane-scroll-root { min-height: 0; flex: 1; overflow-y: auto; }
       .app-page-shell { width: 100%; }
-      ${css.slice(paneStart, paneEnd)}
+      ${paneStyles(css)}
       ${css.slice(typeStart)}
     </style></head><body>
       <section class="profile-pane-sheet" data-slot="sheet-content">
@@ -624,7 +624,7 @@ test.describe("Profile pane custom close layout", () => {
       </section>
     </body></html>`);
 
-    for (const [width, inset] of [[320, 12], [1280, 28]] as const) {
+    for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 844 });
       const geometry = await page.evaluate(() => {
         const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
@@ -647,26 +647,13 @@ test.describe("Profile pane custom close layout", () => {
       });
       expect(geometry.titleOffset).toBeLessThanOrEqual(1);
       expect(geometry.controlsSeparated).toBe(true);
-      expect(geometry.inset).toBeCloseTo(inset, 0);
-      expect(geometry.radius).toBe("17px");
-      expect(geometry.headingSize).toBe("10px");
-      expect(geometry.titleSize).toBe("13px");
+      expect(geometry.inset).toBeCloseTo(20, 0);
+      expect(geometry.radius).toBe("16px");
+      expect(geometry.headingSize).toBe("11px");
+      expect(geometry.titleSize).toBe("14px");
       expect(geometry.descriptionSize).toBe("12px");
       expect(geometry.overflows).toBe(false);
     }
-  });
-
-  test("keeps the right-safe-area declaration on the owning Close slot", () => {
-    const source = fs.readFileSync(PROFILE_PANE_SOURCE, "utf8");
-    const closeMarkup = source.match(/<NativeChatChrome\s+kind="close"[\s\S]*?<\/NativeChatChrome>/)?.[0];
-
-    expect(closeMarkup).toBeDefined();
-    expect(closeMarkup).toContain(
-      `style={{ right: "${CLOSE_RIGHT}" }}`,
-    );
-    expect(closeMarkup).toContain(CLOSE_POSITION_CLASSNAME);
-    expect(closeMarkup).not.toContain("right-[max(");
-    expect(closeMarkup).not.toMatch(/(?:^|["\s])(?:left|inset)(?:-|["\s])/);
   });
 
   for (const layout of [

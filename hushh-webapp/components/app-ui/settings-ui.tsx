@@ -399,6 +399,7 @@ export function SettingsGroup({
     >
       {eyebrow || title || titleControl || description || titleAction ? (
         <div
+          data-settings-group-header=""
           className={cn(
             "flex items-start justify-between gap-3 px-1",
             resolvedDensity === "compact" ? "mb-1.5 mt-4" : "mb-2 mt-7",

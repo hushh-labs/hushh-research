@@ -7,6 +7,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -958,6 +959,131 @@ def cmd_show_open_work(args: argparse.Namespace) -> None:
     print(json.dumps(filtered, indent=2))
 
 
+# Activation requires review of the calibration results.
+ESTIMATE_GATE = {"enabled": False, "from": dt.date(2027, 1, 12), "kinds": {"epic", "release"}}
+
+
+def estimate_fields(body: str) -> dict[str, str]:
+    fields = {}
+    pending = None
+    aliases = {
+        "most likely to break it": "breaker",
+        "most likely breaker": "breaker",
+        "likely breaker": "breaker",
+        "most likely cause of delay": "breaker",
+        "based on": "history",
+        "history used": "history",
+    }
+    for raw in body.splitlines():
+        line = raw.strip().lstrip("#- ").replace("*", "").strip()
+        if not line:
+            continue
+        if re.match(r"^(?:status: *)?scope changed\b", line, re.I):
+            fields["changed"] = "yes"
+            pending = None
+            continue
+        name, sep, value = line.partition(":")
+        key = name.partition("(")[0].strip().lower()
+        key = aliases.get(key, key)
+        if key in {"best case", "worst case", "breaker", "history", "actual finish"}:
+            if "changed" in fields and key == "best case":
+                fields.clear()
+            pending = key
+            fields[key] = ""
+            line = value.strip()
+        elif raw.lstrip().startswith("#") or (sep and not line[0].isdigit()):
+            pending = None
+        if pending and line:
+            if line.lower().strip("_") not in {"no response", "tbd", "n/a", "unknown"}:
+                fields[pending] = line
+            pending = None
+    return fields
+
+
+def estimate_date(value: str) -> dt.date | dt.datetime | None:
+    try:
+        if len(value) == 10:
+            return dt.date.fromisoformat(value)
+        stamp = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if stamp.tzinfo:
+            return stamp.astimezone(dt.timezone.utc)
+    except ValueError:
+        pass
+    return None
+
+
+def cmd_estimate_reminders(args: argparse.Namespace) -> None:
+    """Read an offline issue export. Append only normalized, closed outcomes."""
+    try:
+        with open(args.issues, encoding="utf-8") as stream:
+            issues = json.load(stream)
+        if not isinstance(issues, list):
+            raise ValueError
+        seen = set()
+        if args.log and os.path.exists(args.log):
+            with open(args.log, encoding="utf-8") as stream:
+                seen.update(line.strip() for line in stream)
+        for issue in issues:
+            if not isinstance(issue, dict) or type(issue.get("number")) is not int or "pull_request" in issue:
+                continue
+            labels = issue.get("labels")
+            kinds = {
+                str(item.get("name") if isinstance(item, dict) else item).lower()
+                for item in (labels if isinstance(labels, list) else [])
+            }
+            title = str(issue.get("title", ""))
+            match = re.match(r"^\s*\[?(epic|plan|task|release|hotfix)\b", title, re.I)
+            if match:
+                kinds.add(match[1].lower())
+            if "hotfix" in kinds or re.search(r"\[hotfix\]", title, re.I):
+                continue
+            if not kinds & {"epic", "plan", "task", "release", "enhancement"}:
+                continue
+            number = issue["number"]
+            fields = estimate_fields(str(issue.get("body") or ""))
+            missing = [key for key in ("best case", "worst case", "breaker") if not fields.get(key)]
+            if "changed" in fields:
+                missing = ["new estimate after scope change"]
+            if missing:
+                print(f"#{number} estimate reminder: {', '.join(missing)}")
+            if str(issue.get("state")).lower() != "closed":
+                continue
+            history = fields.get("history", "")
+            count = re.search(
+                r"(?:\b\d+ of |\bn\s*=\s*|(?<![\d/])\d+/)(\d+)\b(?!/)|\b(\d+)\s+runs?\b",
+                history, re.I,
+            )
+            runs = 0 if history.lower().startswith("no history") else None
+            if count:
+                runs = int(count[1] or count[2])
+            promise = estimate_date(fields.get("worst case", ""))
+            closed = issue.get("closedAt") or issue.get("closed_at")
+            actual = estimate_date(fields.get("actual finish") or str(closed))
+            held = None
+            if promise and actual and "changed" not in fields:
+                if not isinstance(promise, dt.datetime):
+                    held = (actual.date() if isinstance(actual, dt.datetime) else actual) <= promise
+                elif isinstance(actual, dt.datetime):
+                    held = actual <= promise
+            record = json.dumps({
+                "issue": number,
+                "promise": promise.isoformat() if promise else None,
+                "actual_finish": actual.isoformat() if actual else None,
+                "worst_held": held,
+                "runs": runs,
+                "scope_changed": "changed" in fields,
+            })
+            if args.log:
+                if record not in seen:
+                    with open(args.log, "a", encoding="utf-8") as stream:
+                        print(record, file=stream)
+                    seen.add(record)
+            else:
+                print(record)
+    except (OSError, ValueError, TypeError, RecursionError):
+        print("Estimate reminder could not read the export or record results.", file=sys.stderr)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Hussh GitHub board helper (profile-aware)")
     parser.add_argument(
@@ -967,6 +1093,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Board profile to operate on (default: action-items / project 79; historical read-only: engineering-core / project 73)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    reminders = sub.add_parser("estimate-reminders", help="Check estimates offline without blocking")
+    reminders.add_argument("issues", help="Issue JSON array with number, title, labels, body, state and closedAt. Use ISO dates or timestamps with offsets in estimates.")
+    reminders.add_argument("--log", help="Append closed outcomes as JSON lines instead of printing them")
+    reminders.set_defaults(func=cmd_estimate_reminders)
 
     summary = sub.add_parser("summary")
     summary.add_argument("--from", dest="date_from", required=True)

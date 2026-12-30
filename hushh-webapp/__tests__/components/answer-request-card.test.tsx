@@ -161,6 +161,8 @@ it("offers a primary refresh and a dismiss action for a closed Consent request",
 });
 
 it.each(["auth", "vault"])("retires a held Messages refresh on %s events without a parent render", async boundary => {
+  // The memory service keeps one listener of its own for the life of the app.
+  const before = [m.authListeners.size, m.vaultListeners.size];
   const state = { role: "owner", requestStatus: "answered", question: "Fixture question" };
   m.state.mockResolvedValue(state);
   const view = render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
@@ -179,8 +181,7 @@ it.each(["auth", "vault"])("retires a held Messages refresh on %s events without
   fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
   expect(await screen.findByText("Up to date.")).toBeVisible();
   view.unmount();
-  expect(m.authListeners.size).toBe(0);
-  expect(m.vaultListeners.size).toBe(0);
+  expect([m.authListeners.size, m.vaultListeners.size]).toEqual(before);
 });
 
 it("does not call an owner inbox failure a successful Messages refresh", async () => {

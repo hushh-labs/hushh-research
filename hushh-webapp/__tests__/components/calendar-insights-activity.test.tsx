@@ -110,8 +110,9 @@ describe("Calendar Insights page", () => {
     workspace();
     expect(await screen.findByText("Weekly review")).toBeVisible();
     // The banner headline comes first; the page's own sections follow unchanged.
-    expect(screen.getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual(["0 tasks for you", "Past meetings"]);
-    expect(screen.getByRole("button", { name: "0 tasks for you" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual(["No open tasks", "Past meetings"]);
+    expect(screen.getByText("Nothing due today")).toBeVisible();
+    expect(screen.getByRole("button", { name: "No open tasks" })).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.getByRole("combobox", { name: "Tasks period" })).toHaveTextContent("This week");
     expect(screen.getByRole("button", { name: /^Notes,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^Recordings,/ })).toBeVisible();
@@ -217,7 +218,7 @@ describe("Calendar Insights page", () => {
     await new Promise(resolve => setTimeout(resolve, 1_600));
     // Two calendars, each read once for activity and once for history. "Slow down" is left for Retry.
     const first = 4;
-    if (retried) expect(mocks.read.mock.calls.length).toBeGreaterThan(first);
+    if (retried) await waitFor(() => expect(mocks.read.mock.calls.length).toBeGreaterThan(first));
     else expect(mocks.read).toHaveBeenCalledTimes(first);
   });
 

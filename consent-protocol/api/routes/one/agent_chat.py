@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
 from api.middlewares.chat_key import CHAT_KEY_REQUIRED_DETAIL, log_chat_key_refusal
+from api.middlewares.rate_limit import admit_chat_turn
 from api.routes.one.agent_context import sanitize_agent_context
 from api.routes.one.command_proposals import require_pod_process
 from api.utils.firebase_auth import verify_firebase_bearer
@@ -500,6 +501,8 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
                     "code": "CHAT_CONVERSATION_RETIRED",
                 },
             )
+    if user_id:
+        await admit_chat_turn(user_id, input_data.thread_id or "")
     account_contract = forwarded.pop("accountContextContract", None)
     account_enabled = bool(
         token and user_id and type(account_contract) is int and account_contract == 1

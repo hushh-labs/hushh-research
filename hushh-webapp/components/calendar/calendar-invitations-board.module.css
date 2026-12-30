@@ -94,7 +94,6 @@
 .outcome > span { color: var(--iv-muted); font-size: var(--one-type-body-size); }
 .replyState { display: inline-flex; align-items: center; gap: .4rem; }
 .replyState svg { color: var(--iv-link); }
-.outcome .accept { border-color: var(--iv-action); background: var(--iv-action); color: var(--iv-on-action); }
 
 /* Compare times */
 .compare { margin: 0 var(--iv-inset); padding: 0; border-block-start: 1px solid var(--iv-line); }
@@ -149,6 +148,7 @@
 .primary { min-height: 44px; padding: .5rem 1.1rem; border: 1px solid var(--iv-action); border-radius: 9px; background: var(--iv-action); color: var(--iv-on-action); font-size: var(--one-type-label-size); font-weight: 600; }
 .primary:disabled { opacity: .6; }
 .replyFooter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .625rem; width: 100%; }
+.replyFooter .link { justify-content: center; }
 .replyFooter .primary { padding-inline: .5rem; text-wrap: balance; }
 .sheetFooter .link { min-height: 44px; padding: 0 .4rem; }
 /* The send is the last thing on the sheet, across its width. */
@@ -345,7 +345,8 @@
 .offerCopy {
   display: grid;
   gap: 1px;
-  max-width: 11.5rem;
+  /* Keep the offer aligned as each attendee's availability arrives. */
+  width: 11.5rem;
   min-width: 0;
 }
 .offerBtn {

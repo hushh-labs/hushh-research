@@ -100,7 +100,11 @@ def test_the_clock_starts_when_the_request_arrives(caplog):
     (line,) = _lines(caplog)
     for measured in ("pre_stream_ms", "session_ms", "elapsed_ms"):
         assert int(_value(line, measured)) >= 200
-    assert int(_value(line, "session_other_ms")) < 200  # the wait is named once
+    # Only the time after stream creation can be unaccounted session time.
+    # A pause there must not cause us to charge the pre-stream wait twice.
+    session = int(_value(line, "session_ms"))
+    pre_stream = int(_value(line, "pre_stream_ms"))
+    assert int(_value(line, "session_other_ms")) == max(0, session - pre_stream)
 
 
 def test_a_turn_without_a_request_starts_its_own_clock(caplog):

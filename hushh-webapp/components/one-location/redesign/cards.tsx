@@ -764,8 +764,20 @@ export function SharedWithMeCard({
       {canOpenMap || onRemove ? (
         <div
           data-testid="shared-location-card-actions"
-          className="mt-1 flex min-w-0 flex-row flex-wrap items-center gap-1 border-t border-[color:var(--app-separator)] px-3 py-1 sm:mt-1.5 sm:px-3.5"
+          className="mt-1 flex min-w-0 flex-row flex-wrap items-center justify-end gap-1 border-t border-[color:var(--app-separator)] px-3 py-1 sm:mt-1.5 sm:px-3.5"
         >
+          {onRemove ? (
+            <button data-location-type-role="utility-action"
+              type="button"
+              onClick={onRemove}
+              disabled={removeBusy}
+              aria-label={`Remove ${name} from Shared with me`}
+              className="inline-flex min-h-11 items-center justify-center rounded-[11px] px-2.5 text-[13px] font-medium text-[color:var(--app-destructive)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+            >
+              <X className="mr-1.5 h-4 w-4" aria-hidden="true" />
+              {removeBusy ? "Stopping…" : "Stop viewing"}
+            </button>
+          ) : null}
           {canOpenMap ? (
             <Button data-location-type-role="utility-action"
               asChild
@@ -784,18 +796,6 @@ export function SharedWithMeCard({
                 <ExternalLink className="ml-1.5 h-3.5 w-3.5" aria-hidden="true" />
               </a>
             </Button>
-          ) : null}
-          {onRemove ? (
-            <button data-location-type-role="utility-action"
-              type="button"
-              onClick={onRemove}
-              disabled={removeBusy}
-              aria-label={`Remove ${name} from Shared with me`}
-              className="inline-flex min-h-11 items-center justify-center rounded-[11px] px-2.5 text-[13px] font-medium text-[color:var(--app-destructive)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
-            >
-              <X className="mr-1.5 h-4 w-4" aria-hidden="true" />
-              {removeBusy ? "Stopping…" : "Stop viewing"}
-            </button>
           ) : null}
         </div>
       ) : null}

@@ -1,5 +1,7 @@
 "use client";
 
+import { NO_AI_CREDIT } from "@/lib/mail/mail-overview-copy";
+import type { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import { MailboxName } from "./mailbox-name";
 import styles from "./mail-mailbox-status.module.css";
@@ -33,52 +35,38 @@ export function MailboxesUnavailable({ mailboxes, busy, onSignIn }: {
   );
 }
 
-export type MailboxStatus = {
-  id: string;
-  address: string;
-  /** How many cards wait on the owner in this mailbox. Null until the mailbox has been read. */
-  waiting: number | null;
-  updating: boolean;
-  failed: boolean;
-};
-
-/**
- * All Mail never lists its mailboxes: each card already names the mailbox it came from, and a list on
- * top only pushed the owner's real work down the screen. The one thing worth interrupting for is a
- * mailbox that could not be read, because its cards would otherwise go missing without a word. That
- * mailbox is named here with a way to try again; when every mailbox is fine nothing renders.
- */
-export function MailMailboxStatus({
-  lanes,
-  onOpen,
-  onRetry,
-}: {
-  lanes: readonly MailboxStatus[];
-  onOpen: (id: string) => void;
-  onRetry: () => void;
+export function MailMailboxStatus({ session }: {
+  session: NonNullable<ReturnType<typeof usePrivateMailSession>>;
 }) {
   const { fullOf } = useMailboxNames();
-  const failed = lanes.filter((lane) => lane.failed);
-  if (lanes.length < 2 || !failed.length) return null;
+  const failed = session.viewAll ? session.lanes.filter(lane => lane.error)
+    : session.selected && session.briefError ? [{ mailbox: session.selected, error: session.briefError }] : [];
+  if (!failed.length) return null;
   return (
     <ul className={styles.list} aria-label="Mailboxes that could not be checked" data-testid="mailbox-status">
-      {failed.map((lane) => (
-        <li key={lane.id} className={styles.item} data-failed="true">
-          <button
-            type="button"
-            className={styles.row}
-            onClick={() => onOpen(lane.id)}
-            aria-label={`${fullOf(lane.address)}, could not be checked. Open this mailbox`}
-            data-testid="mailbox-status-row"
-          >
-            <MailboxName className={styles.address} address={lane.address} />
-            <span className={styles.meta}>Could not check</span>
-          </button>
-          <button type="button" className={styles.retry} onClick={onRetry} data-testid="mailbox-status-retry">
-            Try again
-          </button>
-        </li>
-      ))}
+      {failed.map(({ mailbox, error }) => {
+        const address = mailbox.email ?? "";
+        const reason = error === "no_credit" ? NO_AI_CREDIT : error === "waking" ? "One is waking up." : "Could not check";
+        return (
+          <li key={mailbox.accountId} className={styles.item} data-failed="true">
+            {session.viewAll ? (
+              <button
+                type="button"
+                className={styles.row}
+                onClick={() => session.choose(mailbox.accountId)}
+                aria-label={`${fullOf(address)}, ${reason} Open this mailbox`}
+                data-testid="mailbox-status-row"
+              >
+                <MailboxName className={styles.address} address={address} />
+                <span className={styles.meta}>{reason}</span>
+              </button>
+            ) : <div className={styles.row}>{reason}</div>}
+            <button type="button" className={styles.retry} onClick={() => session.retryMailbox(mailbox.accountId)} data-testid="mailbox-status-retry">
+              Try again
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

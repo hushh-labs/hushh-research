@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useIndiaMarketHome } from "@/lib/finance/use-india-market-home";
 import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
-import { CacheService } from "@/lib/services/cache-service";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 
 const boundary = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -34,7 +34,7 @@ describe("India Market Home hydration", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     CacheService.getInstance().clear();
-    boundary.read.mockResolvedValue(saved);
+    CacheService.getInstance().restore(CACHE_KEYS.KAI_MARKET_HOME_INDIA("fixture-owner", 7), saved, Date.now() - 60000);
     boundary.write.mockResolvedValue(undefined);
   });
 
@@ -57,7 +57,8 @@ describe("India Market Home hydration", () => {
     expect(latest).toEqual(fresh);
     expect(result.current.data?.movers).toMatchObject({ as_of: fresh.movers?.as_of, stale: false });
     expect(boundary.fetch).toHaveBeenCalledTimes(1);
-    expect(boundary.write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ value: fresh }));
+    expect(boundary.read).not.toHaveBeenCalled();
+    expect(boundary.write).not.toHaveBeenCalled();
   });
 
   it("keeps the saved prices when the request fails", async () => {

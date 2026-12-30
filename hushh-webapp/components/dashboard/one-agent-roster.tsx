@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState, type CSSProperties } from "react";
 
 import {
   CaretRightIcon,
@@ -96,6 +96,7 @@ function countLiveOutboundLocationShares(
   const nowMs = Date.now();
   const activeKeys = new Set<string>();
   grants.forEach((grant, index) => {
+    if (grant.revokedAt || (userId && grant.ownerUserId !== userId)) return;
     if (!/^(active|shared|granted)$/i.test(String(grant.status).trim())) return;
     if (
       grant.ownerUserId &&
@@ -109,7 +110,7 @@ function countLiveOutboundLocationShares(
     }
     if (grant.expiresAt) {
       const expiresMs = Date.parse(grant.expiresAt);
-      if (Number.isFinite(expiresMs) && expiresMs <= nowMs) return;
+      if (!Number.isFinite(expiresMs) || expiresMs <= nowMs) return;
     }
     if (userId && grant.id && hasQueuedLocationStop(userId, grant.id)) {
       return;
@@ -207,12 +208,21 @@ function isPositiveMover(
   );
 }
 
+const savedMemoryCounts = new WeakMap<NonNullable<ReturnType<typeof peekMarkdownMemory>>, number>();
+
+function locationAgeUnit(ageMs: number) {
+  if (ageMs < 3_600_000) return { unit: 60_000, suffix: "m" };
+  if (ageMs < 86_400_000) return { unit: 3_600_000, suffix: "h" };
+  return { unit: 86_400_000, suffix: "d" };
+}
+
 /**
  * Read-only cache metrics for the One roster. These never trigger a fetch and
  * only expose existing, non-sensitive workspace summaries.
  */
 export function resolveCachedAgentMetrics(
   userId: string | null | undefined,
+  readsPaused = false,
 ): Record<string, AgentMetric> {
   if (!userId) return {};
   const cache = CacheService.getInstance();
@@ -272,14 +282,17 @@ export function resolveCachedAgentMetrics(
     metrics.consent = requestMetric(pendingConsents.length);
   }
 
-  const location = cache.peek<OneLocationState>(
-    CACHE_KEYS.ONE_LOCATION_STATE(userId),
-  )?.data;
-  if (location) {
-    const liveShares = countLiveOutboundLocationShares(location, userId);
+  const location = !readsPaused && owner?.userId === userId
+    ? cache.peek<OneLocationState>(CACHE_KEYS.ONE_LOCATION_STATE(userId))
+    : null;
+  if (location && Array.isArray(location.data?.ownerGrants) &&
+      Number.isFinite(location.ageMs) && location.timestamp > 0 && location.timestamp <= Date.now()) {
+    const count = countLiveOutboundLocationShares(location.data, userId);
+    const { unit, suffix } = locationAgeUnit(location.ageMs);
+    const age = Math.floor(location.ageMs / unit);
     metrics.location = {
-      value: String(liveShares),
-      label: liveShares === 1 ? "live" : "live",
+      value: String(count),
+      label: `${count === 1 ? "share" : "shares"} ${age || "<1"}${suffix} ago`,
     };
   }
 
@@ -287,10 +300,12 @@ export function resolveCachedAgentMetrics(
   // every private domain, so they never matched what the owner had saved.
   const memory = peekMarkdownMemory(userId);
   if (memory) {
-    metrics.pkm = {
-      value: String(markdownMemoryToAgentContext(memory).totalAttributes),
-      label: "saved",
-    };
+    let count = savedMemoryCounts.get(memory);
+    if (count === undefined) {
+      count = markdownMemoryToAgentContext(memory).totalAttributes;
+      savedMemoryCounts.set(memory, count);
+    }
+    metrics.pkm = { value: String(count), label: "saved" };
   }
 
   const access = cache.peek<Record<string, unknown>>(
@@ -325,7 +340,8 @@ export function resolveCachedAgentMetrics(
 }
 
 function useCachedAgentMetrics(
-  userId?: string | null,
+  userId: string | null | undefined,
+  readsPaused: boolean,
 ): Record<string, AgentMetric> {
   const [revision, setRevision] = useState(0);
 
@@ -355,10 +371,25 @@ function useCachedAgentMetrics(
     };
   }, [userId]);
 
-  // `revision` is deliberately read so cache events cause a fresh, read-only
-  // projection without introducing a second cache mirror for this list.
-  void revision;
-  return resolveCachedAgentMetrics(userId);
+  const metrics = resolveCachedAgentMetrics(userId, readsPaused);
+  const label = metrics.location?.label;
+  useEffect(() => {
+    if (!userId || !label) return;
+    const entry = CacheService.getInstance().peek(CACHE_KEYS.ONE_LOCATION_STATE(userId));
+    if (!entry) return;
+    const { unit } = locationAgeUnit(entry.ageMs);
+    const next = entry.timestamp + (Math.floor(entry.ageMs / unit) + 1) * unit;
+    const refresh = () => {
+      if (!document.hidden && Date.now() >= next) setRevision((current) => current + 1);
+    };
+    const timer = setTimeout(refresh, next - Date.now());
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [userId, label, revision]);
+  return metrics;
 }
 
 // AgentSectionIcon mounts the descriptor's component directly. Keep its type
@@ -453,6 +484,7 @@ function resolvePrimaryMetric({
   capabilityId: string;
   status?: CapabilityStatus;
 }): OneAgentMode["primaryMetric"] {
+  if (capabilityId === "location") return { value: "", label: "No data" };
   if (capabilityId === "consent") {
     if (!status || status.state === "unknown") {
       return { value: "--", label: "checking" };
@@ -504,7 +536,7 @@ function resolveMetricTone(mode: OneAgentMode): AgentMetricTone {
   }
 
   if (mode.id === "location") {
-    return isZero ? "muted" : "accent";
+    return "muted";
   }
 
   if (mode.id === "pkm") {
@@ -668,7 +700,7 @@ function AgentGridItem({
   );
 }
 
-function AgentListRow({ mode }: { mode: OneAgentMode }) {
+function AgentListRow({ mode, last }: { mode: OneAgentMode; last: boolean }) {
   return (
     <Link
       href={mode.href}
@@ -717,10 +749,14 @@ function AgentListRow({ mode }: { mode: OneAgentMode }) {
         aria-hidden
         className="relative z-10 h-4 w-4 text-[color:var(--app-tertiary-label)] transition-transform duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/agent-row:translate-x-0.5"
       />
-      <span
-        aria-hidden
-        className="pointer-events-none absolute bottom-0 left-16 right-4 h-px bg-[color:var(--app-separator)] group-last/agent-row:hidden"
-      />
+      {/* A `:last-child` rule on a group restyles the whole page whenever any
+          element is added beside the tabs, so the list says which row is last. */}
+      {last ? null : (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute bottom-0 left-16 right-4 h-px bg-[color:var(--app-separator)]"
+        />
+      )}
       <MaterialRipple variant="blue" effect="fade" className="z-0" />
     </Link>
   );
@@ -788,6 +824,7 @@ export type OneAgentRosterProps = {
   capabilityStatusById: Record<string, CapabilityStatus>;
   userId?: string | null;
   messagesUnreadCount?: number | null;
+  readsPaused?: boolean;
   mailAttentionCount?: number | null;
   goalsActionCount?: number | null;
   displayName?: string | null;
@@ -797,11 +834,12 @@ export function useOneAgentRosterModel({
   capabilityStatusById,
   userId,
   messagesUnreadCount = null,
+  readsPaused = false,
   mailAttentionCount = null,
   goalsActionCount = null,
 }: OneAgentRosterProps) {
-  const cachedMetrics = useCachedAgentMetrics(userId);
-  const pendingRequests = useConsentPendingSummaryCount({ enabled: Boolean(userId) });
+  const cachedMetrics = useCachedAgentMetrics(userId, readsPaused);
+  const pendingRequests = useConsentPendingSummaryCount({ enabled: Boolean(userId) && !readsPaused });
   const privateMail = usePrivateMailSession();
   const connectedPrivateMailboxes = useMemo(
     () =>
@@ -900,7 +938,7 @@ export function useOneAgentRosterModel({
     ...(liveMailMetric ? { gmail: liveMailMetric } : {}),
     ...(liveGoalsMetric ? { goals: liveGoalsMetric } : {}),
     messages: messagesUnreadCount === null
-      ? { value: "—", label: "checking" }
+      ? { value: "—", label: "actions" }
       : { value: String(messagesUnreadCount), label: messagesUnreadCount === 1 ? "action" : "actions" },
   }, setupDismissed);
   const [view, setView] = useState<AgentRosterView>(readPersistedRosterView);
@@ -970,6 +1008,12 @@ export function OneAgentRosterBody({ model }: {
           id="one-agents-heading"
           data-profile-role="header"
           className="min-w-0 whitespace-nowrap"
+          style={
+            {
+              "--profile-type-header-size": "1.25rem",
+              "--profile-type-header-line": "1.3",
+            } as CSSProperties
+          }
         >
           Agents ({modes.length})
         </PageTitle>
@@ -1025,8 +1069,8 @@ export function OneAgentRosterBody({ model }: {
             data-testid="one-agents-list"
             className="group/agent-list overflow-hidden rounded-[20px] border border-[rgba(60,60,67,.10)] bg-white/95 shadow-[0_16px_42px_-28px_rgba(0,0,0,.12)] dark:border-white/[0.1] dark:bg-[#0A0A0C] dark:shadow-[0_12px_40px_-20px_rgba(0,0,0,0.85)]"
           >
-            {visibleModes.map((mode) => (
-              <AgentListRow key={mode.id} mode={mode} />
+            {visibleModes.map((mode, index) => (
+              <AgentListRow key={mode.id} mode={mode} last={index === visibleModes.length - 1} />
             ))}
           </div>
         )}

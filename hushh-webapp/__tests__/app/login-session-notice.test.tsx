@@ -32,8 +32,9 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@/components/onboarding/AuthStep", () => ({
-  AuthStep: ({ redirectPath, browserHandoff }: { redirectPath: string; browserHandoff?: ReactElement }) => browserHandoff ?? (
-    <div data-testid="redirect-path">{redirectPath || "organic"}</div>
+  // Like the real screen, the notice renders inside the sign-in surface.
+  AuthStep: ({ redirectPath, browserHandoff, notice }: { redirectPath: string; browserHandoff?: ReactElement; notice?: ReactElement | null }) => browserHandoff ?? (
+    <>{notice}<div data-testid="redirect-path">{redirectPath || "organic"}</div></>
   ),
 }));
 

@@ -433,17 +433,15 @@ release authority. GitHub history and artifacts remain intact.
 
 ## Explicit releases and retired cadence
 
-PR Review Routing reads only the protected target SHA and GitHub file metadata.
-It runs on pull_request for branches in this repository. Public repositories refuse
-pull_request_target by default, and forks receive a read-only token, so route
-fork PRs with the manual review-route command.
-It requests the applicable team for ready PRs, keeps existing requests and treats
-semantic manifests conservatively as protected. The job token needs pull request
-write permission. If GitHub refuses the team request from that token, the job warns
-and names the manual command. The workflow file comes from the PR, so a repository
-writer could edit it, but gains no permission they lack. The membership App key stays in the Main broker. Check routing
-latency from event to visible request, including runner queue time. Use the
-manual review-route command if the job is disabled or the inventory is incomplete.
+PR Review Routing runs reviewed code from `main`, never the PR's code. It starts when
+PR Validation is requested for a PR, including a fork, and a sweep every 15 minutes
+catches retargeted PRs and fork runs that wait for approval. It reads file names from
+GitHub, treats semantic manifests as protected and requests the right team for each
+ready PR to `dev`, `uat` or `main`. It asks once per head and never removes a request.
+The hussh-ci-team-authority App key lives only in the `ci-security` environment, which
+only `main` may use. This job's token can read members and write pull requests, nothing
+else. If GitHub refuses, the job ends red and names the missing permission. Use the
+manual review-route command when that happens.
 
 ### Optional Dev and UAT dispatch
 
@@ -677,10 +675,10 @@ jobs.
    requires a changed file is selected directly. An unresolved computed import,
    require, or unproved `createRequire` alias in a unit-only helper selects every
    whole Vitest owner of that helper. Runtime-reachable unresolved loaders,
-   parser or module-resolution errors, and graphs exceeding the 64 MiB,
+   parser or module-resolution errors, and graphs exceeding the 128 MiB,
    250,000-state, or 500,000-edge bounds retain diagnostic coverage. E2E-only imports remain
    with the browser owner unless a unit/runtime root imports that helper. The
-   tracked web JS/TS tree measures 44.57 MiB, above the former 32 MiB cap; the
+   tracked web JS/TS tree measures 69.30 MiB, above the former 64 MiB cap; the
    larger finite limit is not a latency guarantee.
 4. Backend changes require `Protocol`, `Protocol (Python) (2/3)`,
    `Protocol (Python) (3/3)`, `Protocol Database (1/8)` through

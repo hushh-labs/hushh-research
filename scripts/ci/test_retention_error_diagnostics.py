@@ -17,6 +17,27 @@ DIAGNOSTICS = importlib.import_module("retention_pass_diagnostics")
 
 
 class RetentionErrorDiagnosticTest(unittest.TestCase):
+    def test_mutation_guard_only_discloses_exact_literal_refusals(self):
+        source = """
+raise retention.UnsafeState("New checkpoint refusal")
+raise retention.UnsafeState(f"Provider {detail}")
+raise retention.UnsafeState(message)
+raise ValueError("Other failure")
+"""
+        with mock.patch.object(Path, "read_text", return_value=source):
+            DIAGNOSTICS.mutation_refusals.cache_clear()
+            self.addCleanup(DIAGNOSTICS.mutation_refusals.cache_clear)
+            for text in ("New checkpoint refusal", "New checkpoint refusal extra",
+                         "Provider detail", "Other failure"):
+                result = DIAGNOSTICS.safe_failure_diagnostic(
+                    "pending_mutation_reconcile", MAINTENANCE.retention.UnsafeState(text),
+                    MAINTENANCE.retention,
+                )
+                expected = "Hosted maintenance stopped: stage=pending_mutation_reconcile kind=safety_refusal"
+                if text == "New checkpoint refusal":
+                    expected += " reason=New checkpoint refusal"
+                self.assertEqual(result, expected)
+
     def test_worker_preflight_refusal_uses_fixed_codes_without_provider_text(self):
         for message, reason in (("Drive worker is not ready", "worker_not_ready"),
                                 ("Drive worker serving state is ambiguous", "worker_serving_ambiguous")):

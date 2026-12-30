@@ -27,8 +27,6 @@ import {
 import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
 import {
   formatLocationPrecisionLabel,
-  formatShareEndsAt,
-  parseTimestamp,
   resolveEffectiveGrantPrecision,
 } from "@/lib/one-location/share-countdown";
 import type { OneLocationGrant } from "@/lib/one-location/types";
@@ -98,15 +96,13 @@ export function ShareLaneRow({
     effectivePrecision && effectivePrecision !== "unknown"
       ? formatLocationPrecisionLabel(effectivePrecision)
       : null;
-  const endsAtMs =
-    grant.durationMode === "until_stopped" ? null : parseTimestamp(grant.expiresAt);
   const removing = action === "remove";
   const comparison = layout === "comparison";
   const category = layout === "category";
   const stopLabel = removing
     ? "Stop viewing"
     : comparison || category
-      ? isSms ? "Stop SMS" : "Stop"
+      ? isSms ? "Stop alert" : "Stop"
       : "Stop";
   const changeTimeControl = !isSms && grant.shareKind !== "pin" && onChangeEndTime ? (
     <Button data-location-type-role="utility-action"
@@ -154,12 +150,7 @@ export function ShareLaneRow({
           ) : formatEndsAt && grant.expiresAt ? (
             `Access until ${formatEndsAt(grant.expiresAt)}`
           ) : (
-            <>
-              <ShareCountdownText expiresAt={grant.expiresAt} />
-              {endsAtMs !== null ? (
-                <span>{` · Ends ${formatShareEndsAt(endsAtMs)}`}</span>
-              ) : null}
-            </>
+            <ShareCountdownText expiresAt={grant.expiresAt} />
           )}
           {rowPrecisionLabel ? (
             <span data-testid="one-location-share-lane-precision">{` · ${rowPrecisionLabel}`}</span>
@@ -239,7 +230,7 @@ export function ActiveShareComparison({
             <SettingsGroup
               key={channel}
               testId={isSms ? "one-location-sms-shares" : "one-location-ordinary-shares"}
-              title={isSms ? "SMS" : "Location shares"}
+              title={isSms ? "Save My Soul" : "Location shares"}
               titleAction={<span className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, MUTED_TEXT)}>{channelGroups.length}</span>}
               headingClassName="mt-0"
               density="compact"
@@ -275,7 +266,7 @@ export function ActiveShareComparison({
           ACTIVE_SHARE_COMPARISON_GRID_CLASSNAME,
           "hidden border-b border-[color:var(--app-separator)] px-[var(--settings-row-px)] py-3 ui-text-row-label-compact font-medium text-[color:var(--app-label)] @min-[46rem]:grid",
         )}>
-          <span>Person</span><span>Location share</span><span>SMS</span>
+          <span>Person</span><span>Location share</span><span>Save My Soul</span>
         </div>
         {groups.map((group) => {
           const name = recipientName(group.primaryGrant);

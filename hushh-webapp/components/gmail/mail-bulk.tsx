@@ -5,9 +5,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { bulkMinutes, changeMany, type BulkOutcome } from "@/lib/mail/mail-bulk-change";
-import type { ChangeTarget, MailInboxChanges } from "@/lib/mail/mail-inbox-changes";
+import type { ChangeOutcome, ChangeTarget, MailInboxChanges } from "@/lib/mail/mail-inbox-changes";
 import { undoOf, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
 import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
+import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { failedNotice } from "./mail-undo";
 import styles from "./mail-inbox.module.css";
 import workspace from "./mail-workspace.module.css";
@@ -35,7 +36,11 @@ function outcomeCopy(action: MailInboxAction, undoing: boolean, { done, failed, 
 }
 
 /** One change to many conversations at a time. Leaving Mail stops it after the group on its way, and says so. */
-export function useMailBulk(changes: MailInboxChanges, onDone: (outcome: BulkOutcome) => void) {
+export function useMailBulk(
+  changes: MailInboxChanges,
+  onDone: (outcome: BulkOutcome) => void,
+  onBatch: (action: MailInboxAction, batch: ChangeOutcome) => void,
+) {
   const [bulk, setBulk] = useState<Bulk | null>(null);
   const job = useRef<AbortController | null>(null);
   const here = useRef(true);
@@ -48,15 +53,27 @@ export function useMailBulk(changes: MailInboxChanges, onDone: (outcome: BulkOut
   const start = useCallback((action: MailInboxAction, items: readonly ChangeTarget[], undoing = false) => {
     if (job.current || !items.length) return;
     const controller = new AbortController();
+    const generation = snapshotVaultUnlockGeneration();
+    const release = subscribeVaultSessionEpoch(() => {
+      if (!isVaultUnlockGenerationCurrent(generation)) controller.abort();
+    });
     job.current = controller;
     setBulk({ action, undoing, total: items.length, done: 0, stopping: false, outcome: null });
-    void changeMany(changes, action, items, controller.signal, (done) => setBulk((now) => now && { ...now, done })).then((outcome) => {
+    void changeMany(changes, action, items, controller.signal, (done, batch) => {
+      onBatch(action, batch);
+      if (here.current && isVaultUnlockGenerationCurrent(generation)) setBulk((now) => now && { ...now, done });
+    }).then((outcome) => {
+      release();
       job.current = null;
+      if (!isVaultUnlockGenerationCurrent(generation)) {
+        if (here.current) setBulk(null);
+        return;
+      }
       if (!here.current) return void (outcome.left.length && failedNotice(outcomeCopy(action, undoing, outcome)));
       setBulk((now) => now && { ...now, done: outcome.done.length, outcome });
       finished.current(outcome);
     });
-  }, [changes]);
+  }, [changes, onBatch]);
   const stop = useCallback(() => { job.current?.abort(); setBulk((now) => now && { ...now, stopping: true }); }, []);
   const close = useCallback(() => setBulk(null), []);
   return { bulk, running: Boolean(bulk && !bulk.outcome), start, stop, close };

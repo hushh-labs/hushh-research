@@ -3,7 +3,7 @@
 import { BrowserTabManager } from "@/components/computer-use/browser-tab-manager";
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import Link from "next/link";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { RetainedSidePane } from "@/components/app-ui/retained-side-pane";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -757,6 +757,7 @@ function OneActivityWorkspace({
 }
 
 type OneAgentProfileProps = {
+  closedScope?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   triggerRef?: RefObject<HTMLButtonElement | null>;
@@ -822,7 +823,7 @@ export function OneAgentProfileSheet(props: OneAgentProfileProps) {
   );
 }
 
-function WebOneAgentProfile({
+const WebOneAgentProfile = memo(function WebOneAgentProfile({
   open,
   onOpenChange,
   triggerRef,
@@ -909,7 +910,11 @@ function WebOneAgentProfile({
       />
     </RetainedSidePane>
   );
-}
+}, (previous, next) =>
+  !previous.open && !next.open && next.closedScope !== undefined &&
+  previous.closedScope === next.closedScope &&
+  previous.triggerRef === next.triggerRef && previous.onOpenChange === next.onOpenChange
+);
 
 const ONE_PROFILE_TAB_ORDER = ["activity", "todo", "approvals"] as const;
 

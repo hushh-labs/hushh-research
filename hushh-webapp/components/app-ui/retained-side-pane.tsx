@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type Ref,
+  type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation";
@@ -126,7 +127,6 @@ export function RetainedSidePane({
   onEscapeKeyDown,
   children,
 }: RetainedSidePaneProps) {
-  const [hydrated, setHydrated] = useState(false);
   const [hasBeenOpened, setHasBeenOpened] = useState(open);
   const panelNodeRef = useRef<HTMLDivElement | null>(null);
   const scrimPointerActivationRef = useRef(0);
@@ -143,11 +143,7 @@ export function RetainedSidePane({
     previousRenderOpenRef.current = open;
   }, [open]);
 
-  useLayoutEffect(() => {
-    setHydrated(true);
-  }, []);
-
-  if (open && !hasBeenOpened) {
+  if (open && !keepMounted && !hasBeenOpened) {
     setHasBeenOpened(true);
   }
 
@@ -255,7 +251,6 @@ export function RetainedSidePane({
     [onEscapeKeyDown, onOpenChange, open],
   );
 
-  if (!hydrated && typeof document === "undefined") return null;
   if (!open && !keepMounted && !hasBeenOpened) return null;
   if (typeof document === "undefined") return null;
 
@@ -322,6 +317,8 @@ export function RetainedSidePane({
         data-app-side-pane=""
         data-native-panel-group={panelGroup}
         data-state={open ? "open" : "closed"}
+        // Closed, it has no use for the keyboard: its own value ends the restyle here.
+        style={open ? undefined : ({ "--kb-height": "0px" } as CSSProperties)}
         onKeyDown={handleKeyDown}
         className={cn(
           "fixed z-(--z-sheet) flex flex-col outline-none",

@@ -54,7 +54,7 @@
 
 
 
-.form > :last-child button { font-family: var(--font-app-body); }
+.form > :last-child .action { font-family: var(--font-app-body); }
 
 .actions { margin-inline: auto; }
 .actions > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

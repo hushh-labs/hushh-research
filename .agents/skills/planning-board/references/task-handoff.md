@@ -13,7 +13,8 @@ and exact for coding agents.
 3. Carry forward the user's decisions: owner/lead, branch/environment, authority,
    consent, supported runtimes, dependencies, acceptance and deviation protocol.
 4. Resolve discoverable facts yourself. Ask only for a remaining product/authority
-   decision; never invent deadlines, SLOs or pre-filled effort estimates.
+   decision; never invent deadlines or SLOs. Base every estimate on the
+   [estimate rules](../../../instructions.md#estimate-plans-and-epics).
 5. Ground delivery in the target repository's branch, runtime and provisioning
    contracts. Translate examples into capabilities; a product analogy does not
    itself require new infrastructure or copying another product's limits.
@@ -24,10 +25,9 @@ Every implementation plan starts with **Phase 0: planning and alignment**; numbe
 later phases consistently for both audiences and scale them to the work. Ordinary
 questions and board summaries need no phase ritual.
 The owner inspects current state, checks reuse and boundaries, and aligns with
-the lead on open decisions before implementation. Ask the owner to submit Phase 0
-effort estimates only on substantial multi-phase work when needed; omit estimates
-on small, self-contained plans unless asked. Never invent dates or treat an AI
-draft as owner review. Carry forward explicit approval, pause only affected work
+the lead on open decisions before implementation. The owner fills in the best and
+worst case when the task is filled in, and confirms them at the end of Phase 0.
+Never invent dates or treat an AI draft as owner review. Carry forward explicit approval, pause only affected work
 when a contradiction appears, and name deliverable, exit criteria and reviewer
 for each phase.
 

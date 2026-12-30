@@ -25,6 +25,7 @@ import { getCompanyLogoUrl, symbolAvatarFallback } from "@/components/finance/sh
 import { OneMarketNewsRow } from "@/components/finance/cards/market-news-briefing";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
+import { useMarketSession } from "@/lib/finance/market-session";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { KaiMarketHomeResourceService } from "@/lib/finance/finance-market-home-resource";
 import { KaiMarketNewsResourceService } from "@/lib/finance/finance-market-news-resource";
@@ -149,9 +150,10 @@ function UsMarketNewsPage() {
   const nativeFrame = useRef<HTMLDivElement | null>(null);
   const [nativeWindow, setNativeWindow] = useState({ key: "", page: 0 });
   const userId = ownerId ?? "";
+  const session = useMarketSession(userId);
   const allOwnedSymbols = useMemo(
-    () => (userId ? KaiMarketHomeResourceService.resolveTrackedSymbols(userId) : []),
-    [userId],
+    () => (userId && session.requestScope ? KaiMarketHomeResourceService.resolveTrackedSymbols(userId) : []),
+    [userId, session.requestScope],
   );
   const ownedSymbolSet = useMemo(
     () => new Set(allOwnedSymbols.map((sym) => String(sym || "").trim().toUpperCase()).filter(Boolean)),
@@ -170,6 +172,7 @@ function UsMarketNewsPage() {
   const [searchQuery, setSearchQuery] = useState("");
 
   const firstPageResource = useStaleResource({
+    ...session,
     cacheKey,
     refreshKey: `${scope}:${vaultOwnerToken ? "owner" : "baseline"}`,
     enabled: Boolean(userId),
@@ -186,7 +189,7 @@ function UsMarketNewsPage() {
       }),
   });
 
-  const feedKey = JSON.stringify([cacheKey, firstPageResource.data?.snapshot_id]);
+  const feedKey = JSON.stringify([session.requestScope, cacheKey, firstPageResource.data?.snapshot_id]);
   const feedLifecycle = useRef({ key: feedKey, generation: 0 });
   if (feedLifecycle.current.key !== feedKey) {
     feedLifecycle.current = { key: feedKey, generation: feedLifecycle.current.generation + 1 };

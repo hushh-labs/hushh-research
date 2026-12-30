@@ -663,7 +663,7 @@ export function SaveMySoul() {
     <section className="space-y-5" data-testid="one-location-sos">
       <TaskFlowHeader
         eyebrow="Location"
-        title="SMS"
+        title="Save My Soul"
         description="Sends your precise live location to your emergency contacts for eight hours. It does not call emergency services."
       />
 

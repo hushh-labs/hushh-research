@@ -11,9 +11,8 @@ import {
   CACHE_KEYS,
   CACHE_TTL,
 } from "@/lib/services/cache-service";
-import { DeviceResourceCacheService } from "@/lib/services/device-resource-cache-service";
+import { marketSession } from "./market-session";
 
-const DEVICE_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_DAYS_BACK = 7;
 const DEFAULT_LIMIT = 12;
 
@@ -67,11 +66,6 @@ function cacheKeyFor(params: KaiMarketNewsResourceRequest): string {
   );
 }
 
-function deviceResourceKeyFor(params: KaiMarketNewsResourceRequest): string {
-  const page = pageOptions(params);
-  return `kai_market_news:v1:${scopeFor(params)}:${page.daysBack}:${page.cursor || "first"}:${page.limit}`;
-}
-
 function log(stage: string, params: KaiMarketNewsResourceRequest, detail?: Record<string, unknown>) {
   logRequestAudit("kai_market_news", stage, {
     mode: params.mode,
@@ -92,7 +86,7 @@ export class KaiMarketNewsResourceService {
     params: KaiMarketNewsResourceRequest,
   ): Promise<KaiMarketNewsPage | null> {
     const userId = String(params.userId || "").trim();
-    if (!userId) return null;
+    if (!userId || !marketSession(userId)) return null;
 
     const cache = CacheService.getInstance();
     const cacheKey = cacheKeyFor({ ...params, userId });
@@ -111,22 +105,6 @@ export class KaiMarketNewsResourceService {
       return saved;
     }
 
-    if (!params.forceRefresh) {
-      const device = await DeviceResourceCacheService.read<KaiMarketNewsPage>({
-        userId,
-        resourceKey: deviceResourceKeyFor({ ...params, userId }),
-      });
-      if (device) {
-        const restored = { ...device, stale: true };
-        cache.set(cacheKey, restored, 0);
-        log("device_hit", params, { tier: "device" });
-        if (params.backgroundRefresh !== false) {
-          void this.refresh({ ...params, userId }).catch(() => undefined);
-        }
-        return restored;
-      }
-    }
-
     log("cache_miss", params);
     return await this.refresh({ ...params, userId });
   }
@@ -139,7 +117,9 @@ export class KaiMarketNewsResourceService {
     const normalized = { ...params, userId };
     const cache = CacheService.getInstance();
     const cacheKey = cacheKeyFor(normalized);
-    const inflightKey = cacheKey;
+    const session = marketSession(userId);
+    if (!session) return null;
+    const inflightKey = `${session}:${cacheKey}`;
     const existing = inflightRefreshes.get(inflightKey);
     if (existing) {
       log("inflight_dedupe_hit", normalized);
@@ -166,22 +146,14 @@ export class KaiMarketNewsResourceService {
                 limit: page.limit,
                 daysBack: page.daysBack,
               });
+        if (session !== marketSession(userId)) return null;
         cache.set(cacheKey, result, CACHE_TTL.MEDIUM);
-        await DeviceResourceCacheService.write({
-          userId,
-          resourceKey: deviceResourceKeyFor(normalized),
-          value: result,
-          ttlMs: DEVICE_TTL_MS,
-        });
         log("network_fetch", normalized, { result: "success" });
         return result;
       } catch (error) {
+        if (session !== marketSession(userId)) return null;
         if (error instanceof MarketNewsSnapshotChangedError) {
           cache.invalidate(cacheKey);
-          await DeviceResourceCacheService.invalidateResource(
-            userId,
-            deviceResourceKeyFor(normalized),
-          );
           throw error;
         }
         if (fallback) {

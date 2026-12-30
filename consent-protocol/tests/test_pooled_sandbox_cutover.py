@@ -56,8 +56,8 @@ class _FakeRegistry:
         row = self.rows.get(user_id)
         return copy.deepcopy(row) if row is not None else None
 
-    async def tombstone_exists(self, user_id: str) -> bool:
-        return user_id in self.tombstoned
+    async def tombstone_exists(self, hushh_id: str) -> bool:
+        return hushh_id in self.tombstoned
 
     async def upsert(self, **kwargs: Any) -> None:
         self.upserts.append(copy.deepcopy(kwargs))
@@ -1176,6 +1176,13 @@ async def test_ensure_pooled_sandbox_placement_writes_cloud_setup_marker_except_
     assert repeated is not None and repeated["deployment_target"] == "ace"
     assert marked == ["uid-cold-signup", "uid-cold-signup"]
 
+    # A retained row can also be mid-erasure. No setup work is authorized.
+    reg.rows["uid-cold-signup"]["backend_metadata"]["erasure"] = {"phase": "started"}
+    await ensure_pooled_sandbox_placement(
+        user_id="uid-cold-signup", registry=reg, cloud_marker_writer=_mark
+    )
+    assert marked == ["uid-cold-signup", "uid-cold-signup"]
+
     # Negative control: preserved BYOC placement never receives an ACE cloud marker.
     byoc = await ensure_pooled_sandbox_placement(
         user_id="uid-byoc-preserve",
@@ -1325,22 +1332,21 @@ async def test_direct_cutover_reenters_sandbox_automatically_after_prior_shared_
     )
     assert detached_verdict is not None
 
-    # Under direct cutover, status polls automatically cut the owner back onto Confidential Sandbox
-    # while incrementing endpointVersion monotonically past detachedPlacements.
-    polled = await ensure_pooled_sandbox_placement(
+    # The next eligible bootstrap advances the endpoint version past the detached home.
+    reentered = await ensure_pooled_sandbox_placement(
         user_id="uid-direct-cutover",
         registry=reg,
         job_repo=jobs,
         grant_service=grants,
     )
-    assert polled is not None
-    assert polled["deployment_target"] == "ace"
-    assert polled["hushh_id"] == initial_hushh_id
-    assert polled["backend_metadata"]["endpointVersion"] == 2
+    assert reentered is not None
+    assert reentered["deployment_target"] == "ace"
+    assert reentered["hushh_id"] == initial_hushh_id
+    assert reentered["backend_metadata"]["endpointVersion"] == 2
 
     # Explicit BYOC transition detach remains preserved until BYOC completes or owner switches back.
     byoc_detach = await fake_detach(
-        row=polled,
+        row=reentered,
         reason="owner switched to Bring your own cloud",
         allow_stalled_states=True,
     )
@@ -1552,3 +1558,84 @@ async def test_only_an_active_unchanged_agent_leaves_an_old_stage_gateway(
 
     assert kept == before
     assert await registry.get(uid) == before
+
+
+async def test_cutover_honors_stored_agent_tombstone_before_any_command(monkeypatch):
+    _enable_cutover(monkeypatch)
+    owner = "returning-owner"
+    agent = mint_pooled_hushh_id("prior-identity")
+    registry = _FakeRegistry({owner: {"user_id": owner, "hushh_id": agent}}, tombstoned={agent})
+    grants = _FakeGrants()
+    args = dict(user_id=owner, registry=registry, job_repo=_FakeJobs(), grant_service=grants)
+    assert await ensure_pooled_sandbox_placement(**args) == registry.rows[owner]
+    assert registry.upserts == []
+    assert grants.issued == []
+    with pytest.raises(ValueError, match="Account deletion"):
+        await adopt_pooled_sandbox_for_owner(**args, migration_job_repo=_FakeMigrationJobs())
+
+
+async def test_lost_gateway_address_update_cannot_recreate_a_deleted_placement(monkeypatch):
+    owner = "owner"
+    registry, _ = await _placed_on(monkeypatch, _OLD_DARK_EDGE, owner)
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", _NEW_DARK_EDGE)
+
+    async def deleted(**kwargs):
+        del registry.rows[kwargs["user_id"]]
+        return False
+
+    monkeypatch.setattr(registry, "move_hosted_address", deleted)
+    grants = _FakeGrants()
+    moved = await ensure_pooled_sandbox_placement(
+        user_id=owner, registry=registry, job_repo=_FakeJobs(), grant_service=grants
+    )
+    assert moved is None
+    assert owner not in registry.rows
+    assert len(registry.upserts) == 1
+    assert grants.issued == []
+
+
+async def test_adoption_accepts_a_verified_move_of_the_same_home(monkeypatch):
+    owner = "retained-owner"
+    registry, placed = await _placed_on(monkeypatch, _OLD_DARK_EDGE, owner)
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", _NEW_DARK_EDGE)
+    result = await adopt_pooled_sandbox_for_owner(
+        user_id=owner,
+        registry=registry,
+        job_repo=_FakeJobs(),
+        migration_job_repo=_FakeMigrationJobs(),
+        grant_service=_RefusingGrants(),
+    )
+    assert result["status"] == "ready"
+    assert result["hushhId"] == placed["hushh_id"]
+    assert result["podUrl"] == f"{_NEW_DARK_EDGE}/u/{placed['hushh_id']}"
+    assert len(registry.upserts) == 1
+
+
+@pytest.mark.parametrize("move_succeeded", [False, True])
+async def test_gateway_repair_cannot_overwrite_or_claim_a_concurrent_handoff(
+    monkeypatch, move_succeeded
+):
+    owner = "moving-owner"
+    registry, _ = await _placed_on(monkeypatch, _OLD_DARK_EDGE, owner)
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", _NEW_DARK_EDGE)
+    winner = {"user_id": owner, "status": "pending"}
+    if not move_succeeded:
+        winner.update(deployment_target="gcp", user_cloud_project="owner-project")
+
+    async def handoff(**kwargs):
+        registry.rows[kwargs["user_id"]] = winner
+        return move_succeeded
+
+    monkeypatch.setattr(registry, "move_hosted_address", handoff)
+    grants = _FakeGrants()
+    with pytest.raises(ValueError, match="Could not refresh"):
+        await adopt_pooled_sandbox_for_owner(
+            user_id=owner,
+            registry=registry,
+            job_repo=_FakeJobs(),
+            migration_job_repo=_FakeMigrationJobs(),
+            grant_service=grants,
+        )
+    assert registry.rows[owner] == winner
+    assert len(registry.upserts) == 1
+    assert grants.issued == []

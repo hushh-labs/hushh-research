@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { startTransition, useEffect, useState } from "react";
 
 // Metadata-only process state. It carries no owner, conversation, prompt, or
 // credential; it only lets optional shell reads yield while Chat owns the
@@ -33,12 +33,18 @@ export function subscribeForegroundChatPriority(listener: () => void): () => voi
   return () => listeners.delete(listener);
 }
 
+/**
+ * It only holds background reads back, so it never costs a reply its first or
+ * last frame: whoever listens, a closed Profile included, redraws afterwards.
+ */
 export function useForegroundChatActive(): boolean {
-  return useSyncExternalStore(
-    subscribeForegroundChatPriority,
-    isForegroundChatActive,
-    () => false,
-  );
+  const [active, setActive] = useState(isForegroundChatActive);
+  useEffect(() => {
+    const read = () => startTransition(() => setActive(isForegroundChatActive()));
+    read();
+    return subscribeForegroundChatPriority(read);
+  }, []);
+  return active;
 }
 
 /** Test seam; production callers release their own idempotent lease. */

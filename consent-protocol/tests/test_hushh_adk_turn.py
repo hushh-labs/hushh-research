@@ -24,6 +24,7 @@ from hushh_mcp.hushh_adk.turn import (
     hushh_tool_error_callback,
     run_specialist_adk_turn,
 )
+from tests.helpers.adk_test_clock import adk_test_clock
 
 
 def response(text=None, call=None):
@@ -390,6 +391,7 @@ async def test_cancellation_resistant_source_reports_unconfirmed_cleanup(monkeyp
 
 
 @pytest.mark.asyncio
+@adk_test_clock()
 async def test_nested_progress_extends_idle_without_prefetch():
     loop = asyncio.get_running_loop()
     progress = [None]
@@ -417,6 +419,7 @@ async def test_nested_progress_extends_idle_without_prefetch():
 
 
 @pytest.mark.asyncio
+@adk_test_clock()
 async def test_stalled_child_expires_after_last_real_progress():
     loop = asyncio.get_running_loop()
     progress = [None]
@@ -431,8 +434,7 @@ async def test_stalled_child_expires_after_last_real_progress():
         finally:
             stopped.set()
 
-    started = loop.time()
-    with pytest.raises(TimeoutError):
+    with pytest.raises(AdkEventTimeoutError) as expired:
         async for _ in bounded_adk_events(
             source(),
             first_event_timeout_s=0.06,
@@ -440,11 +442,14 @@ async def test_stalled_child_expires_after_last_real_progress():
             progress_timestamp=lambda: progress[0],
         ):
             pass
-    assert loop.time() - progress[0] >= 0.055
-    assert loop.time() - started < 0.4 and stopped.is_set()
+    assert expired.value.phase == "first_event"
+    assert expired.value.elapsed_seconds == 0.09
+    assert loop.time() - progress[0] == pytest.approx(0.06)
+    assert stopped.is_set()
 
 
 @pytest.mark.asyncio
+@adk_test_clock()
 async def test_progress_cannot_extend_total_deadline():
     loop = asyncio.get_running_loop()
     progress = [None]
@@ -459,8 +464,7 @@ async def test_progress_cannot_extend_total_deadline():
         finally:
             stopped.set()
 
-    started = loop.time()
-    with pytest.raises(TimeoutError):
+    with pytest.raises(AdkEventTimeoutError) as expired:
         async for _ in bounded_adk_events(
             source(),
             first_event_timeout_s=0.05,
@@ -468,11 +472,14 @@ async def test_progress_cannot_extend_total_deadline():
             progress_timestamp=lambda: progress[0],
         ):
             pass
-    assert 0.11 <= loop.time() - started < 0.4
+    assert expired.value.phase == "total"
+    assert expired.value.elapsed_seconds == 0.12
+    assert progress[0] is not None
     assert stopped.is_set()
 
 
 @pytest.mark.asyncio
+@adk_test_clock()
 async def test_outer_event_racing_progress_is_not_lost_or_prefetched():
     loop = asyncio.get_running_loop()
     progress = [None]
@@ -502,6 +509,7 @@ async def test_outer_event_racing_progress_is_not_lost_or_prefetched():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("track_progress", [True, False])
+@adk_test_clock()
 async def test_real_nested_agent_progress_prevents_false_idle_timeout(monkeypatch, track_progress):
     if not track_progress:
 

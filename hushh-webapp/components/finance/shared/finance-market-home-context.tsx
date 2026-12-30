@@ -6,9 +6,10 @@ import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { normalizeMarketSymbol } from "@/lib/finance/market-symbol";
+import { useMarketSession } from "@/lib/finance/market-session";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { KaiFinancialResourceService, useKaiFinancialResource } from "@/lib/finance/finance-financial-resource";
-import { KaiMarketHomeResourceService } from "@/lib/finance/finance-market-home-resource";
+import { KaiMarketHomeResourceService, toMarketHomeSymbolsKey } from "@/lib/finance/finance-market-home-resource";
 import { usMarketRefreshSession, useMarketLiveRefresh } from "@/lib/finance/use-market-live-refresh";
 import { CACHE_KEYS } from "@/lib/services/cache-service";
 import { sanitizeErrorMessage } from "@/lib/services/error-sanitizer";
@@ -16,11 +17,6 @@ import { ensureKaiVaultOwnerToken } from "@/lib/services/finance-token-guard";
 import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
 import { useKaiCompanyNews } from "@/lib/finance/use-finance-company-news";
 import { getKaiActivePickSource, setKaiActivePickSource } from "@/lib/finance/pick-source-selection";
-
-function toSymbolsKey(symbols: string[]): string {
-  if (!Array.isArray(symbols) || symbols.length === 0) return "default";
-  return [...symbols].sort((a, b) => a.localeCompare(b)).join("-");
-}
 
 export { normalizeMarketSymbol } from "@/lib/finance/market-symbol";
 
@@ -173,7 +169,7 @@ function useKaiMarketHomeController() {
       userId && pickSourceReady
         ? CACHE_KEYS.KAI_MARKET_HOME(
             userId,
-            toSymbolsKey(trackedSymbols),
+            toMarketHomeSymbolsKey(trackedSymbols),
             7,
             activePickSource,
           )
@@ -182,7 +178,9 @@ function useKaiMarketHomeController() {
   );
   const marketResourceReady = Boolean(userId && pickSourceReady);
 
+  const session = useMarketSession(userId);
   const baselineResource = useStaleResource<KaiHomeInsightsV2 | null>({
+    ...session,
     cacheKey: userId
       ? CACHE_KEYS.KAI_MARKET_HOME_BASELINE(userId, 7)
       : "kai_market_home_baseline_guest",
@@ -203,6 +201,7 @@ function useKaiMarketHomeController() {
   });
 
   const personalizedResource = useStaleResource<KaiHomeInsightsV2 | null>({
+    ...session,
     cacheKey: personalizedCacheKey,
     enabled: marketResourceReady,
     resourceLabel: "kai_market_home",

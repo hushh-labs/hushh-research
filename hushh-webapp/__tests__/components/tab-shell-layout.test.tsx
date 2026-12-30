@@ -83,9 +83,23 @@ describe("retained tab shell", () => {
     observer.disconnect();
   });
 
+  it("draws no controls inside a tab that leaves for a screen without a top bar", () => {
+    const { container, rerender } = render(<TopBarRouteExtension><div>tabs</div></TopBarRouteExtension>);
+    expect(container.textContent).toBe("tabs");
+    rerender(<TopBarRouteExtension active={false}><div>tabs</div></TopBarRouteExtension>);
+    expect(container.textContent).toBe("");
+  });
+
   it("does not clear or republish extension height between equal-height owners", () => {
-    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockImplementation(() => new DOMRect(0, 0, 390, 84));
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private report: (entries: unknown[]) => void) {}
+      observe(node: Element) {
+        this.report([{ borderBoxSize: [{ blockSize: node.childElementCount ? 84 : 0 }] }]);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
     const tree = (id: string) => (
       <>
         <TopBarRouteExtensionHost />
@@ -96,11 +110,10 @@ describe("retained tab shell", () => {
     const style = document.documentElement.style;
     expect(style.getPropertyValue("--top-shell-extension-h")).toBe("84px");
     const write = vi.spyOn(style, "setProperty");
-    rect.mockClear();
     rerender(tree("next"));
     expect(style.getPropertyValue("--top-shell-extension-h")).toBe("84px");
     expect(write).not.toHaveBeenCalledWith("--top-shell-extension-h", expect.anything());
-    if (typeof ResizeObserver !== "undefined") expect(rect).not.toHaveBeenCalled();
+    expect(rect).not.toHaveBeenCalled();
     unmount();
     expect(style.getPropertyValue("--top-shell-extension-h")).toBe("0px");
   });

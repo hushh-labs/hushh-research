@@ -181,7 +181,7 @@ describe("Top app bar responsive contract", () => {
     // In-place closes are exercised in top-shell-back.test.ts. Keep both
     // callers delegated to that owner without copying its branch conditions.
     expect(back).toContain('return action(breadcrumb.backHref, "replace")');
-    expect(back).toContain("params.navigate(action);");
+    expect(back).toContain("params.navigate(gone ?");
     expect(source).toContain('replace: action.mode === "replace"');
     expect(source).toContain('source: "back"');
     // The resolver owns whether back is a screen change or an in-place close.
@@ -444,7 +444,7 @@ describe("Top app bar responsive contract", () => {
     );
     expect(source).toContain("navigateTopShellBack({");
     expect(back).toContain("navigate: (action: TopShellBackAction) => void;");
-    expect(back).toContain("params.navigate(action);");
+    expect(back).toContain("params.navigate(gone ?");
     expect(backGraph).toContain(
       'items: [{ label: "Location" }],',
     );
@@ -619,10 +619,10 @@ describe("Top app bar responsive contract", () => {
     expect(rule).toContain("--top-shell-live-height: calc(");
     expect(rule).toContain("--top-shell-mask-solid-height: calc(");
     expect(rule).toContain("--top-shell-mask-visible-height: calc(");
-    // The Connect sticky headers pin to --top-shell-mask-solid-height and
-    // must register, or they would follow the settled root value only.
+    // The Connect sticky tab header pins to --top-shell-mask-solid-height and
+    // must register, or it would follow the settled root value only.
     const connect = read("app/connect/page-client.tsx");
-    expect(connect.split("data-top-chrome-collapse-consumer").length - 1).toBe(2);
+    expect(connect.split("data-top-chrome-collapse-consumer").length - 1).toBe(1);
   });
 
   it("elevates the active TopShellTabs pill distinctly in dark mode and pins hub tab strips", () => {

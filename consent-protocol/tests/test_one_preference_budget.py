@@ -3,13 +3,19 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
 from api.middlewares import one_preference_budget as budget
 
 
 async def test_concurrent_owner_budget(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path}/budget.db")
+    # Hold the database clock still. A real minute boundary correctly opens a new window.
+    event.listen(
+        engine,
+        "connect",
+        lambda connection, _: connection.create_function("strftime", 2, lambda *_: "6000"),
+    )
     monkeypatch.setattr(budget, "get_db", lambda: SimpleNamespace(engine=engine))
     with engine.begin() as connection:
         connection.execute(

@@ -177,7 +177,7 @@ describe("profile security deletion contract", () => {
     expect(profilePageSource).toContain(
       "AccountService.resetAccount(resolution.token)",
     );
-    expect(profilePageSource).toContain("router.replace(ROUTES.ONE_SETUP)");
+    expect(profilePageSource).toMatch(/lockVault\(\);\s+router\.replace\(ROUTES\.HOME\)/);
     expect(profilePageSource).toContain("setOnboardingRequiredCookie(true)");
   });
 });
