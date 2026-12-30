@@ -115,9 +115,11 @@ export function GoalDetailExtensions({
               : "This goal’s target date has passed."}
           </p>
           <HelperText as="p" className="mt-1">
-            {goal.taskIds.length > 0
-              ? "Check off finished steps above, or tap Edit goal to adjust the target date."
-              : "Tap Edit goal to adjust the target date, or mark this goal complete."}
+            {truth.overdueSteps.length > 0
+              ? "Check off finished steps above, or open Tasks to reschedule overdue steps."
+              : truth.nextStep
+                ? "Finish remaining steps above, or tap Edit goal to adjust the target date."
+                : "Tap Edit goal to adjust the target date, or mark this goal complete."}
           </HelperText>
         </SurfaceCard>
       ) : null}

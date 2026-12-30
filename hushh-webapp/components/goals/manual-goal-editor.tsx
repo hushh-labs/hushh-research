@@ -663,7 +663,7 @@ export function ManualGoalEditor({
                         </>
                       ) : (
                         <>
-                          <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                          <span className="min-w-0 flex-1 break-words text-sm text-foreground">
                             {displayTitle}
                           </span>
                           <span className="shrink-0 text-xs text-[color:var(--app-secondary-label)]">
@@ -677,7 +677,7 @@ export function ManualGoalEditor({
 
                 {addedPlanSteps.map((step, index) => (
                   <li key={`new-${index}`} className="flex items-center gap-2 py-2">
-                    <span className="min-w-0 flex-1 truncate text-sm text-foreground">{step}</span>
+                    <span className="min-w-0 flex-1 break-words text-sm text-foreground">{step}</span>
                     <button
                       type="button"
                       aria-label={`Remove new step ${index + 1}`}

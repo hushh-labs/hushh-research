@@ -62,6 +62,8 @@ export function TaskEditorDialog({
   const id = useId();
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const timeInputRef = useRef<HTMLInputElement | null>(null);
+  const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
 
   const todayIso = useMemo(() => addDaysIso(0), []);
   const tomorrowIso = useMemo(() => addDaysIso(1), []);
@@ -105,7 +107,7 @@ export function TaskEditorDialog({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || deleting || confirmDelete) return;
     const cleanTitle = title.trim();
     if (!cleanTitle) {
       setValidationError("Enter a task name.");
@@ -269,17 +271,29 @@ export function TaskEditorDialog({
 
               {task && onDelete ? (
                 confirmDelete ? (
-                  <div className="space-y-2 rounded-[12px] border border-destructive/25 bg-destructive/5 p-3">
-                    <p className="text-sm font-medium text-foreground">
+                  <div
+                    role="region"
+                    aria-labelledby={`${id}-delete-prompt`}
+                    className="space-y-2.5 rounded-[12px] border border-destructive/30 bg-destructive/5 p-3"
+                  >
+                    <p
+                      id={`${id}-delete-prompt`}
+                      className="break-words [overflow-wrap:anywhere] text-sm font-medium text-foreground"
+                    >
                       Delete &ldquo;{task.title}&rdquo;?
                     </p>
-                    <div className="flex items-center justify-end gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                       <ActionButton
+                        ref={cancelDeleteRef}
                         type="button"
                         size="compact"
                         variant="secondary"
                         disabled={saving || deleting}
-                        onClick={() => setConfirmDelete(false)}
+                        className="rounded-[6px]"
+                        onClick={() => {
+                          setConfirmDelete(false);
+                          requestAnimationFrame(() => deleteTriggerRef.current?.focus());
+                        }}
                       >
                         Cancel
                       </ActionButton>
@@ -288,6 +302,7 @@ export function TaskEditorDialog({
                         size="compact"
                         variant="destructive"
                         disabled={saving || deleting}
+                        className="rounded-[6px] bg-red-700 text-white hover:bg-red-800 dark:bg-red-700 dark:text-white dark:hover:bg-red-600"
                         onClick={() => {
                           setDeleting(true);
                           void onDelete(task)
@@ -303,10 +318,14 @@ export function TaskEditorDialog({
                   </div>
                 ) : (
                   <button
+                    ref={deleteTriggerRef}
                     type="button"
                     disabled={saving || deleting}
-                    onClick={() => setConfirmDelete(true)}
-                    className="flex min-h-[48px] w-full items-center gap-2 py-1.5 text-left text-sm font-medium text-destructive transition-opacity hover:opacity-80 disabled:opacity-50"
+                    onClick={() => {
+                      setConfirmDelete(true);
+                      requestAnimationFrame(() => cancelDeleteRef.current?.focus());
+                    }}
+                    className="flex min-h-[48px] w-full items-center gap-2 py-1.5 text-left text-sm font-medium text-red-700 transition-opacity hover:opacity-80 disabled:opacity-50 dark:text-red-400"
                   >
                     <Trash2 className="size-4 shrink-0" aria-hidden="true" />
                     <span>Delete task</span>
@@ -332,7 +351,7 @@ export function TaskEditorDialog({
           <ActionButton
             type="submit"
             size="prominent"
-            disabled={saving || deleting || !title.trim()}
+            disabled={saving || deleting || confirmDelete || !title.trim()}
             className="w-full justify-center"
           >
             {deleting ? "Deleting…" : saving ? "Saving…" : task ? "Save changes" : "Save task"}
