@@ -49,6 +49,25 @@ describe("PersonalKnowledgeModelService.storeMergedDomainWithPreparedBlob", () =
     });
   });
 
+  it("copies a retained domain once and isolates the saved data from its source", async () => {
+    vi.spyOn(PersonalKnowledgeModelService, "getDomainManifest").mockResolvedValue(null);
+    vi.spyOn(PersonalKnowledgeModelService, "storeDomainData").mockResolvedValue({ success: true });
+    const clone = vi.spyOn(globalThis, "structuredClone");
+    const original = { retained: { value: "before" } };
+    const result = await PersonalKnowledgeModelService.storePreparedDomainWithPreparedBlob({
+      userId: "synthetic-owner", vaultKey: "synthetic-key", domain: "preferences",
+      domainData: {}, baseFullBlob: { preferences: original }, summary: {},
+      mergeDecision: { merge_mode: "no_op", target_domain: "preferences" }, cacheFullBlob: false,
+    });
+    const saved = result.fullBlob.preferences as typeof original;
+    expect(saved).toEqual(original);
+    saved.retained.value = "after";
+    expect(original.retained.value).toBe("before");
+    expect(clone.mock.calls.filter(([data]) =>
+      data && typeof data === "object" && "retained" in data,
+    )).toHaveLength(1);
+  });
+
   it("rejects malformed commit lookup responses instead of treating them as uncommitted checkpoints", async () => {
     vi.spyOn(ApiService, "apiFetch").mockResolvedValue(new Response(JSON.stringify({ commits: [] })));
     await expect(PersonalKnowledgeModelService.lookupMutationCommits({

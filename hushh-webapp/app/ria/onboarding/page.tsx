@@ -41,7 +41,6 @@ import {
   buildRiaScrapePrefillPatch,
 } from "@/lib/ria/ria-onboarding-prefill";
 import { RiaOnboardingDraftLocalService } from "@/lib/services/ria-onboarding-draft-local-service";
-import { RiaOnboardingStatusLocalService } from "@/lib/services/ria-onboarding-status-local-service";
 import { seedRiaDraftFromStatus } from "@/lib/ria/ria-profile-view-model";
 import {
   isIAMSchemaNotReadyError,
@@ -55,6 +54,7 @@ import {
   isClaimableLookupOutcome,
   toNanpDigits,
 } from "@/lib/ria/ria-claim-entry";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { trackEvent } from "@/lib/observability/client";
 import { trackGrowthFunnelStepCompleted } from "@/lib/observability/growth";
@@ -278,6 +278,11 @@ export default function RiaOnboardingPage({
     },
   );
 
+  const layout = useSealedDisplay(
+    userId, "adviser-entry",
+    entryMode === "established" ? "Profile" : entryMode === "wizard" && draftReady && !loading ? "Setup" : null,
+  );
+
   const verificationAbortRef = useRef<AbortController | null>(null);
   const scrapePollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stalePrefillRepairRef = useRef<{
@@ -488,22 +493,6 @@ export default function RiaOnboardingPage({
       setEntryMode("wizard");
       return;
     }
-    // Persona still resolving (cold start). Consult the native persistent hint
-    // so an established advisor is redirected without waiting for the network.
-    // Only a positive "exists" acts (never forces the wizard); if the hint is
-    // cross-device stale the profile page's own guard self-corrects.
-    if (userId) {
-      let active = true;
-      void RiaOnboardingStatusLocalService.load(userId).then((hint) => {
-        if (active && hint?.exists === true) {
-          setEntryMode("established");
-        }
-      });
-      return () => {
-        active = false;
-      };
-    }
-    return undefined;
   }, [
     entryMode,
     hasEditIntent,
@@ -513,7 +502,6 @@ export default function RiaOnboardingPage({
     personaRiaOnboardingStatus,
     personaLoading,
     personaRefreshing,
-    userId,
   ]);
 
   // Established advisors don't belong in the wizard — send them to their RIA
@@ -1255,7 +1243,9 @@ export default function RiaOnboardingPage({
             className="flex min-h-[40vh] items-center justify-center"
             data-ria-onboarding-gate="pending"
           >
-            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+            {layout ? <h1 className="text-xl font-semibold">Advisor {layout}</h1> : (
+              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+            )}
           </div>
         </FullscreenFlowShell>
       </>

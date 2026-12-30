@@ -3,7 +3,7 @@
 
 "use client";
 
-import React, { useEffect, useMemo, type CSSProperties } from "react";
+import React, { useCallback, useEffect, useMemo, type CSSProperties } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   BOTTOM_NAVIGATION_ICONS,
@@ -58,6 +58,7 @@ import { useNativeNavigation, NATIVE_NAVIGATION_TABS, type NativeNavigationTab }
 import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const BOTTOM_GAP_PX = 4;
+const primaryTabs = resolveBottomNavOptionKeys(null, "one");
 
 const BOTTOM_NAV_OPTION_META: Record<
   AppBottomNavKey,
@@ -295,21 +296,20 @@ export const Navbar = ({
   );
 
   const navOptions = useMemo<SegmentedPillOption[]>(() => {
-    const keys = resolveBottomNavOptionKeys(normalizedPathname, bottomNavScope);
-    return keys.map((key) =>
+    return primaryTabs.map((key) =>
       navOptionForKey(key, pendingConsents, feedUnreadCount),
     );
-  }, [normalizedPathname, bottomNavScope, pendingConsents, feedUnreadCount]);
+  }, [pendingConsents, feedUnreadCount]);
 
   // Warm every tab's route once the shell is up, so a tap resolves in about a
   // frame instead of showing the loading boundary while the segment loads.
   // Idle time only, once per destination.
   const tabHrefs = useMemo(
     () =>
-      resolveBottomNavOptionKeys(normalizedPathname, bottomNavScope)
+      primaryTabs
         .map((key) => resolveBottomNavAction(key, bottomNavScope))
         .flatMap((action) => (action.type === "route" ? [action.href] : [])),
-    [normalizedPathname, bottomNavScope],
+    [bottomNavScope],
   );
   useEffect(() => {
     if (!isVaultUnlocked || typeof window === "undefined") return;
@@ -427,28 +427,21 @@ export const Navbar = ({
 
   // Tabs that are already mounted swap on touch-down. Anything that loads a
   // route or may ask a question first waits for the completed tap.
-  const swapsOnPress = (value: string) => {
-    if (
-      !onRetainedPrimaryTab ||
-      busyOperations["portfolio_save"] ||
-      busyOperations["portfolio_review_active"]
-    ) {
-      return false;
-    }
+  const saving = Boolean(busyOperations["portfolio_save"]);
+  const reviewing = Boolean(busyOperations["portfolio_review_active"]);
+  const reviewDirty = reviewing && Boolean(busyOperations["portfolio_review_dirty"]);
+  const swapsOnPress = useCallback((value: string) => {
+    if (!onRetainedPrimaryTab || saving || reviewing) return false;
     const action = resolveBottomNavAction(value as AppBottomNavKey, "one");
     return action.type === "route" && retainedTabRouteSet.has(action.href);
-  };
+  }, [onRetainedPrimaryTab, saving, reviewing, retainedTabRouteSet]);
 
-  const navigateTo = (value: string) => {
-    if (busyOperations["portfolio_save"]) {
+  const navigateTo = useCallback((value: string) => {
+    if (saving) {
       toast.info("Saving to vault. Please wait until encryption completes.");
       return;
     }
 
-    const reviewDirty = Boolean(
-      busyOperations["portfolio_review_active"] &&
-      busyOperations["portfolio_review_dirty"],
-    );
     if (
       reviewDirty &&
       !window.confirm(
@@ -487,11 +480,11 @@ export const Navbar = ({
         ...(key !== activeNav ? { feedback: "selection" as const } : {}),
       });
     }
-  };
+  }, [activeNav, bottomNavScope, reviewDirty, saving, setAgentNavigationContext]);
 
   const nativeColumn = useNativeNavigationColumn(pillRef,
     layout === "slot" && nativeAppearance !== null && isAuthenticated && !hideNavbar && !useOnboardingChrome && !shellNavigationHidden);
-  const nativeNavigation = useNativeNavigation({
+  const { ready, reserved, height } = useNativeNavigation({
     column: nativeColumn,
     enabled: layout === "slot" && nativeAppearance !== null,
     visible: isAuthenticated && isVaultUnlocked && !useOnboardingChrome &&
@@ -505,6 +498,16 @@ export const Navbar = ({
     foregroundHex: nativeAppearance?.foregroundHex ?? "",
     onSelect: navigateTo,
   });
+
+  const pill = useMemo(() => (
+    <BottomNavigationSurface
+      native={{ ready, reserved, height }}
+      value={activeNav}
+      options={navOptions}
+      onValueChange={navigateTo}
+      selectOnPress={swapsOnPress}
+    />
+  ), [ready, reserved, height, activeNav, navOptions, navigateTo, swapsOnPress]);
 
   if (shellNavigationHidden || hideNavbar || useOnboardingChrome || !isAuthenticated || navOptions.length === 0) {
     return null;
@@ -555,7 +558,7 @@ export const Navbar = ({
           )}
           ref={pillRef}
         >
-          <BottomNavigationSurface native={nativeNavigation} value={activeNav} options={navOptions} onValueChange={navigateTo} selectOnPress={swapsOnPress} />
+          {pill}
         </div>
       </div>
     </nav>

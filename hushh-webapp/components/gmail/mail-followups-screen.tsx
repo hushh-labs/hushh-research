@@ -47,6 +47,7 @@ import {
   PodScheduledTasksClient,
   type ScheduledTasksStatus,
 } from "@/lib/services/pod-scheduled-tasks";
+import { base64ToBytes } from "@/lib/vault/base64";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
 
 export type FollowupAction = "evidence" | "explain" | "plan" | "draft";
@@ -237,7 +238,8 @@ function MailboxFollowups({
         setTasksReady(true);
       })
       .catch(() => {
-        if (!controller.signal.aborted)
+        // A supplied Tasks read has a single retry in the owning Mail session.
+        if (!controller.signal.aborted && !savedTasks)
           setError("Follow-ups could not load for this connection.");
       });
     return () => controller.abort();
@@ -456,7 +458,7 @@ function MailboxFollowups({
     void run(
       (signal) => mail.document(box, source, filename, signal),
       ({ content }) => {
-        const bytes = Uint8Array.from(atob(content), (c) => c.charCodeAt(0));
+        const bytes = base64ToBytes(content);
         const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
         const link = document.createElement("a");
         link.href = url;
@@ -650,7 +652,7 @@ function MailboxFollowups({
           submitLabel={answering ? "Draft reply" : "Draft follow-up"}
           onWrite={(writing) => openMail(focus, { writing })}
         />
-      ) : (busy || (!error && !(box && tasksReady))) && view !== "plan" ? (
+      ) : (busy || (!error && !(box && (tasksReady || savedTasks)))) && view !== "plan" ? (
         <p role="status" className={ui.progress}>{statusText}</p>
       ) : null}
       {box && focus && focusItem && view === "plan" && (

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, Mic, Play, StopSquare } from "@/components/icons";
+import { base64ToBytes } from "@/lib/vault/base64";
 import { CommandCapture } from "@/lib/voice/command-capture";
 import { appInteractionCoordinator, type VoiceSessionLease } from "@/lib/interaction/interaction-intent-coordinator";
 import { appendVoiceMessage, formatVoiceDuration, MAX_VOICE_MESSAGE_MS } from "@/lib/direct-messages/voice-message";
@@ -115,7 +116,7 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
   }, [phase]);
 
   const remember = (audioBase64: string) => {
-    const bytes = Uint8Array.from(atob(audioBase64), char => char.charCodeAt(0));
+    const bytes = base64ToBytes(audioBase64);
     const combined = appendVoiceMessage(recorded.current, bytes);
     recorded.current = combined.bytes;
     recordedDuration.current = combined.durationMs;

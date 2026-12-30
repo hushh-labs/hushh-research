@@ -40,7 +40,7 @@ createRoot(document.getElementById("root")!).render(
     <div data-slot="sheet-content" data-retained-side-pane="right" data-sheet-side="right" data-app-side-pane data-native-panel-group="profile"
       data-side-pane-side="right" data-state="open" data-testid="profile-pane"
       className={`${SIDE_PANE_SHEET_SURFACE_CLASSNAME} ${sidePaneRetainedClassName("right", true)}`} />
-    <main data-app-inline-measure="bottom-chrome" data-app-chat-active
+    <main data-app-inline-container data-app-inline-measure="bottom-chrome" data-app-chat-active
       className="relative z-(--z-transient) flex justify-end p-5">
       {/* The width the picker has in One's sheet. */}
       <div className="w-full max-w-[390px]"><RuntimePicker /></div>

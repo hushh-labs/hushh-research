@@ -1,6 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useState } from 'react';
+import { claimFixedTopSurface } from '@hushh/morphy/ui/ambient-chrome';
 import PhoneFit from './PhoneFit';
 
 /** From this width on, a screen shows its desktop design. The chat needs a little more room than the others. */
@@ -15,6 +16,8 @@ const FLUID = /^(Intro|Carousel\d)$/;
  * Every other prop goes to the screen, where `renderVals()` can read it as `this.props`.
  */
 export default function ScreenFrame({ name, screen, device, ...data }) {
+  const tone = screen.surfaceTone ?? 'light';
+  useLayoutEffect(() => claimFixedTopSurface(tone), [tone]);
   const [kind, setKind] = useState('');
   useLayoutEffect(() => {
     const measure = () => setKind(device || (window.innerWidth >= desktopFrom(name) ? 'desktop' : 'phone'));

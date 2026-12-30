@@ -1,3 +1,5 @@
+import { base64ToBytes } from "@/lib/vault/base64";
+
 /** Private Finance values. Navigation, provider access and mutations stay in React. */
 export type NativeFinanceContent =
   | { kind: "index"; value: string; change: string; tone: "positive" | "negative" | "neutral"; points: readonly number[]; quotedAt: string }
@@ -53,7 +55,7 @@ export function validNativeSymbolRaster(png: string): boolean {
   try {
     const encoded = png.slice("data:image/png;base64,".length);
     if (encoded.length % 4) return false;
-    const bytes = Uint8Array.from(atob(encoded), value => value.charCodeAt(0));
+    const bytes = base64ToBytes(encoded);
     if (bytes.length < 24 || ![137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value) ||
         String.fromCharCode(...bytes.slice(12, 16)) !== "IHDR") return false;
     const view = new DataView(bytes.buffer), width = view.getUint32(16), height = view.getUint32(20);

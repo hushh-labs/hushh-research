@@ -813,6 +813,7 @@ import {
   latestResponseControlsReached,
   measureTranscriptReveal,
   prepareSeenTranscriptMessages,
+  observeTranscriptRevealTopInset,
   resolveTranscriptRevealTopInset,
   type SeenTranscriptMessages,
   transcriptFollowsLatest,
@@ -820,6 +821,7 @@ import {
   transcriptRevealScrollTop,
   type TurnSettleRevealPhase,
 } from "@/lib/agent/agent-chat-transcript-scroll";
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import {
   createSettledCalendarProposalSurface,
   formatCalendarConfirmationMessage,
@@ -1443,13 +1445,21 @@ export function isPersonalCalendarBlockProposal(
 export function syncHeaderScrollCompaction(
   scroller: HTMLElement | null,
   options?: {
-    reset?: boolean;
+    reset?: boolean | "preserve";
     scrollTop?: number;
     maxScrollTop?: number;
     hasMeasuredBounds?: boolean;
   },
 ) {
   if (!scroller) return;
+  // Both retained transcripts drive one header. A switch must retire the
+  // outgoing scroll gesture, including its delayed snap-to-rest callback.
+  const splitSection = scroller.closest<HTMLElement>("[data-one-chat-split-section]");
+  if (!splitSection || (splitSection.dataset.agentSurfaceMode === "puppy" && scroller.hasAttribute("data-one-transcript-viewport"))) return;
+  let state = headerScrollCompactionStates.get(splitSection);
+  if (options?.reset === "preserve" && state?.scroller === scroller &&
+      state.headerEl === splitSection.querySelector(":scope > .agent-chat-header") &&
+      state.identityEl === (state.headerEl?.querySelector('[data-agent-chat-header-region="identity"]') ?? null)) return;
   const hasMeasuredBounds =
     options?.hasMeasuredBounds ?? (scroller.scrollHeight > 0 && scroller.clientHeight > 0);
   const maxScrollTop =
@@ -1462,11 +1472,6 @@ export function syncHeaderScrollCompaction(
   // so rubber-band rebound never yanks the header character/pill back out.
   const rawScrollTop = options?.scrollTop ?? scroller.scrollTop;
   const scrollTop = Math.min(maxScrollTop, Math.max(0, rawScrollTop));
-  // Both retained transcripts drive one header. A switch must retire the
-  // outgoing scroll gesture, including its delayed snap-to-rest callback.
-  const splitSection = scroller.closest<HTMLElement>("[data-one-chat-split-section]");
-  if (!splitSection || (splitSection.dataset.agentSurfaceMode === "puppy" && scroller.hasAttribute("data-one-transcript-viewport"))) return;
-  let state = headerScrollCompactionStates.get(splitSection);
   if (!state || options?.reset || state.scroller !== scroller) {
     if (state && typeof window !== "undefined") {
       if (state.pendingRaf) window.cancelAnimationFrame(state.pendingRaf);
@@ -2259,7 +2264,7 @@ export function AgentChatWorkspace({
   }, []);
 
   /** Keep `target` as the thread's position until the reader takes over. */
-  const anchorTranscript = useCallback((target: () => number, applyNow = true) => {
+  const anchorTranscript = useCallback((target: () => number, initial: ScrollBehavior | false = "instant") => {
     transcriptAnchorReleaseRef.current?.();
     transcriptAnchorReleaseRef.current = null;
     const transcript = transcriptRef.current;
@@ -2268,11 +2273,11 @@ export function AgentChatWorkspace({
     transcriptAnchorReleaseRef.current = holdTranscriptAnchor({
       transcript,
       target,
-      applyNow,
-      write: (top) => {
+      initial,
+      write: (top, behavior) => {
         beginTranscriptProgrammaticScroll(top);
-        transcript.scrollTo({ top, behavior: "instant" as ScrollBehavior });
-        oneScrollTopRef.current = transcript.scrollTop;
+        transcript.scrollTo({ top, behavior });
+        if (behavior === "instant") oneScrollTopRef.current = top;
       },
       onReaderInterrupt: () => {
         transcriptAnchorReleaseRef.current = null;
@@ -2281,6 +2286,12 @@ export function AgentChatWorkspace({
       },
     });
   }, [beginTranscriptProgrammaticScroll, clearTranscriptProgrammaticScroll]);
+
+  useEffect(() => {
+    const transcript = transcriptRef.current;
+    if (transcript && !isPuppySurface) return observeTranscriptRevealTopInset(transcript);
+    return undefined;
+  }, [isPuppySurface]);
 
   // React Activity removes this tab's effects when another tab shows and runs
   // them again on return. Re-apply the settled anchor in that same layout
@@ -2501,13 +2512,20 @@ export function AgentChatWorkspace({
   );
   const { conversations: puppyConversations, activeId: puppyConversationId } = puppyHistory;
   const puppyLayerRef = useRef<HTMLDivElement>(null);
+  const assignedDraftIdRef = useRef<string | null>(null);
+  const lastHeaderConversation = useRef<string | null>(null);
   const headerConversationId = isPuppySurface ? puppyConversationId : conversationId;
   useLayoutEffect(() => {
     const layer = puppyLayerRef.current;
     const viewport = isPuppySurface
       ? layer?.querySelector<HTMLElement>('[data-puppy-chat-active="true"]') ?? layer
       : transcriptRef.current;
-    syncHeaderScrollCompaction(viewport, { reset: true });
+    const sameDraft = !isPuppySurface && !wasPuppySurfaceRef.current &&
+      headerConversationId && headerConversationId === assignedDraftIdRef.current;
+    assignedDraftIdRef.current = null;
+    const preserve = sameDraft || lastHeaderConversation.current === headerConversationId;
+    lastHeaderConversation.current = headerConversationId;
+    syncHeaderScrollCompaction(viewport, { reset: preserve ? "preserve" : true });
   }, [headerConversationId, isPuppySurface]);
   const [messages, setMessages] = useState<AgentMessage[]>(() => {
     if (initialActiveSession && initialActiveSession.messages.length > 0) {
@@ -3357,6 +3375,8 @@ export function AgentChatWorkspace({
   );
   const activeActionRun = useActiveActionRun();
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const [composerActionFocused, setComposerActionFocused] = useState(false);
+  const lastSendTap = useRef(-Infinity);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const historyDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const profileTriggerPointerDownAtRef = useRef(0);
@@ -3642,9 +3662,15 @@ export function AgentChatWorkspace({
   }, []);
   useEffect(() => {
     if (!composerMicConsentOpen || typeof window === "undefined") return;
-    composerMicConsentAllowRef.current?.focus();
+    // The dock is a portal. A tab can start leaving before the route changes.
+    const visibleNotice = () => {
+      const allow = composerMicConsentAllowRef.current;
+      if (allow?.closest("[hidden], [inert]") || transcriptRef.current?.closest("[data-retained-tab-pane][hidden]")) return null;
+      return allow;
+    };
+    visibleNotice()?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.defaultPrevented && visibleNotice()) {
         event.preventDefault();
         setComposerMicConsentOpen(false);
       }
@@ -3663,7 +3689,7 @@ export function AgentChatWorkspace({
     }
   }, [input, voiceUnavailableNotice]);
   useEffect(() => {
-    setBrowserTaskAnchors({});
+    setBrowserTaskAnchors(current => Object.keys(current).length ? {} : current);
   }, [conversationId]);
   const liveVoiceError = useVoiceSessionStore(state => state.state.error !== null);
   const liveVoicePlaying = useVoiceSessionStore(state => state.state.speaking);
@@ -4522,32 +4548,44 @@ export function AgentChatWorkspace({
     const shouldReveal = transcriptFollowsLatest({
       userScrolled: transcriptUserScrollRef.current,
       submittedTurn: scrollToSubmittedTurnRef.current,
-      programmatic: transcriptProgrammaticScrollRef.current,
-      scrollTop: oneScrollTopRef.current,
-      stuckToEnd: false,
-      distanceFromBottom: Math.max(
-        0,
-        transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop,
-      ),
-      endBelowBand: 0,
     });
-    scrollToSubmittedTurnRef.current = false;
     submittedBaselineMessageIdRef.current = undefined;
     if (!shouldReveal) {
+      scrollToSubmittedTurnRef.current = false;
       transcriptStuckToEndRef.current = false;
       return;
     }
     // The send owns the scroll now; the answer is revealed once it settles.
     releaseTranscriptAnchor();
-    turnSettleRevealPhaseRef.current = "armed";
+    if (turnSettleRevealPhaseRef.current === "idle") {
+      turnSettleRevealPhaseRef.current = "armed";
+    }
 
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let cancelPending: (() => void) | undefined;
     const measureAndGlide = (behavior: ScrollBehavior) => {
-      if (transcriptUserScrollRef.current) return;
+      if (transcriptUserScrollRef.current) {
+        scrollToSubmittedTurnRef.current = false;
+        return;
+      }
+      cancelPending?.();
+      if (isMotionActive()) {
+        cancelPending = afterMotion(() => measureAndGlide(behavior));
+        return;
+      }
+      scrollToSubmittedTurnRef.current = false;
       const topInsetPx = resolveTranscriptRevealTopInset(transcript);
       const overlay = transcriptOccluder;
       const top = computeSendRevealScrollTop(transcript, messagesEnd, overlay, topInsetPx);
-      if (Math.abs(top - transcript.scrollTop) < 1) return;
+      const current = transcript.scrollTop;
+      if (Math.abs(top - current) < 1) {
+        const previous = transcriptProgrammaticTargetRef.current;
+        if (previous !== null && Math.abs(previous - current) >= 1) {
+          transcript.scrollTo({ top: current, behavior: "instant" });
+          clearTranscriptProgrammaticScroll();
+        }
+        return;
+      }
       beginTranscriptProgrammaticScroll(top);
       transcript.scrollTo({
         top,
@@ -4569,12 +4607,14 @@ export function AgentChatWorkspace({
       transcriptStuckToEndRef.current = false;
     }, 260);
     return () => {
+      cancelPending?.();
       window.cancelAnimationFrame(settleRafId);
       if (settleRaf) window.cancelAnimationFrame(settleRaf);
       window.clearTimeout(keyboardSettleTimer);
     };
   }, [
     beginTranscriptProgrammaticScroll,
+    clearTranscriptProgrammaticScroll,
     isPuppySurface,
     transcriptMessages,
     transcriptOccluder,
@@ -4618,17 +4658,11 @@ export function AgentChatWorkspace({
         },
       );
     };
-    const top = target();
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (Math.abs(top - transcript.scrollTop) >= 1) {
-      beginTranscriptProgrammaticScroll(top);
-      transcript.scrollTo({ top, behavior: prefersReducedMotion ? "auto" : "smooth" });
-    }
-    anchorTranscript(target, false);
+    anchorTranscript(target, prefersReducedMotion ? "auto" : "smooth");
   }, [
     transcriptOccluder,
     anchorTranscript,
-    beginTranscriptProgrammaticScroll,
     isCanonicalChatRoute,
     isPuppySurface,
     releaseTranscriptAnchor,
@@ -4736,7 +4770,7 @@ export function AgentChatWorkspace({
         conversationId,
         vaultOwnerToken: token,
       });
-      if (!cancelled) setMessageRatings(ratings);
+      if (!cancelled) setMessageRatings(current => Object.keys(current).length || Object.keys(ratings).length ? ratings : current);
     })();
     return () => {
       cancelled = true;
@@ -8818,10 +8852,10 @@ export function AgentChatWorkspace({
     onSurfaceChange: changeChatRuntime,
     onModelChange: handleOneModelChange,
   });
-  const changeOneProfileOpen = (open: boolean) => {
+  const changeOneProfileOpen = useCallback((open: boolean) => {
     setIsOneProfileOpen(open);
     if (!open) setRuntimeMenuOwner(null);
-  };
+  }, []);
   const runtimeControls = {
     surface: agentSurface,
     preference: modelPreference,
@@ -10362,8 +10396,8 @@ export function AgentChatWorkspace({
     if (!plainWords || !connectCardStays()) retireConnectCard();
     turnCountRef.current += 1;
     pendingMcpReviewsRef.current = [];
-    setPendingMcpReviews([]);
-    setBrowserTaskAnchors({});
+    setPendingMcpReviews(current => current.length ? [] : current);
+    setBrowserTaskAnchors(current => Object.keys(current).length ? {} : current);
     setVoiceUnavailableNotice(null);
 
     const userId = applicationOwnerId;
@@ -12086,6 +12120,7 @@ export function AgentChatWorkspace({
       useOneConversationSession.getState().assignComposerConversation(userId, turnDraftContext, turnConversationId);
     }
     if (isWorkspaceMountedRef.current) {
+      if (!existingConversationId && !isPuppySurface) assignedDraftIdRef.current = turnConversationId;
       updateConversationId(turnConversationId, true);
     } else {
       rememberInAppChat(userId, turnConversationId);
@@ -12115,7 +12150,7 @@ export function AgentChatWorkspace({
     if (options.outgoingPromptId) settleOutgoingPrompt(options.outgoingPromptId);
     if (isWorkspaceMountedRef.current) {
       setMessages(nextInitialMessages);
-      setActiveToolCalls([]);
+      setActiveToolCalls(current => current.length ? [] : current);
       setIsChatLoading(true);
       responseOutputRef.current = false;
       setHasResponseOutput(false);
@@ -14627,7 +14662,7 @@ export function AgentChatWorkspace({
     const prompts = operationQueueRef.current
       .snapshot()
       .flatMap((operation) => (operation.prompt ? [operation.prompt] : []));
-    setQueuedPrompts(prompts);
+    setQueuedPrompts(current => !prompts.length && !current.length ? current : prompts);
     // A sent bubble stays only while its prompt is queued or running; a
     // removed, refused or restored-to-composer prompt takes it away.
     const pending = new Set(prompts.map((prompt) => prompt.id));
@@ -15974,9 +16009,13 @@ export function AgentChatWorkspace({
 
   /** Protected identifiers stay in Secrets until the owner files them through
    * the restricted KYC/Wallet controls; credentials are omitted entirely. */
-  const keepSecretsFromTurn = async (texts: string[]): Promise<string[] | null> => {
+  const keepSecretsFromTurn = (texts: string[]) => {
     const plan = planSecretCaptures(texts);
-    if (plan.captures.length === 0) return texts;
+    if (!plan.captures.length) return texts;
+    return saveProtectedTurn(plan);
+  };
+
+  const saveProtectedTurn = async (plan: ReturnType<typeof planSecretCaptures>): Promise<string[] | null> => {
     const identifiers = plan.captures.filter(capture => !isNonPersistableCredentialKind(capture.kind));
     const saved = identifiers.length ? await SecretsVaultService.saveCaptures({
       userId: applicationOwnerId ?? "", vaultKey, vaultOwnerToken: getVaultOwnerToken(),
@@ -16010,7 +16049,7 @@ export function AgentChatWorkspace({
    * The secret guard and the queue, shared by the composer and by "Edit and
    * send again" on a sent paste, so an edited copy is screened exactly like a
    * fresh one. Typed text and every pasted attachment go through
-   * keepSecretsFromTurn, so the queued turn, its transcript bubble and the
+   * planSecretCaptures, so the queued turn, its transcript bubble and the
    * memory capture it starts hold placeholders; memory.md is supplied through
    * the separate encrypted context channel.
    */
@@ -16041,7 +16080,11 @@ export function AgentChatWorkspace({
     onRefused?: (reason?: GuardedTurnRefusalReason) => void;
   }) => {
     const chatEpoch = chatSessionRef.current.value;
-    const kept = await keepSecretsFromTurn([typedText, ...attachments.map((item) => item.text)]);
+    const screened = keepSecretsFromTurn([typedText, ...attachments.map((item) => item.text)]);
+    // Keep the cancellation boundary for a reply that may decide a pending card.
+    const reviewing = pendingAppActionsRef.current.length || pendingMcpReviewsRef.current.length ||
+      pendingSpecialistDirectiveRef.current || emailDraftsRef.current.length;
+    const kept = Array.isArray(screened) && !reviewing ? screened : await screened;
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
     if (!kept || isSuggestionCurrent?.() === false) {
       onRefused?.(!kept ? "secret_held" : "suggestion_blocked");
@@ -18044,12 +18087,12 @@ export function AgentChatWorkspace({
   // A long invitation review already has its own controls in the reading column.
   const reviewingInvites = pendingSpecialistDirective?.directive.payload.type === "calendar.invitations";
   const showJumpToLatest = !openingConversationId && jumpEligible && !reviewingInvites;
-  const messagesBelowFrameRef = useRef<number | null>(null);
+  const cancelMessagesBelow = useRef<(() => void) | null>(null);
   const seenTranscriptMessagesRef = useRef<SeenTranscriptMessages>({
     scope: "", conversationId: null, ids: new Set(),
   });
   const countMessagesBelow = useCallback(() => {
-    messagesBelowFrameRef.current = null;
+    cancelMessagesBelow.current = null;
     if (transcriptProgrammaticScrollRef.current) return;
     const scope = JSON.stringify([applicationOwnerId, vaultSessionEpoch]);
     seenTranscriptMessagesRef.current = prepareSeenTranscriptMessages(
@@ -18147,9 +18190,13 @@ export function AgentChatWorkspace({
   }, [transcriptOccluder, conversationId, isPuppySurface, applicationOwnerId, vaultSessionEpoch]);
   const countMessagesBelowRef = useRef(countMessagesBelow);
   const scheduleMessagesBelowCount = useCallback(() => {
-    if (messagesBelowFrameRef.current !== null) return;
-    // A queued frame must use the latest committed conversation/owner scope.
-    messagesBelowFrameRef.current = window.requestAnimationFrame(() => countMessagesBelowRef.current());
+    if (cancelMessagesBelow.current) return;
+    const count = () => {
+      if (isMotionActive()) cancelMessagesBelow.current = afterMotion(count);
+      else countMessagesBelowRef.current();
+    };
+    const frame = window.requestAnimationFrame(count);
+    cancelMessagesBelow.current = () => window.cancelAnimationFrame(frame);
   }, []);
   useLayoutEffect(() => {
     countMessagesBelowRef.current = countMessagesBelow;
@@ -18213,8 +18260,8 @@ export function AgentChatWorkspace({
     return () => document.removeEventListener("visibilitychange", scheduleMessagesBelowCount);
   }, [scheduleMessagesBelowCount]);
   useEffect(() => () => {
-    if (messagesBelowFrameRef.current !== null)
-      window.cancelAnimationFrame(messagesBelowFrameRef.current);
+    cancelMessagesBelow.current?.();
+    cancelMessagesBelow.current = null;
   }, []);
   const jumpToLatestMessage = useCallback(() => {
     const transcript = transcriptRef.current;
@@ -18396,6 +18443,7 @@ export function AgentChatWorkspace({
     isValidatedAuthSessionOwnerCurrent(historyOwner.auth) && isVaultSessionEpochCurrent(historyOwner.epoch);
   const displayHistory = isPuppySurface ? puppyConversations : hasCurrentHistory ? conversations : [];
   const closedPaneScope = `${renderedWorkspaceOwnerId}:${vaultSessionEpoch}:${agentSurface}`;
+  const closedProfileScope = `${closedPaneScope}:${isVaultUnlocked}:${hasChatAccess}`;
   const renderHistorySidebar = (
     historySearch: ChatHistorySearch | undefined,
     sidebarClassName?: string,
@@ -18781,75 +18829,63 @@ export function AgentChatWorkspace({
       </ShellActionSurface>
     </div>
   ) : null;
+  const actionUnavailable = !composerShowsStop && !canSend;
   const composerActionRail = (
     <>
-      {composerShowsStop ? (
-        // While One works, an empty composer offers Stop in Send's place.
-        // A draft uses the saved send behavior. Queue users can override it once.
-        <ShellActionSurface
-          variant="accent"
+      {queueWhileReplying && canInterruptAndSend && canSend ? (
+        <button
           type="button"
-          rippleEffect="fill"
-          data-testid="agent-chat-stop-turn"
-          data-agent-composer-action="stop"
-          data-agent-composer-primary="true"
-          aria-label="Stop One"
-          title="Stop One"
-          onClick={() => {
-            void (stopActiveTurnRef.current ?? peekActiveAgentTurnSession<AgentMessage>(isVaultUnlocked ? applicationOwnerId : null, vaultSessionEpoch)?.stop)?.();
+          data-testid="agent-chat-send-immediately"
+          data-agent-composer-action="send-immediately"
+          disabled={sendingImmediately}
+          aria-label="Send immediately"
+          title={
+            queuedPrompts.length > 0
+              ? `Stop current reply and send waiting messages in order (⌘Enter)`
+              : "Stop current reply and send immediately (⌘Enter)"
+          }
+          onClick={(event) => {
+            void sendImmediately(undefined, event.nativeEvent.isTrusted);
+            if (Capacitor.isNativePlatform()) composerTextareaRef.current?.blur();
           }}
+          className="relative inline-flex h-8 shrink-0 items-center gap-1 overflow-hidden rounded-full bg-[color:var(--app-accent)]/12 px-2.5 text-[12px] font-semibold leading-4 text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent)]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/40 disabled:opacity-50"
         >
-          <StopSquare className="h-3.5 w-3.5" />
-        </ShellActionSurface>
-      ) : (
-        <>
-          {queueWhileReplying && canInterruptAndSend && canSend ? (
-            <button
-              type="button"
-              data-testid="agent-chat-send-immediately"
-              data-agent-composer-action="send-immediately"
-              disabled={sendingImmediately}
-              aria-label="Send immediately"
-              title={
-                queuedPrompts.length > 0
-                  ? `Stop current reply and send waiting messages in order (⌘Enter)`
-                  : "Stop current reply and send immediately (⌘Enter)"
-              }
-              onClick={(event) => {
-                void sendImmediately(undefined, event.nativeEvent.isTrusted);
-                if (Capacitor.isNativePlatform()) composerTextareaRef.current?.blur();
-              }}
-              className="relative inline-flex h-8 shrink-0 items-center gap-1 overflow-hidden rounded-full bg-[color:var(--app-accent)]/12 px-2.5 text-[12px] font-semibold leading-4 text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent)]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/40 disabled:opacity-50"
-            >
-              <MaterialRipple variant="none" effect="glass" disabled={sendingImmediately} />
-              <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Send now</span>
-            </button>
-          ) : null}
-          <ShellActionSurface
-            variant="accent"
-            type="submit"
-            wrapperClassName="one-editor-send"
-            data-agent-composer-action="send"
-            data-agent-composer-primary="true"
-            rippleEffect="fill"
-            className="disabled:bg-black/[0.06] disabled:text-[rgba(0,0,0,0.36)] dark:disabled:bg-white/[0.08] dark:disabled:text-zinc-500"
-            disabled={!canSend}
-            aria-label="Send message"
-            title={canInterruptAndSend ? (queueWhileReplying ? "Queue message (Enter)" : "Send immediately (Enter)") : "Send message"}
-            onClick={(event) => {
-              // Keep the form path for keyboard/assistive submission, but do not
-              // rely on the wrapped shell/ripple button's native submit default.
-              // A real pointer click can otherwise release without dispatching
-              // submit while the control is visibly enabled.
-              event.preventDefault();
-              void sendComposer(undefined, event.nativeEvent.isTrusted);
-            }}
-          >
-            <Send className="h-4 w-4" />
-          </ShellActionSurface>
-        </>
-      )}
+          <MaterialRipple variant="none" effect="glass" disabled={sendingImmediately} />
+          <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Send now</span>
+        </button>
+      ) : null}
+      <ShellActionSurface
+        variant="accent"
+        type={composerShowsStop ? "button" : "submit"}
+        wrapperClassName={composerShowsStop || composerActionFocused ? undefined : "one-editor-send"}
+        data-testid={composerShowsStop ? "agent-chat-stop-turn" : undefined}
+        data-agent-composer-action={composerShowsStop ? "stop" : "send"}
+        data-agent-composer-primary="true"
+        data-ripple-centered="true"
+        rippleEffect="fill"
+        className="aria-disabled:bg-black/[0.06] aria-disabled:text-[rgba(0,0,0,0.36)] dark:aria-disabled:bg-white/[0.08] dark:aria-disabled:text-zinc-500"
+        disabled={actionUnavailable && !composerActionFocused}
+        aria-disabled={actionUnavailable || undefined}
+        aria-label={composerShowsStop ? "Stop One" : "Send message"}
+        title={composerShowsStop ? "Stop One" : canInterruptAndSend ? (queueWhileReplying ? "Queue message (Enter)" : "Send immediately (Enter)") : "Send message"}
+        onFocus={() => setComposerActionFocused(true)}
+        onBlur={() => setComposerActionFocused(false)}
+        onClick={(event) => {
+          event.preventDefault();
+          if (actionUnavailable) return;
+          if (composerShowsStop) {
+            // Touch WebViews may report both taps as single clicks. Keyboard activation has detail zero.
+            if (event.detail > 1 || (event.detail > 0 && event.timeStamp - lastSendTap.current < 350)) return;
+            void (stopActiveTurnRef.current ?? peekActiveAgentTurnSession<AgentMessage>(isVaultUnlocked ? applicationOwnerId : null, vaultSessionEpoch)?.stop)?.();
+            return;
+          }
+          if (event.detail > 0) lastSendTap.current = event.timeStamp;
+          void sendComposer(undefined, event.nativeEvent.isTrusted);
+        }}
+      >
+        {composerShowsStop ? <StopSquare className="h-3.5 w-3.5" /> : <Send className="h-4 w-4" />}
+      </ShellActionSurface>
     </>
   );
 
@@ -19720,8 +19756,9 @@ export function AgentChatWorkspace({
             </div>
           </div>
 
-          <ClosedPaneLater open={isOneProfileOpen} scope={closedPaneScope}>
+          <ClosedPaneLater open={isOneProfileOpen} scope={closedProfileScope}>
           <OneAgentProfileSheet presenceState={displayedPresence} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={changeOneProfileOpen} triggerRef={oneProfileTriggerRef}
+            closedScope={closedProfileScope}
             nativeReady={isCanonicalChatActive && hasChatAccess && isVaultUnlocked}
             modelControl={
               <ModelRuntimeCombobox

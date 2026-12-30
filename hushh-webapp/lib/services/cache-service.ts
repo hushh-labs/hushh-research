@@ -361,7 +361,6 @@ class CacheService {
     for (const key of this.cache.keys()) {
       if (
         isScreenCopy(key, userId) ||
-        key.startsWith(`mail_overview_${userId}_`) ||
         key.startsWith(`mail_kyc_display_${userId}_`) ||
         key.startsWith(`mail_kyc_intake_${userId}_`) ||
         key.startsWith(`pkm_domain_resource_${userId}_`) ||
@@ -488,7 +487,14 @@ const SCREEN_PREFIXES = [
   "person_view_", "referral_dashboard_", "trusted_devices_", "wallet_presentations_",
 ] as const;
 
+export const displayCopyPrefix = (ownerId: string) => `display:${ownerId.length}:${ownerId}:`;
+
 export function isScreenCopy(key: string, ownerId: string): boolean {
+  if (key.startsWith("display:")) return Boolean(ownerId) && key.startsWith(displayCopyPrefix(ownerId));
+  if (key.startsWith("mail_")) {
+    if (!ownerId || key.startsWith(`mail_overview_${ownerId}_folder_counts_`)) return false;
+    return key.startsWith(`mail_overview_${ownerId}_`) || key.startsWith(`mail_brief_${ownerId}_`);
+  }
   return SCREEN_PREFIXES.some((prefix) => key.startsWith(prefix)) && key.includes(ownerId);
 }
 

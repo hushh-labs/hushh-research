@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useLayoutEffect, useRef } from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef } from "react";
 import {
   SpinnerGapIcon as Loader2,
   LockIcon as Lock,
@@ -21,6 +21,7 @@ import { PkmDomainSharing } from "@/components/profile/pkm-domain-sharing";
 import { MemoryCommerceSummary } from "@/components/profile/memory-commerce-summary";
 import { ScopeTariffEditor } from "@/components/consent/scope-tariff-editor";
 import { consentScopeForPermission } from "@/lib/personal-knowledge-model/slice-publishing";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
 import { useWikiProjectionStatus } from "@/lib/pkm/wiki-projection-status";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Button } from "@hushh/morphy/ui/morphy";
@@ -36,6 +37,7 @@ import {
   type PkmNaturalModel,
   type PkmNaturalModelOptions,
 } from "./use-pkm-natural-model";
+import type { MemoryCategoryPreview } from "./native-memory-saved";
 import { NativeMemoryWorkspace, type NativeMemoryRetainedOwners } from "./native-memory-workspace";
 import { MemoryCommerceSummaryView } from "./memory-commerce-summary";
 
@@ -80,6 +82,15 @@ export function PkmNaturalPanel(
   options: PkmNaturalModelOptions & { onOpenExplorer?: () => void } = {},
 ) {
   const model = usePkmNaturalModel(options);
+  const owner = (options.view ?? "home") === "home" && model.canOpen &&
+    !model.authLoading && !model.sessionVerificationRequired ? model.ownerId : null;
+  const live = useMemo(() => owner && model.metadata?.userId === owner
+    ? model.categories.map(({ title, count }) => ({
+        title, detail: `${count} ${count === 1 ? "memory" : "memories"}`,
+      }))
+    : null, [owner, model.metadata, model.categories]);
+  const display = useSealedDisplay(owner, "memory", live);
+  const preview = owner && !model.metadata ? display : null;
   const pathname = normalizeStaticExportPathname(usePathname() ?? "/");
   if (pathname === ROUTES.PKM && (options.view ?? "home") === "home") {
     return (
@@ -89,11 +100,13 @@ export function PkmNaturalPanel(
         </Suspense>
         <NativeMemoryWorkspace
           model={model}
+          preview={preview}
           renderFallback={(owners) => (
             <PkmNaturalPanelBody
               model={model}
               view="home"
               locationMemoryId={null}
+              preview={preview}
               retainedOwners={owners}
             />
           )}
@@ -104,6 +117,7 @@ export function PkmNaturalPanel(
   return (
     <PkmNaturalPanelBody
       model={model}
+      preview={preview}
       view={options.view ?? "home"}
       locationMemoryId={options.locationMemoryId ?? null}
     />
@@ -115,12 +129,14 @@ export function PkmNaturalPanelBody({
   model,
   view,
   locationMemoryId,
+  preview,
   retainedOwners,
   locationSearch,
 }: {
   model: PkmNaturalModel;
   view: NonNullable<PkmNaturalModelOptions["view"]>;
   locationMemoryId: string | null;
+  preview?: MemoryCategoryPreview | null;
   retainedOwners?: NativeMemoryRetainedOwners;
   locationSearch?: { query: string; setQuery: (value: string) => void };
 }) {
@@ -471,7 +487,17 @@ export function PkmNaturalPanelBody({
           </p>
         ) : null}
         <MemoryKnowledgeHub showCoreFiles={false} />
-        {(bootstrapLoading ||
+        {preview?.length ? (
+          <SettingsGroup title="Categories" separatorInset>
+            {preview.map(({ title, detail }, index) => (
+              <SettingsRow key={index} title={title} description={detail} />
+            ))}
+          </SettingsGroup>
+        ) : preview ? (
+          <SurfaceInset className="px-4 py-4 text-sm text-muted-foreground">
+            No categories saved yet.
+          </SurfaceInset>
+        ) : (bootstrapLoading ||
           (!metadata && !bootstrapError) ||
           memoryCardsLoading) &&
         memoryCards.length === 0 && categories.length === 0 ? (

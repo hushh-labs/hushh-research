@@ -4,6 +4,8 @@
 import { fixture, resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
+import * as reveal from "@/lib/agent/agent-chat-transcript-scroll";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
@@ -368,6 +370,90 @@ it("keeps starter suggestions disabled while a submitted prompt waits in the war
   await waitFor(() => expect(stream).toHaveBeenCalledOnce());
 });
 
+it("shows a single outgoing message in the commit that clears the field", async () => {
+  let finish!: (response: Response) => void;
+  const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementationOnce(
+    () => new Promise<Response>(resolve => { finish = resolve; }),
+  );
+  render(workspace());
+  const field = await screen.findByRole("textbox", { name: "Message One" });
+  await waitFor(() => expect(field).toBeEnabled());
+  const measure = vi.spyOn(reveal, "computeSendRevealScrollTop");
+  const prompt = "List upcoming reminders";
+  fireEvent.change(field, { target: { value: prompt } });
+  const finishWrap = beginMotion();
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(field).toHaveValue("");
+    expect(screen.getAllByText(prompt)).toHaveLength(1);
+    await waitFor(() => expect(stream).toHaveBeenCalledOnce());
+    expect(screen.getAllByText(prompt)).toHaveLength(1);
+    expect(measure).not.toHaveBeenCalled();
+  } finally {
+    act(() => finishWrap());
+  }
+  expect(measure).toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Stop One" }));
+  await act(async () => finish(new Response("", { headers: { "Content-Type": "text/event-stream" } })));
+});
+
+it("keeps the focused Send button through Stop, ignores a second tap and leaves voice usable", async () => {
+  vi.spyOn(readiness, "useOneVoiceLiveEnabled").mockReturnValue(true);
+  vi.spyOn(readiness, "useOneVoiceReadiness").mockReturnValue({
+    status: "resolved", microphoneOwner: "pod_live", serverStatus: "ready",
+    liveEnabled: true, model: "gemini-live", location: "us-central1", wsPath: "/ws",
+  });
+  const startVoice = vi.spyOn(agentVoiceSettings, "requestAgentConversation").mockImplementation(() => undefined);
+  let finish!: (response: Response) => void;
+  const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementationOnce(
+    () => new Promise<Response>(resolve => { finish = resolve; }),
+  );
+  render(workspace());
+  const field = await screen.findByRole("textbox", { name: "Message One" });
+  await waitFor(() => expect(field).toBeEnabled());
+  fireEvent.change(field, { target: { value: "Summarize my week" } });
+  const send = screen.getByRole("button", { name: "Send message" });
+  const wrapper = send.parentElement;
+  const mic = screen.getByRole("button", { name: "Start voice mode" });
+  act(() => send.focus());
+  const labels: (string | null)[] = [];
+  const observer = new MutationObserver(records => {
+    for (const record of records) labels.push(record.oldValue);
+  });
+  observer.observe(send, { attributeFilter: ["aria-label", "disabled"], attributeOldValue: true });
+  fireEvent.click(send, { detail: 1 });
+  const stop = await screen.findByRole("button", { name: "Stop One" });
+  expect(stop === send).toBe(true);
+  expect(stop.parentElement).toBe(wrapper);
+  expect(stop).toHaveFocus();
+  fireEvent.click(stop, { detail: 2 });
+  await waitFor(() => expect(stream).toHaveBeenCalledOnce());
+  expect(stop).toHaveAccessibleName("Stop One");
+  expect(stream.mock.calls[0]?.[1]?.signal?.aborted).not.toBe(true);
+  const events = [
+    { type: "RUN_STARTED", threadId: "focus", runId: "turn" },
+    { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" },
+    { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "Summary ready." },
+    { type: "TEXT_MESSAGE_END", messageId: "a1" },
+    { type: "RUN_FINISHED", threadId: "focus", runId: "turn" },
+  ];
+  await act(async () => finish(new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""),
+    { headers: { "Content-Type": "text/event-stream" } })));
+  await screen.findByText("Summary ready.");
+  await waitFor(() => expect(send).toHaveAccessibleName("Send message"));
+  observer.disconnect();
+  expect(labels).toEqual(["Send message", "Stop One"]);
+  expect(send).toHaveFocus();
+  expect(send).not.toBeDisabled();
+  expect(send).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(send);
+  expect(stream).toHaveBeenCalledOnce();
+  act(() => mic.focus());
+  expect(send).toBeDisabled();
+  fireEvent.click(mic);
+  expect(startVoice).toHaveBeenCalledOnce();
+});
+
 it("restores Check with One during a busy turn without sending or overwriting a draft", async () => {
   let finish!: (response: Response) => void;
   const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementationOnce(
@@ -385,7 +471,9 @@ it("restores Check with One during a busy turn without sending or overwriting a 
   fireEvent.change(composer, { target: { value: "Keep my own words" } });
   act(() => queuePendingChatLaunch({ prompt: "Another request" }));
   expect(composer).toHaveValue("Keep my own words");
-  fireEvent.click(stop);
+  expect(stop).toHaveAccessibleName("Send message");
+  fireEvent.change(composer, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Stop One" }));
   await act(async () => { finish(new Response("", { headers: { "Content-Type": "text/event-stream" } })); });
   expect(stream).toHaveBeenCalledOnce();
 });

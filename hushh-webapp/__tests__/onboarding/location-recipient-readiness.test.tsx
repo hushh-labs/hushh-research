@@ -11,12 +11,10 @@ const ports = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/firebase/auth-context", () => ({ useAuth: () => ({ user: ports.userId ? { uid: ports.userId } : null, userId: ports.userId }) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ isVaultUnlocked: ports.unlocked, getVaultKey: ports.key, getVaultOwnerToken: ports.token }) }));
-vi.mock("@/lib/consent/use-consent-pending-summary-count", () => ({ useConsentPendingSummaryCount: () => 0 }));
 vi.mock("@/lib/one-location/key-bootstrap", () => ({ bootstrapCurrentUserLocationRecipientKey: ports.bootstrap }));
 vi.mock("@/lib/one-location/service", () => ({ OneLocationService: { getState: ports.state } }));
 vi.mock("@/lib/testing/native-test", () => ({ shouldSkipReviewerBackgroundWritesForAutomation: () => false }));
 vi.mock("@/lib/services/pre-vault-user-state-service", () => ({ PreVaultUserStateService: { getCachedBootstrapState: () => null, bootstrapState: async () => ({ setupCapabilityIds: [], setupCapabilityDeclinedIds: [] }) } }));
-vi.mock("@/lib/services/cache-service", () => ({ CacheService: { getInstance: () => ({ subscribe: () => () => undefined }) }, CACHE_KEYS: { PRE_VAULT_BOOTSTRAP: (id: string) => id } }));
 vi.mock("@/lib/services/capability-tour-service", () => ({ CapabilityTourService: { loadExploredIds: async () => [] } }));
 vi.mock("@/lib/services/gmail-receipts-service", () => ({ GmailReceiptsService: {} }));
 vi.mock("@/lib/services/google-calendar-service", () => ({ GoogleCalendarService: {} }));
