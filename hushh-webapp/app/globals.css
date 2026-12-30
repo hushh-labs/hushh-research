@@ -13257,9 +13257,14 @@ html[data-mark-profile-type],
 /* The browser/recovery One surface retains its authored portrait identity.
    Native coherent chrome keeps the compact reservation above. Controls keep
    their shared 44px targets and stay anchored when switching agents. */
-.agent-chat-header[data-one-centered-header="true"] {
+.agent-chat-header[data-one-centered-header="true"],
+.toaster {
+  /* A notice opens below this header, so it reads the same size. */
   --one-header-artwork-size: 104px;
   --one-header-body-height: 174px;
+  --one-header-subtitle-height: 20px;
+}
+.agent-chat-header[data-one-centered-header="true"] {
   /* Compaction travel of the identity pill (scroll lifts it into the bar
    * row). Shared by the transform below and the edge dissolve's chrome bottom. */
   --one-header-pill-lift: 70px;
@@ -13825,9 +13830,12 @@ html.native-ios [data-agent-settled-row="true"] {
     --agent-chat-header-inline-gutter: 8px;
   }
   .agent-chat-header[data-agent-header-layout="portrait"] [data-agent-chat-header-region="actions"] { gap: 4px; }
-  .agent-chat-header[data-one-centered-header="true"] {
+  .agent-chat-header[data-one-centered-header="true"],
+  .toaster {
     --one-header-artwork-size: clamp(52px, calc(100vw - 268px), 64px);
     --one-header-body-height: calc(var(--one-header-artwork-size) + 44px);
+  }
+  .agent-chat-header[data-one-centered-header="true"] {
     grid-template-rows: calc(var(--one-header-artwork-size) + 28px);
   }
   .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] {
@@ -13842,7 +13850,7 @@ html.native-ios [data-agent-settled-row="true"] {
   }
 }
 .agent-chat-header[data-one-centered-header="true"]:has([data-agent-chat-header-region="identity"] p) {
-  height: calc(var(--one-header-body-height) + 20px + var(--agent-chat-header-safe-top));
+  height: calc(var(--one-header-body-height) + var(--one-header-subtitle-height) + var(--agent-chat-header-safe-top));
 }
 @media (max-width: 359px) {
   .agent-chat-header[data-agent-header-layout="portrait"]:not([data-one-centered-header]) [data-agent-chat-header-region="identity"] > div > div[data-agent-chat-name] {
@@ -15227,6 +15235,17 @@ html[data-mark-top-bar] .toaster {
   --notice-top: max(
     var(--top-inset, 0px),
     var(--top-shell-mask-solid-height, var(--top-shell-reserved-height))
+  );
+}
+
+/* Chat has its own header in place of the top bar. The portrait one also holds
+ * One's picture and name, which a notice must not cover. */
+html[data-mark-chat-active]:not([data-mark-top-bar]) .toaster {
+  --notice-top: var(--agent-chat-header-height);
+}
+html[data-mark-chat-active][data-mark-chat-portrait]:not([data-mark-top-bar]) .toaster {
+  --notice-top: calc(
+    var(--one-header-body-height) + var(--one-header-subtitle-height) + var(--agent-chat-header-safe-top)
   );
 }
 
