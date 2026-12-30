@@ -7,14 +7,16 @@ import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { useAuth } from "@/hooks/use-auth";
 import { buildOneVaultRoute } from "@/lib/navigation/routes";
 import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
-import type { WebsiteLoginSummary } from "@/lib/pkm/website-credential";
+import type { WebsiteLoginInput, WebsiteLoginSummary } from "@/lib/pkm/website-credential";
 import { websiteName, websiteOriginFrom } from "@/lib/secrets/login-share";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
 import { VaultLoginSaveView, type VaultLoginSaveViewState } from "./login-card-views";
 import { cardMemory } from "./use-login-share-context";
 
-type Remembered = { state: "saved" | "undone"; secretId: string; name: string; username: string };
+/** What this device keeps: the outcome and the record, never the site name or username. */
+type Remembered = { state: "saved" | "undone"; secretId: string; revision: number | null };
+type Details = { secretId: string; name: string; username: string };
 
 /**
  * The chat card One offers when someone wants to save a login. The username
@@ -36,6 +38,9 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
   const [password, setPassword] = useState("");
   const [shown, setShown] = useState(false);
   const [editing, setEditing] = useState<WebsiteLoginSummary | null>(null);
+  // The whole login as Vault holds it, so an edit keeps notes, the authenticator key and settings.
+  const [editingInput, setEditingInput] = useState<WebsiteLoginInput | null>(null);
+  const [details, setDetails] = useState<Details | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
@@ -48,8 +53,24 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
   }, [memory]);
   // Nothing typed survives a lock, a hidden app or leaving the card.
   useEffect(() => {
-    if (model.locked) { setPassword(""); setShown(false); }
+    if (model.locked) { setPassword(""); setShown(false); setDetails(null); }
   }, [model.locked]);
+
+  // Name and username are read from the unlocked Vault, never from device storage.
+  const savedId = remembered?.state === "saved" ? remembered.secretId : "";
+  useEffect(() => {
+    if (!savedId || model.locked) return;
+    let cancelled = false;
+    SecretsVaultService.listWebsiteLogins(model.shareContext())
+      .then((items) => {
+        const item = items.find((candidate) => candidate.id === savedId);
+        if (!cancelled && live$.current && item) setDetails({ secretId: item.id, name: item.label, username: item.username ?? "" });
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+    // shareContext is rebuilt each render; the lock state and record decide when to read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedId, model.locked]);
 
   const origin = websiteOriginFrom(website);
   const canSave = !!origin && password.length > 0 && password.length <= 8192 && username.length <= 1024;
@@ -70,10 +91,10 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
     setError(null);
     const name = editing?.label ?? websiteName(origin);
     try {
-      const ok = await model.save(
-        { label: name, boundOrigins: editing?.boundOrigins ?? [origin], username: username.trim(), password, staySignedInEnabled: editing?.staySignedInEnabled ?? false },
-        editing ?? undefined,
-      );
+      const input: WebsiteLoginInput = editingInput
+        ? { ...editingInput, label: name, boundOrigins: editing?.boundOrigins ?? editingInput.boundOrigins, username: username.trim(), password }
+        : { label: name, boundOrigins: [origin], username: username.trim(), password, staySignedInEnabled: false };
+      const ok = await model.save(input, editing ?? undefined);
       if (!live$.current) return;
       if (!ok) {
         setError(model.message ?? "That wasn't saved. Try again.");
@@ -81,10 +102,12 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
       }
       const saved = await findSaved(name, editing?.boundOrigins[0] ?? origin, editing?.id).catch(() => null);
       if (!live$.current) return;
-      remember({ state: "saved", secretId: saved?.id ?? editing?.id ?? "", name, username: username.trim() });
+      remember({ state: "saved", secretId: saved?.id ?? editing?.id ?? "", revision: saved?.revision ?? null });
+      if (saved) setDetails({ secretId: saved.id, name: saved.label, username: saved.username ?? "" });
       setPassword("");
       setShown(false);
       setEditing(null);
+      setEditingInput(null);
     } catch {
       if (live$.current) setError("That wasn't saved. Try again.");
     } finally {
@@ -97,7 +120,12 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
     setBusy(true);
     setError(null);
     try {
-      const item = await findSaved(remembered.name, "", remembered.secretId);
+      const item = await findSaved("", "", remembered.secretId);
+      // Undo removes only what this card saved; a later change in Vault wins.
+      if (item && remembered.revision !== null && item.revision !== remembered.revision) {
+        setError("This login changed in Vault after it was saved here. Remove it from Vault if you still want it gone.");
+        return;
+      }
       const ok = item ? await model.remove(item) : true;
       if (!live$.current) return;
       if (!ok) { setError("It wasn't removed. Try again."); return; }
@@ -114,13 +142,14 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
     setBusy(true);
     setError(null);
     try {
-      const item = await findSaved(remembered.name, "", remembered.secretId);
+      const item = await findSaved("", "", remembered.secretId);
       if (!item) { setError("This login is no longer in Vault."); return; }
       const current = await SecretsVaultService.readWebsiteLogin(model.shareContext(), item.id);
       if (!live$.current) return;
       setWebsite(item.boundOrigins[0] ?? website);
       setUsername(current.username);
       setPassword(current.password);
+      setEditingInput(current);
       setEditing(item);
     } catch {
       if (live$.current) setError("Couldn't open this login. Try again.");
@@ -129,13 +158,16 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
     }
   };
 
+  // While locked, only the site One heard in chat is shown; Vault holds the rest.
+  const knownDetails = details && details.secretId === remembered?.secretId && !model.locked ? details : null;
+  const shownName = knownDetails?.name ?? (websiteOriginFrom(suggested) ? websiteName(websiteOriginFrom(suggested)!) : suggested);
   let state: VaultLoginSaveViewState;
   if (remembered?.state === "saved" && !editing) {
     state = model.locked && !busy
-      ? { kind: "saved", name: remembered.name, username: remembered.username, busy: false, error: null }
-      : { kind: "saved", name: remembered.name, username: remembered.username, busy, error };
+      ? { kind: "saved", name: shownName, username: null, busy: false, error: null }
+      : { kind: "saved", name: shownName, username: knownDetails?.username ?? null, busy, error };
   } else if (remembered?.state === "undone" && !editing) {
-    state = { kind: "undone", name: remembered.name };
+    state = { kind: "undone", name: shownName };
   } else if (!live && !editing) {
     state = { kind: "expired" };
   } else if (model.locked) {
@@ -158,7 +190,7 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
         onPassword={setPassword}
         onTogglePassword={() => setShown((value) => !value)}
         onSave={() => void save()}
-        onCancelEdit={() => { setEditing(null); setPassword(""); setShown(false); }}
+        onCancelEdit={() => { setEditing(null); setEditingInput(null); setPassword(""); setShown(false); }}
         onUnlock={() => setUnlockOpen(true)}
         onView={() => requestInternalAppNavigation({ href: buildOneVaultRoute("logins"), source: "tap" })}
         onEdit={() => (model.locked ? setUnlockOpen(true) : void edit())}

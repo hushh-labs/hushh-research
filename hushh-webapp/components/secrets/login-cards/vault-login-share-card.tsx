@@ -18,11 +18,12 @@ import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { VaultLoginShareView, type VaultLoginShareViewState } from "./login-card-views";
 import { cardMemory, useLoginShareContext, useNow, useLatest } from "./use-login-share-context";
 
+/** What this device keeps: the outcome, the share and the login's record id. The login's name is read from Vault. */
 type Remembered = {
   state: "sent" | "revoked";
   shareId: string;
   recipientName: string;
-  loginName: string;
+  loginId: string;
   expiresAt: string;
   notified: boolean;
 };
@@ -120,7 +121,7 @@ export function VaultLoginShareCard({ offerId, person, website, minutes: suggest
         state: "sent",
         shareId: result.share.share_id,
         recipientName: result.recipientName,
-        loginName: login.label,
+        loginId: login.id,
         expiresAt: result.share.expires_at ?? "",
         notified: result.notified,
       });
@@ -147,12 +148,14 @@ export function VaultLoginShareCard({ offerId, person, website, minutes: suggest
     }
   };
 
+  const sentLogin = remembered ? logins.items.find((item) => item.id === remembered.loginId) : undefined;
+  const loginName = sentLogin?.label ?? website;
   let state: VaultLoginShareViewState;
   if (remembered?.state === "sent") {
-    state = { kind: "sent", recipientName: remembered.recipientName, loginName: remembered.loginName,
+    state = { kind: "sent", recipientName: remembered.recipientName, loginName,
       expiresAt: remembered.expiresAt, notified: remembered.notified, busy, error };
   } else if (remembered?.state === "revoked") {
-    state = { kind: "revoked", recipientName: remembered.recipientName, loginName: remembered.loginName };
+    state = { kind: "revoked", recipientName: remembered.recipientName, loginName };
   } else if (!live) {
     state = { kind: "expired" };
   } else if (!context || logins.locked) {

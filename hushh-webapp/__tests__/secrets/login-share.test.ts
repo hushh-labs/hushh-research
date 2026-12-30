@@ -27,6 +27,7 @@ import {
   openLoginShare,
   parseLoginShareNotice,
   sealLoginShare,
+  sharedLoginFields,
   timeLeftLabel,
   websiteName,
   websiteOriginFrom,
@@ -68,6 +69,23 @@ describe("login share sealing", () => {
       .rejects.toMatchObject({ code: "LOGIN_SHARE_TAMPERED" });
     await expect(openLoginShare({ userId: "chris", record: { ...record, owner_user_id: "eve" } }))
       .rejects.toMatchObject({ code: "LOGIN_SHARE_TAMPERED" });
+  });
+
+  it("never sends a login's notes or authenticator key", async () => {
+    const login = {
+      label: "Netflix", username: "manish@example.com", password: "hunter2!", boundOrigins: ["https://netflix.com"],
+      notes: "recovery answer: blue whale", totpSecret: "A".repeat(16), staySignedInEnabled: false,
+    };
+    const picked = sharedLoginFields("Netflix", login);
+    expect(Object.keys(picked).sort()).toEqual(["label", "password", "username", "website"]);
+    const upload = await sealLoginShare({
+      shareId: newLoginShareId(), secretId: "sec_00000000000000a1", ownerUserId: "manish", recipient, fields: picked, labelHint: "Netflix", minutes: 10,
+    });
+    const record = { ...upload, owner_user_id: "manish" } as unknown as SealedLoginShareRecord;
+    const opened = await openLoginShare({ userId: "chris", record });
+    expect(JSON.stringify(opened)).not.toContain("blue whale");
+    expect(JSON.stringify(opened)).not.toContain("A".repeat(16));
+    expect(opened).not.toHaveProperty("notes");
   });
 
   it("will not share to yourself", async () => {

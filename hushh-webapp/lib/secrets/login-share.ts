@@ -31,10 +31,26 @@ export type SharedLoginFields = {
   username: string;
   password: string;
   website?: string;
-  notes?: string;
 };
 
 export type LoginShareMember = { userId: string; keyId: string; publicKeyJwk: JsonWebKey };
+
+/**
+ * The only fields a shared login carries: name, username, password and site.
+ * Notes, the authenticator key and settings stay with the owner; notes often
+ * hold recovery answers or PINs.
+ */
+export function sharedLoginFields(
+  label: string,
+  login: { username: string; password: string; boundOrigins: readonly string[] },
+): SharedLoginFields {
+  return {
+    label,
+    username: login.username,
+    password: login.password,
+    ...(login.boundOrigins[0] ? { website: login.boundOrigins[0] } : {}),
+  };
+}
 
 export type LoginShareUpload = {
   share_id: string;
@@ -203,7 +219,6 @@ function parseFields(text: string): SharedLoginFields {
     username: str("username"),
     password: str("password"),
     ...(str("website") ? { website: str("website") } : {}),
-    ...(str("notes") ? { notes: str("notes") } : {}),
   };
 }
 

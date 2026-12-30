@@ -129,7 +129,8 @@ function PasswordField({ id, value, shown, onChange, onToggle, disabled, autoCom
 export type VaultLoginSaveViewState =
   | { kind: "locked" }
   | { kind: "form"; busy: boolean; error: string | null; editing: boolean }
-  | { kind: "saved"; name: string; username: string; busy: boolean; error: string | null }
+  /** username is null while Vault is locked: it is read from Vault, never kept on the device. */
+  | { kind: "saved"; name: string; username: string | null; busy: boolean; error: string | null }
   | { kind: "undone"; name: string }
   | { kind: "expired" };
 
@@ -195,7 +196,7 @@ export function VaultLoginSaveView({
           <KeyRound aria-hidden className="size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-medium" data-testid="vault-login-saved-name">{state.name}</p>
-            <p className="truncate text-[13px] text-muted-foreground">{state.username || "No username"} · Password saved</p>
+            <p className="truncate text-[13px] text-muted-foreground">{state.username === null ? "Password saved" : `${state.username || "No username"} · Password saved`}</p>
           </div>
         </div>
         <ErrorLine message={state.error} />
@@ -355,7 +356,7 @@ export function VaultLoginShareView({
     return (
       <CardShell testId="vault-login-share-card" tone="success" icon={<Check className="size-5" />}
         title={`Sent to ${state.recipientName}`}
-        subtitle={expired ? "The time is up. It can no longer be opened." : "They can open it once, on their device only."}>
+        subtitle={expired ? "The time is up. It can no longer be opened." : "They can open it once, on their device only. Once open, it stays on screen for up to 60 seconds."}>
         <div className={cn(INSET, "flex min-h-14 items-center gap-3 px-3 py-2")}>
           <KeyRound aria-hidden className="size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
@@ -491,7 +492,7 @@ export function VaultLoginShareView({
 /* Open a login sent to you                                            */
 /* ------------------------------------------------------------------ */
 
-export type SharedLoginFieldsView = { username: string; password: string; website?: string; notes?: string };
+export type SharedLoginFieldsView = { username: string; password: string; website?: string };
 
 export type SharedLoginOpenViewState =
   | { kind: "ready" }

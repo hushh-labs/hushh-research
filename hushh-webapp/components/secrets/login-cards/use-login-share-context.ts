@@ -37,27 +37,4 @@ export function useNow(ms = 15_000): number {
   return useCoarseClock(ms);
 }
 
-/** Per-device memory of what a chat card already did, so a reload doesn't show a blank form again. Never values. */
-export function cardMemory<T extends Record<string, unknown>>(userId: string | null | undefined, offerId: string) {
-  const key = userId ? `hussh:vault-login-card:${userId}:${offerId}` : null;
-  return {
-    read(): T | null {
-      if (!key || typeof window === "undefined") return null;
-      try {
-        const raw = window.localStorage.getItem(key);
-        return raw ? (JSON.parse(raw) as T) : null;
-      } catch {
-        return null;
-      }
-    },
-    write(value: T | null) {
-      if (!key || typeof window === "undefined") return;
-      try {
-        if (value) window.localStorage.setItem(key, JSON.stringify(value));
-        else window.localStorage.removeItem(key);
-      } catch {
-        /* storage full or blocked: the card simply forgets */
-      }
-    },
-  };
-}
+export { cardMemory } from "@/lib/secrets/login-card-memory";

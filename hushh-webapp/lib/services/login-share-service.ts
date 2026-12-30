@@ -10,6 +10,7 @@ import {
   openLoginShare,
   sealLoginShare,
   websiteName,
+  sharedLoginFields,
   type SharedLoginFields,
 } from "@/lib/secrets/login-share";
 import { DirectMessagesService } from "./direct-messages-service";
@@ -116,13 +117,7 @@ export async function sendLoginShare(context: LoginShareContext, input: {
   const login = await SecretsVaultService.readWebsiteLogin(vaultContext(context), input.login.id);
   requireCurrent(context);
   const label = input.login.label || websiteName(login.boundOrigins[0] ?? "") || "Login";
-  const fields: SharedLoginFields = {
-    label,
-    username: login.username,
-    password: login.password,
-    ...(login.boundOrigins[0] ? { website: login.boundOrigins[0] } : {}),
-    ...(login.notes ? { notes: login.notes } : {}),
-  };
+  const fields = sharedLoginFields(label, login);
   const upload = await sealLoginShare({
     shareId: newLoginShareId(),
     secretId: input.login.id,
