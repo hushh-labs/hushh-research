@@ -159,8 +159,25 @@ export function renderSosEmail(input: {
 
   const subject = `${owner} needs help — Save my Soul`;
 
+  const isStaleFix = Boolean(measuredAt);
+  const preheader = hasCoordinates
+    ? isStaleFix
+      ? `${owner} triggered an SMS (Save My Soul) alert with their last known location${measuredAt}.`
+      : `${owner} triggered an SMS (Save My Soul) alert and shared their live location.`
+    : `${owner} triggered an SMS (Save My Soul) alert without a location fix.`;
+  const openingDetail = hasCoordinates
+    ? isStaleFix
+      ? `and included their last known location${measuredAt}.`
+      : "and shared their live location with you."
+    : "without a location fix.";
+  const textOpening = hasCoordinates
+    ? isStaleFix
+      ? `${greeting}${owner} triggered a Save my Soul alert and included their last known location${measuredAt}.`
+      : `${greeting}${owner} triggered a Save my Soul alert and shared their live location with you.`
+    : `${greeting}${owner} triggered a Save my Soul alert without a location fix.`;
+
   const text = [
-    `${greeting}${owner} triggered a Save my Soul alert.`,
+    textOpening,
     note ? `\n  "${note}"\n` : "",
     coords ? `Location: ${coords}${accuracy}${measuredAt}` : "Location: Unavailable (sent without location)",
     map ? `Map: ${map}` : "",
@@ -175,30 +192,179 @@ export function renderSosEmail(input: {
     .filter((line) => line !== "")
     .join("\n");
 
-  const noteHtml = note
-    ? `<p style="margin:0 0 20px;padding:12px 16px;border-left:3px solid #ff3b30;background:#faf7f7;font-size:16px;line-height:1.5;color:#1d1d1f;">&ldquo;${escapeHtml(note)}&rdquo;</p>`
+  const fontStack =
+    "-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+  const monoStack =
+    "'SF Mono',ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace";
+  let privacyUrl = "https://one.hussh.ai/privacy";
+  try {
+    if (input.openInOneUrl) {
+      privacyUrl = `${new URL(input.openInOneUrl).origin}/privacy`;
+    }
+  } catch {
+    privacyUrl = "https://one.hussh.ai/privacy";
+  }
+
+  const wrapStyle =
+    "overflow-wrap:anywhere;word-wrap:break-word;word-break:break-word;";
+
+  const noteRowHtml = note
+    ? `
+          <tr>
+            <td class="one-gutter" style="padding:0 40px 22px 40px;${wrapStyle}">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;table-layout:fixed;">
+                <tr>
+                  <td style="border-left:3px solid #dc2626;padding:4px 0 4px 16px;${wrapStyle}">
+                    <div class="one-ink" style="font-family:${fontStack};font-size:16px;line-height:24px;font-weight:600;color:#14171f;max-width:100%;${wrapStyle}">&ldquo;${escapeHtml(note)}&rdquo;</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>`
     : "";
 
-  const locationHtml = coords
-    ? `<p style="margin:0 0 8px;font-size:16px;line-height:1.5;"><strong>Location:</strong> ${escapeHtml(coords)}${escapeHtml(accuracy)}${escapeHtml(measuredAt)}</p>`
-    : `<p style="margin:0 0 16px;font-size:16px;line-height:1.5;"><strong>Location:</strong> Unavailable (sent without location)</p>`;
-  const mapHtml = map
-    ? `<p style="margin:0 0 24px;"><a href="${escapeHtml(map)}" style="display:inline-block;padding:12px 20px;border-radius:9999px;background:#ff3b30;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;">Open in Google Maps</a></p>`
+  const measuredMeta = measuredAt.replace(/^\s*—\s*/, "").trim();
+  const locationDetailHtml = coords
+    ? `<div class="one-muted" style="font-family:${fontStack};font-size:11px;line-height:15px;font-weight:600;letter-spacing:0.07em;text-transform:uppercase;color:#5c6370;margin-bottom:4px;">Last known location</div>` +
+      `<div class="one-ink" style="font-family:${monoStack};font-size:14.5px;line-height:22px;font-weight:600;color:#14171f;${wrapStyle}">${escapeHtml(coords)}</div>` +
+      `<div class="one-body" style="font-family:${fontStack};font-size:13.5px;line-height:20px;color:#5c6370;margin-top:2px;${wrapStyle}">${escapeHtml([accuracy.trim(), measuredMeta, expiry].filter(Boolean).join(" · "))}</div>`
+    : `<div class="one-muted" style="font-family:${fontStack};font-size:11px;line-height:15px;font-weight:600;letter-spacing:0.07em;text-transform:uppercase;color:#5c6370;margin-bottom:4px;">Location</div>` +
+      `<div class="one-ink" style="font-family:${fontStack};font-size:15px;line-height:22px;font-weight:600;color:#14171f;${wrapStyle}">Unavailable (sent without location)</div>` +
+      `<div class="one-body" style="font-family:${fontStack};font-size:13.5px;line-height:20px;color:#5c6370;margin-top:2px;${wrapStyle}">${escapeHtml(expiry)}</div>`;
+
+  const mapRowHtml = map
+    ? `
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 14px 40px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="max-width:100%;">
+                <tr>
+                  <td align="center" bgcolor="#dc2626" class="one-cta-alert-td" style="background-color:#dc2626;background-image:linear-gradient(#dc2626,#dc2626);border-radius:999px;">
+                    <a href="${escapeHtml(map)}" class="one-cta-a" style="display:inline-block;padding:13px 24px;font-family:${fontStack};font-size:15px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:999px;">Open in Google Maps&nbsp;&nbsp;<span style="font-weight:400;">&rarr;</span></a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>`
     : "";
 
-  const html = [
-    `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#1d1d1f;">`,
-    `<p style="margin:0 0 4px;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#ff3b30;">SMS (Save My Soul) Alert</p>`,
-    `<h1 style="margin:0 0 16px;font-size:24px;line-height:1.2;">${escapeHtml(owner)} needs help</h1>`,
-    `<p style="margin:0 0 20px;font-size:16px;line-height:1.5;">${escapeHtml(greeting)}${escapeHtml(owner)} ${hasCoordinates ? "triggered an SMS (Save My Soul) alert and shared their live location with you." : "triggered an SMS (Save My Soul) alert without a location fix."}</p>`,
-    noteHtml,
-    locationHtml,
-    mapHtml,
-    `<p style="margin:0 0 8px;font-size:15px;line-height:1.5;color:#3c3c43;">${escapeHtml(expiry)}</p>`,
-    `<p style="margin:0 0 24px;font-size:15px;"><a href="${escapeHtml(input.openInOneUrl)}" style="color:#007aff;">${hasCoordinates ? "See their live position in One" : "Open alert in One"}</a></p>`,
-    `<p style="margin:0;font-size:15px;line-height:1.5;color:#3c3c43;">${escapeHtml(emergency)}</p>`,
-    `</div>`,
-  ].join("");
+  const html = `<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="supported-color-schemes" content="light dark" />
+  <title>${escapeHtml(subject)}</title>
+  <style type="text/css">
+    :root { color-scheme: light dark; supported-color-schemes: light dark; }
+    *, *::before, *::after { box-sizing: border-box; }
+    body, table, td, p, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+    @media (prefers-color-scheme: dark) {
+      body, .one-bg { background-color: #090b10 !important; color: #f4f6fb !important; }
+      .one-shell { background-color: #141720 !important; border-color: #242a38 !important; }
+      .one-ink { color: #f4f6fb !important; }
+      .one-body { color: #b4bfd4 !important; }
+      .one-muted { color: #8c97ae !important; }
+      .one-divider { border-color: #242a38 !important; }
+      .one-eyebrow-crimson { color: #f87171 !important; }
+      .one-cta-alert-td { background-color: #dc2626 !important; background-image: linear-gradient(#dc2626,#dc2626) !important; }
+      .one-cta-a { color: #ffffff !important; }
+      .one-link { color: #60a5fa !important; }
+      .one-footer { background-color: #0f1219 !important; border-top-color: #222736 !important; }
+      .one-sig-hu { color: #ffffff !important; }
+      .one-sig-ssh { color: #d4a96a !important; }
+      .one-sig-one { color: #8e96a8 !important; }
+      .one-sig-legal { color: #8e96a8 !important; }
+      .one-sig-link { color: #cbd5e1 !important; }
+    }
+    [data-ogsc] .one-bg, [data-ogsb] .one-bg { background-color: #090b10 !important; color: #f4f6fb !important; }
+    [data-ogsc] .one-shell, [data-ogsb] .one-shell { background-color: #141720 !important; border-color: #242a38 !important; }
+    [data-ogsc] .one-ink { color: #f4f6fb !important; }
+    [data-ogsc] .one-body { color: #b4bfd4 !important; }
+    [data-ogsc] .one-muted { color: #8c97ae !important; }
+    [data-ogsc] .one-divider, [data-ogsb] .one-divider { border-color: #242a38 !important; }
+    [data-ogsc] .one-eyebrow-crimson { color: #f87171 !important; }
+    [data-ogsc] .one-cta-alert-td, [data-ogsb] .one-cta-alert-td { background-color: #dc2626 !important; background-image: linear-gradient(#dc2626,#dc2626) !important; }
+    [data-ogsc] .one-cta-a { color: #ffffff !important; }
+    [data-ogsc] .one-link { color: #60a5fa !important; }
+    [data-ogsc] .one-footer, [data-ogsb] .one-footer { background-color: #0f1219 !important; border-top-color: #222736 !important; }
+    [data-ogsc] .one-sig-hu { color: #ffffff !important; }
+    [data-ogsc] .one-sig-ssh { color: #d4a96a !important; }
+    [data-ogsc] .one-sig-one { color: #8e96a8 !important; }
+    [data-ogsc] .one-sig-legal { color: #8e96a8 !important; }
+    [data-ogsc] .one-sig-link { color: #cbd5e1 !important; }
+    @media only screen and (max-width: 600px) {
+      .one-outer-pad { padding: 0 !important; }
+      .one-shell { width: 100% !important; max-width: 100% !important; border-radius: 0 !important; border: none !important; }
+      .one-gutter { padding-left: 24px !important; padding-right: 24px !important; }
+      .one-headline { font-size: 26px !important; line-height: 32px !important; }
+    }
+  </style>
+</head>
+<body class="one-bg" style="margin:0;padding:0;background-color:#f2f4f8;color:#14171f;font-family:${fontStack};-webkit-font-smoothing:antialiased;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">${escapeHtml(preheader)}&zwnj;&nbsp;&zwnj;&nbsp;</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="one-bg" style="width:100%;table-layout:fixed;background-color:#f2f4f8;">
+    <tr>
+      <td align="center" class="one-outer-pad" style="padding:28px 14px;">
+        <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" align="center"><tr><td><![endif]-->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="one-shell" style="width:100%;max-width:600px;table-layout:fixed;background-color:#ffffff;border:1px solid #e4e8f0;border-radius:16px;overflow:hidden;">
+          <tr><td style="height:4px;line-height:4px;font-size:0;background-color:#dc2626;">&nbsp;</td></tr>
+          <tr>
+            <td align="left" class="one-gutter one-ink" style="padding:28px 40px 14px 40px;font-family:${fontStack};font-size:26px;line-height:30px;font-weight:700;letter-spacing:-0.03em;color:#14171f;">
+              One<span style="color:#0070e2;">.</span>
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter one-eyebrow-crimson" style="padding:0 40px 8px 40px;font-family:${fontStack};font-size:12px;line-height:16px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#dc2626;">
+              SMS (Save My Soul) Alert
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter one-headline one-ink" style="padding:0 40px 14px 40px;font-family:${fontStack};font-size:30px;line-height:36px;font-weight:700;letter-spacing:-0.025em;color:#14171f;${wrapStyle}">
+              ${escapeHtml(owner)} needs help
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter one-body" style="padding:0 40px 20px 40px;font-family:${fontStack};font-size:16px;line-height:25px;color:#374151;${wrapStyle}">
+              ${escapeHtml(greeting)}${escapeHtml(owner)} triggered an SMS (Save My Soul) alert ${escapeHtml(openingDetail)}
+            </td>
+          </tr>${noteRowHtml}
+          <tr>
+            <td class="one-gutter" style="padding:0 40px 24px 40px;${wrapStyle}">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="one-divider" style="width:100%;table-layout:fixed;border-top:1px solid #eef1f6;border-bottom:1px solid #eef1f6;">
+                <tr>
+                  <td style="padding:14px 0;${wrapStyle}">
+                    ${locationDetailHtml}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>${mapRowHtml}
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 22px 40px;font-family:${fontStack};font-size:15px;line-height:22px;${wrapStyle}">
+              <a href="${escapeHtml(input.openInOneUrl)}" class="one-link" style="color:#0070e2;font-weight:600;text-decoration:none;">${hasCoordinates ? "See their live position in One" : "Open alert in One"} &rarr;</a>
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter one-muted" style="padding:0 40px 28px 40px;font-family:${fontStack};font-size:13.5px;line-height:20px;color:#5c6370;${wrapStyle}">
+              ${escapeHtml(emergency)}
+            </td>
+          </tr>
+          <tr>
+            <td class="one-footer one-gutter" style="background-color:#faf9f6;border-top:1px solid #ece8e0;padding:18px 40px 20px 40px;${wrapStyle}">
+              <span class="one-sig-hu" style="font-family:${fontStack};font-size:15px;line-height:20px;font-weight:700;letter-spacing:-0.025em;color:#14171f;">hu<span class="one-sig-ssh" style="color:#b8894d;">ssh</span><span class="one-sig-one" style="font-weight:500;font-size:12px;color:#5c6370;">&nbsp;&middot;&nbsp;one</span></span>
+              <span class="one-sig-legal" style="font-family:${fontStack};font-size:11.5px;line-height:18px;color:#5c6370;">&nbsp;&nbsp;&bull;&nbsp;&nbsp;SMS (Save My Soul) alert&nbsp;&middot;&nbsp;<a href="${escapeHtml(privacyUrl)}" class="one-sig-link" style="color:#374151;text-decoration:underline;">Privacy</a></span>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
 
   return { subject, text, html };
 }
