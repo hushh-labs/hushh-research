@@ -51,7 +51,7 @@ export function noteNewData(): void {
 }
 
 /** When and how something was read. It says nothing about what is on screen. */
-const CLOCK_FIELD = /(?:^|_)(?:generated|fetched|checked|served|retrieved|refreshed|computed|cached|loaded|evaluated)_?at(?:_ms)?$|^(?:as_?of|server_?time|now|cursor|next_?cursor|request_?id|trace_?id|correlation_?id|etag|cache_?(?:status|hit|age.*))$/i;
+const CLOCK_FIELD = /(?:^|_)(?:generated|fetched|checked|served|retrieved|refreshed|computed|cached|loaded|evaluated)_?at(?:_ms)?$|^(?:as_?of|artwork_expires_at|server_?time|now|cursor|next_?cursor|request_?id|trace_?id|correlation_?id|etag|cache_?(?:status|hit|age.*))$/i;
 const toSnake = (field: string) => field.replace(/([a-z])([A-Z])/g, "$1_$2");
 
 /** Same picture for a person. Signed links differ on every read, so only their address counts. */
@@ -65,8 +65,33 @@ export function showsTheSame(left: unknown, right: unknown): boolean {
     return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
       left.every((item, index) => showsTheSame(item, right[index]));
   }
-  if (left instanceof Date && right instanceof Date) return left.getTime() === right.getTime();
-  if (left instanceof Map || left instanceof Set || right instanceof Map || right instanceof Set) return false;
+  if (left instanceof Date || right instanceof Date) {
+    return left instanceof Date && right instanceof Date && left.getTime() === right.getTime();
+  }
+  if (left instanceof Map || right instanceof Map) {
+    if (!(left instanceof Map) || !(right instanceof Map) || left.size !== right.size) return false;
+    for (const [k, v] of left) {
+      if (!right.has(k) || !showsTheSame(v, right.get(k))) return false;
+    }
+    return true;
+  }
+  if (left instanceof Set || right instanceof Set) {
+    if (!(left instanceof Set) || !(right instanceof Set) || left.size !== right.size) return false;
+    let unmatchedRight: unknown[] | null = null;
+    for (const item of left) {
+      if (right.has(item)) continue;
+      if (!unmatchedRight) {
+        unmatchedRight = [];
+        for (const candidate of right) {
+          if (!left.has(candidate)) unmatchedRight.push(candidate);
+        }
+      }
+      const matchIndex = unmatchedRight.findIndex((candidate) => showsTheSame(item, candidate));
+      if (matchIndex === -1) return false;
+      unmatchedRight.splice(matchIndex, 1);
+    }
+    return true;
+  }
   const a = left as Record<string, unknown>;
   const b = right as Record<string, unknown>;
   for (const field of new Set([...Object.keys(a), ...Object.keys(b)])) {

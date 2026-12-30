@@ -73,4 +73,66 @@ describe("newer data signal", () => {
     expect(showsTheSame({ photo: "https://a.b/1.png?sig=1" }, { photo: "https://a.b/2.png?sig=1" })).toBe(false);
     expect(showsTheSame({ created_at: 1 }, { created_at: 2 })).toBe(false);
   });
+
+  it("compares Map and Set entries structurally so identical Calendar invitations stay quiet", async () => {
+    expect(showsTheSame(new Map(), new Map())).toBe(true);
+    expect(
+      showsTheSame(
+        new Map([["a", { holdId: "h1", checked_at: 1 }]]),
+        new Map([["a", { holdId: "h1", checked_at: 2 }]]),
+      ),
+    ).toBe(true);
+    expect(
+      showsTheSame(
+        new Map([["a", { holdId: "h1" }]]),
+        new Map([["a", { holdId: "h2" }]]),
+      ),
+    ).toBe(false);
+    expect(
+      showsTheSame(
+        new Map([["a", undefined]]),
+        new Map([["b", undefined]]),
+      ),
+    ).toBe(false);
+    expect(showsTheSame(new Set(["x", "y"]), new Set(["y", "x"]))).toBe(true);
+    expect(showsTheSame(new Set(["x"]), new Set(["y"]))).toBe(false);
+    expect(showsTheSame(new Set([{ id: 1 }]), new Set([{ id: 1 }]))).toBe(true);
+    expect(showsTheSame(new Set([{ id: 1 }, { id: 1 }]), new Set([{ id: 1 }, { id: 2 }]))).toBe(false);
+
+    const invitationsKey = `calendar_invitations_owner_["board","default"]`;
+    cache.set(invitationsKey, { data: { events: [] }, offers: { open: new Map(), offersEnabled: true } });
+    await visitAndRead(
+      { data: { events: [] }, offers: { open: new Map(), offersEnabled: true } },
+      invitationsKey,
+    );
+    expect(isRefreshing()).toBe(false);
+
+    await visitAndRead(
+      { data: { events: [] }, offers: { open: new Map([["cal:1", { holdId: "h1" }]]), offersEnabled: true } },
+      invitationsKey,
+    );
+    expect(isRefreshing()).toBe(true);
+  });
+
+  it("ignores Wallet artworkExpiresAt metadata but still fires when cards change", async () => {
+    const walletKey = CACHE_KEYS.WALLET_PRESENTATIONS("owner");
+    const base = {
+      ownerId: "owner",
+      rows: [{ summary: { cardId: "card-1", nickname: "Sapphire Reserve", last4: "4242" } }],
+      artworkExpiresAt: 0,
+    };
+    cache.set(walletKey, base);
+    await visitAndRead({ ...base, artworkExpiresAt: 1_798_618_171_954 }, walletKey);
+    expect(isRefreshing()).toBe(false);
+
+    await visitAndRead(
+      {
+        ...base,
+        rows: [{ summary: { cardId: "card-1", nickname: "Sapphire Preferred", last4: "4242" } }],
+        artworkExpiresAt: 1_798_618_200_000,
+      },
+      walletKey,
+    );
+    expect(isRefreshing()).toBe(true);
+  });
 });

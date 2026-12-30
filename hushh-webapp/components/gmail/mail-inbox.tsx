@@ -81,9 +81,17 @@ function inboxSectionCacheKey(
   return `${MAIL_OVERVIEW_CACHE_PREFIX}${owner}_inbox_${box.account}:${box.connection}:${section}`;
 }
 
-type SavedInboxStream = Pick<MailInboxStream, "box" | "at" | "started"> & { rows: Omit<InboxItem, "preview">[] };
+type SavedInboxStream = Pick<MailInboxStream, "box" | "started"> & {
+  checkedAt: number;
+  rows: Omit<InboxItem, "preview">[];
+};
+type InboxStreamInput = Pick<MailInboxStream, "box" | "started"> & {
+  checkedAt?: number;
+  at?: number;
+  rows: Omit<InboxItem, "preview">[];
+};
 
-function savedStream(stream: SavedInboxStream): SavedInboxStream {
+function savedStream(stream: InboxStreamInput): SavedInboxStream {
   const { account, connection, address } = stream.box;
   const box = { account, connection, address };
   const rows = stream.rows.slice(0, MAIL_PAGE_SIZE).filter(row => !row.draft).map(row => ({
@@ -91,24 +99,25 @@ function savedStream(stream: SavedInboxStream): SavedInboxStream {
     received_at: row.received_at, unread: row.unread, starred: row.starred,
     has_attachment: row.has_attachment, message_count: row.message_count,
   }));
-  return { box, rows, at: stream.at, started: true };
+  return { box, rows, checkedAt: stream.checkedAt ?? stream.at ?? 0, started: true };
 }
 
 function displayStream(stream: SavedInboxStream): MailInboxStream {
-  const { box, rows, at } = savedStream(stream);
-  return { box, rows: rows.map(row => ({ ...row, preview: "" })), at, started: true, cursor: null, total: null, unread: null, failed: false };
+  const { box, rows, checkedAt } = savedStream(stream);
+  return { box, rows: rows.map(row => ({ ...row, preview: "" })), at: checkedAt, started: true, cursor: null, total: null, unread: null, failed: false };
 }
 
 function isPlainInboxStream(value: unknown, box: FollowupMailbox): value is SavedInboxStream {
   if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<SavedInboxStream>;
+  const candidate = value as Partial<InboxStreamInput>;
+  const checkedAt = candidate.checkedAt ?? candidate.at;
   return (
     Boolean(candidate.box) &&
     candidate.box?.account === box.account &&
     candidate.box?.connection === box.connection &&
     Array.isArray(candidate.rows) &&
     typeof candidate.started === "boolean" &&
-    typeof candidate.at === "number"
+    typeof checkedAt === "number"
   );
 }
 
