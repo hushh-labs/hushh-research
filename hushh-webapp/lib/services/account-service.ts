@@ -4,6 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { HushhAccount } from "@/lib/capacitor";
 import { ApiError, apiJson } from "./api-client";
 import { ApiService } from "./api-service";
+import { AuthService } from "./auth-service";
 import { trackEvent } from "@/lib/observability/client";
 import { readAccountExportBlob } from "./account-export-blob";
 
@@ -109,6 +110,8 @@ export interface AccountResetResult {
   success: boolean;
   account_deleted?: boolean;
   account_reset?: boolean;
+  /** Work outside the account's own data. "pending" is retried by the server. */
+  cleanup?: Partial<Record<"private_agent" | "connected_apps" | "banks", string>>;
   error?: string;
   details?: Record<string, unknown>;
 }
@@ -311,19 +314,30 @@ export class AccountServiceImpl {
     }
   }
 
+  /** Check that a reset can run. Erases nothing and returns its single-use proof. */
+  async prepareReset(vaultOwnerToken: string): Promise<{ operation_id: string }> {
+    if (!vaultOwnerToken) {
+      throw new Error("VAULT_OWNER token required - vault must be unlocked");
+    }
+    return apiJson<{ operation_id: string }>("/api/account/reset/prepare", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${vaultOwnerToken}` },
+    });
+  }
+
   /**
-   * Reset the One account to a fresh, just-onboarded state.
-   *
-   * Clears all saved personal details (PKM, finance, Gmail, connected systems, consents,
-   * KYC, location, marketplace, relationships) but KEEPS the One identity: the
-   * Firebase user, encrypted vault keys + unlock methods, and the actor profile.
-   * The user re-runs onboarding on next login.
+   * Erase the vault and everything in the account except the sign-in, the phone
+   * number and the few records the confirmation names. Call it through
+   * `requestAccountReset`, which also settles a lost response.
    *
    * SECURITY: Token must be passed explicitly from useVault() hook.
    *
    * @param vaultOwnerToken - The VAULT_OWNER consent token (REQUIRED)
    */
-  async resetAccount(vaultOwnerToken: string): Promise<AccountResetResult> {
+  async resetAccount(
+    vaultOwnerToken: string,
+    { operationId, bankAccessTokens }: { operationId: string; bankAccessTokens: string[] },
+  ): Promise<AccountResetResult> {
     if (!vaultOwnerToken) {
       throw new Error("VAULT_OWNER token required - vault must be unlocked");
     }
@@ -336,8 +350,14 @@ export class AccountServiceImpl {
       const result = await apiJson<AccountResetResult>("/api/account/reset", {
         method: "POST",
         headers: {
+          "Content-Type": "application/json",
           Authorization: `Bearer ${vaultOwnerToken}`,
         },
+        body: JSON.stringify({
+          operation_id: operationId,
+          confirmation: "erase_vault_and_data",
+          bank_access_tokens: bankAccessTokens,
+        }),
       });
       trackEvent("account_reset_completed", {
         result: result.success ? "success" : "error",
@@ -345,13 +365,22 @@ export class AccountServiceImpl {
       });
       return result;
     } catch (error) {
-      console.error("Account reset failed:", error);
+      console.warn("Account reset request failed:", error);
       trackEvent("account_reset_completed", {
         result: "error",
         status_bucket: "5xx",
       });
       throw error;
     }
+  }
+
+  /** Read one reset's receipt. The reset ended the vault access, so this uses the sign-in. */
+  async readReset(operationId: string): Promise<AccountResetResult> {
+    const idToken = await AuthService.getIdToken();
+    if (!idToken) throw new Error("Sign in to check your reset.");
+    return apiJson<AccountResetResult>(`/api/account/reset/${encodeURIComponent(operationId)}`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
   }
 
   /**

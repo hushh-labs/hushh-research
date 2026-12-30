@@ -55,7 +55,35 @@ export function resetErrorMessage(error: unknown): string {
   if (apiErrorCode(error) === ACCOUNT_DELETION_EXTERNAL_RESOURCES_REQUIRE_DEPROVISIONING_CODE) {
     return "Remove your cloud setup before you reset your account.";
   }
-  return "Failed to reset account. Please try again.";
+  const refusal = RESET_REFUSALS[apiErrorCode(error) ?? ""];
+  return refusal ?? "Failed to reset account. Please try again.";
+}
+
+const RESET_REFUSALS: Record<string, string> = {
+  ACCOUNT_RESET_CONFIRMATION_REQUIRED: "Update the app, then reset again. Nothing was erased.",
+  ACCOUNT_RESET_CONFIRMATION_EXPIRED: "That took too long. Reset again. Nothing was erased.",
+  ACCOUNT_RESET_VAULT_CHANGED: "Your vault changed. Unlock it and reset again. Nothing was erased.",
+  ACCOUNT_RESET_PAYMENTS_PENDING: "Settle your answer payments first. Nothing was erased.",
+  ACCOUNT_RESET_BUSY: "Your account is busy. Try again in a moment. Nothing was erased.",
+  ACCOUNT_RESET_FILES_PENDING: "Your files are still being removed. Reset again to finish.",
+};
+
+/** What a finished reset could not remove, in words the person can act on. */
+export function resetFollowUpMessage(
+  cleanup: AccountResetResult["cleanup"],
+  deviceCleared: boolean,
+): string | null {
+  const steps: string[] = [];
+  if (cleanup?.connected_apps && cleanup.connected_apps !== "complete") {
+    steps.push("Remove One from your Google account and other connected apps.");
+  }
+  if (cleanup?.banks && cleanup.banks !== "complete") {
+    steps.push("Remove One in your bank's connected apps.");
+  }
+  if (!deviceCleared) {
+    steps.push("Restart the app to clear old unlock keys from this device.");
+  }
+  return steps.length > 0 ? `Your account was reset. ${steps.join(" ")}` : null;
 }
 
 // -- marketplace visibility --------------------------------------------------

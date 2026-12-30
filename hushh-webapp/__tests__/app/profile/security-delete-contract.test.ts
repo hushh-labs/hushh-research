@@ -171,13 +171,9 @@ describe("profile security deletion contract", () => {
   it("offers a reset-account path that keeps the account and re-runs setup", () => {
     expect(profilePageSource).toContain("Reset account?");
     expect(profilePageSource).toContain(
-      "Permanently deletes your vault, connected accounts, referrals and saved information. Only your sign-in and phone number stay.",
+      "Your sign-in, phone number, accepted terms, coin balance and completed referrals stay.",
     );
     expect(profilePageSource).toContain('"Reset account"');
-    expect(profilePageSource).toContain(
-      "AccountService.resetAccount(resolution.token)",
-    );
-    expect(profilePageSource).toMatch(/lockVault\(\);\s+router\.replace\(ROUTES\.HOME\)/);
     expect(profilePageSource).toContain("setOnboardingRequiredCookie(true)");
   });
 });
@@ -190,9 +186,7 @@ describe("profile lifecycle voice settlement contract", () => {
   // page consumes it rather than re-growing a bare `void` + "started".
 
   it("runs reset success cleanup only on a backend-confirmed reset", () => {
-    expect(profilePageSource).toContain(
-      "const result = await AccountService.resetAccount(resolution.token);",
-    );
+    expect(profilePageSource).toContain("const result = await requestAccountReset({");
     expect(profilePageSource).toContain("const resetOutcome = resolveResetOutcome(result);");
     expect(profilePageSource).toContain("settlement.committed = true;");
     expect(profilePageSource).toContain("if (error instanceof AccountResetNotConfirmedError) return error.outcome;");
@@ -205,9 +199,15 @@ describe("profile lifecycle voice settlement contract", () => {
       profilePageSource.indexOf("const handleResetAccount = async ()"),
       profilePageSource.indexOf("const handleResetClick = async ()"),
     );
-    expect(resetBody.indexOf("resolveResetOutcome(result)")).toBeLessThan(
-      resetBody.indexOf("clearDeviceAfterAccountReset(owner.ownerId)"),
-    );
+    // Then the vault locks, before the device cleanup that can fail.
+    const order = [
+      "resolveResetOutcome(result)",
+      "endVaultAfterAccountReset(owner.ownerId, lockVault)",
+      "clearDeviceAfterAccountReset(owner.ownerId)",
+      "router.replace(ROUTES.HOME)",
+    ].map((step) => resetBody.indexOf(step));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order[0]).toBeGreaterThan(-1);
     expect(resetBody).toContain("error: (error: unknown) => resetErrorMessage(error)");
     expect(resetBody).not.toContain('error: "Failed to reset account. Please try again."');
   });

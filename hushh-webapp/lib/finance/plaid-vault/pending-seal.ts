@@ -83,6 +83,11 @@ export async function clearPendingSeal(params: {
   }
 }
 
+/** Tokens of links that never reached the vault. Read only: nothing is disconnected. */
+export async function readPendingSealTokens(userId: string, vaultKey: string): Promise<string[]> {
+  return (await readPending(userId, vaultKey)).map((seal) => seal.accessToken);
+}
+
 export type PendingSealRecovery = { disconnected: number; alreadySealed: number; failed: number };
 
 /**

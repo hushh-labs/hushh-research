@@ -11,7 +11,7 @@
  */
 
 import { useRouter } from "next/navigation";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 import { snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { useAuth } from "@/hooks/use-auth";
@@ -19,16 +19,21 @@ import { buildLoginRouteWithAuthSessionNotice } from "@/lib/auth/session-invalid
 import {
   executeVerifiedAccountDeletion,
   resolveDeleteAccountAuth,
-  revokeVaultBanksBeforeErasure,
 } from "@/lib/flows/delete-account";
-import { clearDeviceAfterAccountReset } from "@/lib/flows/reset-account";
+import {
+  clearDeviceAfterAccountReset,
+  endVaultAfterAccountReset,
+  requestAccountReset,
+  retryDeviceCleanupAfterReset,
+} from "@/lib/flows/reset-account";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   ACCOUNT_LIFECYCLE_STEP_KIND,
   runAccountLifecycleStep,
 } from "@/lib/one-voice/account-lifecycle-step";
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
-import { AccountService } from "@/lib/services/account-service";
+import { resetFollowUpMessage } from "@/lib/profile/profile-action-outcomes";
 import {
   setOnboardingFlowActiveCookie,
   setOnboardingRequiredCookie,
@@ -40,6 +45,13 @@ export function AccountLifecycleStepBridge() {
   const { vaultKey, vaultOwnerToken, lockVault } = useVault();
   const router = useRouter();
   const handledRef = useRef<Set<string>>(new Set());
+  const signedInUid = user?.uid;
+
+  useEffect(() => {
+    const owner = snapshotValidatedAuthSessionPrincipal();
+    if (!signedInUid || owner?.firebaseUid !== signedInUid) return;
+    void retryDeviceCleanupAfterReset(owner.ownerId).catch(() => undefined);
+  }, [signedInUid]);
 
   useVoiceToolEffects({
     onClientStep: (step, report) => {
@@ -56,22 +68,22 @@ export function AccountLifecycleStepBridge() {
         resolveAuth: (params) => resolveDeleteAccountAuth({ ...params, owner: owner ?? undefined }),
         resetAccount: async (token) => {
           if (!sessionUser || !owner || !isCurrent()) throw new Error("Signed out before reset could run.");
-          await revokeVaultBanksBeforeErasure({
+          return requestAccountReset({
             userId: owner.ownerId,
             isCurrent,
             vaultKey,
             vaultOwnerToken: token,
           });
-          if (!isCurrent()) throw new Error("Account changed before reset.");
-          return AccountService.resetAccount(token);
         },
-        afterReset: async (uid) => {
-          await clearDeviceAfterAccountReset(uid);
+        afterReset: async (uid, result) => {
+          // Same order as Profile: lock first, then the cleanup that can fail.
+          endVaultAfterAccountReset(uid, lockVault);
+          const deviceCleared = await clearDeviceAfterAccountReset(uid);
+          const followUp = resetFollowUpMessage(result.cleanup, deviceCleared);
+          if (followUp) morphyToast.warning(followUp);
           if (!isCurrent()) return;
           setOnboardingRequiredCookie(true);
           setOnboardingFlowActiveCookie(true);
-          // Same landing as Profile: the reset ended this unlock's access.
-          lockVault();
           router.replace(ROUTES.HOME);
         },
         executeDeletion: ({ userId, vaultOwnerToken: token }) => {

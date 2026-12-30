@@ -121,6 +121,18 @@ describe("runAccountLifecycleStep — reset", () => {
     expect(d.afterReset).not.toHaveBeenCalled();
   });
 
+  it("a refusal before anything was erased is never reported as unknown", async () => {
+    const refuse = (code: string) =>
+      deps({ resetAccount: vi.fn(async () => { throw new ApiError("no", 409, { detail: { code } }); }) });
+    const busy = await runAccountLifecycleStep(step("reset"), refuse("ACCOUNT_RESET_BUSY"));
+    expect(busy.payload.outcome).toBe("not_reset");
+    const cloud = await runAccountLifecycleStep(
+      step("reset"),
+      refuse(ACCOUNT_DELETION_EXTERNAL_RESOURCES_REQUIRE_DEPROVISIONING_CODE),
+    );
+    expect(cloud.payload.outcome).toBe("blocked_external");
+  });
+
   it("a lost response is unknown, never not_reset — the server decides", async () => {
     const d = deps({ resetAccount: vi.fn(async () => { throw new Error("network"); }) });
     const out = await runAccountLifecycleStep(step("reset"), d);

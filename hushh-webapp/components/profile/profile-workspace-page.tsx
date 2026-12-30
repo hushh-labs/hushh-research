@@ -179,9 +179,12 @@ import {
   executeVerifiedAccountDeletion,
   isHandledAccountDeletionOutcome,
   resolveDeleteAccountAuth,
-  revokeVaultBanksBeforeErasure,
 } from "@/lib/flows/delete-account";
-import { clearDeviceAfterAccountReset } from "@/lib/flows/reset-account";
+import {
+  clearDeviceAfterAccountReset,
+  endVaultAfterAccountReset,
+  requestAccountReset,
+} from "@/lib/flows/reset-account";
 import { buildLoginRouteWithAuthSessionNotice } from "@/lib/auth/session-invalidation";
 import {
   normalizeInternalRouteHref,
@@ -241,13 +244,13 @@ import { DisplayNameEditor } from "@/components/profile/display-name-editor";
 import { NativeDisplayNameEditor } from "@/components/profile/native-display-name-editor";
 import { NativePhoneVerificationFlow } from "@/components/profile/native-phone-verification-flow";
 import { useAccountPhoneBinding } from "@/components/profile/use-account-phone-binding";
-import { AccountService } from "@/lib/services/account-service";
 import {
   AccountResetNotConfirmedError,
   classifyDeletionError,
   lifecycleOutcomeToVoice,
   marketplaceOutcomeToVoice,
   resetErrorMessage,
+  resetFollowUpMessage,
   resolveMarketplaceTarget,
   resolveResetOutcome,
   supportOutcomeToVoice,
@@ -1969,26 +1972,29 @@ const ProfilePageContent = memo(function ProfilePageContent({
     // `committed` is set the moment the backend confirms, so a failure in the
     // local cleanup that follows is reported as a committed reset with a
     // failed refresh -- not as an unknown backend outcome.
-    const settlement = { committed: false };
+    const settlement: { committed: boolean; followUp: string | null } = {
+      committed: false,
+      followUp: null,
+    };
     try {
       await morphyToast
         .promise(
           (async () => {
-            await revokeVaultBanksBeforeErasure({
+            const result = await requestAccountReset({
               userId: owner.ownerId,
               isCurrent,
               vaultKey,
               vaultOwnerToken: resolution.token,
             });
-            if (!isCurrent()) throw new Error("Account changed before reset.");
-            const result = await AccountService.resetAccount(resolution.token);
             const resetOutcome = resolveResetOutcome(result);
             if (resetOutcome !== "reset") {
               throw new AccountResetNotConfirmedError(resetOutcome);
             }
             settlement.committed = true;
+            endVaultAfterAccountReset(owner.ownerId, lockVault);
 
-            await clearDeviceAfterAccountReset(owner.ownerId);
+            const deviceCleared = await clearDeviceAfterAccountReset(owner.ownerId);
+            settlement.followUp = resetFollowUpMessage(result.cleanup, deviceCleared);
             if (!isCurrent()) return;
             await refreshPersonaState({ force: true });
             if (!isCurrent()) return;
@@ -2007,12 +2013,8 @@ const ProfilePageContent = memo(function ProfilePageContent({
         )
         .unwrap();
 
-      if (isCurrent()) {
-        // The open vault no longer exists on the server. Lock before leaving,
-        // so home opens on creating a new one instead of failing requests.
-        lockVault();
-        router.replace(ROUTES.HOME);
-      }
+      if (settlement.followUp) morphyToast.warning(settlement.followUp);
+      if (isCurrent()) router.replace(ROUTES.HOME);
       return "reset";
     } catch (error) {
       console.error("Reset account error:", error);
@@ -2248,7 +2250,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
   const resetRowDescription = "Erases everything. Keeps sign-in and phone.";
   const resetDialogTitle = "Reset account?";
   const resetDialogDescription =
-    "Permanently deletes your vault, connected accounts, referrals and saved information. Only your sign-in and phone number stay. You'll create a new vault password next.";
+    "Permanently deletes your vault, files, connected accounts and saved information. Your sign-in, phone number, accepted terms, coin balance and completed referrals stay. You'll create a new vault password next.";
 
   const handleVaultUnlockOpenChange = (open: boolean) => {
     setShowVaultUnlock(open);

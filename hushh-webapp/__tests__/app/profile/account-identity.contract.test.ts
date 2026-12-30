@@ -72,7 +72,7 @@ describe("Profile account lifecycle voice bridge contract", () => {
 
   it("binds the same lifecycle flows the Profile screen uses, and nothing else", () => {
     expect(bridge).toContain("resolveDeleteAccountAuth({ ...params, owner: owner ?? undefined })");
-    expect(bridge).toContain("AccountService.resetAccount(token)");
+    expect(bridge).toContain("return requestAccountReset({");
     expect(bridge).toContain("executeVerifiedAccountDeletion({");
     expect(bridge).toContain('useVault()');
     // The runner is the only place decisions are made.

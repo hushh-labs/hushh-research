@@ -23,7 +23,12 @@ import {
   clearPlaidOAuthResumeSession,
   type PlaidOAuthResumeSession,
 } from "@/lib/finance/brokerage/plaid-oauth-session";
-import { clearPendingSeal, recordPendingSeal, recoverPendingSeals } from "@/lib/finance/plaid-vault/pending-seal";
+import {
+  clearPendingSeal,
+  readPendingSealTokens,
+  recordPendingSeal,
+  recoverPendingSeals,
+} from "@/lib/finance/plaid-vault/pending-seal";
 import {
   buildFinancialDomainSummary,
   getActiveStatementSnapshotId,
@@ -746,6 +751,18 @@ export async function revokeAllVaultPlaidAtPlaid(params: {
     persist: false,
   });
   return { revoked: revoked + pending.disconnected, failed: failed + pending.failed };
+}
+
+/** Every bank token the vault holds, for a reset to disconnect after it commits. */
+export async function readVaultPlaidTokens(params: {
+  userId: string;
+  vaultKey: string;
+  vaultOwnerToken: string;
+}): Promise<string[]> {
+  const sealed = Object.values(vaultConnections(await loadFinancialForVault(params)));
+  const pending = await readPendingSealTokens(params.userId, params.vaultKey);
+  const tokens = [...sealed.map((connection) => connection?.access_token), ...pending];
+  return [...new Set(tokens.filter((token): token is string => Boolean(token)))];
 }
 
 /** Disconnect every sealed connection (the person deleted their Plaid data). */

@@ -19,6 +19,7 @@ import {
   resolveResetOutcome,
 } from "@/lib/profile/profile-action-outcomes";
 import type { AccountResetResult } from "@/lib/services/account-service";
+import { ApiError } from "@/lib/services/api-client";
 
 export const ACCOUNT_LIFECYCLE_STEP_KIND = "account_lifecycle" as const;
 
@@ -51,7 +52,7 @@ export type LifecycleStepDeps = {
   }) => Promise<DeleteAccountAuthResolution>;
   resetAccount: (token: string) => Promise<AccountResetResult>;
   /** Runs only after a backend-confirmed reset. */
-  afterReset: (uid: string) => Promise<void>;
+  afterReset: (uid: string, result: AccountResetResult) => Promise<void>;
   executeDeletion: (params: { userId: string; vaultOwnerToken: string }) => Promise<void>;
   /** Runs only after a confirmed deletion; reporting happens before it. */
   afterDelete: (uid: string) => Promise<void>;
@@ -113,7 +114,11 @@ export async function runAccountLifecycleStep(
     let result: AccountResetResult;
     try {
       result = await deps.resetAccount(token);
-    } catch {
+    } catch (error) {
+      // A 409 is the server refusing before it erased anything.
+      if (error instanceof ApiError && error.status === 409) {
+        return ok("reset", classifyDeletionError(error) === "blocked_external" ? "blocked_external" : "not_reset");
+      }
       // A lost response after a possible commit. Never "not reset": the
       // server verifies from its own stamp.
       return fail("reset", "unknown", "reset_request_failed");
@@ -121,7 +126,7 @@ export async function runAccountLifecycleStep(
     const outcome = resolveResetOutcome(result);
     if (outcome !== "reset") return ok("reset", outcome);
     try {
-      await deps.afterReset(userId);
+      await deps.afterReset(userId, result);
     } catch {
       // The backend confirmed the reset; a failed local cleanup does not
       // un-reset it. Report reset -- the server's stamp agrees.
