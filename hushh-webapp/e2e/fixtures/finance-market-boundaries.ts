@@ -102,6 +102,13 @@ export function useStaleResource() {
 export function useKaiFinancialResource() { return { data: null }; }
 export const KaiFinancialResourceService = {};
 export const KaiMarketHomeResourceService = { resolveTrackedSymbols: () => [] };
+export function toMarketHomeSymbolsKey(symbols: string[]): string {
+  const symbolPart =
+    !Array.isArray(symbols) || symbols.length === 0
+      ? "default"
+      : [...symbols].sort((a, b) => a.localeCompare(b)).join("-");
+  return `v2-${symbolPart}`;
+}
 export const KaiMarketNewsResourceService = {
   getStaleFirst: async (): Promise<KaiMarketNewsPage> => {
     const next = { ...newsPage, has_more: false, next_cursor: null, items: [{

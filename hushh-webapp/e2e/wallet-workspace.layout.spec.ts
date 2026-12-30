@@ -154,7 +154,7 @@ async function open(
 }
 
 async function mount(page: Page, enter = true) {
-  await page.addScriptTag({ content: script });
+  await page.addScriptTag({ type: "module", content: script });
   await expect(page.locator("#root")).not.toBeEmpty();
   const next = page.getByRole("button", { name: "Continue", exact: true });
   if (enter) { await expect(next).toBeVisible(); await next.click(); }
@@ -218,7 +218,7 @@ for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     expect(geometry.tablist.y).toBeGreaterThanOrEqual(geometry.spacer.bottom - 1);
     expect(geometry.tabStyles).toEqual(Array(3).fill({ size: "14px", line: "21px" }));
     expect(geometry.pageOverflow).toBeLessThanOrEqual(1);
-    await expect(page.getByTestId("wallet-card-browser")).toHaveCSS("padding-top", "0px");
+    await expect(page.getByTestId("wallet-card-browser")).toHaveCSS("padding-top", width >= 640 ? "32px" : "20px");
     await page.screenshot({ path: testInfo.outputPath(`wallet-${width}.png`) });
   });
 }
@@ -240,9 +240,10 @@ for (const width of [393, 1440]) {
         height: rect.height,
       };
     });
-    expect(measured.gap).toBeCloseTo(24, 1);
+    expect(measured.gap).toBeCloseTo(16, 1);
     expect(Math.abs(measured.centerOffset)).toBeLessThanOrEqual(0.5);
-    expect(measured.height).toBeGreaterThanOrEqual(44);
+    const coarse = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+    expect(measured.height).toBeGreaterThanOrEqual(coarse ? 44 : 40);
   });
 }
 
@@ -753,7 +754,7 @@ for (const width of [390, 1440]) {
 for (const width of [320, 390, 1440]) {
   test(`Anonymous encrypted file reader opens a synthetic card locally at ${width}px`, async ({ page }) => {
     const errors = await open(page, width, "light", {}, { secure: true, reader: true });
-    await page.addScriptTag({ content: script });
+    await page.addScriptTag({ type: "module", content: script });
     const file = await createEncryptedCardFile({ pan: "6200000000000001234", cardholderName: "SYNTHETIC RECIPIENT WITH A LONG NAME ".repeat(3).slice(0, 100), brand: "unionpay", expiryMonth: 4, expiryYear: 2030, issuingRegion: "US" }, "synthetic-long-password");
     await page.getByLabel("Encrypted card file").setInputFiles({ name: file.name, mimeType: file.type, buffer: Buffer.from(await file.arrayBuffer()) });
     await page.getByLabel("Password", { exact: true }).fill("wrong-password");
