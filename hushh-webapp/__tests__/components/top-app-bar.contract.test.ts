@@ -660,4 +660,24 @@ describe("Top app bar responsive contract", () => {
     expect(css).toContain("padding-top: calc(var(--agent-chat-header-control-top, 10px) + var(--agent-chat-header-safe-top));");
     expect(css).not.toContain("padding-top: calc(15px + var(--agent-chat-header-safe-top));");
   });
+
+  it("defers initial header measurement off commit and skips no-op rest writes in attach/writeCollapse", () => {
+    const source = read("components/app-ui/top-app-bar.tsx");
+    const attachStart = source.indexOf("const attach = () => {");
+    const attachBody = source.slice(
+      attachStart,
+      source.indexOf("    attach();", attachStart),
+    );
+    expect(attachBody).toContain("scheduleInitialRefresh();");
+    expect(attachBody).not.toContain("refreshHeader();");
+
+    const writeCollapseBody = source.slice(
+      source.indexOf("const writeCollapse ="),
+      source.indexOf("const scheduleRootWrite ="),
+    );
+    expect(writeCollapseBody).toContain('if (progress === "0")');
+    expect(writeCollapseBody).toContain('if (collapsePx === "0px")');
+    expect(writeCollapseBody).toContain('removeProperty("--top-chrome-progress")');
+    expect(writeCollapseBody).toContain('removeProperty("--top-chrome-collapse-px")');
+  });
 });
