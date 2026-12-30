@@ -563,12 +563,16 @@ returns the account to the state right after sign-up. Profile and Voice both use
 4. The device locks the vault first, then clears its copies. If a store or an
    unlock key cannot be removed, the person is told and the next start retries. A
    late cleanup stops as soon as a new vault is being created on the device.
+   A receipt also says whether a new vault exists (`vault_replaced`). When it does
+   and the session that asked is over, the device locks and removes nothing.
 
 An upload in progress refuses the reset. Otherwise the transaction closes the file
 library, and its objects are erased after the commit, in batches. The library row
 and the receipt record what is left, and the cleanup worker finishes it. Files
 stays closed until then. A setup write or a vault request that began before the
 reset is refused by the database, in the same statement or transaction that writes.
+Setup writes compare the setup revision they read. A device that is refused this way
+locks the vault it had open before it forgets the rest.
 
 Home then asks for a new vault password. A reset erases what a deletion erases,
 including the vault and private agent, and keeps the sign-in and phone. The
