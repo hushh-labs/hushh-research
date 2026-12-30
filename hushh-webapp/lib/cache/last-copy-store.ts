@@ -19,7 +19,7 @@
  */
 import { snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { getLocalItem, removeLocalItem, setLocalItem } from "@/lib/utils/session-storage";
-import { CacheService, isScreenCopy } from "@/lib/services/cache-service";
+import { CacheService, displayCopyPrefix, isScreenCopy } from "@/lib/services/cache-service";
 import { reviveWalletPresentations } from "@/lib/services/wallet-presentation-resource";
 import { deleteEncryptedOwnerUiRecords, readEncryptedOwnerUiRecord, settlePendingOwnerUiPurge, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
 import { markVisit } from "@/lib/progress/refresh-activity";
@@ -28,6 +28,7 @@ import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration, subscrib
 const NAMESPACE = "last-copy.v1/";
 const MAIL = "mail/";
 const MARKET = "market/";
+const DISPLAY = "display/";
 const INDEX = "last-copy-index.v1";
 /** Enough for every main screen and its recent detail pages. */
 const MAX_COPIES = 96;
@@ -45,6 +46,18 @@ type Session = {
   stop: () => void;
 };
 let session: Session | null = null;
+const sessionListeners = new Set<() => void>();
+
+export function subscribeCopySession(listener: () => void) {
+  sessionListeners.add(listener);
+  return () => { sessionListeners.delete(listener); };
+}
+
+export function activeCopyGeneration(ownerId: string) {
+  return session?.ownerId === ownerId && isVaultUnlockGenerationCurrent(session.generation)
+    && snapshotValidatedAuthSessionOwner()?.userId === ownerId ? session.generation : null;
+}
+
 let unwatch: (() => void) | undefined;
 const pendingMail = new Map<string | undefined, Promise<boolean>>();
 
@@ -80,6 +93,8 @@ function watchOwner(ownerId: string, generation: number): void {
     unwatch?.();
     session?.stop();
     const cache = CacheService.getInstance();
+    cache.invalidatePattern(displayCopyPrefix(ownerId));
+    void deleteEncryptedOwnerUiRecords(ownerId, NAMESPACE + DISPLAY).catch(() => false);
     cache.invalidatePattern(`kai_market_home_${ownerId}_`);
     cache.invalidatePattern(`kai_market_news_${ownerId}_`);
     void deleteEncryptedOwnerUiRecords(ownerId, NAMESPACE + MARKET).catch(() => false);
@@ -171,7 +186,9 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
     if (event.type !== "set" || !live()) return;
     if (!isScreenCopy(event.key, ownerId) || restored.delete(event.key)) return;
     const known = own.names.get(event.key);
-    const name = known ?? ((event.key.startsWith("mail_") ? MAIL : market(event.key) ? MARKET : "") + crypto.randomUUID());
+    const group = event.key.startsWith("display:") ? DISPLAY
+      : event.key.startsWith("mail_") ? MAIL : market(event.key) ? MARKET : "";
+    const name = known ?? group + crypto.randomUUID();
     own.names.delete(event.key);
     own.names.set(event.key, name);
     if ((!known && event.key.startsWith("mail_")) || own.names.size > MAX_COPIES) trim(own.names);
@@ -198,9 +215,13 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
   own.stop = () => {
     stopSets();
     stopRemovals();
-    if (session === own) session = null;
+    if (session === own) {
+      session = null;
+      for (const notify of sessionListeners) notify();
+    }
   };
   session = own;
+  for (const notify of sessionListeners) notify();
   markVisit();
 
   return (async () => {
@@ -222,7 +243,8 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
     const wasRemoved = (key: string) => own.removed!.some((matches) => matches(key));
     const back = new Map<string, string>();
     await Promise.all([...saved].map(async ([key, name]) => {
-      if (market(key) && (typeof name !== "string" || !name.startsWith(MARKET))) return;
+      if (typeof name !== "string" || (market(key) && !name.startsWith(MARKET))) return;
+      if (key.startsWith("display:") !== name.startsWith(DISPLAY)) return;
       const copy = await readEncryptedOwnerUiRecord<{ at: number; data: unknown }>({ ownerId, vaultKey, namespace: NAMESPACE + name });
       // Something newer may have loaded, or been removed, while this one was being opened.
       if (!copy || !live() || own.names.has(key) || wasRemoved(key)) return;

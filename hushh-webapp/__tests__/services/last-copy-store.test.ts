@@ -1,3 +1,5 @@
+import { act, renderHook } from "@testing-library/react";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Guards vault data: sealed screen copies come back only to their owner, only as old, and never after a lock or a removal. */
@@ -50,6 +52,42 @@ describe("last copies", () => {
     await startLastCopies("owner-a", "key-a");
     expect(cache().peek(KEY)).toMatchObject({ data: { goals: 3 }, isStale: true });
     expect(cache().get(KEY)).toBeNull();
+  });
+
+  it("restores only an unlocked display copy and yields to live data, lock and owner change", async () => {
+    const owner = "owner-a";
+    const key = "adviser-client:synthetic-id";
+    publishValidatedAuthSessionOwner(owner);
+    const mount = (live: string[] | null) => renderHook(
+      ({ value }) => useSealedDisplay(owner, key, value), { initialProps: { value: live } },
+    );
+    await startLastCopies(owner, "key-a");
+    const first = mount(["first"]);
+    await flush();
+    expect(copies()).toHaveLength(1);
+    expect(copies()[0]).not.toContain("synthetic-id");
+    first.unmount();
+    restart();
+    const offline = mount(null);
+    try {
+      expect(offline.result.current).toBeNull();
+      await act(() => startLastCopies(owner, "key-a"));
+      expect(offline.result.current).toEqual(["first"]);
+      offline.rerender({ value: ["new"] });
+      offline.rerender({ value: null });
+      expect(offline.result.current).toEqual(["new"]);
+      act(() => advanceVaultSessionEpoch());
+      expect(offline.result.current).toBeNull();
+      await act(() => startLastCopies(owner, "key-a"));
+      expect(offline.result.current).toBeNull();
+      offline.rerender({ value: ["last"] });
+      offline.rerender({ value: null });
+      act(() => publishValidatedAuthSessionOwner("owner-b"));
+      expect(offline.result.current).toBeNull();
+    } finally {
+      offline.unmount();
+      publishValidatedAuthSessionOwner(null);
+    }
   });
 
   it("drops sealed market screens on lock without exposing tracked symbols in record names", async () => {

@@ -487,7 +487,10 @@ const SCREEN_PREFIXES = [
   "person_view_", "referral_dashboard_", "trusted_devices_", "wallet_presentations_",
 ] as const;
 
+export const displayCopyPrefix = (ownerId: string) => `display:${ownerId.length}:${ownerId}:`;
+
 export function isScreenCopy(key: string, ownerId: string): boolean {
+  if (key.startsWith("display:")) return Boolean(ownerId) && key.startsWith(displayCopyPrefix(ownerId));
   if (key.startsWith("mail_")) {
     if (!ownerId || key.startsWith(`mail_overview_${ownerId}_folder_counts_`)) return false;
     return key.startsWith(`mail_overview_${ownerId}_`) || key.startsWith(`mail_brief_${ownerId}_`);

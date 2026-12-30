@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
+import { AdviserDisplay, adviserReadDenied, useAdviserScope } from "@/components/ria/adviser-display";
 
 import { InlineLoadingState } from "@/components/app-ui/inline-loading-state";
 import { RiaProfileSection } from "@/components/ria/profile/ria-profile-section";
@@ -17,11 +19,30 @@ import {
  * by the RIA workspace rather than duplicated under the general Profile hub.
  */
 export default function RiaProfilePage() {
+  const { userId } = useAuth();
+  const scope = useAdviserScope();
+  return <Profile key={`${userId}:${scope}`} />;
+}
+
+function Profile() {
   const { user, userId, loading: authLoading } = useAuth();
   const [status, setStatus] = useState<RiaOnboardingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
 
+  const [denied, setDenied] = useState(false);
+  const rows = useMemo(() => {
+    if (denied || status?.exists === false) return [];
+    if (!status) return null;
+    const name = status.individual_legal_name || status.display_name;
+    const firm = status.advisory_firm_legal_name || status.broker_firm_legal_name;
+    return [
+      ...(name ? [{ title: "Advisor", subtitle: name }] : []),
+      ...(firm ? [{ title: "Firm", subtitle: firm }] : []),
+      ...(status.regulator ? [{ title: "Regulator", subtitle: status.regulator }] : []),
+    ];
+  }, [denied, status]);
+  const display = useSealedDisplay(userId, "adviser-home", rows);
   const refreshStatus = useCallback(
     async (force = false) => {
       if (!user || !userId) {
@@ -37,10 +58,15 @@ export default function RiaProfilePage() {
           userId,
           force,
         });
+        setDenied(false);
         setStatus(nextStatus);
         setLoadError(false);
         return nextStatus;
-      } catch {
+      } catch (error) {
+        if (adviserReadDenied(error)) {
+          setDenied(true);
+          setStatus(null);
+        }
         // A failed status read left `status` null with no error surface and an
         // unhandled rejection. Say it failed and offer the retry instead.
         setLoadError(true);
@@ -73,7 +99,9 @@ export default function RiaProfilePage() {
         errorCode: loadError && !status ? "ria_profile_unavailable" : null,
       }}
     >
-      {authLoading || loading ? (
+      {display?.length && (authLoading || loading || (!status && loadError)) ? (
+        <AdviserDisplay rows={display} />
+      ) : authLoading || loading ? (
         <InlineLoadingState label="Loading profile…" />
       ) : loadError && !status ? (
         <div className="space-y-4 rounded-[22px] border border-[color:var(--border)] bg-[color:var(--card)] p-5">
