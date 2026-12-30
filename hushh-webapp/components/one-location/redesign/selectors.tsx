@@ -434,7 +434,7 @@ export function ReasonChips({
   onChange,
   label = "Reason",
   optional = false,
-  placeholder = "Pick a reason…",
+  placeholder = "Pick a reason",
 }: {
   value: ReasonValue | null;
   onChange: (next: ReasonValue) => void;

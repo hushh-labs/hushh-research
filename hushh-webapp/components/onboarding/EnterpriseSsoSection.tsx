@@ -211,7 +211,7 @@ export function EnterpriseSsoSection({
             </p>
           ) : null}
           <AuthProviderButton
-            label={busy ? "Opening single sign-on…" : "Continue"}
+            label={busy ? "Opening single sign-on" : "Continue"}
             icon={<SsoIcon />}
             onClick={() => void submit()}
             disabled={busy}
@@ -228,7 +228,7 @@ export function EnterpriseSsoSection({
         </form>
       ) : (
         <AuthProviderButton
-          label={busy ? "Signing you in…" : "Continue with SSO"}
+          label={busy ? "Signing you in" : "Continue with SSO"}
           icon={<SsoIcon />}
           onClick={() => setOpen(true)}
           disabled={disabled || busy}

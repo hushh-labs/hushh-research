@@ -55,11 +55,9 @@ function groupReviewCards(
   return [...groups.values()];
 }
 
-function cleanText(value: unknown, maxLength = 120): string {
+function cleanText(value: unknown): string {
   const text = String(value || "").trim().replace(/\s+/g, " ");
-  if (!text) return "";
-  if (text.length <= maxLength) return text;
-  return `${text.slice(0, Math.max(0, maxLength - 1)).trimEnd()}...`;
+  return text;
 }
 
 function titleize(value: string | null | undefined): string {
@@ -196,13 +194,13 @@ export function AgentPkmReviewPanel({
                         checked={selected}
                         disabled={saving}
                         onChange={(event) => onToggleCard?.(card.card_id, event.target.checked)}
-                        aria-label={`Keep: ${cleanText(card.source_text, 80) || destinationOf(card)}`}
+                        aria-label={`Keep: ${cleanText(card.source_text) || destinationOf(card)}`}
                       />
                     ) : null}
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-start justify-between gap-3">
                         <label htmlFor={selectable && !compact ? `${panelId}-${card.card_id}` : undefined} className="font-medium text-foreground">
-                          {multiGroup && !showSourceText && !compact ? cleanText(card.source_text, 140) || destinationOf(card) : destinationOf(card)}
+                          {multiGroup && !showSourceText && !compact ? cleanText(card.source_text) || destinationOf(card) : destinationOf(card)}
                         </label>
                         {!compact && <span className="shrink-0 rounded-full border border-border/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                           {cardSensitivity(card)}
@@ -212,17 +210,17 @@ export function AgentPkmReviewPanel({
                         <p className="whitespace-pre-wrap break-words text-sm leading-5 text-foreground">{card.source_text}</p>
                       ) : null}
                       {multiGroup || compact ? null : card.confirmation_reason ? (
-                        <p className="leading-5 text-muted-foreground">{cleanText(card.confirmation_reason, 120)}</p>
+                        <p className="break-words leading-5 text-muted-foreground">{cleanText(card.confirmation_reason)}</p>
                       ) : null}
                       {(card.validation_hints || []).includes("possible_duplicate") ? (
-                        <p className="leading-5 text-muted-foreground">Looks similar to something already in Memory.</p>
+                        <p className="break-words leading-5 text-muted-foreground">Looks similar to something already in Memory.</p>
                       ) : null}
                       {card.sharing_impact?.active_recipient_count ? (
                         <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 leading-5 text-foreground">
-                          {cleanText(card.sharing_impact.summary, 160)}
+                          {cleanText(card.sharing_impact.summary)}
                         </p>
                       ) : multiGroup || compact ? null : (
-                        <p className="leading-5 text-muted-foreground">Private to Agent One. Consent required to share.</p>
+                        <p className="break-words leading-5 text-muted-foreground">Private to Agent One. Consent required to share.</p>
                       )}
                     </div>
                   </div>

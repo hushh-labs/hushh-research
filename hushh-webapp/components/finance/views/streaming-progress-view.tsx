@@ -156,11 +156,11 @@ function MetricsGrid({ metrics, title }: { metrics: Record<string, any>; title: 
   return (
     <div className="space-y-1.5">
       <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">{title}</p>
-      <div className="grid grid-cols-2 gap-1.5">
+      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
         {entries.map(([key, value]) => (
-          <div key={key} className="flex justify-between items-center py-1 px-2 rounded-md bg-muted/20">
-            <span className="text-one-caption text-muted-foreground truncate mr-2">{formatLabel(key)}</span>
-            <span className="text-one-action font-medium whitespace-nowrap">{formatValue(value)}</span>
+          <div key={key} className="flex flex-wrap justify-between items-center py-1 px-2 rounded-md bg-muted/20">
+            <span className="min-w-0 text-one-caption text-muted-foreground break-words mr-2">{formatLabel(key)}</span>
+            <span className={cn("ml-auto text-one-action font-medium", typeof value === "number" ? "whitespace-nowrap" : "min-w-0 break-words")}>{formatValue(value)}</span>
           </div>
         ))}
       </div>
@@ -207,9 +207,9 @@ function CatalystChips({ catalysts }: { catalysts: string[] }) {
       <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">Key Catalysts</p>
       <div className="flex flex-wrap gap-1.5">
         {valid.slice(0, 6).map((c, i) => (
-          <Badge key={i} variant="outline" className="text-one-caption bg-primary/5 border-primary/20">
+          <Badge key={i} variant="outline" className="h-auto max-w-full whitespace-normal break-words text-one-caption bg-primary/5 border-primary/20">
             <Icon icon={Zap} size={10} className="mr-1" />
-            {c.length > 40 ? c.slice(0, 40) + "..." : c}
+            {c}
           </Badge>
         ))}
       </div>
@@ -297,15 +297,15 @@ function SourcesList({ sources }: { sources: string[] }) {
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-one-caption text-primary/80 hover:text-primary truncate pl-2 border-l-2 border-primary/20 flex items-center gap-1 transition-colors"
+                className="text-one-caption text-primary/80 hover:text-primary break-words pl-2 border-l-2 border-primary/20 flex items-center gap-1 transition-colors"
               >
                 <Icon icon={Link2} size={10} className="shrink-0" />
-                <span className="truncate">{text || url}</span>
+                <span className="min-w-0 break-words">{text || url}</span>
               </a>
             );
           }
           return (
-            <p key={i} className="text-one-caption text-muted-foreground truncate pl-2 border-l-2 border-primary/20">
+            <p key={i} className="text-one-caption text-muted-foreground break-words pl-2 border-l-2 border-primary/20">
               {text}
             </p>
           );
@@ -387,8 +387,8 @@ export function StreamingProgressView({
             icon || <Icon icon={Loader2} size="sm" className={cn(isActive && "animate-spin")} />
           )}
         </div>
-        <span className="text-xs text-muted-foreground">
-          {statusMessage || (isActive ? "Live update..." : isComplete ? "Complete" : isError ? "Failed" : "Waiting...")}
+        <span role="status" className="min-w-0 break-words text-xs text-muted-foreground">
+          {statusMessage || (isActive ? "Live update" : isComplete ? "Complete" : isError ? "Failed" : "Waiting")}
         </span>
       </div>
 
@@ -433,7 +433,7 @@ export function StreamingProgressView({
           )}
 
           {(isNonEmptyString(financialResilience) || isNonEmptyString(growthEfficiency)) && (
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {isNonEmptyString(financialResilience) && (
                 <div className="p-1.5 rounded-md bg-muted/20">
                   <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">Financial Resilience</p>

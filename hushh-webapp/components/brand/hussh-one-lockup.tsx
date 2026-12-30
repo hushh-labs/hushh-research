@@ -112,7 +112,7 @@ export function HusshOneLockup({
       />
       <span
         className={cn(
-          "truncate font-semibold tracking-[-0.024em] text-foreground",
+          "break-words font-semibold tracking-[-0.024em] text-foreground",
           !isDefaultOne &&
             "before:mr-1 before:font-normal before:text-muted-foreground/55 before:content-['·']",
           isHeader

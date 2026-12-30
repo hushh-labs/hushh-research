@@ -1189,7 +1189,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                 role="status"
                 className="fixed inset-0 z-[9999] grid place-items-center bg-background"
               >
-                Applying interface…
+                Applying interface
               </div>
             )}
             <NativeWorkspaceSeat />

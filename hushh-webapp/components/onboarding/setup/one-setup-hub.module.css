@@ -54,12 +54,9 @@
   color: var(--muted-foreground) !important;
 }
 
-.stepHeader :global([data-slot="page-header-description"]) {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
+.stepHeader :global([data-slot="page-header-description"]) { white-space: normal; overflow-wrap: break-word;
+  display: block;
+  }
 
 /* This heading and its conversational A2UI card need calm separation. */
 .hubHeader {

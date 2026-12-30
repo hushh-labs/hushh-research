@@ -121,9 +121,9 @@ describe("approving an agent update", () => {
   });
 
   it("words the approve toast for the agent's home", () => {
-    expect(agentUpdateApprovalToast("user_azure").loading).toBe("Opening Microsoft sign-in…");
+    expect(agentUpdateApprovalToast("user_azure").loading).toBe("Opening Microsoft sign-in");
     expect(agentUpdateApprovalToast("user_gcp")).toEqual({
-      loading: "Scheduling your update…",
+      loading: "Scheduling your update",
       success: "Update scheduled.",
       error: "We couldn’t complete that request. Try again.",
     });

@@ -282,9 +282,9 @@ function UnlockedDriveCircleShareCard({
     ).length;
   const statusLine =
     phase === "searching"
-      ? "Searching your Drive…"
+      ? "Searching your Drive"
       : phase === "sharing"
-        ? `Sharing with ${Math.min(shareProgress.completed + 1, shareProgress.total)} of ${shareProgress.total} people…`
+        ? `Sharing with ${Math.min(shareProgress.completed + 1, shareProgress.total)} of ${shareProgress.total} people`
         : view?.status === "no_match"
           ? "No file candidates in this search."
           : view?.status === "no_recipients"
@@ -332,7 +332,7 @@ function UnlockedDriveCircleShareCard({
               : "Connect with someone by request, then check again."}
           </HelperText>
           <Button data-consent-role="primary-action" size="prominent" disabled={phase !== "idle"} onClick={() => void find()}>
-            {phase === "searching" ? "Checking…" : "Check people again"}
+            {phase === "searching" ? <span role="status">Checking</span> : "Check people again"}
           </Button>
         </>
       ) : null}
@@ -342,7 +342,7 @@ function UnlockedDriveCircleShareCard({
             Review the matches and recipients. Nothing is shared until you tap Share.
           </HelperText>
           <Button data-consent-role="primary-action" size="prominent" disabled={phase !== "idle"} onClick={() => void find()}>
-            {phase === "searching" ? "Searching…" : view ? "Search again" : "Find files"}
+            {phase === "searching" ? "Searching" : view ? "Search again" : "Find files"}
           </Button>
         </>
       ) : null}
@@ -429,7 +429,7 @@ function UnlockedDriveCircleShareCard({
           <Button data-consent-role="primary-action" size="prominent" disabled={phase !== "idle" || needsRefresh || conflictingSelections || !selectedFiles.length || !chosen.length}
             onClick={() => void share()}>
             {phase === "sharing"
-              ? "Sharing…"
+              ? "Sharing"
               : `Share ${selectedFiles.length === 1 ? "1 file" : `${selectedFiles.length} files`} with ${chosen.length === 1 ? "1 person" : `${chosen.length} people`}`}
           </Button>
         </>

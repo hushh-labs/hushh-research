@@ -52,7 +52,7 @@ export function formatEmailPreferencesSummary(
 
   if (!marketingLoaded && !lifecycleLoaded) {
     return marketing.loading || lifecycle.loading
-      ? "Loading email preferences..."
+      ? "Loading email preferences"
       : EMAIL_UNAVAILABLE_SUMMARY;
   }
 
@@ -69,10 +69,10 @@ export function formatEmailPreferencesSummary(
 
   const unavailableLabel = !lifecycleLoaded
     ? lifecycle.loading
-      ? "Loading reminders..."
+      ? "Loading reminders"
       : "Reminders unavailable"
     : marketing.loading
-      ? "Loading product news..."
+      ? "Loading product news"
       : "Product news unavailable";
 
   if (active.length > 0) {
@@ -278,7 +278,7 @@ export function UnifiedEmailPreferencesPanel({
             <span>{summaryText}</span>
             {anyLoading ? (
               <span role="status" className="block">
-                Loading email preferences...
+                Loading email preferences
               </span>
             ) : null}
             {errorMessage && !anyLoading ? (
@@ -546,7 +546,7 @@ export function UnifiedEmailPreferencesPanel({
         <div className="mx-4 mb-2 mt-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5">
           <span className="text-xs font-medium text-foreground">
             {anyBusy
-              ? "Saving email preferences..."
+              ? "Saving email preferences"
               : anyEmailDraft
                 ? "Confirm to save your email preferences."
                 : "Confirm to turn off optional email updates."}
@@ -559,7 +559,7 @@ export function UnifiedEmailPreferencesPanel({
             disabled={anyBusy}
             aria-label="Save email preferences"
           >
-            {anyBusy ? "Saving..." : "Save preferences"}
+            {anyBusy ? "Saving" : "Save preferences"}
           </Button>
         </div>
       ) : null}

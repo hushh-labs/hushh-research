@@ -136,6 +136,13 @@
   background: var(--app-card-surface-default-solid);
   font: inherit;
 }
+.action.mailboxTrigger { height: auto !important; }
+.mailboxTrigger .pill {
+  height: auto;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+}
 .wideAction > span:first-child,
 .wideAction .pill {
   width: 100%;

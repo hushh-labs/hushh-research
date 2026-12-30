@@ -466,7 +466,7 @@ export function EditHoldingModal({
                         onClick={() => applySuggestion(row)}
                       >
                         <span className="min-w-[72px] font-semibold">{String(row.ticker || "").toUpperCase()}</span>
-                        <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                        <span className="min-w-0 flex-1 break-words text-muted-foreground">
                           {row.title || "Unknown company"}
                           {metadata ? ` • ${metadata}` : ""}
                         </span>
@@ -475,7 +475,7 @@ export function EditHoldingModal({
                   })}
                   {activeSuggestions.length === 0 && (
                     <p className="px-3 py-2 text-sm text-muted-foreground">
-                      {suggestionsLoading ? "Loading suggestions..." : "No matches found."}
+                      {suggestionsLoading ? "Loading suggestions" : "No matches found."}
                     </p>
                   )}
                 </div>
@@ -528,7 +528,7 @@ export function EditHoldingModal({
                         onClick={() => applySuggestion(row)}
                       >
                         <span className="min-w-[72px] font-semibold">{String(row.ticker || "").toUpperCase()}</span>
-                        <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                        <span className="min-w-0 flex-1 break-words text-muted-foreground">
                           {row.title || "Unknown company"}
                           {metadata ? ` • ${metadata}` : ""}
                         </span>
@@ -537,7 +537,7 @@ export function EditHoldingModal({
                   })}
                   {activeSuggestions.length === 0 && (
                     <p className="px-3 py-2 text-sm text-muted-foreground">
-                      {suggestionsLoading ? "Loading suggestions..." : "No matches found."}
+                      {suggestionsLoading ? "Loading suggestions" : "No matches found."}
                     </p>
                   )}
                 </div>
@@ -610,7 +610,7 @@ export function EditHoldingModal({
             </label>
             <MorphyCombobox
               id="holding-asset-type"
-              searchPlaceholder="Search asset class..."
+              searchPlaceholder="Search asset class"
               value={normalizeEditableAssetType(formData, cashLike)}
               onValueChange={(nextAssetType) => {
                 setFormData((prev) => ({

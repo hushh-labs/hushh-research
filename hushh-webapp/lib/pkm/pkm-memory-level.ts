@@ -76,12 +76,6 @@ function readablePrimitive(value: unknown): string | null {
   return null;
 }
 
-function clipText(value: string, maxChars: number): string {
-  const text = value.replace(/\s+/g, " ").trim();
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, Math.max(0, maxChars - 1)).trimEnd()}...`;
-}
-
 // The segment humanizer now lives in one module, shared with the consent
 // surfaces and the manifest walk that authors labels in the first place. Those
 // screens sit next to this one and used to disagree about the same key.
@@ -97,13 +91,13 @@ function namedLabel(value: unknown): string | null {
     for (const key of NAME_KEYS) {
       const candidate = value[key];
       if (typeof candidate === "string" && candidate.trim()) {
-        return clipText(candidate, 60);
+        return candidate.replace(/\s+/g, " ").trim();
       }
     }
     return null;
   }
   const primitive = readablePrimitive(value);
-  return primitive ? clipText(primitive, 60) : null;
+  return primitive ? primitive.replace(/\s+/g, " ").trim() : null;
 }
 
 /**

@@ -28,15 +28,12 @@ const statementsOf = (markdown: string): string[] => {
   return parsed.ok ? parsed.pages.flatMap((page) => pageStatements(page.body)) : [];
 };
 
-function changeLines(previousMarkdown: string, markdown: string, correctionBudget?: number): string[] {
+function changeLines(previousMarkdown: string, markdown: string): string[] {
   const item = singleMemoryItem(previousMarkdown, markdown);
   if (item?.before && item.after) {
     const text = (line: string) => line.replace(/^[-*+]\s+/, "").trim();
     const [from, to] = [text(item.before), text(item.after)];
-    if (!correctionBudget) return [`${from} → ${to}`];
-    const room = correctionBudget - " → ".length;
-    const left = clipAtWord(from, Math.max(Math.floor(room / 2), room - to.length));
-    return [`${left} → ${clipAtWord(to, room - left.length)}`];
+    return [`${from} → ${to}`];
   }
   const [before, after] = [statementsOf(previousMarkdown), statementsOf(markdown)];
   const keys = (facts: readonly string[]) => new Set(facts.map(factKeyOf));
@@ -44,16 +41,6 @@ function changeLines(previousMarkdown: string, markdown: string, correctionBudge
   const added = after.filter((fact) => !had.has(factKeyOf(fact)));
   const removed = before.filter((fact) => !has.has(factKeyOf(fact)));
   return [...added, ...removed.map((fact) => `Removes: ${fact}`)];
-}
-
-function clipAtWord(text: string, maxChars: number): string {
-  const clean = text.replace(/\s+/g, " ").trim();
-  if (clean.length <= maxChars) return clean;
-  const room = Math.max(1, maxChars - 3);
-  const cut = clean.slice(0, room + 1);
-  const boundary = cut.lastIndexOf(" ");
-  const head = boundary >= Math.floor(room * 0.5) ? cut.slice(0, boundary) : clean.slice(0, room);
-  return `${head.replace(/[.,;:!?]+$/, "")}...`;
 }
 
 /** The facts a change adds and removes, in the owner's words. */
@@ -64,7 +51,7 @@ export function memoryChangeSummary(previousMarkdown: string, markdown: string, 
   return [...lines.slice(0, limit), ...(rest > 0 ? [`and ${rest} more`] : [])].join("\n");
 }
 
-/** Single-block toast title that stays within the two-line phone ceiling alongside action buttons. */
+/** Keep each fact whole and summarize any extra facts by count. */
 export function memoryToastTitle(
   mode: "ask" | "saved",
   previousMarkdown: string,
@@ -73,15 +60,14 @@ export function memoryToastTitle(
   // No personal facts in an unsolicited notification. The opt-in review still shows the proposed edit.
   if (mode === "saved") return "Saved to Wiki";
   const prefix = "Save to memory? ";
-  const lines = changeLines(previousMarkdown, markdown, TITLE_BUDGET - prefix.length)
+  const lines = changeLines(previousMarkdown, markdown)
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean);
   if (!lines.length) {
     return "Save wording update to memory?";
   }
   const suffixFor = (rest: number) => (rest > 0 ? ` (+${rest} more)` : "");
-  const firstSuffix = suffixFor(lines.length - 1);
-  const picked = [clipAtWord(lines[0]!, TITLE_BUDGET - prefix.length - firstSuffix.length)];
+  const picked = [lines[0]!];
   for (let i = 1; i < lines.length; i += 1) {
     const candidate = [...picked, lines[i]!];
     const next = `${prefix}${candidate.join("; ")}${suffixFor(lines.length - candidate.length)}`;
@@ -92,7 +78,7 @@ export function memoryToastTitle(
 }
 
 const toaster = () => import("sonner").then(({ toast }) => toast);
-/** Two choices wrap cleanly below the clamped two-line title on narrow screens. */
+/** Two choices wrap cleanly below the question on narrow screens. */
 const QUESTION = {
   toast: "flex-wrap!",
   content: "basis-full!",
@@ -132,17 +118,17 @@ export function memoryUndoneToastTitle(previousMarkdown: string, markdown: strin
   const stripBullet = (line: string) => line.replace(/^[-*+]\s+/, "").trim();
   if (item?.before && item.after) {
     const prefix = "Undone: back to ";
-    const restored = clipAtWord(stripBullet(item.before), TITLE_BUDGET - prefix.length - 1);
+    const restored = stripBullet(item.before);
     return `${prefix}${restored}.`;
   }
   if (!item?.before && item?.after) {
     const prefix = "Undone: removed ";
-    const removed = clipAtWord(stripBullet(item.after), TITLE_BUDGET - prefix.length - 1);
+    const removed = stripBullet(item.after);
     return `${prefix}${removed}.`;
   }
   if (item?.before && !item?.after) {
     const prefix = "Undone: restored ";
-    const restored = clipAtWord(stripBullet(item.before), TITLE_BUDGET - prefix.length - 1);
+    const restored = stripBullet(item.before);
     return `${prefix}${restored}.`;
   }
   return "Memory change undone.";

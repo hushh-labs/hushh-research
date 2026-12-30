@@ -60,7 +60,7 @@ export function HostedPdfCanvas({ bytes, signal, onRendered, onFailed }: { bytes
   return <div className="min-w-0 space-y-3" aria-busy={rendering}>
     {error ? <HelperText role="alert">Preview unavailable. Download the file.</HelperText> : null}
     <div className="min-h-64">
-      <HelperText role={rendering ? "status" : undefined} aria-hidden={!rendering}>{rendering ? "Opening preview…" : " "}</HelperText>
+      <HelperText role={rendering ? "status" : undefined} aria-hidden={!rendering}>{rendering ? "Opening preview" : " "}</HelperText>
       <canvas ref={canvas} aria-label={`Document preview, page ${page}`} className="mx-auto h-auto max-w-full bg-white" />
     </div>
     {pages > 1 ? <div className="flex items-center justify-center gap-3">

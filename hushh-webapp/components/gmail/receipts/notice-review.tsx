@@ -141,7 +141,7 @@ export function NoticeSourceSheet({ target, onClose }: { target: NoticeEvidence 
       {target ? (
         <div className="space-y-3" data-testid="notice-source">
           <p className={cn("rounded-xl bg-[color:var(--app-accent-surface)] px-4 py-3 text-[14px] leading-[21px] text-foreground")}>“{target.quote}”</p>
-          {state.status === "loading" ? <p className="text-[14px] text-muted-foreground" role="status">Opening the email…</p> : null}
+          {state.status === "loading" ? <p className="text-[14px] text-muted-foreground" role="status">Opening the email</p> : null}
           {state.status === "error" ? (
             <div className="space-y-2" role="alert">
               <p className="text-[14px] leading-[21px] text-muted-foreground">{state.message} Your saved receipts are unchanged.</p>
@@ -156,7 +156,7 @@ export function NoticeSourceSheet({ target, onClose }: { target: NoticeEvidence 
               </p>
               <p className="whitespace-pre-wrap break-words text-[14px] leading-[22px] text-foreground" data-testid="notice-source-excerpt">
                 <Highlighted text={state.source.excerpt} quote={target.quote} />
-                {state.source.truncated ? " …" : ""}
+                {state.source.truncated ? " " : ""}
               </p>
             </>
           ) : null}

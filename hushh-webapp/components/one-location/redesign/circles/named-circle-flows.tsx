@@ -228,7 +228,7 @@ function smsCircleCapacityDescription(
   loading: boolean,
   error: string | null,
 ): string {
-  if (loading) return "Checking available places…";
+  if (loading) return "Checking available places";
   if (error) return "Couldn’t check available places.";
   if (remainingCapacity === 0) return "Your Save My Soul Circle is full.";
   return `You can add ${remainingCapacity} more ${remainingCapacity === 1 ? "person" : "people"}.`;
@@ -455,7 +455,7 @@ export function CirclesSection({
           className="flex min-h-16 items-center justify-center gap-2 rounded-[var(--app-radius-md)] bg-[color:var(--app-primary-surface)] text-[12px] text-[color:var(--app-secondary-label)] shadow-[var(--app-card-shadow-standard)] dark:shadow-none"
         >
           <Loader2 className="h-5 w-5 animate-spin" />
-          Checking Circle invitations…
+          Checking Circle invitations
         </div>
       ) : null}
 
@@ -1001,7 +1001,7 @@ export function CreateCircleFlowBody({
               BLOCKED_CTA,
             )}
           >
-            {busy || saving ? "Creating…" : "Create circle"}
+            {busy || saving ? "Creating" : "Create circle"}
           </Button>
           {!inTaskSurface ? (
             <Button
@@ -1296,7 +1296,7 @@ export function JoinCircleFlow({
               <UsersRound className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <p data-profile-role="name" className="truncate text-[14px] font-semibold leading-[21px] text-foreground">
+              <p data-profile-role="name" className="break-words text-[14px] font-semibold leading-[21px] text-foreground">
                 {preview.name}
               </p>
               <p data-profile-role="description" className="text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
@@ -1327,8 +1327,8 @@ export function JoinCircleFlow({
           >
             {busy
               ? preview.alreadyMember
-                ? "Opening…"
-                : "Joining…"
+                ? "Opening"
+                : "Joining"
               : preview.alreadyMember
                 ? "Open Circle"
                 : "Join Circle"}
@@ -1355,7 +1355,7 @@ export function JoinCircleFlow({
               BLOCKED_CTA,
             )}
           >
-            {busy ? "Reviewing…" : "Review Circle"}
+            {busy ? "Reviewing" : "Review Circle"}
           </Button>
           <button
             type="button"
@@ -1682,7 +1682,7 @@ function CircleMemberRow({
 
 function CircleMembersLoading() {
   return <div role="status" aria-label="Loading circle members" className="space-y-3 rounded-[18px] border border-border bg-card p-4">
-    <span className="sr-only">Loading circle members…</span>
+    <span className="sr-only">Loading circle members</span>
     {[0, 1, 2].map((row) => <div key={row} aria-hidden="true" className="flex min-h-14 items-center gap-3">
       <div className="size-10 shrink-0 rounded-full bg-muted animate-pulse motion-reduce:animate-none" />
       <div className="flex-1 space-y-2"><div className="h-3 w-1/2 rounded bg-muted animate-pulse motion-reduce:animate-none" /><div className="h-2 w-1/3 rounded bg-muted" /></div>
@@ -2719,7 +2719,7 @@ export function CircleDetailFlow({
   const nativeChild = renameSheetOpen || inviteCodeSheetOpen || peopleSheetOpen;
   useBackLayer(pathname, native && (nativeChild || nativeConfirmation || replaceCodeConfirmOpen) ? 4 : 0, () => { closeNativeChild(); return true; });
   const nativeSections: NativeWorkspaceSurfaceSection[] = [{ key: "identity", rows: [
-    { key: "circle", label: circle ? (isSmsCircle ? "Save My Soul Circle" : circle.name) : summary?.name ?? "Circle", detail: circle ? systemDetails?.description ?? visibleMemberSummary : "Loading Circle…", symbol: "person.2.circle" },
+    { key: "circle", label: circle ? (isSmsCircle ? "Save My Soul Circle" : circle.name) : summary?.name ?? "Circle", detail: circle ? systemDetails?.description ?? visibleMemberSummary : "Loading Circle", symbol: "person.2.circle" },
     ...(loadError ? [{ key: "load-error", label: loadError }, { key: "retry", label: "Try again", run: () => reload() }] : []),
   ] }];
   if (circle && !nativeChild) {
@@ -2753,7 +2753,7 @@ export function CircleDetailFlow({
         person: { name: connectPersonName(member), photoUrl: member.photoUrl, verified: Boolean(member.isRia) },
         ...(actions.length ? { inlineActions: actions, ...(actions.some(action => action.placement === "menu") ? { menuOnTap: true } : {}) } : {}), };
     }) });
-    if (!filteredMembers.length) nativeSections.push({ key: "empty-members", rows: [{ key: "empty", label: membersLoading ? "Loading members…" : "No members found", detail: memberSearch ? "Try a different name." : undefined }] });
+    if (!filteredMembers.length) nativeSections.push({ key: "empty-members", rows: [{ key: "empty", label: membersLoading ? "Loading members" : "No members found", detail: memberSearch ? "Try a different name." : undefined }] });
     nativeSections.push({ key: "footer", rows: [
       ...(memberHasMore ? [{ key: "more", label: "Load more members", pending: memberLoadingMore, enabled: !memberLoadingMore, run: loadMoreMembers }] : []),
       ...(canDeleteCircle || canLeaveCircle ? [{ key: "leave-delete", label: canDeleteCircle ? "Delete Circle" : "Leave Circle", destructive: true, enabled: !busy,
@@ -2765,7 +2765,7 @@ export function CircleDetailFlow({
       ...filteredEligibleConnections.map(person => ({ key: person.userId, label: connectPersonName(person), person: { name: connectPersonName(person), photoUrl: person.photoUrl, verified: Boolean(person.isRia) }, selected: selectedConnections.has(person.userId),
         detail: selectedConnections.has(person.userId) ? "Selected" : undefined,
         enabled: !peopleSubmitting && (selectedConnections.has(person.userId) || selectedConnections.size < selectionLimit), run: () => toggleInlineConnection(person.userId) })),
-      ...(!filteredEligibleConnections.length ? [{ key: "empty", label: peopleLoading ? "Loading people…" : "No people available" }] : []),
+      ...(!filteredEligibleConnections.length ? [{ key: "empty", label: peopleLoading ? "Loading people" : "No people available" }] : []),
       ...(peopleHasMore ? [{ key: "more", label: "Load more people", enabled: !peopleLoadingMore, pending: peopleLoadingMore, run: () => loadEligibleConnections({ page: peoplePage + 1, append: true }) }] : []),
       ...pendingInvites.map(invite => ({ key: `invite:${invite.id}`, label: connectPersonName({ displayName: invite.inviteeDisplayName }), detail: "Waiting", inlineActions: [{ key: "cancel", label: "Cancel invitation", tone: "ghost" as const, enabled: !cancellingInviteId, pending: cancellingInviteId === invite.id, run: () => cancelMemberInvite(invite.id) }] })),
     ] });
@@ -2818,7 +2818,7 @@ export function CircleDetailFlow({
             description={
               summary
                 ? `${summary.memberCount} ${summary.memberCount === 1 ? "member" : "members"}`
-                : "Getting members ready…"
+                : "Getting members ready"
             }
           />
           {!loadError ? <CircleMembersLoading /> : null}
@@ -3177,7 +3177,7 @@ export function CircleDetailFlow({
                           className="h-4 w-4 animate-spin"
                           aria-hidden="true"
                         />
-                        Creating invite code…
+                        Creating invite code
                       </>
                     ) : (
                       <Button
@@ -3274,7 +3274,7 @@ export function CircleDetailFlow({
                   {peopleLoading ? (
                     <div className="flex min-h-32 items-center justify-center gap-2 text-[12px] text-muted-foreground">
                       <Loader2 className="h-5 w-5 animate-spin" />
-                      Loading connections…
+                      Loading connections
                     </div>
                   ) : peopleLoadError ? (
                     <div className="space-y-3 rounded-2xl bg-muted/45 p-4">
@@ -3669,7 +3669,7 @@ export function CircleDetailFlow({
                     }}
                     className="w-full sm:w-auto"
                   >
-                    {deletingCircle ? "Deleting…" : "Delete Circle"}
+                    {deletingCircle ? "Deleting" : "Delete Circle"}
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </TaskAlertDialogContent>

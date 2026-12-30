@@ -76,7 +76,7 @@ function ModelList({ catalog, selected, loading, locked, machine, onPick }: {
   if (!catalog?.models.length) {
     return loading ? (
       <p className="flex min-h-10 items-center gap-2 px-2 text-xs text-muted-foreground" role="status">
-        <Loader2 className="size-3.5 animate-spin" aria-hidden />Checking the models on {machine}…
+        <Loader2 className="size-3.5 animate-spin" aria-hidden />Checking the models on {machine}
       </p>
     ) : null;
   }
@@ -102,7 +102,7 @@ function ModelList({ catalog, selected, loading, locked, machine, onPick }: {
         <button key={id} type="button" data-model aria-current={selected === id ? "true" : undefined} disabled={locked}
           className="flex min-h-10 w-full items-center gap-2 rounded-xl px-2 text-left text-sm hover:bg-muted disabled:opacity-60 disabled:hover:bg-transparent"
           onClick={() => onPick(id)}>
-          <span className="min-w-0 flex-1 truncate">{id}</span>
+          <span className="min-w-0 flex-1 break-words">{id}</span>
           {selected === id ? <Check className="size-4 shrink-0 text-[color:var(--app-accent)]" aria-label="Current" /> : null}
         </button>
       ))}
@@ -196,7 +196,7 @@ export function PuppyRemoteModelPicker({
     <>
       <span className={cn("size-2 shrink-0 rounded-full", STATE_DOT[machineState])} aria-hidden />
       <span className="sr-only">{Machine}. </span>
-      <span className="min-w-0 truncate font-medium" title={selected ?? undefined}>{selected ? selected.slice(selected.lastIndexOf("/") + 1) : "Choose model"}</span>
+      <span className="min-w-0 break-words font-medium" title={selected ?? undefined}>{selected ? selected.slice(selected.lastIndexOf("/") + 1) : "Choose model"}</span>
       {pending ? <Loader2 className="size-3 shrink-0 animate-spin text-muted-foreground" aria-label="Model change pending" /> : null}
       <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
     </>

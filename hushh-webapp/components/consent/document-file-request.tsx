@@ -299,7 +299,7 @@ export function RequestFilesButton({
                 primary={
                   <Button data-consent-role="primary-action" type="submit" size="prominent" disabled={!allowedForMode || !valid || (!quote.quote) || busy}>
                     {request.phase !== "idle"
-                      ? "Sending…"
+                      ? "Sending"
                       : request.needsGoogle
                         ? "Add Google account"
                         : "Send request"}

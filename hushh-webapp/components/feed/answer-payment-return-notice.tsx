@@ -11,12 +11,12 @@ export function AnswerPaymentReturnNotice({ requestId, checkout }: {
   requestId: string; checkout: string;
 }) {
   const { user, userId } = useAuth();
-  const [message, setMessage] = useState("Checking payment status…");
+  const [message, setMessage] = useState("Checking payment status");
   const identity = `${userId ?? ""}:${requestId}`;
   const [checkedIdentity, setCheckedIdentity] = useState(identity);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    setMessage("Checking payment status…");
+    setMessage("Checking payment status");
     setCheckedIdentity(identity);
     if (!user) return;
     let live = true;
@@ -66,7 +66,7 @@ export function AnswerPaymentReturnNotice({ requestId, checkout }: {
     return () => { live = false; if (timer) clearTimeout(timer); };
   }, [user, requestId, checkout, attempt, identity]);
   return <div role="status" aria-live="polite" data-testid="feed-payment-return" className="mx-4 mb-3 rounded-xl bg-accent/[0.06] px-4 py-3 text-sm">
-    <p>{checkedIdentity === identity && user ? message : "Checking payment status…"}</p>
+    <p>{checkedIdentity === identity && user ? message : "Checking payment status"}</p>
     <Button size="standard" variant="none" onClick={() => setAttempt(value => value + 1)}>Refresh question</Button>
   </div>;
 }

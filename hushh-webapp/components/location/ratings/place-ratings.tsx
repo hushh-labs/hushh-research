@@ -314,7 +314,7 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
             className="h-4 w-4 animate-spin motion-reduce:animate-none"
             aria-hidden
           />
-          <span className={MUTED_TEXT}>Loading your ratings…</span>
+          <span className={MUTED_TEXT}>Loading your ratings</span>
         </div>
       ) : null}
 
@@ -368,7 +368,7 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
                     }
                     onClick={() => void rate(visit)}
                   >
-                    {busyPlaceId === visit.placeId ? "Saving…" : "Save rating"}
+                    {busyPlaceId === visit.placeId ? "Saving" : "Save rating"}
                   </Button>
                 </li>
               );
@@ -413,7 +413,7 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
                   <MapPin className="h-4 w-4" aria-hidden />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="ui-text-row-label-emphasized truncate">
+                  <p className="ui-text-row-label-emphasized break-words">
                     {rating.placeLabel}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">

@@ -929,7 +929,7 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     const stale = within(first!).getByRole("button", { name: "Decline" });
     fireEvent.click(within(first!).getByRole("button", { name: "Accept" }));
     fireEvent.click(stale);
-    expect(within(first!).getByRole("status").textContent).toBe("Accepting…");
+    expect(within(first!).getByRole("status").textContent).toBe("Accepting");
     expect(within(first!).queryByRole("button")).toBeNull();
     await waitFor(() => expect(accept).toHaveBeenCalledOnce());
     fireEvent.click(within(second!).getByRole("button", { name: "Cancel request" }));

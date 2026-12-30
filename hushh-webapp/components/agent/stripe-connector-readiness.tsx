@@ -165,7 +165,7 @@ export function useStripeConnectorReadiness({ access, onPrepareRecovery }: {
       if (!current()) return;
       await beginCustomConnectorSignIn({ access, configuration, prepareRecovery: onPrepareRecovery, signal, isCurrent: current });
     })();
-    morphyToast.promise(operation, { loading: "Opening Stripe sign-in…", success: "Stripe sign-in opened.",
+    morphyToast.promise(operation, { loading: "Opening Stripe sign-in", success: "Stripe sign-in opened.",
       error: error => error instanceof ConnectorSetupError ? error.message : "Stripe sign-in could not start. Try again." });
     try { await operation; } catch { /* The shared toast owns the action error. */ }
     finally { if (current()) { inFlight.current = false; setBusy(false); } }
@@ -188,7 +188,7 @@ function StripeConnectorReadinessView({ model, embedded = false }: { model: Stri
   const statusBlock = (
     <>
       <p role="status" className="text-xs leading-relaxed text-muted-foreground">
-        {checking && current() ? "Checking Stripe tools and Sandbox account…" : STRIPE_CONNECTION_STATUS[status]}
+        {checking && current() ? "Checking Stripe tools and Sandbox account" : STRIPE_CONNECTION_STATUS[status]}
         {" "}{status !== "verified" && "Stripe account and balance tools still need verification."}
       </p>
       {status === "verified" && current() && verification?.verifiedAt && (
@@ -208,10 +208,10 @@ function StripeConnectorReadinessView({ model, embedded = false }: { model: Stri
           <ProfilePaymentsLink>Open payments and earnings</ProfilePaymentsLink>
         </Button>
         <Button variant="outline" size="compact" data-connector-action="secondary" className="h-9 rounded-full px-3.5 text-[13px] font-medium whitespace-nowrap" disabled={!access || !onPrepareRecovery || busy || checking} onClick={() => void connect()}>
-          {busy ? "Opening Stripe…" : "Connect or reconnect Stripe tools"}
+          {busy ? "Opening Stripe" : "Connect or reconnect Stripe tools"}
         </Button>
         <Button variant="outline" size="compact" data-connector-action="secondary" className="h-9 rounded-full px-3.5 text-[13px] font-medium whitespace-nowrap" disabled={!access || busy || checking} onClick={() => void check()}>
-          {checking ? "Checking…" : "Check connection"}
+          {checking ? <span role="status">Checking</span> : "Check connection"}
         </Button>
       </div>
       {!access && <p className="text-xs text-muted-foreground">Sign in and unlock your vault to connect Stripe.</p>}

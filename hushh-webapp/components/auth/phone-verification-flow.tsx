@@ -1032,7 +1032,7 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
             <p role={retry ? "alert" : "status"} className={cn(kaiAppHelperClassName, "mt-2 text-muted-foreground")}>
               {retry
                 ? operationError ?? CONTINUATION_ERROR
-                : codePresentation === "onboarding" ? "Continuing to One..." : "Continuing..."}
+                : codePresentation === "onboarding" ? "Continuing to One" : "Continuing"}
             </p>
           </>
         ) : (
@@ -1164,7 +1164,7 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
                     FLOW_CONTROL_SHELL_CLASS_NAME,
                     "relative w-full",
                     !countryComboboxOpen &&
-                      "[&_input]:min-w-0 [&_input]:truncate [&_input]:whitespace-nowrap [&_input]:!text-transparent [&_input]:!caret-transparent",
+                      "[&_input]:min-w-0 [&_input]:whitespace-nowrap [&_input]:!text-transparent [&_input]:!caret-transparent",
                   )}
                   autoComplete="off"
                   autoCorrect="off"
@@ -1182,7 +1182,7 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
                           DEFAULT_PHONE_COUNTRY_OPTION.value
                         }
                       />
-                      <span className="min-w-0 truncate">
+                      <span className="min-w-0 break-words">
                         {selectedCountryDisplayLabel}
                       </span>
                     </span>
@@ -1203,7 +1203,7 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
                             onClick={() => handleCountrySelection(item.value)}
                           >
                             <div className="flex w-full items-center justify-between gap-3">
-                              <span className="truncate">{item.label}</span>
+                              <span className="break-words">{item.label}</span>
                               <span className="shrink-0 text-current">
                                 {item.dialCode}
                               </span>

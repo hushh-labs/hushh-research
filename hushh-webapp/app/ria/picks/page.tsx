@@ -476,7 +476,7 @@ function UploadPanel({
               disabled={submitting || !fileContent.trim()}
             >
               <Upload className="mr-2 h-4 w-4" />
-              {submitting ? "Uploading..." : "Upload and replace top picks"}
+              {submitting ? "Uploading" : "Upload and replace top picks"}
             </Button>
             <TemplatePreviewModal triggerLabel="Download template" />
           </div>
@@ -731,7 +731,7 @@ function TickerLookupField({
       value={value}
       displayValue={value}
       placeholder="Search SEC ticker"
-      searchPlaceholder="Search SEC-backed symbol..."
+      searchPlaceholder="Search SEC-backed symbol"
       emptyText="No valid SEC ticker matches this query."
       invalid={invalid}
       allowClear
@@ -750,7 +750,7 @@ function TickerLookupField({
                 {option.supportingLabel || "Unclassified"}
               </span>
             </div>
-            <p className="truncate text-xs text-muted-foreground">
+            <p className="break-words text-xs text-muted-foreground">
               {option.description}
             </p>
           </div>
@@ -925,7 +925,7 @@ function TopPicksEditor({
               className="w-full justify-center"
             >
               <Save className="mr-2 h-4 w-4" />
-              {packageSaving ? "Saving..." : "Save"}
+              {packageSaving ? "Saving" : "Save"}
             </Button>
           </div>
         </div>
@@ -1013,7 +1013,7 @@ function TopPicksEditor({
                       }
                       maxLength={RIA_PICK_THESIS_MAX_LENGTH}
                       triggerClassName="min-h-[56px] px-3 py-2.5"
-                      previewClassName="line-clamp-2 text-xs leading-5"
+                      previewClassName="break-words text-xs leading-5"
                     />
                   </MobileEditorField>
                 </div>
@@ -1098,7 +1098,7 @@ function TopPicksEditor({
                       }
                       maxLength={RIA_PICK_THESIS_MAX_LENGTH}
                       triggerClassName="min-h-[56px] px-3 py-2.5"
-                      previewClassName="line-clamp-2 text-xs leading-5"
+                      previewClassName="break-words text-xs leading-5"
                     />
                   </TableCell>
                   <TableCell className="px-3 py-2.5 align-top">
@@ -1224,7 +1224,7 @@ function AvoidEditor({
               className="w-full justify-center"
             >
               <Save className="mr-2 h-4 w-4" />
-              {packageSaving ? "Saving..." : "Save"}
+              {packageSaving ? "Saving" : "Save"}
             </Button>
           </div>
         </div>
@@ -1310,7 +1310,7 @@ function AvoidEditor({
                         onRowChange(row.id, "why_avoid", value)
                       }
                       triggerClassName="min-h-[56px] px-3 py-2.5"
-                      previewClassName="line-clamp-2 text-xs leading-5"
+                      previewClassName="break-words text-xs leading-5"
                     />
                   </MobileEditorField>
                 </div>
@@ -1323,7 +1323,7 @@ function AvoidEditor({
                     previewPlaceholder="Add an optional note"
                     onSave={(value) => onRowChange(row.id, "note", value)}
                     triggerClassName="min-h-[56px] px-3 py-2.5"
-                    previewClassName="line-clamp-2 text-xs leading-5"
+                    previewClassName="break-words text-xs leading-5"
                   />
                 </MobileEditorField>
               </SurfaceInset>
@@ -1408,7 +1408,7 @@ function AvoidEditor({
                         onRowChange(row.id, "why_avoid", value)
                       }
                       triggerClassName="min-h-[56px] px-3 py-2.5"
-                      previewClassName="line-clamp-2 text-xs leading-5"
+                      previewClassName="break-words text-xs leading-5"
                     />
                   </TableCell>
                   <TableCell className="px-3 py-2.5 align-top">
@@ -1420,7 +1420,7 @@ function AvoidEditor({
                       previewPlaceholder="Add an optional note"
                       onSave={(value) => onRowChange(row.id, "note", value)}
                       triggerClassName="min-h-[56px] px-3 py-2.5"
-                      previewClassName="line-clamp-2 text-xs leading-5"
+                      previewClassName="break-words text-xs leading-5"
                     />
                   </TableCell>
                   <TableCell className="px-3 py-2.5 align-top">
@@ -1501,7 +1501,7 @@ function ScreeningEditor({
               className="w-full justify-center sm:w-auto"
             >
               <Save className="mr-2 h-4 w-4" />
-              {packageSaving ? "Saving..." : "Save"}
+              {packageSaving ? "Saving" : "Save"}
             </Button>
           </div>
         </SurfaceCardContent>
@@ -1584,7 +1584,7 @@ function ScreeningEditor({
                             onRowChange(section.key, row.id, "detail", value)
                           }
                           triggerClassName="min-h-[56px] px-3 py-2.5"
-                          previewClassName="line-clamp-2 text-xs leading-5"
+                          previewClassName="break-words text-xs leading-5"
                         />
                         <DenseCellInput
                           value={row.value_text}
@@ -2768,7 +2768,7 @@ export default function RiaPicksPage() {
                         className="w-full justify-center"
                       >
                         <Save className="mr-2 h-4 w-4" />
-                        {savingToMyList ? "Copying..." : "Copy suggested list"}
+                        {savingToMyList ? "Copying" : "Copy suggested list"}
                       </Button>
                       {!editing ? (
                         <Button

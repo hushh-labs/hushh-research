@@ -563,7 +563,7 @@ describe("named Circle flows", () => {
       {...props} onLoadOverview={onLoadOverview} onLoadMembersPage={onLoadMembersPage} />);
     expect(screen.getByRole("heading", { name: "Emergency contacts" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading circle members" })).toBeInTheDocument();
-    expect(screen.queryByText("Loading Circle…")).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading Circle")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     await act(async () => overview(circle("emergency", "Updated circle")));
     expect(screen.getByRole("heading", { name: "Updated circle" })).toBeInTheDocument();
@@ -879,7 +879,7 @@ describe("named Circle flows", () => {
     await openCirclePeoplePicker();
     const alex = screen.getByRole("checkbox", { name: "Add Alex to Family" });
     expect(alex).toBeEnabled();
-    expect(screen.queryByText("Loading connections…")).toBeNull();
+    expect(screen.queryByText("Loading connections")).toBeNull();
     fireEvent.click(alex);
     expect(alex).toHaveAttribute("aria-checked", "true");
     await act(async () => finishRead());

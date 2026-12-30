@@ -69,15 +69,15 @@ const repeatLabels: Record<ScheduledTask["repeat"], string> = {
 };
 
 const controlLabels: Record<ScheduleControl, { pending: string; success: string }> = {
-  pause: { pending: "Pausing task…", success: "Task paused" },
-  resume: { pending: "Scheduling task…", success: "Task scheduled" },
-  cancel: { pending: "Cancelling task…", success: "Task cancelled" },
-  skip_next: { pending: "Skipping next run…", success: "Next run skipped" },
-  run_now: { pending: "Requesting a run…", success: "Run requested" },
-  reschedule_next: { pending: "Changing the next run…", success: "Next run time updated" },
-  skip_occurrence: { pending: "Skipping the selected run…", success: "Run skipped" },
-  reschedule_occurrence: { pending: "Moving the selected run…", success: "Run time updated" },
-  approve_again: { pending: "Approving…", success: "Approved" },
+  pause: { pending: "Pausing task", success: "Task paused" },
+  resume: { pending: "Scheduling task", success: "Task scheduled" },
+  cancel: { pending: "Cancelling task", success: "Task cancelled" },
+  skip_next: { pending: "Skipping next run", success: "Next run skipped" },
+  run_now: { pending: "Requesting a run", success: "Run requested" },
+  reschedule_next: { pending: "Changing the next run", success: "Next run time updated" },
+  skip_occurrence: { pending: "Skipping the selected run", success: "Run skipped" },
+  reschedule_occurrence: { pending: "Moving the selected run", success: "Run time updated" },
+  approve_again: { pending: "Approving", success: "Approved" },
 };
 
 export function runSummary(run: ScheduledRun): string {

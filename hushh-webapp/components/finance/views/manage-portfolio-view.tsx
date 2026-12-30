@@ -593,7 +593,7 @@ export function ManagePortfolioView() {
                                 </span>
                                 <span
                                   className={cn(
-                                    "text-sm text-muted-foreground truncate",
+                                    "text-sm text-muted-foreground break-words",
                                     holding.pending_delete && "line-through"
                                   )}
                                 >
@@ -697,7 +697,7 @@ export function ManagePortfolioView() {
               }}
               loading={isSaving}
             >
-              {isSaving ? "SAVING..." : "SAVE CHANGES"}
+              {isSaving ? "SAVING" : "SAVE CHANGES"}
             </Button>
           </div>
         </div>

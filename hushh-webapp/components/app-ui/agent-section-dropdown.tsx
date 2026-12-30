@@ -86,7 +86,7 @@ export function AgentSectionDropdown({
           data-testid="top-agent-section-dropdown"
           data-voice-control-id="top_agent_section_dropdown"
           className={cn(
-            "group relative inline-flex h-9 max-w-[9.75rem] min-w-0 touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-full px-1 text-[14px] font-medium tracking-normal text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:max-w-[12rem] sm:gap-2 sm:text-base",
+            "group relative inline-flex min-h-9 max-w-[9.75rem] min-w-0 touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-full px-1 text-[14px] font-medium tracking-normal text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:max-w-[12rem] sm:gap-2 sm:text-base",
             className,
           )}
         >
@@ -96,7 +96,7 @@ export function AgentSectionDropdown({
             tone={currentSection.tone}
             size="topbar"
           />
-          <span className="truncate">{currentSection.label}</span>
+          <span className="break-words">{currentSection.label}</span>
           <ChevronDown className="h-4 w-4 shrink-0 text-current/70 transition-colors group-hover:text-current" />
           <MaterialRipple variant="none" effect="glass" />
         </button>
@@ -110,7 +110,7 @@ export function AgentSectionDropdown({
       >
         <Command className="bg-transparent">
           <CommandInput
-            placeholder="Search agents…"
+            placeholder="Search agents"
             data-testid="agent-section-search"
           />
           <CommandList
@@ -136,7 +136,7 @@ export function AgentSectionDropdown({
                       tone={section.tone}
                       size="menu"
                     />
-                    <span className="min-w-0 flex-1 truncate">
+                    <span className="min-w-0 flex-1 break-words">
                       {section.label}
                     </span>
                     {active ? (

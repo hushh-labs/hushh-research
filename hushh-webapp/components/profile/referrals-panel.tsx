@@ -353,7 +353,7 @@ export function ReferralsPanelView({ panePresentation = false, model }: { panePr
         aria-busy="true"
       >
         <SettingsGroup>
-          <SettingsRow icon={icons.invite} iconTone="capability" title="Loading" />
+          <SettingsRow icon={icons.invite} iconTone="capability" title={<span role="status">Loading</span>} />
         </SettingsGroup>
       </div>
     );

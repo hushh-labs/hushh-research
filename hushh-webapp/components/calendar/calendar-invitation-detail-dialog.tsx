@@ -267,7 +267,7 @@ export function InvitationDetailDialog({
               <strong>{title}</strong>
               <p>{when}</p>
               {guests.length ? <p>Attendees: {guests.map(guest => guest.name).join(", ")}</p> : null}
-              <p>{event.description?.trim() ? `Agenda: ${event.description.trim().slice(0, 280)}` : "No agenda notes on this invite yet."}</p>
+              <p>{event.description?.trim() ? `Agenda: ${event.description.trim()}` : "No agenda notes on this invite yet."}</p>
             </MeetingBriefDisclosure>
           </div>
         </div>
@@ -377,7 +377,7 @@ export function DeclineInvitationDialog({
         {notice ? <p className={styles.notice} role="alert">{notice}</p> : null}
 
         <button type="submit" className={styles.draftBtn} disabled={busy}>
-          {busy ? "Declining…" : scope === "series" ? "Decline whole series" : "Decline"}
+          {busy ? "Declining" : scope === "series" ? "Decline whole series" : "Decline"}
         </button>
         {scope === "instance" ? (
           <button type="button" className={styles.quickPill} disabled={busy} onClick={() => onDraftEmail(trimmed || DEFAULT_DECLINE_REASON)}>

@@ -19,10 +19,9 @@ describe("the label of a link", () => {
     expect(linkLabel("https://thefirstlabs.live/assessment?code=FED-2026")).toBe("thefirstlabs.live/assessment");
   });
 
-  it("ends a long page in an ellipsis instead of running on", () => {
+  it("keeps the whole path of a long page", () => {
     const label = linkLabel("https://track.example.test/click/very/long/path/that/never/ends/and/ends");
-    expect(label.length).toBeLessThanOrEqual(40);
-    expect(label.endsWith("…")).toBe(true);
+    expect(label).toBe("track.example.test/click/very/long/path/that/never/ends/and/ends");
   });
 });
 

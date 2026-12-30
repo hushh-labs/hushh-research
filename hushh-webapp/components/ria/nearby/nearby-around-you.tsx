@@ -399,7 +399,7 @@ export function NearbyAroundYou() {
       <SettingsGroup>
         <div className="flex items-center justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
-            <p className="truncate type-headline">{place}</p>
+            <p className="break-words type-headline">{place}</p>
             {covered ? (
               <p className={MUTED_TEXT}>
                 {hidden > 0
@@ -435,7 +435,7 @@ export function NearbyAroundYou() {
 
       {loading && !records.length ? (
         <SettingsGroup>
-          <NearbyLoadingStatus label="Finding nearby records…" />
+          <NearbyLoadingStatus label="Finding nearby records" />
         </SettingsGroup>
       ) : error ? (
         <Quiet title={error} actionLabel="Try again" onAction={() => void runSearch(anchor, filters)} />

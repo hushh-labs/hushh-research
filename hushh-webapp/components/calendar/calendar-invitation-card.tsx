@@ -47,7 +47,7 @@ function upperRange(text: string): string {
 
 /** Strict Unknown-is-never-Free availability status line matching Screenshot 9. */
 function availabilitySummary(availability: InvitationCardProps["availability"]): { text: string; tone: "all" | "muted" } {
-  if (availability === "loading") return { text: "Checking availability…", tone: "muted" };
+  if (availability === "loading") return { text: "Checking availability", tone: "muted" };
   if (availability === "failed" || !availability) return { text: "Availability not yet checked", tone: "muted" };
   const unknown = availability.rows.filter(row => row.state === "unknown");
   const busy = availability.rows.filter(row => row.state === "busy");
@@ -139,7 +139,7 @@ export function InvitationCard(props: InvitationCardProps) {
           className={styles.accept}
           disabled={busy || (reply === "checking" && !unchecked)}
           aria-busy={reply === "checking" && !unchecked ? true : undefined}
-          title={reply === "checking" && !unchecked ? "Checking calendar availability..." : undefined}
+          title={reply === "checking" && !unchecked ? "Checking calendar availability" : undefined}
           aria-haspopup="dialog"
           onClick={props.onAccept}
         >

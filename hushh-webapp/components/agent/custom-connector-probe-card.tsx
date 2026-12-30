@@ -76,8 +76,8 @@ function ToolGroup({ label, icon, tools }: {
           // two description lines, so rows never drift with server text length.
           <li key={tool.name} data-probe-tool-row className="flex h-17 flex-col justify-center" title={tool.description || undefined}>
             {/* Plain text only: server strings never become markup, links or actions. */}
-            <span className="truncate font-mono text-[13px] leading-5 text-foreground">{tool.name}</span>
-            {tool.description ? <span className="line-clamp-2 text-xs leading-4 text-muted-foreground">{tool.description}</span> : null}
+            <span className="break-words font-mono text-[13px] leading-5 text-foreground">{tool.name}</span>
+            {tool.description ? <span className="break-words text-xs leading-4 text-muted-foreground">{tool.description}</span> : null}
           </li>
         ))}
       </ul>
@@ -124,7 +124,7 @@ export function CustomConnectorProbeCard({ experience, onOpenConnections }: {
     const owner = access.userId;
     const current = () => alive.current && userId === owner;
     const controller = new AbortController();
-    setOutcome({ kind: "working", label: options.signIn ? "Preparing sign-in…" : "Connecting…" });
+    setOutcome({ kind: "working", label: options.signIn ? "Preparing sign-in" : "Connecting" });
     try {
       const existing = (await loadCustomConnectorSnapshot(access, true)).configurations
         .find(record => record.endpoint === experience.endpoint);

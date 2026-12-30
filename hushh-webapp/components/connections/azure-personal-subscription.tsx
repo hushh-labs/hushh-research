@@ -60,7 +60,7 @@ export function AzurePersonalSubscription({
           onClick={() => void onContinue(value.trim())}
           data-testid="azure-subscription-continue"
         >
-          {busy ? "Opening Microsoft sign-in…" : "Continue with this subscription"}
+          {busy ? "Opening Microsoft sign-in" : "Continue with this subscription"}
         </Button>
       </div>
     </SettingsGroup>

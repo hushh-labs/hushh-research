@@ -360,7 +360,7 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
             className="h-4 w-4 animate-spin motion-reduce:animate-none"
             aria-hidden
           />
-          <span className={MUTED_TEXT}>Loading your circles…</span>
+          <span className={MUTED_TEXT}>Loading your circles</span>
         </div>
       ) : null}
 
@@ -405,7 +405,7 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
                 >
                   <AvatarBubble initials={initialsFor(circle.name)} />
                   <span className="min-w-0 flex-1">
-                    <span className="ui-text-row-label-emphasized block truncate">
+                    <span className="ui-text-row-label-emphasized block break-words">
                       {circle.name}
                     </span>
                     <span className={cn(MUTED_TEXT, "block")}>

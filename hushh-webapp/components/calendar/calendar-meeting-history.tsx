@@ -53,7 +53,7 @@ function AccountHistory({ account, today, zone, privateOwner, getIdToken, query 
   const name = account.google_email || "Google calendar";
   return <section aria-label={name}>
     <h3 className={styles.rowTitle}>{name}</h3>
-    {loading ? <p role="status" className={styles.muted}>Checking past meetings…</p> : null}
+    {loading ? <p role="status" className={styles.muted}>Checking past meetings</p> : null}
     {failed || history?.complete === false ? <p role="status" className={styles.muted}>Some meetings couldn’t be checked. <Button size="compact" variant="ghost" onClick={() => retry(value => value + 1)}>Retry</Button></p> : null}
     {!failed && !loading && history?.complete && !history.meetings.length ? <p className={styles.muted}>No meetings found in the dates checked.</p> : null}
     <ul>

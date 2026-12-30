@@ -29,7 +29,7 @@ export function PurchaseCoins() {
     <div className="space-y-3 px-4 py-4" data-consent-presentation="profile-payments">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p data-consent-role="row-title" className="font-semibold tabular-nums">{balance ? money(balance.available_cents) : state.loading ? "Checking balance…" : "Balance unavailable"}</p>
+          <p data-consent-role="row-title" className="font-semibold tabular-nums">{balance ? money(balance.available_cents) : state.loading ? "Checking balance" : "Balance unavailable"}</p>
           <p data-consent-role="helper" className="text-sm text-muted-foreground">For paid information requests.</p>
         </div>
         <Button size={expanded ? "standard" : "flow"} data-consent-role={expanded ? "compact-action" : "primary-action"} variant={expanded ? "ghost" : "default"}

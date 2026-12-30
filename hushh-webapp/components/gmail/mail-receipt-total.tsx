@@ -41,7 +41,7 @@ export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, withoutAd
     <div className={styles.total}>
       <div role="status">
         <p>{month} spending</p>
-        <strong>{ready ? monthTotalCopy(ready, addedRead) : "Adding up…"}</strong>
+        <strong>{ready ? monthTotalCopy(ready, addedRead) : "Adding up"}</strong>
         {ready?.partial ? <small>Some receipts weren’t read.</small> : null}
         {ready && withoutAdded ? <small>Costs you added aren’t included. They couldn’t be read.</small> : null}
       </div>

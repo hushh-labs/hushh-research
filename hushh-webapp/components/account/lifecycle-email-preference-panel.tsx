@@ -111,7 +111,7 @@ export function LifecycleEmailPreferencePanel({ model }: { model: LifecycleEmail
               <span>{ACTION_REMINDERS_DESCRIPTION}</span>
               {model.loading ? (
                 <span role="status" className="block">
-                  Loading reminder preferences...
+                  Loading reminder preferences
                 </span>
               ) : null}
               {model.error ? (
@@ -213,7 +213,7 @@ export function LifecycleEmailPreferencePanel({ model }: { model: LifecycleEmail
         <div className="mx-4 mb-2 mt-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5">
           <span className="text-xs font-medium text-foreground">
             {model.busy
-              ? "Saving reminder preferences..."
+              ? "Saving reminder preferences"
               : "Confirm to update your optional reminder email preferences."}
           </span>
           <Button
@@ -223,7 +223,7 @@ export function LifecycleEmailPreferencePanel({ model }: { model: LifecycleEmail
             disabled={model.busy}
             aria-label="Save reminder preferences"
           >
-            {model.busy ? "Saving..." : "Save reminder preferences"}
+            {model.busy ? "Saving" : "Save reminder preferences"}
           </Button>
         </div>
       ) : null}

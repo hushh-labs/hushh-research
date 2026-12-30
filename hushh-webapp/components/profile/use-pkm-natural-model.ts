@@ -1640,7 +1640,7 @@ export function usePkmNaturalModel({
         onProgress: (progress) => {
           if (guard.isCurrent() && progress.phase !== "prepared") {
             setCaptureMessage(
-              `Preparing section ${Math.min(progress.chunkIndex + 1, progress.chunkCount)} of ${progress.chunkCount}… Nothing has been saved yet.`,
+              `Preparing section ${Math.min(progress.chunkIndex + 1, progress.chunkCount)} of ${progress.chunkCount}. Nothing has been saved yet.`,
             );
           }
         },
@@ -1856,7 +1856,7 @@ export function usePkmNaturalModel({
         },
       });
       void morphyToast.promise(operation, {
-        loading: "Saving reviewed memory…",
+        loading: "Saving reviewed memory",
         success: (result) =>
           result.failed > 0
             ? "Some details still need attention. Your note is kept for review."
@@ -2001,7 +2001,7 @@ export function usePkmNaturalModel({
         })),
       });
       void morphyToast.promise(operation, {
-        loading: "Updating sharing choices…",
+        loading: "Updating sharing choices",
         isCurrent: operationIsCurrent,
         success: params.enabled
           ? "One will ask before sharing this."
@@ -2080,7 +2080,7 @@ export function usePkmNaturalModel({
         ],
       });
       void morphyToast.promise(operation, {
-        loading: "Updating sharing choices…",
+        loading: "Updating sharing choices",
         isCurrent: operationIsCurrent,
         success:
           nextPosture === "consent_required"

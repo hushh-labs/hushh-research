@@ -94,7 +94,7 @@ function HistoryEntryRow({ entry, ...actions }: { entry: AnalysisHistoryRow } & 
           </span>
           {raw?.analysis_degraded ? <span className="text-xs text-muted-foreground">{" · Limited analysis"}</span> : null}
         </span>
-        {companyName ? <span className={cn("block truncate", styles.description)}>{companyName}</span> : null}
+        {companyName ? <span className={cn("block break-words", styles.description)}>{companyName}</span> : null}
         <span className={cn("block", styles.description)}>{date}{decision.recommendationUnavailable ? null : " · " + confidence}</span>
       </span>
     </button>

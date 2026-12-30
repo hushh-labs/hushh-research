@@ -386,7 +386,7 @@ function DebateInputsCard({
       <SurfaceCardContent className="space-y-3 px-4 pb-4">
         {loading ? (
           <SurfaceInset className="border-dashed p-3 text-sm text-muted-foreground">
-            Loading debate context from vault...
+            Loading debate context from vault
           </SurfaceInset>
         ) : !hasPortfolio ? (
           <SurfaceInset className="border-dashed p-3 text-sm text-muted-foreground">
@@ -716,7 +716,7 @@ export function AnalysisHistoryDashboard({
               {deleteInFlight ? (
                 <span className="inline-flex items-center gap-2">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Deleting...
+                  Deleting
                 </span>
               ) : (
                 "Delete"

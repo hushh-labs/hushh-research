@@ -57,6 +57,6 @@ export function fileRequestLabel(
   phase: "idle" | "verifying" | "sending",
   needsGoogle: boolean,
 ): string {
-  if (phase !== "idle") return "Sending…";
+  if (phase !== "idle") return "Sending";
   return needsGoogle ? "Add Google account" : "Request files";
 }

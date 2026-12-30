@@ -63,7 +63,7 @@ function NativeReferralBody({ model, token, presentation }: { model: ReferralDas
   const sections: NativeDrawerSection[] = [];
   const section = (key: string, rows: NativeDrawerRow[], title?: string) => { sections.push({ id: `referral-${key}`, ...(title ? { title } : {}), rows }); };
   const resource = <T,>(key: string, label: string, value: { status: "loading" } | { status: "error" } | { status: "ready"; data: T; refreshFailed?: boolean }, retry: () => void, ready: (data: T) => NativeDrawerRow[]) => {
-    if (value.status === "loading") return [read(`${key}-loading`, `Loading ${label}…`)];
+    if (value.status === "loading") return [read(`${key}-loading`, `Loading ${label}`)];
     if (value.status === "error") return [read(`${key}-unavailable`, `Unable to load ${label}.`), action(`${key}-retry`, "Try again", retry)];
     const rows = ready(value.data);
     if (value.refreshFailed) rows.push(action(`${key}-refresh`, "Unable to refresh. Showing the last update.", retry));
@@ -91,22 +91,22 @@ function NativeReferralBody({ model, token, presentation }: { model: ReferralDas
         const searchId = id("people-search");
         search = { id: searchId, query: people.query, label: "Search contacts" };
         actions.set(searchId, choice => { if (current() && typeof choice.text === "string" && choice.text.length <= 256) { setWindowIndex(0); people.changeQuery(choice.text); } });
-        const rows = people.failed ? [read("people-error", "Could not load your contacts."), action("people-retry", "Try again", people.retry)] : people.loading && people.page === 1 ? [read("people-loading", "Loading contacts…")] : people.people.map(person =>
+        const rows = people.failed ? [read("people-error", "Could not load your contacts."), action("people-retry", "Try again", people.retry)] : people.loading && people.page === 1 ? [read("people-loading", "Loading contacts")] : people.people.map(person =>
           action(`person:${person.userId}`, person.displayName, () => people.selected.includes(person.userId) ? people.remove(person.userId) : people.add(person.userId),
             { selected: people.selected.includes(person.userId), enabled: !people.saving && (people.selected.includes(person.userId) || people.selected.length < people.limit) }));
         if (!rows.length) rows.push(read("people-empty", people.query ? "No contacts match that name." : "No connections to add yet. You can add people later."));
-        if (people.hasMore && !people.failed) rows.push(action("people-load-more", people.loading ? "Loading…" : "Load more contacts", people.more, { enabled: !people.loading && !people.saving }));
+        if (people.hasMore && !people.failed) rows.push(action("people-load-more", people.loading ? "Loading" : "Load more contacts", people.more, { enabled: !people.loading && !people.saving }));
         section("people", paged("people", rows));
       }
     } else {
       page = "circle-picker"; title = "Choose your Circle";
-      const rows = circles.circlesError ? [read("circles-error", "Could not load your Circles."), action("circles-retry", "Try loading Circles again", circles.loadCircles)] : circles.circles === null ? [read("circles-loading", "Loading your Circles…")] : circles.circles.map(circle =>
+      const rows = circles.circlesError ? [read("circles-error", "Could not load your Circles."), action("circles-retry", "Try loading Circles again", circles.loadCircles)] : circles.circles === null ? [read("circles-loading", "Loading your Circles")] : circles.circles.map(circle =>
         action(`circle:${circle.id}`, circle.name, () => circles.select(circle.id), { detail: `${circle.memberCount} members`, selected: circles.selected === circle.id, enabled: !circles.busy }));
       if (circles.circles?.length === 0) rows.push(read("circles-empty", "You have no Circles yet."));
       section("circles", paged("circles", rows));
       section("circle-join", [action("circle-create", "Create New Circle", circles.openCreate, { enabled: !circles.busy, chevron: true }),
         read("circle-consent", "By joining, you choose one Circle for this week. Only your new qualified referrals after joining count. Your friends join separately."),
-        action("circle-join", circles.busy ? "Joining…" : "Join with this Circle", circles.join, { enabled: !!circles.selected && !circles.busy, pending: circles.busy })]);
+        action("circle-join", circles.busy ? "Joining" : "Join with this Circle", circles.join, { enabled: !!circles.selected && !circles.busy, pending: circles.busy })]);
     }
   } else if (model.showHowItWorks) {
     page = "rules"; title = "How it works";
@@ -144,7 +144,7 @@ function NativeReferralBody({ model, token, presentation }: { model: ReferralDas
       const team = circles.data?.participation?.team;
       section("team", [
         ...(circles.error ? [action("team-retry", circles.data ? "Circle Wars could not refresh. Showing the last update." : "Circle Wars could not refresh.", circles.load)] : []),
-        ...(!circles.data ? [read("team-loading", circles.error ? "Unable to load Circle Wars." : "Loading Circle Wars…")] : team ? [
+        ...(!circles.data ? [read("team-loading", circles.error ? "Unable to load Circle Wars." : "Loading Circle Wars")] : team ? [
           read("team-name", team.name, `Rank #${team.rank} · ${team.participating_members} participating members`), read("team-score", `${team.qualified_referrals} qualified referrals this week`, circles.movement || (team.next_rank !== null ? `You're ${team.referrals_to_next_rank} referrals away from Rank #${team.next_rank}!` : "Your Circle leads this week. Keep growing together.")),
           action("team-invite", "Invite Friends", model.onShare), action("team-ranking", "View Rankings", () => { model.setTab("standings"); model.setBoard("circles"); }),
         ] : circles.data.participation ? [read("team-unavailable", "Your Circle is unavailable", "Your weekly selection is saved. Check your Circle membership to see its details.")] : [read("team-intro", "Circle Wars. Rise together."), action("team-join", "Join Circle Wars", circles.chooseCircle, { chevron: true })]),
@@ -154,7 +154,7 @@ function NativeReferralBody({ model, token, presentation }: { model: ReferralDas
       section("ranking-kind", [action("ranking-individual", "Individual", () => { model.setBoard("individual"); setWindowIndex(0); }, { selected: model.board === "individual" }), action("ranking-circles", "Circles", () => { model.setBoard("circles"); setWindowIndex(0); }, { selected: model.board === "circles" })]);
       if (model.board === "individual") {
         section("ranking", resource("ranking", "standings", model.leaderboardRes, model.reloadLeaderboard, () => {
-          const data = ranking.data; if (!data) return [read("ranking-loading", "Loading standings…")];
+          const data = ranking.data; if (!data) return [read("ranking-loading", "Loading standings")];
           const rows = data.entries.map(entry => read(`rank:${data.snapshot_id}:${entry.rank}`, `#${entry.rank} ${referralDisplayName(entry)}`, `${entry.points} coins${entry.is_viewer ? " · You" : ""}`));
           if (!rows.length) rows.push(read("ranking-empty", data.stale ? "Standings are unavailable." : "No entries yet."));
           if (ranking.viewer && !data.entries.some(entry => entry.is_viewer)) rows.push(action("ranking-me", `Your rank #${ranking.viewer.rank}`, () => ranking.loadPage(Math.floor((ranking.viewer!.rank - 1) / 10) * 10), { enabled: !ranking.busy }));
@@ -167,7 +167,7 @@ function NativeReferralBody({ model, token, presentation }: { model: ReferralDas
       } else {
         const board = circles.board;
         const rows = board?.teams.map(team => read(`team:${board.period.round_id}:${team.team_key}`, `#${team.rank} ${team.name}`, `${team.qualified_referrals} referrals · ${team.participating_members} participating members${team.is_your_circle ? " · Your circle" : ""}`)) ?? [];
-        if (!rows.length) rows.push(read("teams-empty", circles.error ? "Circle rankings could not refresh." : board ? "No Circle rankings yet." : "Loading Circle rankings…"));
+        if (!rows.length) rows.push(read("teams-empty", circles.error ? "Circle rankings could not refresh." : board ? "No Circle rankings yet." : "Loading Circle rankings"));
         if (circles.error) rows.push(action("teams-retry", "Try again", circles.load));
         if ((board?.offset ?? 0) > 0) rows.push(action("teams-previous", "Previous", circles.previousPage, { enabled: !circles.refreshing }));
         if (board?.has_more) rows.push(action("teams-next", "Next", circles.nextPage, { enabled: !circles.refreshing }));

@@ -1985,7 +1985,7 @@ describe("OneLocationAgentPage", () => {
       await waitFor(() => expect(mockGetSmsContacts).toHaveBeenCalled());
       if (late) {
         await act(async () => { finishCircle?.(circle); });
-        expect(screen.queryByRole("button", { name: "Adding Circle…" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Adding Circle" })).toBeNull();
         expect(screen.getByRole("button", { name: "Start sharing" })).toBeDisabled();
       } else {
         expect(screen.getByRole("button", { name: "Start sharing" })).toBeEnabled();
@@ -4181,10 +4181,10 @@ describe("OneLocationAgentPage", () => {
       }),
     );
     expect(
-      screen.getByRole("button", { name: "Adding Circle…" }),
+      screen.getByRole("button", { name: "Adding Circle" }),
     ).toBeDisabled();
     expect(within(selectedFamilyRow).getByText("3 members")).toBeTruthy();
-    expect(screen.getByText("Adding…")).toBeTruthy();
+    expect(screen.getByText("Adding")).toBeTruthy();
 
     // Leave while Friends is still loading, then start a fresh composer. The
     // old response must not leak either Circle into this new draft.
@@ -4464,7 +4464,7 @@ describe("OneLocationAgentPage", () => {
         }),
       );
       expect(
-        await screen.findByRole("button", { name: "Sharing…" }),
+        await screen.findByRole("button", { name: "Sharing" }),
       ).toBeDisabled();
 
       // Simulate the app-chrome / OS back action that closes the focused flow.
@@ -6083,7 +6083,7 @@ describe("OneLocationAgentPage", () => {
     await skipLocationEntryFlow({ expectMain: false });
     // The location page now uses the shared HushhLoader (a pulsing "Loading..."
     // status) instead of the bespoke skeleton, matching every other /one/* page.
-    expect(await screen.findByText("Loading location...")).toBeTruthy();
+    expect(await screen.findByText("Loading location")).toBeTruthy();
     expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBe(0);
 
     resolveState(locationState());
@@ -6107,13 +6107,13 @@ describe("OneLocationAgentPage", () => {
     expect(
       await screen.findByRole("heading", { name: "Location" }),
     ).toBeTruthy();
-    expect(screen.queryByText("Loading location...")).toBeNull();
+    expect(screen.queryByText("Loading location")).toBeNull();
 
     act(() => OneLocationStateResource.invalidate("user_a"));
 
     expect(screen.getByRole("heading", { name: "Location" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Share location$/i })).toBeTruthy();
-    expect(screen.queryByText("Loading location...")).toBeNull();
+    expect(screen.queryByText("Loading location")).toBeNull();
   });
 
   it("renders public and private invite controls", async () => {
@@ -6242,7 +6242,6 @@ describe("OneLocationAgentPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "View shared location from Trusted A", exact: true }));
       await waitFor(() => expect(toast.message).toHaveBeenCalledWith(
         "Waiting for a live location update.",
-        { classNames: { title: "!line-clamp-1" } },
       ));
     });
 
@@ -6877,7 +6876,7 @@ describe("OneLocationAgentPage", () => {
     expect(mockCopyToClipboard).not.toHaveBeenCalled();
     expect(liveUrlLink).toHaveAttribute("href", longPublicUrl);
     expect(liveUrlLink).toHaveTextContent(
-      "https://uat.one.hushh.ai/one/location/view/aQluqHFAdg..",
+      "Live location · uat.one.hushh.ai",
     );
     // The result replaces the form in place, on the same tab -- no third
     // screen, and no "Done" to dismiss back to where you already are.
@@ -9623,7 +9622,7 @@ describe("OneLocationAgentPage", () => {
       expect(mockRevokeAllOwnerGrants).toHaveBeenCalledExactlyOnceWith({
         vaultOwnerToken: expect.any(String), includeSos: true, includePublicLinks: false,
       });
-      expect(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Stopping…" })).toBeDisabled();
+      expect(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Stopping" })).toBeDisabled();
       act(() => expect(unwindBackLayer("/one/location", new URLSearchParams("action=active-shares"))).toBe(true));
       expect(screen.getByRole("alertdialog")).toBeVisible();
       expect(mockRevokeGrant).not.toHaveBeenCalled();

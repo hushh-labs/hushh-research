@@ -255,7 +255,7 @@ export function SosPanel({
   const emailSentStatusLabel = formattedConfirmedNames
     ? `Email alert sent to ${formattedConfirmedNames}.`
     : "Email alert sent";
-  const activeStatus = dispatchStatus === "sending" ? "Sending alert…"
+  const activeStatus = dispatchStatus === "sending" ? "Sending alert"
     : dispatchStatus === "failed" ? "Alert could not be sent"
     : dispatchStatus === "unconfirmed" ? "Delivery not confirmed"
     : dispatchStatus === "email-only" ? emailSentStatusLabel
@@ -468,7 +468,7 @@ export function SosPanel({
   // The alert's own status line carries every state the ring can be in, so the
   // ring itself never has to grow a second label.
   const statusLabel = busy || awaitingTrigger || sendingWithoutLocation
-    ? "Sending..."
+    ? "Sending"
     : active
       ? "Alert active"
       : isHolding
@@ -505,7 +505,7 @@ export function SosPanel({
       { key: "close", label: pending ? "Cancel" : "Back", run: closePanel },
     ] },
   ] : [
-    { key: "contacts", rows: [{ key: "contacts", label: formattedRecipientNames || recipientCountLabel, detail: recipientsLoading ? "Checking emergency contacts…" : noContacts ? "Add emergency contacts to your Save My Soul Circle to set up alerts." : locationInclusionDetail }, { key: "edit-contacts", label: "Edit emergency contacts", enabled: !busy, run: onEditContacts }] },
+    { key: "contacts", rows: [{ key: "contacts", label: formattedRecipientNames || recipientCountLabel, detail: recipientsLoading ? "Checking emergency contacts" : noContacts ? "Add emergency contacts to your Save My Soul Circle to set up alerts." : locationInclusionDetail }, { key: "edit-contacts", label: "Edit emergency contacts", enabled: !busy, run: onEditContacts }] },
     ...(noContacts ? [{ key: "setup", rows: [
       ...emergencyDialRows,
       { key: "close", label: "Cancel", run: closePanel },
@@ -528,7 +528,7 @@ export function SosPanel({
           Save My Soul alert
         </h1>
         {recipientsLoading && noContacts ? (
-          <HelperText as="p" className="text-[color:var(--sos-label)]">Checking emergency contacts…</HelperText>
+          <HelperText as="p" className="text-[color:var(--sos-label)]">Checking emergency contacts</HelperText>
         ) : noContacts ? null : (
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1 space-y-0.5">
@@ -560,7 +560,7 @@ export function SosPanel({
           className="ui-text-status mt-6 flex min-h-24 items-center justify-center gap-2 rounded-[16px] bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-secondary-label)]"
         >
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          Updating your Save My Soul Circle…
+          Updating your Save My Soul Circle
         </div>
       ) : !active && noContacts ? (
         <div
@@ -632,7 +632,7 @@ export function SosPanel({
             {stopBusy ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
             ) : null}
-            {stopBusy ? "Stopping..." : "Stop alert"}
+            {stopBusy ? "Stopping" : "Stop alert"}
           </Button>
         </div>
       ) : (

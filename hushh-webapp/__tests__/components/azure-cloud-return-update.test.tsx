@@ -177,7 +177,7 @@ describe("the Microsoft sign-in return for an approved update", () => {
     try {
       render(<AzureCloudReturnPage />);
       expect(await screen.findByTestId("azure-upgrade-confirming")).toHaveTextContent(
-        "Confirming the new version with your agent…",
+        "Confirming the new version with your agent",
       );
       await act(async () => {
         await vi.advanceTimersByTimeAsync(15_000);

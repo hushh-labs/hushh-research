@@ -706,7 +706,7 @@ export function PuppyResourceMonitor({
       <Shell className={className}>
         <p className="flex items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
           <Loader2 className="size-3.5 animate-spin" aria-hidden />
-          Reading this machine…
+          Reading this machine
         </p>
         {scheduled}
       </Shell>
@@ -737,7 +737,7 @@ export function PuppyResourceMonitor({
             onClick={onRetryLink}
             disabled={retryingLink}
           >
-            {retryingLink ? "Checking…" : "Try again"}
+            {retryingLink ? <span role="status">Checking</span> : "Try again"}
           </button>
         ) : null}
         <ReportedReading link={link} />
@@ -838,7 +838,7 @@ export function PuppyResourceMonitor({
           />
           <div className="min-w-0 flex-1">
             {nonEmpty(agent.model) ? (
-              <p className="truncate text-sm font-medium">{agent.model}</p>
+              <p className="break-words text-sm font-medium">{agent.model}</p>
             ) : null}
             {origin ? (
               <span
@@ -988,7 +988,7 @@ export function PuppyResourceMonitor({
                 </p>
               ) : null}
               {nextJobName ? (
-                <p className="truncate text-muted-foreground">
+                <p className="break-words text-muted-foreground">
                   Next: {nextJobName}
                   {nextJobIn ? (
                     <span className="tabular-nums"> {nextJobIn}</span>
@@ -1031,7 +1031,7 @@ export function PuppyResourceMonitor({
           earns a line only when the payload actually named the account or
           environment. Nothing is wrong, so it waits to be asked for. */}
       {healthyLinkLine ? (
-        <p className="truncate px-4 py-2 text-[11px] text-muted-foreground">
+        <p className="break-words px-4 py-2 text-[11px] text-muted-foreground">
           {healthyLinkLine}
         </p>
       ) : null}
@@ -1148,7 +1148,7 @@ function ReportedReading({ link }: { link: PuppyLink | null }) {
           />
           <div className="min-w-0 flex-1">
             {model ? (
-              <p className="truncate text-sm font-medium">{model}</p>
+              <p className="break-words text-sm font-medium">{model}</p>
             ) : null}
             {activity.length > 0 ? (
               <p className="text-[11px] tabular-nums text-muted-foreground">
@@ -1173,7 +1173,7 @@ function ReportedReading({ link }: { link: PuppyLink | null }) {
       {brand || processor ? (
         <p
           className={cn(
-            "truncate text-xs text-muted-foreground",
+            "break-words text-xs text-muted-foreground",
             (model || activity.length > 0) && "mt-2",
           )}
         >
@@ -1353,19 +1353,17 @@ function ReportedJobRow({
             : "border-l-transparent bg-muted/40",
       )}
     >
-      {/* `min-w-0` so a long name truncates inside the row instead of pushing
-          the row wider than the panel. */}
       <div className="min-w-0">
         <p
           className={cn(
-            "truncate text-xs font-medium",
+            "break-words text-xs font-medium",
             job.paused && "text-muted-foreground",
           )}
         >
           {job.name}
         </p>
         {detail.length > 0 ? (
-          <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
+          <p className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
             {detail.join(" · ")}
           </p>
         ) : null}
@@ -1405,7 +1403,7 @@ function ReportedConversationRow({
   const seen = at !== null ? formatRelativeTime(at, baseMs || undefined) : "";
   return (
     <li className="flex items-baseline gap-2 text-xs">
-      <span className="min-w-0 flex-1 truncate">{conversation.title}</span>
+      <span className="min-w-0 flex-1 break-words">{conversation.title}</span>
       <span className="shrink-0 tabular-nums text-muted-foreground">
         {conversation.messages}{" "}
         {conversation.messages === 1 ? "message" : "messages"}
@@ -1512,7 +1510,7 @@ function ResidentRow({ model }: { model: PuppyResidentModel }) {
   if (!id && size === null) return null;
   return (
     <li className="flex items-baseline gap-2 text-xs">
-      <span className="min-w-0 flex-1 truncate">{id ?? "Unnamed model"}</span>
+      <span className="min-w-0 flex-1 break-words">{id ?? "Unnamed model"}</span>
       {size !== null ? (
         <span className="shrink-0 tabular-nums text-muted-foreground">
           {formatGb(size)}
@@ -1552,7 +1550,7 @@ function PuppyJobList({
     return (
       <p className="flex items-center gap-2 text-xs text-muted-foreground">
         <Loader2 className="size-3.5 animate-spin" aria-hidden />
-        Reading the scheduled work…
+        Reading the scheduled work
       </p>
     );
   }
@@ -1688,7 +1686,7 @@ function JobRow({
           <p
             id={nameId}
             className={cn(
-              "truncate text-xs font-medium",
+              "break-words text-xs font-medium",
               job.paused && "text-muted-foreground",
             )}
           >

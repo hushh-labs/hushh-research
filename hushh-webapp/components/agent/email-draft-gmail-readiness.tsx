@@ -131,7 +131,7 @@ export function EmailDraftGmailNotice({
         onClick={onConnect}
         data-testid="one-email-draft-gmail-connect"
       >
-        {enabling ? "Waiting for Google…" : NOTICE[gap].action}
+        {enabling ? "Waiting for Google" : NOTICE[gap].action}
       </Button>
     </div>
   );

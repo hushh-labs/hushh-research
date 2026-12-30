@@ -101,7 +101,7 @@ async function mount(status: PuppyStatus = CONNECTED) {
 }
 
 async function ask(text: string) {
-  const composer = await screen.findByPlaceholderText("Ask Puppy One…");
+  const composer = await screen.findByPlaceholderText("Ask Puppy One");
   fireEvent.change(composer, { target: { value: text } });
   fireEvent.click(screen.getByRole("button", { name: "Send to Puppy One" }));
 }
@@ -122,7 +122,7 @@ afterEach(() => {
 describe("HermesChatPanel empty state", () => {
   it.each([{ active: false }, { composerDisabled: true }])("rejects a queued Enter when the composer is no longer eligible: %j", async props => {
     const view = await mount();
-    const editor = await screen.findByPlaceholderText("Ask Puppy One…");
+    const editor = await screen.findByPlaceholderText("Ask Puppy One");
     fireEvent.change(editor, { target: { value: "Unsent synthetic draft" } });
     view.rerender(<HermesChatPanel {...props} />);
     fireEvent.keyDown(editor, { key: "Enter" });
@@ -153,7 +153,7 @@ describe("HermesChatPanel empty state", () => {
     fireEvent.change(cloud, { target: { value: "Cloud-only draft" } });
     cloud.setSelectionRange(3, 8);
     view.rerender(<Shell puppy />);
-    const puppy = await screen.findByPlaceholderText("Ask Puppy One…");
+    const puppy = await screen.findByPlaceholderText("Ask Puppy One");
     fireEvent.change(puppy, { target: { value: "Puppy-only draft" } });
     (puppy as HTMLTextAreaElement).setSelectionRange(2, 7);
     expect(puppy.closest("[data-agent-dock-composer]")).toBe(seat);
@@ -196,7 +196,7 @@ describe("HermesChatPanel empty state", () => {
   });
   it("does not submit unfinished IME text; an ordinary Enter sends once", async () => {
     await mount();
-    const editor = await screen.findByPlaceholderText("Ask Puppy One…");
+    const editor = await screen.findByPlaceholderText("Ask Puppy One");
     fireEvent.change(editor, { target: { value: "Synthetic composition" } });
     fireEvent.keyDown(editor, { key: "Enter", isComposing: true });
     expect(mocks.fetchPuppyChatStream).not.toHaveBeenCalled();
@@ -397,7 +397,7 @@ describe("HermesChatPanel secrets", () => {
     await ask(`my github token ${secret}`);
     expect(await screen.findByText(/holds a secret, so it stayed on this device/)).toBeInTheDocument();
     expect(mocks.fetchPuppyChatStream).not.toHaveBeenCalled();
-    expect((screen.getByPlaceholderText("Ask Puppy One…") as HTMLTextAreaElement).value).toContain(secret);
+    expect((screen.getByPlaceholderText("Ask Puppy One") as HTMLTextAreaElement).value).toContain(secret);
 
     await ask("what is on my calendar today");
     await waitFor(() => expect(mocks.fetchPuppyChatStream).toHaveBeenCalledTimes(1));

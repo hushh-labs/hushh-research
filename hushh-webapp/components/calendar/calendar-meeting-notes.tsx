@@ -55,7 +55,7 @@ export function CalendarMeetingNotes({ workspace, status, series, today, tracked
     })();
   }, [actions, followups, tracked, series, today]);
 
-  if (status === "loading") return <p className={styles.empty} role="status">Reading the notes…</p>;
+  if (status === "loading") return <p className={styles.empty} role="status">Reading the notes</p>;
   if (!workspace) return status === "unavailable" ? <p className={styles.empty} role="status">These notes could not be read right now.</p> : null;
   // A change since an earlier occurrence is the most useful line when there is one; otherwise the decision.
   const change = findings?.changes[0];

@@ -114,7 +114,7 @@ export function OnboardingRouteActions() {
             ...(reviewedCloudPlanSha256 ? { reviewedCloudPlanSha256 } : {}),
           }),
           {
-            loading: "Deleting your account...",
+            loading: "Deleting your account",
             success: "Account deleted.",
             error: accountDeletionErrorMessage,
             variant: "destructive",
@@ -223,7 +223,7 @@ export function OnboardingRouteActions() {
               disabled={isDeleting || cloudCleanupRequired}
               hidden={cloudCleanupRequired}
             >
-              {isDeleting ? "Deleting..." : "Delete account"}
+              {isDeleting ? "Deleting" : "Delete account"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

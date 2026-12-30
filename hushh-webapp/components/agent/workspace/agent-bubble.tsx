@@ -232,7 +232,7 @@ export function GmailInformationRequestAttachment({
           {loading ? (
             <span className="flex items-center gap-2 text-white/70">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              Loading Gmail message…
+              Loading Gmail message
             </span>
           ) : null}
           {error ? <span className="text-red-100">{error}</span> : null}
@@ -867,10 +867,10 @@ export const AgentBubble = memo(function AgentBubble({
                 fault={streamEvents.some((event) => event.status === "error")}
               />
               <span>
-                {isThinkingStreaming ? "Thinking…" : "Thought process"}
+                {isThinkingStreaming ? "Thinking" : "Thought process"}
               </span>
               {isThinkingStreaming && activeHeading ? (
-                <span className="hidden max-w-[16rem] truncate font-normal text-muted-foreground/65 sm:inline">
+                <span className="hidden max-w-[16rem] break-words font-normal text-muted-foreground/65 sm:inline">
                   · {activeHeading}
                 </span>
               ) : !isThinkingStreaming && stepCount > 1 ? (
@@ -1663,12 +1663,12 @@ export function ChatAgentSubtitle({ text, working, brand, icon, id }: { text: st
     return () => window.clearTimeout(timer);
   }, [display, text, working, brand, icon]);
   if (!display.text) return null;
-  return <p id={id} aria-live="polite" data-testid="agent-chat-header-status" className="m-0 flex max-w-[260px] items-center justify-center gap-1.5 truncate text-xs leading-4 text-muted-foreground sm:max-w-[340px]">
+  return <p id={id} aria-live="polite" data-testid="agent-chat-header-status" className="m-0 flex max-w-[260px] items-center justify-center gap-1.5 break-words text-xs leading-4 text-muted-foreground sm:max-w-[340px]">
     <span className={`flex min-w-0 items-center justify-center gap-1.5 leading-4 transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
       {display.brand || display.icon || display.working ? <span className="inline-flex h-4 min-w-3 shrink-0 items-center justify-center self-center leading-none">
         {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />}
       </span> : null}
-      <span className="truncate leading-4">{display.text}</span>
+      <span className="break-words leading-4">{display.text}</span>
     </span>
   </p>;
 }
@@ -1692,7 +1692,7 @@ export function chatHeaderSubtitle(input: {
 }): string {
   if (input.isPuppySurface) return "";
   const current = input.activeToolCalls.at(-1);
-  if (current) return `${current.activity || current.label}…`;
+  if (current) return current.activity || current.label;
   if (input.statusText === "Ready") {
     const title = typeof input.conversationTitle === "string" ? input.conversationTitle.trim() : "";
     const label = title || "Ready";

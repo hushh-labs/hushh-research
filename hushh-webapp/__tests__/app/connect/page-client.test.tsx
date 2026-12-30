@@ -764,7 +764,7 @@ describe("P0 connection reconciliation", () => {
     const pending = deferred<{ items: ReturnType<typeof person>[]; hasMore: boolean }>();
     mocks.searchDirectory.mockImplementation(() => pending.promise);
     render(<ConnectPageClient />);
-    const loading = await screen.findByRole("status", { name: "Finding people…" });
+    const loading = await screen.findByRole("status", { name: "Finding people" });
     const rows = loading.querySelectorAll("[data-connect-person-row-skeleton] [data-slot='person-row-identity']");
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) expect(row).toHaveClass(...PERSON_ROW_GEOMETRY);
@@ -773,7 +773,7 @@ describe("P0 connection reconciliation", () => {
     await screen.findByText("Visible Person");
     const settled = screen.getByTestId("directory-person-row").querySelector(".grid-cols-\\[30px_minmax\\(0\\,1fr\\)\\]");
     expect(settled).toHaveClass(...PERSON_ROW_GEOMETRY);
-    expect(screen.queryByRole("status", { name: "Finding people…" })).toBeNull();
+    expect(screen.queryByRole("status", { name: "Finding people" })).toBeNull();
   });
 
   it.each(["live", "outage", "revoked", "cleared"])("paints the expired roster as a preview until refresh (%s)", async outcome => {
@@ -908,7 +908,7 @@ describe("P0 connection reconciliation", () => {
     act(() => dispatchConnectionGraphChanged("me"));
     await waitFor(() => expect(mocks.searchDirectory).toHaveBeenCalledTimes(2));
     expect(screen.getByText("Visible Person")).toBeVisible();
-    expect(screen.queryByText("Finding people…")).toBeNull();
+    expect(screen.queryByText("Finding people")).toBeNull();
     await act(async () => {
       refreshed.resolve({ items: [person("next", "Updated Person")], hasMore: false });
     });
@@ -1569,7 +1569,7 @@ describe("Connect — People", () => {
       screen.getByRole("button", { name: "Load more connections" }),
     );
     expect(
-      await screen.findByRole("button", { name: "Loading…" }),
+      await screen.findByRole("button", { name: "Loading" }),
     ).toBeTruthy();
 
     act(() => {
@@ -2003,11 +2003,11 @@ describe("Connect — People", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Load more people" }));
 
-    await waitFor(() => expect(screen.getByText("Loading…")).toBeTruthy(), { timeout: 5_000 });
+    await waitFor(() => expect(screen.getByText("Loading")).toBeTruthy(), { timeout: 5_000 });
     // The page being left stays put until its replacement arrives, so the list
     // never blanks mid-step.
     expect(screen.getByText("Person 0")).toBeTruthy();
-    expect(screen.queryByText("Finding people…")).toBeNull();
+    expect(screen.queryByText("Finding people")).toBeNull();
 
     await act(async () => {
       pageTwo.resolve({
@@ -2020,7 +2020,7 @@ describe("Connect — People", () => {
 
     expect(await screen.findByText("Person 20", {}, { timeout: 5_000 })).toBeTruthy();
     expect(screen.getByText("Person 0")).toBeTruthy();
-    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.queryByText("Loading")).toBeNull();
   }, 15_000);
 
   it("opens the full directory once a name is typed", async () => {
@@ -3405,7 +3405,7 @@ describe("Connect — the phone-width geometry QA reported", () => {
   });
 
   it("spends one word on cancelling a request, and says whose in the label", async () => {
-    // "Cancel request" under a 100px floor sized for "Cancelling…" made the
+    // "Cancel request" under a 100px floor sized for "Cancelling" made the
     // least common row state the widest control on the screen. The visible word
     // is short; the accessible name still carries the whole meaning, and names
     // the person -- which the old fixed label never did.
@@ -3909,7 +3909,7 @@ describe("Connect — Circles", () => {
       expect(current().content.tabs!.options.find(tab => tab.selected)?.label).toBe("Circles");
       expect(current().content.sections[0]?.rows[0]?.label).toBe("Your circles");
       const labels = current().content.sections.flatMap(section => section.rows.map(row => row.label));
-      expect(labels).toContain("Loading…");
+      expect(labels).toContain("Loading");
       expect(labels).not.toContain("No circles yet");
       expect(current().content.secondaryTabs).toBeUndefined();
       expect(current().presentationOwner).toBe(presentationOwner);

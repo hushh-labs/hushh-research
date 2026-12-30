@@ -320,9 +320,9 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     // status returns instantly on a deployed origin. Null (never asked) and
     // "unavailable" (asked, failed) used to render identically.
     await mount(null);
-    expect(await screen.findByText("Checking Puppy One…")).toBeInTheDocument();
-    expect(screen.getByText("checking…")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("Checking Puppy One…")).toBeDisabled();
+    expect(await screen.findByText("Checking Puppy One")).toBeInTheDocument();
+    expect(screen.getByText("checking")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Checking Puppy One")).toBeDisabled();
     // The two strings that belong to a FAILED read, and only to a failed read.
     expect(
       screen.queryByText("Couldn't check your Puppy One link right now."),
@@ -336,7 +336,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     // window. This is the case that gate would miss.
     await mount(null, NOT_CONFIGURED);
     await waitFor(() => expect(mocks.fetchPuppyStatus).toHaveBeenCalled());
-    expect(await screen.findByText("Checking Puppy One…")).toBeInTheDocument();
+    expect(await screen.findByText("Checking Puppy One")).toBeInTheDocument();
     expect(
       screen.queryByText("Couldn't check your Puppy One link right now."),
     ).not.toBeInTheDocument();
@@ -379,7 +379,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     expect(await screen.findByRole("button", { name: "gemma-4-26b-a4b-qat" })).toBeInTheDocument();
     expect(screen.getAllByText("gemma-4-26b-a4b-qat")).toHaveLength(1);
     expect(screen.queryByTestId("puppy-pairing-card")).not.toBeInTheDocument();
-    expect(screen.getByPlaceholderText("Ask Puppy One…")).not.toBeDisabled();
+    expect(screen.getByPlaceholderText("Ask Puppy One")).not.toBeDisabled();
   });
 
   it("shows guided 3-step pairing controls, checks connection, and times setup to first answer", async () => {
@@ -420,7 +420,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     );
     view.rerender(<HermesChatPanel />);
     fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
-    const editor = await screen.findByPlaceholderText("Ask Puppy One…");
+    const editor = await screen.findByPlaceholderText("Ask Puppy One");
     fireEvent.change(editor, { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send to Puppy One" }));
 
@@ -451,7 +451,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     );
     view.rerender(<HermesChatPanel />);
     fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
-    const editor = await screen.findByPlaceholderText("Ask Puppy One…");
+    const editor = await screen.findByPlaceholderText("Ask Puppy One");
     fireEvent.change(editor, { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send to Puppy One" }));
 
@@ -510,7 +510,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
 
     // Local readiness lands while refreshPuppyLink() is still pending.
-    const editor = await screen.findByPlaceholderText("Ask Puppy One…");
+    const editor = await screen.findByPlaceholderText("Ask Puppy One");
     expect(editor).toBeEnabled();
     expect(resolveRemote).toBeTypeOf("function");
 
@@ -520,7 +520,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     expect(
       screen.queryByText("Could not reach Agent One yet. Try again in a moment."),
     ).not.toBeInTheDocument();
-    expect(screen.getByPlaceholderText("Ask Puppy One…")).toBeEnabled();
+    expect(screen.getByPlaceholderText("Ask Puppy One")).toBeEnabled();
   });
 
   it("ignores stale link guidance when a newer status read supersedes an older refresh", async () => {
@@ -546,7 +546,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     // Simulate a newer poll succeeding while the first check's link read is still pending.
     view.rerender(<HermesChatPanel active={false} />);
     view.rerender(<HermesChatPanel active={true} />);
-    expect(await screen.findByPlaceholderText("Ask Puppy One…")).toBeEnabled();
+    expect(await screen.findByPlaceholderText("Ask Puppy One")).toBeEnabled();
 
     // Resolving the older link read with a failure must not write stale guidance.
     resolveFirstLink(link({ state: "revoked" }));
@@ -585,7 +585,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
       ),
     );
     fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
-    const editor = await screen.findByPlaceholderText("Ask Puppy One…");
+    const editor = await screen.findByPlaceholderText("Ask Puppy One");
     fireEvent.change(editor, { target: { value: "Ping" } });
     fireEvent.click(screen.getByRole("button", { name: "Send to Puppy One" }));
 
@@ -616,7 +616,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     render(<HermesChatPanel key="conv-abort" active={true} />);
     await screen.findByTestId("puppy-pairing-card");
     fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
-    const abortEditor = await screen.findByPlaceholderText("Ask Puppy One…");
+    const abortEditor = await screen.findByPlaceholderText("Ask Puppy One");
     fireEvent.change(abortEditor, { target: { value: "Cancel me" } });
     fireEvent.click(screen.getByRole("button", { name: "Send to Puppy One" }));
     fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
@@ -676,7 +676,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     const warmView = render(<HermesChatPanel />);
     expect(setupStarted()).toBe(false);
     resolveWarmStatus({ connected: true, model: "gemma-4-26b-a4b-qat" });
-    await screen.findByPlaceholderText("Ask Puppy One…");
+    await screen.findByPlaceholderText("Ask Puppy One");
     expect(setupStarted()).toBe(false);
     warmView.unmount();
 

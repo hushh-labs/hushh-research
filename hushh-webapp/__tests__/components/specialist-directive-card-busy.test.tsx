@@ -8,7 +8,7 @@ describe("SpecialistDirectiveCard while busy", () => {
     render(
       <SpecialistDirectiveCard summary="s" confirmLabel="Connect" busy onConfirm={vi.fn()} onCancel={vi.fn()} />,
     );
-    expect(screen.getByRole("button", { name: "Working…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Working" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 

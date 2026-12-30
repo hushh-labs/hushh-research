@@ -567,7 +567,7 @@ function NearbyCheckout({
     if (phase === "loading") {
       return (
         <p role="status" className="text-sm text-muted-foreground">
-          Checking whether you’re checked in anywhere…
+          Checking whether you’re checked in anywhere
         </p>
       );
     }
@@ -621,7 +621,7 @@ function NearbyCheckout({
         model={{
           phase: "result",
           title: "Check out",
-          status: "Checking whether you’re checked in anywhere…",
+          status: "Checking whether you’re checked in anywhere",
         }}
         busy
       />
@@ -1069,7 +1069,7 @@ function NearbyReview({
         }
         if (decision === "confirm" || /^(?:retry|try again)$/.test(cleaned)) {
           if (discovering) {
-            return { handled: true, immediateReplyText: "Still finding nearby places…" };
+            return { handled: true, immediateReplyText: "Still finding nearby places" };
           }
           setReloadSeq((seq) => seq + 1);
           return true;
@@ -1309,7 +1309,7 @@ function NearbyReview({
                 phase: "result",
                 title: "Check in nearby",
                 description: discovering
-                  ? "Finding real nearby places from your current location…"
+                  ? "Finding real nearby places from your current location"
                   : placeContextNotice ??
                     "No nearby places matched your current location. You can retry or open Check-in to search nearby.",
                 actions: discovering

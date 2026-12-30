@@ -484,7 +484,7 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
       <ChevronLeft className="size-4" /></Button>Insights / {view === "meeting" ? "Recordings & Notes" : view === "followups" ? "Follow-ups" : "Meeting library"}</div> : null}
     {followups}
     {view === "overview" ? <>
-      {loading && !overview ? <p role="status" className={styles.muted}>Checking Insights…</p> : null}
+      {loading && !overview ? <p role="status" className={styles.muted}>Checking Insights</p> : null}
       {errorCard}
       {webOnly ? <h2 className={styles.heading}>{account.google_email}</h2> : null}
       <SectionCard title="Executive snapshot" description="This week · scheduled time, not attendance statistics">
@@ -502,7 +502,7 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
       <label className="relative"><Search aria-hidden className="absolute left-3 top-3 size-4 text-muted-foreground" /><Input className="pl-10" type="search" aria-label="Search meetings on this day" placeholder="Search meetings on this day" maxLength={120} value={queryInput} onChange={event => changeQuery(event.target.value)} /></label>
       <SegmentedTabs variant="filter" ariaLabel="Recording and notes filters" value={filter} onValueChange={changeFilter} options={[{ value: "all", label: "All" }, { value: "recording", label: "Recordings" }, { value: "notes", label: "Notes" }]} />
       {filter !== "all" ? <p className={styles.muted}>All meetings remain listed. The {filter === "recording" ? "recording" : "notes"} filter focuses the file detail.</p> : null}
-      {searchPending ? <p role="status" className={styles.muted}>Searching meetings…</p> : !library && !error && canRefresh ? <p role="status" className={styles.muted}>Checking meetings…</p> : null}
+      {searchPending ? <p role="status" className={styles.muted}>Searching meetings</p> : !library && !error && canRefresh ? <p role="status" className={styles.muted}>Checking meetings</p> : null}
       {errorCard}
       {visibleLimitation(library?.limitations) ? <div role="status" className={styles.muted}><p>{visibleLimitation(library?.limitations)}</p>{library?.meeting_file_access === "missing" && onAllowMeetingFiles ? <CalendarCompactAction onClick={() => onAllowMeetingFiles(account.account_id, returnContext())}>Allow recording and notes access</CalendarCompactAction> : null}</div> : library && !library.limitations.length && !library.complete && !library.next_cursor ? <p role="status" className={styles.muted}>This check is incomplete. Refresh to try again.</p> : null}
       {library ? <p role="status" className={styles.muted}>
@@ -517,7 +517,7 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
       {library?.next_cursor ? <p className={styles.muted}>More Calendar pages remain. Continue this day for complete totals.</p> : null}
     </> : <>
       <h2 className={styles.heading}>{detail?.event?.title || selected?.title}</h2>
-      {!detail && !error && canRefresh ? <p role="status" className={styles.muted}>Checking meeting files…</p> : null}
+      {!detail && !error && canRefresh ? <p role="status" className={styles.muted}>Checking meeting files</p> : null}
       {errorCard}
       {detail && !detail.complete ? <p role="status" className={styles.muted}>{limitationText[detail.discovery] || "Some files could not be checked. Refresh later."}</p> : null}
       {!visibleArtifacts.length && selectedDisplayed && !requestSectionShown ? <SectionCard><p className={styles.muted}>{requestStatus(selectedDisplayed, verifiedKinds.size > 0) || focusedStatus(selectedDisplayed, filter)}</p></SectionCard> : null}

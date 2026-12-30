@@ -144,13 +144,13 @@ export function ShareLaneRow({
           {category && grant.shareKind !== "pin" ? counterpartName : category
             ? `${counterpartName} · ${grantLaneLabel(grant)}` : comparison && isSms ? "SMS" : grantLaneLabel(grant)}
         </p>
-        <p data-location-type-role="row-description" className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, MUTED_TEXT, "[overflow-wrap:anywhere]", (comparison || category) && "ui-text-row-description-compact")}>
+        <p data-location-type-role="row-description" className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, MUTED_TEXT, (comparison || category) && "ui-text-row-description-compact")}>
           {grant.durationMode === "until_stopped" ? (
             "Until you stop"
           ) : formatEndsAt && grant.expiresAt ? (
-            `Access until ${formatEndsAt(grant.expiresAt)}`
+            <>Access until <span className="whitespace-nowrap">{formatEndsAt(grant.expiresAt)}</span></>
           ) : (
-            <ShareCountdownText expiresAt={grant.expiresAt} />
+            <ShareCountdownText expiresAt={grant.expiresAt} className="whitespace-nowrap" />
           )}
           {rowPrecisionLabel ? (
             <span data-testid="one-location-share-lane-precision">{` · ${rowPrecisionLabel}`}</span>
@@ -178,7 +178,7 @@ export function ShareLaneRow({
                 : `Stop the location share with ${counterpartName}`
           }
         >
-          {stopping ? "Stopping…" : stopLabel}
+          {stopping ? "Stopping" : stopLabel}
         </Button>
         ) : null}
       </div>

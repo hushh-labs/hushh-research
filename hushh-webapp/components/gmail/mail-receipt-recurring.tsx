@@ -128,7 +128,7 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
       <div ref={list} hidden={Boolean(opened) || form !== null}>
         {notes.ready ? <button type="button" className={`${styles.link} ${styles.mathBack}`} onClick={() => setForm("add")}><Plus size={16} aria-hidden="true" />Add a cost</button> : null}
         <p role="status" className={styles.recurringNote}>
-          {state.status === "loading" ? "Checking the past year of receipts…"
+          {state.status === "loading" ? "Checking the past year of receipts"
             : state.status === "failed" ? "Couldn’t check your receipts."
             : ready!.reading ? "Still reading older receipts, so some may be missing."
             : ready!.found.length || maybe.length ? "From the past year of receipts, and what you add." : `No repeating payments found in the past year of receipts.${unclear ? ` ${unclear === 1 ? "1 receipt isn’t counted as paid, so it wasn’t" : `${unclear.toLocaleString()} receipts aren’t counted as paid, so they weren’t`} checked. Go back to a receipt’s month to say you paid it.` : ""}`}

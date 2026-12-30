@@ -292,7 +292,7 @@ function WebsiteLoginsWorkspaceView(
       >
         {model.loading && !model.items.length ? (
           <div className="px-4 py-4 text-xs text-muted-foreground" role="status">
-            Loading saved logins…
+            Loading saved logins
           </div>
         ) : !model.loading && !model.failed && !model.items.length ? (
           <div className="px-4 py-5 text-sm text-muted-foreground">
@@ -336,7 +336,6 @@ function WebsiteLoginsWorkspaceView(
                 <SettingsRow
                   key={item.id}
                   title={item.label}
-                  textOverflow={compact ? "truncate" : "wrap"}
                   trailingInteractive
                   description={[
                     summarizeOrigins(item.boundOrigins),

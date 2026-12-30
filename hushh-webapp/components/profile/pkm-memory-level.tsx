@@ -160,7 +160,7 @@ export function PkmMemoryLevel({
       ) : isEmpty && loading ? (
         <SurfaceInset className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-          Opening {level.title}…
+          Opening {level.title}
         </SurfaceInset>
       ) : isEmpty && error ? (
         <SurfaceInset className="space-y-1 p-4 text-sm text-muted-foreground">

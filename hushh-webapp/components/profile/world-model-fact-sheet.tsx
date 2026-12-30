@@ -172,7 +172,7 @@ export function WorldModelFactSheet({
                 disabled={locked || !trimmed || trimmed === text.trim() || trimmed.length > MAX_STATEMENT_CHARS}
                 onClick={() => void run(() => actions.edit(fact, trimmed))}
               >
-                {busy ? "Saving…" : "Save"}
+                {busy ? "Saving" : "Save"}
               </Button>
               <Button size="compact" variant="none" disabled={busy} onClick={back}>
                 Cancel
@@ -190,7 +190,7 @@ export function WorldModelFactSheet({
                 disabled={busy}
                 onClick={() => void run(() => actions.remove(fact.claim))}
               >
-                {busy ? "Removing…" : "Remove"}
+                {busy ? "Removing" : "Remove"}
               </Button>
               <Button size="compact" variant="none" disabled={busy} onClick={back}>
                 Cancel
@@ -245,7 +245,7 @@ export function WorldModelFactSheet({
             ) : null}
           </div>
         )}
-        {locked && mode === "view" ? <HelperText role="status">Saving…</HelperText> : null}
+        {locked && mode === "view" ? <HelperText role="status">Saving</HelperText> : null}
         {failed ? <HelperText role="status">Couldn’t save. Try again.</HelperText> : null}
       </div>
     </SettingsDetailPanel>

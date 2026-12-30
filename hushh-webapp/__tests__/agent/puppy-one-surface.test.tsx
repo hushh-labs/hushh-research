@@ -153,7 +153,7 @@ describe("PuppyOneSurface identity", () => {
       </AgentDockProvider>;
     }
     render(<Workspace />);
-    const input = await screen.findByPlaceholderText("Ask Puppy One…");
+    const input = await screen.findByPlaceholderText("Ask Puppy One");
     expect(input).toBeEnabled();
     expect(input.closest("[data-agent-dock-composer]")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Start a Puppy chat" })).not.toBeInTheDocument();
@@ -240,7 +240,7 @@ describe("PuppyOneSurface identity", () => {
     render(<PuppyOneSurface />);
     await screen.findByTestId("private-puppy-panel");
     expect(mocks.hosting).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("Checking your agent…")).not.toBeInTheDocument();
+    expect(screen.queryByText("Checking your agent")).not.toBeInTheDocument();
   });
 
   it("uses the owner pod relay on a deployed origin", async () => {

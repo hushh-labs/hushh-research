@@ -276,11 +276,11 @@ export function OneMarketMovers({
 
                 const body = (
                   <>
-                    <span className="flex min-w-0 items-center justify-between gap-2">
-                      <span className="ui-text-row-label-emphasized min-w-0 truncate text-foreground">
+                    <span className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                      <span className="ui-text-row-label-emphasized min-w-0 break-words text-foreground">
                         {row.symbol}
                       </span>
-                      <span className="flex shrink-0 items-center gap-2">
+                      <span className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
                         <MiniMoverSparkline series={row.sparkline} positive={isPositive} />
                         <span className="flex flex-col items-end leading-tight">
                           {priceLabel ? (
@@ -305,7 +305,7 @@ export function OneMarketMovers({
                         </span>
                       </span>
                     </span>
-                    <span className="flex min-w-0 items-center justify-between gap-2">
+                    <span className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                       <span
                         className={cn(
                           "ui-text-row-description flex min-w-0 items-center gap-1.5",
@@ -320,12 +320,12 @@ export function OneMarketMovers({
                           loading="eager"
                           className="size-4 shrink-0 rounded-full [&_img]:size-4"
                         />
-                        <span className="truncate" title={row.companyName}>
+                        <span className="min-w-0 break-words" title={row.companyName}>
                           {row.companyName}
                         </span>
                       </span>
                       {volumeLabel ? (
-                        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                        <span className="ml-auto shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">
                           {volumeLabel}
                         </span>
                       ) : null}

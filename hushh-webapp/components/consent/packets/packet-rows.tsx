@@ -51,7 +51,7 @@ export type PacketRowItem = {
 export function PacketRow({ item }: { item: PacketRowItem }) {
   return (
     <SettingsRow icon={item.icon ?? PACKET_TONE_ICONS[item.tone]} iconTone="capability" title={item.title}
-      description={item.statusLine} textOverflow="truncate" chevron={Boolean(item.onOpen)} onClick={item.onOpen}
+      description={item.statusLine} chevron={Boolean(item.onOpen)} onClick={item.onOpen}
       trailing={item.amountCents === null ? undefined
         : <span className="tabular-nums">{formatDocumentRequestPrice(item.amountCents)}</span>} />
   );

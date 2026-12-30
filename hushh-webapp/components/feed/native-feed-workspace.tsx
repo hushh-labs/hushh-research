@@ -231,7 +231,7 @@ function NativeFeedBody({ model, presentation, runWeb, activationRevision, view,
         ...(groupIndex > 0 ? [action(`sms-previous:${record.key}`, "Previous SMS alerts", () => setGroupPage(groupIndex - 1))] : []),
         ...((groupIndex + 1) * 24 < record.value.items.length ? [action(`sms-next:${record.key}`, "More SMS alerts", () => setGroupPage(groupIndex + 1))] : [])];
     }), lane);
-    if (model.loading) section("loading", [read("loading", "Loading activity…")]);
+    if (model.loading) section("loading", [read("loading", "Loading activity")]);
     if (model.errors.length) section("errors", [...model.errors.map((error, i) => read(`error-${i}`, error)), action("retry", "Retry activity", model.retry)]);
     if (latestBank) section("bank", [read("bank", "Bank payout", `${bank.data?.stripeMode === "test" ? "Test · " : ""}${bankPayoutCopy(latestBank)}`),
       ...(bank.failed ? [read("bank-error", "Couldn't check bank payouts right now.")] : []),
@@ -243,8 +243,8 @@ function NativeFeedBody({ model, presentation, runWeb, activationRevision, view,
       ...model.overflow.map((link, i) => action(`overflow-${i}`, link.label, () => router.push(link.href), { chevron: true })),
       ...(model.hasNew ? [action("new", "New activity", model.showNew)] : []),
       ...(model.loadMoreError ? [read("more-error", model.loadMoreError)] : []),
-      ...(model.canLoadMore ? [action("load-more", model.loadingMore ? "Loading older activity…" : model.loadMoreError ? "Retry older activity" : "Load more", model.loadMore, { enabled: !model.loadingMore && !busy })] : []),
-      ...(model.canClear ? [action("clear", model.clearing ? "Clearing…" : model.clearArmed ? "Confirm clear" : "Clear Feed", model.clear, { destructive: model.clearArmed, enabled: !model.clearing && !busy }), ...(model.clearArmed ? [action("cancel-clear", "Cancel", model.cancelClear)] : [])] : []),
+      ...(model.canLoadMore ? [action("load-more", model.loadingMore ? "Loading older activity" : model.loadMoreError ? "Retry older activity" : "Load more", model.loadMore, { enabled: !model.loadingMore && !busy })] : []),
+      ...(model.canClear ? [action("clear", model.clearing ? "Clearing" : model.clearArmed ? "Confirm clear" : "Clear Feed", model.clear, { destructive: model.clearArmed, enabled: !model.clearing && !busy }), ...(model.clearArmed ? [action("cancel-clear", "Cancel", model.cancelClear)] : [])] : []),
     ]);
   }
   const activeArmed = armed === "history-remove" ? !!selected : armed !== null && actions.has(handles(armed));

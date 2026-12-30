@@ -247,7 +247,7 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
             {canSummarize && whole?.body.trim() ? (
               <button type="button" className={styles.link} aria-expanded={summary?.state === "ready" ? summary.open : undefined}
                 aria-busy={summary?.state === "loading"} onClick={() => summarize(email.source)}>
-                {summary?.state === "loading" ? "Summarizing…" : summary?.state !== "ready" ? "Summarize" : summary.open ? "Hide summary" : "Show summary"}
+                {summary?.state === "loading" ? "Summarizing" : summary?.state !== "ready" ? "Summarize" : summary.open ? "Hide summary" : "Show summary"}
               </button>
             ) : null}
             {summary?.state === "failed" ? <p role="alert">{summary.why}</p> : null}
@@ -273,7 +273,7 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
                 {onForward ? (
                   <button type="button" className={styles.reply} disabled={!whole || partly || forwarding !== null} aria-busy={forwarding === email.source}
                     onClick={() => { if (whole) void forward(email, whole); }}>
-                    {forwarding === email.source && whole?.files.length ? "Adding files…" : "Forward"}
+                    {forwarding === email.source && whole?.files.length ? "Adding files" : "Forward"}
                   </button>
                 ) : null}
               </div>

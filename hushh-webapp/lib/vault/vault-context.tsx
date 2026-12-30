@@ -412,7 +412,7 @@ export function VaultProvider({ children }: VaultProviderProps) {
     ) {
       const priorVaultUserId = vaultUserId!;
       console.log(
-        "🔒 [VaultProvider] Auth identity changed - clearing vault memory...",
+        "🔒 [VaultProvider] Auth identity changed - clearing vault memory",
       );
       void MessagesDraftService.clearForUser(priorVaultUserId).catch(() => undefined);
       lockVault();

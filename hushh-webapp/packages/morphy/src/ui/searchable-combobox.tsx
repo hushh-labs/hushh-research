@@ -55,8 +55,8 @@ export function MorphyCombobox({
   value,
   onValueChange,
   options,
-  placeholder = "Select...",
-  searchPlaceholder = "Search...",
+  placeholder = "Select",
+  searchPlaceholder = "Search",
   emptyMessage = "No matches found",
   searchable = "auto",
   variant = "default",
@@ -229,18 +229,18 @@ export function MorphyCombobox({
               onPointerDown?.(event);
             }}
             className={cn(
-              "border-input text-foreground dark:bg-input/30 dark:hover:bg-input/50 focus-visible:border-ring focus-visible:ring-ring/50 inline-flex w-full items-center justify-between gap-2 border bg-background px-3 text-left text-[16px] sm:text-sm shadow-xs transition-[color,box-shadow,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] outline-none select-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50",
+              "border-input text-foreground dark:bg-input/30 dark:hover:bg-input/50 focus-visible:border-ring focus-visible:ring-ring/50 inline-flex w-full max-w-full items-center justify-between gap-2 border bg-background px-3 text-left text-[16px] sm:text-sm shadow-xs transition-[color,box-shadow,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] outline-none select-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50",
               variant === "pill"
                 ? "w-auto rounded-full px-3.5 py-1.5 text-xs sm:text-xs"
                 : variant === "ghost"
                   ? "w-auto rounded-[10px] border-transparent bg-transparent px-2.5 shadow-none hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                   : "rounded-[var(--app-input-radius)]",
-              size === "sm" ? "h-8 min-h-8 py-1" : "h-9 min-h-9 py-1.5",
+              size === "sm" ? "min-h-8 py-1" : "min-h-9 py-1.5",
               !selectedOption && "text-muted-foreground",
               className,
             )}
           >
-            <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
+            <span className="flex min-w-0 flex-1 items-center gap-2">
               {leadingIcon ? (
                 <span className="text-muted-foreground flex shrink-0 items-center">
                   {leadingIcon}
@@ -249,7 +249,7 @@ export function MorphyCombobox({
               {selectedOption?.icon ? (
                 <span className="flex shrink-0 items-center">{selectedOption.icon}</span>
               ) : null}
-              <span className="truncate">
+              <span className="break-words">
                 {selectedOption ? selectedOption.label : placeholder}
               </span>
             </span>
@@ -385,7 +385,7 @@ export function MorphyCombobox({
                     {option.icon ? (
                       <span className="flex shrink-0 items-center">{option.icon}</span>
                     ) : null}
-                    <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                    <span className="min-w-0 flex-1 break-words">{option.label}</span>
                     {isSelected ? (
                       <span className="pointer-events-none absolute right-2.5 flex size-4 items-center justify-center">
                         <CheckIcon className="size-4 text-current" aria-hidden="true" />

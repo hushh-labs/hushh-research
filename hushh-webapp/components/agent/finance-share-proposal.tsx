@@ -165,7 +165,7 @@ function ShareEntry({
               onClick={() => void openAdvisorDiscovery()}
             >
               <Search aria-hidden="true" className="size-4" />
-              {findingAdvisor ? "Opening advisors…" : "Find & recommend advisor"}
+              {findingAdvisor ? "Opening advisors" : "Find & recommend advisor"}
             </Button>
           ) : null}
           <Button
@@ -175,7 +175,7 @@ function ShareEntry({
             disabled={loading || findingAdvisor}
             onClick={() => void openShare()}
           >
-            {loading ? "Opening portfolio…" : verifiedAdvisorsOnly ? "Choose a verified advisor" : "Choose connections"}
+            {loading ? "Opening portfolio" : verifiedAdvisorsOnly ? "Choose a verified advisor" : "Choose connections"}
           </Button>
           <FinanceSharingHistoryAction label="Manage sharing" hasPortfolio={false} />
         </div>

@@ -154,7 +154,7 @@ describe("payout receipts", () => {
       contents: { status: "pending", items: [], otherCents: 0 } });
     view.rerender(<PayoutReceiptSheet itemId="deposit:po_2Abc" onOpenChange={vi.fn()} />);
     expect(await screen.findByText("Bank not recorded")).toBeVisible();
-    expect(screen.getByText("Matching deposits…")).toBeVisible();
+    expect(screen.getByText("Matching deposits")).toBeVisible();
     expect(screen.queryByText("Old Bank •••• 1234")).toBeNull();
   });
 

@@ -318,7 +318,7 @@ describe("live turn queue", () => {
 
     rerender(createElement(AgentQueuedStack, { ...baseProps, sendingImmediately: true }));
     expect(screen.queryByTestId("agent-chat-queued-send-now")).toBeNull();
-    expect(screen.getByTestId("agent-chat-prompt-queue-header")).toHaveTextContent("Sending together now…");
+    expect(screen.getByTestId("agent-chat-prompt-queue-header")).toHaveTextContent("Sending together now");
 
     // Negative control: unconfirmed settlement blocks Send now until verified.
     rerender(createElement(AgentQueuedStack, { ...baseProps, deliveryUnconfirmed: true }));

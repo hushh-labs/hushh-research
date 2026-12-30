@@ -102,7 +102,7 @@ export function SavedPuppyPanel({ row, owner, onSaved, refresh, onBusy, ...panel
             setLoadingMore(false);
           }
         } : undefined}
-      /> : panel.active && !error ? <p data-puppy-chat-notice={panel.sharedDock || undefined} role="status" className="p-4 text-sm">Opening Puppy chat…</p> : null}
+      /> : panel.active && !error ? <p data-puppy-chat-notice={panel.sharedDock || undefined} role="status" className="p-4 text-sm">Opening Puppy chat</p> : null}
     </>
   );
 }

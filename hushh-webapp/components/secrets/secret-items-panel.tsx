@@ -284,7 +284,6 @@ export function SecretItemsPanel({
         <li key={item.id} data-testid="secret-row">
           <SettingsRow
             title={<span data-testid="secret-label">{item.label}</span>}
-            textOverflow="truncate"
             description={policy ? [
               hint,
               protectedFill ? "Protected fill" : "Vault-only",

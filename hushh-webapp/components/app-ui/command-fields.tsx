@@ -170,7 +170,7 @@ export function CommandPickerField<T = unknown>({
             triggerClassName
           )}
         >
-          <span className="truncate font-medium tracking-tight">{triggerValue || placeholder}</span>
+          <span className="break-words font-medium tracking-tight">{triggerValue || placeholder}</span>
           <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground/80" aria-hidden="true" />
           <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
         </button>
@@ -206,8 +206,8 @@ export function CommandPickerField<T = unknown>({
           className="text-sm sm:text-[15px]"
         />
         <CommandList className="max-h-[min(56dvh,24rem)] p-2 sm:max-h-[min(62dvh,30rem)] sm:p-3">
-          <CommandEmpty className="px-3 py-6 text-sm text-muted-foreground">
-            {loading ? "Loading..." : emptyText}
+          <CommandEmpty role={loading ? "status" : undefined} className="px-3 py-6 text-sm text-muted-foreground">
+            {loading ? "Loading" : emptyText}
           </CommandEmpty>
           <CommandGroup heading={query.trim() ? "Matches" : "Options"}>
             {resolvedOptions.map((option) => {
@@ -228,9 +228,9 @@ export function CommandPickerField<T = unknown>({
                   ) : (
                     <>
                       <div className="min-w-0 flex-1 space-y-1">
-                        <p className="truncate font-medium text-foreground">{option.label}</p>
+                        <p className="break-words font-medium text-foreground">{option.label}</p>
                         {option.description ? (
-                          <p className="truncate text-xs text-muted-foreground">
+                          <p className="break-words text-xs text-muted-foreground">
                             {option.description}
                           </p>
                         ) : null}
@@ -314,7 +314,7 @@ export function PopupTextEditorField({
         <div className="min-w-0 flex-1">
           <p
             className={cn(
-              "line-clamp-3 text-sm leading-5",
+              "break-words text-sm leading-5",
               preview ? "text-foreground" : "text-muted-foreground",
               previewClassName
             )}

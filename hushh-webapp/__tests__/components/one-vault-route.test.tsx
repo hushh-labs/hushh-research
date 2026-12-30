@@ -257,7 +257,7 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
   it.each([
     ["an empty vault", {}, "", "No keys, IDs, or notes yet"],
     ["a search with no match", {}, "zebra", "No matching keys, IDs, or notes"],
-    ["a list still loading", { loading: true }, "", "Loading keys, IDs, and notes…"],
+    ["a list still loading", { loading: true }, "", "Loading keys, IDs, and notes"],
     ["a failed load", { failed: true }, "", "Keys, IDs, and notes are not available right now"],
   ])("says what is true for %s", (_name, state, query, message) => {
     render(<SecretsListGroup model={{ ...createSecretsModel(), items: [], panelItems: [], ...state }} singleList />);

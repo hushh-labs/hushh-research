@@ -1291,8 +1291,8 @@ export function KaiMarketPreviewView() {
               <div className="flex items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] bg-[color:var(--one-card)] p-3 text-left text-[12px] text-[color:var(--one-fg2)] shadow-[var(--app-card-shadow-standard)]">
                 <span className="flex min-w-0 items-center gap-2">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[color:var(--one-down)]" />
-                  <span className="truncate">
-                    Showing saved data. Couldn&apos;t refresh just now.
+                  <span className="break-words">
+                    Refresh failed. Showing saved data.
                   </span>
                 </span>
                 <Button

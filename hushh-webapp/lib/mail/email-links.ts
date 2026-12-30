@@ -1,15 +1,8 @@
-/**
- * The links inside an email, as a person should see them. A sender's link is often a long tracking
- * address; shown whole it wraps letter by letter and cannot be read or tapped. Each link becomes one
- * short, readable label that goes to the full address, and nothing else in the text is changed.
- * Only web and mail addresses become links: any other scheme stays plain text.
- */
 export type EmailTextPart =
   | { kind: "text"; text: string; start: number; end: number }
   | { kind: "link"; label: string; href: string; host: string; start: number; end: number };
 
-/** A readable label stays under this many characters, then ends in an ellipsis. */
-const LABEL_LIMIT = 40;
+const QUERY_LABEL_LIMIT = 40;
 
 const LINK =
   /\[([^\]\n]{1,300})\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)|<((?:https?:\/\/|mailto:)[^>\s]+)>|(https?:\/\/[^\s<>"'[\]]+|\bwww\.[^\s<>"'[\]]+)/gi;
@@ -43,17 +36,16 @@ function parse(address: string): URL | null {
   }
 }
 
-/** `host/path` without the scheme, `www.` or tracking query, ended with an ellipsis when long. */
+/** `host/path` without the scheme, `www.` or long tracking query. */
 export function linkLabel(address: string): string {
   const url = parse(address);
   if (!url) return address;
   if (url.protocol === "mailto:") return decodeURIComponent(url.pathname) || address;
   const host = url.hostname.replace(/^www\./, "");
   const path = url.pathname === "/" ? "" : url.pathname.replace(/\/$/, "");
-  let shown = host + safeDecode(path);
+  const shown = host + safeDecode(path);
   const withQuery = shown + safeDecode(url.search);
-  if (url.search && withQuery.length <= LABEL_LIMIT) shown = withQuery;
-  return shown.length > LABEL_LIMIT ? `${shown.slice(0, LABEL_LIMIT - 1).replace(/[/.\-_?=&]+$/, "")}…` : shown;
+  return withQuery.length <= QUERY_LABEL_LIMIT ? withQuery : shown;
 }
 
 function safeDecode(value: string): string {

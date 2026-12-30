@@ -261,7 +261,7 @@ export function AdvisorWorkspace({
                     <AdvisorSnapshotView snapshot={snapshot} />
                   ) : (
                     <p role="status">
-                      {review.snapshotAvailable && !error ? "Opening the shared portfolio…" : "Portfolio details are unavailable."}
+                      {review.snapshotAvailable && !error ? "Opening the shared portfolio" : "Portfolio details are unavailable."}
                     </p>
                   )}
                 </div>
@@ -282,7 +282,7 @@ export function AdvisorWorkspace({
           )}
         </div>
       ) : (
-        <p role="status">Checking this request…</p>
+        <p role="status">Checking this request</p>
       )}
       <AlertDialog open={endAction !== null} onOpenChange={(open) => { if (!open) setEndAction(null); }}>
         <AlertDialogContent data-one-type-scale="16-14-12">

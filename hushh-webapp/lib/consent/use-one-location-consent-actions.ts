@@ -219,7 +219,7 @@ export function useOneLocationConsentActions(
 
           toast.promise(promise, {
             id: actionKey,
-            loading: "Approving location request...",
+            loading: "Approving location request",
             success: (message) => `✅ ${message}`,
             error: (error) => `❌ ${actionError(error, "Could not approve request.")}`,
             duration: 3000,
@@ -270,7 +270,7 @@ export function useOneLocationConsentActions(
 
           toast.promise(promise, {
             id: actionKey,
-            loading: "Denying location request...",
+            loading: "Denying location request",
             success: (message) => `❌ ${message}`,
             error: (error) => `❌ ${actionError(error, "Could not deny request.")}`,
             duration: 3000,
@@ -355,7 +355,7 @@ export function useOneLocationConsentActions(
 
           if (!options?.quiet) toast.promise(promise, {
             id: actionKey,
-            loading: "Revoking location access...",
+            loading: "Revoking location access",
             success: (message) => `🔒 ${message}`,
             error: (error) => `❌ ${actionError(error, "Could not revoke access.")}`,
             duration: 3000,

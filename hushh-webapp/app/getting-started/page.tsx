@@ -28,7 +28,7 @@ function GettingStartedContent() {
   return (
     <HushhLoader
       stage={loading ? "session" : user ? "workspace" : "redirect"}
-      label="Preparing welcome…"
+      label="Preparing welcome"
       holdThroughNavigation={!loading}
     />
   );
@@ -43,7 +43,7 @@ export default function GettingStartedPage() {
         authState="anonymous"
         dataState="loaded"
       />
-      <Suspense fallback={<HushhLoader stage="session" label="Preparing welcome…" />}>
+      <Suspense fallback={<HushhLoader stage="session" label="Preparing welcome" />}>
         <GettingStartedContent />
       </Suspense>
     </>

@@ -77,14 +77,14 @@ export function ByocCloudCard({ onProjectNamed, busy = false, testId }: ByocClou
               autoComplete="off"
             />
             <p id="byoc-project-status" className="text-xs text-muted-foreground">
-              {checking ? "Checking project ID…" : valid
+              {checking ? "Checking project ID" : valid
                 ? "Google will confirm that you can use this project."
                 : "Enter a valid Google Cloud project ID."}
             </p>
           </div>
         ) : (
           <p className="text-sm text-muted-foreground" role="status">
-            {loading ? "Preparing your cloud project…" : suggestionError
+            {loading ? "Preparing your cloud project" : suggestionError
               ? "We couldn’t suggest a project. Choose an existing project below."
               : `Project: ${suggestedId}`}
           </p>

@@ -27,7 +27,7 @@ export function openCommerceHostedWindow(): Window | null {
     try {
       popup.opener = null;
       popup.document.title = "Secure payment setup";
-      popup.document.body.textContent = "Opening Stripe… Your One session stays in its original window.";
+      popup.document.body.textContent = "Opening Stripe. Your One session stays in its original window.";
     } catch { /* The placeholder is cosmetic. */ }
   }
   return popup;

@@ -429,8 +429,8 @@ function GoogleOAuthReturnContent() {
   }
   if (!message) {
     return calendar
-      ? <div className={calendarType.scope} data-connect-type-scale="page"><HushhLoader labelClassName={calendarType.support} label="Finishing Google connection…" /></div>
-      : <HushhLoader label="Finishing Google connection…" />;
+      ? <div className={calendarType.scope} data-connect-type-scale="page"><HushhLoader labelClassName={calendarType.support} label="Finishing Google connection" /></div>
+      : <HushhLoader label="Finishing Google connection" />;
   }
   return (
     <div className={resultClass} data-connect-type-scale={calendar ? "page" : undefined}>
@@ -453,7 +453,7 @@ function GoogleOAuthReturnContent() {
 
 export default function GoogleOAuthReturnPage() {
   return (
-    <Suspense fallback={<HushhLoader label="Finishing Google connection…" />}>
+    <Suspense fallback={<HushhLoader label="Finishing Google connection" />}>
       <GoogleOAuthReturnContent />
     </Suspense>
   );

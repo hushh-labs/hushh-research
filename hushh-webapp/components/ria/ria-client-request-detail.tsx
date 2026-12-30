@@ -152,7 +152,7 @@ export function RiaClientRequestDetail({
         <div className="rounded-[var(--app-card-radius-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[var(--app-card-shadow-standard)]">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Loading request detail...
+            Loading request detail
           </div>
         </div>
       ) : null}

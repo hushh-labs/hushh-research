@@ -193,7 +193,7 @@ export function RiaLocationMap({
                 }}
                 data-testid="ria-location-map-show-route"
               >
-                {locating ? "Locating…" : "Show route"}
+                {locating ? "Locating" : "Show route"}
               </Button>
             </>
           )}

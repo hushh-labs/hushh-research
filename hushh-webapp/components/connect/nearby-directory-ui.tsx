@@ -384,7 +384,7 @@ export function LocationPrompt({
           onClick={onUseLocation}
           data-testid={useLocationTestId}
         >
-          {busy ? "Locating…" : "Use location"}
+          {busy ? "Locating" : "Use location"}
         </Button>
       )}
 

@@ -142,7 +142,7 @@ export function FinancePortfolioOptimizerCard({
                   className="rounded-lg border border-border/60 bg-background/60 p-2.5"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs font-medium">
-                    <span className="truncate">{asString(item.dimension, "Metric")}</span>
+                    <span className="break-words">{asString(item.dimension, "Metric")}</span>
                     <span className="shrink-0 tabular-nums">{score}/100</span>
                   </div>
                   <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -196,7 +196,7 @@ export function FinancePortfolioOptimizerCard({
                         ) : null}
                       </div>
                       {holding.name && holding.name !== sym ? (
-                        <p className="truncate text-xs text-muted-foreground">{holding.name}</p>
+                        <p className="break-words text-xs text-muted-foreground">{holding.name}</p>
                       ) : null}
                     </div>
                     {onFollowUpPrompt ? (

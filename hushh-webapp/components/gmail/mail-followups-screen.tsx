@@ -623,7 +623,7 @@ function MailboxFollowups({
   });
 
   const retry = box && tasksReady ? undefined : () => { setTasksReady(false); setRevision((n) => n + 1); };
-  const statusText = !(box && tasksReady) ? "Loading follow-ups…" : "Working…";
+  const statusText = !(box && tasksReady) ? "Loading follow-ups" : "Working";
   const canSend = schedules ? schedules.available && schedules.templates.includes(MAIL_FOLLOWUP_TEMPLATE) : undefined;
   const shownTask = shown && items.find(({ mailFollowup: row }) =>
     row?.key === shown.item.key && row.account === shown.item.account && row.connection === shown.item.connection);

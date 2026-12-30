@@ -319,7 +319,7 @@ function SnippetCard({
             <span className="size-2 shrink-0 rounded-full bg-[#f92672]" />
             <span className="size-2 shrink-0 rounded-full bg-[#fd971f]" />
             <span className="size-2 shrink-0 rounded-full bg-[#a6e22e]" />
-            <span className="ml-1 truncate font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] uppercase tracking-[0.14em] text-[#f8f8f2]/55">
+            <span className="ml-1 break-words font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] uppercase tracking-[0.14em] text-[#f8f8f2]/55">
               {title}
             </span>
           </div>
@@ -1001,7 +1001,7 @@ function AccessWorkspace({
                   disabled={profileSaving}
                   fullWidth
                 >
-                  {profileSaving ? "Saving..." : "Save profile"}
+                  {profileSaving ? "Saving" : "Save profile"}
                 </MorphyButton>
               </FieldSet>
             </SurfaceInset>

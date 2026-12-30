@@ -1978,7 +1978,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
             {openaiChecking ? (
               <span className="inline-flex items-center gap-1.5">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                Checking this key with OpenAI…
+                Checking this key with OpenAI
               </span>
             ) : openaiNotice ? (
               <span className={openaiNotice.tone === "error" ? "text-destructive" : undefined}>
@@ -2082,7 +2082,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
             {anthropicChecking ? (
               <span className="inline-flex items-center gap-1.5">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                Checking this key with Claude…
+                Checking this key with Claude
               </span>
             ) : anthropicNotice ? (
               <span className={anthropicNotice.tone === "error" ? "text-destructive" : undefined}>
@@ -2318,7 +2318,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
           Couldn’t load AI settings. <Button type="button" variant="link" onClick={() => void model.refresh()}>Retry</Button>
         </p>
       ) : null}
-      {settingsReadPending && !model.loadFailed ? <p role="status" className="px-[var(--settings-row-px)] text-sm text-muted-foreground">Loading AI settings…</p> : null}
+      {settingsReadPending && !model.loadFailed ? <p role="status" className="px-[var(--settings-row-px)] text-sm text-muted-foreground">Loading AI settings</p> : null}
       {placement === "pending" || placement === "unknown" ? (
         <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <span>{placement === "pending" ? "Your agent is still getting ready." : "We couldn't verify your hosting connection."}</span>

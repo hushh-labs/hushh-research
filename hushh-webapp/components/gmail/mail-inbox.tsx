@@ -912,7 +912,7 @@ function ScopedInbox({ owner = null, unlockGen, revision, boxes: given, section 
           choosing={chosen ? <>
             {pickedHere.length === pickable.length && !chosen.beyond.length && (state.hasNext || page > 0) && reaching !== "unable" ? (
               <button type="button" className={styles.link} disabled={reaching === "reading"} onClick={() => void reach()}>
-                {reaching ? "Selecting…" : `${total !== null && total <= MAIL_CHOICE_MAX ? `Select all ${total.toLocaleString()}` : `Select up to ${MAIL_CHOICE_MAX}`} in ${search ? "Results" : section === "label" ? "this label" : placeLabel(listed)}`}
+                {reaching ? "Selecting" : `${total !== null && total <= MAIL_CHOICE_MAX ? `Select all ${total.toLocaleString()}` : `Select up to ${MAIL_CHOICE_MAX}`} in ${search ? "Results" : section === "label" ? "this label" : placeLabel(listed)}`}
               </button>
             ) : null}
             <button type="button" className={styles.link} disabled={!pickable.length}
@@ -975,7 +975,7 @@ function ScopedInbox({ owner = null, unlockGen, revision, boxes: given, section 
             <MailMessageList items={rows} label="Conversations" view={view} now={now} multiple={boxes.length > 1} kind={kind} selected={chosen?.sources ?? null} foundBy={foundBy} previews={!hidePreviews} invitationOf={invitationOf} on={list.displayOnly ? null : on} />
           ) : state.status === "ready" && !list.displayOnly ? (
             <div role="status" className={styles.empty}>
-              <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? state.unread.length ? "No emails match in the mailboxes that loaded." : spelling ? "No emails match. Checking the spelling…" : "No emails match." : unlisted ? "This label isn’t in the mailboxes shown." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
+              <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? state.unread.length ? "No emails match in the mailboxes that loaded." : spelling ? "No emails match. Checking the spelling" : "No emails match." : unlisted ? "This label isn’t in the mailboxes shown." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
               {search && isPlainSearch(search) && !state.hasNext && !page ? <p>Search looks for whole words, and not in Spam or Trash.</p> : null}
               {near.map((person) => (
                 <button key={person.address} type="button" className={styles.link} onClick={() => find({ text: "", person, filters: search!.filters })}>Did you mean {person.name}?</button>

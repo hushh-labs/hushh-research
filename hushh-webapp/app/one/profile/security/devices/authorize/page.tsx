@@ -126,7 +126,7 @@ export default function TrustedDeviceAuthorizePage() {
               : incomplete
                 ? "This approval link is incomplete"
                 : readiness === "checking"
-                  ? "Checking your account…"
+                  ? "Checking your account"
                   : "Couldn’t verify your account"}
           </h1>
           <p className="mt-3 text-sm leading-6 text-muted-foreground">
@@ -225,19 +225,19 @@ export default function TrustedDeviceAuthorizePage() {
         </p>
 
         <dl className="mt-6 space-y-2.5 rounded-2xl bg-muted/50 p-4 text-sm">
-          <div className="flex justify-between gap-4">
+          <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
             <dt className="text-muted-foreground">hussh account</dt>
-            <dd className="truncate font-medium">
+            <dd className="min-w-0 max-w-full font-medium break-words">
               {user?.email || "Sign in required"}
             </dd>
           </div>
-          <div className="flex justify-between gap-4">
+          <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
             <dt className="text-muted-foreground">Device</dt>
-            <dd className="font-medium">
+            <dd className="min-w-0 max-w-full font-medium break-words">
               {request.device_name || "Unknown device"}
             </dd>
           </div>
-          <div className="flex justify-between gap-4">
+          <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
             <dt className="text-muted-foreground">Access</dt>
             <dd className="text-right font-medium">
               Trusted until you revoke it

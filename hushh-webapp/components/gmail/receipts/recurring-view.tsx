@@ -143,7 +143,7 @@ export function RecurringView({ rows, onOpenReceipt }: { rows: readonly RecentRe
 
       <div className="flex items-center justify-between gap-3">
         <p className="text-one-heading font-semibold text-foreground" data-one-type-role="heading" data-testid="bill-count">
-          {status === "loading" && !cards.length ? "Looking for recurring bills…" : `${cards.length} recurring ${cards.length === 1 ? "payment" : "payments"}`}
+          {status === "loading" && !cards.length ? "Looking for recurring bills" : `${cards.length} recurring ${cards.length === 1 ? "payment" : "payments"}`}
         </p>
         <button type="button" onClick={() => setSheet({ kind: "add" })} disabled={!ready} className={cn(styles.secondaryPill, "!w-auto shrink-0")}>
           <Plus aria-hidden="true" className="size-4" /> Add bill
@@ -152,7 +152,7 @@ export function RecurringView({ rows, onOpenReceipt }: { rows: readonly RecentRe
 
       <section className={cn(card, "overflow-hidden")} aria-label="Recurring bills">
         {cards.length ? (
-          <ul className="divide-y divide-border/60" data-testid="bill-list">
+          <ul className="@container divide-y divide-border/60" data-testid="bill-list">
             {cards.map((item) => {
               const amount = billAmount({ kind: item.kind, agreedMinor: item.agreedMinor, currency: item.currency }, item.lastPaid);
               const checked = selected.has(item.key);
@@ -180,16 +180,16 @@ export function RecurringView({ rows, onOpenReceipt }: { rows: readonly RecentRe
                     </label>
                   )}
                   <button type="button" onClick={() => setSheet({ kind: "detail", bill: item })} className={styles.billName} data-testid="bill-open">
-                    <span className="block truncate text-one-heading font-semibold text-foreground">{item.name}</span>
+                    <span className="block break-words text-one-heading font-semibold text-foreground">{item.name}</span>
                     {item.priceRise ? <span className="block text-[12px] leading-[18px] font-medium text-[color:var(--app-warning-deep)]" data-testid="row-price-rise">Up {item.priceRise.percent}% from usual</span>
                       : item.tracked ? <span className="block text-[12px] leading-[18px] text-muted-foreground">Tracking</span> : null}
                   </button>
                   <p className={styles.billWhen}>
-                    {FREQUENCY_LABEL[item.frequency]} · {item.nextOn ? shortDate(item.nextOn) : "Date unknown"}
+                    {FREQUENCY_LABEL[item.frequency]} · <span className="whitespace-nowrap">{item.nextOn ? shortDate(item.nextOn) : "Date unknown"}</span>
                     {item.nextOn && item.nextBasis !== "yours" ? <span className="text-[12px]"> · est.</span> : null}
                   </p>
                   <p className={styles.billAmount}>
-                    {amount.prefix ? <span className="mr-1 text-[12px] font-normal text-muted-foreground">{amount.prefix}</span> : null}{amount.text ?? <span className="text-[12px] font-normal text-muted-foreground">Amount on the bill</span>}
+                    {amount.prefix ? <span className="mr-1 text-[12px] font-normal text-muted-foreground">{amount.prefix}</span> : null}{amount.text ? <span className="whitespace-nowrap">{amount.text}</span> : <span className="text-[12px] font-normal text-muted-foreground">Amount on the bill</span>}
                   </p>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -216,7 +216,7 @@ export function RecurringView({ rows, onOpenReceipt }: { rows: readonly RecentRe
           </ul>
         ) : (
           <p className="px-4 py-8 text-center text-[14px] leading-[21px] text-muted-foreground" role="status">
-            {status === "loading" ? "Looking for recurring bills…" : "No recurring bills found yet. One suggests a bill after it sees three receipts on a regular rhythm, or you can add one."}
+            {status === "loading" ? "Looking for recurring bills" : "No recurring bills found yet. One suggests a bill after it sees three receipts on a regular rhythm, or you can add one."}
           </p>
         )}
       </section>
@@ -241,7 +241,7 @@ export function RecurringView({ rows, onOpenReceipt }: { rows: readonly RecentRe
             <ul className="divide-y divide-border/60 border-t border-border/60">
               {stopped.map((item) => (
                 <li key={item.key} className="flex items-center justify-between gap-3 px-4 py-2">
-                  <span className="flex min-w-0 items-center gap-3"><BillIcon icon={item.icon} /><span className="truncate text-[14px] font-semibold text-foreground">{item.name}</span></span>
+                  <span className="flex min-w-0 items-center gap-3"><BillIcon icon={item.icon} /><span className="break-words text-[14px] font-semibold text-foreground">{item.name}</span></span>
                   <button type="button" disabled={!ready} onClick={() => void tracking?.apply((current, ctx) => resumeTracking(current, item.tracked!.id, ctx))} className={cn(styles.secondaryPill, "!w-auto")}>Track again</button>
                 </li>
               ))}
