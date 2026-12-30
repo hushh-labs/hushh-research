@@ -1,5 +1,6 @@
 "use client";
 
+import { canReplyToInvitation } from "@/lib/calendar/calendar-event-status";
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Copy, MapPin, MoreHorizontal, Pencil, X } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -176,7 +177,9 @@ export function InvitationDetailDialog({
       morphyToast.error("Couldn't copy.");
     }
   };
+  const canDecide = event.can_respond && canReplyToInvitation(event.response_status, "declined");
   const answer = (value: (typeof ANSWERS)[number]["value"]) => {
+    if (busy || !event.can_respond || !canReplyToInvitation(event.response_status, value)) return;
     if (value === "accepted") onAccept();
     else if (value === "declined") onDeclineNo();
     else onMaybe?.();
@@ -195,12 +198,12 @@ export function InvitationDetailDialog({
         <DialogDescription className="sr-only">Invitation details</DialogDescription>
         <div className={meeting.dialogRoot} data-calendar-invitation-detail>
           <MeetingHeader title={title} when={when} date={event.start?.date ?? (span ? calendarDate(span.start, zone) : undefined)}>
-            {onOfferTime ? (
+            {canDecide && onOfferTime ? (
               <button type="button" className={meeting.circleBtn} aria-label={allDay ? "Offer another day" : "Edit invitation time"} disabled={busy} onClick={onOfferTime}>
                 <Pencil aria-hidden size={17} strokeWidth={1.9} />
               </button>
             ) : null}
-            {event.can_respond ? (
+            {canDecide ? (
               <button type="button" className={meeting.circleBtn} aria-label="Decline invitation" disabled={busy} onClick={onDeclineNo}>
                 <MeetingBinIcon size={17} />
               </button>
@@ -228,7 +231,7 @@ export function InvitationDetailDialog({
                 <MeetingReplyRow>
                   {ANSWERS.map(option => (
                     <button key={option.value} type="button" role="radio" aria-checked={event.response_status === option.value}
-                      disabled={busy || (option.value === "tentative" && !onMaybe)} onClick={() => answer(option.value)}>
+                      disabled={busy || !canReplyToInvitation(event.response_status, option.value) || (option.value === "tentative" && !onMaybe)} onClick={() => answer(option.value)}>
                       {option.label}
                     </button>
                   ))}
@@ -257,7 +260,7 @@ export function InvitationDetailDialog({
             <MeetingGuests guests={guests} photoFor={photoFor} />
             <MeetingCalendar email={accountEmail} />
 
-            {onOfferTime ? (
+            {canDecide && onOfferTime ? (
               <div className={meeting.actionPills}>
                 <button type="button" className={meeting.pillPrimary} disabled={busy} onClick={onOfferTime}>{allDay ? "Offer another day" : "Offer another time"}</button>
               </div>

@@ -357,6 +357,10 @@ export function CalendarInvitationsBoard(props: Props) {
     flight.current = true; setWorking(true); onBusyChange?.(true);
     try { await work(); }
     catch (failure) {
+      if (failure instanceof GoogleCalendarError && failure.reasonCode === "calendar_invitation_already_responded") {
+        setSheet(null);
+        notifyCalendarChanged(userId);
+      }
       const message = failure instanceof GoogleCalendarError || failure instanceof Error ? failure.message : "Calendar could not complete this request.";
       morphyToast.error(message, { className: presentationStyles.toast });
     } finally { flight.current = false; setWorking(false); onBusyChange?.(false); }

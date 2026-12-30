@@ -59,6 +59,7 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
   const [review, setReview] = useState<CalendarAttendanceReview | null>(null);
   const [result, setResult] = useState<CalendarAttendanceResult | null>(null);
   const [responseCommitted, setResponseCommitted] = useState(false);
+  const [markedMaybe, setMarkedMaybe] = useState(false);
   const [failure, setFailure] = useState<GoogleCalendarError | null>(null);
   const [busy, setBusy] = useState(false);
   const [reviewRequired, setReviewRequired] = useState(false);
@@ -80,7 +81,7 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
     catch (error) {
       if (current()) {
         const failure = error instanceof GoogleCalendarError ? error : new GoogleCalendarError("Calendar could not complete this request. Please try again.", null, 503);
-        if (workspaceLayout && failure.reasonCode === "calendar_invitation_already_responded") {
+        if (failure.reasonCode === "calendar_invitation_already_responded") {
           setResponseCommitted(true);
           notifyCalendarChanged(userId);
         }
@@ -171,7 +172,8 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
     const response = await confirmation;
     if (!current()) return;
     if (!["accepted", "declined", "tentative", "failed", "unknown"].includes(response.calendar) || !["sent", "not_sent", "failed", "unknown"].includes(response.email)) throw new GoogleCalendarError("Calendar did not confirm the outcome. Check the invitation before retrying.", null, 502);
-    if (workspaceLayout && isFinalInvitationResponse(response.calendar)) setResponseCommitted(true);
+    if (isFinalInvitationResponse(response.calendar)) setResponseCommitted(true);
+    if (response.calendar === "tentative") setMarkedMaybe(true);
     setReview(null); setResult(response);
     if (["accepted", "declined", "tentative"].includes(response.calendar)) notifyCalendarChanged(userId);
     onResult?.(response);
@@ -189,7 +191,7 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
     } finally { setReleasing(false); }
   };
   const edit = () => { reviewTransport.current = "rsvp"; setReview(null); setResult(null); };
-  if (workspaceLayout && (responseCommitted || isFinalInvitationResponse(event.response_status)) && !result) return null;
+  if ((responseCommitted || isFinalInvitationResponse(event.response_status)) && !result) return null;
   return <div className={styles.actions} data-workspace={workspaceLayout} aria-label="Invitation actions" aria-busy={busy}>
     {result ? <div className={styles.review} role="status"><p>{attendanceResultMessage(result)}</p>{result.hold?.state === "active" ? <Button variant="ghost" size="compact" className={presentationStyles.utility} disabled={releasing} onClick={() => void releaseHold()}>{releasing ? "Releasing…" : "Release hold"}</Button> : null}<Button variant="ghost" size="compact" className={presentationStyles.utility} onClick={() => { setResult(null); setDecision("view"); }}>Done</Button></div> : review ? <div className={styles.review}>
       <h3>{review.response_status === "tentative" ? "Respond Maybe?" : review.response_status === "accepted" ? "Accept invitation?" : "Decline invitation?"}</h3><p>{review.title}</p><p className={styles.muted}>{eventTime(event, zone)}</p>
@@ -212,7 +214,7 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
     </div> : <>
       {initialDecision !== "view" ? <p className={styles.muted}>Review your {initialDecision === "tentative" ? "Maybe" : initialDecision === "accepted" ? "accept" : "decline"} response before confirming.</p> : null}
       <div className={styles.actionPair}><CalendarCompactAction className={styles.declineAction} data-voice-control-id="calendar_invitation_decline" disabled={busy || (!workspaceLayout && !token) || !event.can_respond || event.response_status === "declined"} onClick={() => { setDecision("declined"); edit(); }}><X aria-hidden className="size-4" />Decline</CalendarCompactAction><CalendarCompactAction className={styles.acceptAction} data-voice-control-id="calendar_invitation_accept" disabled={busy || (!workspaceLayout && !token) || !event.can_respond || event.response_status === "accepted"} onClick={() => void prepare("accepted")}><CheckCircle aria-hidden weight="fill" className="size-4" />Accept</CalendarCompactAction></div>
-      <CalendarCompactAction disabled={busy || (!workspaceLayout && !token) || !event.can_respond || event.response_status === "tentative"} onClick={() => void prepare("tentative")}>Maybe</CalendarCompactAction>
+      <CalendarCompactAction disabled={busy || (!workspaceLayout && !token) || !event.can_respond || markedMaybe || event.response_status === "tentative"} onClick={() => void prepare("tentative")}>Maybe</CalendarCompactAction>
       <CalendarCompactAction data-voice-control-id="calendar_invitation_offer" className={styles.offerButton} disabled={busy || (!workspaceLayout && !token) || !event.can_respond} onClick={() => { if (onOfferTimes) onOfferTimes(); else { setDecision("offer_times"); edit(); } }}><CalendarClock aria-hidden className="size-4 shrink-0" />Decline & offer another time</CalendarCompactAction>
     </>}
     {failure ? <p role="alert">{failure.message}</p> : null}
