@@ -91,6 +91,19 @@ def was_vault_erased(conn: Any, user_id: str, key_hash: str) -> bool:
     )
 
 
+def was_vault_replaced(conn: Any, user_id: str, receipt: dict[str, Any]) -> bool:
+    """Whether a vault other than the one this reset erased exists now.
+
+    A device that learns late how a reset ended must not lock or clean up after it
+    then: the unlock keys it holds can already belong to the new vault.
+    """
+    has_vault = conn.execute(
+        text("SELECT vault_key_hash IS NOT NULL FROM vault_keys WHERE user_id = :user_id"),
+        {"user_id": user_id},
+    ).scalar()
+    return bool(has_vault) and vault_generation(conn, user_id) != receipt.get("erased_vault")
+
+
 def _add_event(
     conn: Any, *, user_id: str, operation_id: str, action: str, at_ms: int, metadata: dict[str, Any]
 ) -> None:

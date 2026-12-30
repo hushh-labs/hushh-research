@@ -1978,6 +1978,7 @@ class AccountService:
         return {
             **reset_proof.public_receipt(receipt),
             "cleanup_now": reset_cleanup.current_cleanup(conn, user_id, receipt),
+            "vault_replaced": reset_proof.was_vault_replaced(conn, user_id, receipt),
         }
 
     def _lock_reset_owner(self, conn, user_id: str) -> None:
