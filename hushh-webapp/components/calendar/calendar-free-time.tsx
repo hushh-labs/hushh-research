@@ -41,9 +41,14 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
   const slots = useMemo(() => {
     if (!checked) return [];
     const day = dayBounds(date, zone);
+    const withinDay = openings.flatMap(window => {
+      const start = Math.max(day.start, Date.parse(window?.start_at));
+      const end = Math.min(day.end, Date.parse(window?.end_at));
+      return start < end ? [{ start_at: new Date(start).toISOString(), end_at: new Date(end).toISOString() }] : [];
+    });
     const repeated = day.end - day.start - 86_400_000;
     const available = (allHours: boolean) => {
-      const times = openingSlots(openings, duration, now, zone, allHours);
+      const times = openingSlots(withinDay, duration, now, zone, allHours);
       // The booking form rejects repeated wall times. Check both sides of the
       // clock change even if just one occurrence is present in the free windows.
       if (repeated <= 0) return times;

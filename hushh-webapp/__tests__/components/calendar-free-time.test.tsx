@@ -35,6 +35,16 @@ describe("Free time card", () => {
     }, "work", expect.any(HTMLButtonElement));
   });
 
+  it("clips a spanning window at midnight without losing the last slot", () => {
+    const { card } = picker("2026-10-21", "Europe/Athens");
+    const view = render(card("20:00", "22:30"));
+    fireEvent.click(screen.getByRole("button", { name: "All hours" }));
+    expect(view.container.querySelectorAll("[data-opening]")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "View Orbit" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "View Orbit" }));
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuemax", "2");
+  });
+
   it("omits repeated wall times on a clock change even if only one occurrence is free", () => {
     const { card } = picker("2027-11-07", "America/New_York");
     const view = render(card("06:00", "07:30"));
