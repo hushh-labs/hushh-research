@@ -138,4 +138,38 @@ describe("call session concurrency", () => {
     expect(f.service.action.mock.calls.every(([, action]) => action === "connected")).toBe(true);
     expect(f.media.stop).not.toHaveBeenCalled(); f.session.dispose();
   });
+  it("answers or declines the call the desktop app rang for while the window is hidden", async () => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const answered = fixture(true, async () => true);
+    await answered.session.take("call", "answer");
+    expect(answered.service.action).toHaveBeenCalledWith(expect.objectContaining({ id: "call" }), "accept");
+    expect(answered.media.open).toHaveBeenCalledOnce();
+
+    const declined = fixture(true);
+    await declined.session.take("call", "decline");
+    expect(declined.service.action).toHaveBeenCalledWith(expect.objectContaining({ id: "call" }), "decline");
+    expect(declined.media.open).not.toHaveBeenCalled();
+
+    const gone = fixture(true);
+    await gone.session.take("other", "answer");
+    expect(gone.service.action).not.toHaveBeenCalled();
+    expect(gone.publish).toHaveBeenLastCalledWith(expect.objectContaining({ call: null, error: "This call has already ended." }));
+    vi.restoreAllMocks();
+  });
+  it("follows a desktop call while hidden but does not look for new ones", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    Object.assign(window, { oneDesktop: { notifications: {} } });
+    const f = fixture(true);
+    await f.session.initialize();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(f.service.inbox).not.toHaveBeenCalled();
+    await f.session.take("call");
+    f.service.read.mockClear();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(f.service.read).toHaveBeenCalledTimes(2);
+    f.session.dispose();
+    Reflect.deleteProperty(window, "oneDesktop");
+    vi.restoreAllMocks();
+  });
 });

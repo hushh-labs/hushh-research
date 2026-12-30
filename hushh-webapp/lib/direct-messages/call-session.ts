@@ -3,6 +3,7 @@ import { CallMedia } from "./call-media";
 import { callSignalContext, digest, openCallSignal, sealCallSignal, verifyCallProof, type CommunicationDevice } from "./call-crypto";
 import { canonicalJson } from "@/lib/services/owner-pod-crypto";
 import { apiErrorCode } from "@/lib/services/api-client";
+import { desktopNotifications } from "@/lib/desktop/notifications";
 
 export type CallView = { call: DirectCall | null; error: string | null; muted: boolean; mediaConnected: boolean };
 const finished = new Set(["declined", "cancelled", "ended", "expired"]);
@@ -151,6 +152,21 @@ export class DirectCallSession {
     } finally { this.starting = false; }
   }
 
+  /** The desktop app rang for this call. Show it now, and answer or decline if that was chosen there. */
+  async take(callId: string, choice?: "answer" | "decline"): Promise<void> {
+    if (this.call?.id !== callId) {
+      if (this.call && !finished.has(this.call.state)) return;
+      const generation = this.generation;
+      const inbox = await this.service.inbox();
+      if (generation !== this.generation || this.disposed) return;
+      const call = inbox.items.find(item => item.id === callId);
+      if (!call) { if (choice === "answer") this.emit("This call has already ended."); return; }
+      this.call = call; this.emit();
+    }
+    if (choice === "answer") await this.answer(callId);
+    else if (choice === "decline") await this.end(true, callId);
+  }
+
   async answer(expectedCallId?: string): Promise<void> {
     const call = this.call;
     if (expectedCallId && call?.id !== expectedCallId) return;
@@ -225,7 +241,9 @@ export class DirectCallSession {
 
   private async poll(): Promise<void> {
     if (this.disposed || !this.service.identity) return;
-    if (isHidden()) { this.schedule(); return; }
+    // A desktop call goes on while the window is hidden. The app itself rings for new ones.
+    const keepsCall = desktopNotifications() && this.call && !finished.has(this.call.state);
+    if (isHidden() && !keepsCall) { this.schedule(); return; }
     const generation = this.generation;
     try {
       if (!this.call || finished.has(this.call.state)) {
