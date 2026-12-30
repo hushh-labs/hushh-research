@@ -60,107 +60,32 @@ export const ScheduleBannerIllustration = memo(function ScheduleBannerIllustrati
   );
 });
 
+// Special delivery
 export const InvitationsBannerIllustration = memo(function InvitationsBannerIllustration() {
   const id = useId();
   return (
     <BannerDrawing id={id}>
-        <svg viewBox="0 0 300 144" width="360" height="200" stroke="none" fill="black" focusable="false">
-          <defs>
-            <linearGradient id={`${id}-sky`} x2="0" y2="1">
-              <stop stopColor="#ffd1b9" />
-              <stop offset=".6" stopColor="#fff0ca" />
-              <stop offset="1" stopColor="#fff7e8" />
-            </linearGradient>
-            <linearGradient id={`${id}-box`} x1="0" x2="0" y1="0" y2="1">
-              <stop stopColor="#ffa078" />
-              <stop offset=".4" stopColor="#f97b5e" />
-              <stop offset="1" stopColor="#e65149" />
-            </linearGradient>
-            <g id={`${id}-shrub`} fill="none" stroke="#2c765e" strokeLinecap="round">
-              <path d="M0 4Q4 -22 -5 -39" strokeWidth="2.5" />
-              <path d="M-1 -15q-9 -3 -11 -9m13 19q9 -8 10 -11M0 -23l6 -11" strokeWidth="6" />
-            </g>
-            <g id={`${id}-daisy`}>
-              <g fill="#fff8e7">
-                <ellipse cy="-3" rx="1.65" ry="3" />
-                <ellipse cy="3" rx="1.65" ry="3" />
-                <ellipse cx="-3" rx="3" ry="1.65" />
-                <ellipse cx="3" rx="3" ry="1.65" />
-              </g>
-              <circle r="1.85" fill="#ffbd46" />
-            </g>
-            <g id={`${id}-house`}>
-              <path d="M-1 -14L8 -23 16 -14V0H0" fill="#fff7df" />
-              <path d="M8 -23H28l10 9H16" fill="#b56b56" />
-              <path d="M16 -14H36V0H16" fill="#f6b686" />
-              <path d="M4 0v-9h5v9m11 -5v-5h4v5m4 0v-5h4v5" fill="#715977" />
-            </g>
-          </defs>
-          <path d="M0 0h300v144H0z" fill={`url(#${id}-sky)`} />
-          <circle cx="183" cy="53" r="27" fill="#fff4d4" />
-          <path d="M0 34q19 -1 22 -7t20 -6q7 -12 20 -4 9 -1 13 9l24 5zm110 10 22 -4q8 -11 23 -1l19 5zm71 -16q11 -4 16 -3 9 -9 21 -6t17 5l25 4z" fill="#fff9eb" opacity=".85" />
-          <path d="M0 63q33 -27 68 -1t66 2q17 -10 35 -5t38 -5q30 -17 55 -4l38 12v46H0" fill="#e9a998" />
-          <path d="M0 72q29 -15 63 0t62 -3q7 -4 32 9 23 7 39 -5 28 -16 50 -6l54 12v21H0" fill="#b68a96" />
-          <path d="M0 84h300v60H0z" fill="#91c7cb" />
-          <path d="M114 87h112m-46 6h51m-56 5h36m-10 6h39m-41 8h17m-31 6h16" stroke="#ffedcd" fill="none" strokeWidth="2" strokeLinecap="round" />
-          <path d="M0 69Q42 48 65 72L96 85Q111 79 125 81T152 89L184 94 128 100Z" fill="#598e83" />
-          <use href={`#${id}-house`} transform="translate(129 93) scale(.85)" />
-          <use href={`#${id}-house`} transform="translate(152 93) scale(.54)" />
-          <path d="M0 73q29 -11 55 17l45 10q53 -17 79 -2l13 2 -16 3 -17 7 37 5 65 29H0" fill="#99c18a" />
-          <path d="M0 86q31 -13 76 14l49 9q31 -9 58 5l19 7q19 -2 48 23H0" fill="#4f9778" />
-          <path d="M0 104q14 -27 44 -7 15 5 22 20l28 7 15 -14q34 -15 52 7 19 1 24 14l35 13H0" fill="#2f7465" />
-          <g stroke="#3b3f52" strokeWidth="1.5" strokeLinejoin="round">
-            <path d="M75 84h13v53H75z" fill="#f1ab66" />
-            <path d="M84 89h4v43h-4z" fill="#905446" stroke="none" />
-            <path d="M48 90h72v7H48z" fill="#ffd48d" />
-            <path d="M62 97l12 16v-10l-5 -6Z" fill="#dd8b61" />
-            <path d="M45 90V61c0 -11 7 -20 20 -20h41q19 0 19 21v28Z" fill={`url(#${id}-box)`} />
-            <path d="M51 56q2 -10 15 -10h29" fill="none" stroke="#ffb692" strokeWidth="3.5" strokeLinecap="round" />
-            <path d="M88 90V61a18.5 19 0 0 1 37 0v29Z" fill="#bb4745" />
-            <path d="M92 86V62a14.5 15 0 0 1 29 0v24z" fill="#593848" />
-            <path d="M88 90l20 11h30l-13 -11Z" fill="#fa926a" />
-            <path d="M88 90v4l20 11h30v-4h-30Z" fill="#ca5145" />
-            <path d="M65 68V24h24l-6 6 6 7H70v31Z" fill="#147392" />
-            <circle cx="67" cy="68" r="5" fill="#ffe8a4" />
-          </g>
-          <g transform="translate(93 65) rotate(-10)" stroke="#41475b" strokeLinejoin="round" strokeWidth="1.25">
-            <rect width="42" height="27" rx="2" fill="#fff5d7" />
-            <path d="M1 26L18 11h6l17 15" fill="#fffef4" />
-            <path d="M0 1l21 16L42 1Z" fill="#fffdf3" />
-            <circle cx="21" cy="15" r="5.6" fill="#ed654c" stroke="none" />
-            <path d="M18.5 15l2 1.8 3.5 -4" fill="none" stroke="#fffdf5" strokeWidth="1.5" strokeLinecap="round" />
-          </g>
-          <g stroke="#273b50" strokeWidth="1.3" strokeLinejoin="round" strokeLinecap="round">
-            <path d="M112 41l-2 -8m10 3 -2 7" strokeWidth="1.5" />
-            <path d="M96 21l-13 -8q6 12 17 17" fill="#175f95" />
-            <path d="M91 20Q102 25 111 22q5 -14 17 -8 8 4 4 13 -6 16 -23 9Z" fill="#408bca" />
-            <path d="M112 34q16 -3 15 -10l5 -1q-1 12 -15 13Z" fill="#fff5db" stroke="none" />
-            <path d="M130 19l8 4 -7 1Z" fill="#edaa38" />
-            <circle cx="125.5" cy="18.5" r="1.7" fill="#243a4b" stroke="none" />
-            <path d="M117 25q-10 10 -25 0 11 -6 20 -4" fill="#1d648e" />
-          </g>
-          <path d="M137 21Q156 9 169 22C178 32 167 37 162 30Q155 21 186 16Q202 13 209 17" stroke="#ab716a" strokeWidth="1.2" strokeLinecap="round" strokeDasharray="3 4" fill="none" />
-          <g transform="translate(208 18) rotate(15) scale(.72)" stroke="#705972" strokeWidth="1.8" strokeLinejoin="round">
-            <path d="M0 0L31 -11 20 12 12 6 8 9 7 3Z" fill="#fffbeb" />
-            <path d="M8 9l3 -5 20 -15L7 3Z" fill="#efa28d" />
-          </g>
-          <use href={`#${id}-shrub`} transform="translate(12 138) scale(1.5) rotate(13)" />
-          <use href={`#${id}-shrub`} transform="translate(49 144) rotate(-27)" />
-          <use href={`#${id}-shrub`} transform="translate(101 144) rotate(23)" />
-          <path d="M-10 133Q15 104 51 128t45 4q29 -11 62 4l23 8H0" fill="#155860" />
-          <g fill="#a0be69">
-            <ellipse cx="25" cy="118" rx="5" ry="12" transform="rotate(-25 25 118)" />
-            <ellipse cx="57" cy="126" rx="5" ry="13" transform="rotate(-39 57 126)" />
-            <ellipse cx="99" cy="132" rx="6" ry="14" transform="rotate(28 99 132)" />
-            <ellipse cx="132" cy="118" rx="5" ry="11" transform="rotate(38 132 118)" />
-          </g>
-          <use href={`#${id}-daisy`} transform="translate(15 125) scale(1.3)" />
-          <use href={`#${id}-daisy`} transform="translate(36 115) rotate(35)" />
-          <use href={`#${id}-daisy`} transform="translate(53 136) rotate(-15) scale(1.4)" />
-          <use href={`#${id}-daisy`} transform="translate(118 126) rotate(15) scale(1.25)" />
-          <use href={`#${id}-daisy`} transform="translate(147 118) rotate(23)" />
-          <use href={`#${id}-daisy`} transform="translate(169 134) rotate(14) scale(.65)" />
-        </svg>
+      <path d="M8 159c44-2 42-32 24-28-22 5 21 53 67 5" />
+      <path d="M22 179c27 8 56-1 70-24M73 64l-18-7m26-12L69 30m27 6-2-12" />
+      <path d="M120 122C144 45 96 49 117 26c27-24 98 13 101 75" fill="#ffc3e8" />
+      <path d="M115 126 53 101l11 21-9 8 17 10-6 14 47-5Z" fill="#ffda0b" />
+      <path d="m69 130 29 4m-26 6 29-1" />
+      <path d="M242 68l25 5-24 10Z" fill="#fffa72" />
+      <path d="M87 133c28-4 66-42 91-65 38-35 71-23 72 5 0 25-27 33-49 55-31 32-72 43-114 5Z" fill="var(--banner-paper)" />
+      <circle cx="232" cy="66" r="3.4" fill="currentColor" stroke="none" />
+      <ellipse cx="225" cy="80" rx="8.5" ry="4.1" fill="#ffc3e8" stroke="none" />
+      <path d="M140 126C116 119 93 121 87 103c-2-7 4-11 12-11C75 81 78 63 92 66 63 45 83 37 100 43 137 55 185 68 188 97c2 18-23 35-48 29Z" fill={`url(#${id})`} />
+      <path d="m92 66 30 11m-23 15 21 3" />
+      <path d="M258 77q14-1 22 32" />
+      <g transform="rotate(13 275 139)">
+        <rect x="219" y="108" width="110" height="68" rx="6" fill="var(--banner-paper)" />
+        <path d="m220 172 54-38 54 38-4 4H224Z" fill="#ffc3e8" />
+        <path d="M220 111q1-3 6-3h96q5 0 6 3l-47 35q-7 5-14 0Z" fill="var(--banner-paper)" />
+        <circle cx="274" cy="145" r="7" fill="#ffda0b" />
+      </g>
+      <path d="M270 48c12-25 35-31 40-23 5 10-9 16-15 9" />
+      <path d="m314 77 14-7m-8 21 23 2" />
+      <path d="M126 181h67m-36-10h50" />
     </BannerDrawing>
   );
 });
