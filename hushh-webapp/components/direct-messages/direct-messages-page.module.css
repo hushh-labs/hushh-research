@@ -3179,7 +3179,7 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   background: color-mix(in srgb, var(--chat-accent) 16%, transparent);
   pointer-events: none;
   opacity: 0;
-  animation: dmJumpFlash 1.2s ease-out;
+  animation: dmJumpFlash var(--dm-jump-flash-duration, 1200ms) ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
   .messageFeedItem article[data-jump-flash="true"]::after {
@@ -3192,14 +3192,26 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   gap: 8px;
   min-width: 0;
 }
+.contactInfoIdentity p {
+  color: #525660;
+}
+.page[data-theme="dark"] .contactInfoIdentity p {
+  color: #b5bac4;
+}
 .contactInfoPill[data-active="true"] {
-  border-color: transparent;
-  background: var(--chat-accent);
-  color: var(--app-accent-fg, #ffffff);
+  border-color: var(--chat-accent);
+  background: color-mix(in srgb, var(--chat-accent) 14%, #ffffff);
+  color: #17181c;
+}
+.page[data-theme="dark"] .contactInfoPill[data-active="true"] {
+  border-color: var(--chat-accent);
+  background: color-mix(in srgb, var(--chat-accent) 24%, #14161b);
+  color: #f5f7fb;
 }
 .contactInfoSectionButton {
   display: flex;
   width: 100%;
+  flex-shrink: 0;
   min-height: 44px;
   align-items: center;
   justify-content: space-between;
@@ -3229,12 +3241,19 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   gap: 4px;
   flex-shrink: 0;
   font-size: var(--one-type-caption-size);
-  color: var(--chat-muted);
+  color: #525660;
   font-variant-numeric: tabular-nums;
+}
+.page[data-theme="dark"] .contactInfoSectionMeta {
+  color: #b5bac4;
+}
+.contactInfoBody > * {
+  flex-shrink: 0;
 }
 .contactInfoPane {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 6px;
   min-width: 0;
 }

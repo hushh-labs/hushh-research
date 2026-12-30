@@ -1,11 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, subscribeAuthSessionGeneration, getAuthSessionGeneration, type AuthSessionOwnerSnapshot } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { DirectMessagesService, type DirectMessage, type DirectMessageConversation, type DirectMessageInboxFilter } from "@/lib/services/direct-messages-service";
 import { trackCacheResourceResolved } from "@/lib/observability/client";
 import { subscribeToDirectMessagesUpdated } from "./direct-message-events";
+import {
+  getChatPreferenceVersion,
+  overlayPendingChatPreferences,
+  reconcileChatPreferenceReadList,
+  snapshotChatPreferenceReadSeq,
+  subscribeChatPreferences,
+} from "./chat-preference-queue";
 
 export type DirectMessageInboxPreview = DirectMessageConversation & { latestMessageRemoval?: { messageId: string } };
 const EMPTY_ITEMS: DirectMessageInboxPreview[] = [];
@@ -92,6 +99,7 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
     const startedAt = performance.now();
     publish({ ...previous, pending: true, error: null });
     try {
+      const readSeq = snapshotChatPreferenceReadSeq(ownerId);
       const idToken = await token.current();
       if (!current()) return;
       const page = await DirectMessagesService.listConversations({ idToken, filter,
@@ -102,7 +110,10 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
       }
       if (!more) life.cursors.clear();
       if (cursor) life.cursors.add(cursor);
-      const nextItems = more ? [...previous.items, ...page.items.filter(item => !previous.items.some(existing => existing.id === item.id))] : page.items;
+      const reconciledPageItems = reconcileChatPreferenceReadList(ownerId, readSeq, page.items);
+      const nextItems = more
+        ? [...previous.items, ...reconciledPageItems.filter(item => !previous.items.some(existing => existing.id === item.id))]
+        : reconciledPageItems;
       if (ownerId) {
         warmCache.current.set(filter, {
           ownerId,
@@ -203,9 +214,11 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
     projectConfirmed(items => items.map(item => item.id === conversationId && item.latestMessage?.id === messageId
       ? { ...item, latestMessage: replacement, latestMessageRemoval: { messageId } } : item));
   }, [projectConfirmed]);
-  const patchConversation = useCallback((conversationId: string, patch: Partial<DirectMessageInboxPreview>) => {
-    projectConfirmed(items => items.map(item => item.id === conversationId ? { ...item, ...patch } : item));
-  }, [projectConfirmed]);
+  const preferenceVersion = useSyncExternalStore(
+    subscribeChatPreferences,
+    getChatPreferenceVersion,
+    () => 0,
+  );
   const refresh = useCallback((): Promise<void> => {
     const owner = snapshotValidatedAuthSessionOwner();
     if (enabled && filter !== "all" && ownerId && owner?.userId === ownerId && latestScope.current === scope
@@ -220,10 +233,17 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
   const loadMore = useCallback(() => request(true), [request]);
   const warmView = state.scope !== scope && enabled && filter !== "all" ? readWarm(filter) : null;
   const seedHydrated = Boolean(seedItems && (seedItems.length > 0 || seedComplete));
-  const view = state.scope === scope
+  const baseView = state.scope === scope
     ? state
     : warmView
       ? { scope, items: warmView.items, nextCursor: warmView.nextCursor, pending: false, hydrated: true, error: null }
       : { scope, items: seedItems ?? EMPTY_ITEMS, nextCursor: null, pending: enabled, hydrated: seedHydrated, error: null };
-  return { ...view, refresh, loadMore, forget, invalidateFilter, markRemoved, patchConversation };
+  // Overlay pending preference choices only at display time so confirmed caches
+  // and in-flight filter fetches are never polluted or aborted.
+  const displayItems = useMemo(
+    () => overlayPendingChatPreferences(ownerId, baseView.items),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ownerId, baseView.items, preferenceVersion],
+  );
+  return { ...baseView, items: displayItems, refresh, loadMore, forget, invalidateFilter, markRemoved };
 }
