@@ -434,7 +434,8 @@
     "505_connection_request_budgets.sql",
     "506_one_owner_preference_budget.sql",
     "507_information_subscriptions.sql",
-    "508_mixed_writer_erasure_hooks.sql"
+    "508_mixed_writer_erasure_hooks.sql",
+    "509_desktop_push.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -942,6 +943,7 @@
     "505_connection_request_budgets.sql": "rollback/505_connection_request_budgets.rollback.sql",
     "506_one_owner_preference_budget.sql": "rollback/506_one_owner_preference_budget.rollback.sql",
     "507_information_subscriptions.sql": "rollback/507_information_subscriptions.rollback.sql",
-    "508_mixed_writer_erasure_hooks.sql": "rollback/508_mixed_writer_erasure_hooks.rollback.sql"
+    "508_mixed_writer_erasure_hooks.sql": "rollback/508_mixed_writer_erasure_hooks.rollback.sql",
+    "509_desktop_push.sql": "rollback/509_desktop_push.rollback.sql"
   }
 }
