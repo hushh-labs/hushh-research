@@ -1,3 +1,4 @@
+import { closeDeviceKeyRemovals } from "@/lib/services/device-key-fence";
 import { Capacitor } from "@capacitor/core";
 import { HushhVault, HushhAuth, HushhConsent } from "@/lib/capacitor";
 import { AuthService } from "@/lib/services/auth-service";
@@ -1337,6 +1338,8 @@ export class VaultService {
     userId: string,
     vaultState: VaultState,
   ): Promise<void> {
+    // From here on, a slow cleanup after a reset must not remove this vault's keys.
+    closeDeviceKeyRemovals(userId);
     return this.withAccountBoundary(userId, "/api/vault/setup", async () => {
       const normalized = this.normalizeVaultState(vaultState);
       this.assertVaultStateForSetup(normalized);

@@ -43,6 +43,11 @@ vi.mock("@/lib/vault/passphrase-key", () => ({
 }));
 
 import { forgetLocationRecipientKey } from "@/lib/one-location/encryption";
+import {
+  beginDeviceKeyRemoval,
+  claimDeviceKeys,
+  closeDeviceKeyRemovals,
+} from "@/lib/services/device-key-fence";
 import { VaultBootstrapService } from "@/lib/services/vault-bootstrap-service";
 
 const DB_NAME = "hushh-one-location-keys";
@@ -134,6 +139,40 @@ describe("deleted-account device secrets", () => {
     expect(mocks.keychainDeleteBiometric).toHaveBeenCalledWith({
       key: "vault_default_secret:uid-deleted",
     });
+  });
+
+  it("keeps the wrapper reference until the key it names is gone", async () => {
+    mocks.native = true;
+    mocks.keychainGet.mockResolvedValue({ value: "wrapper-7" });
+    mocks.keychainDeleteBiometric.mockRejectedValueOnce(new Error("busy"));
+    await expect(
+      VaultBootstrapService.clearDeviceVaultSecretsForDeletedAccount("uid-deleted"),
+    ).rejects.toThrow("could not be removed");
+    expect(mocks.keychainDelete).not.toHaveBeenCalled();
+  });
+
+  it("a slow removal deletes nothing once a new vault is being created", async () => {
+    mocks.native = true;
+    let answer: (value: { value: string }) => void = () => undefined;
+    mocks.keychainGet.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const removing = VaultBootstrapService.clearDeviceVaultSecretsForDeletedAccount("uid-deleted");
+    closeDeviceKeyRemovals("uid-deleted");
+    answer({ value: "new-wrapper" });
+    await removing;
+    expect(mocks.keychainDeleteBiometric).not.toHaveBeenCalled();
+    expect(mocks.keychainDelete).not.toHaveBeenCalled();
+  });
+
+  it("new keys wait for a delete that was already sent", async () => {
+    let finish: () => void = () => undefined;
+    const order: string[] = [];
+    const sent = beginDeviceKeyRemoval("uid-deleted").remove("vault", () =>
+      new Promise<void>((resolve) => { finish = resolve; }).then(() => order.push("deleted")),
+    );
+    const claimed = claimDeviceKeys("uid-deleted", "vault").then(() => order.push("stored"));
+    finish();
+    await Promise.all([sent, claimed]);
+    expect(order).toEqual(["deleted", "stored"]);
   });
 
   it("does nothing for vault secrets on the web", async () => {

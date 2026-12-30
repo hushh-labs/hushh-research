@@ -1,3 +1,8 @@
+import {
+  beginDeviceKeyRemoval,
+  claimDeviceKeys,
+  type DeviceKeyRemoval,
+} from "@/lib/services/device-key-fence";
 import { HushhKeychain } from "@/lib/capacitor";
 import { isNative } from "@/lib/capacitor/platform";
 import { decryptData, encryptData, type EncryptedPayload } from "@/lib/vault/encrypt";
@@ -453,12 +458,21 @@ async function ensureKeychainBackedUp(record: {
  * out account must keep its key, or its in-flight grants become undecryptable.
  * Both stores are attempted independently and failures are never thrown.
  */
-export async function forgetLocationRecipientKey(userId: string): Promise<void> {
-  if (!userId) return;
+export async function forgetLocationRecipientKey(
+  userId: string,
+  removal: DeviceKeyRemoval = beginDeviceKeyRemoval(userId),
+): Promise<void> {
+  if (!userId || !removal.isOpen("location")) return;
   invalidateResolvedKey(userId);
   const removals: Array<Promise<unknown>> = [];
-  if (typeof indexedDB !== "undefined") removals.push(deleteIdbRecord(userId));
-  if (isNative()) removals.push(HushhKeychain.delete({ key: keychainBackupKey(userId) }));
+  if (typeof indexedDB !== "undefined") {
+    removals.push(removal.remove("location", () => deleteIdbRecord(userId)));
+  }
+  if (isNative()) {
+    removals.push(
+      removal.remove("location", () => HushhKeychain.delete({ key: keychainBackupKey(userId) })),
+    );
+  }
   const results = await Promise.allSettled(removals);
   if (results.some((result) => result.status === "rejected")) {
     throw new Error("Device location key could not be removed.");
@@ -490,6 +504,7 @@ export async function ensureLocationRecipientKey(userId: string): Promise<{
   const keyId = await keyFingerprint(publicKeyJwk);
   const createdAt = new Date().toISOString();
 
+  await claimDeviceKeys(userId, "location");
   await writeIdbRecord({
     userId,
     keyId,
@@ -560,6 +575,7 @@ async function cacheKeyLocally(record: {
   algorithm: string;
   createdAt: string;
 }): Promise<void> {
+  await claimDeviceKeys(record.userId, "location");
   await writeIdbRecord(record).catch(() => {});
   await writeKeychainBackup(record);
 }

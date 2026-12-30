@@ -1,5 +1,6 @@
 "use client";
 
+import { beginDeviceKeyRemoval, type DeviceKeyRemoval } from "@/lib/services/device-key-fence";
 import { forgetChatCardLedger } from "@/lib/agent/chat-card-ledger";
 import { forgetMailAttentionDismissals } from "@/lib/agent/mail-attention-dismissals";
 import { forgetKeptReminderChoices } from "@/lib/calendar/calendar-reminders";
@@ -40,7 +41,10 @@ export class UserLocalStateService {
    * throws, because the erasure it follows has already committed. Returns false
    * when something is still on the device.
    */
-  static async clearDeviceSecretsForDeletedAccount(userId: string): Promise<boolean> {
+  static async clearDeviceSecretsForDeletedAccount(
+    userId: string,
+    removal: DeviceKeyRemoval = beginDeviceKeyRemoval(userId),
+  ): Promise<boolean> {
     if (!userId) return true;
     const results = await Promise.allSettled([
       import("@/lib/one-location/sms-alarm-state").then(({ forgetSmsAlarms }) => forgetSmsAlarms(userId)),
@@ -53,10 +57,10 @@ export class UserLocalStateService {
         OnboardingLocalService.clearReleaseNotices(userId),
       ),
       import("@/lib/one-location/encryption").then(({ forgetLocationRecipientKey }) =>
-        forgetLocationRecipientKey(userId),
+        forgetLocationRecipientKey(userId, removal),
       ),
       import("@/lib/services/vault-bootstrap-service").then(({ VaultBootstrapService }) =>
-        VaultBootstrapService.clearDeviceVaultSecretsForDeletedAccount(userId),
+        VaultBootstrapService.clearDeviceVaultSecretsForDeletedAccount(userId, removal),
       ),
     ]);
     for (const result of results) {

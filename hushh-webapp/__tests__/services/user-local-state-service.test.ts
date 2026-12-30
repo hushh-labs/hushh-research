@@ -285,8 +285,8 @@ describe("UserLocalStateService", () => {
       UserLocalStateService.clearDeviceSecretsForDeletedAccount("uid-1"),
     ).resolves.toBe(false);
 
-    expect(mocks.forgetLocationRecipientKey).toHaveBeenCalledWith("uid-1");
-    expect(mocks.clearDeviceVaultSecrets).toHaveBeenCalledWith("uid-1");
+    expect(mocks.forgetLocationRecipientKey).toHaveBeenCalledWith("uid-1", expect.anything());
+    expect(mocks.clearDeviceVaultSecrets).toHaveBeenCalledWith("uid-1", expect.anything());
     expect(mocks.clearReleaseNotices).toHaveBeenCalledWith("uid-1");
   });
 });
