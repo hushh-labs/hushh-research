@@ -142,12 +142,14 @@ function DurationRow({ value, onChange }: { value: LinkDuration; onChange: (minu
   useLayoutEffect(() => {
     const row = rail.current;
     if (!row || typeof ResizeObserver === "undefined") return;
-    // Keep the selection in view after returning from Manage links or rotating a phone.
+    // A keyboard user can focus a duration without choosing it. A late
+    // resize must keep that focus visible even if the selection differs.
     const observer = new ResizeObserver(() => {
-      const selected = row.querySelector<HTMLInputElement>("input:checked")?.parentElement;
-      if (selected && selected.offsetLeft < row.scrollLeft) row.scrollLeft = selected.offsetLeft;
-      else if (selected && selected.offsetLeft + selected.offsetWidth > row.scrollLeft + row.clientWidth) {
-        row.scrollLeft = selected.offsetLeft + selected.offsetWidth - row.clientWidth;
+      const target = row.querySelector<HTMLInputElement>("input:focus") ?? row.querySelector<HTMLInputElement>("input:checked");
+      const choice = target?.parentElement;
+      if (choice && choice.offsetLeft < row.scrollLeft) row.scrollLeft = choice.offsetLeft;
+      else if (choice && choice.offsetLeft + choice.offsetWidth > row.scrollLeft + row.clientWidth) {
+        row.scrollLeft = choice.offsetLeft + choice.offsetWidth - row.clientWidth;
       }
       updateEdges();
     });
