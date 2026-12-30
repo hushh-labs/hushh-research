@@ -627,6 +627,13 @@ test("Booking link durations stay in one row and page without changing the selec
     await expect(options.nth(1)).toBeChecked();
     await options.last().focus();
     await expect(options.last()).toBeInViewport({ ratio: .99 });
+    // The checked duration is still 30 min. Resizing must not scroll a
+    // different, keyboard-focused choice out of view.
+    await page.setViewportSize({ width: width === 320 ? 1280 : 320, height: 900 });
+    await expect(durations.getByRole("button", { name: "Longer durations" })).toBeDisabled();
+    await expect(options.last()).toBeFocused();
+    await expect(options.last()).toBeInViewport({ ratio: .99 });
+    await expect(options.nth(1)).toBeChecked();
     await options.last().press("ArrowRight");
     await expect(options.first()).toBeChecked();
     await expect(options.first()).toBeInViewport({ ratio: .99 });
