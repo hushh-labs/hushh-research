@@ -190,15 +190,8 @@ _OPTIONAL_VAULT_COLUMNS: tuple[tuple[str, Any], ...] = (
             "WHERE user_id=:user_id"
         ),
     ),
-    # Set only by a real unlock or a reset, so a row with no vault and this stamp
-    # is an account that was reset, never a new one. Phone admission relies on it.
-    (
-        "environment_enrolled_at",
-        text(
-            "UPDATE vault_keys SET environment_enrolled_at = COALESCE(environment_enrolled_at, NOW()) "
-            "WHERE user_id=:user_id"
-        ),
-    ),
+    # ``environment_enrolled_at`` is left as it is. Only a real unlock stamps it, and
+    # phone admission reads it, so a reset must not create it.
 )
 
 
@@ -304,7 +297,9 @@ def assign_new_private_agent_identity(conn: Any, user_id: str) -> None:
 
     The default address is derived from the account id, which a reset keeps. The
     old address is erased after commit, but a running agent or a failed purge
-    could still answer there, so the next agent never starts at it.
+    could still answer there, so the next agent never starts at it. Every reset
+    assigns one, including a second reset before the next agent exists: removing
+    that placeholder would otherwise bring the derived address back.
     """
     token = base64.b32encode(secrets.token_bytes(20)).decode("ascii").lower()
     conn.execute(
