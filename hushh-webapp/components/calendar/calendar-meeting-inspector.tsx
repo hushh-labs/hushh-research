@@ -179,12 +179,12 @@ export function CalendarMeetingInspector({
       return podDetail.attendees.map(person => ({
         email: person.email,
         display_name: person.display_name,
-        response_status: person.response_status,
+        response_status: person.self ? event.self_response ?? person.response_status : person.response_status,
         self: person.self,
       }));
     }
     return [];
-  }, [event.attendees, podDetail?.attendees]);
+  }, [event.attendees, event.self_response, podDetail?.attendees]);
 
   // Build ordered guest list (Organizer first when known, then remaining attendees) preserving RSVP status and self.
   const guests = useMemo(() => {
@@ -363,7 +363,7 @@ export function CalendarMeetingInspector({
       }, value);
     }
   };
-  const mine = rawAttendees.find(person => (person as { self?: boolean }).self || (email && person.email?.toLowerCase() === email.toLowerCase()));
+  const mine = rawAttendees.find(person => email ? person.email?.toLowerCase() === email.toLowerCase() : person.self);
   const answered = calendarResponse(event, email) ?? mine?.response_status;
   const isDeclined = Boolean(event.decline_view) || answered === "declined" || event.status === "cancelled";
   const canReply = !resolving && !ended && event.status !== "cancelled" && Boolean(local) && !ownsMeeting(event, email) && !organizer?.self && Boolean(mine || event.can_decline);
@@ -412,7 +412,7 @@ export function CalendarMeetingInspector({
   return (
     <div className={styles.dialogRoot} data-calendar-inspector data-calendar-meeting-dialog data-mode={mode}>
       <MeetingHeader title={headingText} when={when} date={local?.date ?? event.start?.date} compact={mode !== "view"}
-        status={ended ? "Ended" : isDeclined ? "Declined" : undefined}>
+        status={event.status === "cancelled" ? "Cancelled" : ended ? "Ended" : answered === "declined" ? "Declined" : undefined}>
         {canChange ? (
           <button
             type="button"

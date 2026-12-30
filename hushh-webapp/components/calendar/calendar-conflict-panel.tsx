@@ -1,5 +1,6 @@
 "use client";
 
+import { calendarResponse, canReplyToInvitation } from "@/lib/calendar/calendar-event-status";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -37,7 +38,7 @@ export function CalendarConflictPanel({ board, keep, getIdToken, initialDraft, o
     seen.add(key(other));
     const account = board.accounts.find(item => item.account_id === other.account_id);
     const event = account?.events.find(item => item.calendar_id === other.calendar_id && item.id === other.event_id);
-    if (account && event) choices.push({ ref: other, event, email: account.google_email, canDecline: event.can_decline === true });
+    if (account && event) choices.push({ ref: other, event, email: account.google_email, canDecline: event.can_decline === true && canReplyToInvitation(calendarResponse(event, account.google_email), "declined") });
   }
   const [selected, setSelected] = useState<string[]>(() => initialDraft.selected.filter(item => choices.some(choice => key(choice.ref) === item)));
   const [notes, setNotes] = useState<Record<string, string>>(() => initialDraft.notes);
@@ -68,7 +69,7 @@ export function CalendarConflictPanel({ board, keep, getIdToken, initialDraft, o
     const current = () => mounted.current && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
     const firebaseIdToken = await getIdToken();
     if (!current()) return;
-    const decline = choices.filter(choice => selected.includes(key(choice.ref))).map(choice => ({
+    const decline = choices.filter(choice => choice.canDecline && selected.includes(key(choice.ref))).map(choice => ({
       ...choice.ref,
       message: calendarDeclineMessage(choice.event, board.time_zone, notes[key(choice.ref)]?.trim() || ""),
       reason: notes[key(choice.ref)]?.trim() || "",
