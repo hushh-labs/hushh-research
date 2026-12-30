@@ -7,13 +7,17 @@ requests are created (WhatsApp-style delivery when app is closed).
 
 import base64
 import logging
-from typing import Literal
+import re
+from typing import Annotated, Literal, get_args
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, ConfigDict, Field
 
+from api.middlewares.rate_limit import limiter
 from api.utils.firebase_auth import verify_firebase_bearer
+from hushh_mcp.services import desktop_push
 from hushh_mcp.services.omnichannel_notification_engine import (
     normalize_iana_timezone,
     record_push_notification_clicked,
@@ -25,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
 
-Platform = Literal["web", "ios", "android"]
+Platform = Literal["web", "ios", "android", "desktop"]
 
 
 def _device_fields(body: dict) -> dict:
@@ -110,13 +114,18 @@ async def register_push_token(request: Request):
             status_code=403,
             detail="Cannot register token for another user",
         )
-    if not isinstance(platform, str) or platform not in ("web", "ios", "android"):
+    if not isinstance(platform, str) or platform not in get_args(Platform):
         raise HTTPException(
             status_code=400,
-            detail="platform must be one of: web, ios, android",
+            detail="platform must be one of: " + ", ".join(get_args(Platform)),
         )
 
     device_fields = _device_fields(body)
+    if platform == "desktop" and (
+        not re.fullmatch(r"desktop:[A-Za-z0-9_-]{43}", token.strip())
+        or not device_fields.get("device_id")
+    ):
+        raise HTTPException(400, "Desktop registration requires its own token and device identity")
     raw_tz = body.get("time_zone") if body.get("time_zone") is not None else body.get("timeZone")
     normalized_tz = normalize_iana_timezone(raw_tz) if isinstance(raw_tz, str) else None
     if normalized_tz:
@@ -230,7 +239,7 @@ async def unregister_push_token(request: Request):
             detail="Cannot unregister tokens for another user",
         )
 
-    if platform is not None and platform not in ("web", "ios", "android"):
+    if platform is not None and platform not in get_args(Platform):
         raise HTTPException(400, "Invalid notification platform")
     device_fields = _device_fields({"device_id": body.get("device_id")})
     try:
@@ -246,3 +255,36 @@ async def unregister_push_token(request: Request):
         "Push token(s) unregistered for user=%s platform=%s deleted=%d", user_id, platform, deleted
     )
     return {"ok": True, "user_id": user_id, "deleted": deleted}
+
+
+def _desktop_inbox_key(request: Request) -> str:
+    # Per installation: every app reaches this route through the same web proxy.
+    return desktop_push.token_for_credential(request.headers.get("Authorization", ""))
+
+
+class DesktopInboxRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    received: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(
+        default_factory=list, max_length=desktop_push.MAX_PENDING
+    )
+
+
+@router.post("/desktop/inbox")
+@limiter.limit("120/minute", key_func=_desktop_inbox_key)
+async def read_desktop_inbox(
+    request: Request,
+    body: DesktopInboxRequest,
+    authorization: Annotated[str | None, Header()] = None,
+):
+    """Hand the desktop app its waiting notifications.
+
+    The app may ask while no One page is open, so it uses the credential of its
+    own registration instead of a Firebase token. It opens this inbox only.
+    """
+    match = re.fullmatch(r"Desktop ([A-Za-z0-9_-]{43})", authorization or "")
+    if not match:
+        raise HTTPException(401, "Desktop credential required")
+    inbox = await run_in_threadpool(desktop_push.read_inbox, match[1], body.received)
+    if inbox is None:
+        raise HTTPException(401, "This desktop app is not registered")
+    return inbox
