@@ -1,17 +1,24 @@
 """Delete a trashed Files entry for good, on every storage backend the library uses.
 
-Order is chosen so an interruption can never make the file readable again:
+Order is chosen so an interruption or replayed storage snapshot can never make
+the file readable again (KGP Q8 durable erase-wins tombstones):
 
-1. Compare-and-swap the entry into a ``purging`` tombstone that no longer holds
-   the content key, the name, or the history. From this write on, every chunk is
-   undecryptable and every reader treats the entry as gone.
-2. Remove descendants (folders), every content chunk version, and index hints.
-3. Remove the tombstone itself, then write a receipt that holds no file names.
+1. Persist a master-scoped encrypted durable tombstone under ``tombstones/files/``
+   (opaque HMAC filename, zero plaintext filenames or content keys) AND
+   compare-and-swap the entry into a ``purging`` state that drops the content
+   key, the name, and the history. From this point on, every chunk is
+   undecryptable and every reader treats the entry as permanently gone.
+2. Remove descendants (folders, each receiving its own durable tombstone),
+   every content chunk version, index hints, and the stripped entry manifest.
+3. Keep the durable tombstone permanently so replayed older snapshots or
+   backups can never resurrect a purged file, and write a receipt holding no
+   file names.
 
-A retry on a ``purging`` tombstone resumes at step 2. A retry after step 3
-finds nothing and returns an already-complete receipt. Every storage call goes
-through ``library.check()``, so only the agent copy that holds write authority
-can purge, and account erasure keeps its own separate path.
+A retry on a ``purging`` entry or replayed snapshot resumes cleanup cleanly.
+A retry once all entry/chunk objects are gone returns an already-complete
+receipt. Every storage call goes through ``library.check()``, so only the
+agent copy that holds write authority can purge, and account erasure keeps its
+own separate path.
 """
 
 from __future__ import annotations
@@ -76,7 +83,7 @@ async def _first_page(library: FilesLibrary, prefix: str, previous: list[str]) -
         if keys:
             if keys == previous:
                 raise FilesRefused("FILES_STORAGE_UNAVAILABLE", 503)
-            return keys
+            return list(keys)
         if not following or following == cursor:
             return []
         cursor = following
@@ -115,17 +122,23 @@ async def _remove(
 async def _purge_child(
     library: FilesLibrary, folder_id: str, child_id: str, depth: int, tally: dict[str, int]
 ) -> None:
+    safe_child_id = identifier(child_id)
     try:
-        child, generation = await library._read(library._path(identifier(child_id)))
+        child, generation = await library._read(library._path(safe_child_id))
     except FilesRefused as exc:
         if exc.status == 404:
             return  # hint for an entry that is already gone
         raise
     if child.get("parent") != folder_id:
         return  # stale hint; the entry now lives elsewhere and is not ours to delete
+    await library._record_durable_tombstone(
+        safe_child_id,
+        kind=str(child.get("kind") or "file"),
+        revision=int(child.get("revision") or 0),
+    )
     if child.get("state") != PURGING:
         child = _tombstone(child)
-        await library._write(library._path(child_id), child, generation)
+        await library._write(library._path(safe_child_id), child, generation)
     await _remove(library, child, depth + 1, tally)
 
 
@@ -139,6 +152,7 @@ async def purge(library: FilesLibrary, file_id: str, *, revision: int) -> dict[s
     receipt_id = _receipt_id(library.owner, file_id)
     receipt_path = f"receipts/purge/{receipt_id}.bin"
     path = library._path(file_id)
+    already_tombstoned = await library.is_tombstoned(file_id)
     try:
         entry, generation = await library._read(path)
     except FilesRefused as exc:
@@ -158,12 +172,24 @@ async def purge(library: FilesLibrary, file_id: str, *, revision: int) -> dict[s
             "alreadyComplete": True,
         }
     if entry.get("state") != PURGING:
-        if entry["revision"] != revision:
-            raise FilesRefused("FILES_REVISION_CONFLICT")
-        if entry.get("state") != "trashed":
-            raise FilesRefused("FILES_NOT_TRASHED", 409)
+        if not already_tombstoned:
+            if entry["revision"] != revision:
+                raise FilesRefused("FILES_REVISION_CONFLICT")
+            if entry.get("state") != "trashed":
+                raise FilesRefused("FILES_NOT_TRASHED", 409)
+            await library._record_durable_tombstone(
+                file_id,
+                kind=str(entry.get("kind") or "file"),
+                revision=int(entry["revision"]),
+            )
         entry = _tombstone(entry)
         await library._write(path, entry, generation)
+    else:
+        await library._record_durable_tombstone(
+            file_id,
+            kind=str(entry.get("kind") or "file"),
+            revision=int(entry.get("revision") or revision),
+        )
     tally = {"files": 0, "folders": 0, "objects": 0}
     await _remove(library, entry, 0, tally)
     receipt = {

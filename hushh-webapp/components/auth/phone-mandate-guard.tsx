@@ -53,6 +53,13 @@ function resolveInitialBackendPhoneVerified(params: {
     : null;
 }
 
+/** Phone admission is a first sign-up step: finished setup or a past vault passed it. */
+function isPhoneAdmissionSettled(
+  state: { setupCompleted: boolean | null; phoneMandateExempt?: boolean } | null | undefined,
+): boolean {
+  return state?.setupCompleted === true || state?.phoneMandateExempt === true;
+}
+
 export function PhoneMandateGuard(props: {
   children: React.ReactNode;
   exemptVaultUsers?: boolean;
@@ -104,8 +111,8 @@ function AccountPhoneMandateGuard({
       firebasePhoneVerified,
     }),
   );
-  const [setupResolved, setSetupResolved] = useState(() =>
-    !!applicationOwnerId && PreVaultUserStateService.getCachedBootstrapState(applicationOwnerId)?.setupCompleted === true,
+  const [admissionSettled, setAdmissionSettled] = useState(() =>
+    !!applicationOwnerId && isPhoneAdmissionSettled(PreVaultUserStateService.getCachedBootstrapState(applicationOwnerId)),
   );
   const [admissionError, setAdmissionError] = useState(false);
   const [retryAttempt, setRetryAttempt] = useState(0);
@@ -129,7 +136,7 @@ function AccountPhoneMandateGuard({
     ]);
     const reconcileFromCache = () => {
       const bootstrap = PreVaultUserStateService.getCachedBootstrapState(userId);
-      if (bootstrap) setSetupResolved(bootstrap.setupCompleted === true);
+      if (bootstrap) setAdmissionSettled(isPhoneAdmissionSettled(bootstrap));
       const nextVaultPresence = resolveInitialVaultPresence({
         userId,
       });
@@ -234,7 +241,7 @@ function AccountPhoneMandateGuard({
     const cachedBootstrap = PreVaultUserStateService.getCachedBootstrapState(userId);
     if (cachedBootstrap && retryAttempt === 0 &&
         (cachedBootstrap.hasVault !== null || cachedBootstrap.setupCompleted === true)) {
-      setSetupResolved(cachedBootstrap.setupCompleted === true);
+      setAdmissionSettled(isPhoneAdmissionSettled(cachedBootstrap));
       setVaultPresence(cachedBootstrap.hasVault);
       if (firebasePhoneVerified) {
         setPhoneVerified(true);
@@ -259,7 +266,7 @@ function AccountPhoneMandateGuard({
         if (state.hasVault === null && state.setupCompleted !== true) {
           throw new Error("Account onboarding is unavailable");
         }
-        setSetupResolved(state.setupCompleted === true);
+        setAdmissionSettled(isPhoneAdmissionSettled(state));
         setVaultPresence(state.hasVault);
         if (firebasePhoneVerified) {
           setPhoneVerified(true);
@@ -307,7 +314,7 @@ function AccountPhoneMandateGuard({
       phoneNumber,
       phoneVerified: backendPhoneVerified,
       hasVault,
-      setupResolved,
+      setupResolved: admissionSettled,
       exemptVaultUsers,
       hostname,
       pathname,
@@ -359,7 +366,7 @@ function AccountPhoneMandateGuard({
   // straight back to /register-phone. Hold the protected surface briefly
   // instead; once the host is known the normal mandate policy applies.
   if (!hostnameResolved ||
-      (!setupResolved && hasVault !== true && (hasVault === null || backendPhoneVerified === null))) {
+      (!admissionSettled && hasVault !== true && (hasVault === null || backendPhoneVerified === null))) {
     return <HushhLoader stage="phone" label="Checking phone requirement" />;
   }
 

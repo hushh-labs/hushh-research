@@ -336,6 +336,7 @@ import { circleMemberCountLabel } from "@/lib/one-location/circle-member-count";
 import { ROUTES } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { resolveOnboardingMapPoint, resolveOwnedOnboardingPlace } from "@/lib/one-location/onboarding-map-point";
+import { hasSeenLocationIntro, locationFirstRunGuideKey, locationIntroSeenKey } from "@/lib/one-location/onboarding-storage";
 import { useLocationOnboardingProgress } from "@/lib/one-location/use-onboarding-progress";
 // One rule, one place: Connect owns the Circle screens now and needs the
 // same judgement about what an API failure may say to a person.
@@ -1864,8 +1865,6 @@ const ONE_LOCATION_FIRST_RUN_STEPS: {
     detail: "Share yours or ask.",
   },
 ];
-
-const ONE_LOCATION_FIRST_RUN_GUIDE_KEY = "one_location_first_run_guide_v1";
 
 // One-time, friendly "how it works" card for first-time customers. It explains
 // the whole flow in three plain steps so a brand-new user is never confused
@@ -5142,15 +5141,10 @@ export function OneLocationAgentPageContent({
       return;
     }
 
-    if (loadError) {
-      setLocationOnboardingGate("hidden");
-      return;
-    }
-
     // Somebody arriving ON a specific screen is not a first run.
     //
-    // This takeover is decided by auth, the vault, `mode`, `loadError` and one
-    // localStorage flag -- and reads no query parameter at all, so every deep
+    // This takeover is decided by auth, the vault, `mode` and one localStorage
+    // flag -- and reads no query parameter at all, so every deep
     // link into Location put "Share your location easily with anyone" in front
     // of the screen it named. Circles moved to Connect (#5458) partly because
     // of that, and the handoff that remains -- sharing your live location with
@@ -5170,18 +5164,11 @@ export function OneLocationAgentPageContent({
       return;
     }
 
-    const introSeen =
-      typeof window !== "undefined" &&
-      (window.localStorage.getItem(
-        `one_location_onboarding_v2:${auth.userId}`,
-      ) === "1" ||
-        window.localStorage.getItem(
-          `one_location_onboarding_v1:${auth.userId}`,
-        ) === "1");
-
     // The whole takeover is first-run only. Returning users manage Location
-    // and notification readiness from the normal Location surface.
-    if (introSeen) {
+    // and notification readiness from the normal Location surface. A failed
+    // load is not a first run already taken: the introduction reads nothing
+    // from the server, and the workspace shows the failure when it closes.
+    if (hasSeenLocationIntro(auth.userId)) {
       setLocationOnboardingGate("hidden");
       return;
     }
@@ -5193,7 +5180,6 @@ export function OneLocationAgentPageContent({
     auth.loading,
     auth.userId,
     isVaultUnlocked,
-    loadError,
     locationOnboardingGate,
     mode,
     searchParams,
@@ -14718,7 +14704,7 @@ export function OneLocationAgentPageContent({
     if (typeof window !== "undefined" && auth.userId) {
       try {
         window.localStorage.setItem(
-          `one_location_onboarding_v2:${auth.userId}`,
+          locationIntroSeenKey(auth.userId),
           "1",
         );
       } catch {
@@ -14771,7 +14757,7 @@ export function OneLocationAgentPageContent({
     if (typeof window !== "undefined" && auth.userId) {
       try {
         window.localStorage.setItem(
-          `${ONE_LOCATION_FIRST_RUN_GUIDE_KEY}:${auth.userId}`,
+          locationFirstRunGuideKey(auth.userId),
           "1",
         );
       } catch {
@@ -14791,7 +14777,7 @@ export function OneLocationAgentPageContent({
       try {
         alreadyDismissed =
           window.localStorage.getItem(
-            `${ONE_LOCATION_FIRST_RUN_GUIDE_KEY}:${auth.userId}`,
+            locationFirstRunGuideKey(auth.userId),
           ) === "1";
       } catch {
         alreadyDismissed = false;
@@ -15410,7 +15396,6 @@ export function OneLocationAgentPageContent({
 
   const showLocationOnboarding =
     locationOnboardingGate === "show" &&
-    (mode === "setup" || !loadError) &&
     Boolean(auth.userId && (mode === "setup" || isVaultUnlocked));
 
   if (showLocationOnboarding) {
