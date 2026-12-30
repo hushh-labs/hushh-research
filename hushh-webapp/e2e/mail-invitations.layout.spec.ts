@@ -46,6 +46,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     const accept = line(1).getByRole("button", { name: /^Accept / });
     await expect(accept).toBeEnabled();
     expect(await tops()).toEqual(before);
+    await expect(line(3).getByText("Time conflict")).toBeVisible();
     await expect(line(5)).toHaveText("You accepted");
     await expect(line(6)).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("waiting.png") });
@@ -80,6 +81,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     await rows.nth(3).locator("[data-mail-open]").click();
     const inside = page.getByRole("group", { name: /^Invitation:/ });
     await expect(inside).toHaveCount(1);
+    await expect(inside.getByText("Overlaps Quarterly planning with the whole research partnerships team")).toBeVisible();
     await inside.getByRole("button", { name: /^Decline / }).click();
     await expect(inside.getByText("You declined")).toBeVisible();
     await expect(inside).not.toHaveAttribute("aria-busy", "true");
