@@ -36,10 +36,13 @@ from hushh_mcp.operons.background_quarantine import (
     quarantine_tools_for_background_turn,
 )
 from hushh_mcp.services.pod_config import (
+    POD_CONFIG_RECORD_KIND,
     PodConfig,
     active_pod_config,
     background_connector_enabled,
+    config_from_records,
 )
+from hushh_mcp.services.pod_log_replay import PodLogConflict
 
 logger = logging.getLogger(__name__)
 
@@ -114,24 +117,42 @@ async def count_wakes_for_day(log: Any, *, hushh_id: str, day_key: str) -> int:
     """
     if log is None or not hushh_id:
         return 0
+    used, _, _ = await wake_budget_snapshot(log, hushh_id=hushh_id, day_key=day_key)
+    return used
+
+
+async def wake_budget_snapshot(
+    log: Any, *, hushh_id: str, day_key: str
+) -> tuple[int, PodConfig, int]:
+    """Return usage and owner policy at the exact log head a writer must reserve against."""
     from hushh_mcp.services.pod_log_fold import fold_kinds  # noqa: PLC0415
 
-    def _reduce(state: tuple[_WakeState, str], batch: Any) -> tuple[_WakeState, str]:
+    def _reduce(
+        state: tuple[_WakeState, str, PodConfig], batch: Any
+    ) -> tuple[_WakeState, str, PodConfig]:
+        cfg = state[2]
+        if any(
+            r["kind"] == POD_CONFIG_RECORD_KIND
+            and r["payload"].get("hushh_id") == hushh_id
+            and isinstance(r["payload"].get("config"), Mapping)
+            for r in batch
+        ):
+            cfg = config_from_records(batch, hushh_id=hushh_id)
         oldest_kept = max(state[1], _utc_day_key(time.time() - 86400 * (_WAKE_DAYS_KEPT - 1)))
         advanced = _advance_wake_state(state[0], batch, hushh_id=hushh_id)
-        return _prune_wake_days(advanced, oldest_kept), oldest_kept
+        return _prune_wake_days(advanced, oldest_kept), oldest_kept, cfg
 
-    ((wakes, claims), oldest_kept), _ = await fold_kinds(
+    ((wakes, claims), oldest_kept, cfg), seq = await fold_kinds(
         log,
-        kinds=frozenset({WAKE_BUDGET_RECORD_KIND, _SCHEDULED_TASK_KIND}),
+        kinds=frozenset({WAKE_BUDGET_RECORD_KIND, _SCHEDULED_TASK_KIND, POD_CONFIG_RECORD_KIND}),
         key=("background_wakes", hushh_id),
-        initial=(({}, {}), ""),
+        initial=(({}, {}), "", PodConfig()),
         reducer=_reduce,
     )
     if _DAY_KEY_RE.fullmatch(day_key) and day_key < oldest_kept:
         # The cache no longer holds that day: count it from the full history.
         wakes, claims = _advance_wake_state(({}, {}), await log.replay(), hushh_id=hushh_id)
-    return wakes.get(day_key, 0) + len(claims.get(day_key, frozenset()))
+    return wakes.get(day_key, 0) + len(claims.get(day_key, frozenset())), cfg, seq
 
 
 async def record_wake_budget_spend(
@@ -141,19 +162,43 @@ async def record_wake_budget_spend(
     day_key: str,
     surfaces: tuple[str, ...],
     now_s: float,
-) -> None:
-    """Append one zero-content wake receipt to enforce the daily cap across boots."""
-    if log is None or not hushh_id:
-        return
-    await log.append(
-        WAKE_BUDGET_RECORD_KIND,
-        {
-            "hushh_id": hushh_id,
-            "day": day_key,
-            "surfaces": list(surfaces),
-            "atMs": int(now_s * 1000),
-        },
-    )
+    config: PodConfig | None = None,
+    clock: Callable[[], float] | None = None,
+) -> tuple[str, int, int, float]:
+    """Reserve a prep wake. A competing append invalidates both usage and policy."""
+    if not hushh_id or getattr(log, "_owner_id", None) != hushh_id:
+        raise PermissionError("WAKE_BUDGET_CUSTODY_UNAVAILABLE")
+    if _utc_day_key(now_s) != day_key:
+        raise ValueError("WAKE_DAY_MISMATCH")
+    for _ in range(4):
+        used, stored, seq = await wake_budget_snapshot(log, hushh_id=hushh_id, day_key=day_key)
+        cap = min((config or stored).background_daily_wake_cap, stored.background_daily_wake_cap)
+        if stored.session_only_lockdown:
+            return "locked_down", used, cap, now_s
+        if not stored.background_prep_enabled or set(surfaces).difference(
+            enabled_background_surfaces(stored),
+            {SCHEDULED_GOAL_SURFACE, "information_exchange_and_browser"},
+        ):
+            return "disabled", used, cap, now_s
+        if used >= cap:
+            return "budget_exhausted", used, cap, now_s
+        try:
+            await log.append(
+                WAKE_BUDGET_RECORD_KIND,
+                {
+                    "hushh_id": hushh_id,
+                    "day": day_key,
+                    "surfaces": list(surfaces),
+                    "atMs": int(now_s * 1000),
+                },
+                expected_seq=seq,
+            )
+            return "reserved", used, cap, now_s
+        except PodLogConflict:
+            if clock is not None:
+                now_s = float(clock())
+                day_key = _utc_day_key(now_s)
+    raise PodLogConflict("WAKE_BUDGET_CONFLICT")
 
 
 async def stage_scheduled_goal_prep(
@@ -343,11 +388,26 @@ async def run_pod_background_prep(
     hushh_id = (os.environ.get("HUSSH_ID") or "").strip()
     now_s = float(clock())
     day_key = _utc_day_key(now_s)
-    used_today = await count_wakes_for_day(log, hushh_id=hushh_id, day_key=day_key)
-    if used_today >= cfg.background_daily_wake_cap:
+    if goal_candidates or goal_wake_requested:
+        if not hushh_id or getattr(log, "_owner_id", None) != hushh_id:
+            raise PermissionError("GOAL_PREP_CUSTODY_UNAVAILABLE")
+        await log.require_open()
+
+    budget_surfaces = active_surfaces + ((SCHEDULED_GOAL_SURFACE,) if goal_wake_requested else ())
+    status, used_today, cap, now_s = await record_wake_budget_spend(
+        log,
+        hushh_id=hushh_id,
+        day_key=day_key,
+        surfaces=budget_surfaces or UNTRUSTED_BACKGROUND_SURFACES,
+        now_s=now_s,
+        config=cfg,
+        clock=clock,
+    )
+
+    if status != "reserved":
         return {
-            "status": "budget_exhausted",
-            "dailyCap": cfg.background_daily_wake_cap,
+            "status": status,
+            "dailyCap": cap,
             "usedToday": used_today,
             "quarantineActive": True,
             "draftsPrepared": 0,
@@ -357,20 +417,6 @@ async def run_pod_background_prep(
             "droppedLowSignal": 0,
             "goalsPrepared": 0,
         }
-
-    if (goal_candidates or goal_wake_requested) and log is not None:
-        if not hushh_id or getattr(log, "_owner_id", None) != hushh_id:
-            raise PermissionError("GOAL_PREP_CUSTODY_UNAVAILABLE")
-        await log.require_open()
-
-    budget_surfaces = active_surfaces + ((SCHEDULED_GOAL_SURFACE,) if goal_wake_requested else ())
-    await record_wake_budget_spend(
-        log,
-        hushh_id=hushh_id,
-        day_key=day_key,
-        surfaces=budget_surfaces or UNTRUSTED_BACKGROUND_SURFACES,
-        now_s=now_s,
-    )
 
     quarantined = quarantine_tools_for_background_turn(
         candidate_tools or {},
@@ -445,7 +491,7 @@ async def run_pod_background_prep(
         "admittedToolCount": len(quarantined.admitted_tools),
         "strippedToolCount": len(quarantined.stripped_tool_names),
         "quarantineActive": quarantined.quarantine_active,
-        "dailyCap": cfg.background_daily_wake_cap,
+        "dailyCap": cap,
         "usedToday": used_today + 1,
         "draftsPrepared": drafts_prepared,
         "memoryFactsCurated": memory_curated,

@@ -1,0 +1,116 @@
+# Replays the chats from the December 2026 testing report and checks the same screens
+# at phone and desktop width. Run it by hand, once, on the release commit, next to the
+# live model run. Pull requests run only the affected core tests, so it never starts there.
+#
+# Advisory. A miss is a warning with a short summary, and nothing needs this workflow
+# to pass. Letting it block a release is its own reviewed change.
+#
+# No model is called and no secret is read. The replay plays kept answers, so it
+# shows that the code around the model still does the right thing with them. How a
+# model reads a changed instruction is checked by hand on the same commit:
+#   cd consent-protocol && python scripts/eval_chat_report.py --live gemini-helium
+
+name: "Chat replay (advisory)"
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-replay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    name: "Report chats (advisory)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: ./consent-protocol/.github/actions/setup-python-uv
+        with:
+          protocol-dir: ./consent-protocol
+
+      - name: Play the kept answers
+        working-directory: consent-protocol
+        run: |
+          set -uo pipefail
+          status=0
+          timeout --signal=TERM --kill-after=10s 4m \
+            uv run --frozen python scripts/eval_chat_report.py | tee replay.txt || status=$?
+          {
+            echo '### Report chats'
+            echo '```'
+            grep -vE '^ok ' replay.txt || true
+            echo '```'
+            if [ "$status" != 0 ]; then
+              echo 'A chat from the testing report no longer ends the way it should.'
+              echo
+              echo 'If the change is meant, record that chat again with a real model:'
+              echo '`python scripts/eval_chat_report.py --live gemini-helium --record --case <name>`,'
+              echo 'and the same with `gemini-4-hydrogen`.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" != 0 ]; then
+            echo '::warning title=Report chats (advisory)::A chat from the testing report missed. See the job summary.'
+          fi
+
+  layout:
+    name: "Chat and Mail layout (advisory)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Check the screens at 390 and 1280 px, light and dark
+        working-directory: hushh-webapp
+        env:
+          PLAYWRIGHT_WORKERS: "3"
+          PLAYWRIGHT_LINE_REPORTER: "1"
+        run: |
+          set -uo pipefail
+          status=0
+          {
+            npm ci --ignore-scripts --no-audit --progress=false &&
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              sudo sed -i '\|^http://azure\.archive\.ubuntu\.com/ubuntu/[[:space:]]|d' /etc/apt/apt-mirrors.txt
+            fi &&
+            timeout --signal=TERM --kill-after=30s 6m npx playwright install --with-deps chromium
+          } || status=setup
+          if [ "$status" = 0 ]; then
+            timeout --signal=TERM --kill-after=30s 10m npx playwright test --project=chromium \
+              e2e/chat-message-bar.layout.spec.ts \
+              e2e/chat-mail-rows.layout.spec.ts \
+              e2e/chat-next-meeting.layout.spec.ts \
+              e2e/chat-calendar-cards.layout.spec.ts \
+              e2e/agent-markdown.layout.spec.ts \
+              e2e/agent-markdown-streaming.layout.spec.ts \
+              e2e/mail-message-bar.layout.spec.ts \
+              e2e/mail-inbox.layout.spec.ts \
+              e2e/mail-invitations.layout.spec.ts \
+              e2e/mail-mailbox-menu.layout.spec.ts \
+              e2e/calendar-invitation-series.layout.spec.ts || status=$?
+          fi
+          {
+            echo '### Chat and Mail layout'
+            case "$status" in
+              0) echo 'Nothing is hidden behind a message bar, cut off or pushed sideways.' ;;
+              setup) echo 'The browser could not be installed, so nothing was checked.' ;;
+              *) echo 'A layout check failed. The failing test names the screen and size.' ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" != 0 ]; then
+            echo '::warning title=Chat and Mail layout (advisory)::Not clean. See the job summary.'
+          fi

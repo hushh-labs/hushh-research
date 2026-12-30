@@ -1716,6 +1716,10 @@ async def test_batches_are_asked_together_up_to_the_limit(monkeypatch):
 
 def _timed(monkeypatch, seconds):
     """A model that takes `seconds(newest conversation number)` to answer, and what it was asked."""
+    return _paced_model(monkeypatch, lambda newest: asyncio.sleep(seconds(newest)))
+
+
+def _paced_model(monkeypatch, wait):
     asked = []
 
     async def answer(prompt, *args, **kwargs):
@@ -1723,7 +1727,7 @@ def _timed(monkeypatch, seconds):
         # Conversation n of `paced` says so in its text.
         numbers = [int(re.search(r"number (\d+)", m["text"])[1]) for m in payload["messages"]]
         asked.append(min(numbers))
-        await asyncio.sleep(seconds(min(numbers)))
+        await wait(min(numbers))
         return _says_nothing(payload)
 
     monkeypatch.setattr(batches.brief, "_run_gene", answer)
@@ -1742,22 +1746,38 @@ async def test_the_first_answer_comes_from_a_small_batch_and_a_slow_one_holds_no
     # 100 conversations are 6, then 16 at a time: seven batches. The second is far slower.
     box, (_log, store) = Mailbox(), pod()
     paced(box, 100)
-    asked = _timed(monkeypatch, lambda newest: 1.0 if newest == 6 else 0.05)
+    first_visible = asyncio.Event()
+    release_second = asyncio.Event()
+    release_last = asyncio.Event()
+
+    async def wait(newest):
+        if newest == 6:
+            await release_second.wait()
+        elif newest == 86:
+            await release_last.wait()
+        elif newest != 0:
+            await first_visible.wait()
+
+    asked = _paced_model(monkeypatch, wait)
     stream = batches.brief_batches(
         box.reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object,
         subject="subject", store=store,
     )  # fmt: skip
-    began, seen = time.monotonic(), {}
-    async for frame in stream:
-        seen.setdefault(frame["coverage"]["messages"], time.monotonic() - began)
-        if frame["coverage"]["messages"] == batches.FIRST_BATCH_MESSAGES:
-            await asyncio.sleep(0.3)
-            # The seventh batch did not wait for the slow one.
-            assert len(asked) == 7
-    assert seen[6] < 0.5  # one short call, not the slow one
-    # Everything but the slow batch is shown while it is still being decided.
+    seen = {}
+    async with asyncio.timeout(5):  # Bound a regression that waits for the held batch.
+        async for frame in stream:
+            covered = frame["coverage"]["messages"]
+            seen[covered] = None
+            if covered == batches.FIRST_BATCH_MESSAGES:
+                first_visible.set()
+            elif covered == 70:
+                release_last.set()
+            elif covered == 84:
+                # The seventh batch started and finished while the second is still held.
+                assert len(asked) == 7
+                release_second.set()
+    # All other answers are visible before the slow second batch can return.
     assert list(seen) == [0, 6, 22, 38, 54, 70, 84, 100]
-    assert seen[84] < 0.9 and seen[100] < 1.7  # the slow call and little else
 
 
 @pytest.mark.asyncio

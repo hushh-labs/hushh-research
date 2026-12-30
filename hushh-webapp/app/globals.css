@@ -4868,6 +4868,10 @@ body[data-mark-places-or-wallet] [data-app-shell-top-spacer="true"] {
   );
 }
 
+html[data-top-shell-has-extension="true"] [data-location-hub] {
+  margin-top: calc(8px - var(--top-fade-active, 22px));
+}
+
 /* Connect begins with a compact route title and segmented control. On phones,
  * keep the fixed top-shell reservation intact while removing the redundant
  * second body gap that made the first useful module feel pushed down. */
@@ -4875,6 +4879,10 @@ body[data-mark-places-or-wallet] [data-app-shell-top-spacer="true"] {
   body[data-mark-connect][data-mark-connect][data-mark-connect] [data-app-shell-top-spacer="true"] {
     height: var(--top-shell-mask-visible-height);
   }
+}
+
+html[data-top-shell-has-extension="true"] [data-connect-page] {
+  margin-top: calc(10px - var(--top-fade-active, 22px));
 }
 
 /* On short phones the selected-circle explanation and both actions matter more

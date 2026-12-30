@@ -575,6 +575,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [newChatLoading, setNewChatLoading] = useState(false);
   const [newChatError, setNewChatError] = useState(false);
   const [lane, setLane] = useState<"people" | "circles">(restoredSelection?.lane ?? "people");
+  useEffect(() => {
+    if (restoredSelection?.lane === "circles") {
+      setLane("circles");
+    }
+  }, [restoredSelection?.lane]);
   const [filterChoice, setFilterChoice] = useState<{ ownerId: string | null; value: DirectMessageInboxFilter }>({ ownerId: userId, value: "all" });
   const inboxFilter = filterChoice.ownerId === userId ? filterChoice.value : "all";
   const filterBar = useRef<HTMLDivElement | null>(null);

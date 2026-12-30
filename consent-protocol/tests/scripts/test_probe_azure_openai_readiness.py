@@ -7,6 +7,7 @@ import subprocess
 import sys
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
@@ -215,8 +216,20 @@ async def test_provider_rejection_is_never_retried_or_echoed(monkeypatch, status
 
 async def test_total_deadline_cancels_request_and_closes_the_sdk_client(monkeypatch):
     cancelled = asyncio.Event()
+    # Arm the real cancellation only once the mock HTTP request is outstanding.
+    # A cold SDK import or a preempted worker must not expire it during setup.
+    deadline = asyncio.timeout(5)
+
+    def hold_until_request(seconds):
+        assert seconds == 0.02
+        return deadline
+
+    monkeypatch.setattr(
+        probe, "asyncio", SimpleNamespace(timeout=hold_until_request, to_thread=asyncio.to_thread)
+    )
 
     async def handler(request):
+        deadline.reschedule(asyncio.get_running_loop().time() + 0.02)
         try:
             await asyncio.Event().wait()
         finally:
@@ -226,7 +239,7 @@ async def test_total_deadline_cancels_request_and_closes_the_sdk_client(monkeypa
     result = await probe.run_probe(timeout_seconds=0.02)
     assert result["status"] == "unavailable" and result["error_class"] == "TimeoutError"
     assert result["stage"] == "primary_http" and result["classification"] == "provider_unavailable"
-    assert 0 < result["latency_ms"] < 1000
+    assert deadline.expired() and result["latency_ms"] >= result["phase_ms"]["primary_http"]
     assert cancelled.is_set() and len(requests) == 1 and clients[0].is_closed()
     assert result["deadline_expired"] is True and result["phase_ms"]["primary_http"] > 0
 

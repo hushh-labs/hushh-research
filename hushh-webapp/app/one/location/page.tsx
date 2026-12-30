@@ -9980,7 +9980,7 @@ export function OneLocationAgentPageContent({
     ): Promise<OneLocationCircleInviteCode> => {
       if (!vaultOwnerToken)
         throw new Error(vaultUnlockPrompt("before inviting people."));
-      setBusy("namedCircle");
+      if (rotate) setBusy("namedCircle");
       try {
         const inviteCode = await OneLocationService.createNamedCircleInviteCode(
           {
@@ -9995,7 +9995,7 @@ export function OneLocationAgentPageContent({
           oneLocationErrorMessage(error, "Could not create an invite code."),
         );
       } finally {
-        setBusy(null);
+        if (rotate) setBusy(null);
       }
     },
     [vaultOwnerToken],

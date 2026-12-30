@@ -726,8 +726,6 @@ def test_emergency_admission_and_published_tag_shas_preserve_closed_boundaries(
 def test_emergency_admission_blocks_promisor_network_fetches_on_partial_clones(
     monkeypatch, tmp_path
 ):
-    import time
-
     monkeypatch.syspath_prepend(str(ROOT / "deploy/phone"))
     admission = importlib.import_module("emergency_admission")
     env = admission._local_git_env()
@@ -786,7 +784,7 @@ def test_emergency_admission_blocks_promisor_network_fetches_on_partial_clones(
     assert admission.is_published_production_or_emergency_source(partial, ancestor) is True
     assert admission.is_published_production_or_emergency_source(partial, blob_oid) is False
 
-    # Missing SHA must short-circuit locally without spawning git at all (< 100ms),
+    # Missing SHA must short-circuit locally without spawning git at all,
     # eliminating Git < 2.45 promisor git-fetch subprocess stalls on partial clones.
     assert admission._local_object_exists(partial, "e" * 40) is False
     monkeypatch.setattr(
@@ -794,6 +792,4 @@ def test_emergency_admission_blocks_promisor_network_fetches_on_partial_clones(
         "run",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("unexpected git subprocess")),
     )
-    started = time.monotonic()
     assert admission.is_published_production_or_emergency_source(partial, "e" * 40) is False
-    assert (time.monotonic() - started) < 0.1

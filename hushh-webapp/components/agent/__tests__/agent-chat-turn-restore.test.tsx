@@ -1,12 +1,17 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const shell = vi.hoisted(() => ({ pathname: "/", push: vi.fn(), replace: vi.fn(), toast: vi.fn() }));
+const shell = vi.hoisted(() => {
+  const push = vi.fn();
+  const replace = vi.fn();
+  return { pathname: "/", search: "", push, replace, router: { push, replace }, toast: vi.fn() };
+});
 
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
   usePathname: () => shell.pathname,
-  useRouter: () => ({ push: shell.push, replace: shell.replace }),
+  useSearchParams: () => new URLSearchParams(shell.search),
+  useRouter: () => shell.router,
 }));
 vi.mock("sonner", async (importOriginal) => {
   const actual = await importOriginal<typeof import("sonner")>();
@@ -52,9 +57,10 @@ import { AgentChatTurnNotifier } from "@/components/agent/agent-chat-turn-notifi
 import {
   decideAgentTurnNotice,
   settleWatchedAgentTurn,
+  subscribeOpenAgentConversation,
   watchDetachedAgentTurn,
 } from "@/lib/agent/agent-chat-turn-watch";
-import { rememberInAppChat } from "@/lib/agent/in-app-chat-selection";
+import { clearInAppChatSelection, rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
 import { consumeNativeAdkFrames, createNativeAdkTurnOutput } from "@/lib/a2ui/native-adk-visual-stream";
 import { ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
 
@@ -341,8 +347,48 @@ describe("a turn that settles after the person left the chat", () => {
 
   beforeEach(() => {
     shell.toast.mockClear();
+    shell.push.mockClear();
+    shell.replace.mockClear();
     shell.pathname = "/";
+    shell.search = "";
+    window.history.replaceState({}, "", "/");
+    clearInAppChatSelection();
     rememberInAppChat("owner-1", conversationId);
+  });
+
+  it.each([
+    ["UUID", "14f2552b-73b3-4926-950f-ff0b895a9839"],
+    ["32-hex", "14f2552b73b34926950fff0b895a9839"],
+  ])("opens a %s conversation from ?conversation= while already on / and ignores malformed ids", (_shape, targetId) => {
+    const opened = vi.fn();
+    const unsub = subscribeOpenAgentConversation(opened);
+    try {
+      const view = render(<AgentChatTurnNotifier />);
+      expect(opened).not.toHaveBeenCalled();
+
+      // Push tap arrives while already on `/`: pathname stays `/`, only query changes.
+      shell.search = `conversation=${targetId}`;
+      window.history.replaceState({}, "", `/?conversation=${targetId}`);
+      view.rerender(<AgentChatTurnNotifier />);
+
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect(opened).toHaveBeenCalledWith({ ownerId: "owner-1", conversationId: targetId });
+      expect(selectedInAppChat("owner-1")).toBe(targetId);
+      expect(shell.replace).toHaveBeenCalledWith("/", { scroll: false });
+
+      // Malformed conversation query is ignored without changing selection, and scrubbed.
+      opened.mockClear();
+      shell.replace.mockClear();
+      shell.search = "conversation=not-a-valid-id";
+      window.history.replaceState({}, "", "/?conversation=not-a-valid-id");
+      view.rerender(<AgentChatTurnNotifier />);
+      expect(opened).not.toHaveBeenCalled();
+      expect(selectedInAppChat("owner-1")).toBe(targetId);
+      expect(shell.replace).toHaveBeenCalledWith("/", { scroll: false });
+      view.unmount();
+    } finally {
+      unsub();
+    }
   });
 
   it("stays quiet while that chat is on screen", () => {

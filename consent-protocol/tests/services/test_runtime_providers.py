@@ -197,14 +197,14 @@ def test_to_neutral_request_handles_empty_and_none():
 
 
 def test_to_neutral_request_perf_hot_path():
-    # Coarse guard: translating a 20-turn history must stay well under budget.
+    # Budget synchronous translation CPU, excluding time descheduled by the runner.
     contents = [_Content("user" if i % 2 == 0 else "model", f"turn {i} " * 50) for i in range(20)]
     config = _Config(system_instruction="sys", temperature=0.7, max_output_tokens=4096)
-    start = time.perf_counter()
+    start = time.thread_time()
     for _ in range(200):
         to_neutral_request(contents, config)
-    elapsed = time.perf_counter() - start
-    assert elapsed < 1.0, f"translation hot path too slow: {elapsed:.3f}s for 200 iters"
+    elapsed = time.thread_time() - start
+    assert elapsed < 1.0, f"translation hot path too slow: {elapsed:.3f}s of CPU for 200 iters"
 
 
 # --------------------------------------------------------------------------- #

@@ -355,96 +355,74 @@ async def test_pod_files_wiki_create_and_file_create_are_idempotent_for_migratio
 async def test_fresh_and_shared_cohorts_auto_place_into_ace_without_manual_cloud_detour(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from api.routes import db_proxy
     from api.routes.one import personal_agent as pa
-    from hushh_mcp.services import pooled_sandbox_cutover as cutover
-    from hushh_mcp.services.personal_agent_hosting import resolve_hosting_mode
+    from hushh_mcp.services import owner_hosting_choice, personal_agent_registry_repo
+    from hushh_mcp.services.byoc_setup_job_service import ByocSetupJobRepo
+    from tests.test_pooled_sandbox_cutover import _enable_cutover, _FakeGrants, _FakeRegistry
 
-    monkeypatch.setenv("ENVIRONMENT", "development")
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
-    monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
-    monkeypatch.setenv("HUSSH_AGENT_SANDBOX_CUTOVER_ENABLED", "1")
-    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", "https://sandbox-edge.dev.one.hussh.ai")
-    monkeypatch.setenv(
-        "HUSSH_SANDBOX_IDENTITY_MASTER_KEY",
-        "unit-test-sandbox-master-seed-32-bytes-minimum",
-    )
+    _enable_cutover(monkeypatch)
+    registry = _FakeRegistry()
+    grants = _FakeGrants()
+    markers = set()
+    verified = set()
 
-    rows: dict[str, dict] = {}
-    cloud_markers: list[str] = []
+    async def state(uid):
+        return {"vaultStatus": "active", "setupCapabilityIds": ["cloud"] if uid in markers else []}
 
-    class _Reg:
-        async def get(self, uid: str):
-            return rows.get(uid)
+    async def identities(ids):
+        return {uid: {"phone_verified": uid in verified} for uid in ids}
 
-        async def tombstone_exists(self, _uid: str) -> bool:
-            return False
-
-        async def upsert(self, **kwargs):
-            uid = kwargs["user_id"]
-            rows[uid] = {**rows.get(uid, {}), **kwargs}
-
-    class _NoJobs:
-        async def _current(self, _uid: str):
-            return None
-
-    class _Grants:
-        async def issue_or_reuse_standing_pkm_read(self, _uid: str):
-            return {"token_id": "t1", "token": "c1"}
-
-    monkeypatch.setattr(pa, "PersonalAgentRegistryRepo", lambda: _Reg())
-    monkeypatch.setattr(cutover, "has_blocking_byoc_setup_job", AsyncMock(return_value=False))
     monkeypatch.setattr(
-        "hushh_mcp.services.personal_agent_grant_service.PersonalAgentGrantService",
-        lambda: _Grants(),
+        db_proxy, "VaultKeysService", lambda: SimpleNamespace(get_pre_vault_state=state)
     )
     monkeypatch.setattr(
-        "hushh_mcp.services.owner_hosting_choice.write_cloud_setup_marker",
-        AsyncMock(side_effect=lambda uid: cloud_markers.append(uid)),
+        db_proxy, "ActorIdentityService", lambda: SimpleNamespace(get_many=identities)
     )
-
-    # Cohort 1: Fresh account pre-phone stays unplaced; post-phone auto-places onto ACE.
-    fresh_uid = "cohort-fresh-1"
-    phone_state = {"verified": False}
+    monkeypatch.setattr(personal_agent_registry_repo, "PersonalAgentRegistryRepo", lambda: registry)
+    monkeypatch.setattr(ByocSetupJobRepo, "_current", AsyncMock(return_value=None))
+    monkeypatch.setattr(ByocSetupJobRepo, "get", AsyncMock(return_value=None))
     monkeypatch.setattr(
-        pa,
-        "ActorIdentityService",
-        lambda: SimpleNamespace(
-            get_many=AsyncMock(
-                side_effect=lambda _ids: {fresh_uid: {"phone_verified": phone_state["verified"]}}
-            )
-        ),
+        "hushh_mcp.services.personal_agent_grant_service.PersonalAgentGrantService", lambda: grants
     )
-    pre_verify = await pa.resolve_personal_agent_status(user_id=fresh_uid)
-    assert pre_verify["state"] == "none"
-    assert fresh_uid not in rows
 
-    phone_state["verified"] = True
-    post_verify = await pa.resolve_personal_agent_status(user_id=fresh_uid)
-    assert post_verify["state"] == "active"
-    assert post_verify["hostingMode"] == "hussh_pods"
-    assert post_verify["deploymentTarget"] == "ace"
-    assert fresh_uid in cloud_markers
+    async def mark(uid):
+        markers.add(uid)
+        return True
 
-    # Cohort 2: Unassigned completed legacy account promotes idempotently onto ACE.
-    shared_uid = "cohort-shared-1"
-    assert (
-        resolve_hosting_mode(
-            row=None,
-            registry_read_ok=True,
-            setup_job=None,
-            setup_job_read_ok=True,
+    marker = AsyncMock(side_effect=mark)
+    monkeypatch.setattr(owner_hosting_choice, "write_cloud_setup_marker", marker)
+
+    async def bootstrap(uid):
+        return await db_proxy.vault_bootstrap_state(
+            db_proxy.VaultBootstrapStateRequest(userId=uid), firebase_uid=uid
         )
-        == "unplaced"
-    )
-    monkeypatch.setattr(
-        pa,
-        "ActorIdentityService",
-        lambda: SimpleNamespace(
-            get_many=AsyncMock(return_value={shared_uid: {"phone_verified": True}})
-        ),
-    )
-    shared_promoted = await pa.resolve_personal_agent_status(user_id=shared_uid)
-    assert shared_promoted["state"] == "active"
-    assert shared_promoted["hostingMode"] == "hussh_pods"
-    assert shared_promoted["deploymentTarget"] == "ace"
-    assert shared_uid in cloud_markers
+
+    fresh = "cohort-fresh-1"
+    assert (await bootstrap(fresh)).phoneVerified is False
+    assert fresh not in registry.rows
+    marker.assert_not_awaited()
+    assert grants.issued == []
+
+    # A prior setup marker neither authorizes a placement nor prevents one
+    # when a verified owner repeats bootstrap.
+    shared = "cohort-shared-1"
+    markers.add(shared)
+    assert (await bootstrap(shared)).phoneVerified is False
+    assert shared not in registry.rows
+    assert grants.issued == []
+    for uid in (fresh, shared):
+        verified.add(uid)
+        before = await pa.resolve_personal_agent_status(user_id=uid, registry=registry)
+        assert (before["state"], before["hostingMode"]) == ("none", "unplaced")
+        for _ in range(2):
+            result = await bootstrap(uid)
+            assert result.phoneVerified is True
+            assert "cloud" in result.setupCapabilityIds
+            observed = await pa.resolve_personal_agent_status(user_id=uid, registry=registry)
+            assert observed["state"] == "active"
+            assert observed["hostingMode"] == "hussh_pods"
+            assert observed["deploymentTarget"] == "ace"
+    assert grants.issued == [fresh, shared]
+    assert [row["user_id"] for row in registry.upserts] == [fresh, shared]
+    marker.assert_awaited_once_with(fresh)

@@ -177,32 +177,40 @@
   gap: 12px;
 }
 .circleHeading :is(h2, h3) {
-  --foundation-title3-size: var(--one-type-heading-size);
-  --foundation-title3-weight: var(--one-type-heading-weight);
-  --foundation-title3-line: var(--one-type-heading-line);
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: var(--one-type-heading-size);
-  font-weight: var(--one-type-heading-weight);
-  line-height: var(--one-type-heading-line);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
 }
 .circleHeading h3 {
-  --foundation-title3-size: var(--one-type-heading-size);
-  --foundation-title3-weight: var(--one-type-heading-weight);
-  --foundation-headline-size: var(--one-type-heading-size);
-  --foundation-headline-line: var(--one-type-heading-line);
-  --foundation-headline-weight: var(--one-type-heading-weight);
-  --foundation-headline-tracking: var(--one-type-heading-tracking);
-  font-size: var(--one-type-heading-size);
-  font-weight: var(--one-type-heading-weight);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
   color: var(--app-secondary-label);
+}
+.circleSectionLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 24px;
+  margin-bottom: 8px;
+}
+.circleSectionLabel h3 {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 20px;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--foreground);
 }
 .circleRow {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px;
   align-items: center;
-  min-height: 76px;
+  min-height: 64px;
   border-bottom: 1px solid var(--app-separator);
 }
 .circleRow:last-child {
@@ -211,29 +219,47 @@
 .circleOpen {
   display: flex;
   min-width: 0;
-  min-height: 76px;
+  min-height: 64px;
   align-items: center;
   gap: 12px;
   padding: 12px 0;
   text-align: left;
 }
+.circleIcon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.circleText {
+  flex: 1;
+  min-width: 0;
+}
 .circleOpen strong {
   display: block;
-  font-size: var(--one-type-label-size);
-  font-weight: var(--one-type-label-weight);
-  line-height: var(--one-type-label-line);
+  font-family: var(--font-app-body), system-ui, sans-serif;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 20px;
+  color: var(--foreground);
   overflow-wrap: anywhere;
 }
 .circleOpen small {
   display: block;
-  margin-top: 3px;
-  color: var(--app-secondary-label);
-  font-size: var(--one-type-caption-size);
-  line-height: var(--one-type-caption-line);
+  margin-top: 2px;
+  color: #8A8A93;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.circleOpen > span {
-  flex: 1;
-  min-width: 0;
+:global(.dark) .circleOpen small {
+  color: var(--app-secondary-label);
 }
 .circleOpen > svg {
   width: 16px;
@@ -242,8 +268,8 @@
 }
 .ideas {
   border-top: 1px solid var(--app-separator);
-  margin-top: 28px;
-  padding-top: 12px;
+  margin-top: 24px;
+  padding-top: 8px;
 }
 .ideaHeader {
   display: flex;
@@ -255,9 +281,11 @@
   display: flex;
   min-height: 44px;
   align-items: center;
-  gap: 9px;
-  font-size: var(--one-type-heading-size);
-  font-weight: var(--one-type-heading-weight);
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--foreground);
   text-align: left;
 }
 .optional {
@@ -348,8 +376,13 @@
 }
 .circleGroup {
   overflow: hidden;
-  border: 1px solid var(--app-separator);
-  border-radius: 16px;
+  border-radius: var(--app-card-radius-compact, 16px);
+  border: 1px solid var(--app-card-border-standard);
+  background: var(--app-card-surface-default-solid);
+  box-shadow: var(--app-card-shadow-standard);
+}
+:global(.dark) .circleGroup {
+  box-shadow: none;
 }
 
 .swipeRow {
@@ -364,11 +397,17 @@
 .swipeRow .circleRow {
   position: relative;
   grid-template-columns: minmax(0, 1fr) 44px;
-  min-height: 84px;
-  padding-inline: 22px 12px;
+  min-height: 64px;
+  padding-inline: 16px 8px;
   border: 0;
+  cursor: pointer;
   background: var(--app-card-surface-default-solid);
-  transition: transform 180ms ease;
+  transition: transform 180ms ease, background-color 120ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .swipeRow .circleRow:hover {
+    background: var(--app-neutral-fill);
+  }
 }
 .swipeAction {
   position: absolute;
@@ -394,7 +433,7 @@
 }
 @media (max-width: 620px) {
   .swipeRow .circleRow {
-    min-height: 82px;
+    min-height: 64px;
     padding-inline: 16px 8px;
   }
 }
