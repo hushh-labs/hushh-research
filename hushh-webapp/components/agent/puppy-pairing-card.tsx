@@ -134,7 +134,7 @@ export function ConnectionRetryControls({
           onClick={onCheckConnection}
         >
           {checkingConnection ? <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden /> : null}
-          {checkingConnection ? "Checking…" : "Check connection"}
+          {checkingConnection ? <span role="status">Checking</span> : "Check connection"}
         </Button>
         {trustedDevices}
       </div>

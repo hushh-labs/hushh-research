@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Capacitor,
   SystemBars,
@@ -19,8 +19,11 @@ import { getNativeDockCapabilities } from "@/lib/capacitor/native-dock";
 import { useNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
 import {
   AMBIENT_CHROME_TOP_SURFACE_ATTR,
+  fixedTopSurface,
+  subscribeFixedTopSurface,
   type AmbientChromeSurfaceTone,
 } from "@hushh/morphy/ui/ambient-chrome";
+import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
 import { commitPaletteTransition } from "@/lib/theme/theme-preference";
 
 /**
@@ -120,11 +123,11 @@ function observeSafeAreaInsetTop() {
 export function StatusBarManager() {
   const { resolvedTheme, theme } = useTheme();
   const nativeAppearance = useNativeControlAppearance();
+  const voiceActive = useAgentVoiceState((state) => state.active);
+  const voiceStatus = useAgentVoiceState((state) => state.status);
   const [mounted, setMounted] = useState(false);
-  const [ambientTopSurfaceTone, setAmbientTopSurfaceTone] =
-    useState<AmbientChromeSurfaceTone | null>(null);
   const isUpdating = useRef(false);
-  const pendingStyleRef = useRef<SystemBarsStyle | null>(null);
+  const pendingStyleRef = useRef<{ style: SystemBarsStyle; force: boolean } | null>(null);
   const appliedStyleRef = useRef<SystemBarsStyle | null>(null);
 
   // Wait for theme to be mounted to avoid hydration mismatch
@@ -191,85 +194,103 @@ export function StatusBarManager() {
     });
   }, [nativeAppearance, theme]);
 
-  // The ambient chrome engine publishes the same sampled tone used to make
-  // the web controls legible. Native status icons must follow that tone too,
-  // otherwise a dark route can briefly show dark icons during a shell change.
-  useEffect(() => {
-    if (!mounted || typeof document === "undefined") return;
-    const root = document.documentElement;
-    const sync = () => {
-      const value = root.getAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR);
-      setAmbientTopSurfaceTone(
-        value === "dark" || value === "light" ? value : null,
-      );
-    };
-    const observer = new MutationObserver(sync);
-
-    sync();
-    observer.observe(root, {
-      attributes: true,
-      attributeFilter: [AMBIENT_CHROME_TOP_SURFACE_ATTR],
-    });
-
-    return () => observer.disconnect();
-  }, [mounted]);
-
   useEffect(observeSafeAreaInsetTop, []);
 
-  useEffect(() => {
-    if (!Capacitor.isNativePlatform() || !mounted) return;
+  useLayoutEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const root = document.documentElement;
+    let disposed = false;
 
-    async function updateSystemBars() {
-      const domDark =
-        typeof document !== "undefined" &&
-        document.documentElement.classList.contains("dark");
-      const effectiveTheme =
-        theme === "system"
-          ? domDark
-            ? "dark"
-            : "light"
-          : resolvedTheme || theme || "dark";
-      const requestedStyle = resolveNativeSystemBarStyle(
-        ambientTopSurfaceTone,
-        effectiveTheme,
-        theme,
-      );
-      if (
-        requestedStyle === appliedStyleRef.current &&
-        !pendingStyleRef.current
-      ) {
-        return;
-      }
-      pendingStyleRef.current = requestedStyle;
+    async function updateSystemBars(force = false) {
+      if (disposed) return;
+      const sampled = root.getAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR);
+      const tone = fixedTopSurface() ?? (sampled === "dark" || sampled === "light" ? sampled : null);
+      const domTheme = root.classList.contains("dark")
+        ? "dark"
+        : root.classList.contains("light")
+          ? "light"
+          : undefined;
+      const effectiveTheme = theme === "system" || !theme
+        ? root.classList.contains("dark") ? "dark" : "light"
+        : domTheme ?? resolvedTheme ?? theme;
+      const style = resolveNativeSystemBarStyle(tone, effectiveTheme, theme);
+      const previousPending = pendingStyleRef.current;
+      pendingStyleRef.current = {
+        style,
+        force: force || Boolean(previousPending?.force),
+      };
       if (isUpdating.current) return;
       isUpdating.current = true;
-
       try {
         while (pendingStyleRef.current) {
-          const style = pendingStyleRef.current;
+          const { style: next, force: forceApply } = pendingStyleRef.current;
           pendingStyleRef.current = null;
-          await SystemBars.show({});
-          await Promise.all([
-            SystemBars.setStyle({
-              bar: SystemBarType.StatusBar,
-              style,
-            }),
-            SystemBars.setStyle({
-              bar: SystemBarType.NavigationBar,
-              style,
-            }),
-          ]);
-          appliedStyleRef.current = style;
+          if (!forceApply && next === appliedStyleRef.current) continue;
+          try {
+            await Promise.all([
+              SystemBars.setStyle({ bar: SystemBarType.StatusBar, style: next }),
+              SystemBars.setStyle({ bar: SystemBarType.NavigationBar, style: next }),
+              SystemBars.show({}),
+            ]);
+            appliedStyleRef.current = next;
+          } catch (err) {
+            appliedStyleRef.current = null;
+            console.error("[StatusBarManager] Failed to update system bars:", err);
+          }
         }
-      } catch (err) {
-        console.error("[StatusBarManager] Failed to update system bars:", err);
       } finally {
         isUpdating.current = false;
       }
     }
 
-    void updateSystemBars();
-  }, [ambientTopSurfaceTone, resolvedTheme, theme, mounted]);
+    // Sibling layout effects can release and reclaim the surface in the same commit.
+    const schedule = () => queueMicrotask(() => void updateSystemBars(false));
+    const forceResync = () => queueMicrotask(() => void updateSystemBars(true));
+    const onVisibilityChange = () => {
+      if (!document.hidden) forceResync();
+    };
+    const unsubscribe = subscribeFixedTopSurface(schedule);
+    const observer = new MutationObserver(schedule);
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: [AMBIENT_CHROME_TOP_SURFACE_ATTR, "class"],
+    });
+    window.addEventListener("focus", forceResync);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    let removeAppStateListener: (() => void) | null = null;
+    if (Capacitor.getPlatform() === "android") {
+      void import("@capacitor/app")
+        .then(async ({ App }) => {
+          if (disposed) return;
+          const handle = await App.addListener("appStateChange", ({ isActive }) => {
+            if (isActive) forceResync();
+          });
+          if (disposed) {
+            void handle.remove();
+            return;
+          }
+          removeAppStateListener = () => {
+            void handle.remove();
+          };
+        })
+        .catch(() => undefined);
+    }
+
+    if (voiceActive) {
+      forceResync();
+    } else {
+      schedule();
+    }
+    return () => {
+      disposed = true;
+      unsubscribe();
+      observer.disconnect();
+      window.removeEventListener("focus", forceResync);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      removeAppStateListener?.();
+    };
+  }, [resolvedTheme, theme, voiceActive, voiceStatus]);
 
   return null;
 }

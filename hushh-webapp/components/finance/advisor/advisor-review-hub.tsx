@@ -185,7 +185,6 @@ export function AdvisorReviewHub({
               : <span className="capitalize">{row.status}</span>}
             trailing={row.payment ? <Badge variant="secondary">{requestPaymentLabel(row.payment)}</Badge> : undefined}
             chevron
-            textOverflow="truncate"
             ariaLabel={`Open request with ${name}`}
             describeContent
             onClick={() => select(row.id)}
@@ -200,7 +199,7 @@ export function AdvisorReviewHub({
     <p className="ui-text-row-description" role="alert">{error}</p>
   ) : !items.length ? (
     <p className="ui-text-row-description">
-      {state?.context === context ? "No advisor requests yet." : "Checking requests…"}
+      {state?.context === context ? "No advisor requests yet." : "Checking requests"}
     </p>
   ) : null;
   const advisorCard = advisor ? (

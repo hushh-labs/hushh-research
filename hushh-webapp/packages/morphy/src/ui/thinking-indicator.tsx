@@ -5,7 +5,7 @@
  * Used to show AI is processing before streaming begins.
  *
  * @example
- * <ThinkingIndicator message="Analyzing document..." />
+ * <ThinkingIndicator message="Analyzing document" />
  * <ThinkingIndicator variant="minimal" />
  */
 
@@ -46,7 +46,7 @@ const textSizeClasses = {
 } as const;
 
 export function ThinkingIndicator({
-  message = "Thinking...",
+  message = "Thinking",
   variant = "default",
   color = "primary",
   size = "md",

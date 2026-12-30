@@ -121,7 +121,7 @@ export function KaiInviteHandshake({ inviteToken }: { inviteToken: string }) {
   }
 
   if (loading) {
-    return <HushhLoader label="Loading invite..." variant="fullscreen" />;
+    return <HushhLoader label="Loading invite" variant="fullscreen" />;
   }
 
   if (!invite) {
@@ -304,7 +304,7 @@ export function KaiInviteHandshake({ inviteToken }: { inviteToken: string }) {
                 onClick={() => void acceptInvite()}
                 className="inline-flex min-h-11 items-center justify-center rounded-full bg-foreground px-4 text-sm font-medium text-background disabled:opacity-60"
               >
-                {accepting ? "Accepting..." : "Accept invite"}
+                {accepting ? "Accepting" : "Accept invite"}
               </button>
             ) : null}
 

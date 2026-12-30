@@ -65,7 +65,7 @@ function FundingDetail({ id }: { id: string }) {
           </ol>
         </> : <p role="status">{!valid ? "This transfer record is unavailable."
           : !ready ? "Unlock your vault to view this transfer."
-          : record?.session !== session ? "Loading transfer history…"
+          : record?.session !== session ? "Loading transfer history"
           : record.failed ? "Transfer history couldn’t be loaded."
           : "This transfer record is no longer in Feed."}</p>}
       </article>

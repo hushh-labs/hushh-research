@@ -46,6 +46,6 @@ export function FinancialPacketPrivateRequest({ summary, personRef, ownerName, o
   if (token && current?.packet) return <BuyerPacketPage key={key} packet={current.packet} ownerName={ownerName} token={token}
     guard={sessionGuard} requests={requests} onClose={onClose} onChanged={() => { retry(value => value + 1); onChanged(); }} />;
   return <PacketPage open onOpenChange={open => { if (!open) onClose(); }} title="Financial documents" sections={[]}
-    description={current?.failed ? "This packet couldn’t be opened. Its availability may have changed." : "Checking your packet request…"}
+    description={current?.failed ? "This packet couldn’t be opened. Its availability may have changed." : "Checking your packet request"}
     actions={current?.failed ? [{ id: "retry", label: "Retry", onSelect: () => retry(value => value + 1) }] : []} />;
 }

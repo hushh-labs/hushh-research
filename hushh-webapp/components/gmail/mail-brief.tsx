@@ -199,7 +199,7 @@ export function AttentionCard({
       data-testid="attention-action"
     >
       {busy ? <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : null}
-      {busy ? "Preparing…" : DRAFT_LABEL[item.action.kind]}
+      {busy ? "Preparing" : DRAFT_LABEL[item.action.kind]}
     </button>
   );
   const moreButton = (
@@ -266,7 +266,7 @@ export function AttentionCard({
           surfaceClassName={`${connectType.surface} ${mailStyles.typography} ${mailStyles.portal}`}
         >
           <div className={styles.detail} data-testid="attention-detail">
-            <MailOriginTag origin={item.origin} wrap showLabel />
+            <MailOriginTag origin={item.origin} showLabel />
             {badge ? (
               <button
                 type="button"
@@ -425,6 +425,7 @@ export type MailBriefSectionsProps = {
   attention?: AttentionItem[];
   /** What One tracks, on a private mailbox. Without it Follow-ups lists only the emails that wait on someone else. */
   followups?: FollowupsBoard;
+  followupsFailed?: boolean;
   /**
    * The Recent updates to show, already folded, with what the owner removed taken out. Without it every update in the
    * brief is shown, a notice that came several times as one row.
@@ -452,13 +453,13 @@ export type MailBriefSectionsProps = {
 /** While a mailbox is read for the first time: how far it has got, when the size is known. */
 export function scanLine(brief: MailBrief): string {
   const progress = brief.scanProgress;
-  if (!progress || progress.checked <= 0) return "Checking…";
+  if (!progress || progress.checked <= 0) return "Checking";
   const done = progress.checked.toLocaleString("en-US");
   // The server sends no total for the whole mailbox: only the recent window is read, and a total
   // would promise far more than the check will ever reach.
   return progress.total
-    ? `Checking… ${done} of about ${progress.total.toLocaleString("en-US")} conversations`
-    : `Checking… ${done} conversations read`;
+    ? `Checking ${done} of about ${progress.total.toLocaleString("en-US")} conversations`
+    : `Checking ${done} conversations read`;
 }
 
 /** The agent's number goes on from one check to the next, so it says how far a check is only while mail is first read or older mail is added. */
@@ -573,10 +574,10 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
 const NOTHING_WAITS = "Nothing is waiting on someone else.";
 
 /** What someone else has to do next, then what is done. */
-function FollowupsSection({ rows, reserve, loading, away, covered, heading, followups, brief }: ConversationSectionProps) {
+function FollowupsSection({ rows, reserve, loading, away, covered, heading, followups, followupsFailed, brief }: ConversationSectionProps) {
   // What the owner moves or tracks here shows at once, so this list always has room for a full one.
   const { shown, reserved, tools } = useConversationRows(rows, OVERVIEW_FOLLOWUPS_LIMIT, heading, { reserve, loading, away, grows: true });
-  const ready = !followups || followups.ready;
+  const ready = !followupsFailed && followups?.ready !== false;
   const { windowDays = 0, historySince, historyZone, mixedWindows } = brief.data?.coverage ?? {};
   // One number of days is only true when every mailbox was read that far back.
   const nothing = <>{NOTHING_WAITS}{windowDays > 0 && !historySince && !mixedWindows ? <span>{historyZone ? " One checked today’s mail." : ` One checked the last ${windowDays === 1 ? "day" : `${windowDays} days`} of mail.`}</span> : null}</>;
@@ -597,8 +598,8 @@ function FollowupsSection({ rows, reserve, loading, away, covered, heading, foll
             {tools}
           </div>
           {rows.length ? (
-            <ConversationRows shown={shown} limit={OVERVIEW_FOLLOWUPS_LIMIT} reserved={reserved} testId="followups-list" left={loading ? "Still looking" : covered ? "Nothing else is waiting." : null} />
-          ) : <p className={styles.state} data-reserved="true" role="status">{covered ? nothing : "Still looking"}</p>}
+            <ConversationRows shown={shown} limit={OVERVIEW_FOLLOWUPS_LIMIT} reserved={reserved} testId="followups-list" left={loading ? "Still looking" : ready && covered ? "Nothing else is waiting." : null} />
+          ) : <p className={styles.state} data-reserved="true" role="status">{ready && covered ? nothing : loading ? "Still looking" : null}</p>}
         </section>
       ) : ready ? <p className={styles.state} role="status">{covered ? nothing : "Some mail has not been checked yet, so follow-ups may be missing."}</p> : null}
       {followups?.done}
@@ -662,8 +663,8 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const [begun, setBegun] = useState(false);
   const drawn = begun || Boolean(brief.data || briefFailure);
   if (drawn && !begun) setBegun(true);
-  // Only a check that covered everything can say that there is nothing.
-  const covered = Boolean(brief.data && !briefFailure && !brief.data.coverage.mayBePartial && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention"));
+  // Only a check that covered everything, the owner's saved choices included, can say that there is nothing.
+  const covered = Boolean(!props.followupsFailed && brief.data && !briefFailure && !brief.data.coverage.mayBePartial && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention"));
   const soon = (date: string | null | undefined) => (daysUntil(date ?? "", now) ?? Infinity) <= SOON_DAYS;
   const cardRow = (item: AttentionItem): ConversationRow => ({
     id: cardKey(item),

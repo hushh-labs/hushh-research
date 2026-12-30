@@ -100,6 +100,8 @@ const TOOL_ACTIVITY_ICONS: Readonly<Record<string, AgentActivityIcon>> = {
   show_portfolio_card: "finance",
   show_portfolio_upload: "finance",
   show_stock_preview: "finance",
+  show_save_login_card: "wallet",
+  show_share_login_card: "wallet",
   read_my_portfolio_context: "finance",
   read_my_account_context: "finance",
   wallet: "wallet",
@@ -516,6 +518,9 @@ export const CONSENT_ASK_EXPERIENCE_TYPES: ReadonlySet<string> = new Set([
   "one.shared_with_me_card.v1",
   // Connector setup cards (Plaid, Stripe, Google Workspace) follow One's intro sentence ("in the card below").
   "one.workspace_connector_setup.v1",
+  // Vault login cards: One's line ("fill in the card below") reads first.
+  "one.vault_login_save.v1",
+  "one.vault_login_share.v1",
 ]);
 
 /** Isolated 1Hz elapsed-work timer leaf so root Markdown and A2UI trees never re-render on timer ticks. */

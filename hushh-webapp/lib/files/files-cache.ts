@@ -7,6 +7,7 @@ import {
   type AuthSessionOwnerSnapshot,
 } from "@/lib/auth/session-owner";
 import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
+import { noteNewData, showsTheSame } from "@/lib/progress/refresh-activity";
 import {
   canSealOwnerUiCache,
   deleteEncryptedOwnerUiRecords,
@@ -95,7 +96,12 @@ export function peekFilesListCache(ownerKey: string, parent: string, cursor = ""
 }
 
 export function setFilesListCache(ownerKey: string, parent: string, cursor: string, trash: boolean, value: FilesPage): void {
-  writeSlot(LIST_CACHE, listKey(ownerKey, parent, cursor, trash), ownerKey, value);
+  const key = listKey(ownerKey, parent, cursor, trash);
+  const previous = readSlot(LIST_CACHE, key);
+  writeSlot(LIST_CACHE, key, ownerKey, value);
+  if (previous && !showsTheSame(previous, value)) {
+    noteNewData();
+  }
   if (!cursor && !trash && parent.length <= 128) {
     const vaultKey = activeVaultKeyForOwner(ownerKey);
     if (vaultKey && canSealOwnerUiCache(vaultKey)) {

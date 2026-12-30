@@ -191,7 +191,7 @@ export function DirectMessageCardRequestCard({
         {badge ? (
           <Badge variant={badge.variant}>{badge.label}</Badge>
         ) : loading ? (
-          <span className="text-[length:var(--one-type-caption-size,12px)] text-muted-foreground">Checking…</span>
+          <span role="status" className="text-[length:var(--one-type-caption-size,12px)] text-muted-foreground">Checking</span>
         ) : null}
       </div>
 
@@ -233,7 +233,7 @@ export function DirectMessageCardRequestCard({
             disabled={busy}
             onClick={() => void decide("cancel")}
           >
-            {busy ? "Withdrawing…" : "Withdraw request"}
+            {busy ? <span role="status">Withdrawing</span> : "Withdraw request"}
           </Button>
         ) : null}
         {isPending && !isRequester ? (
@@ -247,7 +247,7 @@ export function DirectMessageCardRequestCard({
               disabled={busy}
               onClick={() => void decide("decline")}
             >
-              {busy ? "Declining…" : "Decline"}
+              {busy ? <span role="status">Declining</span> : "Decline"}
             </Button>
           </>
         ) : (

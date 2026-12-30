@@ -12,7 +12,7 @@ import {
 import { ShellActionSurface, SHELL_PILL_TRIGGER_CLASSNAME } from "@/components/app-ui/shell-action-surface";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
-import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { SWIPE_PANEL_GAP, SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { buildDirectMessageRoute } from "@/lib/navigation/routes";
 import { AdvisorReviewService } from "@/lib/advisor-review/service";
 import type {
@@ -248,7 +248,9 @@ export function AdvisorWorkspace({
             <>
               <SegmentedTabs value={page} options={reviewPages} tabSetId={tabSetId}
                 className="shrink-0" ariaLabel={incoming ? "Client review sections" : "Advisor review sections"} disabled={navigationDisabled} onValueChange={selectPage} />
-              <SwipeViews activeValue={page} options={reviewPages} tabSetId={tabSetId}
+              <SwipeViews
+                panelGap={SWIPE_PANEL_GAP}
+                activeValue={page} options={reviewPages} tabSetId={tabSetId}
                 disabled={navigationDisabled} onSelectionChange={selectPage}
                 viewportMinHeight="0px" className={styles.handshakePager}
                 preserveControlActivationAfterSwipe>
@@ -261,7 +263,7 @@ export function AdvisorWorkspace({
                     <AdvisorSnapshotView snapshot={snapshot} />
                   ) : (
                     <p role="status">
-                      {review.snapshotAvailable && !error ? "Opening the shared portfolio…" : "Portfolio details are unavailable."}
+                      {review.snapshotAvailable && !error ? "Opening the shared portfolio" : "Portfolio details are unavailable."}
                     </p>
                   )}
                 </div>
@@ -282,7 +284,7 @@ export function AdvisorWorkspace({
           )}
         </div>
       ) : (
-        <p role="status">Checking this request…</p>
+        <p role="status">Checking this request</p>
       )}
       <AlertDialog open={endAction !== null} onOpenChange={(open) => { if (!open) setEndAction(null); }}>
         <AlertDialogContent data-one-type-scale="16-14-12">

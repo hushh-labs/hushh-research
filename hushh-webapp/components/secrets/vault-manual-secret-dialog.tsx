@@ -281,7 +281,7 @@ function SecretEditor({ open, initial, busy = false, onOpenChange, onSave }: Dia
               disabled={!canSave}
               data-testid="vault-secret-save-button"
             >
-              {busy ? "Saving…" : "Save to Vault"}
+              {busy ? "Saving" : "Save to Vault"}
             </Button>
           </DialogFooter>
         </form>

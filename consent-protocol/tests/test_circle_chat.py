@@ -888,6 +888,10 @@ def test_membership_history_images_retries_read_and_erasure(chat_db):
     latest = service.send("alice", circle, _payload(service, circle))
     assert [m["id"] for m in service.messages("bob", circle)["items"]] == [latest["id"]]
     with chat_db.engine.begin() as conn:
+        # Account deletion removes owned circles before the profile. Deleting only the
+        # profile leaves the order to constraint trigger names, which changes when
+        # their numbers gain a digit.
+        conn.execute(text("DELETE FROM one_location_circles WHERE owner_user_id='alice'"))
         conn.execute(text("DELETE FROM actor_profiles WHERE user_id='alice'"))
         assert conn.execute(text("SELECT count(*) FROM circle_chat_messages")).scalar() == 0
         assert conn.execute(text("SELECT count(*) FROM circle_chat_recipients")).scalar() == 0

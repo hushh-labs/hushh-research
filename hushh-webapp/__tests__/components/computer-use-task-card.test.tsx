@@ -157,7 +157,7 @@ it("keeps running and needs_owner Browser work in background mode until explicit
       <WorkspaceSplitPaneDock />
     </WorkspaceSplitPaneProvider>,
   );
-  expect(await screen.findByText("Waiting for current background work to finish…")).toBeVisible();
+  expect(await screen.findByText("Waiting for current background work to finish")).toBeVisible();
   expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
   expect(api.watchFrames).not.toHaveBeenCalled();
@@ -1253,7 +1253,7 @@ it("waits for the first browser status on return and offers retry only after an 
   const view = render(<ComputerUseTaskCard binding={binding} transport={api} />);
   try {
     expect(api.read).not.toHaveBeenCalled();
-    expect(screen.getByText("Checking browser availability…")).toBeVisible();
+    expect(screen.getByText("Checking browser availability")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
     hidden.mockReturnValue(false);
     fireEvent(document, new Event("visibilitychange"));

@@ -236,7 +236,7 @@ describe("Around you", () => {
     mockDiscover.mockReturnValue(new Promise(() => {}));
     locationState.snapshot = { latitude: 47.68, longitude: -122.20 };
     const { container } = render(<NearbyAroundYou />);
-    expect(await screen.findByText("Finding nearby records…")).toBeVisible();
+    expect(await screen.findByText("Finding nearby records")).toBeVisible();
     expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
   });
 

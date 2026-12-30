@@ -194,20 +194,25 @@ describe("web system-notification click bridge", () => {
     expect(buildNotificationTapTarget(data)).toBe("/one/feed");
   });
 
-  it("opens the named conversation for a One replied push, never its deep_link", () => {
-    const conversationId = "0b1f6c1e-3d4a-4c8b-9a51-6f2e7d8c9b0a";
-    expect(
-      buildNotificationTapTarget({
-        type: "one_reply",
-        conversation_id: conversationId,
-        deep_link: "/one/profile?ignored=true",
-        request_url: "https://example.com/ignored",
-      }),
-    ).toBe(`/?conversation=${conversationId}`);
-    // A malformed id opens chat without selecting anything rather than Feed or a forged route.
-    expect(
-      buildNotificationTapTarget({ type: "one_reply", conversation_id: "../one/profile?x=1" }),
-    ).toBe("/");
+  it("opens the named conversation for a One replied push (UUID and 32-hex), never its deep_link or malformed ids", () => {
+    const uuidId = "0b1f6c1e-3d4a-4c8b-9a51-6f2e7d8c9b0a";
+    const hex32Id = "0b1f6c1e3d4a4c8b9a516f2e7d8c9b0a";
+    for (const conversationId of [uuidId, hex32Id]) {
+      expect(
+        buildNotificationTapTarget({
+          type: "one_reply",
+          conversation_id: conversationId,
+          deep_link: "/one/profile?ignored=true",
+          request_url: "https://example.com/ignored",
+        }),
+      ).toBe(`/?conversation=${conversationId}`);
+    }
+    // A malformed or non-durable id opens chat without selecting anything rather than Feed or a forged route.
+    for (const invalid of ["../one/profile?x=1", "not-a-valid-conversation", "1234", "g".repeat(32)]) {
+      expect(
+        buildNotificationTapTarget({ type: "one_reply", conversation_id: invalid }),
+      ).toBe("/");
+    }
   });
 
   it("opens the asking chat for an answered information request, never its deep_link", () => {

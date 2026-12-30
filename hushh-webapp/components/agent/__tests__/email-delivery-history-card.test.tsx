@@ -123,7 +123,7 @@ describe("EmailDeliveryHistoryCard", () => {
       />,
     );
     fireEvent.click(screen.getByText("Mail activity"));
-    const waiting = screen.getByRole("button", { name: "Waiting for Google…" });
+    const waiting = screen.getByRole("button", { name: "Waiting for Google" });
     expect(waiting).toBeDisabled();
     fireEvent.click(waiting);
     expect(onEnableGmailSend).not.toHaveBeenCalled();

@@ -48,7 +48,7 @@ function DayBlocks({ column, day, zone, y, onExpand }: { onExpand: () => void; c
     </button>;
     return <span key={`${block.start}:${block.end}:${block.title}`} className={styles.busy} title={`${block.title} · ${compactRange(block, zone)}`} data-event-title={block.title} data-short={lines < 2 || undefined}
       style={{ top, height }}>
-      <b style={{ WebkitLineClamp: Math.max(1, lines) }}>{block.title}</b>
+      <b>{block.title}</b>
       {lines > 1 ? <small>{compactRange(block, zone)}</small> : null}
     </span>;
   });

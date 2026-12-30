@@ -915,9 +915,10 @@ export function ConsentNotificationProvider({
           id: toastKey,
           duration: Infinity,
           dismissible: false,
+          closeButton: false,
           position: "top-center",
           className:
-            "one-location-emergency-toast !border-red-500 !bg-red-600 !text-white !shadow-xl !shadow-red-950/25",
+            "one-location-emergency-toast !border-red-500 !bg-red-600 !text-white !shadow-xl !shadow-red-950/25 [&_[data-close-button]]:!hidden",
         },
       );
       return sounded;
@@ -1368,7 +1369,7 @@ export function ConsentNotificationProvider({
             persisted,
           );
           console.info(
-            "[NotificationProvider] Revalidating FCM delivery state after restore...",
+            "[NotificationProvider] Revalidating FCM delivery state after restore",
           );
         }
       }

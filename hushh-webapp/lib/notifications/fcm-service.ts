@@ -8,7 +8,7 @@ import { calendarFollowupNotificationTapTarget } from "@/lib/calendar/calendar-f
 import { ApiService } from "@/lib/services/api-service";
 import { ROUTES } from "@/lib/navigation/routes";
 import { scheduledRunNotificationTarget } from "@/lib/navigation/scheduled-run-link";
-import { isAgentConversationId } from "@/lib/agent/agent-chat-turn-watch";
+import { isDurableAgentConversationId } from "@/lib/agent/agent-chat-turn-watch";
 import { feedAttentionTapTarget } from "@/lib/agent/feed-attention";
 import {
   buildConsentCenterHref,
@@ -207,7 +207,7 @@ export function oneReplyNotificationTapTarget(
     .toLowerCase();
   if (type !== "one_reply") return null;
   const conversationId = String(data?.conversation_id || "").trim();
-  if (!isAgentConversationId(conversationId)) return ROUTES.HOME;
+  if (!isDurableAgentConversationId(conversationId)) return ROUTES.HOME;
   return `${ROUTES.HOME}?${new URLSearchParams({ conversation: conversationId }).toString()}`;
 }
 

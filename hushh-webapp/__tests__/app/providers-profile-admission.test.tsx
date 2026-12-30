@@ -102,12 +102,14 @@ vi.doMock("next/navigation", () => ({
   },
   useRouter: () => router,
 }));
+vi.doMock("@/hooks/use-identity-verification-status", () => ({ useIdentityVerificationStatus: () => ({ status: null }) }));
 vi.doMock("@/components/profile/profile-workspace-page", () => ({
   ProfilePage: ({ paneLocation }: { paneLocation: ProfilePaneLocation }) => <div>{
     paneLocation.panel === "account" ? "Protected Account pane" : `Profile body: ${paneLocation.panel ?? "root"}`
   }</div>,
 }));
-vi.doMock("@/lib/navigation/use-deep-link-return", () => ({ useDeepLinkReturn: () => {} }));
+const addListener = vi.fn(async (_event: string, _listener: (event: { url: string }) => void) => ({ remove: vi.fn() }));
+vi.doMock("@capacitor/app", () => ({ App: { addListener, getLaunchUrl: async () => undefined } }));
 vi.doMock("@/lib/navigation/android-back", () => ({ useAndroidBack: () => {} }));
 vi.doMock("@/lib/navigation/use-scroll-reset", () => ({ useScrollReset: () => {} }));
 vi.doMock("@/lib/navigation/web-history-back", () => ({ useWebHistoryBack: () => {} }));
@@ -131,6 +133,67 @@ beforeEach(() => {
   vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { callback(0); return 1; });
 });
 afterEach(() => vi.restoreAllMocks());
+
+it("opens Profile on touch without prewarming and still warms on hover or keyboard focus", async () => {
+  const { OpenProfileAction } = await import("@/components/app-ui/open-profile-action");
+  const cache = await import("@/lib/cache/connector-status-cache");
+  const warm = vi.spyOn(cache, "prewarmPrivateGoogleConnectorStatuses").mockResolvedValue(null);
+  window.history.replaceState(null, "", "/one");
+  vi.mocked(window.requestAnimationFrame).mockImplementation(() => 1);
+  const view = render(<Providers><OpenProfileAction /></Providers>);
+  const trigger = screen.getByRole("button", { name: "Open Profile" });
+  const pointer = (type: string, pointerType: string) => fireEvent(trigger, Object.assign(
+    new MouseEvent(type, { bubbles: true, cancelable: true }), { pointerType, isPrimary: true },
+  ));
+  try {
+    pointer("pointerover", "touch");
+    expect(warm).not.toHaveBeenCalled();
+    expect(screen.queryByText("Profile body: root")).toBeNull();
+    pointer("pointerdown", "touch");
+    expect(screen.getByTestId("profile-pane")).toHaveAttribute("data-state", "open");
+    expect(screen.getByTestId("profile-pane-shell")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close Profile" }));
+    pointer("pointerover", "mouse");
+    expect(warm).toHaveBeenCalledTimes(1);
+    fireEvent.focus(trigger);
+    expect(warm).toHaveBeenCalledTimes(2);
+  } finally {
+    view.unmount();
+  }
+});
+
+it("lets a live native link supersede a tab tap between its two frames", async () => {
+  const { Capacitor } = await import("@capacitor/core");
+  const { requestInternalAppNavigation } = await import("@/lib/utils/browser-navigation");
+  vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+  window.history.replaceState(null, "", "/");
+  router.replace.mockImplementationOnce((href: string) => window.history.replaceState(null, "", href));
+  const view = render(<Providers enableRetainedPrimaryTabs><Home /></Providers>);
+  await act(async () => {
+    await vi.waitFor(() => expect(addListener).toHaveBeenCalledWith("appUrlOpen", expect.any(Function)));
+  });
+  const open = addListener.mock.calls.find(([event]) => event === "appUrlOpen")![1];
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.mocked(window.requestAnimationFrame).mockImplementation(callback => {
+    frames.set(++id, callback);
+    return id;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(key => { frames.delete(key); });
+  const advance = () => act(() => {
+    for (const [key, callback] of [...frames]) if (frames.delete(key)) callback(performance.now());
+  });
+  act(() => { requestInternalAppNavigation({ href: "/one/connect", source: "tap", transitionMode: "contextual" }); });
+  advance();
+  expect(window.location.pathname).toBe("/");
+  expect(frames.size).toBeGreaterThan(0);
+  const path = "/one/feed?view=history#recent";
+  act(() => open({ url: "https://one.hussh.si" + path }));
+  expect(router.replace).toHaveBeenCalledWith(path);
+  advance();
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe(path);
+  view.unmount();
+});
 
 it("replaces the covered shell once while retaining the route through an interface change", async () => {
   const view = render(<Providers><div>Retained route</div></Providers>);

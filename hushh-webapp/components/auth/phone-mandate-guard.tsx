@@ -328,7 +328,7 @@ function AccountPhoneMandateGuard({
   }, [currentRoute, pathname, router, shouldRedirect]);
 
   if (loading) {
-    return <HushhLoader stage="session" label="Checking session..." />;
+    return <HushhLoader stage="session" label="Checking session" />;
   }
 
   if (sessionVerificationRequired || (user && !applicationOwnerId)) {
@@ -360,12 +360,12 @@ function AccountPhoneMandateGuard({
   // instead; once the host is known the normal mandate policy applies.
   if (!hostnameResolved ||
       (!setupResolved && hasVault !== true && (hasVault === null || backendPhoneVerified === null))) {
-    return <HushhLoader stage="phone" label="Checking phone requirement..." />;
+    return <HushhLoader stage="phone" label="Checking phone requirement" />;
   }
 
   if (shouldRedirect && !isPhoneMandatePath(pathname)) {
     return (
-      <HushhLoader stage="phone" label="Opening phone verification..." holdThroughNavigation />
+      <HushhLoader stage="phone" label="Opening phone verification" holdThroughNavigation />
     );
   }
 

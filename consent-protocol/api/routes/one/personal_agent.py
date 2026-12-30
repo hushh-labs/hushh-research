@@ -18,7 +18,11 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from api.middleware import require_firebase_auth, require_vault_owner_token
+from api.middleware import (
+    require_firebase_auth,
+    require_firebase_auth_read_only,
+    require_vault_owner_token,
+)
 from api.middlewares.rate_limit import RateLimits, limiter
 from api.routes.one import personal_agent_direct_ingress as direct_ingress
 from api.routes.one.personal_agent_cloud import (
@@ -511,19 +515,10 @@ async def resolve_personal_agent_status(
     user_id: str,
     registry: Optional[PersonalAgentRegistryRepo] = None,
 ) -> dict:
-    """The caller's own personal-agent state — honest even while the feature is off.
+    """Observe the owner's placement without initiating setup or repair.
 
-    Deliberately NOT flag-gated and never 404: an Apple-grade product meets the
-    customer honestly rather than in silence. Reads only the user's OWN row.
-
-    ``state`` is one of ``reserved | provisioning | connecting | active | failed``,
-    mapped from ``personal_agent_registry.status`` by
-    :data:`_STATE_BY_REGISTRY_STATUS` (see that map for which of those the backend
-    can actually produce today). ``reserved`` is both a real state — their sovereign
-    agent identity is reserved and ready to activate — and the fail-safe: a registry
-    read error, a missing row, and a status this build does not recognise all report
-    ``reserved`` rather than an error or a raw DB value. That is deliberate. The home
-    must never break, and it must never over-claim.
+    A missing or unreadable row yields "none". Unknown recorded statuses
+    fall back to "reserved". Keep read failure distinct for hosting resolution.
     """
     repo = registry or PersonalAgentRegistryRepo()
     row = None
@@ -538,49 +533,7 @@ async def resolve_personal_agent_status(
             _diagnostic_detail(exc),
         )
 
-    if registry_read_ok:
-        try:
-            from hushh_mcp.services.pooled_sandbox_cutover import (  # noqa: PLC0415
-                ensure_pooled_sandbox_placement,
-                sandbox_pool_cutover_enabled,
-            )
-
-            if sandbox_pool_cutover_enabled():
-                phone_verified = row is not None
-                if not phone_verified:
-                    identities = await ActorIdentityService().get_many([user_id])
-                    identity = identities.get(user_id) or {}
-                    phone_verified = identity.get("phone_verified") is True
-                if phone_verified:
-                    if registry is None:
-                        from hushh_mcp.services.owner_hosting_choice import (  # noqa: PLC0415
-                            write_cloud_setup_marker,
-                        )
-
-                        row = await ensure_pooled_sandbox_placement(
-                            user_id=user_id,
-                            existing_row=row,
-                            registry=repo,
-                            cloud_marker_writer=write_cloud_setup_marker,
-                        )
-                    else:
-                        row = await ensure_pooled_sandbox_placement(
-                            user_id=user_id,
-                            existing_row=row,
-                            registry=repo,
-                        )
-        except Exception as exc:  # fail safe: keep status endpoint responsive
-            logger.warning(
-                "personal_agent.pooled_cutover_failed err=%s detail=%s",
-                type(exc).__name__,
-                _diagnostic_detail(exc),
-            )
-
     status = str((row or {}).get("status") or "").strip()
-
-    # Eligible first-use placement above may establish a guarded standing grant.
-    # Polling never reapproves revoked access or collects a connecting pod's key.
-    # The heartbeat and reconcile worker own the latter handshake.
 
     # Nothing else in the system watches a row parked in `connecting`. The retry sweep
     # deliberately excludes it (re-provisioning would replace a running service --
@@ -705,7 +658,7 @@ async def resolve_personal_agent_status(
 
 @router.get("/status")
 async def personal_agent_status_route(
-    user_id: str = Depends(require_firebase_auth),
+    user_id: str = Depends(require_firebase_auth_read_only),
 ) -> dict:
     """The caller's own personal-agent state. Thin shell over the testable core."""
     return await resolve_personal_agent_status(user_id=user_id)

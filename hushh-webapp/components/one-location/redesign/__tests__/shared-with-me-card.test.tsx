@@ -138,7 +138,7 @@ describe("SharedWithMeCard view status", () => {
       />,
     );
 
-    expect(screen.getByText("Waiting for their first update…")).toBeTruthy();
+    expect(screen.getByText("Waiting for their first update")).toBeTruthy();
     expect(
       screen.queryByText("Waiting for Trusted A's first update."),
     ).toBeNull();

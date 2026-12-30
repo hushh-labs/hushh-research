@@ -17,7 +17,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Globe,
+  UsersRound,
   Loader2,
   RefreshCw,
   MoreHorizontal,
@@ -210,6 +210,14 @@ import {
 } from "./connect-surface-layout";
 
 type ConnectTab = "people" | "advisors" | "nearby";
+let lastConnectTab: {
+  authGeneration: number;
+  unlockGeneration: number;
+  surface: ConnectSurface;
+  view: "connections" | "discover";
+  directory: ConnectTab;
+} | null = null;
+
 type DirectoryNavigationSnapshot = {
   query: string; tab: ConnectTab; searchFilter: DirectorySearchFilterMode; people: DirectoryPerson[];
   page: number; hasMore: boolean; scrollTop: number;
@@ -292,7 +300,7 @@ export function writeStoredConnectSearchQuery(query: string): void {
  * Held by e2e/connect-sticky-header.layout.spec.ts.
  */
 const CONNECT_STICKY_HEADER_CLASSNAME =
-  "flex w-full flex-col gap-2.5";
+  "flex w-full flex-col gap-2.5 bg-background pb-2";
 
 /**
  * Search bar pinned directly beneath the unified Connect switcher inside the
@@ -786,7 +794,9 @@ export default function ConnectPageClient() {
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
   const authGeneration = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, getAuthSessionGeneration);
   const unlockGeneration = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, snapshotVaultUnlockGeneration);
-  const locked = vault?.isVaultUnlocked === false || !userId || !snapshotValidatedAuthSessionOwner();
+  const validatedOwner = snapshotValidatedAuthSessionOwner();
+  const locked = vault?.isVaultUnlocked === false || !userId || !validatedOwner;
+  const rememberTab = !locked && validatedOwner.userId === userId;
   const router = useRouter();
 
   const searchParams = useSearchParams();
@@ -817,7 +827,11 @@ export default function ConnectPageClient() {
   const routeSurface: ConnectSurface = readConnectSurface(
     searchParams.get(CONNECT_SURFACE_PARAM),
   );
-  const [surface, setSurface] = useState<ConnectSurface>(routeSurface);
+  // OwnTabAddress drops the query while Connect is retained offscreen.
+  const bareEntry = !mutualSource;
+  const remembered = bareEntry && rememberTab && lastConnectTab?.authGeneration === authGeneration &&
+    lastConnectTab.unlockGeneration === unlockGeneration ? lastConnectTab : null;
+  const [surface, setSurface] = useState<ConnectSurface>(remembered?.surface ?? routeSurface);
   const [batchPrivacyDetailsOpen, setBatchPrivacyDetailsOpen] = useState(false);
   const requestedSurfaceRef = useRef<ConnectSurface | null>(null);
   const requestedSurfaceTimerRef = useRef<number | null>(null);
@@ -837,8 +851,8 @@ export default function ConnectPageClient() {
       window.clearTimeout(requestedSurfaceTimerRef.current);
       requestedSurfaceTimerRef.current = null;
     }
-    setSurface(routeSurface);
-  }, [routeSurface]);
+    if (!bareEntry) setSurface(routeSurface);
+  }, [bareEntry, routeSurface]);
   useEffect(() => () => {
     if (requestedSurfaceTimerRef.current !== null) {
       window.clearTimeout(requestedSurfaceTimerRef.current);
@@ -866,7 +880,9 @@ export default function ConnectPageClient() {
       ))
       ? "discover"
       : "connections";
-  const [connectionView, setConnectionView] = useState(connectionEntryView);
+  const [connectionView, setConnectionView] = useState<"connections" | "discover">(
+    remembered?.view ?? connectionEntryView,
+  );
   const [circleSearchHost, setCircleSearchHost] = useState<HTMLDivElement | null>(null);
   const [circleSearchActive, setCircleSearchActive] = useState(false);
   const circleFlowId = searchParams.get(CONNECT_CIRCLE_ID_PARAM) ?? "";
@@ -903,7 +919,9 @@ export default function ConnectPageClient() {
 
   const directoryEntry = searchParams.get(CONNECT_DIRECTORY_PARAM);
   const entryDirectory: ConnectTab = directoryEntry === "advisors" || directoryEntry === "nearby" ? directoryEntry : "people";
-  const [tab, setTab] = useState<ConnectTab>(directoryEntry ? entryDirectory : directoryMemory?.tab ?? "people");
+  const [tab, setTab] = useState<ConnectTab>(
+    bareEntry ? remembered?.directory ?? "people" : directoryEntry ? entryDirectory : directoryMemory?.tab ?? "people",
+  );
   useEffect(() => { if (directoryEntry) setTab(entryDirectory); }, [directoryEntry, entryDirectory]);
   const [connectionsSearchDraft, setConnectionsSearchDraft] = useState({ ownerId: userId, query: connectionEntryView === "connections" ? searchQueryParam.slice(0, CONNECT_SEARCH_MAX_LENGTH) : "" });
   const connectionsQuery = connectionsSearchDraft.ownerId === userId ? connectionsSearchDraft.query : "";
@@ -915,9 +933,9 @@ export default function ConnectPageClient() {
   const debouncedConnectionsDraft = useDebouncedValue(connectionsSearchDraft, 300);
   const debouncedConnectionsQuery = debouncedConnectionsDraft.ownerId === userId ? debouncedConnectionsDraft.query : "";
   useEffect(() => {
-    setConnectionView(connectionEntryView);
+    if (!bareEntry) setConnectionView(connectionEntryView);
     setConnectionsQuery(connectionEntryView === "connections" ? searchQueryParam : "");
-  }, [connectionEntryView, searchQueryParam, setConnectionsQuery, userId]);
+  }, [bareEntry, connectionEntryView, searchQueryParam, setConnectionsQuery, userId]);
   /**
    * What the Circles tab is doing, reported up.
    *
@@ -1012,7 +1030,12 @@ export default function ConnectPageClient() {
   const listScope = JSON.stringify([userId, authGeneration, unlockGeneration, locked]);
   const [listSession, setListSession] = useState(listScope);
   const sessionChanged = listSession !== listScope;
-  if (sessionChanged) setListSession(listScope);
+  if (sessionChanged) {
+    setListSession(listScope);
+    setSurface(routeSurface);
+    setConnectionView(connectionEntryView);
+    setTab(entryDirectory);
+  }
   const peopleCountRef = useRef(people.length);
   peopleCountRef.current = people.length;
   // When the directory was last read, for any reason. Passive triggers (focus,
@@ -1091,6 +1114,12 @@ export default function ConnectPageClient() {
   const directoryRetryAttemptRef = useRef(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const tabActive = useRetainedTabActive();
+  useLayoutEffect(() => {
+    if (!tabActive) return;
+    lastConnectTab = !rememberTab || authGeneration === null ? null : {
+      authGeneration, unlockGeneration, surface, view: connectionView, directory: tab,
+    };
+  }, [tabActive, rememberTab, authGeneration, unlockGeneration, surface, connectionView, tab]);
   const [pendingRemoveTarget, setPendingRemoveTarget] = useState<{ ownerId: string; generation: number; connection: ConnectionSummaryEntry } | null>(null);
   if (!tabActive && pendingRemoveTarget) setPendingRemoveTarget(null);
   const requestRemoval = useCallback((connection: ConnectionSummaryEntry) => {
@@ -1994,6 +2023,10 @@ export default function ConnectPageClient() {
 
   const selectSurface = useCallback(
     (next: ConnectSurface) => {
+      if (bareEntry && next === "all" && !requestedSurfaceRef.current) {
+        setSurface(next);
+        return;
+      }
       const committedSurface = requestedSurfaceRef.current ?? routeSurface;
       // Selection changes at swipe snap, before the route commit. A late
       // reverse swipe must supersede the prior request even when the visible
@@ -2045,7 +2078,7 @@ export default function ConnectPageClient() {
         beginRouteTransition(href, () => router.push(href, { scroll: false }), "programmatic", "contextual");
       }
     },
-    [routeSurface, router, searchParams, surface],
+    [bareEntry, routeSurface, router, searchParams, surface],
   );
 
   const loadNextDirectoryBatch = useCallback(() => {
@@ -2837,6 +2870,9 @@ export default function ConnectPageClient() {
     });
   }, [connectionSearch.active, connectionSearch.items, connections]);
   const pendingRemoveConnection = pendingRemoveTarget?.ownerId === userId && pendingRemoveTarget?.generation === batchDraftGenerationRef.current ? pendingRemoveTarget.connection : null;
+  const removeDescription = pendingRemoveConnection
+    ? `Remove ${connectPersonName(pendingRemoveConnection, "this person")} from your connections? Information sharing stays active until it expires unless you stop it in Access`
+    : "";
   // Loaded, nothing to show, nothing failed: a new person with no network yet.
   const connectionsEmptyForNewPerson = connectionsLoaded && !connectionsRefreshError && !connectionsRefreshingFirstPage &&
     !connectionSearch.active && !connectionSearch.loading && !isAdvisorTab &&
@@ -3948,83 +3984,6 @@ export default function ConnectPageClient() {
                         tabSet={unifiedConnectTabSet}
                         onValueChange={handleUnifiedConnectTab}
                       />
-                      <div hidden={activeUnifiedConnectTab !== "connections"}>
-                        {connectionsEmptyForNewPerson ? (
-                          <ConnectSearchField
-                            label={CONNECT_SEARCH_PLACEHOLDER}
-                            placeholder={CONNECT_SEARCH_PLACEHOLDER}
-                            value={query}
-                            onChange={(value) => {
-                              setSearchFilterMode("all");
-                              setQuery(value);
-                            }}
-                            onSubmit={setDirectoryQuery}
-                          />
-                        ) : (
-                          <ConnectSearchField
-                            label="Search my connections by name or mail"
-                            placeholder="Search your connections"
-                            value={connectionsQuery}
-                            onChange={setConnectionsQuery}
-                          />
-                        )}
-                      </div>
-                      {/* Activity detaches refs when Connect hides. Only own a portal
-                          while the Circles field can actually use it. */}
-                      {activeUnifiedConnectTab === "circles" && vaultOwnerToken && !circleBody ? (
-                        <div ref={setCircleSearchHost} />
-                      ) : null}
-                      <div
-                        data-testid="connect-search-row"
-                        data-top-chrome-collapse-consumer=""
-                        hidden={activeUnifiedConnectTab !== "discover" || tab === "nearby"}
-                        aria-hidden={
-                          (activeUnifiedConnectTab !== "discover" || tab === "nearby") || undefined
-                        }
-                        inert={activeUnifiedConnectTab !== "discover" || tab === "nearby"}
-                        className={cn(
-                          CONNECT_STICKY_SEARCH_CLASSNAME,
-                          activeUnifiedConnectTab === "discover" && tab !== "nearby"
-                            ? "block"
-                            : "hidden",
-                        )}
-                      >
-                          <ConnectSearchField
-                            inputRef={searchInputRef}
-                            label="Search people"
-                            voiceControlId="one-connect-search"
-                            value={query}
-                            onChange={setQuery}
-                            onSubmit={setDirectoryQuery}
-                            placeholder={
-                              searchFilterMode === "name"
-                                ? "Search by name"
-                                : searchFilterMode === "mail"
-                                  ? "Search by mail"
-                                  : CONNECT_SEARCH_PLACEHOLDER
-                            }
-                          />
-                          <div role="group" aria-label="Filter people search" className="mt-2">
-                            <FilterChipRow className={styles.filters}>
-                              {([
-                                { id: "all", label: "All" },
-                                { id: "name", label: "Name" },
-                                { id: "mail", label: "Mail" },
-                              ] as const).map(option => (
-                                <FilterChip
-                                  key={option.id}
-                                  active={searchFilterMode === option.id}
-                                  onClick={() => {
-                                    setSearchFilterMode(option.id);
-                                    setDirectoryQuery(draftDirectoryQuery);
-                                  }}
-                                >
-                                  {option.label}
-                                </FilterChip>
-                              ))}
-                            </FilterChipRow>
-                          </div>
-                        </div>
                     </div>
                   </TopBarRouteExtension>
 
@@ -4052,19 +4011,40 @@ export default function ConnectPageClient() {
                       aria-label={connectionsHeadingLabel}
                       className={CONNECT_SWIPE_PANE_INSET_CLASSNAME}
                     >
-                      {(incomingRequests.length > 0 || outgoingRequests.length > 0) && !connectionSearch.active ? (
+                      <div className="mb-3">
+                        {connectionsEmptyForNewPerson ? (
+                          <ConnectSearchField
+                            label={CONNECT_SEARCH_PLACEHOLDER}
+                            placeholder={CONNECT_SEARCH_PLACEHOLDER}
+                            value={query}
+                            onChange={(value) => {
+                              setSearchFilterMode("all");
+                              setQuery(value);
+                            }}
+                            onSubmit={setDirectoryQuery}
+                          />
+                        ) : (
+                          <ConnectSearchField
+                            label="Search my connections by name or mail"
+                            placeholder="Search your connections"
+                            value={connectionsQuery}
+                            onChange={setConnectionsQuery}
+                          />
+                        )}
+                      </div>
+                      {incomingRequests.length > 0 && !connectionSearch.active ? (
                         <SettingsGroup
                           className="mb-5 bg-transparent"
                           titleControl={
                             <span className={styles.listMeta}>
-                              Pending requests ({incomingRequests.length + outgoingRequests.length})
+                              Requests ({incomingRequests.length})
                             </span>
                           }
                           separatorInset={false}
                           headingClassName="items-center !mt-0 !mb-1 !px-0"
                           shellClassName="!overflow-visible !rounded-none !border-0 !bg-transparent !shadow-none"
                           contentClassName="!divide-y-0"
-                          testId="connect-pending-requests-group"
+                          testId="connect-incoming-requests-group"
                         >
                           {incomingRequests.map((req) => {
                             const reqName = connectPersonName(
@@ -4124,48 +4104,6 @@ export default function ConnectPageClient() {
                               />
                             );
                           })}
-                          {outgoingRequests.map((req) => {
-                            const reqName = connectPersonName(
-                              {
-                                displayName: req.counterpartDisplayName,
-                              },
-                              "Connection",
-                            );
-                            return (
-                              <ConnectPersonRow
-                                key={`outgoing-${req.id}`}
-                                leading={
-                                  <ConnectionPersonAvatar
-                                    size="compact"
-                                    className="!size-9"
-                                    fallbackClassName={cn("text-[11px] font-semibold text-white", connectionAvatarTone(req.counterpartUserId ?? req.id))}
-                                    photoUrl={req.counterpartPhotoUrl ?? null}
-                                    label={reqName}
-                                  />
-                                }
-                                title={reqName}
-                                description="Request sent"
-                                voiceLabel={reqName}
-                                trailing={
-                                  <Button
-                                    type="button"
-                                    variant="plain"
-                                    size="compact"
-                                    data-profile-role="action"
-                                    data-relationship="pending_outgoing"
-                                    className={CONNECT_ROW_ACTION_CLASSNAME}
-                                    disabled={pendingActionId === req.id}
-                                    onClick={() => void handleCancelPendingOutgoing(req)}
-                                    data-testid={`connect-cancel-outgoing-${req.id}`}
-                                  >
-                                    <span data-slot="connect-row-action-pill" className={CONNECT_ROW_ACTION_PILL_CLASSNAME}>
-                                      Cancel
-                                    </span>
-                                  </Button>
-                                }
-                              />
-                            );
-                          })}
                         </SettingsGroup>
                       ) : null}
                       <SettingsGroup
@@ -4194,8 +4132,8 @@ export default function ConnectPageClient() {
                                 onClick={(event) => openPersonProfilePreview({ networkList: "discovery" }, event.currentTarget)}
                                 className="min-h-11"
                               >
-                                <Globe aria-hidden="true" className="mr-1.5 size-4 shrink-0" />
-                                Explore
+                                <UsersRound aria-hidden="true" className="mr-1.5 size-4 shrink-0" />
+                                Explore Network
                               </Button>
                             ) : null}
                             <Button type="button" variant="plain" size="compact"
@@ -4252,7 +4190,7 @@ export default function ConnectPageClient() {
                                     aria-busy={contactSync.syncing}
                                     onClick={() => void contactSync.sync()}>
                                     <ContactsBookIcon aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
-                                    {contactSync.syncing ? "Syncing\u2026" : "Sync contacts"}
+                                    {contactSync.syncing ? "Syncing" : "Sync contacts"}
                                   </Button>
                                 ) : null}
                                 {canInviteToOne ? (
@@ -4286,7 +4224,7 @@ export default function ConnectPageClient() {
                                   headingClassName={cn(CONNECT_SECTION_HEADING_CLASSNAME, "mb-1")}
                                   separatorInset
                                 >
-                                  <SettingsRow title="Finding people…" density="compact" disabled />
+                                  <SettingsRow title="Finding people" density="compact" disabled />
                                 </SettingsGroup>
                               ) : isShortDirectoryQuery ? (
                                 <SettingsGroup
@@ -4334,7 +4272,7 @@ export default function ConnectPageClient() {
                                             disabled={directoryPreview || cta.disabled || busyId === person.userId}
                                             onClick={() => void handleConnect(person)}
                                           >
-                                            {busyId === person.userId ? "Sending…" : cta.label}
+                                            {busyId === person.userId ? "Sending" : cta.label}
                                           </Button>
                                         }
                                       />
@@ -4382,7 +4320,7 @@ export default function ConnectPageClient() {
                                                     disabled={directoryPreview || cta.disabled || busyId === person.userId}
                                                     onClick={() => void handleConnect(person)}
                                                   >
-                                                    {busyId === person.userId ? "Sending…" : cta.label}
+                                                    {busyId === person.userId ? "Sending" : cta.label}
                                                   </Button>
                                                 }
                                               />
@@ -4467,7 +4405,7 @@ export default function ConnectPageClient() {
                                           disabled={directoryPreview || cta.disabled || busyId === person.userId}
                                           onClick={() => void handleConnect(person)}
                                         >
-                                          {busyId === person.userId ? "Sending…" : cta.label}
+                                          {busyId === person.userId ? "Sending" : cta.label}
                                         </Button>
                                       }
                                     />
@@ -4544,10 +4482,68 @@ export default function ConnectPageClient() {
                             onClick={() => void (connectionSearch.active ? connectionSearch.loadMore() : handleLoadMoreConnections())}
                           >
                             {connectionsLoadingMore || connectionSearch.loading
-                              ? "Loading…"
+                              ? <span role="status">Loading</span>
                               : "Load more connections"}
                           </Button>
                         </div>
+                      ) : null}
+                      {outgoingRequests.length > 0 && !connectionSearch.active ? (
+                        <SettingsGroup
+                          className="mt-6 bg-transparent"
+                          titleControl={
+                            <span className={styles.listMeta}>
+                              Pending requests ({outgoingRequests.length})
+                            </span>
+                          }
+                          separatorInset={false}
+                          headingClassName="items-center !mt-0 !mb-1 !px-0"
+                          shellClassName="!overflow-visible !rounded-none !border-0 !bg-transparent !shadow-none"
+                          contentClassName="!divide-y-0"
+                          testId="connect-pending-requests-group"
+                        >
+                          {outgoingRequests.map((req) => {
+                            const reqName = connectPersonName(
+                              {
+                                displayName: req.counterpartDisplayName,
+                              },
+                              "Connection",
+                            );
+                            return (
+                              <ConnectPersonRow
+                                key={`outgoing-${req.id}`}
+                                leading={
+                                  <ConnectionPersonAvatar
+                                    size="compact"
+                                    className="!size-9"
+                                    fallbackClassName={cn("text-[11px] font-semibold text-white", connectionAvatarTone(req.counterpartUserId ?? req.id))}
+                                    photoUrl={req.counterpartPhotoUrl ?? null}
+                                    label={reqName}
+                                  />
+                                }
+                                title={reqName}
+                                description="Request sent"
+                                voiceLabel={reqName}
+                                trailing={
+                                  <Button
+                                    type="button"
+                                    variant="plain"
+                                    size="compact"
+                                    data-profile-role="action"
+                                    data-relationship="pending_outgoing"
+                                    className={CONNECT_ROW_ACTION_CLASSNAME}
+                                    disabled={pendingActionId === req.id}
+                                    onClick={() => void handleCancelPendingOutgoing(req)}
+                                    data-testid={`connect-cancel-outgoing-${req.id}`}
+                                  >
+                                    <span data-slot="connect-row-action-pill" className={CONNECT_ROW_ACTION_PILL_CLASSNAME}>
+                                      Cancel
+                                    </span>
+                                  </Button>
+                                }
+                              />
+                            );
+                          })}
+                        </SettingsGroup>
                       ) : null}
                     </div>
                     <div
@@ -4557,6 +4553,53 @@ export default function ConnectPageClient() {
                       aria-label="Find people"
                       className={CONNECT_SWIPE_PANE_INSET_CLASSNAME}
                     >
+                      <div
+                        data-testid="connect-search-row"
+                        hidden={tab === "nearby"}
+                        aria-hidden={tab === "nearby" || undefined}
+                        inert={tab === "nearby"}
+                        className={cn(
+                          CONNECT_STICKY_SEARCH_CLASSNAME,
+                          "mb-3",
+                          tab !== "nearby" ? "block" : "hidden",
+                        )}
+                      >
+                        <ConnectSearchField
+                          inputRef={searchInputRef}
+                          label="Search people"
+                          voiceControlId="one-connect-search"
+                          value={query}
+                          onChange={setQuery}
+                          onSubmit={setDirectoryQuery}
+                          placeholder={
+                            searchFilterMode === "name"
+                              ? "Search by name"
+                              : searchFilterMode === "mail"
+                                ? "Search by mail"
+                                : CONNECT_SEARCH_PLACEHOLDER
+                          }
+                        />
+                        <div role="group" aria-label="Filter people search" className="mt-1.5">
+                          <FilterChipRow className={styles.filters}>
+                            {([
+                              { id: "all", label: "All" },
+                              { id: "name", label: "Name" },
+                              { id: "mail", label: "Mail" },
+                            ] as const).map(option => (
+                              <FilterChip
+                                key={option.id}
+                                active={searchFilterMode === option.id}
+                                onClick={() => {
+                                  setSearchFilterMode(option.id);
+                                  setDirectoryQuery(draftDirectoryQuery);
+                                }}
+                              >
+                                {option.label}
+                              </FilterChip>
+                            ))}
+                          </FilterChipRow>
+                        </div>
+                      </div>
                           {tab === "nearby" ? <div className="space-y-3"><div>{directorySelector}</div><NearbyDirectories getIdToken={getIdToken} />{exploreNetworkAction}</div> : (
                             <>
                             <SettingsGroup
@@ -4578,7 +4621,7 @@ export default function ConnectPageClient() {
                               separatorInset
                             >
                               {directoryLoading ? (
-                                <div role="status" aria-label="Finding people…">
+                                <div role="status" aria-label="Finding people">
                                   {Array.from({ length: 4 }, (_, index) => (
                                     <ConnectPersonRowSkeleton key={`directory-placeholder-${index}`} />
                                   ))}
@@ -4666,7 +4709,7 @@ export default function ConnectPageClient() {
                                                         disabled={directoryPreview || cta.disabled || busyId === person.userId}
                                                         onClick={() => void handleConnect(person)}
                                                       >
-                                                        {busyId === person.userId ? "Sending…" : cta.label}
+                                                        {busyId === person.userId ? "Sending" : cta.label}
                                                       </Button>
                                                     }
                                                   />
@@ -4910,7 +4953,7 @@ export default function ConnectPageClient() {
                                           >
                                             <span data-slot="connect-row-action-pill" className={CONNECT_ROW_ACTION_PILL_CLASSNAME}>
                                               {busyId === person.userId
-                                                ? "Sending..."
+                                                ? "Sending"
                                                 : cta.label}
                                             </span>
                                           </Button>
@@ -4938,7 +4981,7 @@ export default function ConnectPageClient() {
                                         aria-hidden="true"
                                       />
                                       <SectionLabel as="span" compact>
-                                        Loading…
+                                        Loading
                                       </SectionLabel>
                                     </span>
                                   ) : (
@@ -4994,6 +5037,11 @@ export default function ConnectPageClient() {
                       data-connect-surface="circles"
                       className={cn(CONNECT_SWIPE_PANE_INSET_CLASSNAME, "space-y-3 sm:space-y-4")}
                     >
+                      {/* Activity detaches refs when Connect hides. Only own a portal
+                          while the Circles field can actually use it. */}
+                      {activeUnifiedConnectTab === "circles" && vaultOwnerToken && !circleBody ? (
+                        <div ref={setCircleSearchHost} />
+                      ) : null}
 
                       {circleBody ?? <ConnectCirclesTab
                         searchHost={circleSearchHost}
@@ -5132,7 +5180,7 @@ export default function ConnectPageClient() {
                 {batchConnectDraft.loadingCatalogs ? (
                   <SettingsGroup title="Connection access" separatorInset>
                     <SettingsRow
-                      title="Checking what they can share…"
+                      title="Checking what they can share"
                       density="compact"
                       disabled
                     />
@@ -5255,9 +5303,9 @@ export default function ConnectPageClient() {
                     onClick={() => void handleConnectMultiple()}
                   >
                     {isConnectingMultiple
-                      ? "Sending…"
+                      ? "Sending"
                       : batchConnectDraft?.loadingCatalogs
-                        ? "Checking…"
+                        ? <span role="status">Checking</span>
                         : "Send requests"}
                   </Button>
                 }
@@ -5290,8 +5338,7 @@ export default function ConnectPageClient() {
             <AlertDialogHeader>
               <AlertDialogTitle>Remove connection</AlertDialogTitle>
               <AlertDialogDescription>
-                Remove {connectPersonName(pendingRemoveConnection ?? {}, "this person")}{" "}
-                from your connections?
+                {removeDescription}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className={cn(styles.actions, "group-data-[size=sm]/alert-dialog-content:grid-cols-1")}>
@@ -5309,7 +5356,7 @@ export default function ConnectPageClient() {
                   className="min-h-11 w-full"
                   data-testid="connect-block-connection-action"
                 >
-                  {blockingConnection ? "Blocking…" : "Block user"}
+                  {blockingConnection ? "Blocking" : "Block user"}
                 </Button>
               ) : null}
               <AlertDialogAction
@@ -5324,7 +5371,7 @@ export default function ConnectPageClient() {
                   }
                 }}
               >
-                {busyId === pendingRemoveId ? "Removing…" : "Remove"}
+                {busyId === pendingRemoveId ? "Removing" : "Remove"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -5418,8 +5465,8 @@ export default function ConnectPageClient() {
   });
   const connectionsModel: NativeConnectModel = {
     ...(pendingRemoveConnection ? { confirmation: {
-      title: "Remove connection", description: `Remove ${connectPersonName(pendingRemoveConnection)} from your connections?`,
-      confirm: { key: `remove-confirm:${pendingRemoveConnection.connectionId}`, label: busyId === pendingRemoveId ? "Removing…" : "Remove", enabled: !busyId, destructive: true, run: () => handleRemove(pendingRemoveConnection) },
+      title: "Remove connection", description: removeDescription,
+      confirm: { key: `remove-confirm:${pendingRemoveConnection.connectionId}`, label: busyId === pendingRemoveId ? "Removing" : "Remove", enabled: !busyId, destructive: true, run: () => handleRemove(pendingRemoveConnection) },
       cancel: () => { if (!busyId) setPendingRemoveTarget(null); },
     } } : {}),
     owner: userId, current: () => connectOwnerRef.current === userId && Boolean(userId),
@@ -5432,9 +5479,9 @@ export default function ConnectPageClient() {
     loading: roster ? (!connectionsLoaded || connectionSearch.loading) : directoryLoading,
     error: roster ? (connectionSearch.error || connectionsRefreshError ? "Could not refresh connections. Your list may be out of date." : null) : error,
     empty: roster ? connectionSearch.active ? "No matches found" : isAdvisorTab ? "No RIAs yet" : "No connections yet" : hasQuery ? isShortDirectoryQuery ? "Type at least 2 characters to search people." : `No one matches "${trimmedQuery}"` : isAdvisorTab ? "No RIAs found" : "No people found",
-    actions: roster ? [{ key: "refresh", label: connectionsRefreshingFirstPage ? "Refreshing…" : "Refresh", enabled: !connectionsRefreshingFirstPage, run: connectionSearch.active ? connectionSearch.retry : handleRefreshConnections }] : [
+    actions: roster ? [{ key: "refresh", label: connectionsRefreshingFirstPage ? "Refreshing" : "Refresh", enabled: !connectionsRefreshingFirstPage, run: connectionSearch.active ? connectionSearch.retry : handleRefreshConnections }] : [
       { key: "explore-network", label: "Explore your network", web: true, run: () => openPersonProfilePreview({ networkList: "discovery" }) },
-      ...(!isAdvisorTab && contactSync.available ? [{ key: "sync", label: contactSync.syncing ? "Syncing…" : "Sync contacts", enabled: !contactSync.syncing, web: true, run: contactSync.sync }] : []),
+      ...(!isAdvisorTab && contactSync.available ? [{ key: "sync", label: contactSync.syncing ? "Syncing" : "Sync contacts", enabled: !contactSync.syncing, web: true, run: contactSync.sync }] : []),
       ...(error && !errorRateLimited ? [{ key: "retry", label: "Try again", enabled: !loading, run: loadNextDirectoryBatch }] : []),
       ...(hasQuery && !isShortDirectoryQuery && !people.length && canInviteToOne ? [{ key: "invite", label: "Invite to One", run: handleInviteToOne }] : []),
     ],

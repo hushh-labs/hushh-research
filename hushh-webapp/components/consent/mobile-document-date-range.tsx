@@ -101,7 +101,7 @@ export function MobileDocumentDateRange({
 
   return (
     <div className="min-w-0 space-y-3 sm:hidden" data-mobile-document-dates>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="flex flex-wrap gap-2">
         {(["start", "end"] as const).map((field) => (
           <button
             key={field}
@@ -112,7 +112,7 @@ export function MobileDocumentDateRange({
             aria-controls="mobile-document-calendar"
             onClick={() => open(field)}
             className={cn(
-              "min-h-14 min-w-0 rounded-[var(--app-input-radius)] border bg-[color:var(--app-secondary-surface)] px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-[color:var(--app-accent)]",
+              "min-h-14 flex-1 rounded-[var(--app-input-radius)] border bg-[color:var(--app-secondary-surface)] px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-[color:var(--app-accent)]",
               editing === field
                 ? "border-[color:var(--app-accent)]"
                 : "border-[color:var(--app-separator)]",
@@ -121,7 +121,7 @@ export function MobileDocumentDateRange({
             <span data-consent-role="helper" className="block text-xs text-[color:var(--app-secondary-label)]">
               {field === "start" ? "Start date" : "End date"}
             </span>
-            <span data-consent-role="row-title" className="block truncate text-sm font-medium text-[color:var(--app-label)]">
+            <span data-consent-role="row-title" className="block whitespace-nowrap text-sm font-medium text-[color:var(--app-label)]">
               {displayDate(field === "start" ? start : end)}
             </span>
           </button>
@@ -145,7 +145,7 @@ export function MobileDocumentDateRange({
               data-consent-input="true"
               aria-label="Month"
               size="sm"
-              searchPlaceholder="Search month..."
+              searchPlaceholder="Search month"
               value={String(month.getMonth())}
               onValueChange={(next) =>
                 setMonth((current) => new Date(current.getFullYear(), Number(next), 1))
@@ -158,7 +158,7 @@ export function MobileDocumentDateRange({
               aria-label="Year"
               size="sm"
               align="end"
-              searchPlaceholder="Search year..."
+              searchPlaceholder="Search year"
               value={String(month.getFullYear())}
               onValueChange={(next) =>
                 setMonth((current) => new Date(Number(next), current.getMonth(), 1))

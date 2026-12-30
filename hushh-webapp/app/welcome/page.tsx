@@ -29,12 +29,12 @@ function WelcomeRouteRedirect({ router }: { router: ReturnType<typeof useRouter>
   useEffect(() => {
     router.replace(ROUTES.HOME);
   }, [router]);
-  return <RouteSuspenseFallback label="Opening One…" />;
+  return <RouteSuspenseFallback label="Opening One" />;
 }
 
 export default function WelcomePage() {
   return (
-    <Suspense fallback={<RouteSuspenseFallback label="Loading workspace…" />}>
+    <Suspense fallback={<RouteSuspenseFallback label="Loading workspace" />}>
       <WelcomeWorkspaceRoute />
     </Suspense>
   );

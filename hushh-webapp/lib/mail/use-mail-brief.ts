@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import {
+  displayMailBrief,
+  restoreMailBrief,
+  type DisplayMailBrief,
   fetchMailBrief,
   fetchMailCompleted,
   type BriefStage,
@@ -11,20 +14,22 @@ import {
   type SharedMailHistoryDays,
 } from "@/lib/mail/mail-brief-client";
 import {
+  snapshotMailRevision,
+  subscribeMailRevision,
+  MAIL_OVERVIEW_CACHE_PREFIX,
+  useVaultUnlockGeneration,
+} from "@/lib/mail/mail-cache-lifecycle";
+import {
   MailOverviewError,
   type MailOverviewReason,
 } from "@/lib/mail/mail-overview-client";
 import { CacheService } from "@/lib/services/cache-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-const CACHE_PREFIX = "mail_overview_";
+const CACHE_PREFIX = MAIL_OVERVIEW_CACHE_PREFIX;
 const CACHE_TTL_MS = 10 * 60_000;
 /** A returning tab revalidates after this long, so the brief is never silently old. */
 const REVALIDATE_AFTER_MS = 60_000;
-
-// Credential changes purge protected display information synchronously. The
-// brief lives in memory only, never in device storage.
-subscribeVaultSessionEpoch(() => CacheService.getInstance().invalidatePattern(CACHE_PREFIX));
 
 /** Failures that mean this account's mail cannot be shown: the old items are dropped. */
 const ACCESS_LOSS: ReadonlySet<MailOverviewReason> = new Set([
@@ -55,7 +60,7 @@ const EMPTY: BriefPart<never> = {
   fetchedAt: 0,
 };
 
-type Cached = { brief: MailBrief | null; completed: MailCompleted | null; briefAt: number; completedAt: number };
+type Cached = { brief: DisplayMailBrief | null; briefAt: number; completedAt: number };
 
 export type MailBriefState = {
   brief: BriefPart<MailBrief>;
@@ -63,6 +68,7 @@ export type MailBriefState = {
   stage: BriefStage | null;
   completed: BriefPart<MailCompleted>;
   refresh: () => void;
+  live?: boolean;
   changeHistory?: (days: SharedMailHistoryDays) => void;
 };
 
@@ -89,55 +95,76 @@ export function useMailBrief(input: {
   const { userId, accountKey, expectedAccount, vaultOwnerToken, connected, active } = input;
   const ready = Boolean(connected && userId && accountKey && vaultOwnerToken);
   const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, snapshotVaultSessionEpoch);
-  const scope = JSON.stringify([userId, accountKey, expectedAccount, ready, epoch]);
-  const cachedNow = useCallback((): Cached | null => {
-    if (!ready || !userId || !accountKey) return null;
-    return CacheService.getInstance().peek<Cached>(cacheKey(userId, accountKey))?.data ?? null;
-  }, [ready, userId, accountKey]);
-
+  const unlockGen = useVaultUnlockGeneration();
+  // Display scope tracks unlock generation so silent token renewal preserves painted data.
+  const scope = JSON.stringify([userId, accountKey, expectedAccount, ready, unlockGen]);
+  const key = ready && userId && accountKey ? cacheKey(userId, accountKey) : null;
+  const cachedNow = useCallback(() => {
+    const data = key ? CacheService.getInstance().peek<Cached>(key)?.data : null;
+    if (!data || (expectedAccount && data.brief && data.brief.account !== expectedAccount)) return null;
+    return data;
+  }, [key, expectedAccount]);
+  function initialState() {
+    const data = cachedNow();
+    return {
+      scope,
+      brief: data?.brief
+        ? { ...EMPTY, status: "ready" as const, data: restoreMailBrief(data.brief), fetchedAt: data.briefAt } : EMPTY,
+      completed: { ...EMPTY, fetchedAt: data?.completedAt ?? 0 },
+      liveEpoch: null as number | null,
+    };
+  }
   const [state, setState] = useState<{
     scope: string;
     brief: BriefPart<MailBrief>;
     completed: BriefPart<MailCompleted>;
-  }>(() => {
-    const cached = cachedNow();
-    return {
-      scope,
-      brief: cached?.brief
-        ? { ...EMPTY, status: "ready", data: cached.brief, fetchedAt: cached.briefAt }
-        : EMPTY,
-      completed: cached?.completed
-        ? { ...EMPTY, status: "ready", data: cached.completed, fetchedAt: cached.completedAt }
-        : EMPTY,
-    };
-  });
+    liveEpoch: number | null;
+  }>(initialState);
+  if (state.scope !== scope) setState(initialState());
   const [stage, setStage] = useState<BriefStage | null>(null);
   const flight = useRef<{ scope: string; controller: AbortController } | null>(null);
   const latestScope = useRef(scope);
   latestScope.current = scope;
 
-  // A different owner, mailbox or account never inherits what the last one showed.
-  if (state.scope !== scope) {
-    const cached = cachedNow();
-    setState({
-      scope,
-      brief: cached?.brief
-        ? { ...EMPTY, status: "ready", data: cached.brief, fetchedAt: cached.briefAt }
-        : EMPTY,
-      completed: cached?.completed
-        ? { ...EMPTY, status: "ready", data: cached.completed, fetchedAt: cached.completedAt }
-        : EMPTY,
+  useEffect(() => {
+    if (!key) return;
+    const cache = CacheService.getInstance();
+    const restore = () => {
+      const data = cachedNow();
+      if (!data || latestScope.current !== scope) return;
+      const refreshing = flight.current?.scope === scope;
+      setState(prev => {
+        if (prev.scope !== scope || prev.liveEpoch !== null) return prev;
+        return {
+          ...prev,
+          brief: !prev.brief.data && data.brief
+            ? { ...EMPTY, status: "ready", data: restoreMailBrief(data.brief), fetchedAt: data.briefAt, refreshing } : prev.brief,
+        };
+      });
+    };
+    const stop = cache.subscribe(event => {
+      if (event.type === "set" && event.key === key && cache.peek(key)?.isStale) restore();
     });
-  }
+    const purge = subscribeMailRevision(() => {
+      flight.current?.controller.abort();
+      flight.current = null;
+      setStage(null);
+      setState({ scope, brief: EMPTY, completed: EMPTY, liveEpoch: null });
+    });
+    restore();
+    return () => { stop(); purge(); };
+  }, [key, scope, cachedNow]);
 
   const load = useCallback((historyDays?: SharedMailHistoryDays, verifiedAccount?: string) => {
     if (!ready || flight.current?.scope === scope) return;
     flight.current?.controller.abort();
     const controller = new AbortController();
     flight.current = { scope, controller };
+    const requestEpoch = snapshotVaultSessionEpoch();
+    const revision = snapshotMailRevision();
     const token = vaultOwnerToken as string;
     const auth = { vaultOwnerToken: token, expectedAccount: expectedAccount ?? verifiedAccount ?? null, signal: controller.signal };
-    const current = () => latestScope.current === scope && isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted;
+    const current = () => latestScope.current === scope && revision === snapshotMailRevision() && isVaultSessionEpochCurrent(requestEpoch) && !controller.signal.aborted;
     const begin = <T,>(part: BriefPart<T>): BriefPart<T> => ({
       ...part,
       status: part.data ? "ready" : "loading",
@@ -164,9 +191,8 @@ export function useMailBrief(input: {
             CacheService.getInstance().set<Cached>(
               cacheKey(userId, accountKey),
               {
-                brief: pick === "brief" ? (data as unknown as MailBrief) : (cacheable?.brief ?? null),
-                completed:
-                  pick === "completed" ? (data as unknown as MailCompleted) : (cacheable?.completed ?? null),
+                brief: pick === "brief" ? displayMailBrief(data as unknown as MailBrief)
+                  : cacheable?.brief ? displayMailBrief(cacheable.brief) : null,
                 briefAt: pick === "brief" ? fetchedAt : (cacheable?.briefAt ?? 0),
                 completedAt: pick === "completed" ? fetchedAt : (cacheable?.completedAt ?? 0),
               },
@@ -176,6 +202,7 @@ export function useMailBrief(input: {
           setState((value) => ({
             ...value,
             [pick]: { status: "ready", data, error: null, refreshing: false, fetchedAt },
+            ...(pick === "brief" ? { liveEpoch: requestEpoch } : {}),
           }));
         })
         .catch((raw: unknown) => {
@@ -185,9 +212,11 @@ export function useMailBrief(input: {
         const loss = ACCESS_LOSS.has(error.reason);
         if (loss) {
           controller.abort();
-          if (userId && accountKey) CacheService.getInstance().invalidate(cacheKey(userId, accountKey));
+          if (key && (error.reason === "reconnect_required" || error.reason === "account_changed" || error.reason === "connect_required")) {
+            CacheService.getInstance().invalidate(key);
+          }
           const denied = { ...EMPTY, status: "error" as const, error };
-          setState({ scope, brief: denied, completed: denied });
+          setState({ scope, brief: denied, completed: denied, liveEpoch: null });
           return;
         }
         setState((value) => {
@@ -215,28 +244,20 @@ export function useMailBrief(input: {
         setStage(null);
       }
     });
-  }, [ready, scope, epoch, vaultOwnerToken, expectedAccount, userId, accountKey, cachedNow]);
+  }, [ready, scope, vaultOwnerToken, expectedAccount, userId, accountKey, cachedNow, key]);
 
-  // Read when the tab shows and nothing recent is held; never while it is hidden.
+  useEffect(() => () => {
+    flight.current?.controller.abort();
+    flight.current = null;
+  }, [scope, epoch, vaultOwnerToken]);
+
   useEffect(() => {
     if (!ready || !active) return;
-    const newest = Math.min(
-      state.brief.fetchedAt || 0,
-      state.completed.fetchedAt || 0,
-    );
-    if (!newest || Date.now() - newest > REVALIDATE_AFTER_MS) load();
-    // `state` is read only to decide whether a read is due; a finished read must not restart one.
+    const newest = Math.min(state.brief.fetchedAt, state.completed.fetchedAt);
+    if (state.liveEpoch !== epoch || !newest || Date.now() - newest > REVALIDATE_AFTER_MS) load();
+    // A completed response must not trigger another read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, active, scope, load]);
-
-  // Leaving the screen, or changing owner or mailbox, ends any read still running.
-  useEffect(
-    () => () => {
-      flight.current?.controller.abort();
-      flight.current = null;
-    },
-    [scope],
-  );
+  }, [ready, active, scope, epoch, load]);
 
   const refresh = useCallback(() => {
     flight.current?.controller.abort();
@@ -244,7 +265,11 @@ export function useMailBrief(input: {
     load();
   }, [load]);
 
-  const verifiedAccount = expectedAccount ?? (state.scope === scope ? state.brief.data?.account : undefined);
+  // Actions remain disabled until a live read confirms the account (old copies paint, never act).
+  const verifiedAccount =
+    state.scope === scope && state.liveEpoch === epoch
+      ? (expectedAccount ?? state.brief.data?.account)
+      : undefined;
   const changeHistory = useCallback((days: SharedMailHistoryDays) => {
     if (!ready || !verifiedAccount || latestScope.current !== scope || !isVaultSessionEpochCurrent(epoch)) return;
     flight.current?.controller.abort();
@@ -252,7 +277,7 @@ export function useMailBrief(input: {
     load(days, verifiedAccount);
   }, [ready, verifiedAccount, scope, epoch, load]);
 
-  return { brief: state.brief, stage, completed: state.completed, refresh,
+  return { brief: state.brief, stage, completed: state.completed, refresh, live: Boolean(verifiedAccount),
     changeHistory: ready && verifiedAccount ? changeHistory : undefined };
 }
 

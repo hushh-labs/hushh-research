@@ -41,7 +41,7 @@ export function SessionVerificationRecovery({
   const localErasureConfirmationRequired = cleanup?.local_erasure_confirmation_required === true;
   const canContinueCleanup = localErasureConfirmationRequired || cleanup?.state === "action_required";
   const continueLabel = localErasureConfirmationRequired ? "Permanently delete account" : "Retry cleanup";
-  const continuingLabel = localErasureConfirmationRequired ? "Confirming…" : "Retrying…";
+  const continuingLabel = localErasureConfirmationRequired ? "Confirming" : "Retrying";
   // Only work the backend owns keeps going without the person. "Delayed" is the
   // backend's stall signal, never a client guess from elapsed time.
   const runsWithoutYou = Boolean(cleanup && !cleanup.local_erasure_confirmation_required &&
@@ -178,7 +178,7 @@ export function SessionVerificationRecovery({
             onClick={refresh}
             type="button"
           >
-            {checking ? "Checking…" : cleanup ? "Refresh status" : deletionPending ? "Check status" : "Try again"}
+            {checking ? <span role="status">Checking</span> : cleanup ? "Refresh status" : deletionPending ? "Check status" : "Try again"}
           </button>}
           <button
             className="min-h-11 rounded-full border border-border px-6 text-sm font-semibold text-foreground"

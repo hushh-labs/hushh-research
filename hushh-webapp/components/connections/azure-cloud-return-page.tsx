@@ -188,7 +188,7 @@ function ReturnError({
       <p className="text-sm text-destructive">{message}</p>
       <div className="flex flex-wrap items-center gap-4">
         <Button type="button" disabled={retrying} onClick={onRetry} data-testid="azure-return-retry">
-          {cleanup ? "Account settings" : retrying ? "Opening Microsoft sign-in…" : "Try again"}
+          {cleanup ? "Account settings" : retrying ? "Opening Microsoft sign-in" : "Try again"}
         </Button>
         <Link
           className="min-h-11 content-center text-sm underline underline-offset-4"
@@ -309,9 +309,9 @@ export function AzureCloudReturnPage() {
         ) : keptHere && view.kind === "redirecting" ? (
           <AzureReturnHandoff />
         ) : view.kind === "continuing" ? (
-          <HushhLoader label="Finding your Azure subscriptions…" variant="inline" />
+          <HushhLoader label="Finding your Azure subscriptions" variant="inline" />
         ) : view.kind === "completing" || view.kind === "redirecting" ? (
-          <HushhLoader label="Finishing Microsoft sign-in…" variant="inline" />
+          <HushhLoader label="Finishing Microsoft sign-in" variant="inline" />
         ) : view.kind === "needs_subscription" ? (
           <AzureSubscriptionPicker
             subscriptions={view.subscriptions}
@@ -329,7 +329,7 @@ export function AzureCloudReturnPage() {
               retrying={signIn.starting}
             />
           ) : (
-            <HushhLoader label="Finishing Microsoft sign-in…" variant="inline" />
+            <HushhLoader label="Finishing Microsoft sign-in" variant="inline" />
           )
         ) : view.kind === "error" ? (
           <ReturnError

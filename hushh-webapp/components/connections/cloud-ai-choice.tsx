@@ -45,7 +45,7 @@ export function CloudAiChoice({ placement, title, disabled, requiresExplicitSele
                       : placement === "pending"
                         ? "Your cloud setup is still finishing."
                         : placement === "loading"
-                          ? "Checking your hosting…"
+                          ? "Checking your hosting"
                           : "Reconnect your hosting to choose its AI."
               }
               // The default we want people to take. Until it is chosen the row says

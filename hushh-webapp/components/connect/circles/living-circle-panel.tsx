@@ -10,10 +10,8 @@ import { PeopleOrbit } from "@/components/connect/people-orbit";
 import { CircleAvatar } from "./circle-photo-editor";
 import { Button } from "@/components/ui/button";
 import { SheetCount, SheetPersonRow, SheetSearch } from "@/components/app-ui/sheet-parts";
-import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { TaskSurfaceToolbar, TaskSurfaceBody, TaskSurfaceFooter } from "@hushh/morphy/ui/task-surfaces";
 import { buildPersonProfileRoute, ROUTES } from "@/lib/navigation/routes";
-import { filterPeopleByQuery } from "@/lib/one-location/people-search";
 import { circleInviteSelectionLimit } from "@/lib/one-location/circle-invite-contract";
 import { connectPersonName } from "@/lib/connections/person-label";
 import { CirclePersonSelectionDetail } from "@/components/one-location/redesign/circles/circle-person-selection-row";
@@ -36,7 +34,6 @@ export function LivingCirclePanel({
   loading,
   error,
   selectedUserIds,
-  selectedPeople = candidates,
   submitting,
   onAdd,
   onSubmit,
@@ -77,11 +74,7 @@ export function LivingCirclePanel({
   /** First-member setup keeps the next action ahead of the decorative preview. */
   focusOnAdding?: boolean;
 }) {
-  const [peopleView, setPeopleView] = useState("all");
   const peopleViewId = useId().replace(/:/g, "");
-  const visiblePeople = peopleView === "selected"
-    ? filterPeopleByQuery(selectedPeople.filter(person => selectedUserIds.has(person.userId)), searchQuery, connectPersonName)
-    : candidates;
   const [overCircle, setOverCircle] = useState(false);
   const [overRemoveZone, setOverRemoveZone] = useState(false);
   const [draggingMemberId, setDraggingMemberId] = useState<string | null>(null);
@@ -131,21 +124,19 @@ export function LivingCirclePanel({
     <section data-testid="connect-circle-add-picker" className="contents" aria-label={`Add people to ${circleName}`}>
       <TaskSurfaceToolbar>
         <SheetSearch value={searchQuery} onValueChange={onSearchChange} label="Search connections to add" placeholder="Name, email or phone" />
-        <SegmentedTabs value={peopleView} onValueChange={setPeopleView} ariaLabel="People views"
-          tabSetId={peopleViewId} options={[{ value: "all", label: "All connections" }, { value: "selected", label: `Selected (${selectedUserIds.size})` }]} />
       </TaskSurfaceToolbar>
-      <TaskSurfaceBody role="tabpanel" id={`top-shell-${peopleViewId}-panel-${peopleView}`} aria-labelledby={`top-shell-${peopleViewId}-tab-${peopleView}`}>
+      <TaskSurfaceBody>
         {error ? <div className="flex items-center justify-between gap-3 py-3" role="status"><p className="text-[12px] text-muted-foreground">{error}</p><Button type="button" variant="text" size="compact" className="min-h-11" onClick={onRetry}>Retry</Button></div> : null}
-        {loading && !candidates.length && peopleView === "all" ? <p className="py-4 text-[12px] text-muted-foreground">Loading connections…</p>
+        {loading && !candidates.length ? <p className="py-4 text-[12px] text-muted-foreground">Loading connections…</p>
           : remainingCapacity <= 0 ? <p className="py-4 text-[12px] text-muted-foreground">This circle is full.</p>
-          : visiblePeople.length ? visiblePeople.map(person => <SheetPersonRow key={person.userId}
+          : candidates.length ? candidates.map(person => <SheetPersonRow key={person.userId}
             avatar={<ConnectionPersonAvatar userId={person.userId} size="compact" className="!size-9" photoUrl={person.photoUrl} label={connectPersonName(person)} verified={person.isRia} fromContacts={person.connectedFromContacts} />}
-            name={connectPersonName(person)} detail={<CirclePersonSelectionDetail person={person} />} checked={selectedUserIds.has(person.userId)}
+            name={connectPersonName(person)} checked={selectedUserIds.has(person.userId)}
             onCheckedChange={() => onAdd(person.userId)}
             disabled={submitting || (!selectedUserIds.has(person.userId) && selectedUserIds.size >= selectionLimit)}
             label={`Add ${connectPersonName(person)} to ${circleName}`} />)
-          : !error ? <p className="py-4 text-one-body text-muted-foreground">{peopleView === "selected" ? "No people selected." : searchQuery.trim() ? "No matching connections." : "No connections available to add."}</p> : null}
-        {peopleView === "all" && hasMore && !loading && !error && remainingCapacity > 0 ? <Button type="button" variant="text" size="compact" className="my-3 min-h-11 w-full" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? "Loading…" : "Load more connections"}</Button> : null}
+          : !error ? <p className="py-4 text-one-body text-muted-foreground">{searchQuery.trim() ? "No matching connections." : "No connections available to add."}</p> : null}
+        {hasMore && !loading && !error && remainingCapacity > 0 ? <Button type="button" variant="text" size="compact" className="my-3 min-h-11 w-full" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? "Loading…" : "Load more connections"}</Button> : null}
       </TaskSurfaceBody>
       <TaskSurfaceFooter>
         <SheetCount>{selectedUserIds.size} selected</SheetCount>

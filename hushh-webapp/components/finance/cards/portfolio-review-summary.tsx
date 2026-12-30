@@ -61,11 +61,11 @@ export function PortfolioReviewSummary({
   return (
     <Card variant="none" preset="surface">
       <CardContent className="p-4">
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+        <dl className="flex flex-wrap gap-x-4 gap-y-3">
           {facts.map(({ label, value, className, partial }) => (
-            <div key={label} className="min-w-0 space-y-0.5">
+            <div key={label} className="flex-[1_1_8rem] space-y-0.5">
               <dt className="ui-text-row-description text-muted-foreground">{label}</dt>
-              <dd className={"min-h-5 ui-text-row-label-emphasized break-words tabular-nums " + (className ?? "")}>
+              <dd className={"min-h-5 ui-text-row-label-emphasized tabular-nums " + (className ?? "")}>
                 {loading && partial == null ? <span aria-hidden="true" className="my-1 block h-3.5 w-16 rounded bg-muted motion-safe:animate-pulse" /> : <span className="motion-step-enter">{loading ? partial : value}</span>}
               </dd>
             </div>

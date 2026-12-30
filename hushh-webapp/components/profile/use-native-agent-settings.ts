@@ -39,7 +39,7 @@ export function useNativeAgentSettings(model: AgentSettingsController, active: b
     const hostedUnderMaintenance = isHostedPodTierUnderMaintenance();
     const activeHostedProvider = hostedPodProvider(status?.deploymentTarget);
     const currentLabel = !status
-      ? "Checking hosting…"
+      ? "Checking hosting"
       : mode === "hussh_pods"
         ? hostedPodDisplayLabel(status.deploymentTarget)
         : hostModeLabel(mode);

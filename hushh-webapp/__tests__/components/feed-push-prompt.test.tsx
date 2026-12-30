@@ -448,8 +448,8 @@ describe("OneNotificationPermissionDialog", () => {
     state.isRetryingPushRegistration = true;
     rerender(<FeedPushPrompt />);
     expect(screen.getByTestId("feed-push-prompt")).toBeTruthy();
-    expect(screen.getByText("Reconnecting notifications…")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+    expect(screen.getByText("Reconnecting notifications")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retrying" })).toBeDisabled();
 
     state.isRetryingPushRegistration = false;
     rerender(<FeedPushPrompt />);
@@ -470,7 +470,7 @@ describe("OneNotificationPermissionDialog", () => {
 
     state.isRetryingPushRegistration = true;
     rerender(<FeedPushPrompt />);
-    const busyButton = screen.getByRole("button", { name: "Retrying…" });
+    const busyButton = screen.getByRole("button", { name: "Retrying" });
     expect(busyButton).toBeDisabled();
     fireEvent.click(busyButton);
     expect(state.retry).toHaveBeenCalledTimes(1);

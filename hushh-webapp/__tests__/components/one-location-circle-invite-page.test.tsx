@@ -205,7 +205,7 @@ describe("OneLocationCircleInvitePageClient", () => {
     expect(verifyLink.getAttribute("href")).toBe(
       "/register-phone?redirect=%2Fone%2Flocation%2Finvite%2Finvite_token_123",
     );
-    expect(screen.getByText("Verify your phone to accept this invitation.")).toBeVisible();
+    expect(screen.queryByText("Verify your phone to accept this invitation.")).toBeNull();
     expect(mockClaimCircleInvite).not.toHaveBeenCalled();
   });
 
@@ -217,13 +217,15 @@ describe("OneLocationCircleInvitePageClient", () => {
     expect(suffix).toHaveTextContent("•••• 6911");
     expect(suffix).toHaveClass("whitespace-nowrap", "tabular-nums");
     expect(screen.queryByText("Join me on One.")).toBeNull();
-    expect(screen.getByText("Your location stays private until you choose to share it.")).toBeVisible();
+    expect(screen.queryByText("Your location stays private until you choose to share it.")).toBeNull();
     expect(screen.queryByText(/24h invite window/)).toBeNull();
   });
 
   it("offers account-check retry instead of mistaking an unavailable identity for a phone requirement", async () => {
     mockSyncCurrentUser.mockResolvedValueOnce(null);
     render(<OneLocationCircleInvitePageClient />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load this invitation right now. Please try again.");
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "Accept invitation" })).toBeEnabled();
     expect(mockClaimCircleInvite).not.toHaveBeenCalled();

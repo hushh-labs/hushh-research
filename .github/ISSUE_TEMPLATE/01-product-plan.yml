@@ -54,6 +54,17 @@ body:
       description: Name of the runtime capability switch kept OFF outside Dev until every step below is complete.
       placeholder: "one_multi_account_connectors"
   - type: textarea
+    id: estimate
+    attributes:
+      label: Estimate (Best Case, Worst Case, Likely Breaker)
+      description: You own this estimate. Use the time similar work really took, with waits and one failed attempt in the worst case. Only the worst case date is shared outside the team. If there is no history, say so and give a wide range.
+      value: |
+        Best case (everything passes first time):
+        Worst case (the date we commit to):
+        Most likely to break it:
+        Based on (similar work and how long it took):
+        Actual finish (fill in when done):
+  - type: textarea
     id: steps
     attributes:
       label: Planned Delivery Steps (Sub-Issues)

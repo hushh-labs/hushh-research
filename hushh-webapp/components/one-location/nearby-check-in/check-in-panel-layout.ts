@@ -131,11 +131,11 @@ export const CHECK_IN_PLACE_ROW_ON_CLASSNAME =
 
 /** The venue name. One line, always — a wrapped name doubles every row. */
 export const CHECK_IN_PLACE_NAME_CLASSNAME =
-  "block truncate text-[14px] font-semibold leading-5";
+  "block break-words text-[14px] font-semibold leading-5";
 
 /** The single supporting line under it: what kind of place this is. */
 export const CHECK_IN_PLACE_META_CLASSNAME =
-  "mt-0.5 block truncate text-xs leading-4 text-muted-foreground";
+  "mt-0.5 block break-words text-xs leading-4 text-muted-foreground";
 
 /** The distance column. Never wraps: "13 m" splitting across two lines is
  *  the one thing that can make a row taller than its content. */

@@ -200,7 +200,7 @@ test("pending recipient metadata keeps the mobile SMS composer usable without di
   await expect(page.getByText("Alert your SMS Circle with live location", { exact: true })).toBeVisible();
   await expect(page.getByText(/Hold Send for 2 seconds/)).toHaveCount(0);
   const send = page.getByTestId("sos-send-custom-message");
-  await page.getByRole("button", { name: "Come get me" }).click();
+  await page.getByRole("button", { name: "Need help now" }).click();
   await expect(page.getByText("Alert your SMS Circle with your message and live location", { exact: true })).toBeVisible();
   await send.scrollIntoViewIfNeeded();
   await expect(send).toBeVisible();
@@ -356,7 +356,7 @@ test("preset, edit, cancel, hold, live receipt and Stop work through real browse
   await expect(send).toHaveText("Send · 2s");
   await page.waitForTimeout(2100);
   await expect(page.locator("body")).not.toHaveAttribute("data-sent-count");
-  await page.getByRole("button", { name: "Come get me" }).click();
+  await page.getByRole("button", { name: "Need help now" }).click();
   const rect = await send.boundingBox();
   if (!rect) throw new Error("Send is not visible");
   const x = rect.x + rect.width / 2;
@@ -396,7 +396,7 @@ test("preset, edit, cancel, hold, live receipt and Stop work through real browse
   await release();
   await expect(page.getByTestId("sos-status-label")).toHaveText("Alert active");
   await expect(page.locator("body")).toHaveAttribute("data-sent-count", "1");
-  await expect(page.locator("body")).toHaveAttribute("data-sent-note", "Come get me");
+  await expect(page.locator("body")).toHaveAttribute("data-sent-note", "Need help now");
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await page.getByRole("button", { name: "Stop SMS alert" }).click();
   const stopDialog = page.getByRole("alertdialog");

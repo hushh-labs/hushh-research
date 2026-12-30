@@ -47,13 +47,14 @@ import { MailBriefPanel } from "@/components/gmail/mail-brief-panel";
 import { MailWhySheet, type WhyTarget } from "@/components/gmail/mail-brief-why";
 import type { DraftRequest } from "@/components/gmail/mail-brief";
 import { useMailWorkspacePlace } from "@/components/gmail/use-mail-workspace-place";
-import { MailFrame, MailInboxInGmail, MailInboxLoading } from "@/components/gmail/mail-inbox-frame";
+import { MailFrame, MailInboxInGmail } from "@/components/gmail/mail-inbox-frame";
 import { openGmailInbox } from "@/components/gmail/mail-inbox-gmail";
-import { MailInboxPanel } from "@/components/gmail/mail-inbox-panel";
+import { MailInboxCopy } from "@/components/gmail/mail-inbox";
+import { boxOf, MailInboxPanel } from "@/components/gmail/mail-inbox-panel";
 import { mailSections, placeLabel } from "@/lib/mail/mail-inbox-sections";
 import { MailboxProvider, MailboxSwitch, type MailHeaderProps } from "@/components/gmail/mail-header";
 import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
-import { MailboxesUnavailable } from "@/components/gmail/mail-mailbox-status";
+import { MailboxesUnavailable, MailMailboxStatus } from "@/components/gmail/mail-mailbox-status";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { prepareMessageAhead } from "@/lib/mail/prepared-message";
@@ -82,7 +83,6 @@ import { useMailboxPortrait } from "@/lib/mail/use-mailbox-portrait";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import { openMailComposeInChat, openMailReplyInChat } from "@/lib/mail/mail-compose-handoff";
 import type { MailReplySource } from "@/lib/mail/mail-overview-client";
-import { clearMailOverviewMemory } from "@/lib/mail/use-mail-overview";
 import { ROUTES, type GmailDeepLinkWorkspace } from "@/lib/navigation/routes";
 import {
   resolveGmailStatusSummary,
@@ -191,6 +191,9 @@ function MailPageContent({
   const { fullOf } = useMailboxNames();
   const privateMail = !standaloneKyc && journeyVariant === "workspace" && mailSession?.private;
   const privateMailbox = privateMail ? mailSession.selected : null;
+  const pendingMail = mailSession && (mailSession.resolving || (mailSession.inventoryFailed && !privateMailbox)) ? mailSession : null;
+  const pendingOverview = pendingMail ?? (privateMailbox && mailSession && !mailSession.decisionsFailed &&
+    (mailSession.decisionsReady === false || mailSession.displayBrief) ? mailSession : null);
   useMailOnScreen(Boolean(privateMail));
   // This component is hosted on both /one/gmail and /one/setup/gmail, so the
   // origin handed to the agent has to be the live path, not a route constant.
@@ -278,14 +281,14 @@ function MailPageContent({
 
   const primaryGmail = useGmailConnectorStatus({
     userId,
-    enabled: Boolean(userId) && !loading && !privateMail && !mailSession?.resolving,
+    enabled: Boolean(userId) && !loading && !privateMail && !pendingMail,
     idTokenProvider: user?.getIdToken ? idTokenProvider : null,
     routeHref: standaloneKyc
       ? ROUTES.ONE_KYC
       : journeyVariant === "onboarding" ? ROUTES.ONE_SETUP_GMAIL : ROUTES.GMAIL,
     refreshKey: userId || "",
   });
-  const gmail = privateMail || mailSession?.resolving ? {
+  const gmail = privateMail || pendingMail ? {
     ...primaryGmail,
     presentation: { ...primaryGmail.presentation, isConnected: Boolean(privateMailbox) },
     loadingStatus: Boolean(mailSession?.resolving),
@@ -317,10 +320,13 @@ function MailPageContent({
     connected: Boolean(isConnected && journeyVariant === "workspace"),
     active: !privateMail && !mailSession?.resolving && journeyVariant === "workspace" && Boolean(isConnected) && (workspace === "overview" || workspace === "followups"),
   });
+  const displayBrief = pendingMail ? null : privateMail
+    ? mailSession.decisionsReady ? mailSession.displayBrief : null
+    : !mailBrief.live ? mailBrief.brief.data : null;
   // The number on this screen's header, and the one the Dashboard shows for a shared mailbox.
   const sharedNeedsOwner = useMemo(
-    () => mailBrief.brief.data ? foldAttentionRepeats(mailBrief.brief.data.attention).filter(ownerActs).length : null,
-    [mailBrief.brief.data],
+    () => mailBrief.live && mailBrief.brief.data ? foldAttentionRepeats(mailBrief.brief.data.attention).filter(ownerActs).length : null,
+    [mailBrief.live, mailBrief.brief.data],
   );
   useEffect(() => {
     if (!userId || privateMail || sharedNeedsOwner === null) return;
@@ -337,7 +343,7 @@ function MailPageContent({
     revision: gmail.status?.mailbox_grant_revision,
     vaultOwnerToken,
     ready: !gmail.oauthCompletionPending && !privateMail && isVaultUnlocked && !mailSession?.resolving &&
-      journeyVariant === "workspace" && !standaloneKyc && isConnected && Boolean(mailBrief.brief.data),
+      journeyVariant === "workspace" && !standaloneKyc && isConnected && Boolean(mailBrief.live),
   });
   const [draftBusy, setDraftBusy] = useState<string | null>(null);
   const [draftFailure, setDraftFailure] = useState<{ key: string; message: string } | null>(null);
@@ -1000,7 +1006,7 @@ function MailPageContent({
             return Boolean(receiptAccountKey && (await withDeadline(receiptStoreVersion(owner, receiptAccountKey).catch(() => null), operationDeadline))?.revision);
           })(),
           {
-            loading: "Disconnecting Gmail...",
+            loading: "Disconnecting Gmail",
             success: (savedReceiptsRemain) => savedReceiptsRemain ? "Gmail disconnected. Saved receipts stay; reconnect to open the originals." : "Gmail disconnected.",
             error: (error) =>
               sanitizeGmailUserMessage(error, {
@@ -1012,11 +1018,7 @@ function MailPageContent({
         )
         .unwrap();
       if (!isCurrentOwner()) return false;
-      if (affectsShown) {
-        clearCachedGmailReceipts(userId);
-        // The Overview unmounts on disconnect: forget its remembered mail here.
-        clearMailOverviewMemory(userId);
-      }
+      if (affectsShown) clearCachedGmailReceipts(userId);
       setShowDisconnectConfirm(false);
       return true;
     } catch (error) {
@@ -1312,7 +1314,7 @@ function MailPageContent({
   );
 
   // What a tab shows when no private mailbox can be read: each cause has its own words and next step.
-  const mailboxChoice: MailHeaderProps | null = privateMail && mailSession ? {
+  const mailboxChoice: MailHeaderProps | null = privateMail && mailSession && !pendingMail ? {
     busy: gmailActionBusy !== null,
     // Every mailbox counts toward the cap, readable or not; choosing one that cannot be read signs it in again.
     accounts: mailSession.accounts.map(row => ({ id: row.accountId, email: row.email || "Connected mailbox", needsReconnect: !row.capabilities.read })),
@@ -1360,14 +1362,15 @@ function MailPageContent({
     const waiting = items.filter((item) => !ownerActs(item));
     const row = (item: (typeof items)[number]) => ({
       key: `attention-${item.id}`, label: item.title, detail: item.person,
-      enabled: draftBusy === null, run: () => void startDraft({ key: item.id, sourceId: item.action.sourceId, draft: item.action.draft }),
+      enabled: Boolean(mailBrief.live) && draftBusy === null,
+      run: () => { if (mailBrief.live) void startDraft({ key: item.id, sourceId: item.action.sourceId, draft: item.action.draft }); },
     });
     const followups = workspace === "followups";
     const shown = followups ? waiting : items.filter(ownerActs);
     return [{ key: followups ? "followups" : "attention", title: followups ? "Follow-ups" : "Needs your attention", rows: [
-      ...(mailBrief.brief.status === "loading" && !mailBrief.brief.data ? [{ key: "attention-loading", label: "Checking your recent mail…", pending: true }] : []),
+      ...(mailBrief.brief.status === "loading" && !mailBrief.brief.data ? [{ key: "attention-loading", label: "Checking your recent mail", pending: true }] : []),
       ...(mailBrief.brief.error && !mailBrief.brief.data ? [{ key: "attention-retry", label: "Couldn’t check your mail. Try again.", run: mailBrief.refresh }] : []),
-      ...(mailBrief.brief.data && !(followups ? waiting.length : sharedNeedsOwner)
+      ...(mailBrief.live && mailBrief.brief.data && !(followups ? waiting.length : sharedNeedsOwner)
         ? [{ key: "attention-none", label: followups ? "Nothing is waiting on someone else." : "Nothing needs you right now." }] : []),
       ...shown.map(row),
     ] }];
@@ -1562,14 +1565,27 @@ function MailPageContent({
             ) : null}
             <MailPlaces
               value={workspace}
-              mail={mailSession?.resolving ? <MailInboxLoading place={mailPlace} onPlace={setWorkspace} />
+              onPlace={setWorkspace}
+              copies={privateMailbox && mailSession && !pendingMail ? JSON.stringify([mailSession.owner, mailSession.readableLanes.map(lane => lane.mailbox.credentialId)]) : null}
+              mail={pendingMail ? <>
+                  <MailInboxCopy owner={pendingMail.owner} boxes={pendingMail.displayAccounts?.map(boxOf) ?? []} place={mailPlace} onPlace={setWorkspace} />
+                  {pendingMail.inventoryFailed && mailPlace !== "overview" && mailPlace !== "followups" ? privateMailState : null}
+                </>
                 : privateMail && privateMailbox ? (
-                  <MailInboxPanel section={mailPlace} onSection={setWorkspace} mailbox={privateMailbox}
+                  <MailInboxPanel key={JSON.stringify([mailSession.owner, mailSession.readableLanes.map(lane => lane.mailbox.credentialId)])} section={mailPlace} onSection={setWorkspace} mailbox={privateMailbox}
                     onAllowChanges={(box) => void connectPrivateMailbox({ mode: "reconnect", accountId: box.account, credentialId: box.connection })} />
                 ) : isConnected && !privateMail ? <MailInboxInGmail address={mailboxAddress} place={mailPlace} onPlace={setWorkspace} onCompose={handleComposeMail} />
                 : <MailFrame place={mailPlace} onPlace={setWorkspace}>{privateMail ? privateMailState : mailStatusPanel}</MailFrame>}
             >
-              {mailSession?.resolving ? <MailHero><h2>Your mail</h2></MailHero>
+              {pendingOverview || displayBrief ? <>
+                  <MailHero><h2>Your mail</h2></MailHero>
+                  {displayBrief?.attention.filter(item => ownerActs(item) !== (workspace === "followups"))
+                    .map(item => <p key={item.id}>{item.title}</p>)}
+                  {workspace === "overview" ? displayBrief?.updates.map(item => <p key={item.id}>{item.title}</p>) : null}
+                  {!pendingOverview && mailBrief.brief.error ? <button type="button" onClick={mailBrief.refresh}>Try again</button> : null}
+                  {pendingOverview?.inventoryFailed ? privateMailState : null}
+                  {pendingOverview ? <MailMailboxStatus session={pendingOverview} /> : null}
+                </>
                 : privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox} view={view}
                     onReconnect={() => reconnectPrivateMailbox(privateMailbox)} onUnlock={() => setShowVaultUnlock(true)} /> : privateMailState)
                 : isConnected ? <MailBriefPanel {...briefProps} banner={{name:user?.displayName, changeHistory:mailBrief.changeHistory}} onCompose={handleComposeMail}/>
@@ -1577,7 +1593,7 @@ function MailPageContent({
             </MailPlaces>
             </MailboxProvider>
           ) : null}
-          {journeyVariant === "workspace" && !standaloneKyc && manageableMailboxes.length > 0 ? (
+          {journeyVariant === "workspace" && !standaloneKyc && !pendingMail && manageableMailboxes.length > 0 ? (
             <MailManageMailboxes open={managingMailboxes} onOpenChange={setManagingMailboxes} inMenu={mailboxChoice !== null} bannerHere={workspace === "overview"}
               mailboxes={manageableMailboxes} busy={gmailActionBusy !== null} onDisconnect={disconnectMailbox}
               onSignIn={(id) => reconnectPrivateMailbox(mailSession?.accounts.find(row => row.accountId === id))}

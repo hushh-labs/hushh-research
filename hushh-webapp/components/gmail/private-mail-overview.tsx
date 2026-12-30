@@ -45,6 +45,7 @@ import type { DraftRequest } from "./mail-brief";
 import { emailDays, type FollowupsBoard } from "./mail-followups-board";
 import { MailFollowupsScreen } from "./mail-followups-screen";
 import { MailBriefPanel } from "./mail-brief-panel";
+import styles from "./mail-brief.module.css";
 import type { UpdateActions } from "./mail-updates";
 import { MailWhySheet, threadTarget, type WhyTarget } from "./mail-brief-why";
 import { MailMailboxStatus } from "./mail-mailbox-status";
@@ -66,7 +67,7 @@ function briefPart(session: NonNullable<ReturnType<typeof usePrivateMailSession>
   return {
     status: data ? "ready" : session.briefError ? "error" : "loading",
     data,
-    error: session.briefError ? new MailOverviewError(session.briefError === "no_credit" ? "no_credit" : "retryable") : null,
+    error: session.briefError && session.briefError !== "waking" ? new MailOverviewError(session.briefError === "no_credit" ? "no_credit" : "retryable") : null,
     refreshing: Boolean(data && session.briefUpdating),
     fetchedAt: data ? Date.parse(data.generatedAt) || 0 : 0,
   };
@@ -203,17 +204,16 @@ export function PrivateMailOverview({
         )
       : null;
     const failed = lanes.length > 0 && lanes.every((lane) => lane.error);
-    const noCredit = lanes.some((lane) => lane.error === "no_credit");
     return {
       status: data ? "ready" : failed ? "error" : "loading",
       data,
-      error: noCredit ? new MailOverviewError("no_credit") : !data && failed ? new MailOverviewError("retryable") : null,
+      error: !data && failed ? new MailOverviewError("retryable") : null,
       refreshing: Boolean(data && lanes.some((lane) => lane.updating)),
       fetchedAt: data ? Date.parse(data.generatedAt) || 0 : 0,
     };
   }, [session, viewAll, lanes, cards]);
   // Until the owner's own choices are read, a card they put away would show for a moment and then pull the others up.
-  const deciding = Boolean(persistence && brief?.data && session?.decisionsReady === false && !session.decisionsFailed);
+  const deciding = session?.decisionsReady === false && !session.decisionsFailed;
   const retry = session?.retryBrief;
   const scope = JSON.stringify([userId, box.account, box.connection, viewAll]);
   const liveScope = useRef<string | null>(scope);
@@ -532,6 +532,7 @@ export function PrivateMailOverview({
   const sections = (followups?: FollowupsBoard) => (
     <MailBriefPanel
       followups={followups}
+      followupsFailed={session.decisionsFailed}
       view={view}
       banner={{
         name: user?.displayName,
@@ -548,11 +549,11 @@ export function PrivateMailOverview({
       // A history check that stopped is said once, below, with its own Resume.
       brief={deciding ? { ...brief, status: "loading", data: null } : stopped && brief.error?.reason !== "no_credit" ? { ...brief, error: null } : brief}
       attention={deciding ? undefined : cards}
-      updates={updates}
+      updates={deciding ? [] : updates}
       updateActions={persistence ? updateActions : undefined}
       now={now}
       cardActions={cardActions}
-      reminders={{ rows, actions: reminderActions, canWrite: persistence !== null }}
+      reminders={{ rows: deciding ? [] : rows, actions: reminderActions, canWrite: persistence !== null }}
       mailboxAddress={box.address}
       draftBusy={null}
       draftFailure={null}
@@ -639,6 +640,14 @@ export function PrivateMailOverview({
           draw={sections}
         />
       ) : sections()}
+      {session.decisionsFailed ? (
+        <p role="status" className={styles.note}>
+          One could not read your saved choices. Items you put away may appear again.
+          <button type="button" className={styles.link} disabled={session.decisionsRetrying} onClick={session.retryChoices}>
+            {session.decisionsRetrying ? "Trying again" : "Try again"}
+          </button>
+        </p>
+      ) : null}
       <MailUnreadNotice
         key={JSON.stringify([scope, lanes.map(({ box }) => placeOf(box))])}
         pending={pending}
@@ -659,19 +668,7 @@ export function PrivateMailOverview({
         }}
       />
       {/* Below the cards, so a mailbox that fails late moves none of them. The banner says that Mail is not complete. */}
-      {viewAll ? (
-        <MailMailboxStatus
-          lanes={lanes.map((lane) => ({
-            id: lane.mailbox.accountId,
-            address: lane.box.address,
-            waiting: session.attentionCounts[lane.box.account] ?? null,
-            updating: lane.updating,
-            failed: lane.error && !lane.brief,
-          }))}
-          onOpen={session.choose}
-          onRetry={() => retry?.()}
-        />
-      ) : null}
+      {viewAll || session.briefError === "waking" ? <MailMailboxStatus session={session} /> : null}
       {persistence && trackTarget?.scope === scope ? (
         <MailTrackDialog open box={trackTarget.box} session={persistence}
           initialMessage={{ source: trackTarget.evidence.sourceId, subject: trackTarget.title, sender: trackTarget.evidence.from }}
@@ -697,7 +694,7 @@ export function PrivateMailOverview({
             <AlertDialogCancel size="action" disabled={deleteBusy}>Cancel</AlertDialogCancel>
             <Button type="button" size="flow" variant="destructive" onClick={() => void moveToTrash()}
               disabled={deleteBusy || !deleteTarget || trashBlocked.has(deleteTarget.evidence.sourceId)}>
-              {deleteBusy ? "Moving to Trash…" : "Move to Trash"}
+              {deleteBusy ? "Moving to Trash" : "Move to Trash"}
             </Button>
           </AlertDialogFooter>
         </TaskAlertDialogContent>

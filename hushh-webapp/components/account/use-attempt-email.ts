@@ -65,7 +65,7 @@ export function useAttemptEmail(userId: string | null) {
     setSnapshot((s) => ({ ...s, busy: true, error: null, saved: false }));
     try {
       const operation = AttemptEmailService.save(userId!, effectCurrent, visible.value, enabled);
-      scope.toast = morphyToast.promise(operation, { isCurrent: effectCurrent, loading: "Saving activity email choice…", success: "Activity email choice saved.",
+      scope.toast = morphyToast.promise(operation, { isCurrent: effectCurrent, loading: "Saving activity email choice", success: "Activity email choice saved.",
         error: "Couldn’t confirm the activity email choice. Review the form before trying again." });
       const value = await operation;
       if (isCurrent()) setSnapshot((s) => ({ ...s, value, enabledDraft: value.enabled, busy: false, saved: true }));

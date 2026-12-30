@@ -21,7 +21,7 @@ export function resolveSuggestionDisabledReason(
   input: SuggestionBlockState & { submitting: boolean },
 ): string | undefined {
   if (input.submitting) {
-    return "Sending your suggestion…";
+    return "Sending your suggestion";
   }
   if (input.voiceBusy) {
     return "Voice is active. End voice before using a suggestion.";
@@ -94,7 +94,7 @@ export function resolveVoiceUnavailableLabel(input: {
   const checkingVoice =
     input.readinessStatus === "unknown" && input.microphoneOwner !== "none";
   if (checkingVoice) {
-    return "Checking voice connection…";
+    return "Checking voice connection";
   }
   const azureVoiceHosting =
     input.deploymentTarget === "user_azure" ||
@@ -123,7 +123,7 @@ export function resolveVoiceBlockedReason(input: {
   emailDraftOpen: boolean;
 }): string | undefined {
   if (input.isVoiceConnecting) {
-    return "Connecting voice…";
+    return "Connecting voice";
   }
   if (input.emailDraftOpen) {
     return "Voice pauses while an email draft is open. You can type instead.";

@@ -315,10 +315,10 @@ function SourceLink({ source }: { source: StructuredSource }) {
       href={url!}
       target="_blank"
       rel="noopener noreferrer"
-      className="flex items-center gap-1 truncate border-l-2 border-primary/20 pl-2 text-one-caption text-primary/80 transition-colors hover:text-primary"
+      className="flex items-center gap-1 break-words border-l-2 border-primary/20 pl-2 text-one-caption text-primary/80 transition-colors hover:text-primary"
     >
       <Icon icon={Link2} size={10} className="shrink-0" />
-      <span className="truncate">{text || url}</span>
+      <span className="min-w-0 break-words">{text || url}</span>
     </a>
   );
 }
@@ -612,12 +612,6 @@ function buildQuantMetricChartData(metrics: Record<string, unknown>): QuantMetri
 }
 
 function QuantMetricsBarChart({ data }: { data: QuantMetricChartEntry[] }) {
-  const compactMetricLabel = (value: string) => {
-    const text = String(value || "");
-    if (text.length <= 20) return text;
-    return `${text.slice(0, 19)}…`;
-  };
-
   if (data.length === 0) return null;
 
   return (
@@ -635,7 +629,7 @@ function QuantMetricsBarChart({ data }: { data: QuantMetricChartEntry[] }) {
             type="category"
             dataKey="name"
             width={132}
-            tickFormatter={(value) => compactMetricLabel(String(value))}
+            interval={0}
             tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
             axisLine={false}
             tickLine={false}

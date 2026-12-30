@@ -73,6 +73,7 @@ vi.mock("@/lib/services/finance-profile-service", () => ({
   },
 }));
 vi.mock("@/lib/auth/session-owner", () => ({
+  subscribeAuthSessionGeneration: () => () => undefined,
   snapshotValidatedAuthSessionOwner: () => ({ userId: "owner", generation: 1 }),
   isValidatedAuthSessionOwnerCurrent: () => state.current,
 }));

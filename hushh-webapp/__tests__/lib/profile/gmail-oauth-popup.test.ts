@@ -90,7 +90,7 @@ describe("gmail-oauth-popup", () => {
     openGmailOAuthPopup(attempt);
 
     expect(popup.document.title).toBe("Connecting Gmail");
-    expect(popup.document.body?.textContent).toBe("Opening secure Google sign-in…");
+    expect(popup.document.body?.textContent).toBe("Opening secure Google sign-in");
   });
 
   it("keeps the retained popup open when reading sessionStorage itself throws", () => {

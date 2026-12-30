@@ -409,7 +409,7 @@ export class LocationCommandRuntime {
     }
     this.show({
       phase: "working",
-      message: "Understanding your Location request…",
+      message: "Understanding your Location request",
     });
     try {
       const isPrivate = await ownerContentIsPrivate();
@@ -1002,7 +1002,7 @@ export class LocationCommandRuntime {
         });
         return;
       }
-      this.show({ phase: "working", message: "Checking the next step…" });
+      this.show({ phase: "working", message: "Checking the next step" });
       if (
         this.run.needsReconcile ||
         (this.run.continuation && !this.run.continuationSnapshot)
@@ -1436,8 +1436,8 @@ export class LocationCommandRuntime {
       phase: "working",
       message:
         claim.effect === "screen"
-          ? "Opening Location…"
-          : "Running the Location action…",
+          ? "Opening Location"
+          : "Running the Location action",
     });
     // No abort races once a handler starts: a timeout cannot prove an effect failed.
     let result: Pick<
@@ -1636,7 +1636,7 @@ export class LocationCommandRuntime {
     }
     await this.checkpoint();
     this.check(generation);
-    this.show({ phase: "gate", message: "Completing Location setup…" });
+    this.show({ phase: "gate", message: "Completing Location setup" });
     this.ports.presentWorkflow(result);
   }
 

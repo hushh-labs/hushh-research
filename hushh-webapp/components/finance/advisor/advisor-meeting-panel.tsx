@@ -76,7 +76,7 @@ export function AdvisorMeetingPanel({ review, context, busy, run }: {
     }
   });
   const checkCalendar = () => run(async () => {
-    setCheck({ id: meeting?.id, label: "Checking Calendar…" });
+    setCheck({ id: meeting?.id, label: "Checking Calendar" });
     try {
       const result = await AdvisorReviewService.meeting(context, review.id, "check", meeting?.proposalId, meeting?.id);
       if (context.isCurrent()) setCheck({

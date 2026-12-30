@@ -582,7 +582,7 @@ describe("mounted command bar", () => {
     fireEvent.click(screen.getByLabelText("Send recording"));
     await flush();
     expect(mic()).not.toBeDisabled();
-    expect(screen.getByText("Finishing recording…")).toBeInTheDocument();
+    expect(screen.getByText("Finishing recording")).toBeInTheDocument();
     down();
     up();
     await flush();
@@ -596,7 +596,7 @@ describe("mounted command bar", () => {
     render(<App />);
     down();
     up();
-    expect(screen.getByText("Preparing microphone…")).toBeInTheDocument();
+    expect(screen.getByText("Preparing microphone")).toBeInTheDocument();
     down();
     up();
     expect(screen.getByTestId("one-voice-agent-bar")).toHaveAttribute("data-command-capture-state", "idle");

@@ -401,7 +401,7 @@ describe("Workspace connector setup card", () => {
       </AgentConnectorConnectingContext.Provider>,
     );
 
-    expect(screen.getByRole("status")).toHaveTextContent("Signing in to Gmail…");
+    expect(screen.getByRole("status")).toHaveTextContent("Signing in to Gmail");
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
     expect(cancelBtn).toHaveAttribute("data-connector-action", "cancel");
     fireEvent.click(cancelBtn);

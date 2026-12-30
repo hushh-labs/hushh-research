@@ -76,7 +76,7 @@ describe("@feature_drive_packets @trace_loop agent prepared packets", () => {
     first.unmount();
     state.packets.mockRejectedValue(new Error("Warm memory must not depend on a new network read"));
     render(<DrivePacketCatalog periodPackets />);
-    expect(screen.queryByText("Loading packets…")).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading packets")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open Financial documents" }));
     expect(screen.getByRole("button", { name: /^Jul–Aug 2026 · 51 files/ })).toHaveTextContent("Files found");
     await act(async () => undefined);
@@ -351,7 +351,7 @@ describe("@feature_drive_packets @trace_loop agent prepared packets", () => {
     const toggle = await screen.findByRole("switch", { name: "Prepare packets" });
     await waitFor(() => expect(toggle).toBeEnabled());
     fireEvent.click(toggle);
-    await screen.findByText("Saving…");
+    await screen.findByText("Saving");
     view.rerender(<DriveCollectionPanel backgroundEnabled={false} />);
     await act(async () => finish({ ...status, enabled: true, state: "paused", revision: 1 }));
     expect(toggle).not.toBeDisabled();

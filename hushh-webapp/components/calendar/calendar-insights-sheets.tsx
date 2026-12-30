@@ -180,7 +180,7 @@ export function LibrarySheet({ kind, day, setDay, unavailable, rows, checking, t
         </li>;
       })}
     </ul> : <div className={styles.empty} role="status">
-      <p>{checking ? "Checking your meetings… A large calendar can take a moment." : unavailable ? "Couldn’t check that date. Choose it again to retry." : rows.length ? "Nothing matches that search."
+      <p>{checking ? "Checking your meetings. A large calendar can take a moment." : unavailable ? "Couldn’t check that date. Choose it again to retry." : rows.length ? "Nothing matches that search."
         : day ? "No files found for this date."
         : kind === "notes" ? "Notes from your meetings appear here once Drive is connected or notes are attached in Google Meet."
         : "Recordings from your meetings appear here once recorded in Google Meet and saved to Drive."}</p>

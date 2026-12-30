@@ -8,6 +8,7 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type TouchEvent as ReactTouchEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -15,6 +16,7 @@ import {
   ArrowBendUpLeft,
   Copy,
   FileText,
+  Flag,
   MoreHorizontal,
   RotateCcw,
   Share2,
@@ -39,6 +41,7 @@ import {
   splitAssistantReplyBlocks,
   type MuseReplyBlock,
 } from "@/lib/agent/muse-reply-blocks";
+import { useBackLayer } from "@/lib/navigation/back-layers";
 import { cn } from "@/lib/utils";
 
 type MuseBlockActionMenuProps = {
@@ -522,7 +525,12 @@ export function useTouchLongPress(onHold?: (trigger: HTMLElement) => void) {
     onPointerUp: cancel,
     onPointerCancel: cancel,
     onContextMenu: (event: ReactMouseEvent<HTMLElement>) => {
-      if (!isMobileHoldViewport()) return;
+      if (!isMobileHoldViewport()) {
+        // The browser's own menu still serves links, pictures, fields and selected
+        // text, and Shift always reaches it.
+        if (event.shiftKey || window.getSelection()?.toString() ||
+            (event.target as Element).closest("a, button, img, video, audio, input, textarea, [contenteditable=true]")) return;
+      }
       event.preventDefault();
       cancel();
       onHold(event.currentTarget);
@@ -545,6 +553,9 @@ export type LongPressTarget = {
 
 export function MessageLongPressSheet({
   target: request,
+  fullText,
+  onReport,
+  reported = false,
   onExitComplete,
   onReply,
   rating = null,
@@ -554,6 +565,10 @@ export function MessageLongPressSheet({
   onDelete,
 }: {
   target: LongPressTarget;
+  /** The whole message, when the pressed part is only one block of it. */
+  fullText?: string;
+  onReport?: () => void;
+  reported?: boolean;
   onExitComplete: () => void;
   onReply?: (text: string) => void;
   rating?: "up" | "down" | null;
@@ -566,9 +581,11 @@ export function MessageLongPressSheet({
   const [selection, setSelection] = useState<LongPressTarget | null>(null);
   const [selectionError, setSelectionError] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const liked = rating === "up";
   const disliked = rating === "down";
   const onClose = () => setDismissed(request);
+  useBackLayer(window.location.pathname, dismissed === request ? 0 : 100, () => { onClose(); return true; });
   const { target, closing, rootRef, panelRef } = useExitPresence(
     dismissed === request ? null : request,
     {
@@ -653,6 +670,21 @@ export function MessageLongPressSheet({
     onClose();
   };
 
+  // Everything but the card is outside, the empty space beside it included. The
+  // layer takes the tap itself, so nothing under it is pressed.
+  const outside = (event: { target: EventTarget }) =>
+    !(event.target as Element).closest("[data-message-actions-card]");
+  const scrollOutside = (event: { target: EventTarget }) => {
+    const panel = panelRef.current;
+    if (outside(event) && !(panel && panel.scrollHeight > panel.clientHeight)) onClose();
+  };
+  // Far enough that no tap follows: a tap must land on this layer, not under it.
+  const dragOutside = (event: ReactTouchEvent<HTMLElement>) => {
+    const touch = event.touches[0];
+    const from = touchStartRef.current;
+    if (touch && from && Math.hypot(touch.clientX - from.x, touch.clientY - from.y) > 16) scrollOutside(event);
+  };
+
   return createPortal(
     <div
       ref={rootRef}
@@ -661,19 +693,35 @@ export function MessageLongPressSheet({
       style={{ pointerEvents: closing ? "none" : undefined }}
       data-testid="one-message-long-press-sheet"
       className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/55 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
-      onClick={onClose}
+      onClick={(event) => {
+        // A portal's events also reach the message it belongs to.
+        event.stopPropagation();
+        if (outside(event)) onClose();
+      }}
+      onContextMenu={(event) => {
+        event.stopPropagation();
+        if (!outside(event)) return;
+        event.preventDefault();
+        onClose();
+      }}
+      onWheel={scrollOutside}
+      onTouchStart={(event) => {
+        const touch = event.touches[0];
+        touchStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+      }}
+      onTouchMove={dragOutside}
     >
       <div
         ref={panelRef}
         tabIndex={-1}
         role="dialog"
+        data-state={closing ? "closed" : "open"}
         aria-modal="true"
         aria-label={selecting ? "Select message text" : "Message actions"}
-        onClick={(event) => event.stopPropagation()}
         className="flex max-h-full w-full max-w-[25rem] flex-col items-start gap-2.5 overflow-auto"
       >
         {selecting ? (
-          <div className="flex w-full flex-col gap-3 rounded-[1.25rem] border border-border bg-background p-4 shadow-[0_12px_36px_rgba(0,0,0,0.24)]">
+          <div data-message-actions-card="" className="flex w-full flex-col gap-3 rounded-[1.25rem] border border-border bg-background p-4 shadow-[0_12px_36px_rgba(0,0,0,0.24)]">
             <div className="flex items-center justify-between gap-2">
               <strong className="text-sm font-semibold text-foreground">Select text</strong>
               <button
@@ -726,7 +774,7 @@ export function MessageLongPressSheet({
           </div>
         ) : (
           <>
-            <div
+            {target.text ? <div
               className={cn(
                 "max-w-full px-4 py-3 text-sm leading-6 [overflow-wrap:anywhere]",
                 target.role === "user"
@@ -735,14 +783,15 @@ export function MessageLongPressSheet({
               )}
             >
               {target.text}
-            </div>
+            </div> : null}
             <div
+              data-message-actions-card=""
               className={cn(
                 "w-full max-w-[17rem] rounded-[1rem] border border-border bg-background p-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.24)]",
                 target.role === "user" && "self-end",
               )}
             >
-              {onReply ? (
+              {onReply && target.text ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -756,6 +805,7 @@ export function MessageLongPressSheet({
                   <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
                 </button>
               ) : null}
+              {target.text ? <>
               <button
                 type="button"
                 onClick={() => void handleCopy(target.text)}
@@ -777,6 +827,18 @@ export function MessageLongPressSheet({
                 <span>Select</span>
                 <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
               </button>
+              </> : null}
+              {fullText && fullText.trim() !== target.text.trim() ? (
+                <button
+                  type="button"
+                  onClick={() => void handleCopy(fullText)}
+                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
+                >
+                  <Copy size={20} aria-hidden="true" />
+                  <span>Copy whole message</span>
+                  <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
+                </button>
+              ) : null}
               {target.role === "assistant" && onRate ? (
                 <>
                   <button
@@ -828,7 +890,21 @@ export function MessageLongPressSheet({
                   <MaterialRipple variant="none" effect="fade" disableHover disabled={retryDisabled} className="z-0" />
                 </button>
               ) : null}
-              {target.role === "assistant" ? (
+              {onReport ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onReport();
+                    onClose();
+                  }}
+                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
+                >
+                  <Flag className="h-5 w-5" weight={reported ? "fill" : "regular"} aria-hidden="true" />
+                  <span>{reported ? "Reported" : "Report response"}</span>
+                  <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
+                </button>
+              ) : null}
+              {target.role === "assistant" && target.text ? (
                 <button
                   type="button"
                   onClick={() => void handleShare()}

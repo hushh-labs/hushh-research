@@ -267,6 +267,10 @@ from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as STATE_PENDIN
 from hushh_mcp.one_adk.state_keys import STATE_USER_ID as STATE_USER_ID
 from hushh_mcp.one_adk.state_keys import STATE_VOICE_CONTEXT as STATE_VOICE_CONTEXT
 from hushh_mcp.one_adk.turn_location import get_my_location
+from hushh_mcp.one_adk.vault_login_cards import (
+    show_save_login_card,
+    show_share_login_card,
+)
 from hushh_mcp.one_adk.web_search import (
     instruction_for_head,
     search_model_for_text_head,
@@ -2806,6 +2810,8 @@ def _one_roster_tools(
         show_portfolio_card,
         show_portfolio_upload,
         show_market_gainers,
+        show_save_login_card,
+        show_share_login_card,
         get_market_quotes,
         get_ticker_news,
         get_cached_stock_verdict,

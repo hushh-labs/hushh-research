@@ -53,7 +53,7 @@ export function resolveSiriOneVoiceHandoffState(input: {
   if (!input.runtimeReady || !input.tier?.startsWith("signed_")) {
     return "waiting_for_runtime";
   }
-  if (!input.ownerReady) return "waiting_for_owner";
   if (!input.voiceEnabled) return "voice_disabled";
+  if (!input.ownerReady) return "waiting_for_owner";
   return "dispatch";
 }

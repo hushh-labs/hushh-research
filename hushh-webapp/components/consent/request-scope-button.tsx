@@ -293,7 +293,7 @@ export function RequestScopeButton({
             </Button>
           </IllustratedRequestBody>
         ) : gate.kind === "checking" ? (
-          <IllustratedRequestBody><BodyText role="status">Checking whether this can be sent…</BodyText></IllustratedRequestBody>
+          <IllustratedRequestBody><BodyText role="status">Checking whether this can be sent</BodyText></IllustratedRequestBody>
         ) : gate.kind === "disabled" ? (
           // A reason and a next step, not a dead control. Deliberately does
           // not name an env flag: the person reading it cannot set one. No
@@ -390,7 +390,7 @@ export function RequestScopeButton({
                   size="prominent"
                   disabled={!canRequest || !valid || busy}
                 >
-                  {busy ? takingLonger ? "Still sending—please wait…" : "Sending…" : isVaultUnlocked ? "Send request" : "Unlock to send"}
+                  {busy ? takingLonger ? "Still sending—please wait" : "Sending" : isVaultUnlocked ? "Send request" : "Unlock to send"}
                 </Button>
               }
               secondary={

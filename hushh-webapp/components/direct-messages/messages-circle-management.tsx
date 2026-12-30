@@ -175,7 +175,13 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
       if (circleId) announce("location_circle_member_invite_cancelled", circleId);
     },
     generateCode: (id: string, rotate?: boolean) =>
-      mutate(() => OneLocationService.createNamedCircleInviteCode({ vaultOwnerToken: scope.token, circleId: id, rotate })),
+      (rotate ? mutate : read)(() =>
+        OneLocationService.createNamedCircleInviteCode({
+          vaultOwnerToken: scope.token,
+          circleId: id,
+          rotate,
+        }),
+      ),
     copyCode: (code: string) => read(() => actions.copyCode(code)),
     shareCode: (...args: Parameters<typeof actions.shareCode>) => read(() => actions.shareCode(...args)),
     leave: async (id: string) => {
@@ -276,7 +282,7 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
         onLoadEligibleConnectionsPage={ports.eligiblePage} onInviteConnections={ports.invite}
         onCancelMemberInvite={ports.cancelInvite} onLeave={ports.leave} onDelete={ports.delete} />
         : <CreateCircleFlowBody model={creation} />}
-      {finishing ? <p role="status" className="text-sm text-muted-foreground">Opening circle…</p> : null}
+      {finishing ? <p role="status" className="text-sm text-muted-foreground">Opening circle</p> : null}
       {completionError && creation.savedCircle ? <div>
         <p role="alert" className="text-sm text-destructive">{completionError}</p>
         <Button type="button" variant="plain" className="min-h-11" disabled={busy || finishing}

@@ -29,6 +29,7 @@ vi.mock("@/lib/cache/request-audit-log", () => ({
 }));
 
 import { KaiMarketNewsResourceService } from "@/lib/finance/finance-market-news-resource";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 
 const page = {
@@ -54,6 +55,7 @@ const page = {
 
 describe("KaiMarketNewsResourceService", () => {
   beforeEach(() => {
+    publishValidatedAuthSessionOwner("user-1");
     CacheService.getInstance().clear();
     vi.clearAllMocks();
     mocks.deviceRead.mockResolvedValue(null);
@@ -62,6 +64,7 @@ describe("KaiMarketNewsResourceService", () => {
   });
 
   afterEach(() => {
+    publishValidatedAuthSessionOwner(null);
     CacheService.getInstance().clear();
   });
 
@@ -82,7 +85,7 @@ describe("KaiMarketNewsResourceService", () => {
       limit: 12,
       daysBack: 7,
     });
-    expect(mocks.deviceWrite).toHaveBeenCalledTimes(1);
+    expect(mocks.deviceWrite).not.toHaveBeenCalled();
   });
 
   it("uses a separate cursor key while preserving the same bounded request contract", async () => {
@@ -95,6 +98,8 @@ describe("KaiMarketNewsResourceService", () => {
       limit: 20,
     });
 
+    expect(mocks.deviceRead).not.toHaveBeenCalled();
+    expect(mocks.deviceWrite).not.toHaveBeenCalled();
     expect(mocks.personalized).toHaveBeenCalledWith({
       userId: "user-1",
       vaultOwnerToken: "owner-token",
@@ -114,13 +119,13 @@ describe("KaiMarketNewsResourceService", () => {
     const cached = CacheService.getInstance().peek(CACHE_KEYS.KAI_MARKET_NEWS("user-1", "baseline", null, 12, 7));
     expect(cached?.ttl).toBe(0);
     expect(cached?.data).toMatchObject({ stale: true });
-    expect(mocks.deviceWrite).toHaveBeenCalledOnce();
+    expect(mocks.deviceWrite).not.toHaveBeenCalled();
     const latest = await KaiMarketNewsResourceService.getStaleFirst({ ...request, forceRefresh: true });
     expect(latest?.stale).toBe(false);
   });
 
   it("marks restored device headlines stale until an authoritative refresh succeeds", async () => {
-    mocks.deviceRead.mockResolvedValue(page);
+    CacheService.getInstance().restore(CACHE_KEYS.KAI_MARKET_NEWS("user-1", "baseline", null, 12, 7), page, Date.now() - 60000);
     const saved = await KaiMarketNewsResourceService.getStaleFirst({ userId: "user-1", mode: "baseline", backgroundRefresh: false });
     expect(saved?.stale).toBe(true);
     expect(saved?.generated_at).toBe(page.generated_at);

@@ -216,7 +216,7 @@ export function useCustomConnectorSettings({ access, enabled = true, isAccessCur
       return true;
     })();
     morphyToast.promiseText(operation, {
-      loading: "Checking connector…", success: "Connector added.",
+      loading: "Checking connector", success: "Connector added.",
       error: (error) => setupFailure(error, endpoint),
       isCurrent: current,
     });
@@ -242,7 +242,7 @@ export function useCustomConnectorSettings({ access, enabled = true, isAccessCur
         setCheckFailed(previous => { const next = { ...previous }; delete next[item.connectorId]; return next; });
       }
     })();
-    morphyToast.promise(operation, { loading: "Refreshing tools…", success: "Tools refreshed.", error: "Could not refresh. Check the connection and try again." });
+    morphyToast.promise(operation, { loading: "Refreshing tools", success: "Tools refreshed.", error: "Could not refresh. Check the connection and try again." });
     try { await operation; } catch (error) {
       if (current() && error instanceof McpCatalogAuthenticationError)
         setAuthRequired(previous => ({ ...previous, [item.connectorId]: true }));
@@ -265,7 +265,7 @@ export function useCustomConnectorSettings({ access, enabled = true, isAccessCur
       await beginCustomConnectorSignIn({ access, configuration, prepareRecovery: onPrepareRecovery,
         signal: controller.signal, isCurrent: current });
     })();
-    morphyToast.promise(operation, { loading: "Preparing sign-in…", success: "Continue at your provider.", error: "Could not start sign-in. Check this server supports OAuth and try again." });
+    morphyToast.promise(operation, { loading: "Preparing sign-in", success: "Continue at your provider.", error: "Could not start sign-in. Check this server supports OAuth and try again." });
     try { await operation; } catch { /* The shared path cancels its attempt; the toast owns the failure. */ }
     finally { finish(current); }
   };
@@ -290,7 +290,7 @@ export function useCustomConnectorSettings({ access, enabled = true, isAccessCur
       setCatalogs(previous => ({ ...previous, [item.connectorId]: (previous[item.connectorId] ?? []).map(entry =>
         entry.id === tool.id ? { ...entry, permission: tool.permission === "blocked" ? "ask_first" : "blocked" } : entry) }));
     })();
-    morphyToast.promise(operation, { loading: "Updating tool…", success: tool.permission === "blocked" ? "Tool available in new turns." : "Tool blocked for new turns.", error: "Could not update the tool. Refresh tools and try again." });
+    morphyToast.promise(operation, { loading: "Updating tool", success: tool.permission === "blocked" ? "Tool available in new turns." : "Tool blocked for new turns.", error: "Could not update the tool. Refresh tools and try again." });
     try { await operation; } catch { /* The shared toast owns action errors. */ }
     finally { finish(current); }
   };
@@ -302,7 +302,7 @@ export function useCustomConnectorSettings({ access, enabled = true, isAccessCur
     inFlight.current = true; readSerial.current += 1; setBusy(true);
     const operation = removeCustomConnectorConfiguration(access, selected.connectorId,
       { confirmedByUser: true, surface: Capacitor.getPlatform() === "ios" ? "ios" : Capacitor.getPlatform() === "android" ? "android" : "web", source: "connector_settings" }, selected.revision, current);
-    morphyToast.promise(operation, { loading: "Removing connector…", success: "Saved connector removed.", error: "Could not remove. Reopen connectors and try again." });
+    morphyToast.promise(operation, { loading: "Removing connector", success: "Saved connector removed.", error: "Could not remove. Reopen connectors and try again." });
     try {
       await operation;
       if (current()) {
@@ -325,7 +325,7 @@ export function useCustomConnectorSettings({ access, enabled = true, isAccessCur
     inFlight.current = true; readSerial.current += 1; setBusy(true);
     const operation = removeInvalidCustomConnectorConfiguration(access, selected.connectorId,
       { confirmedByUser: true, surface: Capacitor.getPlatform() === "ios" ? "ios" : Capacitor.getPlatform() === "android" ? "android" : "web", source: "connector_settings" }, current);
-    morphyToast.promise(operation, { loading: "Removing saved connector…", success: "Saved connector removed.", error: "Could not remove this connector. Reopen connectors and try again." });
+    morphyToast.promise(operation, { loading: "Removing saved connector", success: "Saved connector removed.", error: "Could not remove this connector. Reopen connectors and try again." });
     try {
       await operation;
       if (current()) {
@@ -413,7 +413,7 @@ export function CustomConnectorsSettings(props: CustomConnectorSettingsProps & {
   const { name, endpoint, credential, oauthIssuer, oauthClientId, oauthClientSecret, oauthAuthMethod } = model.draft;
   const webBody = <section aria-label="Custom connectors" className="space-y-3">
     <SettingsGroup title="Custom connectors" separatorInset>
-      {status === "loading" ? <SettingsRow title="Loading saved connectors…" /> : null}
+      {status === "loading" ? <SettingsRow title="Loading saved connectors" /> : null}
       {status === "failed" ? <SettingsRow title="Could not load saved connectors" description="Close and reopen to retry." /> : null}
       {invalid.map((item, index) => (
         <SettingsRow
@@ -437,7 +437,7 @@ export function CustomConnectorsSettings(props: CustomConnectorSettingsProps & {
             <div className="flex min-w-0 items-start gap-2.5">
               <ConnectorVectorGlyph id={item.displayName || item.connectorId} variant="profile" className="mt-0.5" />
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-foreground">{item.displayName}</p>
+                <p className="break-words text-sm font-medium text-foreground">{item.displayName}</p>
                 <p className="text-xs text-muted-foreground">{!item.enabled ? "Blocked for new turns"
                   : authRequired[item.connectorId] ? item.authenticationKind === "api_key"
                     ? "Saved credential rejected · remove and add again"
@@ -469,7 +469,6 @@ export function CustomConnectorsSettings(props: CustomConnectorSettingsProps & {
         <SettingsRow
           title="Custom MCP server"
           description="Connect a server you trust"
-          textOverflow="truncate"
           trailing={
             <Button size="compact" variant="none" effect="fade" data-connector-action="secondary" disabled={status !== "ready"} onClick={model.openEditor}>
               Add connector

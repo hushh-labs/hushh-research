@@ -9,13 +9,13 @@ import type { DraftProgress } from "@/lib/services/mail-followups-service";
  */
 export function draftStageLine(progress: DraftProgress | undefined, checking: boolean): string {
   const stage = progress?.stage;
-  if (checking && (!stage || stage === "ready")) return "Checking your mailbox…";
-  const also = checking ? " Checking your mailbox as well." : "";
+  if (checking && (!stage || stage === "ready")) return "Checking your mailbox";
+  const also = checking ? " and checking your mailbox" : "";
   switch (stage) {
-    case "reading": return `Reading the conversation…${also}`;
-    case "writing": return `${progress?.again ? "Writing it again to fix a detail…" : "Writing your reply…"}${also}`;
-    case "reviewing": return `Checking the draft…${also}`;
+    case "reading": return `Reading the conversation${also}`;
+    case "writing": return `${progress?.again ? "Writing it again to fix a detail" : "Writing your reply"}${also}`;
+    case "reviewing": return `Checking the draft${also}`;
     case "ready": return "Ready";
-    default: return "Preparing your draft…";
+    default: return "Preparing your draft";
   }
 }

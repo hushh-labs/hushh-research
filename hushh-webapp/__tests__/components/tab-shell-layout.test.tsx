@@ -83,6 +83,30 @@ describe("retained tab shell", () => {
     observer.disconnect();
   });
 
+  it("ignores unrelated mutations inside the top bar itself while still noticing added collapse consumers", () => {
+    const { container } = render(
+      <div data-app-shell-root="true">
+        <div data-app-top-bar="" />
+        <div data-retained-tab-pane="feed">
+          <div data-app-scroll-root="true" />
+        </div>
+      </div>,
+    );
+    const topBar = container.querySelector<HTMLElement>("[data-app-top-bar]")!;
+    const scrollRoot = container.querySelector<HTMLElement>("[data-app-scroll-root]")!;
+    const observer = new MutationObserver(() => {});
+    observer.observe(container, { subtree: true, childList: true, attributeFilter: ["data-app-scroll-root"] });
+
+    topBar.append(document.createElement("span"));
+    expect(needsHeaderRefresh(observer.takeRecords(), scrollRoot, null)).toBe(false);
+
+    const consumer = document.createElement("div");
+    consumer.setAttribute("data-top-chrome-collapse-consumer", "");
+    topBar.append(consumer);
+    expect(needsHeaderRefresh(observer.takeRecords(), scrollRoot, null)).toBe(true);
+    observer.disconnect();
+  });
+
   it("draws no controls inside a tab that leaves for a screen without a top bar", () => {
     const { container, rerender } = render(<TopBarRouteExtension><div>tabs</div></TopBarRouteExtension>);
     expect(container.textContent).toBe("tabs");

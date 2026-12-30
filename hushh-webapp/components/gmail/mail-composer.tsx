@@ -826,7 +826,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const progress = (
     <>
       <button type="button" className={styles.tool} onClick={() => work.current?.abort()}>Stop</button>
-      <span className={styles.note} role="status">{answering && asking !== "change" ? draftStageLine(!writing || writing === true ? undefined : writing, checking) : asking === "change" ? "Changing your message…" : "Writing your email…"}</span>
+      <span className={styles.note} role="status">{answering && asking !== "change" ? draftStageLine(!writing || writing === true ? undefined : writing, checking) : asking === "change" ? "Changing your message" : "Writing your email"}</span>
     </>
   );
   const tools = asking || readOnly ? null : writing ? progress : (
@@ -869,7 +869,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       ) : null}
       {bound || readOnly ? (
         <MailAddressField label="To" locked people={known} text="" addresses={to ? [to] : []}>
-          {readOnly ? "No one yet" : reading || writing ? "Reading the email…" : refused || (
+          {readOnly ? "No one yet" : reading || writing ? "Reading the email" : refused || (
             <>Not found. <button type="button" className={styles.link} onClick={() => { setReading(true); setReadAgain((count) => count + 1); }}>Try again</button></>
           )}
         </MailAddressField>
@@ -887,7 +887,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       className={styles.body}
       aria-label="Message"
       aria-busy={writing !== null}
-      placeholder={saved && reading ? "Opening your draft…" : "Message"}
+      placeholder={saved && reading ? "Opening your draft" : "Message"}
       maxLength={MOST_LETTERS}
       readOnly={still}
       // The words as they arrive. The owner's own stay untouched until the draft is finished.
@@ -899,7 +899,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const proposal = reply?.initialBody !== undefined;
   const sendButton = (
     <button type="button" className={proposal ? `${styles.send} ms-auto` : styles.send} disabled={blocked} aria-busy={busy === "send"} onClick={send}>
-      {busy === "send" ? (sendAt ? "Scheduling…" : "Sending…") : sendAt ? "Schedule send" : prefill && !prefill.title ? "Approve & send" : "Confirm and send"}
+      {busy === "send" ? (sendAt ? "Scheduling" : "Sending") : sendAt ? "Schedule send" : prefill && !prefill.title ? "Approve & send" : "Confirm and send"}
     </button>
   );
   return (
@@ -934,7 +934,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
               <p role="alert">Delete this draft? {stops ? `It will not be sent on ${waitsUntil}. ` : ""}You can&#39;t get it back.</p>
               <div className={styles.actions}>
                 <button type="button" className={styles.danger} disabled={busy !== null} aria-busy={busy === "delete"} onClick={() => deleteDraft()}>
-                  {busy === "delete" ? "Deleting…" : "Delete draft"}
+                  {busy === "delete" ? "Deleting" : "Delete draft"}
                 </button>
                 <button type="button" className={styles.link} disabled={busy !== null} autoFocus onClick={stay}>Keep it</button>
               </div>
@@ -949,7 +949,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
               <div className={styles.actions}>
                 {!cannotSave ? (
                   <button type="button" className={styles.send} disabled={still || attaching} aria-busy={busy === "save"} onClick={() => void saveDraft()}>
-                    {busy === "save" ? "Saving…" : "Save draft"}
+                    {busy === "save" ? "Saving" : "Save draft"}
                   </button>
                 ) : null}
                 <button type="button" className={styles.danger} disabled={busy !== null} onClick={discard}>{saved || card?.draft ? "Discard changes" : "Discard"}</button>
@@ -996,7 +996,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                 ) : sendButton}
                 {prefill && !sendAt ? (
                   <button type="button" className={styles.link} disabled={still || attaching || !words.body.trim()} aria-busy={busy === "save"} onClick={() => void saveDraft()}>
-                    {busy === "save" ? "Saving…" : "Save draft"}
+                    {busy === "save" ? "Saving" : "Save draft"}
                   </button>
                 ) : null}
                 {sendAt ? (

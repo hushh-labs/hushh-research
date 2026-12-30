@@ -301,7 +301,7 @@ function BusinessCandidateReview(props: Props & { candidate: BusinessCandidate;
       setState(null); setOpen(false);
       return result;
     })();
-    morphyToast.promise(action, { loading: "Saving approved details…", success: "Business details saved to private memory.",
+    morphyToast.promise(action, { loading: "Saving approved details", success: "Business details saved to private memory.",
       error: "Some details could not be confirmed. Reopen this review to retry." });
     try { await action; }
     catch {
@@ -425,7 +425,7 @@ function BusinessCandidateReview(props: Props & { candidate: BusinessCandidate;
         {review.job && review.phase === "review" && <HelperText>Resuming your approved selection.</HelperText>}
         {editing && !review.job && <Button variant="link" size="standard" disabled={pending} onClick={() => void refresh()}>Refresh listing</Button>}
         {review.error && <p role="alert" className="text-sm">{review.error}</p>}
-        {pending && <p role="status" className="text-sm">{operation === "refresh" ? "Refreshing listing…" : operation ? "Saving your choice…" : review.phase === "preparing" ? "Preparing details for review…" : "Saving approved details…"}</p>}
+        {pending && <p role="status" className="text-sm">{operation === "refresh" ? "Refreshing listing" : operation ? "Saving your choice" : review.phase === "preparing" ? "Preparing details for review" : "Saving approved details"}</p>}
         {(review.phase === "review" || review.phase === "saving") && <AgentPkmReviewPanel
           cards={review.cards} selectedCardIds={new Set(chosen.map(card => card.card_id))} saving={pending} compact showDismissAction={false} className="[&_button]:min-h-11"
           saveLabel={`Save ${fieldCount} ${fieldCount === 1 ? "detail" : "details"}`}

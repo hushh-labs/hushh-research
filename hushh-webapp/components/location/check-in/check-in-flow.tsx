@@ -458,7 +458,7 @@ export function CheckInFlow({
                 ? `Sent to ${voiceCheckIn.displayName ?? "them"}`
                 : voiceCheckIn.phase === "not_sent"
                   ? `Not sent yet to ${voiceCheckIn.displayName ?? "them"}`
-                  : `Sending your position to ${voiceCheckIn.displayName ?? "them"}…`}
+                  : `Sending your position to ${voiceCheckIn.displayName ?? "them"}`}
             </p>
             <p className={MUTED_TEXT}>
               {voiceCheckIn.phase === "sent"
@@ -482,7 +482,7 @@ export function CheckInFlow({
             className="h-4 w-4 animate-spin motion-reduce:animate-none"
             aria-hidden
           />
-          <span className={MUTED_TEXT}>Loading your people…</span>
+          <span className={MUTED_TEXT}>Loading your people</span>
         </div>
       ) : null}
 
@@ -543,7 +543,7 @@ export function CheckInFlow({
                           className="!size-8"
                         />
                         <span className="min-w-0 flex-1">
-                          <span className="ui-text-row-label-emphasized block truncate">
+                          <span className="ui-text-row-label-emphasized block break-words">
                             {recipient.displayName}
                           </span>
                           {!ready ? (
@@ -612,7 +612,7 @@ export function CheckInFlow({
               ) : (
                 <MapPinCheck className="h-4 w-4" aria-hidden />
               )}
-              {sending ? "Sending…" : "Send check-in"}
+              {sending ? "Sending" : "Send check-in"}
             </Button>
           </div>
 

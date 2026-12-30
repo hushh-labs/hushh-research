@@ -37,6 +37,8 @@ type CacheEvent =
 type CacheListener = (event: CacheEvent) => void;
 /** Tells which keys were removed, also when memory held none of them. */
 type RemovalListener = (matches: (key: string) => boolean) => void;
+/** A saved value was replaced by a different object. The values are passed on, never kept. */
+type ReplaceListener = (key: string, previous: unknown, next: unknown) => void;
 
 // Default TTL: 5 minutes
 const DEFAULT_TTL = 5 * 60 * 1000;
@@ -48,6 +50,7 @@ class CacheService {
   private inflight = new Map<string, Promise<unknown>>();
   private listeners = new Set<CacheListener>();
   private removalListeners = new Set<RemovalListener>();
+  private replaceListeners = new Set<ReplaceListener>();
   private maxEntries = DEFAULT_MAX_ENTRIES;
   private static instance: CacheService | null = null;
 
@@ -156,6 +159,7 @@ class CacheService {
    * Set cached data with optional TTL (bounded O(1) LRU insert/evict).
    */
   set<T>(key: string, data: T, ttlMs: number = DEFAULT_TTL, fingerprint?: string): void {
+    const previous = this.cache.get(key);
     this.writeEntry(key, {
       data,
       timestamp: Date.now(),
@@ -163,6 +167,7 @@ class CacheService {
       fingerprint,
     });
     this.emit({ type: "set", key });
+    if (previous) this.announceReplaced(key, previous.data, data);
   }
 
   /**
@@ -198,6 +203,7 @@ class CacheService {
       fingerprint,
     });
     this.emit({ type: "set", key });
+    if (existing) this.announceReplaced(key, existing.data, data);
     return true;
   }
 
@@ -361,7 +367,6 @@ class CacheService {
     for (const key of this.cache.keys()) {
       if (
         isScreenCopy(key, userId) ||
-        key.startsWith(`mail_overview_${userId}_`) ||
         key.startsWith(`mail_kyc_display_${userId}_`) ||
         key.startsWith(`mail_kyc_intake_${userId}_`) ||
         key.startsWith(`pkm_domain_resource_${userId}_`) ||
@@ -390,6 +395,8 @@ class CacheService {
         key.startsWith(`stripe_connector_status_${userId}_`) ||
         key.startsWith(`calendar_invitations_${userId}_`) ||
         key.startsWith(`calendar_insights_${userId}_`) ||
+        key === `open_task_rows_${userId}` ||
+        key.startsWith(unlockedCopyPrefix(userId)) ||
         key.startsWith(`drive_packet_${userId}_`)
         || key.startsWith(`referral_dashboard_${userId}_`)
       ) {
@@ -459,6 +466,23 @@ class CacheService {
     };
   }
 
+  /** Hear when a saved value is replaced, with both values. */
+  subscribeReplaced(listener: ReplaceListener): () => void {
+    this.replaceListeners.add(listener);
+    return () => this.replaceListeners.delete(listener);
+  }
+
+  private announceReplaced(key: string, previous: unknown, next: unknown): void {
+    if (Object.is(previous, next)) return;
+    for (const listener of this.replaceListeners) {
+      try {
+        listener(key, previous, next);
+      } catch (error) {
+        console.error("[CacheService] Replace listener error:", error);
+      }
+    }
+  }
+
   private announceRemoval(matches: (key: string) => boolean): void {
     for (const listener of this.removalListeners) listener(matches);
   }
@@ -488,7 +512,29 @@ const SCREEN_PREFIXES = [
   "person_view_", "referral_dashboard_", "trusted_devices_", "wallet_presentations_",
 ] as const;
 
+/** Painted from memory only, so shown but never sealed. */
+const MEMORY_SCREEN_PREFIXES = [
+  "analysis_history_", "calendar_insights_", "calendar_invitations_", "connected_systems_",
+  "display:", "mail_brief_", "mail_overview_", "one_location_state_", "open_task_rows_", "ria_", "shown:",
+] as const;
+const COUNT_KEY = /_count_|_counts_|_summary_|_onboarding_status_|_license_verify_/;
+
+/** Content a person sees on a screen. Counts, sessions and access facts are not. */
+export function isDisplayedCopy(key: string): boolean {
+  return !COUNT_KEY.test(key) &&
+    [...SCREEN_PREFIXES, ...MEMORY_SCREEN_PREFIXES].some((prefix) => key.startsWith(prefix));
+}
+
+export const displayCopyPrefix = (ownerId: string) => `display:${ownerId.length}:${ownerId}:`;
+/** Kept in memory until the vault locks. Never sealed. */
+export const unlockedCopyPrefix = (ownerId: string) => `shown:${ownerId.length}:${ownerId}:`;
+
 export function isScreenCopy(key: string, ownerId: string): boolean {
+  if (key.startsWith("display:")) return Boolean(ownerId) && key.startsWith(displayCopyPrefix(ownerId));
+  if (key.startsWith("mail_")) {
+    if (!ownerId || key.startsWith(`mail_overview_${ownerId}_folder_counts_`)) return false;
+    return key.startsWith(`mail_overview_${ownerId}_`) || key.startsWith(`mail_brief_${ownerId}_`);
+  }
   return SCREEN_PREFIXES.some((prefix) => key.startsWith(prefix)) && key.includes(ownerId);
 }
 

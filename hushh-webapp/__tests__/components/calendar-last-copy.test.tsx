@@ -101,7 +101,7 @@ it("paints the last day after a restart without free time or actions, and forget
   expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Keep Planning review" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /Find free time/ }));
-  expect(freeTime().getByText("Checking free time…")).toBeInTheDocument();
+  expect(freeTime().getByText("Checking free time")).toBeInTheDocument();
   expect(document.querySelector("[data-opening]")).toBeNull();
   expect(mocks.connected).not.toHaveBeenCalledWith(true);
 

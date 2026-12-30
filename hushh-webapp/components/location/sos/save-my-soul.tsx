@@ -663,7 +663,7 @@ export function SaveMySoul() {
     <section className="space-y-5" data-testid="one-location-sos">
       <TaskFlowHeader
         eyebrow="Location"
-        title="SMS"
+        title="Save My Soul"
         description="Sends your precise live location to your emergency contacts for eight hours. It does not call emergency services."
       />
 
@@ -694,7 +694,7 @@ export function SaveMySoul() {
                 {voiceSos.armedNames.length
                   ? formatNames(voiceSos.armedNames)
                   : "your contacts"}{" "}
-                — sending your position…
+                — sending your position
               </p>
               <p className={MUTED_TEXT}>
                 Not sent yet. This device is publishing your precise position
@@ -833,7 +833,7 @@ export function SaveMySoul() {
             className="h-4 w-4 animate-spin motion-reduce:animate-none"
             aria-hidden
           />
-          <span className={MUTED_TEXT}>Loading your emergency contacts…</span>
+          <span className={MUTED_TEXT}>Loading your emergency contacts</span>
         </div>
       ) : null}
 
@@ -897,7 +897,7 @@ export function SaveMySoul() {
                         className="!size-9"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="ui-text-row-label-emphasized truncate">
+                        <p className="ui-text-row-label-emphasized break-words">
                           {contact.displayName}
                         </p>
                         <div className="mt-1 flex flex-wrap gap-1.5">
@@ -975,7 +975,7 @@ export function SaveMySoul() {
                 <ShieldAlert className="h-4 w-4" aria-hidden />
               )}
               {busy === "send"
-                ? "Sending…"
+                ? "Sending"
                 : readyContacts.length
                   ? `Send alert to ${readyContacts.length} ${readyContacts.length === 1 ? "contact" : "contacts"}`
                   : "Send alert"}

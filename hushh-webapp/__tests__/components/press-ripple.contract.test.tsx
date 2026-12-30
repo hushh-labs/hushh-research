@@ -510,10 +510,14 @@ describe("agent chat", () => {
 
     const workspace = read("components/agent/agent-chat-workspace.tsx");
     // Inspect one opening tag. Wrapper styling may sit between attributes.
-    const submit = workspace.match(/<ShellActionSurface\b[^>]*data-agent-composer-action="send"[^>]*>/)?.[0];
-    expect(submit).toContain('type="submit"');
+    const submit = workspace.match(/<ShellActionSurface\b[^>]*data-agent-composer-action=\{composerShowsStop \? "stop" : "send"\}[^>]*>/)?.[0];
+    expect(submit).toContain('type={composerShowsStop ? "button" : "submit"}');
     expect(submit).toContain('rippleEffect="fill"');
-    expect(submit).toContain('aria-label="Send message"');
+    expect(submit).toContain('aria-label={composerShowsStop ? "Stop One" : "Send message"}');
+    const unavailable = read("app/globals.css").split("}").find(rule =>
+      rule.includes('[data-agent-composer-primary="true"][aria-disabled="true"]::before'));
+    expect(unavailable).toContain("background: var(--app-quaternary-fill");
+    expect(unavailable).toContain("box-shadow: none");
   });
 
   it("wires the ripple into the chat's message actions and Activity trigger", async () => {

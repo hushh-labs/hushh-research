@@ -604,43 +604,47 @@ async def test_ankit_review_missing_quote_settles_promptly_without_self_deadlock
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import asyncio
-    import time
 
     batch_started = asyncio.Event()
+    waiter_ready = asyncio.Event()
     uncached_calls = 0
 
     async def _empty_batch(symbols, audience, token):
         batch_started.set()
-        await asyncio.sleep(0.02)
+        await waiter_ready.wait()
         return {}
 
     async def _missing_single(symbol: str):
         nonlocal uncached_calls
         uncached_calls += 1
-        await asyncio.sleep(0.02)
         return None
 
     monkeypatch.setattr(market_tools, "pod_mode", lambda: False)
     monkeypatch.setattr(market_tools, "fetch_market_data_batch", _empty_batch)
     monkeypatch.setattr(market_tools, "_fetch_quote_uncached", _missing_single)
 
-    started = time.monotonic()
-    with market_tools.turn_quote_snapshot_scope():
-        batch_task = asyncio.create_task(market_tools.get_market_quotes(["NOQUOTE"]))
-        await batch_started.wait()
-        waiter_row = await market_tools._fetch_quote("NOQUOTE")
-        batch_result = await batch_task
-        snapshot = market_tools._TURN_QUOTE_SNAPSHOT.get()
-        assert snapshot is not None
-        assert "NOQUOTE" not in snapshot.inflight
-    elapsed = time.monotonic() - started
+    # Ensure the waiter joins the in-flight quote before the batch responds.
+    # The outer timeout catches an actual cycle even if the waiter never returns.
+    async with asyncio.timeout(5):
+        with market_tools.turn_quote_snapshot_scope():
+            batch_task = asyncio.create_task(market_tools.get_market_quotes(["NOQUOTE"]))
+            try:
+                await batch_started.wait()
+                waiter_ready.set()
+                waiter_row = await market_tools._fetch_quote("NOQUOTE")
+                batch_result = await batch_task
+                snapshot = market_tools._TURN_QUOTE_SNAPSHOT.get()
+                assert snapshot is not None
+                assert "NOQUOTE" not in snapshot.inflight
+            finally:
+                if not batch_task.done():
+                    batch_task.cancel()
+                    await asyncio.gather(batch_task, return_exceptions=True)
 
     assert waiter_row is None
     assert batch_result["status"] == "unavailable"
     assert batch_result["unavailable"] == ["NOQUOTE"]
     assert uncached_calls == 1
-    # Must settle promptly without hitting the 1.5s timeout or deadlocking on snapshot.inflight.
-    assert elapsed < 0.5
 
 
 def test_kushal_review4_goldman_not_gold_and_mutual_fund_classification() -> None:

@@ -418,13 +418,11 @@ function summarizeArgs(
           ? String(value)
           : Array.isArray(value)
             ? `${value.length} items`
-            : "…";
+            : "Details";
     parts.push(`${key}: ${text}`);
   }
   const joined = parts.join(", ");
-  return joined.length > MAX_ARGS_SUMMARY_CHARS
-    ? `${joined.slice(0, MAX_ARGS_SUMMARY_CHARS - 1)}…`
-    : joined;
+  return joined.length > MAX_ARGS_SUMMARY_CHARS ? `${parts.length} ${parts.length === 1 ? "field" : "fields"}` : joined;
 }
 
 function entityId(entity: EntityCardPayload): string | null {

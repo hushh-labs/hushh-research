@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState, type CSSProperties } from "react";
 
 import {
   CaretRightIcon,
@@ -96,6 +96,7 @@ function countLiveOutboundLocationShares(
   const nowMs = Date.now();
   const activeKeys = new Set<string>();
   grants.forEach((grant, index) => {
+    if (grant.revokedAt || (userId && grant.ownerUserId !== userId)) return;
     if (!/^(active|shared|granted)$/i.test(String(grant.status).trim())) return;
     if (
       grant.ownerUserId &&
@@ -109,7 +110,7 @@ function countLiveOutboundLocationShares(
     }
     if (grant.expiresAt) {
       const expiresMs = Date.parse(grant.expiresAt);
-      if (Number.isFinite(expiresMs) && expiresMs <= nowMs) return;
+      if (!Number.isFinite(expiresMs) || expiresMs <= nowMs) return;
     }
     if (userId && grant.id && hasQueuedLocationStop(userId, grant.id)) {
       return;
@@ -209,12 +210,19 @@ function isPositiveMover(
 
 const savedMemoryCounts = new WeakMap<NonNullable<ReturnType<typeof peekMarkdownMemory>>, number>();
 
+function locationAgeUnit(ageMs: number) {
+  if (ageMs < 3_600_000) return { unit: 60_000, suffix: "m" };
+  if (ageMs < 86_400_000) return { unit: 3_600_000, suffix: "h" };
+  return { unit: 86_400_000, suffix: "d" };
+}
+
 /**
  * Read-only cache metrics for the One roster. These never trigger a fetch and
  * only expose existing, non-sensitive workspace summaries.
  */
 export function resolveCachedAgentMetrics(
   userId: string | null | undefined,
+  readsPaused = false,
 ): Record<string, AgentMetric> {
   if (!userId) return {};
   const cache = CacheService.getInstance();
@@ -274,14 +282,17 @@ export function resolveCachedAgentMetrics(
     metrics.consent = requestMetric(pendingConsents.length);
   }
 
-  const location = cache.peek<OneLocationState>(
-    CACHE_KEYS.ONE_LOCATION_STATE(userId),
-  )?.data;
-  if (location) {
-    const liveShares = countLiveOutboundLocationShares(location, userId);
+  const location = !readsPaused && owner?.userId === userId
+    ? cache.peek<OneLocationState>(CACHE_KEYS.ONE_LOCATION_STATE(userId))
+    : null;
+  if (location && Array.isArray(location.data?.ownerGrants) &&
+      Number.isFinite(location.ageMs) && location.timestamp > 0 && location.timestamp <= Date.now()) {
+    const count = countLiveOutboundLocationShares(location.data, userId);
+    const { unit, suffix } = locationAgeUnit(location.ageMs);
+    const age = Math.floor(location.ageMs / unit);
     metrics.location = {
-      value: String(liveShares),
-      label: liveShares === 1 ? "live" : "live",
+      value: String(count),
+      label: `${count === 1 ? "share" : "shares"} ${age || "<1"}${suffix} ago`,
     };
   }
 
@@ -329,7 +340,8 @@ export function resolveCachedAgentMetrics(
 }
 
 function useCachedAgentMetrics(
-  userId?: string | null,
+  userId: string | null | undefined,
+  readsPaused: boolean,
 ): Record<string, AgentMetric> {
   const [revision, setRevision] = useState(0);
 
@@ -359,10 +371,25 @@ function useCachedAgentMetrics(
     };
   }, [userId]);
 
-  // `revision` is deliberately read so cache events cause a fresh, read-only
-  // projection without introducing a second cache mirror for this list.
-  void revision;
-  return resolveCachedAgentMetrics(userId);
+  const metrics = resolveCachedAgentMetrics(userId, readsPaused);
+  const label = metrics.location?.label;
+  useEffect(() => {
+    if (!userId || !label) return;
+    const entry = CacheService.getInstance().peek(CACHE_KEYS.ONE_LOCATION_STATE(userId));
+    if (!entry) return;
+    const { unit } = locationAgeUnit(entry.ageMs);
+    const next = entry.timestamp + (Math.floor(entry.ageMs / unit) + 1) * unit;
+    const refresh = () => {
+      if (!document.hidden && Date.now() >= next) setRevision((current) => current + 1);
+    };
+    const timer = setTimeout(refresh, next - Date.now());
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [userId, label, revision]);
+  return metrics;
 }
 
 // AgentSectionIcon mounts the descriptor's component directly. Keep its type
@@ -457,6 +484,7 @@ function resolvePrimaryMetric({
   capabilityId: string;
   status?: CapabilityStatus;
 }): OneAgentMode["primaryMetric"] {
+  if (capabilityId === "location") return { value: "", label: "No data" };
   if (capabilityId === "consent") {
     if (!status || status.state === "unknown") {
       return { value: "--", label: "checking" };
@@ -508,7 +536,7 @@ function resolveMetricTone(mode: OneAgentMode): AgentMetricTone {
   }
 
   if (mode.id === "location") {
-    return isZero ? "muted" : "accent";
+    return "muted";
   }
 
   if (mode.id === "pkm") {
@@ -607,11 +635,11 @@ function AgentMetric({
         data-profile-role="description"
         className={cn(
           "min-w-0 font-normal tracking-normal text-one-caption leading-4",
-          isGrid ? "truncate" : undefined,
+          isGrid ? "break-words" : undefined,
           !isGrid &&
             (compact
               ? "whitespace-normal text-center [overflow-wrap:anywhere]"
-              : "truncate"),
+              : "break-words"),
           metricLabelClassName(labelTone),
         )}
       >
@@ -659,7 +687,7 @@ function AgentGridItem({
       />
       <span className="relative z-10 flex w-full min-w-0 flex-col items-center gap-[1px] text-center sm:gap-[2px]">
         <span
-          className="block w-full truncate text-center text-[13px] font-normal leading-[18px] tracking-normal text-foreground"
+          className="block w-full break-words text-center text-[13px] font-normal leading-[18px] tracking-normal text-foreground"
           data-ui-role="body-strong"
           data-profile-role="label"
         >
@@ -705,7 +733,7 @@ function AgentListRow({ mode, last }: { mode: OneAgentMode; last: boolean }) {
         <span
           data-ui-role="row-label"
           data-profile-role="label"
-          className="ui-text-row-label min-w-0 truncate"
+          className="ui-text-row-label min-w-0 break-words"
         >
           {mode.title}
         </span>
@@ -810,7 +838,7 @@ export function useOneAgentRosterModel({
   mailAttentionCount = null,
   goalsActionCount = null,
 }: OneAgentRosterProps) {
-  const cachedMetrics = useCachedAgentMetrics(userId);
+  const cachedMetrics = useCachedAgentMetrics(userId, readsPaused);
   const pendingRequests = useConsentPendingSummaryCount({ enabled: Boolean(userId) && !readsPaused });
   const privateMail = usePrivateMailSession();
   const connectedPrivateMailboxes = useMemo(
@@ -980,6 +1008,12 @@ export function OneAgentRosterBody({ model }: {
           id="one-agents-heading"
           data-profile-role="header"
           className="min-w-0 whitespace-nowrap"
+          style={
+            {
+              "--profile-type-header-size": "1.25rem",
+              "--profile-type-header-line": "1.3",
+            } as CSSProperties
+          }
         >
           Agents ({modes.length})
         </PageTitle>

@@ -8,6 +8,7 @@ import {
   MailPageExpiredError,
   type MailListAsked,
 } from "@/lib/services/mail-inbox-service";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 /** A conversation and the mailbox it is in. `source` names it alone: it is sealed to one mailbox. */
 export type InboxItem = MailInboxRow & { box: FollowupMailbox };
@@ -37,10 +38,23 @@ export type InboxListState = {
   waiting: number;
 };
 
-type Stream = { box: FollowupMailbox; rows: InboxItem[]; cursor: string | null; started: boolean; total: number | null; unread: number | null; failed: boolean; at: number };
+export type MailInboxStream = { box: FollowupMailbox; rows: InboxItem[]; cursor: string | null; started: boolean; total: number | null; unread: number | null; failed: boolean; at: number };
+type Stream = MailInboxStream;
 /** What a list has read of each mailbox, for the same list over another mix of them. */
 export type KnownMail = readonly Readonly<Stream>[];
-type Reading = { streams: Stream[]; pages: InboxItem[][]; seen: Set<string>; startedAt: number; /** Rows wait in a mailbox until a page takes them. */ merged: boolean };
+export type MailInboxListOptions = {
+  /** True when `known` was seeded from a cached/restored display copy rather than a live mix switch. */
+  fromCopy?: boolean;
+  /** Invoked after a live read, reload, or check settles with verified rows. */
+  onLiveSync?: (list: MailInboxList) => void;
+};
+// A previous Mail mount may still be waiting for a confirmed change.
+let revision = 0;
+export function invalidateMailReads() {
+  revision += 1;
+}
+
+type Reading = { revision: number; epoch: number; streams: Stream[]; pages: InboxItem[][]; seen: Set<string>; startedAt: number; /** Rows wait in a mailbox until a page takes them. */ merged: boolean };
 
 /** What fills a screen. The agent reads this many conversations at once, so they arrive together. */
 const FIRST_ROWS = 12;
@@ -59,6 +73,8 @@ export class MailInboxList {
   private ahead: Promise<boolean> | null = null;
   /** The first read has mail to go on from. */
   private seeded: boolean;
+  /** A copy paints separately from the live reading, never as a cursor or an action source. */
+  displayOnly = false;
   /** It was asked for, and not stopped since. */
   started = false;
   private checking = false;
@@ -76,7 +92,15 @@ export class MailInboxList {
     private readonly onRead?: (items: readonly InboxItem[], startedAt: number) => void,
     /** Mailboxes already read. They are shown at once, and only the others are asked for. */
     private known: KnownMail = [],
+    private readonly options: MailInboxListOptions = {},
   ) {
+    if (options.fromCopy) {
+      this.known = [];
+      this.reading = this.fresh();
+      this.seeded = false;
+      this.hydrateFromCopy(known);
+      return;
+    }
     this.reading = this.fresh(known);
     this.seeded = this.reading.streams.some((stream) => stream.started);
     const rows = this.reading.streams.flatMap((stream) => stream.rows);
@@ -91,8 +115,11 @@ export class MailInboxList {
 
   /** The newest conversations of the whole list by name, up to 500: as many of each mailbox as fit. */
   readonly choose = async (signal: AbortSignal) => {
+    if (this.displayOnly) return [];
+    const epoch = snapshotVaultSessionEpoch();
     const each = await Promise.all(this.boxes.map(async (box) =>
       (await MailInboxService.choose(box, this.asked(box), signal)).items.map((item) => ({ ...item, box }))));
+    if (signal.aborted || !isVaultSessionEpochCurrent(epoch)) return [];
     const chosen: (MailChoice["items"][number] & { box: FollowupMailbox })[] = [];
     for (let at = 0; chosen.length < MAIL_CHOICE_MAX && each.some((items) => items.length > at); at += 1) {
       chosen.push(...each.flatMap((items) => items[at] ?? []));
@@ -102,11 +129,35 @@ export class MailInboxList {
 
   /** Everything read so far by mailbox, with the ones this list was given but does not show. */
   readonly read = (): KnownMail => {
+    if (this.displayOnly) return [];
     const { pages, streams } = this.reading;
     const shown = pages.flat();
     const mine = streams.filter((stream) => stream.started)
       .map((stream) => ({ ...stream, failed: false, rows: [...shown.filter((item) => sameBox(item.box, stream.box)), ...stream.rows] }));
     return [...mine, ...this.known.filter((stream) => !mine.some((other) => sameBox(other.box, stream.box)))];
+  };
+
+  /** Only the first page of each successful mailbox is eligible for a display copy. */
+  readonly projectKnown = (transform: (item: InboxItem) => InboxItem | null): KnownMail => {
+    if (this.reading.revision !== revision || !isVaultSessionEpochCurrent(this.reading.epoch)) return [];
+    const { pages, streams } = this.reading;
+    return streams.filter((stream) => stream.started && !stream.failed).map((stream) => {
+      const shown = (pages[0] ?? []).filter((item) => sameBox(item.box, stream.box));
+      const rows = [...shown, ...stream.rows.slice(0, MAIL_PAGE_SIZE - shown.length)];
+      return { ...stream, rows: rows.flatMap((item) => transform(item) ?? []) };
+    });
+  };
+
+  readonly hydrateFromCopy = (known: KnownMail): boolean => {
+    const { status } = this.state;
+    if (!this.displayOnly && (status === "ready" || !known.length)) return false;
+    const rows = this.fresh(known).streams.flatMap((stream) => stream.rows);
+    this.displayOnly = true;
+    this.set({
+      status: status === "loading" || status === "ready" ? (rows.length ? "ready" : "loading") : status,
+      pages: [rows.sort(newestFirst).slice(0, MAIL_PAGE_SIZE)], filling: false,
+    });
+    return true;
   };
 
   readonly subscribe = (listener: () => void) => {
@@ -117,23 +168,41 @@ export class MailInboxList {
 
   /** Reads the first page again and shows it from the top. */
   readonly load = async (): Promise<void> => {
+    if (this.displayOnly) {
+      this.started = true;
+      await this.reload(0);
+      return;
+    }
     this.stop();
     this.started = true;
+    const requestEpoch = snapshotVaultSessionEpoch();
     const { signal } = this.controller;
     // The first read goes on from what is known. A later one is the owner asking for all of it again.
-    const seeded = this.seeded && !this.reading.pages.length;
+    const seeded = this.seeded && this.reading.revision === revision && !this.reading.pages.length;
     this.seeded = seeded;
     if (!seeded) this.reading = this.fresh();
     if (!seeded) this.set({ status: "loading", pages: [], page: 0, hasNext: false, total: null, unreadTotal: null, unreadIn: {}, checkedAt: null, filling: false, turning: false, turnFailed: false, unread: [], waiting: 0 });
     const { reading } = this;
-    const current = () => !signal.aborted && reading === this.reading;
+    const current = () => !signal.aborted && reading === this.reading && isVaultSessionEpochCurrent(requestEpoch);
+    const stale = () => this.options.onLiveSync && reading.revision !== revision;
     try {
       // What is on screen stays whole until the mailboxes that joined are among it.
       await this.pull(reading, signal, seeded ? undefined : () => {
-        if (current()) this.publish({ status: "ready", checkedAt: reading.startedAt, filling: this.more() });
+        if (current() && !stale()) {
+          this.displayOnly = false;
+          this.publish({ status: "ready", checkedAt: reading.startedAt, filling: this.more() });
+        }
       });
       if (!current()) return;
+      if (stale()) {
+        if (this.displayOnly || this.state.status === "loading") return this.load();
+        this.set({ filling: false });
+        await this.reload(0);
+        return;
+      }
+      this.displayOnly = false;
       this.publish({ status: "ready", filling: false });
+      this.options.onLiveSync?.(this);
       this.readAhead();
     } catch (error) {
       if (!current()) return;
@@ -143,11 +212,17 @@ export class MailInboxList {
       }
       // What is shown stays, and Next goes on from where it ends.
       if (reading.pages.length) return this.publish({ filling: false });
-      this.set({ status: error instanceof MailInboxNotAvailableError ? "outdated" : !isNetworkOnline() ? "offline" : "failed" });
+      this.readFailed(error);
     }
   };
 
+  private readFailed(error: unknown) {
+    this.started = false;
+    this.set({ status: error instanceof MailInboxNotAvailableError ? "outdated" : !isNetworkOnline() ? "offline" : "failed" });
+  }
+
   readonly next = async () => {
+    const epoch = snapshotVaultSessionEpoch();
     const { page, filling, turning, hasNext } = this.state;
     if (filling || turning || !hasNext) return;
     if (!this.reading.pages[page + 1]) {
@@ -155,7 +230,7 @@ export class MailInboxList {
       const { reading } = this;
       this.set({ turning: true, turnFailed: false });
       const arrived = await (this.ahead ?? this.readAhead(true));
-      if (signal.aborted || reading !== this.reading) return;
+      if (signal.aborted || reading !== this.reading || !isVaultSessionEpochCurrent(epoch)) return;
       this.set({ turning: false });
       if (!arrived) {
         // Nothing more to show is the end of the list; a read that did not come can be asked for again.
@@ -173,7 +248,9 @@ export class MailInboxList {
 
   /** Looks for newer mail without touching what is on screen. */
   readonly check = async () => {
+    if (this.displayOnly) return this.load();
     if (this.state.status !== "ready" || this.state.page > 0 || this.state.filling || this.checking) return;
+    const requestEpoch = snapshotVaultSessionEpoch();
     const { signal } = this.controller;
     const current = this.reading;
     const candidate = this.fresh();
@@ -185,7 +262,7 @@ export class MailInboxList {
     } finally {
       this.checking = false;
     }
-    if (signal.aborted || current !== this.reading || this.state.page > 0) return;
+    if (signal.aborted || current !== this.reading || this.state.page > 0 || candidate.revision !== revision || !isVaultSessionEpochCurrent(requestEpoch)) return;
     this.set({ checkedAt: candidate.startedAt });
     const waiting = (candidate.pages[0] ?? []).filter((item) => !current.seen.has(item.source)).length;
     if (waiting) {
@@ -200,25 +277,36 @@ export class MailInboxList {
     current.streams.forEach((stream, index) => { stream.unread = candidate.streams[index]!.unread; });
     this.onRead?.(current.pages[0], candidate.startedAt);
     this.publish({});
+    this.options.onLiveSync?.(this);
   };
 
   /** Shows the mail that was waiting, from the top. */
   readonly showWaiting = () => {
-    if (this.newer) this.adopt(this.newer, 0);
+    if (!this.newer || this.newer.revision !== revision || !isVaultSessionEpochCurrent(this.newer.epoch)) {
+      void this.reload(0);
+      return;
+    }
+    this.adopt(this.newer, 0);
+    this.options.onLiveSync?.(this);
   };
 
   /** Reads the list again up to this page, and leaves what is on screen until that has arrived. */
   readonly reload = async (page = this.state.page): Promise<boolean> => {
+    const requestEpoch = snapshotVaultSessionEpoch();
     const { signal } = this.controller;
     const current = this.reading;
     const candidate = this.fresh();
     try {
       while (candidate.pages.length <= page && await this.pull(candidate, signal));
-    } catch {
+    } catch (error) {
+      if (signal.aborted || current !== this.reading || !isVaultSessionEpochCurrent(requestEpoch)) return true;
+      if (this.displayOnly) this.readFailed(error);
       return false;
     }
-    if (signal.aborted || current !== this.reading) return true;
+    if (signal.aborted || current !== this.reading || !isVaultSessionEpochCurrent(requestEpoch)) return true;
+    if (this.options.onLiveSync && candidate.revision !== revision) return this.reload(page);
     this.adopt(candidate, Math.min(page, candidate.pages.length - 1));
+    this.options.onLiveSync?.(this);
     return true;
   };
 
@@ -231,6 +319,7 @@ export class MailInboxList {
   };
 
   private adopt(reading: Reading, page: number) {
+    this.displayOnly = false;
     this.reading = reading;
     this.newer = null;
     this.ahead = null;
@@ -246,7 +335,7 @@ export class MailInboxList {
       return before ? { ...before, rows: [...before.rows] } : { box, rows: [], cursor: null, started: false, total: null, unread: null, failed: false, at };
     });
     return {
-      streams, pages: [], seen: new Set(streams.flatMap((stream) => stream.rows.map((item) => item.source))),
+      revision, epoch: snapshotVaultSessionEpoch(), streams, pages: [], seen: new Set(streams.flatMap((stream) => stream.rows.map((item) => item.source))),
       startedAt: Math.min(at, ...streams.map((stream) => stream.at)), merged: streams.length > 1 || streams.some((stream) => stream.started),
     };
   }
@@ -279,18 +368,19 @@ export class MailInboxList {
   /** Reads the page after the current one, once. Resolves to whether there is one. */
   private readAhead(asked = false): Promise<boolean> {
     if (this.reading.pages[this.state.page + 1] || !this.more()) return Promise.resolve(Boolean(this.reading.pages[this.state.page + 1]));
+    const requestEpoch = snapshotVaultSessionEpoch();
     const { signal } = this.controller;
     const { reading } = this;
     const run = this.pull(reading, signal).then(
       (found) => found,
       async (error: unknown) => {
         // The place in the mailbox lapsed: only the first page can be read again.
-        if (asked && error instanceof MailPageExpiredError && !signal.aborted) await this.reload(0);
+        if (asked && error instanceof MailPageExpiredError && !signal.aborted && isVaultSessionEpochCurrent(requestEpoch)) await this.reload(0);
         return false;
       },
     ).then((found) => {
       if (this.ahead === run) this.ahead = null;
-      if (!signal.aborted && reading === this.reading && !this.state.turning) this.publish({});
+      if (!signal.aborted && reading === this.reading && isVaultSessionEpochCurrent(requestEpoch) && !this.state.turning) this.publish({});
       return found;
     });
     this.ahead = run;
@@ -308,12 +398,14 @@ export class MailInboxList {
 
   /** Puts up to `size` conversations on a new page, or under those of the last one. */
   private async take(reading: Reading, size: number, signal: AbortSignal, under = false): Promise<boolean> {
+    const epoch = snapshotVaultSessionEpoch();
     const { merged } = reading;
     // A merged page is right only when every mailbox has enough waiting to fill it, or has no more.
     const enough = merged ? size : 1;
     const behind = reading.streams.filter((stream) => !stream.failed && stream.rows.length < enough && (!stream.started || stream.cursor !== null));
     const results = await Promise.allSettled(behind.map((stream) => this.fill(reading, stream, enough, size, signal)));
     signal.throwIfAborted();
+    if (!isVaultSessionEpochCurrent(epoch)) throw new Error("Mail session changed");
     const errors = results.flatMap((result, index) => {
       if (result.status === "fulfilled") return [];
       behind[index]!.failed = true;
@@ -338,9 +430,11 @@ export class MailInboxList {
   }
 
   private async fill(reading: Reading, stream: Stream, enough: number, size: number, signal: AbortSignal) {
+    const epoch = snapshotVaultSessionEpoch();
     do {
       const page = await MailInboxService.page(stream.box, { ...this.asked(stream.box), cursor: stream.cursor, ...(size < MAIL_PAGE_SIZE && { limit: size }) }, signal);
       signal.throwIfAborted();
+      if (!isVaultSessionEpochCurrent(epoch)) throw new Error("Mail session changed");
       const items = page.items.filter((row) => !reading.seen.has(row.source)).map((row) => ({ ...row, box: stream.box }));
       for (const item of items) reading.seen.add(item.source);
       stream.rows.push(...items);

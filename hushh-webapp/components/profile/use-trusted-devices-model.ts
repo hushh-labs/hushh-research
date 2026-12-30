@@ -136,7 +136,7 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
     scope.pending = request;
     const deadline = deadlineSignal(90_000);
     scope.probe = deadline;
-    patch({ changingPuppy: id, puppyNotice: "Connecting to your Mac and testing its default model…" });
+    patch({ changingPuppy: id, puppyNotice: "Connecting to your Mac and testing its default model" });
     try {
       const result = await whileNotAborted(ApiService.testPuppyRelay(id, vaultOwnerToken, deadline.signal, canAct), deadline.signal);
       if (canAct()) patch({ puppyNotice: result === "ready" ? "Your Mac answered the test. Open Puppy to chat."

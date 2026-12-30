@@ -1,10 +1,20 @@
-import { createElement } from "react";
-import { cleanup, render } from "@testing-library/react";
+import { createElement, Fragment } from "react";
+import { act, cleanup, render } from "@testing-library/react";
 import { beginMotion } from "@hushh/morphy/physics/motion-activity";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Capacitor, SystemBarsStyle } from "@capacitor/core";
+import { Capacitor, SystemBars, SystemBarsStyle, SystemBarType } from "@capacitor/core";
 
 import { resolveNativeSystemBarStyle, StatusBarManager } from "@/components/status-bar-manager";
+import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
+
+import ScreenFrame from "@/components/one-ui/lib/ScreenFrame";
+
+const preference = vi.hoisted(() => ({ theme: "light", resolvedTheme: "light" }));
+vi.mock("next-themes", () => ({ useTheme: () => preference }));
+vi.mock("@capacitor/core", async (load) => ({
+  ...await load<typeof import("@capacitor/core")>(),
+  SystemBars: { setStyle: vi.fn().mockResolvedValue(undefined), show: vi.fn().mockResolvedValue(undefined) },
+}));
 
 describe("StatusBarManager contrast policy", () => {
   it("uses the ambient top surface before the global theme fallback", () => {
@@ -58,6 +68,43 @@ describe("StatusBarManager safe area", () => {
     }
     vi.advanceTimersByTime(600);
     expect(reads).not.toHaveBeenCalled();
+  });
+
+  it.each(["dark", "light"])("uses the fixed paper on first paint and restores %s on departure", async (theme) => {
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    preference.theme = preference.resolvedTheme = theme;
+    const setStyle = vi.mocked(SystemBars.setStyle);
+    setStyle.mockClear();
+    const root = document.documentElement;
+    const wasDark = root.classList.contains("dark");
+    root.classList.toggle("dark", theme === "dark");
+    const screen = { Desktop: () => null, Phone: () => null };
+    const tree = (name?: string) => createElement(Fragment, null, createElement(StatusBarManager),
+      name && createElement(ScreenFrame, { name, screen, device: "desktop" }));
+    const styles = () => setStyle.mock.calls.filter(([args]) => args.bar === SystemBarType.StatusBar).map(([args]) => args.style);
+    const reads = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    const end = beginMotion();
+    try {
+      const view = render(tree("Intro"));
+      await act(async () => {});
+      expect(styles()).toEqual([SystemBarsStyle.Light]);
+      for (const name of ["Carousel1", "Carousel2", "Carousel3", "Carousel4", "Flow1Login", "Carousel4", "Flow1Login"]) {
+        view.rerender(tree(name));
+      }
+      await act(async () => {});
+      expect(styles()).toEqual([SystemBarsStyle.Light]);
+      view.rerender(tree());
+      await act(async () => {});
+      expect(styles().at(-1)).toBe(theme === "dark" ? SystemBarsStyle.Dark : SystemBarsStyle.Light);
+      view.rerender(tree("Intro"));
+      await act(async () => {});
+      expect(styles().at(-1)).toBe(SystemBarsStyle.Light);
+      expect(reads).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      root.classList.toggle("dark", wasDark);
+      end();
+    }
   });
 
   function captureProbe() {
@@ -130,5 +177,50 @@ describe("StatusBarManager safe area", () => {
     probe.size(18);
     expect(style.getPropertyValue(property)).toBe("31px");
     expect(probe.disconnect).toHaveBeenCalledOnce();
+  });
+
+  it("re-applies dark-mode light status bar icons on Android when voice connects or focus returns", async () => {
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+    preference.theme = preference.resolvedTheme = "dark";
+    const setStyle = vi.mocked(SystemBars.setStyle);
+    setStyle.mockClear();
+    const root = document.documentElement;
+    const wasDark = root.classList.contains("dark");
+    root.classList.add("dark");
+    act(() => {
+      useAgentVoiceState.getState().reset();
+    });
+
+    const statusCalls = () =>
+      setStyle.mock.calls
+        .filter(([args]) => args.bar === SystemBarType.StatusBar)
+        .map(([args]) => args.style);
+
+    try {
+      render(createElement(StatusBarManager));
+      await act(async () => {});
+      expect(statusCalls()).toEqual([SystemBarsStyle.Dark]);
+
+      // Entering voice connecting forces SystemBars.setStyle(Dark) so Android never falls back to dark icons.
+      act(() => {
+        useAgentVoiceState.getState().setActive(true);
+        useAgentVoiceState.getState().setStatus("connecting");
+      });
+      await act(async () => {});
+      expect(statusCalls().length).toBeGreaterThanOrEqual(2);
+      expect(statusCalls().at(-1)).toBe(SystemBarsStyle.Dark);
+
+      const countBeforeFocus = statusCalls().length;
+      window.dispatchEvent(new Event("focus"));
+      await act(async () => {});
+      expect(statusCalls().length).toBe(countBeforeFocus + 1);
+      expect(statusCalls().at(-1)).toBe(SystemBarsStyle.Dark);
+    } finally {
+      act(() => {
+        useAgentVoiceState.getState().reset();
+      });
+      root.classList.toggle("dark", wasDark);
+    }
   });
 });

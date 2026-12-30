@@ -2178,7 +2178,7 @@
       "surface_map_present": true,
       "route_contract_present": true,
       "evidence": {
-        "cache_service": false,
+        "cache_service": true,
         "use_stale_resource": false,
         "device_cache": false,
         "secure_cache": false,
@@ -2191,7 +2191,6 @@
         "native_beacon": false
       },
       "findings": [
-        "no local cache primitive detected in page/contract source",
         "loader detected; verify warm cache path avoids blocking loader"
       ]
     },
@@ -8232,5 +8231,5 @@
       ]
     }
   ],
-  "content_sha256": "a5094e300d1632299e07e9cbbf51396cc670ef399f98040f743a5658a85a9898"
+  "content_sha256": "8801d64493cc8bfd10fc00fc5654d0d1a11ae12bba57cdaa5272d305cf69bd6d"
 }

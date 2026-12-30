@@ -104,7 +104,7 @@ export function openCuratedOAuthPopup(): Window | null {
     }
     try {
       popup.document.title = "Connecting";
-      popup.document.body.textContent = "Opening secure sign-in…";
+      popup.document.body.textContent = "Opening secure sign-in";
     } catch {
       /* The placeholder is cosmetic. */
     }

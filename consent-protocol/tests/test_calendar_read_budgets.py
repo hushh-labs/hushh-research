@@ -6,6 +6,7 @@ answered 429 with a Retry-After, before any Google call is made for it.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 
 import pytest
@@ -15,7 +16,6 @@ from fastapi.testclient import TestClient
 from api.middleware import require_firebase_auth
 from api.middlewares.rate_limit import (
     RateLimits,
-    consume_shared_rate_limit_budget,
     limiter,
     person_budget,
 )
@@ -24,20 +24,26 @@ from hushh_mcp.services.owner_placement_guard import (
     hub_content_firebase,
     hub_content_firebase_read_only,
 )
+from hushh_mcp.services.request_budget import within_budget
+from tests.helpers.shared_counts import SharedCounts
 
 
 @pytest.fixture(autouse=True)
 def counted(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """The suite runs with limiting off; these cases turn it on with empty buckets."""
     monkeypatch.setattr(limiter, "enabled", True)
+    SharedCounts(monkeypatch)
     limiter.reset()
     yield
     limiter.reset()
 
 
-def _spend_all(limit: str, scope: str, key: str) -> None:
-    for _ in range(int(limit.split("/")[0])):
-        assert consume_shared_rate_limit_budget(limit_value=limit, scope=scope, key=key)
+def _spend_all(limit: str, scope: str, owner: str) -> None:
+    async def spend() -> None:
+        for _ in range(int(limit.split("/")[0])):
+            assert await within_budget(owner, scope, limit=limit)
+
+    asyncio.run(spend())
 
 
 def _signed_in(x_person: str = Header()) -> str:
@@ -182,7 +188,7 @@ def test_shared_calendar_reads_are_budgeted(router, signed_in, path, scope, limi
     app.dependency_overrides[signed_in] = lambda: "owner"
     for dependency in router.dependencies:
         app.dependency_overrides[dependency.dependency] = lambda: None
-    _spend_all(limit, scope, "user:owner")
+    _spend_all(limit, scope, "owner")
 
     route = next(
         item for item in router.routes if item.path.endswith(path) and "POST" in item.methods
@@ -239,7 +245,8 @@ def test_private_agent_calendar_routes_refuse_over_the_limit(
     app.include_router(pod_calendar_meetings.router)
     for dependency in pod_calendar_meetings.router.dependencies:
         app.dependency_overrides[dependency.dependency] = lambda: None
-    _spend_all(limit, f"pod{path}", "owner")
+    for _ in range(int(limit.split("/")[0])):
+        pod_calendar_meetings._spend(path, "owner")
 
     refused = TestClient(app).post(f"/api/one/pod{path}", json={})
 

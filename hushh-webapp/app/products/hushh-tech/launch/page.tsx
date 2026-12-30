@@ -136,7 +136,7 @@ function LaunchFallback() {
   useSessionChromeSuppression(true);
   return (
     <LaunchFrame>
-      <p role="status">Checking sign-in…</p>
+      <p role="status">Checking sign-in</p>
     </LaunchFrame>
   );
 }
@@ -252,7 +252,7 @@ function HushhTechLaunchContent() {
   return (
     <LaunchFrame>
       <p role="status">
-        {stage === "authorizing" ? "Opening Hushh Tech…" : "Checking sign-in…"}
+        {stage === "authorizing" ? "Opening Hushh Tech" : "Checking sign-in"}
       </p>
     </LaunchFrame>
   );

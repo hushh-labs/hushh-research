@@ -1232,7 +1232,7 @@ describe("AuthService native Google provider parity", () => {
 
     await AuthService.signInWithGoogle();
 
-    expect(toast.loading).toHaveBeenCalledWith("Signing in with Google...");
+    expect(toast.loading).toHaveBeenCalledWith("Signing in with Google");
     expect(toast.dismiss).toHaveBeenCalledWith("toast-id");
     expect(toast.success).not.toHaveBeenCalled();
   });
@@ -1306,7 +1306,7 @@ describe("AuthService native Google provider parity", () => {
     },
   );
 
-  it("never leaves 'Signing in with Google...' up when the bridge never answers", async () => {
+  it("never leaves 'Signing in with Google' up when the bridge never answers", async () => {
     const { toast } = await import("sonner");
     vi.useFakeTimers();
     try {

@@ -1,0 +1,40 @@
+/* Any row that can be swiped to reply: the browser keeps vertical scroll only. */
+.row {
+  position: relative;
+  touch-action: pan-y;
+}
+
+.row[data-swipe-tracking] {
+  will-change: transform;
+}
+
+.badge {
+  position: absolute;
+  top: 50%;
+  left: -38px;
+  z-index: 1;
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--chat-surface-2, var(--one-chat-raised));
+  color: var(--chat-muted, var(--muted-foreground));
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) scale(0.72);
+}
+
+.badge[data-threshold-reached] {
+  background: var(--chat-accent, var(--app-accent));
+  color: #fff;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .row[data-swipe-releasing],
+  .row[data-swipe-releasing] .badge {
+    transition:
+      transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+      opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+  }
+}

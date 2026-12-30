@@ -21,6 +21,7 @@ import {
   StarRatingInput,
   type StarRatingValue,
 } from "@/components/one-location/nearby-check-in/star-rating-input";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
@@ -275,6 +276,9 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
     [busyPlaceId, load, vaultOwnerToken],
   );
 
+  const visitsList = useLongList(visits.length, `${userId ?? ""}:visits`);
+  const ratingsList = useLongList(ratings.length, `${userId ?? ""}:ratings`);
+
   if (availability === "unavailable") {
     return (
       <section
@@ -314,7 +318,7 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
             className="h-4 w-4 animate-spin motion-reduce:animate-none"
             aria-hidden
           />
-          <span className={MUTED_TEXT}>Loading your ratings…</span>
+          <span className={MUTED_TEXT}>Loading your ratings</span>
         </div>
       ) : null}
 
@@ -340,14 +344,14 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
             <p className={MUTED_TEXT}>{PLACE_RATING_PRIVACY_LINE}</p>
           </div>
           <ul className="space-y-2">
-            {visits.map((visit) => {
+            {visits.slice(0, visitsList.count).map((visit) => {
               const labelId = `rate-${visit.visitId}`;
               return (
                 <li
                   key={visit.visitId}
                   className={cn(SUBCARD_SURFACE, "space-y-2 p-3")}
                 >
-                  <p id={labelId} className="ui-text-row-label-emphasized">
+                  <p id={labelId} className="ui-text-row-label-emphasized min-w-0 break-words">
                     How was {visit.placeLabel ?? "this place"}?
                   </p>
                   <StarRatingInput
@@ -363,17 +367,19 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
                   />
                   <Button
                     size="sm"
+                    aria-live="polite"
                     disabled={
                       !draft[visit.placeId] || busyPlaceId === visit.placeId
                     }
                     onClick={() => void rate(visit)}
                   >
-                    {busyPlaceId === visit.placeId ? "Saving…" : "Save rating"}
+                    {busyPlaceId === visit.placeId ? "Saving" : "Save rating"}
                   </Button>
                 </li>
               );
             })}
           </ul>
+          <LongListEnd shown={visitsList.count} hasMore={visitsList.hasMore} onMore={visitsList.showMore} />
           <details>
             <summary className={cn(MUTED_TEXT, "cursor-pointer")}>
               What a rating means
@@ -398,69 +404,73 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
       ) : null}
 
       {availability === "available" && ratings.length ? (
-        <ul className="space-y-2" data-testid="place-ratings">
-          {ratings.map((rating) => {
-            const when = formatDate(
-              rating.updatedAt ?? rating.createdAt ?? rating.visitedAt,
-            );
-            return (
-              <li
-                key={rating.id}
-                className={cn(SUBCARD_SURFACE, "flex items-center gap-3 p-3.5")}
-                data-testid="place-rating"
-              >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
-                  <MapPin className="h-4 w-4" aria-hidden />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="ui-text-row-label-emphasized truncate">
-                    {rating.placeLabel}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StarRow rating={rating.rating} />
-                    <span className={MUTED_TEXT}>
-                      {rating.rating} of 5{when ? ` · ${when}` : ""}
-                      {!rating.countsTowardAverage ? " · not averaged" : ""}
-                    </span>
+        <>
+          <ul className="space-y-2" data-testid="place-ratings">
+            {ratings.slice(0, ratingsList.count).map((rating) => {
+              const when = formatDate(
+                rating.updatedAt ?? rating.createdAt ?? rating.visitedAt,
+              );
+              return (
+                <li
+                  key={rating.id}
+                  className={cn(SUBCARD_SURFACE, "flex flex-wrap items-center gap-3 p-3.5")}
+                  data-testid="place-rating"
+                >
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
+                    <MapPin className="h-4 w-4" aria-hidden />
+                  </span>
+                  <div className="min-w-0 flex-[1_1_8rem]">
+                    <p className="ui-text-row-label-emphasized break-words">
+                      {rating.placeLabel}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StarRow rating={rating.rating} />
+                      <span className={MUTED_TEXT}>
+                        <span className="whitespace-nowrap">{rating.rating} of 5</span>
+                        {when ? <span className="inline-block whitespace-nowrap"> · {when}</span> : null}
+                        {!rating.countsTowardAverage ? " · not averaged" : ""}
+                      </span>
+                    </div>
                   </div>
-                </div>
-                {confirmDeletePlaceId === rating.placeId ? (
-                  <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label={`Confirm removing rating for ${rating.placeLabel}`}>
+                  {confirmDeletePlaceId === rating.placeId ? (
+                    <div className="ml-auto flex flex-wrap items-center gap-1.5" role="group" aria-label={`Confirm removing rating for ${rating.placeLabel}`}>
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={busyPlaceId === rating.placeId}
+                        onClick={() => {
+                          setConfirmDeletePlaceId(null);
+                          void remove(rating);
+                        }}
+                      >
+                        Remove
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busyPlaceId === rating.placeId}
+                        onClick={() => setConfirmDeletePlaceId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : (
                     <Button
-                      size="sm"
-                      variant="destructive"
-                      disabled={busyPlaceId === rating.placeId}
-                      onClick={() => {
-                        setConfirmDeletePlaceId(null);
-                        void remove(rating);
-                      }}
-                    >
-                      Remove
-                    </Button>
-                    <Button
-                      size="sm"
+                      size="icon-lg"
                       variant="ghost"
+                      aria-label={`Remove your rating for ${rating.placeLabel}`}
                       disabled={busyPlaceId === rating.placeId}
-                      onClick={() => setConfirmDeletePlaceId(null)}
+                      onClick={() => setConfirmDeletePlaceId(rating.placeId)}
                     >
-                      Cancel
+                      <Trash2 className="h-4 w-4" aria-hidden />
                     </Button>
-                  </div>
-                ) : (
-                  <Button
-                    size="icon-lg"
-                    variant="ghost"
-                    aria-label={`Remove your rating for ${rating.placeLabel}`}
-                    disabled={busyPlaceId === rating.placeId}
-                    onClick={() => setConfirmDeletePlaceId(rating.placeId)}
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden />
-                  </Button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <LongListEnd shown={ratingsList.count} hasMore={ratingsList.hasMore} onMore={ratingsList.showMore} />
+        </>
       ) : null}
     </section>
   );

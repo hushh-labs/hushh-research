@@ -593,12 +593,12 @@ export default function ProfileGmailOAuthReturnPageClient({
             labelClassName={calendar ? calendarType.support : undefined}
             label={
               isCloudReturn
-                ? "Setting up your cloud. This can take a few minutes…"
+                ? "Setting up your cloud. This can take a few minutes"
                 : calendar
-                  ? "Checking Gmail access for Google Calendar…"
+                  ? "Checking Gmail access for Google Calendar"
                   : stage === "redirecting"
-                    ? "Opening Gmail…"
-                    : "Connecting Gmail…"
+                    ? "Opening Gmail"
+                    : "Connecting Gmail"
             }
           />
         </AppPageContentRegion>

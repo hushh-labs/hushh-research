@@ -374,7 +374,7 @@ export function A2uiConnectorSurfaceCard({
   const statusBadgeConfig = useMemo(() => {
     if (isSigningIn) {
       return {
-        label: "Signing in…",
+        label: "Signing in",
         role: resolveSemanticRoleClasses("action"),
         dotClass: "bg-amber-500 animate-pulse",
       };
@@ -382,7 +382,7 @@ export function A2uiConnectorSurfaceCard({
     if (effectiveStatus === "checking" || effectiveStatus === "unavailable" ||
         effectiveStatus === "unverified" || effectiveStatus === "restricted") {
       return {
-        label: { checking: "Checking…", unavailable: "Check failed", unverified: "Access unverified", restricted: "Owner cloud required" }[effectiveStatus],
+        label: { checking: "Checking", unavailable: "Check failed", unverified: "Access unverified", restricted: "Owner cloud required" }[effectiveStatus],
         role: resolveSemanticRoleClasses(effectiveStatus === "checking" ? "neutral" : "warning"),
         dotClass: "bg-muted-foreground/55",
       };
@@ -546,6 +546,7 @@ export function A2uiConnectorSurfaceCard({
 
           <Badge
             data-slot="a2ui-status-badge"
+            role={effectiveStatus === "checking" ? "status" : undefined}
             variant="outline"
             className={cn(
               "mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-one-action font-medium tabular-nums",
@@ -591,7 +592,7 @@ export function A2uiConnectorSurfaceCard({
                       {initial}
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-one-label font-medium text-foreground">
+                      <p className="break-words text-one-label font-medium text-foreground">
                         {acct.identifier}
                       </p>
                       <p
@@ -657,7 +658,7 @@ export function A2uiConnectorSurfaceCard({
                   disabled
                   className="rounded-full px-4 text-[12.5px] font-semibold opacity-80"
                 >
-                  Signing in…
+                  Signing in
                 </Button>
               </>
             ) : (

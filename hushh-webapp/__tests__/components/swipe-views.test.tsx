@@ -953,6 +953,52 @@ describe("SwipeViews", () => {
   });
 
   describe("heightMode='active'", () => {
+    it("coalesces pane sizes without writing to an observed ancestor during resize delivery", () => {
+      const observers = new Map<Element, ResizeObserverCallback>();
+      const frames = new Map<number, FrameRequestCallback>();
+      let sequence = 0;
+      vi.stubGlobal("ResizeObserverEntry", class {});
+      vi.stubGlobal("ResizeObserver", class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(element: Element) { observers.set(element, this.callback); }
+        disconnect() {}
+      });
+      vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+        frames.set(++sequence, callback);
+        return sequence;
+      });
+      vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+      try {
+        const view = render(
+          <SwipeViews options={OPTIONS} tabSetId="height-frame" activeValue="first" heightMode="active">
+            <div>First</div><div>Second</div>
+          </SwipeViews>,
+        );
+        const viewport = view.container.querySelector<HTMLElement>("[data-swipe-views-root]")!;
+        const pane = viewport.firstElementChild!.children[0]!;
+        const notify = (blockSize: number) => observers.get(pane)!(
+          [{ target: pane, borderBoxSize: [{ blockSize }] } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+        const flush = () => {
+          const queued = [...frames.values()];
+          frames.clear();
+          act(() => queued.forEach(callback => callback(1)));
+        };
+        notify(320);
+        notify(648.5);
+        expect(viewport.style.height).toBe("");
+        flush();
+        expect(viewport.style.height).toBe("649px");
+        notify(810);
+        view.unmount();
+        flush();
+        expect(viewport.style.height).toBe("649px");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("keeps pager ownership and the outgoing height through a swipe selection echo", () => {
       const heights = vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
         return this.id.endsWith("-first") ? 1200 : 400;

@@ -1,14 +1,7 @@
-/**
- * The links inside an email, as a person should see them. A sender's link is often a long tracking
- * address; shown whole it wraps letter by letter and cannot be read or tapped. Each link becomes one
- * short, readable label that goes to the full address, and nothing else in the text is changed.
- * Only web and mail addresses become links: any other scheme stays plain text.
- */
 export type EmailTextPart =
   | { kind: "text"; text: string; start: number; end: number }
   | { kind: "link"; label: string; href: string; host: string; start: number; end: number };
 
-/** A readable label stays under this many characters, then ends in an ellipsis. */
 const LABEL_LIMIT = 40;
 
 const LINK =
@@ -43,17 +36,19 @@ function parse(address: string): URL | null {
   }
 }
 
-/** `host/path` without the scheme, `www.` or tracking query, ended with an ellipsis when long. */
+/**
+ * Tracking paths can wrap letter by letter and make an email hard to read.
+ * Show the host alone when the full path would be too long. Keep the original
+ * address on the link for hover, long press and copy.
+ */
 export function linkLabel(address: string): string {
   const url = parse(address);
   if (!url) return address;
   if (url.protocol === "mailto:") return decodeURIComponent(url.pathname) || address;
   const host = url.hostname.replace(/^www\./, "");
   const path = url.pathname === "/" ? "" : url.pathname.replace(/\/$/, "");
-  let shown = host + safeDecode(path);
-  const withQuery = shown + safeDecode(url.search);
-  if (url.search && withQuery.length <= LABEL_LIMIT) shown = withQuery;
-  return shown.length > LABEL_LIMIT ? `${shown.slice(0, LABEL_LIMIT - 1).replace(/[/.\-_?=&]+$/, "")}…` : shown;
+  const shown = host + safeDecode(path);
+  return shown.length <= LABEL_LIMIT ? shown : host;
 }
 
 function safeDecode(value: string): string {

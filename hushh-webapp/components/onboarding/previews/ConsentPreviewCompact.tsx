@@ -69,7 +69,7 @@ export function ConsentPreviewCompact() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="type-subhead text-[13px] font-medium leading-tight">{row.app}</p>
-                  <p className="type-footnote text-[11px] text-muted-foreground truncate">{row.ask}</p>
+                  <p className="type-footnote text-[11px] text-muted-foreground break-words">{row.ask}</p>
                 </div>
                 <span
                   className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full text-white ${

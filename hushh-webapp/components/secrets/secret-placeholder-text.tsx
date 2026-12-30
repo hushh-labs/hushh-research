@@ -40,7 +40,7 @@ export function SecretPlaceholderText({ text }: { text: string }) {
             {intent === "passkey" ? "Add passkey details in Vault" : "Add website login in Vault"}
           </button>
           {editing && (
-            <Suspense fallback={<span role="status">Opening Vault…</span>}>
+            <Suspense fallback={<span role="status">Opening Vault</span>}>
               <VaultQuickAdd key={intent} intent={intent} onClose={() => setEditing(false)} />
             </Suspense>
           )}

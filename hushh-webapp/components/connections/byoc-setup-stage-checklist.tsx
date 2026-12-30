@@ -69,7 +69,6 @@ export function SetupStageChecklist({
                 }`}
               >
                 {stage.label}
-                {isCurrent ? "…" : ""}
               </span>
             </li>
           );

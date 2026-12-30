@@ -58,6 +58,7 @@ import {
   type GoogleCalendarStatus,
 } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
+import { userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { trackEvent } from "@/lib/observability/client";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
@@ -152,7 +153,11 @@ export function CalendarAgentPage({
   const [connectionRevision, setConnectionRevision] = useState(0);
   // The last copy paints the Schedule while the status is read. It is never the connection itself: every
   // decision and `onConnectionStateChange` below use `status`.
-  const statusCopy = useStaleResource<GoogleCalendarStatus | null>({ cacheKey: calendarStatusCacheKey(userId ?? ""), enabled: false, load: noRead }).data;
+  // Snapshot and owner key change together. The deferred data value can still
+  // contain a queued paint for the previous owner after a principal switch.
+  const statusCopy = useStaleResource<GoogleCalendarStatus | null>({
+    cacheKey: calendarStatusCacheKey(userId ?? ""), enabled: false, load: noRead,
+  }).snapshot?.data ?? null;
   const paintedStatus = status ?? (userId && !connectionPending && journeyVariant === "workspace" && hasCalendar(statusCopy) ? statusCopy : null);
   // A verified connect/disconnect supersedes any earlier status request.
   const setStatus = (value: GoogleCalendarStatus) => {
@@ -251,9 +256,7 @@ export function CalendarAgentPage({
     void refresh().catch((error) => {
       if (identityRef.current !== identity) return;
       toast.error(
-        error instanceof Error
-          ? error.message
-          : "Unable to load Calendar connection.",
+        userSafeToastErrorMessage(error, "Unable to load Calendar connection."),
         { className: presentationStyles.toast },
       );
     });
@@ -584,7 +587,13 @@ export function CalendarAgentPage({
         } else {
           if (settled.outcome === "cancelled") activity.settled("cancelled");
           if (settled.outcome === "failed")
-            morphyToast.error(settled.message || "Google Calendar could not be connected.", { className: presentationStyles.toast });
+            morphyToast.error(
+              userSafeToastErrorMessage(
+                settled.message,
+                "Google Calendar could not be connected.",
+              ),
+              { className: presentationStyles.toast },
+            );
           acknowledge();
         }
       } else {
@@ -605,7 +614,13 @@ export function CalendarAgentPage({
         rememberPrivateConnectorCustody(operationOwnerId);
         try { await connectPrivately(); }
         catch (privateError) {
-          toast.error(privateError instanceof Error ? privateError.message : "Unable to connect Google Calendar.", { className: presentationStyles.toast });
+          toast.error(
+            userSafeToastErrorMessage(
+              privateError,
+              "Unable to connect Google Calendar.",
+            ),
+            { className: presentationStyles.toast },
+          );
         }
         return;
       }
@@ -618,7 +633,7 @@ export function CalendarAgentPage({
       popup?.close();
       setPopupWaiting(false);
       toast.error(
-        error instanceof Error ? error.message : "Unable to connect Google Calendar.",
+        userSafeToastErrorMessage(error, "Unable to connect Google Calendar."),
         { className: presentationStyles.toast },
       );
       setBusy(false);
@@ -644,7 +659,7 @@ export function CalendarAgentPage({
       });
     void morphyToast.promise(operation, {
       className: presentationStyles.toast,
-      loading: "Disconnecting Google Calendar…",
+      loading: "Disconnecting Google Calendar",
       success: "Google Calendar disconnected.",
       error: "Google Calendar couldn’t be disconnected. Try again.",
       variant: "destructive",
@@ -680,9 +695,9 @@ export function CalendarAgentPage({
   const needsSchedulingReconnect =
     connected && status?.access_level !== "manage";
   const detail = connectionPending
-    ? "Saving secure Google Calendar connection…"
+    ? "Saving secure Google Calendar connection"
     : !status
-      ? "Checking Calendar connection…"
+      ? "Checking Calendar connection"
       : connected
         ? [connection.email ? `Connected as ${connection.email}` : "Account details unavailable", connection.lapsedNote]
           .filter(Boolean).join(" · ")
@@ -768,7 +783,7 @@ export function CalendarAgentPage({
 
   const hasWorkspace = hasCalendar(paintedStatus) && journeyVariant === "workspace" && Boolean(user && userId);
   const nativeRoot: CalendarNativeSection[] = [{ key: "connection", rows: [
-    { key: "status", label: checkingConnection ? "Checking Calendar connection…" : statusError || connectionLabel, detail },
+    { key: "status", label: checkingConnection ? "Checking Calendar connection" : statusError || connectionLabel, detail },
     ...(!status && statusError ? [{ key: "retry", label: "Try again", run: refresh }] : []),
     ...(connected ? [{ key: "chat", label: "Try Calendar Agent with One", enabled: !busy, run: () => openCalendarChat("Summarize my calendar events and help me plan meetings") },
       { key: "disconnect", label: "Disconnect Google Calendar", enabled: !busy, destructive: true, run: () => reviewDisconnect("default") }] : []),
@@ -854,12 +869,12 @@ export function CalendarAgentPage({
           // flashed before the schedule's own; the check stays neutral and announced, but draws nothing.
           journeyVariant === "workspace" && !connectionPending ? (
             <div role="status" aria-live="polite" className={presentationStyles.status}>
-              <span className="sr-only">Checking Calendar connection…</span>
+              <span className="sr-only">Checking Calendar connection</span>
             </div>
           ) : (
             <div role="status" aria-live="polite" className={`${presentationStyles.status} flex items-center justify-center gap-2 text-muted-foreground`}>
               <Loader2 className="size-4 animate-spin" aria-hidden />
-              {connectionPending ? "Finishing Calendar connection…" : "Checking Calendar connection…"}
+              {connectionPending ? "Finishing Calendar connection" : "Checking Calendar connection"}
             </div>
           )
         ) : !status && statusError ? (
@@ -905,8 +920,8 @@ export function CalendarAgentPage({
                 <span className={`${presentationStyles.support} inline-flex items-center gap-2 text-muted-foreground`}>
                   <Loader2 className="size-4 animate-spin" />
                   {connectionPending
-                    ? "Finishing Calendar connection…"
-                    : "Loading Calendar…"}
+                    ? "Finishing Calendar connection"
+                    : "Loading Calendar"}
                 </span>
               ) : (
                 <div className="space-y-4 flex flex-col items-center w-full">

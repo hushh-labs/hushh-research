@@ -264,6 +264,6 @@ export const LOCATION_COPY = {
   denied: "Location is off for Hussh.",
   /** Nothing refused us; there is simply no fix yet. */
   noFix: "Couldn't find you. Try again.",
-  finding: "Finding you…",
+  finding: "Finding you",
   lastKnown: (age: string) => `Last known${age}.`,
 } as const;

@@ -108,7 +108,7 @@ export function GuestPreview({
       </strong>
       <span data-location-type-role="status" role="status">
         {invitation.loading
-          ? "Checking your invitation…"
+          ? "Checking your invitation"
           : invitation.error
             ? invitation.error
             : invitation.ownerName
@@ -196,7 +196,7 @@ export function GuestPreview({
                   onClick={onStart}
                   disabled={referral.busy}
                 >
-                  {referral.busy ? "Opening One…" : "Sign in"}
+                  {referral.busy ? "Opening One" : "Sign in"}
                 </Button>
               )}
               {publicLinks && (
@@ -214,7 +214,7 @@ export function GuestPreview({
           step={step}
           onStepChange={moveTo}
           onStart={onStart}
-          finalActionLabel={referral?.busy ? "Opening One…" : finalActionLabel}
+          finalActionLabel={referral?.busy ? "Opening One" : finalActionLabel}
           finalActionDisabled={Boolean(invitation?.unavailable || referral?.busy)}
           invitationContent={invitationContent}
         />

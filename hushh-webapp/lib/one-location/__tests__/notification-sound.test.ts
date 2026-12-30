@@ -1,3 +1,4 @@
+import { primeReminderAudio } from "@/lib/mail/mail-reminder-sound";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -40,6 +41,48 @@ describe("foreground SMS alarm lifetime", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("keeps the surviving alarm owner ready and retries a blocked foreground resume on touch", async () => {
+    release();
+    const resume = vi.fn().mockRejectedValue(new Error("gesture required"));
+    const close = vi.fn().mockResolvedValue(undefined);
+    let state = "suspended";
+    const readState = vi.fn(() => state);
+    const audio = { get state() { return readState(); }, resume, close, onstatechange: null as (() => void) | null };
+    vi.stubGlobal("AudioContext", class { constructor() { return audio; } });
+    release = installOneLocationNotificationSound();
+    const mail = primeReminderAudio();
+    mail();
+    mail();
+    const tap = () => window.dispatchEvent(new Event("pointerdown"));
+    await Promise.resolve();
+    resume.mockClear();
+    tap();
+    expect(resume).toHaveBeenCalledTimes(1);
+    state = "running";
+    audio.onstatechange?.();
+    readState.mockClear();
+    tap();
+    expect(readState).not.toHaveBeenCalled();
+    const otherMail = primeReminderAudio();
+    try {
+      release();
+      expect(close).not.toHaveBeenCalled();
+      state = "suspended";
+      audio.onstatechange?.();
+      window.dispatchEvent(new Event("pagehide"));
+      resume.mockClear();
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("pageshow"));
+      expect(resume).toHaveBeenCalledTimes(1);
+      await Promise.resolve();
+      tap();
+      expect(resume).toHaveBeenCalledTimes(2);
+    } finally {
+      otherMail();
+    }
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("repeats beyond the former one-second cue, then cancels every future sound and vibration", () => {

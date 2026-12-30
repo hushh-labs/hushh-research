@@ -20,6 +20,7 @@ import {
   record,
   type Auth,
 } from "@/lib/mail/mail-overview-client";
+import { ownerActs } from "./mail-followup-model";
 import { ApiService } from "@/lib/services/api-service";
 import { nativeStreamFetch } from "@/lib/services/native-sse-fetch";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
@@ -245,6 +246,42 @@ export type MailBrief = {
     conversations?: { source: string; emails: number }[];
   };
 };
+
+export type DisplayMailBrief = {
+  account: string;
+  attention: Pick<AttentionItem, "id" | "kind" | "title">[];
+  updates: Pick<UpdateItem, "id" | "title">[];
+};
+
+export function displayMailBrief(brief: MailBrief | DisplayMailBrief): DisplayMailBrief {
+  return {
+    account: brief.account,
+    attention: (brief.attention ?? []).map(item => ({
+      id: item.id, title: item.title,
+      kind: "obligations" in item ? (ownerActs(item) ? "reply" : "follow_up") : item.kind,
+    })),
+    updates: (brief.updates ?? []).map(({ id, title }) => ({ id, title })),
+  };
+}
+
+/** Older copies may carry evidence or actions. Only restore headings, with no usable source. */
+export function restoreMailBrief(copy: DisplayMailBrief): MailBrief {
+  return {
+    account: copy.account,
+    generatedAt: "",
+    coverage: { messages: 0, windowDays: 0, mayBePartial: true },
+    attention: (copy.attention ?? []).map(({ id, title, kind }) => ({
+      id, title, kind, reason: "", person: "", context: null, due: null, term: null,
+      action: { kind: kind === "reply" ? "draft_reply" : "draft_followup", sourceId: "", draft: null },
+      evidence: [], obligations: [],
+    })),
+    updates: (copy.updates ?? []).map(({ id, title }) => ({
+      id, title, kind: "received", person: "", on: "", line: "",
+      action: { kind: "none", sourceId: null, draft: null }, evidence: [],
+    })),
+    reminders: [],
+  };
+}
 
 export type CompletedItem = {
   id: string;

@@ -162,7 +162,7 @@ function getErrorDisplay(errorType: ErrorType, retryIn?: number): { icon: React.
       return {
         icon: <Icon icon={Clock} size={32} className="text-amber-500" />,
         title: "Analysis Queue Is Busy",
-        message: retryIn ? `We will retry in ${retryIn}s...` : "Please try again in a moment.",
+        message: retryIn ? `We will retry in ${retryIn}s` : "Please try again in a moment.",
       };
     case "auth_expired":
       return {
@@ -174,7 +174,7 @@ function getErrorDisplay(errorType: ErrorType, retryIn?: number): { icon: React.
       return {
         icon: <Icon icon={AlertCircle} size={32} className="text-red-500" />,
         title: "Service Unavailable",
-        message: retryIn ? `We will retry in ${retryIn}s...` : "Please try again shortly.",
+        message: retryIn ? `We will retry in ${retryIn}s` : "Please try again shortly.",
       };
     case "connection_lost":
       return {
@@ -518,7 +518,7 @@ export function DebateStreamView({
       .map((t) => String(t || "").replace(/\s+/g, " ").trim())
       .find((t) => t.length > 20);
     const snippet = firstSummary
-      ? firstSummary.split(/(?<=[.!?])\s+/)[0]?.slice(0, 180) || firstSummary.slice(0, 180)
+      ? firstSummary.split(/(?<=[.!?])\s+/)[0] || firstSummary
       : "Combining business health, market trend, and fair value checks.";
     return { label, snippet };
   }, [decision, round1States]);
@@ -526,23 +526,23 @@ export function DebateStreamView({
   const progressLabel = useMemo(() => {
     if (decision) return "Analysis complete";
     if (kaiThinking && /synthesiz|final|consensus|fast-track/i.test(kaiThinking)) {
-      return "Writing your plain-English recommendation…";
+      return "Writing your recommendation";
     }
     const r1Done = AGENTS.every((a) => round1States[a]?.stage === "complete");
     if (r1Done && activeRound === 1) {
-      return "Research checks complete — writing your plain-English verdict...";
+      return "Writing your verdict";
     }
     const r2Done = AGENTS.every((a) => round2States[a]?.stage === "complete");
     if (r2Done && activeRound >= 2) {
-      return "Finalizing your recommendation…";
+      return "Finalizing your recommendation";
     }
     const r1ActiveCount = AGENTS.filter((a) => round1States[a]?.stage === "active").length;
     if (activeRound === 1 && r1ActiveCount > 0) {
-      return "Checking company health, recent news, and fair value...";
+      return "Checking company health, news and value";
     }
     return activeRound === 1
-      ? "Starting company health, news, and valuation checks..."
-      : "Double-checking valuation and key risks...";
+      ? "Starting company health checks"
+      : "Checking value and risk";
   }, [round1States, round2States, activeRound, decision, kaiThinking]);
 
   const [currentRunId, setCurrentRunId] = useState<string | null>(runId ?? null);
@@ -785,7 +785,7 @@ export function DebateStreamView({
                 : extractRetrySeconds(statusMessage, 2);
             setRetryCountdown(retrySeconds);
             setKaiThinking(
-              `Analysis service is busy. Retrying this step in ${retrySeconds}s…`
+              `Analysis service is busy. Retrying this step in ${retrySeconds}s`
             );
             break;
           }
@@ -894,7 +894,7 @@ export function DebateStreamView({
             !decisionNotifiedRef.current &&
             AGENTS.every((agent) => round2StatesRef.current[agent]?.stage === "complete")
           ) {
-            setKaiThinking("Preparing your final recommendation...");
+            setKaiThinking("Preparing your final recommendation");
             if (!finalizingNotifiedRef.current) {
               finalizingNotifiedRef.current = true;
               finalizingToastIdRef.current = toast.message(
@@ -1297,7 +1297,7 @@ export function DebateStreamView({
             {retryCountdown !== null && (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Icon icon={Loader2} size="sm" className="animate-spin" />
-                <span>Trying again in {retryCountdown}s...</span>
+                <span>Trying again in {retryCountdown}s</span>
               </div>
             )}
             <div className="flex gap-2 pt-2">
@@ -1348,7 +1348,7 @@ export function DebateStreamView({
             <div className="justify-self-end flex items-center gap-2">
               <span className="text-sm font-medium tabular-nums text-muted-foreground">
                 {headerPrice === null && (headerQuoteLoading || analysisInProgress)
-                  ? "Loading live price..."
+                  ? "Loading live price"
                   : formatNativeCurrency(headerPrice, inferListingCurrency(normalizedTicker))}
               </span>
               {headerChangePct !== null ? (
@@ -1368,7 +1368,7 @@ export function DebateStreamView({
               ) : null}
             </div>
           </div>
-          <div className="mt-3 flex items-center justify-between gap-3">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
             <div>
               {decision ? (
                 <Badge className="text-one-action bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 font-semibold">
@@ -1377,7 +1377,7 @@ export function DebateStreamView({
               ) : loading && kaiThinking ? (
                 <Badge
                   variant="outline"
-                  className="max-w-[180px] xs:max-w-[260px] truncate text-one-action bg-primary/10 text-primary border-primary/30 font-medium"
+                  className="h-auto max-w-[180px] xs:max-w-[260px] whitespace-normal break-words text-one-action bg-primary/10 text-primary border-primary/30 font-medium"
                 >
                   <Icon icon={Loader2} size={12} className="mr-1 animate-spin" /> {kaiThinking}
                 </Badge>
@@ -1457,11 +1457,11 @@ export function DebateStreamView({
                 {preliminaryVerdict.label}
               </span>
             </div>
-            <p className="mt-1.5 text-sm leading-relaxed text-foreground">
+            <p className="mt-1.5 text-sm leading-relaxed text-foreground break-words">
               {preliminaryVerdict.snippet}
             </p>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              Finalizing full action plan and analyst price targets…
+              Finalizing full action plan and analyst price targets
             </p>
           </div>
         ) : null}
