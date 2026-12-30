@@ -131,7 +131,7 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
       >
         {open}
         {on?.onInvitation && item.invitation && kind === "mail"
-          ? <MailInvitation invitation={invitation} subject={subject} inert={selected !== null} onAct={(wants) => on?.onInvitation?.(item, wants)} /> : null}
+          ? <MailInvitation compact invitation={invitation} subject={subject} inert={selected !== null} onAct={(wants) => on?.onInvitation?.(item, wants)} /> : null}
         {selected === null ? (
             <div className={styles.actions} role="group" aria-label={`Actions for ${subject}`}>
               {kind === "mail" || kind === "sent" ? <button disabled={!on} type="button" aria-label="Reply" title="Reply" onClick={() => on?.onReply(item)}><ArrowBendUpLeft aria-hidden="true" /><span>Reply</span></button> : null}

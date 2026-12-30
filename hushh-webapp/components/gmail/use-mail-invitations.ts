@@ -20,6 +20,8 @@ export type MailInvitation = {
   answer: "accepted" | "declined" | "tentative" | null;
   /** What it overlaps, or why it cannot be accepted here. */
   note: string;
+  /** A short inbox label. Opening the message shows the full calendar note. */
+  rowNote?: string;
   canAccept: boolean;
   busy: boolean;
 };
@@ -33,10 +35,12 @@ const NOT_CONFIRMED = "Calendar didn’t confirm your answer. Check the invitati
 
 function viewOf(event: CalendarInvitation, complete: boolean, signed: boolean): MailInvitation {
   const tentative = event.response_status === "tentative" ? "You said maybe" : "";
-  const conflict = event.conflicts.length ? event.conflict_summary ?? "" : complete ? "" : "Some calendars couldn’t be checked";
+  const conflict = event.conflicts.length ? event.conflict_summary || "Time conflict" : complete ? "" : "Some calendars couldn’t be checked";
+  const rowNote = !complete ? "Check calendars" : event.conflicts.length ? "Time conflict" : tentative;
   return {
     answer: signed || event.response_status === "needsAction" ? null : event.response_status,
     note: signed ? [tentative, conflict].filter(Boolean).join(" · ") : "",
+    rowNote: signed ? rowNote : "",
     canAccept: complete, busy: false,
   };
 }
