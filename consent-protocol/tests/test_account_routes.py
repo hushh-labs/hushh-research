@@ -2096,7 +2096,8 @@ def test_reset_account_requires_vault_owner_token():
     ],
 )
 def test_reset_account_answers_with_a_code_the_app_can_act_on(monkeypatch, result, status, code):
-    async def _mock_reset(self, user_id, operation_id, *, bank_access_tokens):
+    async def _mock_reset(self, user_id, operation_id, *, bank_access_tokens, banks_listed):
+        assert banks_listed is False  # A dropped entry is a bank that stays connected.
         assert (user_id, operation_id) == ("user_123", "operation")
         assert bank_access_tokens == ["access-sandbox-1"]  # Anything malformed is dropped.
         return result
@@ -2111,6 +2112,7 @@ def test_reset_account_answers_with_a_code_the_app_can_act_on(monkeypatch, resul
             "operation_id": "operation",
             "confirmation": "erase_vault_and_data",
             "bank_access_tokens": ["access-sandbox-1", "bad token", 7],
+            "banks_listed": True,
         },
     )
 

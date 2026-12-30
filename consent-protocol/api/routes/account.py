@@ -2709,23 +2709,10 @@ _RESET_REFUSALS: dict[str, str] = {
     PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE: (
         "Remove your cloud setup before you reset your account."
     ),
-    reset_proof.RESET_CONFIRMATION_REQUIRED: (
-        "Update the app, then confirm the reset again. Nothing was erased."
-    ),
-    reset_proof.RESET_CONFIRMATION_EXPIRED: (
-        "The confirmation expired. Confirm the reset again. Nothing was erased."
-    ),
-    reset_proof.RESET_VAULT_CHANGED: (
-        "Your vault changed. Confirm the reset again. Nothing was erased."
-    ),
-    reset_proof.RESET_PAYMENTS_PENDING: (
-        "A payment for an answer has to be settled before you reset. Nothing was erased."
-    ),
-    # A large library is erased in batches, so some files may already be gone.
-    reset_proof.RESET_FILES_PENDING: (
-        "Your files are still being removed. Reset again to finish. Everything else is unchanged."
-    ),
-    reset_proof.RESET_BUSY: "Your account is busy. Try again in a moment. Nothing was erased.",
+    **{
+        code: f"{message} Nothing was erased."
+        for code, message in reset_proof.RESET_REFUSAL_MESSAGES.items()
+    },
 }
 
 
@@ -2771,17 +2758,21 @@ async def reset_account(
         return _reset_response({"error_code": reset_proof.RESET_CONFIRMATION_REQUIRED})
     # From the vault being erased, which alone holds them. Never logged or stored.
     tokens = body.get("bank_access_tokens")
+    sent = tokens if isinstance(tokens, list) else []
     bank_access_tokens = [
         token
-        for token in (tokens if isinstance(tokens, list) else [])[:MAX_BANK_CONNECTIONS]
+        for token in sent
         if isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._-]{8,256}", token)
-    ]
+    ][:MAX_BANK_CONNECTIONS]
+    # An entry that cannot be used is a bank that stays connected, so it is reported.
+    banks_listed = body.get("banks_listed") is True and len(bank_access_tokens) == len(sent)
     logger.warning("Account reset requested for user %s", user_id)
     return _reset_response(
         await AccountService().reset_account(
             user_id,
             str(body.get("operation_id") or ""),
             bank_access_tokens=bank_access_tokens,
+            banks_listed=banks_listed,
         )
     )
 

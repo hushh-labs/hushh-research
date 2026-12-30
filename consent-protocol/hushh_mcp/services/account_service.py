@@ -17,6 +17,7 @@ from db.db_client import get_db, get_db_connection
 from hushh_mcp.consent.audit_logger import get_trace_id
 from hushh_mcp.services import account_choice_erasure as choices
 from hushh_mcp.services import account_reset_cleanup as reset_cleanup
+from hushh_mcp.services import account_reset_files
 from hushh_mcp.services import account_reset_proof as reset_proof
 from hushh_mcp.services.account_answer_erasure import guard_answer_erasure
 from hushh_mcp.services.account_connection_sharing_erasure import (
@@ -89,8 +90,6 @@ from hushh_mcp.services.hushh_tech_uat_database_attestation import (
 from hushh_mcp.services.vault_keys_service import FIRST_CHAT_ONBOARDING
 
 logger = logging.getLogger(__name__)
-# One bounded batch. A larger library reports pending and continues on the next try.
-_RESET_FILES_TIMEOUT_SECONDS = 45.0
 
 # Spent occupied-number deletion proofs outlive either account's erasure; see
 # AccountService._retain_spent_phone_deletion_proofs. Static SQL only.
@@ -1637,7 +1636,7 @@ class AccountService:
             results["shared_files_storage"] = True
 
     def _clear_user_data_tables(
-        self, conn, user_id: str, results: dict[str, bool], *, files_erased_last: bool = False
+        self, conn, user_id: str, results: dict[str, bool], *, keep_files_row: bool = False
     ) -> None:
         """Clear all per-user data tables EXCEPT the account spine.
 
@@ -1645,11 +1644,11 @@ class AccountService:
         PKM, connected systems, consent audit, KYC, location, marketplace, and
         relationship rows. Does NOT touch vault_keys, vault_key_wrappers,
         actor_profiles, actor_identity_cache, or actor_verified_email_aliases so the
-        One identity and vault survive a reset. With ``files_erased_last`` the caller
-        erases shared files itself, after everything that can still refuse.
+        One identity and vault survive a reset. With ``keep_files_row`` the file
+        library stays recorded, because its objects are erased after the commit.
         """
         params = {"user_id": user_id}
-        if not files_erased_last:
+        if not keep_files_row:
             self._remove_erased_files_row(conn, user_id, results)
 
         self._clear_external_connector_data(conn, user_id, results, permanent=False)
@@ -1934,14 +1933,13 @@ class AccountService:
         }
 
     async def _erase_shared_files_if_present(
-        self, user_id: str, *, backend_only: bool = False, refuse_unsettled: bool = False
+        self, user_id: str, *, backend_only: bool = False
     ) -> Dict[str, Any] | None:
         from hushh_mcp.services.shared_files.erasure import erase_if_present
 
         return await erase_if_present(
             user_id,
             backend_only=backend_only,
-            refuse_unsettled=refuse_unsettled,
             table_exists=self._table_exists,
             connection_factory=get_db_connection,
         )
@@ -1969,9 +1967,18 @@ class AccountService:
         with get_db_connection() as conn:
             conn.execute(_ACCOUNT_ERASURE_SQL_LIMITS)
             self._lock_reset_owner(conn, user_id)
-            return reset_proof.read_reset_receipt(
+            receipt = reset_proof.read_reset_receipt(
                 conn, user_id, reset_proof.normalize_operation_id(operation_id)
             )
+            return self._reset_receipt_now(conn, user_id, receipt) if receipt else None
+
+    @staticmethod
+    def _reset_receipt_now(conn, user_id: str, receipt: Dict[str, Any]) -> Dict[str, Any]:
+        """The original receipt, plus what is still being cleaned up right now."""
+        return {
+            **reset_proof.public_receipt(receipt),
+            "cleanup_now": reset_cleanup.current_cleanup(conn, user_id, receipt),
+        }
 
     def _lock_reset_owner(self, conn, user_id: str) -> None:
         """Take the same locks, in the same order, as every other account erasure."""
@@ -1996,7 +2003,12 @@ class AccountService:
         return code
 
     async def reset_account(
-        self, user_id: str, operation_id: str, *, bank_access_tokens: Iterable[str] = ()
+        self,
+        user_id: str,
+        operation_id: str,
+        *,
+        bank_access_tokens: Iterable[str] = (),
+        banks_listed: bool = False,
     ) -> Dict[str, Any]:
         """Return the account to the state right after sign-up and phone verification.
 
@@ -2011,51 +2023,39 @@ class AccountService:
 
         ``bank_access_tokens`` come from the vault being erased. They are used once,
         after the commit, so a refused reset leaves every bank connected.
+        ``banks_listed`` says the device could read the whole list.
         """
         try:
             operation_id = reset_proof.normalize_operation_id(operation_id)
         except reset_proof.AccountResetRefusedError as exc:
             return self._reset_failure(exc.code, {})
-        loop = asyncio.get_running_loop()
-
-        def erase_files() -> None:
-            # Runs on the event loop while the transaction thread holds the owner's
-            # locks. The file library only updates its own row, so it cannot wait on
-            # them, and an unfinished batch refuses here before anything commits.
-            work = asyncio.run_coroutine_threadsafe(
-                self._erase_shared_files_if_present(user_id, refuse_unsettled=True), loop
-            )
-            try:
-                refusal = work.result(timeout=_RESET_FILES_TIMEOUT_SECONDS)
-            except TimeoutError:
-                work.cancel()
-                raise reset_proof.AccountResetRefusedError(
-                    reset_proof.RESET_FILES_PENDING
-                ) from None
-            if refusal is not None:
-                logger.warning("account.reset_files_refused code=%s", refusal.get("error_code"))
-                raise reset_proof.AccountResetRefusedError(reset_proof.RESET_FILES_PENDING)
 
         async def reset_and_release() -> Dict[str, Any]:
+            await account_reset_files.settle_uploads(user_id)
             result, provider_credentials, erased_agent_ids = await asyncio.to_thread(
-                self._reset_account_transaction, user_id, operation_id, erase_files
+                self._reset_account_transaction, user_id, operation_id
             )
             if not result["success"] or result.get("replayed"):
                 return result
-            purged, released, banks = await asyncio.gather(
+            files_library = result.pop("files_library")
+            purged, files, released, banks = await asyncio.gather(
                 reset_cleanup.purge_agent_storage(erased_agent_ids),
+                account_reset_files.purge_library(user_id, files_library),
                 release_provider_grants_after_erasure(provider_credentials),
-                reset_cleanup.release_bank_connections(list(bank_access_tokens)),
+                reset_cleanup.release_bank_connections(
+                    list(bank_access_tokens), complete=banks_listed
+                ),
             )
             result["details"]["provider_grant_release"] = released
-            # The reset is done either way. Private agent storage is retried by the
-            # cleanup worker; an outside connection has to be removed by the person.
+            # The reset is done either way. Private agent storage and files are retried by
+            # the cleanup worker; an outside connection has to be removed by the person.
             result["cleanup"] = {
                 "private_agent": "complete" if purged else "pending",
+                "files": "complete" if files else "pending",
                 "connected_apps": "complete"
                 if reset_cleanup.provider_release_complete(released)
                 else "failed",
-                "banks": "complete" if banks else "failed",
+                "banks": banks,
             }
             await asyncio.to_thread(
                 self._record_reset_cleanup, user_id, operation_id, result["cleanup"]
@@ -2073,7 +2073,7 @@ class AccountService:
             logger.warning("account.reset_cleanup_unrecorded", exc_info=True)
 
     def _reset_account_transaction(
-        self, user_id: str, operation_id: str, erase_files: Callable[[], None]
+        self, user_id: str, operation_id: str
     ) -> tuple[Dict[str, Any], ProviderCredentialSnapshot, list[str]]:
         logger.warning("♻️ ACCOUNT RESET requested for %s", user_id)
         results: dict[str, Any] = {}
@@ -2087,10 +2087,17 @@ class AccountService:
                 self._lock_reset_owner(conn, user_id)
                 receipt = reset_proof.read_reset_receipt(conn, user_id, operation_id)
                 if receipt is not None:
-                    return {**receipt, "replayed": True}, provider_credentials, []
+                    replay = self._reset_receipt_now(conn, user_id, receipt)
+                    return {**replay, "replayed": True}, provider_credentials, []
                 reset_proof.require_reset_proof(conn, user_id, operation_id)
+                erased_vault = reset_proof.vault_generation(conn, user_id)
                 earlier_receipts = reset_proof.read_recent_receipts(conn, user_id)
                 guard_answer_erasure(conn, user_id=user_id)
+                files_library = (
+                    account_reset_files.close_library(conn, user_id)
+                    if self._table_exists(conn, "shared_files_storage")
+                    else None
+                )
                 # Refuses while the owner's own cloud still runs an agent, before
                 # the shared wipe removes the lifecycle rows that prove it.
                 erased_agent_ids = self._delete_personal_agent_state(
@@ -2110,7 +2117,7 @@ class AccountService:
                         table_exists=lambda table_name: self._table_exists(conn, table_name),
                     )
                 )
-                self._clear_user_data_tables(conn, user_id, results, files_erased_last=True)
+                self._clear_user_data_tables(conn, user_id, results, keep_files_row=True)
                 self._delete_optional_user_tables(
                     conn,
                     table_names=list(RESET_UNATTACHED_TABLES),
@@ -2156,8 +2163,8 @@ class AccountService:
 
                 # The row must look like a new account's: a NULL setup flag means
                 # "established before setup existed" and would skip setup.
-                now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-                conn.execute(
+                # Later than every state a device could have read, whatever the clocks say.
+                reset_at = conn.execute(
                     text(
                         """
                         UPDATE vault_keys
@@ -2177,17 +2184,21 @@ class AccountService:
                             onboarding_resume_route = NULL,
                             onboarding_callback_state = NULL,
                             onboarding_journey_updated_at = NULL,
-                            setup_state_updated_at = :now_ms,
+                            setup_state_updated_at =
+                                GREATEST(:now_ms, COALESCE(setup_state_updated_at, 0) + 1),
                             updated_at = :now_ms
                         WHERE user_id = :user_id
+                        RETURNING setup_state_updated_at
                         """
                     ),
                     {
                         "user_id": user_id,
-                        "now_ms": now_ms,
+                        "now_ms": int(datetime.now(timezone.utc).timestamp() * 1000),
                         "first_chat": FIRST_CHAT_ONBOARDING,
                     },
-                )
+                ).scalar()
+                if reset_at is None:
+                    raise RuntimeError("account row missing")
                 blank_vault_row(
                     conn,
                     user_id,
@@ -2202,25 +2213,24 @@ class AccountService:
                 if self._table_exists(conn, "personal_agent_registry"):
                     assign_new_private_agent_identity(conn, user_id)
                 if erased_agent_ids:
-                    reset_cleanup.queue_agent_storage_purge(conn, erased_agent_ids)
+                    reset_cleanup.queue_agent_storage_purge(conn, erased_agent_ids, operation_id)
                 self._clear_live_memory_source_journal(conn, user_id, results, permanent=False)
                 receipt = {
                     "success": True,
                     "account_deleted": False,
                     "account_reset": True,
                     "operation_id": operation_id,
-                    "completed_at": now_ms,
+                    "completed_at": int(reset_at),
+                    "erased_vault": erased_vault,
+                    "files_library": files_library,
                     "cleanup": {
                         "private_agent": "pending",
+                        "files": "pending" if files_library else "complete",
                         "connected_apps": "unconfirmed",
                         "banks": "unconfirmed",
                     },
                 }
                 reset_proof.record_reset_receipt(conn, user_id, receipt, earlier=earlier_receipts)
-                # Stored files cannot be rolled back, so they go last: every check
-                # and every other statement has already succeeded under this lock.
-                erase_files()
-                self._remove_erased_files_row(conn, user_id, results)
 
             logger.info("✅ ACCOUNT RESET completed for %s", user_id)
         except Exception as exc:
@@ -2234,7 +2244,15 @@ class AccountService:
                 _notify_connection_graph_changed(user_ids=graph_viewer_ids)
             except Exception:  # a failed doorbell cannot undo a committed reset
                 logger.warning("account.graph_sync_failed", exc_info=True)
-        return {**receipt, "details": results}, provider_credentials, erased_agent_ids
+        return (
+            {
+                **reset_proof.public_receipt(receipt),
+                "files_library": files_library,
+                "details": results,
+            },
+            provider_credentials,
+            erased_agent_ids,
+        )
 
     @staticmethod
     def _reset_failure(code: str, results: Dict[str, Any]) -> Dict[str, Any]:

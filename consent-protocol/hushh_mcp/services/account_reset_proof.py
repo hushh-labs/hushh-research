@@ -6,6 +6,9 @@ one operation and one vault generation. Both rows live in ``internal_access_even
 under their own actions, which token admission never reads. The reset erases that
 table, so receipts are carried across it. A retry then returns the first outcome
 even when the person already created a new vault.
+
+A receipt also names the erased vault, so that key can never be set up again, and
+the closed file library that still has to be emptied. Neither leaves the server.
 """
 
 from __future__ import annotations
@@ -29,7 +32,18 @@ RESET_CONFIRMATION_EXPIRED = "ACCOUNT_RESET_CONFIRMATION_EXPIRED"
 RESET_VAULT_CHANGED = "ACCOUNT_RESET_VAULT_CHANGED"
 RESET_PAYMENTS_PENDING = "ACCOUNT_RESET_PAYMENTS_PENDING"
 RESET_BUSY = "ACCOUNT_RESET_BUSY"
-RESET_FILES_PENDING = "ACCOUNT_RESET_FILES_PENDING"
+RESET_FILES_BUSY = "ACCOUNT_RESET_FILES_BUSY"
+
+# What the person reads when a reset stops. Every one of these erased nothing.
+RESET_REFUSAL_MESSAGES: dict[str, str] = {
+    RESET_CONFIRMATION_REQUIRED: "Update the app, then confirm the reset again.",
+    RESET_CONFIRMATION_EXPIRED: "The confirmation expired. Confirm the reset again.",
+    RESET_VAULT_CHANGED: "Your vault changed. Confirm the reset again.",
+    RESET_PAYMENTS_PENDING: "A payment for an answer has to be settled before you reset.",
+    RESET_FILES_BUSY: "A file is still uploading. Try again when it finishes.",
+    RESET_BUSY: "Your account is busy. Try again in a moment.",
+}
+_SERVER_ONLY = ("erased_vault", "files_library")
 
 # What a reset keeps. Shown before confirming, so it must match RESET_RETAINED_TABLES.
 RESET_KEEPS = ("sign_in", "accepted_terms", "coin_balance", "completed_referrals")
@@ -47,13 +61,34 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _vault_generation(conn: Any, user_id: str) -> str:
+def _generation(user_id: str, key_hash: str | None) -> str:
+    return hashlib.sha256(f"account-reset/v1\0{user_id}\0{key_hash or ''}".encode()).hexdigest()
+
+
+def vault_generation(conn: Any, user_id: str) -> str:
     """A new vault always has a new key, so its key hash names the generation."""
     key_hash = conn.execute(
         text("SELECT vault_key_hash FROM vault_keys WHERE user_id = :user_id"),
         {"user_id": user_id},
     ).scalar()
-    return hashlib.sha256(f"account-reset/v1\0{user_id}\0{key_hash or ''}".encode()).hexdigest()
+    return _generation(user_id, key_hash)
+
+
+def was_vault_erased(conn: Any, user_id: str, key_hash: str) -> bool:
+    """Whether a reset already erased this exact vault key."""
+    return bool(
+        conn.execute(
+            text(
+                "SELECT 1 FROM internal_access_events WHERE user_id = :user_id "
+                "AND action = :action AND metadata->>'erased_vault' = :generation LIMIT 1"
+            ),
+            {
+                "user_id": user_id,
+                "action": _COMPLETED,
+                "generation": _generation(user_id, key_hash),
+            },
+        ).scalar()
+    )
 
 
 def _add_event(
@@ -101,7 +136,7 @@ def issue_reset_proof(conn: Any, user_id: str) -> dict[str, Any]:
         operation_id=operation_id,
         action=_PREPARED,
         at_ms=now_ms,
-        metadata={"generation": _vault_generation(conn, user_id), "expires_at": expires_at},
+        metadata={"generation": vault_generation(conn, user_id), "expires_at": expires_at},
     )
     return {"operation_id": operation_id, "expires_at": expires_at, "keeps": list(RESET_KEEPS)}
 
@@ -117,13 +152,17 @@ def read_reset_receipt(conn: Any, user_id: str, operation_id: str) -> dict[str, 
     return _event_metadata(conn, user_id, operation_id, _COMPLETED)
 
 
+def public_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in receipt.items() if key not in _SERVER_ONLY}
+
+
 def require_reset_proof(conn: Any, user_id: str, operation_id: str) -> None:
     proof = _event_metadata(conn, user_id, operation_id, _PREPARED)
     if proof is None:
         raise AccountResetRefusedError(RESET_CONFIRMATION_REQUIRED)
     if int(proof["expires_at"]) <= _now_ms():
         raise AccountResetRefusedError(RESET_CONFIRMATION_EXPIRED)
-    if proof["generation"] != _vault_generation(conn, user_id):
+    if proof["generation"] != vault_generation(conn, user_id):
         raise AccountResetRefusedError(RESET_VAULT_CHANGED)
 
 

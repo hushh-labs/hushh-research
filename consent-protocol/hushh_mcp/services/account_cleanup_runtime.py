@@ -20,6 +20,7 @@ async def _account_deletion_cleanup_loop(interval_seconds: float) -> None:
         drain_account_deletion_cleanup_intents,
     )
     from hushh_mcp.services.account_reset_cleanup import drain_agent_storage_purges
+    from hushh_mcp.services.account_reset_files import drain_library_purges
 
     global _wake
     _wake = wake = asyncio.Event()
@@ -33,12 +34,15 @@ async def _account_deletion_cleanup_loop(interval_seconds: float) -> None:
             logger.info("account_deletion.cleanup_deferred_db_busy")
         except Exception:
             logger.exception("account_deletion.cleanup_loop_failed")
-        try:
-            await drain_agent_storage_purges()
-        except asyncio.CancelledError:
-            return
-        except Exception:
-            logger.exception("account_reset.purge_loop_failed")
+        for drain in (drain_agent_storage_purges, drain_library_purges):
+            try:
+                await drain()
+            except asyncio.CancelledError:
+                return
+            except DedicatedConnectionCapacityError:
+                logger.info("account_reset.purge_deferred_db_busy")
+            except Exception:
+                logger.exception("account_reset.purge_loop_failed")
         try:
             await asyncio.wait_for(wake.wait(), timeout=interval_seconds)
         except TimeoutError:

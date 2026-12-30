@@ -3,7 +3,8 @@
 The private agent's stored objects live in the shared bucket. Their address is
 written to ``personal_agent_deletion_tombstones`` inside the reset, so a failed purge
 is retried by the cleanup worker until it succeeds. The marker names only the
-retired address, never the person, and keeps that address from being used again.
+retired address and the reset that retired it, never the person, and keeps that
+address from being used again.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import Any
 from sqlalchemy import text
 
 from db.db_client import get_db_connection
+from hushh_mcp.services import account_reset_files
 
 logger = logging.getLogger(__name__)
 _PURGE_PENDING = "storage_purge_pending"
@@ -25,16 +27,42 @@ _BANK_RELEASE_TIMEOUT_SECONDS = 10.0
 MAX_BANK_CONNECTIONS = 50
 
 
-def queue_agent_storage_purge(conn: Any, hushh_ids: list[str]) -> None:
+def queue_agent_storage_purge(conn: Any, hushh_ids: list[str], operation_id: str) -> None:
     """Remember each retired address in the transaction that retires it."""
     for hushh_id in hushh_ids:
         conn.execute(
             text(
                 "INSERT INTO personal_agent_deletion_tombstones (hushh_id, status, metadata) "
-                "VALUES (:hushh_id, :status, '{}'::jsonb)"
+                "VALUES (:hushh_id, :status, jsonb_build_object('reset', CAST(:reset AS text)))"
             ),
-            {"hushh_id": hushh_id, "status": _PURGE_PENDING},
+            {"hushh_id": hushh_id, "status": _PURGE_PENDING, "reset": operation_id},
         )
+
+
+def current_cleanup(conn: Any, user_id: str, receipt: dict[str, Any]) -> dict[str, str]:
+    """What is still left now. The receipt itself keeps what was true when it was given.
+
+    Banks and connected apps are tried once, because their credentials are erased.
+    Private agent storage and files are retried, so those two are read live.
+    """
+    status = dict(receipt.get("cleanup") or {})
+    agent_pending = (
+        conn.execute(
+            text("SELECT to_regclass('public.personal_agent_deletion_tombstones')")
+        ).scalar()
+        and conn.execute(
+            text(
+                "SELECT 1 FROM personal_agent_deletion_tombstones "
+                "WHERE status = :status AND metadata->>'reset' = :reset LIMIT 1"
+            ),
+            {"status": _PURGE_PENDING, "reset": receipt["operation_id"]},
+        ).scalar()
+    )
+    library_id = receipt.get("files_library")
+    files_pending = library_id and account_reset_files.is_pending(conn, user_id, library_id)
+    status["private_agent"] = "pending" if agent_pending else "complete"
+    status["files"] = "pending" if files_pending else "complete"
+    return status
 
 
 def _due_purges(limit: int) -> list[str]:
@@ -102,8 +130,18 @@ async def drain_agent_storage_purges(*, limit: int = 20) -> None:
         await purge_agent_storage(due)
 
 
-async def release_bank_connections(access_tokens: list[str]) -> bool:
-    """Disconnect banks after commit. Only the erased vault held these tokens."""
+async def release_bank_connections(access_tokens: list[str], *, complete: bool) -> str:
+    """Disconnect banks after commit. Only the erased vault held these tokens.
+
+    ``complete`` says the device read the whole list. Without that, an empty list
+    proves nothing, so the outcome stays unconfirmed.
+    """
+    if not await _remove_banks(access_tokens):
+        return "failed"
+    return "complete" if complete else "unconfirmed"
+
+
+async def _remove_banks(access_tokens: list[str]) -> bool:
     if not access_tokens:
         return True
     from hushh_mcp.integrations.plaid import PlaidApiError, PlaidHttpClient, PlaidRuntimeConfig
