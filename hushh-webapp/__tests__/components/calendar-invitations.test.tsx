@@ -677,73 +677,99 @@ it("shows only the replies asked for, already chosen, and applies them with one 
   expect(requests[0]!.map(({ref,response,note})=>[ref[0],response,note])).toEqual([["0","accepted",""],["2","declined","I am away."]]);
 });
 
-it("takes one confirmed reply back with Undo and never brings it back from an older copy", async () => {
+it("keeps legacy replies and Undo receipts read-only even before the old deadline", async () => {
   const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
-  const events = ["Standup","Huddle"].map((title,i)=>({...pending, title, id:String(i).repeat(64),
-    review_ref:String(i).repeat(64),review_revision:"a".repeat(64),series_available:false,conflict_summary:"No conflicts",conflicts:[]}));
-  const review={card:"1893456000."+"c".repeat(24),chat:"chat",total:2,rows:events.map((event,i)=>({ref:event.review_ref,
-    revision:event.review_revision,proof:"b".repeat(64),decision:i?"declined" as const:"accepted" as const,reason:""}))};
-  type Sent={ref:string;response:string;scope:string;attempt:number;note:string};
-  const requests: Sent[][]=[];
-  const soon=Math.floor(Date.now()/1000)+600;
-  let undo: (item:Sent)=>Response = item=>Response.json({results:[{...item,status:"needsAction",undoes:"declined"}]});
-  mock.pod.mockImplementation(async (_path:string,init:RequestInit)=>{
-    const items=JSON.parse(String(init.body)).items as Sent[]; requests.push(items);
-    if(items[0]!.response==="needsAction") return undo(items[0]!);
-    return Response.json({results:items.map((item,i)=>({...item,status:item.response,...(i?{undo_until:soon}:{})}))});
-  });
-  const session={owner:"owner",account:"default",start:"2030-01-01",end:"2030-02-01",zone:"UTC",review,current:()=>true};
-  const card=(receipts:object[]=[])=><CalendarSeriesReview session={session} events={events} complete receipts={receipts as never}
-    getIdToken={async()=>"test"} onBusyChange={()=>undefined}/>;
-  const view=render(card());
-  fireEvent.click(screen.getByRole("button",{name:"Apply 2 replies"}));
-  expect(await screen.findByText("2 replies confirmed")).toBeVisible();
-  // An agent that cannot undo sends no deadline, so nothing is offered for it.
-  expect(screen.queryByRole("button",{name:"Undo your reply to Standup"})).toBeNull();
-  const button=()=>screen.getByRole("button",{name:"Undo your reply to Huddle"});
-  const huddle=()=>within(screen.getByRole("article",{name:"Huddle"}));
-  expect(huddle().getByText("The organiser gets an update.")).toBeVisible();
-
-  // A refusal keeps the reply and the button.
-  undo=item=>Response.json({results:[{...item,status:"failed",undoes:"declined",undo_until:soon}]});
-  fireEvent.click(button());fireEvent.click(button());
-  expect(await screen.findByText(/didn’t take the Undo/)).toBeVisible();
-  expect(requests).toHaveLength(2);
+  const events = ["Standup", "Huddle", "Planning"].map((title, i) => ({
+    ...pending, title, review_ref: String(i).repeat(64), review_revision: "a".repeat(64),
+  }));
+  const rows = events.map(event => ({ ref: event.review_ref, revision: event.review_revision, proof: "b".repeat(64) }));
+  const review = { card: Math.floor(Date.now() / 1000) + "." + "c".repeat(24), chat: "chat", total: 3, rows };
+  const session = { owner: "owner", account: "default", start: "2030-10-01", end: "2030-11-01", zone: "UTC", review, current: () => true };
+  const old = { scope: "instance" as const, attempt: 1, undo_until: Math.floor(Date.now() / 1000) + 600 };
+  const receipts = [
+    { ...old, ref: rows[0]!.ref, response: "accepted" as const, status: "accepted" as const },
+    { ...old, ref: rows[1]!.ref, response: "needsAction" as const, status: "needsAction" as const, undoes: "declined" as const },
+    { ...old, ref: rows[2]!.ref, response: "needsAction" as const, status: "failed" as const, undoes: "declined" as const },
+  ];
+  render(<CalendarSeriesReview session={session} events={events} complete receipts={receipts}
+    getIdToken={async () => "test"} onBusyChange={() => undefined} />);
   expect(screen.getByText("2 replies confirmed")).toBeVisible();
-  expect(screen.queryByRole("button",{name:/Retry/})).toBeNull();
-
-  undo=item=>Response.json({results:[{...item,status:"needsAction",undoes:"declined"}]});
-  fireEvent.click(button());
-  expect(await screen.findByText(/waiting for your reply again/)).toBeVisible();
-  expect(requests[2]).toEqual([expect.objectContaining({ref:events[1]!.review_ref,response:"needsAction",attempt:2,note:""})]);
-  expect(screen.getByText("1 reply confirmed")).toBeVisible();
-  expect(screen.queryByRole("button",{name:/^Undo/})).toBeNull();
-  expect(huddle().queryByText(/Declined/)).toBeNull();
-
-  const old={ref:events[1]!.review_ref,scope:"instance",response:"declined",status:"declined",attempt:0,undo_until:soon};
-  view.rerender(card([old]));
-  expect(screen.getByText("1 reply confirmed")).toBeVisible();
-  view.unmount();
-  // Opened again later, the card shows what was saved.
-  render(card([{...old,response:"needsAction",status:"needsAction",undoes:"declined",attempt:2}]));
   expect(screen.getByText(/waiting for your reply again/)).toBeVisible();
-  expect(screen.queryByRole("button",{name:/^Undo/})).toBeNull();
+  expect(screen.getByText(/didn’t take the Undo/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^(Undo|Accept|Decline|Retry|Apply)/ })).toBeNull();
+  expect(mock.pod).not.toHaveBeenCalled();
 });
 
-it("says so when a reply can no longer be undone or nobody confirmed it", async () => {
-  const { undoReply, canUndo } = await import("@/lib/calendar/invitation-review");
-  const ref="1".repeat(64), soon=Math.floor(Date.now()/1000)+600;
-  const review={card:"1893456000."+"c".repeat(24),chat:"chat",total:1,rows:[{ref,revision:"a".repeat(64),proof:"b".repeat(64)}]};
-  const session={owner:"owner",account:"default",start:"2030-01-01",end:"2030-02-01",zone:"UTC",review,current:()=>true};
-  const result={ref,scope:"series" as const,response:"accepted" as const,status:"accepted" as const,attempt:0,undo_until:soon};
-  mock.pod.mockResolvedValueOnce(new Response(null,{status:409}));
-  await expect(undoReply(session,result)).rejects.toThrow("Over");
-  mock.pod.mockResolvedValueOnce(new Response(null,{status:503}));
-  await expect(undoReply(session,result)).rejects.toThrow("Unconfirmed");
-  const sent=mock.pod.mock.calls.length;
-  expect(canUndo({...result,undo_until:Math.floor(Date.now()/1000)-1})).toBe(false);
-  await expect(undoReply(session,{...result,undo_until:undefined})).rejects.toThrow("Over");
-  expect(mock.pod.mock.calls).toHaveLength(sent);
+it("only allows a final answer to Maybe on a new signed review of the changed invitation", async () => {
+  const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
+  const { canAnswerSeries } = await import("@/lib/calendar/invitation-series");
+  const ref = "1".repeat(64), revision = "a".repeat(64);
+  const event = { ...pending, review_ref: ref, review_revision: revision, series_available: true, recurring_event_id: "master" };
+  const maybe = { ...event, response_status: "tentative" as const, review_revision: "d".repeat(64) };
+  const stamp = Math.floor(Date.now() / 1000) + ".";
+  const review = { card: stamp + "c".repeat(24), chat: "chat", total: 1, rows: [{ ref, revision, proof: "b".repeat(64) }] };
+  const fresh = { ...review, card: stamp + "e".repeat(24), rows: [{ ref, revision: maybe.review_revision, proof: "f".repeat(64) }] };
+  const session = { owner: "owner", account: "default", start: "2030-10-01", end: "2030-11-01", zone: "UTC", current: () => true };
+  const card = (current: CalendarInvitation, signed: typeof review) =>
+    <CalendarSeriesReview session={{ ...session, review: signed }} events={[current]} complete
+      getIdToken={async () => "test"} onBusyChange={() => undefined} />;
+  mock.pod.mockImplementation(async (_path: string, init: RequestInit) => {
+    const [item] = JSON.parse(String(init.body)).items;
+    return Response.json({ results: [{ ...item, status: item.response, undo_until: Date.now() / 1000 + 600 }] });
+  });
+  const ui = render(card(event, review));
+  fireEvent.click(screen.getByRole("button", { name: "Open invitation: Client Sync" }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Tentative" }));
+  expect(await screen.findByText("1 reply confirmed")).toBeVisible();
+  ui.rerender(card(maybe, review));
+  expect(screen.queryByRole("button", { name: /^(Undo|Accept|Decline)/ })).toBeNull();
+  expect(canAnswerSeries(maybe, review)).toBe(false);
+  expect(canAnswerSeries(maybe, fresh)).toBe(true);
+  expect(canAnswerSeries({ ...maybe, response_status: "accepted" }, fresh)).toBe(false);
+  expect(canAnswerSeries({ ...maybe, response_status: "declined" }, fresh)).toBe(false);
+  ui.rerender(card(maybe, fresh));
+  expect(screen.queryByText("Nothing RSVPed yet.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open invitation: Client Sync" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.queryByRole("button", { name: /Maybe|Tentative/ })).toBeNull();
+  expect(dialog.queryByText("Offer another time")).toBeNull();
+  expect(dialog.getByRole("button", { name: "Accept" })).toBeEnabled();
+  fireEvent.click(dialog.getByRole("button", { name: "This one" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Decline" }));
+  expect(await screen.findByText("1 reply confirmed")).toBeVisible();
+  expect(mock.pod).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(mock.pod.mock.calls[1]![1].body)).toMatchObject({
+    card: fresh.card, items: [{ ref, revision: maybe.review_revision, response: "declined", scope: "instance", attempt: 0 }],
+  });
+  expect(screen.queryByRole("button", { name: /^(Undo|Accept|Decline)/ })).toBeNull();
+});
+
+it("requires a final selection before including Maybe in a mixed batch", async () => {
+  const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
+  const events = ["Standup", "Huddle"].map((title, i) => ({
+    ...pending, title, review_ref: String(i).repeat(64), review_revision: "a".repeat(64),
+    response_status: i ? "needsAction" as const : "tentative" as const, series_available: true,
+  }));
+  const rows = events.map((event, i) => ({ ref: event.review_ref, revision: event.review_revision,
+    proof: "b".repeat(64), decision: i ? "declined" as const : "tentative" as const, reason: "" }));
+  const review = { card: Math.floor(Date.now() / 1000) + "." + "c".repeat(24), chat: "chat", total: 2, rows };
+  const session = { owner: "owner", account: "default", start: "2030-10-01", end: "2030-11-01", zone: "UTC", review, current: () => true };
+  mock.pod.mockImplementation(async (_path: string, init: RequestInit) => {
+    const { items } = JSON.parse(String(init.body));
+    return Response.json({ results: items.map((item: { response: string }) => ({ ...item, status: item.response })) });
+  });
+  render(<CalendarSeriesReview session={session} events={events} complete getIdToken={async () => "test"} onBusyChange={() => undefined} />);
+  expect(screen.queryByRole("button", { name: "Apply 2 replies" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open invitation: Standup" }));
+  const choices = within(screen.getByRole("group", { name: "Change batch choice" }));
+  expect(choices.queryByRole("button", { name: "Maybe" })).toBeNull();
+  fireEvent.click(choices.getByRole("button", { name: "Accept" }));
+  fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Apply 2 replies" }));
+  expect(await screen.findByText("2 replies confirmed")).toBeVisible();
+  expect(JSON.parse(mock.pod.mock.calls[0]![1].body).items).toMatchObject([
+    { response: "accepted", scope: "series" }, { response: "declined", scope: "series" },
+  ]);
 });
 
 it("guards the shared batch transport against expired sessions, stale revisions and invalid results",async()=>{
@@ -759,6 +785,12 @@ it("guards the shared batch transport against expired sessions, stale revisions 
   await expect(submitInvitations({...session,current:()=>false},[selected])).rejects.toThrow("closed");
   await expect(submitInvitations(session,[{...selected,event:{...event,review_revision:"f".repeat(64)}}])).rejects.toThrow("changed");
   await expect(submitInvitations(session,[{...selected,choice:{...selected.choice,scope:"series"}}])).rejects.toThrow("changed");
+  for (const response_status of ["accepted", "declined"] as const) {
+    await expect(submitInvitations(session, [{ ...selected, event: { ...event, response_status } }])).rejects.toThrow("changed");
+  }
+  await expect(submitInvitations(session, [{ ...selected, event: { ...event, response_status: "tentative" },
+    choice: { ...selected.choice, response: "tentative" } }])).rejects.toThrow("changed");
+  await expect(submitInvitations(session, [{ ...selected, choice: { ...selected.choice, response: "needsAction" as never } }])).rejects.toThrow("changed");
   expect(mock.apiFetch).not.toHaveBeenCalled();
   mock.apiFetch.mockResolvedValueOnce(response({results:[]}));
   await expect(submitInvitations(session,[selected])).rejects.toThrow("Unconfirmed");
