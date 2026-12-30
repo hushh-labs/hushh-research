@@ -407,6 +407,7 @@ import walletPresentationStyles from "@/components/wallet/wallet-connect-present
 import { SecretCaptureCard } from "@/components/secrets/secret-capture-card";
 import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
 import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
+import { isTranscriptLayoutShift, type ScrollSample } from "@/lib/agent/transcript-layout-shift";
 import { SECRET_OFFER_ROUTES, stageSecretOffer } from "@/lib/pkm/secret-offer-handoff";
 import {
   isNonPersistableCredentialKind,
@@ -607,6 +608,7 @@ import {
   requestAgentConversationStop,
 } from "@/lib/agent/agent-voice-settings";
 import {
+  followKaiBottomChromeLayoutShift,
   isBottomChromeTouchActive,
   onContentScroll as onKaiBottomChromeScroll,
   snapKaiBottomChromeVisible,
@@ -1446,6 +1448,8 @@ export function syncHeaderScrollCompaction(
   scroller: HTMLElement | null,
   options?: {
     reset?: boolean | "preserve";
+    /** Rows above changed height: follow the position, do not read a gesture into it. */
+    layoutShift?: boolean;
     scrollTop?: number;
     maxScrollTop?: number;
     hasMeasuredBounds?: boolean;
@@ -1510,6 +1514,8 @@ export function syncHeaderScrollCompaction(
       state.progress = 0;
       state.direction = -1;
       state.directionalDistance = 0;
+    } else if (options?.layoutShift) {
+      state.lastScrollTop = scrollTop;
     } else {
       const delta = scrollTop - state.lastScrollTop;
       if (Math.abs(delta) >= HEADER_SCROLL_JITTER_PX) {
@@ -2193,6 +2199,7 @@ export function AgentChatWorkspace({
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const chatGestureSurfaceRef = useRef<HTMLDivElement | null>(null);
   const oneScrollTopRef = useRef(0);
+  const transcriptSampleRef = useRef<ScrollSample | null>(null);
   const [recoveryScrollTop, setRecoveryScrollTop] = useState<number | null>(null);
   const recoveryScrollTopRef = useRef<number | null>(null);
   recoveryScrollTopRef.current = recoveryScrollTop;
@@ -3435,7 +3442,13 @@ export function AgentChatWorkspace({
       // Shift from live scrollTop (preserving momentum accrued during async decryption)
       // instead of snapping back to stale pre-fetch anchor.scrollTop.
       scroller.scrollTop = scroller.scrollTop + delta;
-      oneScrollTopRef.current = scroller.scrollTop;
+      const scrollTop = scroller.scrollTop;
+      const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      oneScrollTopRef.current = scrollTop;
+      transcriptSampleRef.current = { scrollTop, maxScrollTop };
+      // The header and the bottom bar take the new position without moving.
+      syncHeaderScrollCompaction(scroller, { layoutShift: true, scrollTop, maxScrollTop, hasMeasuredBounds: true });
+      followKaiBottomChromeLayoutShift(scrollTop, maxScrollTop);
     }
   }, [messages]);
   const chatMemory = useChatMemory({
@@ -19924,7 +19937,11 @@ export function AgentChatWorkspace({
                   const maxScrollTop = Math.max(0, scrollHeight - clientHeight);
                   const previousScrollTop = oneScrollTopRef.current;
                   oneScrollTopRef.current = scrollTop;
+                  const layoutShift = hasMeasuredBounds &&
+                    isTranscriptLayoutShift(transcriptSampleRef.current, { scrollTop, maxScrollTop });
+                  transcriptSampleRef.current = hasMeasuredBounds ? { scrollTop, maxScrollTop } : null;
                   syncHeaderScrollCompaction(transcript, {
+                    layoutShift,
                     scrollTop,
                     maxScrollTop: hasMeasuredBounds ? maxScrollTop : Number.POSITIVE_INFINITY,
                     hasMeasuredBounds,
@@ -20036,7 +20053,8 @@ export function AgentChatWorkspace({
                   // without a React render on each frame.
                   if (isCanonicalChatActive) {
                     const clampedForChrome = Math.min(maxScrollTop, Math.max(0, scrollTop));
-                    onKaiBottomChromeScroll(clampedForChrome, maxScrollTop);
+                    if (layoutShift) followKaiBottomChromeLayoutShift(clampedForChrome, maxScrollTop);
+                    else onKaiBottomChromeScroll(clampedForChrome, maxScrollTop);
                   }
                 }
               }}
@@ -20116,7 +20134,7 @@ export function AgentChatWorkspace({
                     data-testid="agent-chat-older-history-loading"
                     className="pointer-events-none flex -translate-y-full items-center justify-center py-1 text-xs text-muted-foreground/75"
                   >
-                    Loading earlier messages…
+                    Loading earlier messages
                   </div>
                 </div>
               ) : null}

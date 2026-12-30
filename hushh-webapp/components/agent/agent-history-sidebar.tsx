@@ -724,8 +724,11 @@ export function AgentHistorySidebar({
               )}
             >
               {!canEdit(conversation) ? null : pending ? (
-                <span role="status" aria-label={`Deleting ${title}`} className={cn("grid place-items-center text-muted-foreground", isMobileMode ? "h-11 w-11 pr-1.5 justify-items-end" : "h-8 w-8 pr-1 justify-items-end")}>
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                <span role="status" aria-label={`Deleting ${title}`} className={cn("flex items-center justify-end text-muted-foreground", isMobileMode ? "h-11 w-11 pr-1.5" : "h-9 w-8 pr-1")}>
+                  {/* The same box as the three dot button, so nothing moves when it turns into a spinner. */}
+                  <span data-agent-history-row-action-pill className={cn("grid place-items-center", isMobileMode ? "size-8" : "size-7")}>
+                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  </span>
                 </span>
               ) : <DropdownMenu
                 open={openMenuId === conversation.id}

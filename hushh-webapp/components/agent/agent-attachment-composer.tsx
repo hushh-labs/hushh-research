@@ -40,6 +40,7 @@ import {
   SheetDescription,
   SheetHeader,
   SheetTitle,
+  SheetTrigger,
 } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
@@ -1133,8 +1134,9 @@ export function AgentAttachmentLeadingControls({
 
   return (
     <div className={hideTrigger ? "contents" : "flex shrink-0 items-center"}>
-      {hideTrigger ? (
+      {hideTrigger || isMobile ? (
         <Sheet open={menuOpen} onOpenChange={handleMenuOpenChange} modal>
+          {hideTrigger ? null : <SheetTrigger asChild>{triggerButton}</SheetTrigger>}
           <SheetContent
             side="bottom"
             data-testid="agent-chat-attach-sheet"
@@ -1166,26 +1168,17 @@ export function AgentAttachmentLeadingControls({
         <Popover open={menuOpen} onOpenChange={handleMenuOpenChange}>
           <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
           <PopoverContent
-            data-testid={isMobile ? "agent-chat-attach-sheet" : "agent-chat-attach-popover"}
+            data-testid="agent-chat-attach-popover"
             aria-label="Attach files or media"
             side="top"
             align={popoverAlign}
             sideOffset={10}
             swipeToDismiss={false}
-            onOpenAutoFocus={(event) => {
-              if (isMobile) event.preventDefault();
-            }}
             className={cn(
               styles.menu,
               "w-80 max-w-[calc(100vw-1rem)] rounded-[24px] border border-[color:var(--app-glass-border)] bg-popover p-2 shadow-[0_24px_56px_-28px_rgba(15,23,42,0.34)] [contain:layout_style_paint]",
             )}
           >
-            {isMobile && !inSubmenu && (
-              <div className="px-3 py-2">
-                <h2 className="text-base font-semibold">Attach to One</h2>
-                <p className="text-xs text-muted-foreground">{limits}</p>
-              </div>
-            )}
             {menuBody}
           </PopoverContent>
         </Popover>
