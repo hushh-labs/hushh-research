@@ -4287,6 +4287,49 @@ describe("DirectMessagesPage", () => {
     );
   });
 
+  it("honors an explicit pinnedAt null clear from preferences GET when reopening Contact info outside inbox lists", async () => {
+    mocks.listConversations.mockResolvedValue({ items: [], unreadCount: 0, nextCursor: null });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: { ...mocks.conversation, pinnedAt: null, archivedAt: null, muted: false },
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.getChatPreferences
+      .mockResolvedValueOnce({
+        conversationId: mocks.conversation.id,
+        muted: false,
+        favorite: false,
+        pinnedAt: "2026-10-06T09:00:00Z",
+        archivedAt: null,
+        updatedAt: "2026-10-06T09:00:00Z",
+      })
+      .mockResolvedValueOnce({
+        conversationId: mocks.conversation.id,
+        muted: false,
+        favorite: false,
+        pinnedAt: null,
+        archivedAt: null,
+        updatedAt: "2026-10-06T09:10:00Z",
+      });
+
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    await waitFor(() => expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true"));
+
+    // Close and reopen after another device unpinned the chat -> GET returns pinnedAt: null and must clear it.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close contact info" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Contact info" })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const reopened = await screen.findByRole("complementary", { name: "Contact info" });
+    await waitFor(() => expect(within(reopened).getByRole("button", { name: "Pin" })).not.toHaveAttribute("data-active"));
+  });
+
   it("keeps an accepted list-menu Unmute alive when the menu closes behind an in-flight Contact info Mute", async () => {
     let resolveMute!: (value: { conversationId: string; muted: boolean; favorite: boolean; updatedAt: string }) => void;
     let resolveUnmute!: (value: { conversationId: string; muted: boolean; favorite: boolean; updatedAt: string }) => void;
@@ -4526,6 +4569,9 @@ describe("DirectMessagesPage", () => {
     await waitFor(() => {
       expect(within(drawer).getByRole("button", { name: "Pin" })).not.toHaveAttribute("data-active");
     });
+    expect(await screen.findByRole("button", { name: /Second Favorite/ })).toBeVisible();
+    const firstFavRowAfterUnpin = screen.getByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(firstFavRowAfterUnpin).queryByLabelText("Pinned chat")).toBeNull();
 
     // Also verify Favorites -> All -> Favorites round-trip while a subsequent Pin save is in flight.
     let resolvePinAgain!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
@@ -4541,6 +4587,14 @@ describe("DirectMessagesPage", () => {
     });
     await waitFor(() => {
       expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true");
+    });
+    expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).getByLabelText("Pinned chat")).toBeVisible();
+
+    // Warm revisit back to Favorites must still preserve the confirmed Pinned chat marker.
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "All", exact: true }));
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "Favorites", exact: true }));
+    await waitFor(() => {
+      expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).getByLabelText("Pinned chat")).toBeVisible();
     });
   });
 
