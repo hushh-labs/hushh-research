@@ -275,6 +275,17 @@ async def review_invitations(schedule, snapshot, user_id, binding):
             *(("tentative",) if first["response_status"] == "tentative" else ()),
         )
         rows.append(first)
+        if first["response_status"] == "tentative":
+            # Day filtering needs every Maybe date. Only the first row signs for the series.
+            for occurrence in items[1:]:
+                occurrence.pop("review_ref", None)
+                occurrence.pop("review_revision", None)
+                occurrence.update(
+                    next_time=when(occurrence, zone),
+                    recurrence_summary=label,
+                    series_available=False,
+                )
+                rows.append(occurrence)
     for event in events:
         if event["response_status"] not in ANSWERABLE:
             event["next_time"] = when(event, zone)
