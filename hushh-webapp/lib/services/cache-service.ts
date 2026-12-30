@@ -395,6 +395,7 @@ class CacheService {
         key.startsWith(`stripe_connector_status_${userId}_`) ||
         key.startsWith(`calendar_invitations_${userId}_`) ||
         key.startsWith(`calendar_insights_${userId}_`) ||
+        key === `open_task_rows_${userId}` ||
         key.startsWith(`drive_packet_${userId}_`)
         || key.startsWith(`referral_dashboard_${userId}_`)
       ) {
@@ -513,7 +514,7 @@ const SCREEN_PREFIXES = [
 /** Painted from memory only, so shown but never sealed. */
 const MEMORY_SCREEN_PREFIXES = [
   "analysis_history_", "calendar_insights_", "calendar_invitations_", "connected_systems_",
-  "display:", "mail_brief_", "mail_overview_", "one_location_state_", "ria_",
+  "display:", "mail_brief_", "mail_overview_", "one_location_state_", "open_task_rows_", "ria_",
 ] as const;
 const COUNT_KEY = /_count_|_counts_|_summary_|_onboarding_status_|_license_verify_/;
 

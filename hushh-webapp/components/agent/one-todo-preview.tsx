@@ -6,6 +6,9 @@ import { ClipboardList, Plus } from "@/components/icons";
 import { TodoListPkmService, createTodo, type TodoItem } from "@/lib/services/todo-list-pkm-service";
 import { TodoAddItemSheet, type EditableTodoFields } from "@/components/todos/todo-add-item-sheet";
 import { groupByDate } from "@/components/todos/todo-list-presentation";
+import { planningDisplay } from "@/lib/goals/planning-display";
+import { CacheService } from "@/lib/services/cache-service";
+import { openTodoItems } from "@/lib/services/todo-list-pkm-service";
 import { useTodoLiveTasks } from "@/lib/todos/use-todo-live-tasks";
 import { taskCapabilitySchema, type TaskCapability } from "@/lib/todos/task-suggestion-model";
 import { TodoTaskSources } from "@/components/todos/todo-task-sources";
@@ -15,6 +18,8 @@ import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/
 import styles from "./one-agent-profile-sheet.module.css";
 import workspace from "@/components/todos/todo-workspace.module.css";
 import { TodoCompactRow } from "@/components/todos/todo-compact-row";
+
+const subscribeCache = (notify: () => void) => CacheService.getInstance().subscribe(notify);
 
 export function OneTodoPreview({
   user,
@@ -64,6 +69,10 @@ export function OneTodoPreview({
   const current = ready && snapshot.identity === identity;
   const tasks = useMemo(() => current ? snapshot.tasks : [], [current, snapshot.tasks]);
   const loading = ready && (!current || snapshot.loading);
+  const loaded = current && choicesOwner === identity;
+  // The last list, also when it comes back from the sealed store after this opened. It is only shown, never edited.
+  const display = useMemo(() => planningDisplay(ownerId, "tasks"), [ownerId]);
+  const saved = useSyncExternalStore(subscribeCache, () => ready ? display.peek() : null, () => null);
   const error = current && snapshot.error;
   const mutationError = current && snapshot.mutationError;
   const savingTaskId = current ? snapshot.savingTaskId : null;
@@ -94,9 +103,15 @@ export function OneTodoPreview({
     () => user.getIdToken(),
     [user],
   );
-  const live = useTodoLiveTasks({ userId: ownerId, vaultOwnerToken, idTokenProvider, enabled: ready && current && choicesOwner === identity, tasks, selectedCapabilities: selected });
-  const openTasks = live.pending;
-  const completedTasks = tasks.filter(task => task.status === "done");
+  const live = useTodoLiveTasks({ userId: ownerId, vaultOwnerToken, idTokenProvider, enabled: ready && loaded, tasks, selectedCapabilities: selected });
+  const savedRows = ready ? live.savedRows ?? (saved ? openTodoItems(saved.tasks).filter(task => task.type === "manual") : null) : null;
+  const openTasks = useMemo(() => loaded ? live.pending : savedRows ?? [], [loaded, live.pending, savedRows]);
+  const completedTasks = (loaded ? tasks : saved?.tasks ?? []).filter(task => task.status === "done");
+  useEffect(() => {
+    if (loaded && !snapshot.loading && !snapshot.error && !snapshot.savingTaskId) {
+      display.publish({ goals: display.peek()?.goals ?? [], tasks: snapshot.tasks });
+    }
+  }, [display, loaded, snapshot]);
   const sourceLoading = live.agentLoading || live.calendarReadLoading || live.sourceLoading;
   const sourceError = Boolean(live.agentLoadError || live.calendarReadError || live.emailReadError || live.sourceError);
   const retry = () => {
@@ -200,9 +215,9 @@ export function OneTodoPreview({
         <p role="status" className={styles.notice}>
           Unlock your vault to view your to-do list.
         </p>
-      ) : loading || (sourceLoading && !openTasks.length) ? (
+      ) : !openTasks.length && !live.savedRows && (loading || sourceLoading) ? (
         <p role="status" className={styles.notice}>
-          Loading your to-do list…
+          Loading your to-do list
         </p>
       ) : !openTasks.length ? error || sourceError ? null : (
         <div className={styles.empty}>

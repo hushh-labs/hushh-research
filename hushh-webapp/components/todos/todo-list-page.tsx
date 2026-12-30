@@ -337,7 +337,7 @@ function OwnerTodoListPage({
   const liveTasks = useTodoLiveTasks({
     userId, vaultOwnerToken, idTokenProvider: user ? idTokenProvider : null, enabled: writeReady && choicesLoaded && !goalScoped, tasks, selectedCapabilities: selected,
   });
-  const { pending, agentFeed, retryKyc, calendar, upcoming, agentLoadError, agentLoading, calendarReadLoading, calendarReadError, emailReadError, emailReadLoading } = liveTasks;
+  const { pending, savedRows, agentFeed, retryKyc, calendar, upcoming, agentLoadError, agentLoading, calendarReadLoading, calendarReadError, emailReadError, emailReadLoading } = liveTasks;
   const loadItems = useCallback(async () => {
     const revision = ++itemsLoadRevision.current;
     if (!userId || !isVaultUnlocked || !vaultKey || !vaultOwnerToken) {
@@ -440,9 +440,9 @@ function OwnerTodoListPage({
       ? coldProjectedActive ? openTodoItems(coldPodState.tasks).sort(taskSort) : []
       : goalScoped ? openTodoItems(tasks).sort(taskSort)
         : choicesLoaded ? pending
-          : openTodoItems(tasks).filter(task => task.type === "manual").sort(taskSort);
+          : savedRows ?? openTodoItems(tasks).filter(task => task.type === "manual").sort(taskSort);
     return rows.filter(scopeMatches).filter(searchMatches);
-  }, [writeReady, choicesLoaded, pending, tasks, goalScoped, coldProjectedActive, coldPodState.tasks, scopeMatches, searchMatches]);
+  }, [writeReady, choicesLoaded, pending, savedRows, tasks, goalScoped, coldProjectedActive, coldPodState.tasks, scopeMatches, searchMatches]);
   const completed = useMemo(() => completedTodoItems(effectiveTasks).filter(searchMatches), [effectiveTasks, searchMatches]);
   const today = localDateKey(new Date());
   const doneToday = completed.filter((task) => task.date === today).length;
