@@ -88,11 +88,8 @@
   .moverGroups > .moverGroup { grid-row: span var(--market-mover-tracks); grid-template-rows: subgrid; }
 }
 .newsTitle {
-  display: -webkit-box;
+  display: block;
   min-block-size: 2lh;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
   overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 19px;
@@ -103,5 +100,5 @@
 .sectorContent .sectionHeader { margin-bottom: 0; }
 .sectorRows { display: grid; }
 .sectorRow { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) 3.5rem; align-items: center; gap: 8px; min-height: 54px; padding: 3px 0; font-size: 14px; font-weight: 550; line-height: 20px; }
-.sectorRow > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sectorRow > :first-child { min-width: 0; overflow-wrap: break-word; white-space: normal; }
 

@@ -487,8 +487,8 @@ function PersonSummaryRow({
         size={36}
       />
       <div className="min-w-0 flex-1">
-        <p className="ui-text-row-label truncate">{name}</p>
-        {detail ? <p className={cn(MUTED_TEXT, "truncate")}>{detail}</p> : null}
+        <p className="ui-text-row-label break-words">{name}</p>
+        {detail ? <p className={cn(MUTED_TEXT, "break-words")}>{detail}</p> : null}
       </div>
       {pill ? (
         <StatusPill tone={pillTone} className="shrink-0">

@@ -152,7 +152,7 @@ export function EmailSignInSection({ disabled, onBusyChange, onExpandedChange, o
         className={styles.emailInput}
         value={email} onChange={(event) => setEmail(event.target.value)} required disabled={busy || disabled} />
       <Button type="submit" className={cn(styles.providerButton, styles.emailSubmit)} disabled={busy || disabled || !email.trim()}>
-        {busy ? "Checking domain and sending…" : "Send sign-in code"}
+        {busy ? "Checking domain and sending" : "Send sign-in code"}
       </Button>
     </form> : null}
     {view === "code" && challenge ? <form onSubmit={verifyCode} className={styles.emailForm}>
@@ -168,7 +168,7 @@ export function EmailSignInSection({ disabled, onBusyChange, onExpandedChange, o
           {expired ? "This code expired. Request a new one." : `Code expires in ${expiryCountdown}.`}
         </p>
         <Button type="submit" className={cn(styles.providerButton, styles.emailSubmit)} disabled={busy || disabled || expired || code.length !== 6}>
-          {busy ? "Verifying…" : "Verify and sign in"}
+          {busy ? "Verifying" : "Verify and sign in"}
         </Button>
       </>}
       <Button type="button" variant={stale ? "default" : "ghost"}
@@ -188,7 +188,7 @@ export function EmailSignInSection({ disabled, onBusyChange, onExpandedChange, o
         </label>
         <Button type="button" className={cn(styles.providerButton, styles.emailSubmit)}
           disabled={!accepted || busy || disabled || submitted} onClick={() => void startFresh()}>
-          {busy ? "Creating account…" : "Create new account"}
+          {busy ? "Creating account" : "Create new account"}
         </Button>
         {submitted && !busy ? <p className={styles.emailHint}>Request a new code to reconnect and check the result.</p> : null}
       </> : <p className={styles.emailHint}>

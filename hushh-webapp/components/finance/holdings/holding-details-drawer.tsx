@@ -279,7 +279,7 @@ export function HoldingDetailsDrawer({
                   {plainVerdict.label}
                 </span>
               </div>
-              <p className="text-sm leading-relaxed text-foreground/90">{plainVerdict.reason}</p>
+              <p className="text-sm leading-relaxed text-foreground/90 break-words">{plainVerdict.reason}</p>
               <p className="text-xs leading-relaxed text-muted-foreground">
                 <span className="font-semibold text-foreground">{analyzed ? "What to watch: " : "Next step: "}</span>
                 {nextStep}

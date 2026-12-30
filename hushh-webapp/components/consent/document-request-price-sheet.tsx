@@ -287,7 +287,7 @@ function PriceSheet({
       <div data-one-type-scale="16-14-12" className={cn("space-y-3 pb-1 pt-2", DOCUMENT_FLOW_TEXT_SCALE)}>
         {detailsPending ? (
           error ? null : (
-            <HelperText role="status">Loading request…</HelperText>
+            <HelperText role="status">Loading request</HelperText>
           )
         ) : (
           <>

@@ -140,9 +140,9 @@ export function PortfolioImportView({
   const isBusy = isUploading || isPreloadingSchema || isPlaidBusy || isSkippingSource;
   const plaidStatusLabel =
     plaidStage === "saving"
-      ? "Saving brokerage connection…"
+      ? "Saving brokerage connection"
       : plaidStage === "preparing" || isPlaidBusy
-        ? "Opening Plaid…"
+        ? "Opening Plaid"
         : undefined;
 
   if (presentation !== "list") {
@@ -154,7 +154,7 @@ export function PortfolioImportView({
         onSample={handlePreloadSchema} onSkip={isSetup ? onSkip : undefined}
         onBack={isSetup ? onSetupBack : undefined} embedded={!isSetup} busy={isBusy}
         plaidAvailable={Boolean(onConnectPlaid && plaidConfigured)} sampleAvailable={Boolean(onPreloadSchema)}
-        status={isSkippingSource ? "Continuing…" : plaidStatusLabel ? plaidStatusLabel : isPreloadingSchema ? "Loading sample…" : isUploading ? "Importing statement…" : undefined}
+        status={isSkippingSource ? "Continuing" : plaidStatusLabel ? plaidStatusLabel : isPreloadingSchema ? "Loading sample" : isUploading ? "Importing statement" : undefined}
         notice={plaidNotice}
         onCancelPlaid={plaidStage === "preparing" ? onCancelPlaid : undefined}
         error={selectionError ?? plaidConnectionError} />
@@ -198,7 +198,7 @@ export function PortfolioImportView({
           }
           description={
             plaidStage === "preparing"
-              ? "Starting secure Plaid Link…"
+              ? "Starting secure Plaid Link"
               : "Read-only sync via Plaid · Credentials never shared"
           }
           onClick={handleConnectPlaid}

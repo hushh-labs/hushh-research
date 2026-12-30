@@ -423,11 +423,11 @@ export function RuntimeSecretSettingsCard({
                 key={provider.id}
                 className="grid gap-2 rounded-[var(--app-card-radius-compact)] border border-border/50 bg-background/35 p-2 md:grid-cols-[8rem_minmax(0,1fr)_auto]"
               >
-                <div className="flex min-w-0 items-center justify-between gap-2 md:block">
-                  <p className="truncate text-[13px] font-medium text-foreground">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 md:block">
+                  <p className="break-words text-[13px] font-medium text-foreground">
                     {provider.label}
                   </p>
-                  <Badge variant={configured ? "secondary" : "outline"} className="md:mt-1">
+                  <Badge role="status" variant={configured ? "secondary" : "outline"} className="whitespace-nowrap md:mt-1">
                     {statusLabel(provider.id)}
                   </Badge>
                 </div>
@@ -491,7 +491,7 @@ export function RuntimeSecretSettingsCard({
                     {saving ? (
                       <>
                         <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
-                        Saving...
+                        Saving
                       </>
                     ) : needsVaultCreation ? (
                       "Create vault"
@@ -512,7 +512,7 @@ export function RuntimeSecretSettingsCard({
                     {removing ? (
                       <>
                         <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
-                        Removing...
+                        Removing
                       </>
                     ) : (
                       <>

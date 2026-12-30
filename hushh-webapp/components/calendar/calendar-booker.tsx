@@ -354,7 +354,7 @@ export function CalendarBooker() {
                 <div className="border-t border-[#E6EAF0] pt-4 dark:border-white/10">
                   <p className="text-[12px] font-medium leading-4 text-muted-foreground">Private booking receipt</p>
                   <div className="mt-2 flex items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate rounded-full bg-[#F1F5F9] px-3 py-2.5 text-[12px] leading-4 text-muted-foreground dark:bg-white/10" data-receipt-address>
+                    <span className="min-w-0 flex-1 break-words rounded-full bg-[#F1F5F9] px-3 py-2.5 text-[12px] leading-4 text-muted-foreground dark:bg-white/10" data-receipt-address>
                       {receiptUrl.replace(/^https?:\/\//, "")}
                     </span>
                     <button
@@ -409,7 +409,7 @@ export function CalendarBooker() {
             )}
           </section>
         ) : !page ? (
-          !error && <p role="status" className="text-[14px] leading-5">Checking availability…</p>
+          !error && <p role="status" className="text-[14px] leading-5">Checking availability</p>
         ) : (
           <>
             <header className="space-y-2">
@@ -607,7 +607,7 @@ export function CalendarBooker() {
               >
                 <p aria-live="polite" className="text-[14px] leading-5">
                   {local(slot.start_at, true)} ·{" "}
-                  {confirmationPending ? "Checking confirmation" : hold ? "Held for 10 minutes" : "Reserving…"}
+                  {confirmationPending ? "Checking confirmation" : hold ? "Held for 10 minutes" : "Reserving"}
                 </p>
                 {!page.booking && (
                   <>

@@ -580,7 +580,7 @@ export function ChatListExportBar({ text, fileRequested = false, besideCard = fa
           )}
         </span>
         <div className="min-w-0">
-          <p className="truncate text-[12.5px] font-medium leading-tight text-foreground/90">
+          <p className="break-words text-[12.5px] font-medium leading-tight text-foreground/90">
             {structured.title}
           </p>
           <p className="text-[11px] leading-tight text-muted-foreground">

@@ -351,7 +351,7 @@ function Clients({ scope }: { scope: string }) {
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex min-w-0 items-center gap-2">
-                            <p className="truncate text-sm font-semibold text-foreground">
+                            <p className="break-words text-sm font-semibold text-foreground">
                               {client.investor_display_name ||
                                 client.investor_user_id ||
                                 "Investor"}
@@ -362,7 +362,7 @@ function Clients({ scope }: { scope: string }) {
                               </span>
                             ) : null}
                           </div>
-                          <p className="truncate text-xs text-muted-foreground">
+                          <p className="break-words text-xs text-muted-foreground">
                             {client.investor_email ||
                               client.investor_secondary_label ||
                               "Connected"}

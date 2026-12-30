@@ -77,7 +77,7 @@ function AttentionCard({ item, onOpenItem, onAct }: {
       <div className="flex min-w-0 items-start gap-3">
         <ItemIcon item={item} />
         <ItemText item={item} onOpenItem={onOpenItem}>
-          <span data-profile-role="description" className="block truncate">
+          <span data-profile-role="description" className="block break-words">
             {[item.subtitle, when].filter(Boolean).join(" · ")}
           </span>
           <span data-profile-role="label" className="mt-0.5 block break-words [overflow-wrap:anywhere]">
@@ -110,8 +110,8 @@ function AttentionRow({ item, onOpenItem }: {
     <div className={cn(styles.surface, "flex min-w-0 items-center gap-3 rounded-[var(--app-card-radius-standard)] p-3")}>
       <ItemIcon item={item} />
       <ItemText item={item} onOpenItem={onOpenItem}>
-        <span data-profile-role="label" className="block truncate">{item.title}</span>
-        <span data-profile-role="description" className="block truncate">{item.subtitle}</span>
+        <span data-profile-role="label" className="block break-words">{item.title}</span>
+        <span data-profile-role="description" className="block break-words">{item.subtitle}</span>
       </ItemText>
       {date ? <span data-profile-role="description" className="shrink-0 tabular-nums">{date}</span> : null}
     </div>

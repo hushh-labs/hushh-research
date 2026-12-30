@@ -129,7 +129,7 @@ function SectionHeader({
         <span className={cn("grid h-[26px] w-[26px] shrink-0 place-items-center rounded-lg", toneClassName(tone))}>
           <Icon className="h-3.5 w-3.5" />
         </span>
-        <span className="min-w-0 truncate">{title}</span>
+        <span className="min-w-0 break-words">{title}</span>
       </div>
       {action}
     </div>
@@ -229,13 +229,13 @@ function HoldingRow({
   tone: "up" | "down" | "muted";
 }) {
   return (
-    <div className="flex items-center gap-3 border-t border-[color:var(--one-line)] px-[15px] py-3 first:border-t-0">
+    <div className="flex flex-wrap items-center gap-3 border-t border-[color:var(--one-line)] px-[15px] py-3 first:border-t-0">
       <BrandLogo symbol={symbol} />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-[1_1_8rem]">
         <p className="text-[14px] font-semibold leading-tight text-[color:var(--one-fg)]">{title}</p>
-        <p className="mt-0.5 truncate text-[12px] text-[color:var(--one-fg3)]">{description}</p>
+        <p className="mt-0.5 break-words text-[12px] text-[color:var(--one-fg3)]">{description}</p>
       </div>
-      <div className="shrink-0 text-right">
+      <div className="ml-auto shrink-0 whitespace-nowrap text-right">
         <p className="text-[14px] font-semibold text-[color:var(--one-fg)] tabular-nums">{value}</p>
         <p
           className={cn(
@@ -356,7 +356,7 @@ function KaiSheet({
         </span>
         <span className="min-w-0 flex-1">
           <b className="block ui-text-row-label-emphasized">One</b>
-          <span className="block truncate text-[12px] text-[color:var(--one-fg3)]">Personal intelligence - works only for you</span>
+          <span className="block text-[12px] text-[color:var(--one-fg3)]">Works only for you</span>
         </span>
         <button
           type="button"
@@ -405,7 +405,7 @@ function KaiSheet({
           <input
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            placeholder="Message One..."
+            placeholder="Message One"
             className="w-full bg-transparent text-[14px] text-[color:var(--one-fg)] outline-none placeholder:text-[color:var(--one-fg3)]"
           />
         </div>
@@ -436,7 +436,7 @@ function NotificationsSheet({
       <header className="flex items-center gap-[11px] border-b border-[color:var(--one-line)] px-[18px] pb-3 pt-3">
         <span className="min-w-0 flex-1">
           <b className="block ui-text-row-label-emphasized">Notifications</b>
-          <span className="block truncate text-[12px] text-[color:var(--one-fg3)]">Signals and receipts</span>
+          <span className="block text-[12px] text-[color:var(--one-fg3)]">Signals and receipts</span>
         </span>
         <button
           type="button"

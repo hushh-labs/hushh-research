@@ -32,7 +32,7 @@ function RouteLoadingIndicator({ label }: { label: string }) {
  * owned by their existing route resources and guards.
  */
 export function RouteLoadingState({
-  label = "Loading page…",
+  label = "Loading page",
   surface = "app",
   className,
 }: RouteLoadingStateProps) {

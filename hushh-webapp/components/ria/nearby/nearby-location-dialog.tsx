@@ -189,7 +189,7 @@ export function NearbyLocationDialog({
                         <span className="w-8 shrink-0 text-one-action font-semibold tracking-[0.08em]">
                           {option.value}
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-one-body">
+                        <span className="min-w-0 flex-1 break-words text-one-body">
                           {option.label}
                         </span>
                       </button>

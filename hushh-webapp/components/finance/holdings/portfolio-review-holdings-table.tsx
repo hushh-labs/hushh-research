@@ -50,8 +50,8 @@ export const PortfolioReviewHoldingsTable = memo(function PortfolioReviewHolding
             <SymbolAvatar symbol={position.symbol} name={position.name} isCash={isCashEquivalentHolding(position)}
               logo={position.showCompanyLogo ?? holdingHasCompanyLogo(position)} size="sm" />
             <div className="min-w-0">
-              <p title={position.symbol} className={cn("font-semibold truncate", position.pending_delete && "line-through")}>{position.symbol}</p>
-              <p title={position.name} className="line-clamp-2 break-words text-muted-foreground">
+              <p title={position.symbol} className={cn("font-semibold break-words", position.pending_delete && "line-through")}>{position.symbol}</p>
+              <p title={position.name} className="break-words text-muted-foreground">
                 {position.name || "Unnamed security"}{side === "long" ? "" : " · " + side}
               </p>
               {position.entries.length > 1 ? (
@@ -118,7 +118,7 @@ export const PortfolioReviewHoldingsTable = memo(function PortfolioReviewHolding
         <div className="flex justify-end">
           <ShellActionSurface
             variant="icon"
-            className="size-10 border-transparent bg-transparent shadow-none hover:bg-transparent"
+            className="size-11 border-transparent bg-transparent shadow-none hover:bg-transparent"
             contentClassName="size-8 rounded-full border border-border/70 bg-muted/70 text-foreground group-hover/shell-action:bg-muted"
             aria-label={"Manage entries for " + (position.symbol || "holding")}
             aria-haspopup="dialog"

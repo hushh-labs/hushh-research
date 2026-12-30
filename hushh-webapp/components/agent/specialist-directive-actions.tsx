@@ -41,7 +41,7 @@ export function SpecialistDirectiveActions({
           data-testid="specialist-directive-confirm"
           data-review-pulse={reviewPulse ? "true" : undefined}
         >
-          {busy ? busyLabel ?? "Working…" : confirmLabel}
+          {busy ? busyLabel ?? "Working" : confirmLabel}
         </CalendarCompactAction>
       </div>
     );
@@ -68,7 +68,7 @@ export function SpecialistDirectiveActions({
         data-testid="specialist-directive-confirm"
         data-review-pulse={reviewPulse ? "true" : undefined}
       >
-        {busy ? busyLabel ?? "Working…" : confirmLabel}
+        {busy ? busyLabel ?? "Working" : confirmLabel}
       </Button>
     </div>
   );

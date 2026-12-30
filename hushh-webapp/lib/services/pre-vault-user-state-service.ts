@@ -20,6 +20,13 @@ import { notifyReferralPresenceEligibilityChanged } from "@/lib/referral/presenc
 export type VaultStatus = "placeholder" | "active";
 
 /**
+ * Durable declined-prompt marker for the Dashboard "Claim your profile" row.
+ * Stored inside `setup_capability_declined_ids` via `SETUP_DECLINABLE_PROMPT_IDS`
+ * so dismissal syncs across devices without ever counting as a setup step.
+ */
+export const PROFILE_DISCOVERY_DECLINED_ID = "profile-discovery" as const;
+
+/**
  * A resumable setup preference only. It deliberately never contains a Gemini
  * key, a credential reference, vault material, or an access token.
  */
@@ -565,6 +572,34 @@ export class PreVaultUserStateService {
     return this.updatePreVaultState(userId, {
       setupCapabilityDeclinedIds: toStringArray([...setupCapabilityDeclinedIds]),
     });
+  }
+
+  /**
+   * Durably record a declined capability or optional prompt id without
+   * overwriting concurrent declines from another surface or device. Reads
+   * fresh durable state first, falls back to the session cache if the forced
+   * read fails, unions the id, and writes the merged set.
+   */
+  static async declineCapability(
+    userId: string,
+    capabilityId: string,
+  ): Promise<PreVaultUserState> {
+    const trimmed = capabilityId.trim();
+    if (!trimmed) {
+      throw new Error("Invalid declined capability id");
+    }
+    let existingDeclined: readonly string[] = [];
+    try {
+      const fresh = await this.bootstrapState(userId, { force: true });
+      existingDeclined = fresh.setupCapabilityDeclinedIds;
+    } catch {
+      const cached = this.getCachedBootstrapState(userId);
+      if (cached) {
+        existingDeclined = cached.setupCapabilityDeclinedIds;
+      }
+    }
+    const merged = toStringArray([...existingDeclined, trimmed]);
+    return this.syncDeclinedCapabilities(userId, merged);
   }
 
   /**

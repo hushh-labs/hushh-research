@@ -257,7 +257,7 @@ export function CreateCirclePeopleBody({
           role="status"
           className="py-8 text-center text-[12px] text-muted-foreground"
         >
-          Loading contacts…
+          Loading contacts
         </p>
       ) : failed ? (
         <div className="space-y-2">
@@ -306,7 +306,7 @@ export function CreateCirclePeopleBody({
           disabled={loading || saving}
           onClick={more}
         >
-          {loading ? "Loading…" : "Load more contacts"}
+          {loading ? <span role="status">Loading</span> : "Load more contacts"}
         </Button>
       ) : null}
       </Body>

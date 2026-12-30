@@ -448,7 +448,7 @@ export function resolveGmailConnectionPresentation(options: {
     return {
       state: "loading",
       badgeLabel: "Checking",
-      description: "Checking your Gmail connection…",
+      description: "Checking your Gmail connection",
       latestSyncText: "Loading the latest connection details.",
       latestSyncBadge: null,
       isConnected: false,

@@ -655,7 +655,7 @@ function CompactActivityReceipt({
                   : "size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
               }
             />
-            <span className="min-w-0 truncate text-[13.5px] font-medium tracking-[-0.008em] text-foreground/90">
+            <span className="min-w-0 break-words text-[13.5px] font-medium tracking-[-0.008em] text-foreground/90">
               {subject}
             </span>
           </span>
@@ -906,7 +906,7 @@ export function OpenEndedAskA2uiView({
                 aria-hidden="true"
                 className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)]"
               />
-              <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+              <span className="break-words text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
                 Sent to {experience.displayName}
               </span>
             </div>
@@ -1006,7 +1006,7 @@ function buildInitialSettledReceipt(request: PendingAnswerRequest): SettledRecei
       : request.fileGrant?.mode === "snapshot"
         ? "Snapshot"
         : null,
-    request.vaultBlobRef?.sha256 ? `SHA-256 ${request.vaultBlobRef.sha256.slice(0, 16)}…` : null,
+    request.vaultBlobRef?.sha256 ? `SHA-256 prefix ${request.vaultBlobRef.sha256.slice(0, 16)}` : null,
   ].filter(Boolean);
   if (request.status === "revoked") {
     return {
@@ -1790,7 +1790,7 @@ export function OpenEndedOwnerFulfillmentCard({
               : shareMode === "live"
                 ? "Live sync"
                 : "Snapshot",
-            blobRef.sha256 ? `SHA-256 ${blobRef.sha256.slice(0, 16)}…` : null,
+            blobRef.sha256 ? `SHA-256 prefix ${blobRef.sha256.slice(0, 16)}` : null,
           ].filter(Boolean);
 
           setSettledReceipt({
@@ -1948,7 +1948,7 @@ export function OpenEndedOwnerFulfillmentCard({
                   }
                 }}
               >
-                {busy ? "Revoking…" : "Revoke & dispose"}
+                {busy ? "Revoking" : "Revoke & dispose"}
               </Button>
             </div>
           </div>
@@ -2051,7 +2051,7 @@ export function OpenEndedOwnerFulfillmentCard({
                 </div>
                 <Badge
                   variant="secondary"
-                  className="max-w-[160px] shrink-0 truncate rounded-full px-2.5 py-0.5 text-[11.5px]"
+                  className="max-w-[160px] shrink-0 break-words rounded-full px-2.5 py-0.5 text-[11.5px]"
                 >
                   Waiting
                 </Badge>
@@ -2144,7 +2144,7 @@ export function OpenEndedOwnerFulfillmentCard({
                 }
                 onClick={() => void handleAttachSavedCandidate(candidate)}
               >
-                <span className="block truncate">Use saved file ({candidate.fileName})</span>
+                <span className="block break-words">Use saved file ({candidate.fileName})</span>
               </Button>
             ))}
             {browserFetchLaunched || visibleCandidates.length === 0 ? (
@@ -2380,7 +2380,7 @@ export function OpenEndedOwnerFulfillmentCard({
                   onChange={(event) => setCounterNote(event.target.value)}
                   disabled={busy}
                   maxLength={280}
-                  placeholder="Optional note..."
+                  placeholder="Optional note"
                   className="h-10 w-full rounded-full border border-[color:var(--app-card-border-standard)] bg-background px-3.5 text-[16px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring sm:text-[13px]"
                 />
               </div>
@@ -2464,7 +2464,7 @@ export function OpenEndedOwnerFulfillmentCard({
                 onChange={(event) => setReplyNote(event.target.value)}
                 disabled={busy}
                 maxLength={8000}
-                placeholder="Write a reply..."
+                placeholder="Write a reply"
                 className="w-full rounded-xl border border-border/60 bg-background p-2.5 text-[16px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring sm:text-[13px]"
               />
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2540,7 +2540,7 @@ export function OpenEndedOwnerFulfillmentCard({
                           sha12: vaultBlobRef.sha256.slice(0, 12),
                         }),
                         detailsSummary: vaultBlobRef.sha256
-                          ? `SHA-256 ${vaultBlobRef.sha256.slice(0, 16)}…`
+                          ? `SHA-256 prefix ${vaultBlobRef.sha256.slice(0, 16)}`
                           : null,
                       });
                       setStage("done");
@@ -2643,7 +2643,7 @@ export function OpenEndedOwnerFulfillmentCard({
                       aria-hidden="true"
                       className="inline-block size-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none"
                     />
-                    <span>Checking…</span>
+                    <span role="status">Checking</span>
                   </>
                 ) : (
                   arrivalPartitioned?.checkLabel ?? "Check with One"

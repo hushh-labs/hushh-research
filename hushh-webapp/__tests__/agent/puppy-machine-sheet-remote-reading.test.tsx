@@ -380,7 +380,7 @@ describe("PuppyMachineSheet reading from One", () => {
     // bridge has answered.
     fireEvent.click(await screen.findByRole("button", { name: /this machine/i }));
     const sheet = await screen.findByRole("dialog");
-    expect(within(sheet).getByText("Reading this machine…")).toBeInTheDocument();
+    expect(within(sheet).getByText("Reading this machine")).toBeInTheDocument();
     expect(within(sheet).queryByText(/As reported to Hussh One/)).not.toBeInTheDocument();
   });
 });

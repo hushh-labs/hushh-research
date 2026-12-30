@@ -127,9 +127,9 @@ export function HostedDocumentPanelBody({ session, requestId, getIdToken, onChan
     try {
       await reload(controller.signal, true);
       if (!controller.signal.aborted && session.isCurrent())
-        setError(current => current === "Status could not update. Retrying…" ? null : current);
+        setError(current => current === "Status could not update. Retrying" ? null : current);
     } catch {
-      if (!controller.signal.aborted && session.isCurrent()) setError("Status could not update. Retrying…");
+      if (!controller.signal.aborted && session.isCurrent()) setError("Status could not update. Retrying");
     }
   }, { enabled: Boolean(terms && ["requested", "awaiting_owner", "preparing_on_owner_device", "staged", "ready_for_buyer", "checkout_open", "paid", "delivering"].includes(terms.status)) });
   const run = async (actionId: string, effect: (signal: AbortSignal) => Promise<HostedTermsProjection | void | false>, options: { refreshTerms?: boolean } = {}) => {
@@ -164,7 +164,7 @@ export function HostedDocumentPanelBody({ session, requestId, getIdToken, onChan
     const controller = new AbortController(); operation.current?.abort(); operation.current = controller;
     void reload(controller.signal).catch(() => undefined);
   }, [session, reload, busy]);
-  if (!terms) return <HelperText role={error ? "alert" : "status"}>{error ?? "Checking protected document access…"}</HelperText>;
+  if (!terms) return <HelperText role={error ? "alert" : "status"}>{error ?? "Checking protected document access"}</HelperText>;
   const owner = terms.ownerUserId === session.userId;
   const state = terms.status;
   const available = ["paid", "delivering", "delivered", "partial"].includes(state);
@@ -179,11 +179,11 @@ export function HostedDocumentPanelBody({ session, requestId, getIdToken, onChan
   const amountCents = Math.round(Number(price) * 100);
   const validPrice = Number.isFinite(Number(price)) && amountCents >= 50 && amountCents <= 50000;
   const validDeadline = Number.isFinite(Date.parse(deadline)) && Date.parse(deadline) > Date.now() && Date.parse(deadline) <= Date.parse(terms.accessExpiresAt);
-  const prepareBlocked = source.loading ? "Checking selected files…" : source.unavailable ? "Choose PDFs again or refresh to check this connection." : !validPrice ? "Enter a price from $0.50 to $500." : !validDeadline ? "Choose a future date within the requested access period." : !copyAccepted ? "Accept the copy permission to continue." : null;
-  const ownerStatus = canPrepare ? (progress ? "Preparing encrypted copies…" : "Choose files and review the terms") : state === "ready_for_buyer" ? "Waiting for recipient acceptance" : null;
+  const prepareBlocked = source.loading ? "Checking selected files" : source.unavailable ? "Choose PDFs again or refresh to check this connection." : !validPrice ? "Enter a price from $0.50 to $500." : !validDeadline ? "Choose a future date within the requested access period." : !copyAccepted ? "Accept the copy permission to continue." : null;
+  const ownerStatus = canPrepare ? (progress ? "Preparing encrypted copies" : "Choose files and review the terms") : state === "ready_for_buyer" ? "Waiting for recipient acceptance" : null;
   return <section aria-label="One document delivery" className="consent-presentation-surface min-w-0 space-y-4" data-testid="hosted-document-panel" aria-busy={busy}>
     <MediumRowLabel as="p">{owner ? "Document delivery" : "Your protected documents"}</MediumRowLabel>
-    <HelperText role="status">{(owner && ownerStatus) || ({ requested: "Waiting for owner approval", awaiting_owner: "Waiting for owner approval", preparing_on_owner_device: "Waiting for owner to prepare", staged: "Prepared — review final terms", ready_for_buyer: "Ready for your acceptance", checkout_open: "Waiting for payment", paid: "Payment received", delivering: "Delivering documents", delivered: "Documents available", partial: "Some documents available", revoked: "Access revoked", expired: "Access expired", refunded: "Payment refunded", erasing: "Removing copies", erased: "Copies removed" } as Record<string, string>)[state] || "Checking document status…"}</HelperText>
+    <HelperText role="status">{(owner && ownerStatus) || ({ requested: "Waiting for owner approval", awaiting_owner: "Waiting for owner approval", preparing_on_owner_device: "Waiting for owner to prepare", staged: "Prepared — review final terms", ready_for_buyer: "Ready for your acceptance", checkout_open: "Waiting for payment", paid: "Payment received", delivering: "Delivering documents", delivered: "Documents available", partial: "Some documents available", revoked: "Access revoked", expired: "Access expired", refunded: "Payment refunded", erasing: "Removing copies", erased: "Copies removed" } as Record<string, string>)[state] || "Checking document status"}</HelperText>
     <HelperText>{terms.receiveThrough === "both" ? "Google Drive and secure One link" : "Secure One link"} · Access ends {new Date(terms.accessExpiresAt).toLocaleString()}.</HelperText>
     {terms.amountCents !== null && !(owner && canPrepare && selected.length) ? <BodyText>Price ${(terms.amountCents / 100).toFixed(2)}</BodyText> : null}
     {owner && terms.ownerSetup && !terms.ownerSetup.ownerPayoutAccountReady ? <div className="space-y-2"><HelperText>Connect your payout bank before the recipient can pay.</HelperText><DocumentPayoutAccountCard compact disabled={busy} onAccountChange={payoutBecameReady} /></div> : null}
@@ -208,8 +208,8 @@ export function HostedDocumentPanelBody({ session, requestId, getIdToken, onChan
         {protectedDocumentUrl(requestId) ? <Button asChild size="compact"><a href={protectedDocumentUrl(requestId)!} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Prepare in browser</a></Button> : null}</div> : <>
         <fieldset disabled={busy || source.loading} className="space-y-2"><legend><MediumRowLabel as="span">PDFs to share</MediumRowLabel></legend>
           {source.files.map(file => <label data-consent-role="form-label" className="flex min-h-11 items-center gap-3" key={file.fileRef}><input type="checkbox" checked={selected.includes(file.fileRef)}
-            onChange={event => { setCopyAccepted(false); setSelected(value => event.target.checked ? [...value, file.fileRef] : value.filter(ref => ref !== file.fileRef)); }} /><BodyText as="span" className="break-words">{file.name} · PDF</BodyText></label>)}
-          {source.loading ? <HelperText>Checking files available to prepare…</HelperText> : source.unavailable ? <HelperText>Couldn’t check selected PDFs. Choose them again or refresh status.</HelperText> : !source.files.length ? <HelperText>No PDFs selected.</HelperText> : null}
+            onChange={event => { setCopyAccepted(false); setSelected(value => event.target.checked ? [...value, file.fileRef] : value.filter(ref => ref !== file.fileRef)); }} /><BodyText as="span" className="min-w-0 break-words">{file.name} · PDF</BodyText></label>)}
+          {source.loading ? <HelperText role="status">Checking files available to prepare</HelperText> : source.unavailable ? <HelperText>Couldn’t check selected PDFs. Choose them again or refresh status.</HelperText> : !source.files.length ? <HelperText>No PDFs selected.</HelperText> : null}
         </fieldset>
         <Button data-consent-role={source.files.length ? "compact-action" : "primary-action"} data-voice-control-id="document-hosting-choose" size={source.files.length ? "compact" : "prominent"} variant={source.files.length ? "none" : undefined} disabled={busy || source.loading} onClick={() => void run("document.hosted.choose", async signal => {
           setChoosing(true);
@@ -226,7 +226,7 @@ export function HostedDocumentPanelBody({ session, requestId, getIdToken, onChan
             } finally { picker.accessToken = ""; }
           } finally { if (session.isCurrent() && !signal.aborted) setChoosing(false); }
           return undefined;
-        }, { refreshTerms: false })}>{choosing ? "Choosing files…" : "Choose files"}</Button>
+        }, { refreshTerms: false })}>{choosing ? "Choosing files" : "Choose files"}</Button>
         {source.files.length > 0 && selected.length > 0 ? <>
         <div className="space-y-[var(--app-form-field-gap)]"><Label data-consent-role="form-label" htmlFor="hosting-price">Price (USD)</Label><Input id="hosting-price" type="number" min="0.50" max="500" step="0.01" disabled={busy} value={price} onChange={event => { setPrice(event.target.value); setCopyAccepted(false); }} /></div>
         <div className="space-y-[var(--app-form-field-gap)]"><Label data-consent-role="form-label" htmlFor="hosting-deadline">Access until (your time)</Label><Input id="hosting-deadline" type="datetime-local" step="1" max={localDateTime(terms.accessExpiresAt)} disabled={busy} value={localDateTime(deadline)} onChange={event => { const next = new Date(event.target.value); setDeadline(Number.isFinite(next.getTime()) ? next.toISOString() : ""); setCopyAccepted(false); }} /></div>
@@ -245,7 +245,7 @@ export function HostedDocumentPanelBody({ session, requestId, getIdToken, onChan
           return prepareHostedDocuments({ session, requestId, termsProjection: approved, signal, onProgress: value => {
             if (!signal.aborted && session.isCurrent()) setProgress(value);
           } });
-        }).finally(() => { if (session.isCurrent()) setPreparing(false); }); }}>{preparing ? "Preparing…" : "Prepare encrypted copies"}</Button>
+        }).finally(() => { if (session.isCurrent()) setPreparing(false); }); }}>{preparing ? "Preparing" : "Prepare encrypted copies"}</Button>
         </> : source.files.length ? <HelperText>Select the PDFs to prepare.</HelperText> : null}
       </>}
     </> : null}
@@ -253,7 +253,7 @@ export function HostedDocumentPanelBody({ session, requestId, getIdToken, onChan
     {owner && state === "staged" && source.unavailable ? <HelperText>Selected files are unavailable for review in this connection. Refresh status to try again before final approval.</HelperText> : null}
     {owner && terms.termsDigest && terms.packageDigest && ["staged", "preparing_on_owner_device"].includes(state) ? <Button data-consent-role="primary-action" size="prominent" data-voice-control-id="document-hosting-final-approve" disabled={busy || source.loading || source.unavailable || !source.files.length} onClick={() => void run("document.hosted.final_approve", signal => DocumentHostingService.approve(session, requestId,
       { phase: "final", expectedRevision: terms.revision, idempotencyKey: crypto.randomUUID(), termsDigest: terms.termsDigest, packageDigest: terms.packageDigest }, signal))}>Approve prepared copies</Button> : null}
-    {!owner && ["ready_for_buyer", "checkout_open"].includes(state) && paymentReady !== true ? <HelperText role="status">{paymentReady === null ? "Checking payment readiness…" : "Payment is unavailable. Checking automatically…"}</HelperText> : null}
+    {!owner && ["ready_for_buyer", "checkout_open"].includes(state) && paymentReady !== true ? <HelperText role="status">{paymentReady === null ? "Checking payment readiness" : "Payment is unavailable. Checking automatically"}</HelperText> : null}
     {!owner && paymentReady === true && ["ready_for_buyer", "checkout_open"].includes(state) && terms.terms && terms.termsDigest && terms.packageDigest ? <>
       <label className="flex min-h-11 items-start gap-3 text-sm"><input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} className="mt-1" /><span>I accept this approved document version, price, access deadline and download rights.</span></label>
       <Button data-voice-control-id="document-hosting-pay" aria-busy={checkoutPending} disabled={busy || !accepted} onClick={() => {
@@ -268,7 +268,7 @@ export function HostedDocumentPanelBody({ session, requestId, getIdToken, onChan
         if (typeof url !== "string") throw new Error("document_checkout_unavailable");
         if (session.isCurrent() && !signal.aborted) window.location.assign(url);
         });
-      }}>{checkoutPending ? "Opening Checkout…" : `Accept and pay $${(terms.amountCents! / 100).toFixed(2)}`}</Button>
+      }}>{checkoutPending ? "Opening Checkout" : `Accept and pay $${(terms.amountCents! / 100).toFixed(2)}`}</Button>
     </> : null}
     {!owner && available ? <HostedDocumentReader session={session} requestId={requestId} /> : null}
     {owner && terms.recoveryRequested ? <div className="space-y-2"><HelperText>The recipient proved a replacement key. Repairing access preserves the same files, price and deadline, and does not charge again.</HelperText>

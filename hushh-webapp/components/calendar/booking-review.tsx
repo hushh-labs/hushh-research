@@ -147,7 +147,7 @@ export function BookingReview({ getIdToken, reviewId, close }: {
                     id={`${baseId}-destination-account`}
                     disabled={busy}
                     className="mt-1 rounded-xl"
-                    placeholder="Select account..."
+                    placeholder="Select account"
                     value={event.destination_account_id}
                     onValueChange={(nextAccountId) => patch({ destination_account_id: nextAccountId, conflict_account_ids: Array.from(new Set([...event.conflict_account_ids, nextAccountId])) })}
                     options={accounts.filter((account) => account.writable).map((account) => ({ value: account.id, label: account.label }))}

@@ -122,7 +122,7 @@ export function EncryptedFilePreviewDialog({
       >
         <DialogHeader className="min-w-0 space-y-1 text-left">
           <div className="flex flex-wrap items-center gap-2 pr-7">
-            <DialogTitle className="truncate">
+            <DialogTitle className="break-words">
               {fileName}
             </DialogTitle>
             {sha256 ? (
@@ -157,7 +157,7 @@ export function EncryptedFilePreviewDialog({
         >
           {loadingBytes ? (
             <p className="p-4 text-xs text-muted-foreground" role="status">
-              Loading preview…
+              Loading preview
             </p>
           ) : loadError ? (
             <p className="p-4 text-xs text-destructive" role="alert">
@@ -188,7 +188,7 @@ export function EncryptedFilePreviewDialog({
               {savedToFiles
                 ? "Saved to Files"
                 : savingToFiles
-                  ? "Saving…"
+                  ? "Saving"
                   : "Save to Files"}
             </Button>
           ) : (

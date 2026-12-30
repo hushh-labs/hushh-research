@@ -1122,7 +1122,7 @@ export function AuthStep({
     return (
       <HushhLoader
         stage={!hydrated || authLoading ? "session" : "workspace"}
-        label="Checking session..."
+        label="Checking session"
         holdThroughNavigation={hydrated && !authLoading && Boolean(user)}
       />
     );

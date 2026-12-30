@@ -805,9 +805,7 @@ export function DashboardMasterView({
     }).format(new Date(rawDate));
   }, [displayedPortfolio?.account_info?.statement_period_end]);
 
-  const pricingBasisLabel = isPortfolioLiveQuotesSettling
-    ? "Updating live prices…"
-    : livePortfolioValuation.isFullyLive
+  const pricingBasisLabel = livePortfolioValuation.isFullyLive
       ? "Live prices"
       : livePortfolioValuation.hasLivePricing
         ? `Live (${livePortfolioValuation.livePricedCount}/${livePortfolioValuation.quotableCount}) · ${statementDateShort ? `Statement ${statementDateShort}` : "Statement"}`
@@ -844,7 +842,7 @@ export function DashboardMasterView({
         })).catch(() => undefined);
       }
       void morphyToast.promise(operation, {
-        loading: "Changing active portfolio…",
+        loading: "Changing active portfolio",
         success: "Active portfolio updated.",
         error: "Could not update the active portfolio. Please try again.",
       });
@@ -877,7 +875,7 @@ export function DashboardMasterView({
         })).catch(() => undefined);
       }
       void morphyToast.promise(operation, {
-        loading: "Changing saved statement…",
+        loading: "Changing saved statement",
         success: "Saved statement updated.",
         error: "Could not update the saved statement. Please try again.",
       });
@@ -2143,7 +2141,7 @@ export function DashboardMasterView({
             {isDeletingImportedData ? (
               <>
                 <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-                Deleting...
+                Deleting
               </>
             ) : (
               "Delete Portfolio"
@@ -2195,7 +2193,7 @@ export function DashboardMasterView({
             {isDeletingStatementSnapshot ? (
               <>
                 <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-                Deleting...
+                Deleting
               </>
             ) : (
               "Delete statement"
@@ -2220,7 +2218,7 @@ export function DashboardMasterView({
           <SurfaceCard className="w-full">
             <SurfaceCardContent className="flex items-center justify-center gap-3 p-4 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
-              Loading portfolio sources...
+              Loading portfolio sources
             </SurfaceCardContent>
           </SurfaceCard>
         </AppPageContentRegion>
@@ -2340,11 +2338,7 @@ export function DashboardMasterView({
           </p>
         </details>
       ) : null;
-    const balanceDate = isPortfolioLiveQuotesSettling
-      ? activeSource === "plaid"
-        ? <>Updating live prices… · <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} /></>
-        : `Updating live prices… · ${statementBalanceDate}`
-      : activeSource === "plaid"
+    const balanceDate = activeSource === "plaid"
         ? isLiveRepriced
           ? <><span className="block">{mixedLiveNote} · <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} /></span>{liveReconciliationSummary}</>
           : <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} />
@@ -2636,7 +2630,7 @@ export function DashboardMasterView({
                         data-ui-primary=""
                       >
                         <Icon icon={Save} size="sm" className="mr-1.5" />
-                        {isSavingHoldings ? "Saving…" : "Save changes"}
+                        {isSavingHoldings ? "Saving" : "Save changes"}
                       </Button>
                     ) : null}
                   </div>
@@ -2930,7 +2924,7 @@ export function DashboardMasterView({
     { key: "sharing", label: section === "overview" ? "Share portfolio" : "Share Finance with connections", web: true, run: () => setPresentationView("share") },
     ...(section === "overview" ? [{ key: "sharing-history", label: "Manage sharing", web: true, run: () => setPresentationView("history") }] : []),
   ];
-  if (isSourcesLoading && !displayedPortfolio) sections.push({ key: "loading", rows: [{ key: "loading", label: "Loading portfolio sources…", pending: true }, { key: "sharing-history", label: "Sharing", web: true, run: () => setPresentationView("history") }] });
+  if (isSourcesLoading && !displayedPortfolio) sections.push({ key: "loading", rows: [{ key: "loading", label: "Loading portfolio sources", pending: true }, { key: "sharing-history", label: "Sharing", web: true, run: () => setPresentationView("history") }] });
   else if (!displayedPortfolio) sections.push({ key: "no-source", rows: [
     { key: "source-empty", label: "Choose how you want to begin." },
     { key: "bank-connect", label: plaidConfigured === false ? "Bank connection unavailable" : isLinkingPlaid ? "Opening Plaid connection" : "Bank account (via Plaid)", detail: plaidConfigured === false ? "Use a statement instead" : "Read-only account sync", enabled: plaidConfigured !== false && !isLinkingPlaid, web: true, run: openPlaidLinkFlow },
@@ -2959,7 +2953,7 @@ export function DashboardMasterView({
         cash: briefing.cashShare === null ? "Unavailable" : `${briefing.cashShare.toFixed(1)}%`, ...(briefing.leadingSector ? { sector: `${briefing.leadingSector.sector} share · ${briefing.leadingSector.pct.toFixed(1)}%` } : {}),
         history: model.quality.historyReady ? "Dated history available" : "No dated history",
       } }, ...(portfolioReview.review ? [{ key: "review-takeaway", label: portfolioReview.review.takeaway }]
-        : portfolioReview.state.status === "reviewing" ? [{ key: "review-progress", label: "Reviewing your portfolio…", pending: true }] : []),
+        : portfolioReview.state.status === "reviewing" ? [{ key: "review-progress", label: "Reviewing your portfolio", pending: true }] : []),
         { key: "analysis", label: "View analysis", run: () => router.push(buildKaiPortfolioSectionRoute("analysis")) }] },
       { key: "performance", title: "Performance", rows: [
         { key: "balance-change", label: "Reported balance change", detail: facts.change === null ? "Unavailable" : formatSavedPortfolioMoney(facts.change, portfolioCurrency) },

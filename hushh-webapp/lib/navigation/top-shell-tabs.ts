@@ -180,7 +180,7 @@ export const TOP_SHELL_TAB_REGISTRY = {
     defaultValue: "files",
     tabs: [
       { value: "files", label: "Files", href: buildMemoryTabRoute("files") },
-      { value: "vault", label: "Vault & Secrets", href: buildMemoryTabRoute("vault") },
+      { value: "vault", label: "Vault & Secrets", compactLabel: "Vault", href: buildMemoryTabRoute("vault") },
       { value: "sharing", label: "Sharing", href: buildMemoryTabRoute("sharing") },
     ],
   },

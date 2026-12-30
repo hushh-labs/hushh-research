@@ -20,7 +20,7 @@ describe("chat composer suggestion and voice feedback helpers", () => {
   it("explains every suggestion disabled state in plain English", () => {
     expect(resolveSuggestionDisabledReason({ ...IDLE_BLOCK, submitting: false })).toBeUndefined();
     expect(resolveSuggestionDisabledReason({ ...IDLE_BLOCK, submitting: true })).toBe(
-      "Sending your suggestion…",
+      "Sending your suggestion",
     );
     expect(resolveSuggestionDisabledReason({ ...IDLE_BLOCK, voiceBusy: true, submitting: false })).toBe(
       "Voice is active. End voice before using a suggestion.",
@@ -101,7 +101,7 @@ describe("chat composer suggestion and voice feedback helpers", () => {
         signedIn: true,
         readinessStatus: "unknown",
       }),
-    ).toBe("Checking voice connection…");
+    ).toBe("Checking voice connection");
     expect(
       resolveVoiceUnavailableLabel({
         liveVoiceEnabled: false,
@@ -151,7 +151,7 @@ describe("chat composer suggestion and voice feedback helpers", () => {
       }),
     ];
     expect(reasons).toEqual([
-      "Connecting voice…",
+      "Connecting voice",
       "Voice pauses while an email draft is open. You can type instead.",
       "Checking this chat. Try voice in a moment.",
       "Opening this chat. Try voice in a moment.",

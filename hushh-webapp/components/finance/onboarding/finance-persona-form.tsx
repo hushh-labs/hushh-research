@@ -280,7 +280,7 @@ export function FinancePersonaForm({
           rippleEffect="fill"
           disabled={busy}
         >
-          {busy ? "Saving…" : onboarding ? "Continue" : "Save persona"}
+          {busy ? "Saving" : onboarding ? "Continue" : "Save persona"}
         </ShellActionSurface>
       </footer>
     </form>

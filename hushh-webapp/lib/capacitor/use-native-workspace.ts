@@ -7,10 +7,11 @@ import { retainNativeFeedbackSink, dismissNativeSinkFeedback, activateNativeSink
 import { refreshNativeFeedback, retargetNativeSinkToastToWeb } from "./native-feedback";
 import { validNativeWalletProfileDraft, type NativeWalletProfileDraft } from "./native-wallet-profile-editor";
 
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { customNativePresentationEnabled } from "./native-presentation-policy";
 import { NativeWorkspacePresentationOwner, setNativeWorkspacePresentationOwner, type NativeWorkspacePhase, type NativeWorkspaceReason } from "./native-workspace-presence";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "../auth/session-owner";
 import { captureNativeDrawerOwner, nativeDrawerOwnerIsCurrent } from "./native-drawer-owner";
 import { nativeDrawers, nativeDrawerAcknowledged, subscribeNativeDrawerIsolation, nativeDrawerIsolation, observeNativeDrawerIsolation, trackNativeWorkspaceRetirement, nativeWorkspaceRetirementBarrier } from "./native-drawers";
 import { nativePrivacyCanInteract, nativePrivacyObservation, subscribeNativePrivacyObservation } from "./session-privacy";
@@ -24,11 +25,44 @@ export type NativeWorkspaceContent = Pick<NativeWorkspaceProjection, "workspace"
 type WorkspaceDraft = NativeWorkspaceTextDraft | NativeWorkspaceCircleDraft | NativeWalletProfileDraft | NativeWorkspaceMemoryDraft | NativeWorkspaceTaskDraft;
 export type WorkspaceEditor<D extends WorkspaceDraft> = PrivateProfileEditorModel<D> & { destinationId: string; onSaved?: () => void; readDraft?: () => D; finalCurrent?: () => boolean; reconcileFinal?: (draft: D, expectedRevision: number) => boolean; onCancel: () => void; customTypes?: readonly string[]; canToggleIdentifier?: boolean; reviewing?: boolean; onReview?: () => Promise<void>; textLabels?: Pick<NonNullable<NativeWorkspaceProjection["textEditor"]>, "label" | "placeholder" | "maximum" | "submitLabel" | "cancelLabel" | "format"> };
 let nextRevision = 0, nextLayout = 0;
+const BLOCKED_RECOVERY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
+const mountedWorkspaceOwners = new WeakMap<NativeWorkspacePresentationOwner, number>();
 
 export function useNativeWorkspacePresentation() {
   useInterfaceRevision();
   const [owner] = useState(() => new NativeWorkspacePresentationOwner());
   const status = useSyncExternalStore(owner.subscribe, owner.getSnapshot, owner.getSnapshot);
+  useEffect(() => {
+    if (status.phase !== "blocked" || !status.held) return;
+    let cancelled = false;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    const retry = () => {
+      if (cancelled || inFlight || (mountedWorkspaceOwners.get(owner) ?? 0) > 0) return;
+      inFlight = true;
+      void owner.retireForWeb().catch(() => false).finally(() => {
+        inFlight = false;
+        if (!cancelled && owner.getSnapshot().phase === "blocked" && owner.getSnapshot().held && attempt < BLOCKED_RECOVERY_DELAYS_MS.length) {
+          const delay = BLOCKED_RECOVERY_DELAYS_MS[attempt++]!;
+          timer = setTimeout(retry, delay);
+        }
+      });
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") retry();
+    };
+    window.addEventListener("focus", retry);
+    document.addEventListener("visibilitychange", onVisible);
+    const delay = BLOCKED_RECOVERY_DELAYS_MS[attempt++]!;
+    timer = setTimeout(retry, delay);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      window.removeEventListener("focus", retry);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [owner, status.phase, status.held]);
   return { owner, status, retireForWeb: owner.retireForWeb };
 }
 
@@ -51,14 +85,25 @@ export function useNativeWorkspace<D extends WorkspaceDraft = NativeWorkspaceCir
   const appearance = useNativeControlAppearance("secondary");
   const privacy = useSyncExternalStore(subscribeNativePrivacyObservation, () => nativePrivacyObservation().state, () => undefined);
   const vaultEpoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
+  const authGeneration = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, () => null);
   const isolation = useSyncExternalStore(observeNativeDrawerIsolation, nativeDrawerIsolation, nativeDrawerIsolation);
   const webCovered = useNativeShellOverlayBlocked();
   const [phase, setPhaseState] = useState<NativeWorkspacePhase>(() => customNativePresentationEnabled() ? "checking" : "web");
   const lifetime = useRef<NativeWorkspaceIdentity | null>(null);
   const lastRetirementReason = useRef<NativeWorkspaceReason>("inactive");
+  const blockedRecoveryRef = useRef<(() => Promise<boolean>) | null>(null);
   const temporarilyCovered = covered || webCovered;
   const wasCovered = useRef(temporarilyCovered);
   const [admissionRevision, setAdmissionRevision] = useState(0);
+  useLayoutEffect(() => {
+    if (!presentationOwner) return;
+    mountedWorkspaceOwners.set(presentationOwner, (mountedWorkspaceOwners.get(presentationOwner) ?? 0) + 1);
+    return () => {
+      const next = (mountedWorkspaceOwners.get(presentationOwner) ?? 1) - 1;
+      if (next <= 0) mountedWorkspaceOwners.delete(presentationOwner);
+      else mountedWorkspaceOwners.set(presentationOwner, next);
+    };
+  }, [presentationOwner]);
   useLayoutEffect(() => {
     if (wasCovered.current && !temporarilyCovered && lastRetirementReason.current === "web-overlay") {
       lastRetirementReason.current = "inactive";
@@ -66,6 +111,45 @@ export function useNativeWorkspace<D extends WorkspaceDraft = NativeWorkspaceCir
     }
     wasCovered.current = temporarilyCovered;
   }, [temporarilyCovered]);
+  const prevRouteActive = useRef(routeActive);
+  useEffect(() => {
+    const returning = !prevRouteActive.current && routeActive;
+    prevRouteActive.current = routeActive;
+    if (phase !== "blocked") return;
+    let cancelled = false;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    const triggerRecovery = () => {
+      if (cancelled || inFlight) return;
+      const recover = blockedRecoveryRef.current;
+      if (!recover) return;
+      inFlight = true;
+      void recover().catch(() => false).finally(() => {
+        inFlight = false;
+        if (!cancelled && blockedRecoveryRef.current === recover && attempt < BLOCKED_RECOVERY_DELAYS_MS.length) {
+          const delay = BLOCKED_RECOVERY_DELAYS_MS[attempt++]!;
+          timer = setTimeout(triggerRecovery, delay);
+        }
+      });
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") triggerRecovery();
+    };
+    window.addEventListener("focus", triggerRecovery);
+    document.addEventListener("visibilitychange", onVisible);
+    if (returning) triggerRecovery();
+    else {
+      const delay = BLOCKED_RECOVERY_DELAYS_MS[attempt++]!;
+      timer = setTimeout(triggerRecovery, delay);
+    }
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      window.removeEventListener("focus", triggerRecovery);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [phase, routeActive]);
   const [, setAcknowledgement] = useState(0);
   const live = useRef({ owner, content, actions, back, current, appearance, privacy, editor, onRetirementOwner });
   useLayoutEffect(() => { live.current = { owner, content, actions, back, current, appearance, privacy, editor, onRetirementOwner }; });
@@ -79,9 +163,14 @@ export function useNativeWorkspace<D extends WorkspaceDraft = NativeWorkspaceCir
       return;
     }
     const base = captureNativeDrawerOwner();
-    if (!base || !privacy?.appIsActive || privacy.shielded) return;
+    if (!base) {
+      if (!presentationOwner?.getSnapshot().held) setPhaseState("web");
+      return;
+    }
+    if (!privacy?.appIsActive || privacy.shielded) return;
     const identity: NativeWorkspaceIdentity = { ...base, revision: ++nextRevision, workspace: content.workspace };
     lifetime.current = identity;
+    blockedRecoveryRef.current = null;
     setPhaseState("checking");
     const setPhase = (next: NativeWorkspacePhase, reason: NativeWorkspaceReason = next === "native" ? "active" : "failure") => {
       presentationOwner?.report(identity, next, reason);
@@ -285,8 +374,10 @@ export function useNativeWorkspace<D extends WorkspaceDraft = NativeWorkspaceCir
         const state = applied;
         const isolationGeneration = nativeDrawerIsolation().generation;
         const admission = await nativeDrawerAcknowledged(port.confirmWorkspaceChoice(choice));
-        const terminalDismissal = choice.dismissed === true && choice.domain === "wallet-detail" && choice.rowId === state.wallet?.closeId &&
-          choice.detailVisitId === state.wallet?.detailVisitId && desired?.wallet?.detailVisitId === choice.detailVisitId && live.current.content.wallet?.detailVisitId === choice.detailVisitId;
+        const terminalDismissal = choice.dismissed === true && state.workspace === "wallet" && !!state.wallet?.selectedId &&
+          choice.action === "row" && choice.actionToken === undefined && choice.text === undefined &&
+          choice.domain === "wallet-detail" && choice.rowId === state.wallet.closeId &&
+          choice.detailVisitId === state.wallet.detailVisitId && desired?.wallet?.detailVisitId === choice.detailVisitId && live.current.content.wallet?.detailVisitId === choice.detailVisitId;
         // Keyboard clearance may publish while acknowledgement is in flight.
         // Discard belongs to the same editor lifetime, not that layout snapshot.
         const currentTextCancellation = () => choice.action === "text-cancel" && !!state.textEditor &&
@@ -294,8 +385,12 @@ export function useNativeWorkspace<D extends WorkspaceDraft = NativeWorkspaceCir
           live.current.editor?.destinationId === state.textEditor.destinationId &&
           applied?.textEditor?.destinationId === state.textEditor.destinationId &&
           desired?.textEditor?.destinationId === state.textEditor.destinationId;
-        if (admission.valid && isCurrent() && (terminalDismissal || currentTextCancellation() || applied === state && desired === state && state.updateSequence === choice.updateSequence) &&
-          nativeDrawerIsolation().generation === isolationGeneration && workspaceChoiceDomainAllowed(choice, state, nativeDrawerIsolation().isolated) && !nativeShellOverlayBlocked()) {
+        if (admission.valid && isCurrent() && !nativeShellOverlayBlocked() && (
+          terminalDismissal ||
+          (currentTextCancellation() || applied === state && desired === state && state.updateSequence === choice.updateSequence) &&
+            nativeDrawerIsolation().generation === isolationGeneration &&
+            workspaceChoiceDomainAllowed(choice, state, nativeDrawerIsolation().isolated)
+        )) {
           if (choice.action === "feedback-dismiss" && typeof choice.rowId === "string" && choice.rowId === state.feedback?.id) {
             dismissNativeSinkFeedback(choice.rowId, "user");
           } else if (choice.action === "feedback-action" && typeof choice.rowId === "string" &&
@@ -338,15 +433,38 @@ export function useNativeWorkspace<D extends WorkspaceDraft = NativeWorkspaceCir
       releaseFeedback(absent && safeWebFallback);
       refreshNativeFeedback();
       if (absent || !finalOwnerCurrent()) releaseFinal();
+      if (lifetime.current === identity) {
+        blockedRecoveryRef.current = absent ? null : async () => {
+          const cleared = await revoke(reason);
+          if (cleared && reason === "web-overlay" && !wasCovered.current && lifetime.current === identity) {
+            lastRetirementReason.current = "inactive";
+            setAdmissionRevision(value => value + 1);
+          }
+          return cleared;
+        };
+      }
       setPhase(absent ? "web" : "blocked", reason);
       return absent;
+    };
+    const registerAdmissionBlockedRecovery = () => {
+      if (lifetime.current !== identity) return;
+      blockedRecoveryRef.current = async () => {
+        if (presentationOwner && !await presentationOwner.retirePredecessors(identity)) return false;
+        const barrier = nativeWorkspaceRetirementBarrier();
+        if (barrier && !await barrier) return false;
+        if (lifetime.current === identity) {
+          blockedRecoveryRef.current = null;
+          setAdmissionRevision(value => value + 1);
+        }
+        return true;
+      };
     };
     presentationOwner?.register(identity, revoke);
     live.current.onRetirementOwner?.(revoke);
     void (async () => {
       try {
         if (presentationOwner && !await presentationOwner.retirePredecessors(identity)) {
-          if (isCurrent()) setPhase("blocked", "inactive");
+          if (isCurrent()) { registerAdmissionBlockedRecovery(); setPhase("blocked", "inactive"); }
           return;
         }
         if (!isCurrent()) return;
@@ -354,7 +472,7 @@ export function useNativeWorkspace<D extends WorkspaceDraft = NativeWorkspaceCir
         // retirement still has to finish before this route can be admitted.
         const previousRoute = nativeWorkspaceRetirementBarrier();
         if (previousRoute && !await previousRoute) {
-          if (isCurrent()) setPhase("blocked", "inactive");
+          if (isCurrent()) { registerAdmissionBlockedRecovery(); setPhase("blocked", "inactive"); }
           return;
         }
         if (!isCurrent()) return;
@@ -413,7 +531,7 @@ export function useNativeWorkspace<D extends WorkspaceDraft = NativeWorkspaceCir
       } catch (error) { if (isCurrent()) await fail(error); }
     })().finally(() => { if (!active) { void handle?.remove(); void editHandle?.remove(); void isolationHandle?.remove(); observer?.disconnect(); void retire().then(retired => { if (retired || !finalOwnerCurrent()) releaseFinal(); }); } });
     return () => { void revoke(); };
-  }, [owner, content.workspace, vaultEpoch, privacy?.generation, privacy?.appIsActive, privacy?.shielded, contentFrame, editorKind, presentationOwner, routeActive, admissionRevision, activationRevision, interfaceRevision]);
+  }, [owner, content.workspace, vaultEpoch, authGeneration, privacy?.generation, privacy?.appIsActive, privacy?.shielded, contentFrame, editorKind, presentationOwner, routeActive, admissionRevision, activationRevision, interfaceRevision]);
   // The native isolation owner already disables this retained body locally.
   // A matching update readmits current actions after the drawer disappears.
   useLayoutEffect(() => { publish.current(); }, [isolation, webCovered]);

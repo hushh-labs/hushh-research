@@ -47,7 +47,7 @@ export function CalendarUndoButton({ undo, onUndo }: Props) {
         <button type="button" onClick={() => { void run(); }} aria-disabled={state.busy || undefined}
           aria-label={`${again ? "Book again" : "Undo"}: ${undo.title}`}
           className="-mx-2 inline-flex min-h-11 min-w-11 cursor-pointer items-center px-2 text-sm font-semibold text-[color:var(--app-accent)] outline-none focus-visible:underline">
-          {state.busy ? (again ? "Booking…" : "Undoing…") : again ? "Book again" : "Undo"}
+          {state.busy ? (again ? "Booking" : "Undoing") : again ? "Book again" : "Undo"}
         </button>
       ) : null}
       {showButton && undo.tellsGuests ? <span>Guests get an update.</span> : null}

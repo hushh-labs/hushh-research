@@ -9,14 +9,14 @@ export function projectNativeFinancePreferences(model: ProfileFinancePreferences
   const ready = model.available && !!model.profile && !model.loading;
   const content: NativeDrawerRow[] = [];
   if (!ready) {
-    content.push({ id: "finance-status", label: model.loading ? "Loading preferences…" : "Preferences unavailable", enabled: true, readOnly: true });
+    content.push({ id: "finance-status", label: model.loading ? "Loading preferences" : "Preferences unavailable", enabled: true, readOnly: true });
     if (!model.loading) { content.push({ id: "finance-retry", label: "Try again", enabled: model.available }); rows.set("finance-retry", model.retry); }
   } else {
     content.push({ id: "finance-step", label: `Step ${wizard.step + 1} of ${wizard.total}`, enabled: true, readOnly: true });
     content.push({ id: "finance-question", label: wizard.activeQuestion.prompt, enabled: !wizard.isSubmitting,
       options: wizard.activeQuestion.options.map(option => ({ id: `finance-choice-${option.value}`, label: option.label, selected: wizard.activeValue === option.value })) });
     for (const option of wizard.activeQuestion.options) rows.set(`finance-choice-${option.value}`, () => { wizard.handleSelect(option.value); });
-    content.push({ id: "finance-continue", label: wizard.isSubmitting ? "Saving…" : wizard.primaryLabel,
+    content.push({ id: "finance-continue", label: wizard.isSubmitting ? "Saving" : wizard.primaryLabel,
       enabled: wizard.canContinue && !wizard.isSubmitting, pending: wizard.isSubmitting });
     rows.set("finance-continue", wizard.handlePrimary);
   }

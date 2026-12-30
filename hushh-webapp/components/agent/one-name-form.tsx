@@ -63,7 +63,7 @@ export function OneNameForm({
       />
       {invalid ? <p id={`${inputId}-error`} role="alert" className="text-sm text-destructive">Use letters, numbers, spaces, apostrophes, periods, or hyphens.</p> : null}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy || !name.trim()}>{busy ? "Saving…" : "Save name"}</Button>
+        <Button type="submit" disabled={busy || !name.trim()}>{busy ? "Saving" : "Save name"}</Button>
         {allowReset && initialName !== DEFAULT_ONE_NAME ? (
           <Button type="button" variant="ghost" disabled={busy} onClick={() => onSave(DEFAULT_ONE_NAME)}>
             Reset to One

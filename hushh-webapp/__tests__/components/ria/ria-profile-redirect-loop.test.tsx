@@ -226,12 +226,12 @@ describe("RiaProfileSection redirect loop breaker", () => {
     renderSection(SPLIT_BRAIN_STATUS);
 
     // Before the bound elapses the neutral skeleton is correct.
-    expect(screen.queryByText("Loading profile...")).toBeTruthy();
+    expect(screen.queryByText("Loading profile")).toBeTruthy();
 
     await vi.advanceTimersByTimeAsync(2000);
 
     await waitFor(() =>
-      expect(screen.queryByText("Loading profile...")).toBeNull(),
+      expect(screen.queryByText("Loading profile")).toBeNull(),
     );
     expect(screen.getByTestId("ria-profile-missing-retry")).toBeTruthy();
     expect(screen.getByTestId("ria-profile-missing-setup")).toBeTruthy();
@@ -380,6 +380,6 @@ describe("RiaProfileSection redirect loop breaker", () => {
 
     expect(mocks.routerReplace).toHaveBeenCalledWith("/one");
     expect(mocks.routerReplace).not.toHaveBeenCalledWith("/ria/onboarding");
-    expect(screen.queryByText("Loading profile...")).toBeNull();
+    expect(screen.queryByText("Loading profile")).toBeNull();
   });
 });

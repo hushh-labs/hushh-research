@@ -159,7 +159,7 @@ export default function LoginPage() {
       />
       {/* Hold the boot surface on the redirect that brought the person here,
           so the frame before AuthStep mounts is not an empty one. */}
-      <Suspense fallback={<HushhLoader stage="redirect" label="Opening sign in..." />}>
+      <Suspense fallback={<HushhLoader stage="redirect" label="Opening sign in" />}>
         <LoginContent />
       </Suspense>
     </>

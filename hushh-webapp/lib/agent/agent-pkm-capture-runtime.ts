@@ -160,10 +160,10 @@ export function describeAgentPkmCapture(status: AgentPkmCaptureStatus): string {
   const saved = `${status.saved} ${status.saved === 1 ? "detail" : "details"} saved privately`;
   const progress = status.progress;
   if (status.phase === "preparing" && progress?.stage === "reading" && progress.total > 1) {
-    return `Reading section ${Math.max(1, progress.done)} of ${progress.total}…`;
+    return `Reading section ${Math.max(1, progress.done)} of ${progress.total}`;
   }
   if (status.phase === "saving" && progress?.stage === "saving") {
-    return `Saving ${progress.total} ${progress.total === 1 ? "detail" : "details"} privately…`;
+    return `Saving ${progress.total} ${progress.total === 1 ? "detail" : "details"} privately`;
   }
   if (status.receipt && !isAgentPkmCaptureRunning(status) && status.phase !== "canceled") {
     const line = describePkmSaveReceipt(status.receipt);
@@ -171,9 +171,9 @@ export function describeAgentPkmCapture(status: AgentPkmCaptureStatus): string {
   }
   switch (status.phase) {
     case "preparing":
-      return "Checking for details worth remembering…";
+      return "Checking for details worth remembering";
     case "saving":
-      return "Saving eligible details privately…";
+      return "Saving eligible details privately";
     case "needs_unlock":
       return "Unlock your vault to save this. Nothing was saved.";
     case "saved":

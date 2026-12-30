@@ -646,11 +646,11 @@ function AgentMetric({
         data-profile-role="description"
         className={cn(
           "min-w-0 font-normal tracking-normal text-one-caption leading-4",
-          isGrid ? "truncate" : undefined,
+          isGrid ? "break-words" : undefined,
           !isGrid &&
             (compact
               ? "whitespace-normal text-center [overflow-wrap:anywhere]"
-              : "truncate"),
+              : "break-words"),
           metricLabelClassName(labelTone),
         )}
       >
@@ -698,7 +698,7 @@ function AgentGridItem({
       />
       <span className="relative z-10 flex w-full min-w-0 flex-col items-center gap-[1px] text-center sm:gap-[2px]">
         <span
-          className="block w-full truncate text-center text-[13px] font-normal leading-[18px] tracking-normal text-foreground"
+          className="block w-full break-words text-center text-[13px] font-normal leading-[18px] tracking-normal text-foreground"
           data-ui-role="body-strong"
           data-profile-role="label"
         >
@@ -744,7 +744,7 @@ function AgentListRow({ mode, last }: { mode: OneAgentMode; last: boolean }) {
         <span
           data-ui-role="row-label"
           data-profile-role="label"
-          className="ui-text-row-label min-w-0 truncate"
+          className="ui-text-row-label min-w-0 break-words"
         >
           {mode.title}
         </span>

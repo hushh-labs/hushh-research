@@ -51,7 +51,7 @@ export function AgentRunResult({ client, task, occurrenceId, className, disabled
         <>
           {failed && <p role="status">The saved result couldn’t load.</p>}
           <Button variant="outline" size="compact" disabled={loading || disabled} onClick={() => void read()}>
-            {loading ? "Loading result…" : failed ? "Try again" : "View result"}
+            {loading ? "Loading result" : failed ? "Try again" : "View result"}
           </Button>
         </>
       )}

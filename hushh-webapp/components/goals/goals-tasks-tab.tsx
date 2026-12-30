@@ -21,6 +21,7 @@ import { useTodoLiveTasks } from "@/lib/todos/use-todo-live-tasks";
 import type { TaskCapability } from "@/lib/todos/task-suggestion-model";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { cn } from "@/lib/utils";
+import { useClosingValue } from "./goal-form-sheet";
 import { TaskEditorDialog, type TaskEditorValues } from "./task-editor-dialog";
 
 const LIVE_SUGGESTION_CAPABILITIES: TaskCapability[] = ["calendar", "gmail"];
@@ -160,6 +161,7 @@ export function GoalsTasksTab({
     task: TodoItem | null;
     initialDraft?: { title: string; date?: string | null; time?: string | null } | null;
   } | null>(null);
+  const editorSheet = useClosingValue(editorState);
 
   const todayIso = useMemo(() => addDaysIso(0), []);
 
@@ -595,11 +597,13 @@ export function GoalsTasksTab({
         </section>
       ) : null}
 
-      {editorState ? (
+      {editorSheet.shown ? (
         <TaskEditorDialog
-          task={editorState.task}
-          initialDraft={editorState.initialDraft}
-          initialGoalId={editorState.task ? (goalByTaskId.get(editorState.task.id)?.id ?? null) : null}
+          key={editorSheet.visit}
+          open={editorSheet.open}
+          task={editorSheet.shown.task}
+          initialDraft={editorSheet.shown.initialDraft}
+          initialGoalId={editorSheet.shown.task ? (goalByTaskId.get(editorSheet.shown.task.id)?.id ?? null) : null}
           goals={goals}
           saving={busy}
           error={editorError}

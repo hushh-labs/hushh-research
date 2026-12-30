@@ -4,10 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Search } from "@/components/icons";
+import { LongListEnd } from "@/components/app-ui/long-list";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
-import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
+import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import {
   AppPageContentRegion,
@@ -87,6 +87,16 @@ const WIKI_FOLDERS = [
   { id: PERSONAL_WIKI_FOLDER_ID, name: "Personal wiki" },
 ];
 
+const FILES_TABS = {
+  id: "files" as const,
+  label: "Files",
+  queryParam: null,
+  tabs: [
+    { value: "files", label: "Files", href: ROUTES.ONE_FILES },
+    { value: "wiki", label: "Personal wiki", href: `${ROUTES.ONE_FILES}?folder=personal-wiki` },
+  ],
+};
+
 const FILES_WAKE_RETRY_DELAYS_MS = [800, 1500, 2500, 3500, 4500, 5500, 6700, 0] as const;
 const FILES_OPEN_DEADLINE_MS = 30_000;
 const FILES_SLOW_LOAD_NOTICE_MS = 5_000;
@@ -122,13 +132,15 @@ export function FilesWorkspace({
   const { vaultKey, vaultOwnerToken } = useVault();
   const { hosting, connectionError, hydratingCache } = useFilesConnection(userId ?? undefined, vaultKey, vaultOwnerToken);
   const [entries, setEntries] = useState<FileEntry[]>(() => {
-    if (!userId || routeFolder === "personal-wiki") return [];
+    if (!userId) return [];
     return peekFilesListCache(userId, "root", "", false)?.entries ?? [];
   });
   const [folders, setFolders] = useState(() =>
     routeFolder === "personal-wiki" ? WIKI_FOLDERS : ROOT_FOLDERS,
   );
   const [cursor, setCursor] = useState("");
+  const [more, setMore] = useState<"idle" | "loading" | "failed">("idle");
+  const rowsLoaded = useRef(0);
   const [trash, setTrash] = useState(false);
   const [query, setSearchText] = useState("");
   const [showAllWiki, setShowAllWiki] = useState(false);
@@ -239,24 +251,30 @@ export function FilesWorkspace({
     setTrash(false);
     setSelectedWikiPageFromSearch(null);
     setFolders(value === "wiki" ? [...WIKI_FOLDERS] : ROOT_FOLDERS);
-  }, []);
+    // Known before the first frame, so an unread list never looks empty.
+    if (value === "files") setLoading(!userId || !peekFilesListCache(userId, "root", "", false));
+  }, [userId]);
 
   const load = useCallback(
     async (next = "", signal = work.current.signal) => {
       if (!available) return;
       if (parent === PERSONAL_WIKI_FOLDER_ID) {
-        setEntries([]);
-        setCursor("");
         setMessage("");
         return;
       }
       // Existing owner pods may admit one request at a time. Render the
       // library list immediately once it arrives, then hydrate settings softly.
-      const page = await FilesService.list(parent, next, trash, signal);
+      let page = await FilesService.list(parent, next, trash, signal);
       signal.throwIfAborted();
-      setEntries((previous) =>
-        next ? [...previous, ...page.entries] : page.entries,
-      );
+      // A refresh keeps every page the person already opened.
+      const read = [...page.entries];
+      while (!next && page.cursor && read.length < rowsLoaded.current) {
+        page = await FilesService.list(parent, page.cursor, trash, signal);
+        signal.throwIfAborted();
+        read.push(...page.entries);
+      }
+      rowsLoaded.current = (next ? rowsLoaded.current : 0) + read.length;
+      setEntries((previous) => (next ? [...previous, ...read] : read));
       setCursor(page.cursor);
       setMessage("");
       setWaking(false);
@@ -269,20 +287,31 @@ export function FilesWorkspace({
     },
     [available, parent, trash],
   );
+  const loadMore = useCallback(() => {
+    const signal = work.current.signal;
+    setMore("loading");
+    load(cursor, signal).then(
+      () => { if (!signal.aborted) setMore("idle"); },
+      () => { if (!signal.aborted) setMore("failed"); },
+    );
+  }, [cursor, load]);
 
   useEffect(() => {
     work.current.abort();
     work.current = new AbortController();
     const canPeekWarm = Boolean(vaultUnlocked && userId);
-    const warmList =
-      canPeekWarm && parent !== PERSONAL_WIKI_FOLDER_ID
-        ? peekFilesListCache(userId!, parent, "", trash)
-        : null;
+    // On the wiki the first list stays saved beside it, ready for the way back.
+    const warmList = canPeekWarm
+      ? peekFilesListCache(userId!, parent === PERSONAL_WIKI_FOLDER_ID ? "root" : parent, "", trash)
+      : null;
     const warmSettings = canPeekWarm ? peekFilesSettingsCache(userId!) : null;
     setLoading(parent !== PERSONAL_WIKI_FOLDER_ID && !warmList);
     setMessage("");
     setWaking(false);
     setEntries(warmList?.entries ?? []);
+    setCursor("");
+    setMore("idle");
+    rowsLoaded.current = 0;
     setSettings(warmSettings);
     setEdit(null);
     setResume(undefined);
@@ -496,7 +525,7 @@ export function FilesWorkspace({
         return;
       }
       const activeSignal = work.current.signal;
-      // Silent read-only open: never spam "Updating Files…" on reads.
+      // Silent read-only open: never spam "Updating Files" on reads.
       void (async () => {
         try {
           const text = await FilesService.readText(
@@ -561,7 +590,7 @@ export function FilesWorkspace({
   );
   const [linkAttempt, setLinkAttempt] = useState(0);
   const dismissedLink = useRef<string | null>(null);
-  const searchBox = useRef<HTMLDivElement>(null);
+  const searchBox = useRef<HTMLInputElement>(null);
   const openEntryRef = useRef(openEntry);
   openEntryRef.current = openEntry;
   useEffect(() => {
@@ -634,7 +663,7 @@ export function FilesWorkspace({
       return typeof success === "function" ? success() : success;
     })();
     const notification = morphyToast.promise(request, {
-      loading: "Updating Files…",
+      loading: "Updating Files",
       success: (result) => (signal.aborted ? undefined : result),
       error: (error) =>
         signal.aborted
@@ -708,7 +737,7 @@ export function FilesWorkspace({
           <p className="text-sm text-muted-foreground">
             {connectionError ||
               (vaultKey && vaultOwnerToken
-                ? "Checking your Files connection…"
+                ? "Checking your Files connection"
                 : "Unlock your vault to open Files.")}
           </p>
         ) : (
@@ -719,20 +748,6 @@ export function FilesWorkspace({
                   {connectionError}
                 </p>
               ) : null}
-              {waking && !message && entries.length === 0 ? (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  data-testid="files-warming-status"
-                  className="flex items-center gap-2.5 rounded-2xl bg-foreground/[0.035] px-4 py-3 text-sm text-muted-foreground"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="h-2 w-2 shrink-0 rounded-full bg-amber-400 motion-safe:animate-pulse"
-                  />
-                  <span>Waking your private library…</span>
-                </div>
-              ) : null}
               {linkNotice && !message && !(inWikiFolder && linkNotice === "upload") ? (
                 <FilesLinkNotice
                   notice={linkNotice}
@@ -740,7 +755,7 @@ export function FilesWorkspace({
                   onOpenFiles={clearLink}
                   onSearch={() => {
                     clearLink();
-                    searchBox.current?.querySelector("input")?.focus();
+                    searchBox.current?.focus();
                   }}
                   onRetry={() => setLinkAttempt((count) => count + 1)}
                   onUpload={() => {
@@ -750,121 +765,17 @@ export function FilesWorkspace({
                   }}
                 />
               ) : null}
-              {message ? (
-                <div
-                  data-testid="files-retry-card"
-                  className="rounded-2xl border border-border/70 bg-[color:var(--app-card-surface-default)] p-4 sm:p-5 space-y-3"
-                >
-                  <div className="space-y-1">
-                    <p role="status" data-one-type-role="body" className="text-sm font-medium text-foreground">
-                      {message}
-                    </p>
-                    {message === "Couldn't reach Files right now." ? (
-                      <p data-one-type-role="caption" className="text-xs leading-relaxed text-muted-foreground">
-                        Your private library took longer than usual to respond. Try again, or check Hosting.
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        void act(
-                          () => ApiService.reconnectOwnerPod(),
-                          "Files connected",
-                          true,
-                        )
-                      }
-                    >
-                      Try again
-                    </Button>
-                    <Button size="sm" variant="outline" asChild>
-                      <Link href={ROUTES.PROFILE_HOSTING}>Hosting</Link>
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
               <TopBarRouteExtension width="agent">
-              <div
-                data-testid="files-section-switcher"
-                data-top-chrome-collapse-consumer=""
-                className="space-y-1.5"
-              >
-                {/* Files and Personal wiki are two folders of one workspace, not
-                    hubs: the compact segmented style keeps them a step below
-                    the primary hub strip (36px, accent label). */}
-                <SegmentedTabs
-                  variant="compact"
-                  ariaLabel="Files sections navigation"
-                  disabled={busy || Boolean(edit)}
-                  value={inWikiFolder ? "wiki" : "files"}
-                  className="[&_[role=tab]]:text-one-label"
-                  options={[
-                    { value: "files", label: "Files" },
-                    { value: "wiki", label: "Personal wiki" },
-                  ]}
-                  onValueChange={(next) => switchFilesSection(next as "files" | "wiki")}
-                />
-                {!inWikiFolder ? (
-                  <div ref={searchBox} className="relative min-w-0">
-                    <Search
-                      className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/75"
-                      aria-hidden="true"
-                    />
-                    <Input
-                      aria-label="Search files and wiki"
-                      placeholder="Search files and wiki"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      className="h-11 rounded-[14px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-4 text-[16px] shadow-none sm:text-[14px]"
-                    />
-                  </div>
-                ) : null}
-              </div>
+                <div data-testid="files-section-switcher" data-top-chrome-collapse-consumer="">
+                  <TopShellTabs
+                    ariaLabel="Files sections navigation"
+                    tabSet={{ ...FILES_TABS, activeValue: inWikiFolder ? "wiki" : "files" }}
+                    disabled={busy || Boolean(edit)}
+                    onValueChange={(next) => switchFilesSection(next as "files" | "wiki")}
+                  />
+                </div>
               </TopBarRouteExtension>
               {!inWikiFolder ? (
-              <>
-              <FilesToolbar
-                hideSearch
-                folders={folders}
-                trash={trash}
-                query={query}
-                loading={loading}
-                locked={busy || Boolean(edit)}
-                blocked={Boolean(message)}
-                selectMode={selectMode}
-                canSelect={visibleEntries.length > 0 && !message}
-                onToggleSelectMode={() => {
-                  setSelectMode((current) => {
-                    if (current) setSelectedIds(new Set());
-                    return !current;
-                  });
-                }}
-                onUp={goUp}
-                onFolder={(index) => {
-                  setSelectMode(false);
-                  setSelectedIds(new Set());
-                  setTrash(false);
-                  setFolders(folders.slice(0, index + 1));
-                }}
-                onTrash={() => {
-                  setSelectMode(false);
-                  setSelectedIds(new Set());
-                  setTrash(!trash);
-                }}
-                onSettings={() => setPanel("settings")}
-                onActivity={() => setPanel("activity")}
-                onQuery={setQuery}
-                onRefresh={() =>
-                  void act(() => load(), "Files refreshed", false)
-                }
-                onUpload={() => {
-                  setResume(undefined);
-                  input.current?.click();
-                }}
-                onNewFolder={() => setEdit({ operation: "create", value: "" })}
-              />
               <input
                 ref={input}
                 type="file"
@@ -906,7 +817,7 @@ export function FilesWorkspace({
                                 name: file.name,
                                 percent: pct,
                                 state: organizing ? "organizing" : "uploading",
-                                statusText: organizing ? "Organizing into library…" : undefined,
+                                statusText: organizing ? "Organizing into library" : undefined,
                                 destinationFolderId,
                                 destinationFolderName,
                               });
@@ -960,7 +871,6 @@ export function FilesWorkspace({
                   );
                 }}
               />
-              </>
               ) : null}
               {uploadDock ? (
                 <div
@@ -979,7 +889,7 @@ export function FilesWorkspace({
                       )}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-one-label font-semibold text-foreground">
+                      <p className="break-words text-one-label font-semibold text-foreground">
                         {uploadDock.name}
                       </p>
                       <p className="mt-1 text-[11.5px] tabular-nums text-muted-foreground">
@@ -1044,17 +954,118 @@ export function FilesWorkspace({
                   ) : null}
                 </div>
               ) : null}
+              <SwipeViews
+                panelInset="page"
+                tabSetId={FILES_TABS.id}
+                activeValue={inWikiFolder ? "wiki" : "files"}
+                options={FILES_TABS.tabs}
+                disabled={busy || Boolean(edit)}
+                onSelectionChange={(next) => switchFilesSection(next as "files" | "wiki")}
+                viewportMinHeight="fill"
+                heightMode="active"
+                holdHeightDuringTransition={false}
+              >
+              <div className={selectMode ? "space-y-3 pb-20" : "space-y-3"}>
+              {waking && !message && entries.length === 0 ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-testid="files-warming-status"
+                  className="flex items-center gap-2.5 rounded-2xl bg-foreground/[0.035] px-4 py-3 text-sm text-muted-foreground"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 rounded-full bg-amber-400 motion-safe:animate-pulse"
+                  />
+                  <span>Waking your private library</span>
+                </div>
+              ) : null}
+              {message ? (
+                <div
+                  data-testid="files-retry-card"
+                  className="rounded-2xl border border-border/70 bg-[color:var(--app-card-surface-default)] p-4 sm:p-5 space-y-3"
+                >
+                  <div className="space-y-1">
+                    <p role="status" data-one-type-role="body" className="text-sm font-medium text-foreground">
+                      {message}
+                    </p>
+                    {message === "Couldn't reach Files right now." ? (
+                      <p data-one-type-role="caption" className="text-xs leading-relaxed text-muted-foreground">
+                        Your private library took longer than usual to respond. Try again, or check Hosting.
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void act(
+                          () => ApiService.reconnectOwnerPod(),
+                          "Files connected",
+                          true,
+                        )
+                      }
+                    >
+                      Try again
+                    </Button>
+                    <Button size="sm" variant="outline" asChild>
+                      <Link href={ROUTES.PROFILE_HOSTING}>Hosting</Link>
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+              <FilesToolbar
+                searchRef={searchBox}
+                folders={inWikiFolder ? ROOT_FOLDERS : folders}
+                trash={trash}
+                query={query}
+                loading={loading}
+                locked={busy || Boolean(edit)}
+                blocked={Boolean(message)}
+                selectMode={selectMode}
+                canSelect={visibleEntries.length > 0 && !message}
+                onToggleSelectMode={() => {
+                  setSelectMode((current) => {
+                    if (current) setSelectedIds(new Set());
+                    return !current;
+                  });
+                }}
+                onUp={goUp}
+                onFolder={(index) => {
+                  setSelectMode(false);
+                  setSelectedIds(new Set());
+                  setTrash(false);
+                  setFolders(folders.slice(0, index + 1));
+                }}
+                onTrash={() => {
+                  setSelectMode(false);
+                  setSelectedIds(new Set());
+                  setTrash(!trash);
+                }}
+                onSettings={() => setPanel("settings")}
+                onActivity={() => setPanel("activity")}
+                onQuery={setQuery}
+                onRefresh={() =>
+                  void act(() => load(), "Files refreshed", false)
+                }
+                onUpload={() => {
+                  setResume(undefined);
+                  input.current?.click();
+                }}
+                onNewFolder={() => setEdit({ operation: "create", value: "" })}
+              />
               {showColdSkeleton ? (
                 <div
                   role="status"
                   aria-label="Loading files"
                   data-testid="files-cold-skeleton"
-                  className="overflow-hidden rounded-xl border border-border/60"
+                  className="overflow-hidden rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)]"
                 >
-                  <span className="sr-only">Opening Files…</span>
+                  <span className="sr-only">Opening Files</span>
                   {slowColdLoad ? (
                     <div className="flex items-center justify-between gap-3 border-b border-border/50 px-3.5 py-2.5 text-xs text-muted-foreground">
-                      <span>Still loading your files...</span>
+                      <span>Still loading your files</span>
                       <Button
                         type="button"
                         variant="ghost"
@@ -1068,72 +1079,21 @@ export function FilesWorkspace({
                       </Button>
                     </div>
                   ) : null}
-                  <div className="divide-y divide-border/50">
+                  <div className="divide-y divide-[color:var(--app-separator)]">
                     {[0, 1, 2].map((row) => (
-                      <div
-                        key={row}
-                        className="grid h-11 grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-3 px-3.5 sm:grid-cols-[minmax(0,1fr)_6.5rem_7.5rem_4.5rem]"
-                      >
+                      <div key={row} className="flex h-[60px] items-center gap-3 px-4">
+                        <div className="size-9 shrink-0 rounded-xl bg-foreground/[0.045]" />
                         <div className="h-3.5 w-40 animate-pulse rounded bg-muted/70 motion-reduce:animate-none" />
-                        <div className="hidden h-3 w-14 animate-pulse rounded bg-muted/60 motion-reduce:animate-none sm:block" />
-                        <div className="hidden h-3 w-20 animate-pulse rounded bg-muted/60 motion-reduce:animate-none sm:block" />
-                        <div className="ml-auto h-3 w-10 animate-pulse rounded bg-muted/60 motion-reduce:animate-none" />
                       </div>
                     ))}
                   </div>
                 </div>
               ) : null}
-              {inWikiFolder ? (
-                <div
-                  className="min-w-0"
-                  aria-label="Personal wiki folder"
-                  data-testid="files-personal-wiki-view"
-                >
-                  {memoryFormat === null && vaultUnlocked ? (
-                    <p role="status" className="px-1 text-xs text-muted-foreground">Opening Personal wiki…</p>
-                  ) : memoryFormat === "v2" ? (
-                  <MemoryPagesPanel
-                    key={`memory-inline:${userId}`}
-                    ownerId={userId ?? undefined}
-                    initialPage={selectedWikiPageFromSearch ?? routeDoc ?? routePage}
-                    onInitialSelectionConsumed={() => {
-                      if (selectedWikiPageFromSearch) setSelectedWikiPageFromSearch(null);
-                      if (routeDoc || routePage) onInitialSelectionConsumed?.();
-                    }}
-                  />
-                  ) : (
-                  <PersonalWikiPanel
-                    key={`wiki-inline:${userId}`}
-                    ownerId={userId ?? undefined}
-                    busy={busy || Boolean(edit)}
-                    unavailable={!available || Boolean(message)}
-                    act={act}
-                    initialDocId={routeDoc}
-                    initialPageId={selectedWikiPageFromSearch ?? routePage}
-                    onInitialSelectionConsumed={() => {
-                      if (selectedWikiPageFromSearch) {
-                        setSelectedWikiPageFromSearch(null);
-                      }
-                      if (routeDoc || routePage) {
-                        onInitialSelectionConsumed?.();
-                      }
-                    }}
-                  />
-                  )}
-                </div>
-              ) : (
+              {showColdSkeleton ? null : (
               <div
                 className="divide-y divide-[color:var(--app-separator)] overflow-hidden rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)]"
                 aria-label={trash ? "Trash" : "Files and folders"}
               >
-                <div
-                  aria-hidden="true"
-                  className="hidden sm:grid sm:grid-cols-[minmax(0,1fr)_6.5rem_5.75rem] items-center gap-3 bg-foreground/[0.025] px-4 py-2.5 text-[11.5px] font-semibold uppercase tracking-[0.04em] text-muted-foreground"
-                >
-                  <span className="min-w-0">Name</span>
-                  <span className="text-right">Type / Size</span>
-                  <span className="text-right">Actions</span>
-                </div>
                 {edit?.operation === "create" ? (
                   <FilesFolderDraft
                     value={edit.value}
@@ -1150,7 +1110,7 @@ export function FilesWorkspace({
                 />
                 {wikiSearchHits.length > 0 ? (
                   <div className="bg-foreground/[0.015]" data-testid="files-wiki-search-hits">
-                    <div className="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground sm:px-4">
+                    <div className="px-4 pb-1 pt-3 text-one-caption font-semibold text-muted-foreground">
                       Personal wiki matches
                     </div>
                     {canToggleWiki && (showAllWiki ? (
@@ -1182,27 +1142,27 @@ export function FilesWorkspace({
                       <button
                         key={`wiki-hit:${page.pageId}`}
                         type="button"
-                        className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-foreground/[0.03] sm:px-4"
+                        className="flex min-h-[60px] w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-foreground/[0.03]"
                         onClick={() => {
                           setSelectedWikiPageFromSearch(page.pageId);
                           setQuery("");
                           setFolders([...WIKI_FOLDERS]);
                         }}
                       >
-                        <span className="flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
                           <BookOpen className="size-4" aria-hidden="true" />
                         </span>
                         <span className="min-w-0 flex-1">
                           <span
                             data-one-type-role="label"
-                            className="block truncate text-one-label font-medium text-foreground"
+                            className="block break-words text-one-label font-medium text-foreground"
                           >
                             {page.title}
                           </span>
                           {page.tldr ? (
                             <span
                               data-one-type-role="caption"
-                              className="block truncate text-one-caption text-muted-foreground"
+                              className="block break-words text-one-caption text-muted-foreground"
                             >
                               {page.tldr}
                             </span>
@@ -1299,15 +1259,17 @@ export function FilesWorkspace({
                   );
                 })}
                 {trash && !loading && !message ? (
-                  <FilesEmptyTrash
-                    entries={visibleEntries}
-                    busy={busy}
-                    act={act}
-                    signal={work.current.signal}
-                  />
+                  <div className="px-3 py-2.5 empty:hidden">
+                    <FilesEmptyTrash
+                      entries={visibleEntries}
+                      busy={busy}
+                      act={act}
+                      signal={work.current.signal}
+                    />
+                  </div>
                 ) : null}
-                {!visibleEntries.length && !wikiSearchHits.length && !contentHits.length && !message && !loading ? (
-                  <p className="p-6 text-one-body text-muted-foreground">
+                {!visibleEntries.length && !wikiSearchHits.length && !contentHits.length && !message && !loading && !inWikiFolder ? (
+                  <p className="px-4 py-5 text-one-label text-muted-foreground">
                     {query
                       ? "No matching files or wiki notes found."
                       : trash
@@ -1317,10 +1279,76 @@ export function FilesWorkspace({
                 ) : null}
               </div>
               )}
+              {cursor && trimmedQuery ? (
+                <Button
+                  variant="outline"
+                  disabled={busy || Boolean(edit) || more === "loading"}
+                  onClick={loadMore}
+                >
+                  Show more
+                </Button>
+              ) : (
+                <LongListEnd
+                  shown={entries.length}
+                  hasMore={Boolean(cursor) && !inWikiFolder}
+                  onMore={loadMore}
+                  loading={more === "loading" || busy || Boolean(edit)}
+                  error={more === "failed" ? "More files could not be loaded." : null}
+                />
+              )}
+            {message && filesActivationAvailable ? (
+              <FilesActivationPanel
+                disabled={busy}
+                onScheduled={() => void load().catch(() => undefined)}
+              />
+            ) : null}
+              </div>
+              <div>
+              {inWikiFolder ? (
+                <div
+                  className="min-w-0"
+                  aria-label="Personal wiki folder"
+                  data-testid="files-personal-wiki-view"
+                >
+                  {memoryFormat === null && vaultUnlocked ? (
+                    <p role="status" className="px-1 text-xs text-muted-foreground">Opening Personal wiki</p>
+                  ) : memoryFormat === "v2" ? (
+                  <MemoryPagesPanel
+                    key={`memory-inline:${userId}`}
+                    ownerId={userId ?? undefined}
+                    initialPage={selectedWikiPageFromSearch ?? routeDoc ?? routePage}
+                    onInitialSelectionConsumed={() => {
+                      if (selectedWikiPageFromSearch) setSelectedWikiPageFromSearch(null);
+                      if (routeDoc || routePage) onInitialSelectionConsumed?.();
+                    }}
+                  />
+                  ) : (
+                  <PersonalWikiPanel
+                    key={`wiki-inline:${userId}`}
+                    ownerId={userId ?? undefined}
+                    busy={busy || Boolean(edit)}
+                    unavailable={!available || Boolean(message)}
+                    act={act}
+                    initialDocId={routeDoc}
+                    initialPageId={selectedWikiPageFromSearch ?? routePage}
+                    onInitialSelectionConsumed={() => {
+                      if (selectedWikiPageFromSearch) {
+                        setSelectedWikiPageFromSearch(null);
+                      }
+                      if (routeDoc || routePage) {
+                        onInitialSelectionConsumed?.();
+                      }
+                    }}
+                  />
+                  )}
+                </div>
+              ) : null}
+              </div>
+              </SwipeViews>
               {selectMode && selectedIds.size > 0 && !inWikiFolder ? (
                 <div
                   data-testid="files-bulk-action-bar"
-                  className="sticky bottom-[calc(var(--app-bottom-content-clearance,8rem)+0.5rem)] z-20 flex items-center justify-between gap-3 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-4 py-2.5 shadow-[0_8px_24px_-8px_rgba(15,23,42,0.16)]"
+                  className="-mt-[4.5rem] sticky bottom-2 z-20 flex items-center justify-between gap-3 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-4 py-2.5 shadow-[0_8px_24px_-8px_rgba(15,23,42,0.16)]"
                 >
                   <span className="text-one-label font-semibold tabular-nums text-foreground">
                     {selectedIds.size} selected
@@ -1368,24 +1396,7 @@ export function FilesWorkspace({
                   </div>
                 </div>
               ) : null}
-              {cursor ? (
-                <Button
-                  variant="outline"
-                  disabled={busy || Boolean(edit)}
-                  onClick={() =>
-                    void act(() => load(cursor), "More files loaded", false)
-                  }
-                >
-                  Load more
-                </Button>
-              ) : null}
             </section>
-            {message && filesActivationAvailable ? (
-              <FilesActivationPanel
-                disabled={busy}
-                onScheduled={() => void load().catch(() => undefined)}
-              />
-            ) : null}
           </div>
         )}
         <FilesMoveDialog

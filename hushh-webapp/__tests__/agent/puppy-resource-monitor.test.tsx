@@ -289,6 +289,6 @@ describe("PuppyResourceMonitor", () => {
 
     // Opened before the first reading landed. Still calm, still no numbers.
     show(null);
-    expect(screen.getByText("Reading this machine…")).toBeInTheDocument();
+    expect(screen.getByText("Reading this machine")).toBeInTheDocument();
   });
 });

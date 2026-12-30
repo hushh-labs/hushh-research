@@ -447,7 +447,7 @@ function CirclesDetail({ result }: { result: ToolResultPublic }) {
             key={`${name}:${index}`}
             className="flex min-h-8 items-center justify-between gap-3"
           >
-            <span className="min-w-0 truncate text-[13px] font-medium text-[color:var(--app-label)]">
+            <span className="min-w-0 break-words text-[13px] font-medium text-[color:var(--app-label)]">
               {name}
             </span>
             {detail ? (
@@ -572,7 +572,7 @@ function LinksDetail({ result }: { result: ToolResultPublic }) {
             key={`link:${index}`}
             className="flex min-h-8 items-center justify-between gap-3"
           >
-            <span className="min-w-0 flex-1 truncate text-[13px] text-[color:var(--app-label)]">
+            <span className="min-w-0 flex-1 break-words text-[13px] text-[color:var(--app-label)]">
               {url ?? "Public link"}
             </span>
             <span
@@ -1254,12 +1254,12 @@ function MailDetail({
                           {position}.
                         </span>
                       ) : null}
-                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[color:var(--app-label)]">
+                      <span className="min-w-0 flex-1 break-words text-[13px] font-medium text-[color:var(--app-label)]">
                         {subject ?? "No subject"}
                       </span>
                     </div>
                     {byline ? (
-                      <span className="truncate text-[12px] text-[color:var(--app-secondary-label)]">
+                      <span className="break-words text-[12px] text-[color:var(--app-secondary-label)]">
                         {byline}
                       </span>
                     ) : null}
@@ -1267,7 +1267,7 @@ function MailDetail({
                       <span
                         className={cn(
                           "text-[13px] leading-[1.35] text-[color:var(--app-label)]",
-                          isDrafts && "truncate",
+                          isDrafts && "break-words",
                         )}
                       >
                         {gist}
@@ -1475,12 +1475,12 @@ function ScheduledMailDetail({ result }: { result: ToolResultPublic }) {
                   {position}.
                 </span>
               ) : null}
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[color:var(--app-label)]">
+              <span className="min-w-0 flex-1 break-words text-[13px] font-medium text-[color:var(--app-label)]">
                 {text(row.subject) ?? "No subject"}
               </span>
             </div>
             {byline ? (
-              <span className="truncate text-[12px] text-[color:var(--app-secondary-label)]">
+              <span className="break-words text-[12px] text-[color:var(--app-secondary-label)]">
                 {byline}
               </span>
             ) : null}
@@ -1797,7 +1797,7 @@ export function ToolResultCard({
   const dispatchHeadline =
     tone === "neutral" &&
     NAVIGATION_DISPATCH_STATUSES.has(String(result.status || "").trim())
-      ? "Opening…"
+      ? "Opening"
       : null;
   const headline =
     family === "sos"

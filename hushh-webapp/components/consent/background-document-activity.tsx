@@ -50,7 +50,7 @@ export function BackgroundDocumentActivity({ session, requestId }: { session: Do
         <HelperText>{new Date(event.createdAt).toLocaleString()}{event.country ? ` · Approximate country: ${event.country}` : ""}</HelperText>
       </div>)}
       {shown?.items.length === 0 ? <HelperText>No activity yet.</HelperText> : null}
-      <HelperText role={error ? "alert" : busy ? "status" : undefined} aria-hidden={!busy && !error}>{error ? "Activity unavailable. Try again." : busy ? "Loading activity…" : " "}</HelperText>
+      <HelperText role={error ? "alert" : busy ? "status" : undefined} aria-hidden={!busy && !error}>{error ? "Activity unavailable. Try again." : busy ? "Loading activity" : " "}</HelperText>
       <Button data-voice-control-id="document-copy-refresh-activity" size="compact" variant="none" disabled={busy} onClick={() => setRevision(value => value + 1)}>Refresh activity</Button>
       {shown?.nextCursor ? <Button data-voice-control-id="document-copy-more-activity" size="compact" variant="none" disabled={busy} onClick={() => { if (active.current) void read(active.current, shown.nextCursor!); }}>More activity</Button> : null}
     </div> : null}

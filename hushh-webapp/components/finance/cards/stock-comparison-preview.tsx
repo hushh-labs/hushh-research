@@ -233,7 +233,7 @@ export function StockComparisonPreview({
           {loading ? (
             <div className="flex items-center gap-2 px-1 py-1 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
-              Loading stock preview...
+              Loading stock preview
             </div>
           ) : null}
 
@@ -393,7 +393,7 @@ export function StockComparisonPreview({
                 onClick={onStartDebate}
                 disabled={loading || starting}
               >
-                {starting ? "Preparing analysis..." : "Start full analysis"}
+                {starting ? "Preparing analysis" : "Start full analysis"}
               </Button>
             </div>
           ) : null}

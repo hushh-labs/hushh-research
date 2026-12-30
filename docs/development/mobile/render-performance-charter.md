@@ -136,9 +136,9 @@ restyle. The first long task in a trace is the recording starting.
 **Leaving and coming back.** A screen that slides away keeps its own header
 height and top space until it is gone, or its content jumps. The way back uses
 the same spring as the way in. A screen seen before opens on its last saved
-copy and refreshes behind it, with one loading sign: the edge of the title on
-Chat, Dashboard, Connect and Feed, the thin line at the top everywhere else. A
-saved copy only paints. It never answers a permission, a balance or free time,
+copy and refreshes behind it. One sign shows, and only when newer data really
+arrives: the edge of the header on Chat with One, the thin line at the very top
+everywhere else. A saved copy only paints. It never answers a permission, a balance or free time,
 and it never enables a button.
 
 Load-bearing settings this program never touches: the Keyboard

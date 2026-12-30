@@ -18,7 +18,7 @@ import {
   releaseSurfaceSpring,
   surfaceSpringRunning,
 } from "@hushh/morphy/physics/gesture-frame";
-import { renderedDrawerOffset } from "./drawer-motion";
+import { landSidePaneClosed, renderedDrawerOffset } from "./drawer-motion";
 
 type PullMode = "drawer" | "subscreen";
 type Pull = {
@@ -199,6 +199,8 @@ export function ProfilePaneDrag({
       if (retainOpen && owner.current.open) {
         panel.dataset.profilePull = "settled"; scrim.dataset.profilePull = "settled";
       } else {
+        // Only a pull or its spring moved the pane; a CSS exit must finish itself.
+        if (["drag", "spring"].includes(panel.dataset.profilePull ?? "")) landSidePaneClosed(panel, scrim);
         panel.removeAttribute("data-profile-pull"); scrim.removeAttribute("data-profile-pull");
       }
       for (const property of ["transform", "transition", "transition-duration", "transition-timing-function", "will-change", "--profile-pull-x"]) panel.style.removeProperty(property);

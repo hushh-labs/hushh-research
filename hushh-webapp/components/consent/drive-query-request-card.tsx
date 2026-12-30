@@ -368,14 +368,14 @@ function UnlockedDriveQueryCard({
         : "Your question";
   const statusLine =
     phase === "loading" && !view
-      ? "Loading…"
+      ? "Loading"
       : !view
         ? null
         : incoming
           ? phase === "allowing" || view.status === "running"
-            ? "Searching your Drive…"
+            ? "Searching your Drive"
             : phase === "denying"
-              ? "Declining…"
+              ? "Declining"
               : expired
                 ? "This question expired."
                 : view.status === "answered"
@@ -386,7 +386,7 @@ function UnlockedDriveQueryCard({
                       ? `${name ?? "They"} cancelled this question.`
                       : null
           : phase === "cancelling"
-            ? "Cancelling…"
+            ? "Cancelling"
             : view.status === "cancelled"
               ? "Cancelled"
               : view.status === "running"
@@ -522,7 +522,7 @@ function UnlockedDriveQueryCard({
             onClick={shareFiles}
           >
             {phase === "sharing"
-              ? "Sharing…"
+              ? "Sharing"
               : selectedRefs.length === 1
                 ? "Share 1 file"
                 : `Share ${selectedRefs.length} files`}

@@ -215,7 +215,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const busyMeetings = meetings.filter(event => isBusyMeeting(event));
   const bannerMeetings = busyMeetings.length ? busyMeetings : meetings;
   const upNextText = nextMeetingLine(bannerMeetings.map(event => eventInterval(event)!.start), { now, today: date === today, zone })
-    ?? (complete ? "All day open" : !confirmed && !error ? "Checking schedule…" : "Availability incomplete");
+    ?? (complete ? "All day open" : !confirmed && !error ? "Checking schedule" : "Availability incomplete");
   const [picking, setPicking] = useState(false);
   const incomplete = scoped.filter(account => account.status !== "complete");
   const selectedTopic = topic.key === props.briefKey ? topic.topic : "";
@@ -278,7 +278,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   ) : weekCount === null ? "Meetings" : weekCount === 0 ? "No meetings" : `${weekCount} ${weekCount === 1 ? "meeting" : "meetings"}`;
   const liveMeetings = meetings.filter(event => meetingPhase(event, now) === "live");
   const live = liveMeetings.length;
-  const detailText = !board ? "Checking schedule…" : live ? `${live} in progress` : upNextText;
+  const detailText = !board ? "Checking schedule" : live ? `${live} in progress` : upNextText;
   const target = liveMeetings[0] ?? bannerMeetings.find(event => date !== today || eventInterval(event)!.start > now);
   const scheduleBannerDetail = target && confirmed && board?.date === date && !error ? (
     <button type="button" className={styles.meetingLink} aria-haspopup="dialog"

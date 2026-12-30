@@ -164,12 +164,12 @@ export function agentUpdateApprovalToast(deploymentTarget: unknown): {
 } {
   return ownerCloudProvider(deploymentTarget) === "azure"
     ? {
-        loading: "Opening Microsoft sign-in…",
+        loading: "Opening Microsoft sign-in",
         success: "Continue in Microsoft sign-in.",
         error: azureUpdateApprovalErrorMessage,
       }
     : {
-        loading: "Scheduling your update…",
+        loading: "Scheduling your update",
         success: "Update scheduled.",
         error: "We couldn’t complete that request. Try again.",
       };

@@ -31,6 +31,12 @@ const DEFAULT_STATE: TopShellTabSwipeState = Object.freeze({
 });
 
 const states = new Map<string, TopShellTabSwipeState>();
+/**
+ * What React reads. It stands still while a pager moves: React compares it after drawing a page in
+ * pieces, and a value that moved on by itself made it draw the whole page again in one piece, in
+ * the middle of the slide.
+ */
+const published = new Map<string, TopShellTabSwipeState>();
 const listeners = new Map<string, Set<() => void>>();
 const pagers = new Map<string, number>();
 const TOP_SHELL_TAB_SELECTION_EVENT = "hushh:top-shell-tab-selection";
@@ -77,18 +83,10 @@ export function setTopShellTabSwipeState(
   // Pager frames update a CSS property, not the React tree. Consumers only
   // rerender when ownership changes hands, so they can toggle transition
   // policy once per gesture instead of once per frame.
-  if (current && current.pagerOwned === next.pagerOwned) {
-    states.set(tabSetId, next);
-    return;
-  }
-  if (
-    current &&
-    Math.abs(current.position - next.position) < 0.001 &&
-    current.pagerOwned === next.pagerOwned
-  ) {
-    return;
-  }
   states.set(tabSetId, next);
+  if (current?.pagerOwned && pagerOwned) return;
+  published.set(tabSetId, next);
+  if (current?.pagerOwned === pagerOwned) return;
   listeners.get(tabSetId)?.forEach((listener) => listener());
 }
 
@@ -170,7 +168,7 @@ function subscribe(tabSetId: string, listener: () => void): () => void {
 }
 
 function readState(tabSetId: string): TopShellTabSwipeState {
-  return states.get(tabSetId) ?? DEFAULT_STATE;
+  return published.get(tabSetId) ?? DEFAULT_STATE;
 }
 
 /** Shared visual state between a controlled workspace pager and its top tabs. */

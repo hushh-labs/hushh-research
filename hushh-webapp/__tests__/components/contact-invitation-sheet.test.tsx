@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ContactInvitationSheet as InvitationSheet } from "@/components/connections/contact-invitation-sheet";
+import { OnboardingOptionSheet } from "@/components/one-location/onboarding/onboarding-option-sheet";
 import { useInvitationQueue } from "@/lib/contacts/use-invitation-queue";
 import type { ContactInvitationController } from "@/lib/contacts/use-contact-invitations";
 import type { InviteCandidate } from "@/lib/contacts/invitation-candidates";
@@ -90,6 +91,28 @@ beforeEach(() => {
 });
 
 describe("contact invitation batches", () => {
+  it("keeps both contact sheets above the keyboard at phone and tablet widths", async () => {
+    const { rerender } = render(
+      <ContactInvitationSheet
+        controller={controller([person("1")])}
+        onFinish={vi.fn()}
+      />,
+    );
+    const expectKeyboardOffset = async () => {
+      expect(await screen.findByRole("dialog")).toHaveClass(
+        "bottom-[var(--kb-height,0px)]",
+        "sm:bottom-[max(1.5rem,var(--kb-height,0px))]",
+      );
+    };
+    await expectKeyboardOffset();
+    rerender(
+      <OnboardingOptionSheet open title="Find contacts" onClose={vi.fn()}>
+        <input aria-label="Search contacts" />
+      </OnboardingOptionSheet>,
+    );
+    await expectKeyboardOffset();
+  });
+
   it("manually selects at most 15, deduplicates, preserves selection through search and production Back", async () => {
     const { dismissTopmostOverlay } = await import(
       "@/lib/navigation/back-layers"

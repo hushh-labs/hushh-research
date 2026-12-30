@@ -126,18 +126,18 @@ function TransactionRow({ transaction }: TransactionRowProps) {
   const isGain = hasGainLoss && transaction.realized_gain_loss! >= 0;
   
   return (
-    <div className="flex items-center justify-between p-3 hover:bg-muted/30 transition-colors">
-      <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-2 p-3 hover:bg-muted/30 transition-colors">
+      <div className="flex min-w-0 items-center gap-3">
         <TransactionIcon type={transaction.type} />
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="font-medium text-sm">{transaction.symbol}</span>
+            <span className="min-w-0 break-words font-medium text-sm">{transaction.symbol}</span>
             <span className="text-xs text-muted-foreground uppercase">
               {transaction.type}
             </span>
           </div>
-          <p className="text-xs text-muted-foreground truncate">
-            {date && formatDate(date)}
+          <p className="text-xs text-muted-foreground">
+            {date && <span className="whitespace-nowrap">{formatDate(date)}</span>}
             {transaction.quantity && transaction.price && (
               <span className="ml-1">
                 • {transaction.quantity.toLocaleString()} @ {formatCurrency(transaction.price)}
@@ -147,7 +147,7 @@ function TransactionRow({ transaction }: TransactionRowProps) {
         </div>
       </div>
       
-      <div className="text-right shrink-0">
+      <div className="ml-auto shrink-0 whitespace-nowrap text-right">
         <p className={cn(
           "font-medium text-sm",
           isSell || isDividend ? "text-emerald-500" : ""

@@ -218,7 +218,7 @@ export function ConsentPendingRequestRow({
       title={counterpart}
       description={
         <span className="flex flex-col gap-0.5">
-          <span className="line-clamp-2">
+          <span className="break-words">
             <span>{summary}</span>
             {subtitle ? (
               <>

@@ -122,7 +122,7 @@ export function useLivingConnections({
             kind: starter.kind,
           });
     void morphyToast.promise(operation, { className: connectTypography.toast,
-      loading: `Preparing ${starter.name}…`,
+      loading: `Preparing ${starter.name}`,
       success: () =>
         isCurrent()
           ? `${starter.name} is ready. Add your people next.`

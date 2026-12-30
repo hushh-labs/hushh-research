@@ -118,7 +118,7 @@ export function DirectMessageCardRequestDialog({ open, onOpenChange, peerPersonR
       </IllustratedRequestBody>
       <IllustratedRequestActions>
         <FlowActionGroup secondary={<Button ref={cancelButtonRef} type="button" variant="none" effect="fade" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>}
-          primary={<Button type="button" variant="blue-gradient" effect="fill" disabled={!unlocked || busy || alreadyPending} onClick={() => void send()}>{busy ? "Sending…" : "Send request"}</Button>} />
+          primary={<Button type="button" variant="blue-gradient" effect="fill" disabled={!unlocked || busy || alreadyPending} onClick={() => void send()}>{busy ? <span role="status">Sending</span> : "Send request"}</Button>} />
       </IllustratedRequestActions>
     </IllustratedRequestContent>
   </Dialog>;

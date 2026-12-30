@@ -396,12 +396,12 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     const status = (() => {
       if (statuses[connector] === 'unavailable') return 'Your agent could not verify this connection';
       if (isCalendar && check === undefined && (detail || !activeDetailConnector) &&
-          (statuses.calendar === 'needs_reauth' || (primaryConnected && !readable.calendar))) return 'Checking accounts…';
+          (statuses.calendar === 'needs_reauth' || (primaryConnected && !readable.calendar))) return 'Checking accounts';
       if (lapsed.length && !missingCheck) return working.length
         ? `Connected · ${lapsedAccountsNote(lapsed.map(account => account.email))}` : RECONNECT_NEEDED;
       if (statuses[connector] === 'needs_reauth' && !working.length) return RECONNECT_NEEDED;
-      if (!primaryConnected && !working.length) return statuses[connector] ? 'Not connected' : 'Checking connection…';
-      if (detail && check === undefined) return 'Checking accounts…';
+      if (!primaryConnected && !working.length) return statuses[connector] ? 'Not connected' : 'Checking connection';
+      if (detail && check === undefined) return 'Checking accounts';
       // A failed list only blocks a claim about changes; the summary still proves read-only access.
       const summaryIsEnough = isCalendar && !detail && !managed.calendar;
       if ((check === null && !summaryIsEnough) || (missingCheck && providerAccounts.length)) return 'Could not verify accounts. Refresh to try again.';
@@ -412,7 +412,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (connector !== 'gmail' && connector !== 'calendar') return accountLead || 'Connected to Agent One';
       if (connector === "calendar" && managed.calendar && !calendarAccess) {
         // Another connector's detail keeps the catalog but defers Calendar inventory.
-        return activeDetailConnector ? "Connected" : "Checking accounts…";
+        return activeDetailConnector ? "Connected" : "Checking accounts";
       }
       const changesAllowed = isCalendar ? calendarAccess?.manage ?? working.some(account => account.capabilities.manage)
         : managed[connector] && (!primary || primary.capabilities.manage);
@@ -484,7 +484,6 @@ function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAcces
               leading={<ConnectorVectorGlyph id={connector} variant="profile" />}
               title={LABELS[connector]}
               description={rowDescription}
-              textOverflow={showAccessDetails ? undefined : 'truncate'}
               onClick={() => onSelectConnector(connector)}
               chevron
             />
@@ -496,19 +495,18 @@ function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAcces
             testId={`private-connector-row-${connector}`}
             leading={<ConnectorVectorGlyph id={connector} variant="profile" />}
             title={LABELS[connector]}
-            textOverflow={showAccessDetails ? undefined : 'truncate'}
             description={rowDescription}
             trailing={
               <div className="flex items-center gap-2" onClick={event => event.stopPropagation()}>
                 {allowChanges && <Button variant="outline" size="row" data-connector-action="primary" disabled={!enabled || busy !== null} onClick={() => void run(connector, false)}>Allow changes</Button>}
                 {canUpgrade && !allowChanges && (
                   <Button variant="outline" size="row" data-connector-action="primary" disabled={!enabled || busy !== null} onClick={() => void run(connector, false)}>
-                    {busy === connector ? 'Working…' : 'Reconnect'}
+                    {busy === connector ? 'Working' : 'Reconnect'}
                   </Button>
                 )}
                 {((!connected && canConnect) || canDisconnect) && <Button variant="outline" size="row" data-connector-action={connected ? 'destructive' : 'secondary'} disabled={!enabled || busy !== null}
                   onClick={() => void run(connector, connected)}>
-                  {busy === connector ? 'Working…' : connected ? 'Disconnect' : status === RECONNECT_NEEDED ? 'Reconnect' : 'Connect'}
+                  {busy === connector ? 'Working' : connected ? 'Disconnect' : status === RECONNECT_NEEDED ? 'Reconnect' : 'Connect'}
                 </Button>}
               </div>
             }

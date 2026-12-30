@@ -47,6 +47,49 @@ final class HushhMainFrameNavigationDelegate: NSObject, WKNavigationDelegate {
     }
 }
 
+/// Keeps the Capacitor WKWebView behaving like a native app shell rather than
+/// Safari: disables link/image Peek & Pop previews, browser history edge-swipes,
+/// and automatic phone/address/date data-detector linkification.
+enum HushhNativeWebViewInteractionPolicy {
+    static func apply(to configuration: WKWebViewConfiguration) {
+        configuration.dataDetectorTypes = []
+    }
+
+    static func apply(to webView: WKWebView) {
+        webView.allowsLinkPreview = false
+        webView.allowsBackForwardNavigationGestures = false
+    }
+}
+
+/// Suppresses WKWebView's built-in browser element context menus (link previews,
+/// "Open Link", "Add to Reading List", "Save to Photos") while forwarding every
+/// other WKUIDelegate call (JS alert/confirm/prompt, CapacitorCookies sync bridge,
+/// and window.open) to Capacitor's original handler.
+final class HushhNativeUIDelegateForwarder: NSObject, WKUIDelegate {
+    private weak var target: WKUIDelegate?
+
+    init(target: WKUIDelegate?) {
+        self.target = target
+    }
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || target?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        if target?.responds(to: selector) == true { return target }
+        return super.forwardingTarget(for: selector)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
+        completionHandler: @escaping (UIContextMenuConfiguration?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 struct HushhNativeRouter: Router {
     private static let nativeStaticPersonProfileRef = "00000000-0000-4000-8000-000000000001"
     private static let personProfileRoutePrefix = "/people/"
@@ -307,6 +350,7 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
     private static let launchCoverSafetyTimeout: TimeInterval = 4
     private static let launchCoverFadeDuration: TimeInterval = 0.12
     private var navigationDelegateForwarder: HushhMainFrameNavigationDelegate?
+    private var uiDelegateForwarder: HushhNativeUIDelegateForwarder?
     private var committedDocumentReadGeneration: UInt64 = 0
     private(set) var committedNativeDocumentId: String?
     private(set) var documentAuthorityState: HushhNativeDocumentAuthorityState = .pending
@@ -327,6 +371,7 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
         // without deadlocking iOS half-duplex capture when greeting audio starts.
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        HushhNativeWebViewInteractionPolicy.apply(to: config)
         return config
     }
 
@@ -400,7 +445,9 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
         } else {
             effectiveConfiguration = configuration
         }
-        return super.webView(with: frame, configuration: effectiveConfiguration)
+        let createdWebView = super.webView(with: frame, configuration: effectiveConfiguration)
+        HushhNativeWebViewInteractionPolicy.apply(to: createdWebView)
+        return createdWebView
     }
 
     private func rendererBootstrap() -> WKUserScript {
@@ -553,6 +600,9 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
             }
             navigationDelegateForwarder = forwarder
             webView.navigationDelegate = forwarder
+            let uiForwarder = HushhNativeUIDelegateForwarder(target: webView.uiDelegate)
+            uiDelegateForwarder = uiForwarder
+            webView.uiDelegate = uiForwarder
             installLaunchCover(over: webView)
             safeAreaObservation = webView.observe(\.isLoading, options: [.new]) { [weak self] webView, _ in
                 guard !webView.isLoading else { return }
@@ -585,6 +635,9 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
             // drag the fixed chat overlay under the status bar / keyboard. All
             // app scrolling is done by inner overflow-y containers.
             webView.scrollView.isScrollEnabled = false
+            // Mirror ios.allowsLinkPreview=false in capacitor.config.ts directly on
+            // the WKWebView so link/image long-presses never show Safari previews.
+            HushhNativeWebViewInteractionPolicy.apply(to: webView)
             webView.accessibilityIdentifier = "native-webview"
             print("🔧 [MyViewController] WebView bounce + native scroll disabled for stable fixed-overlay layout")
 

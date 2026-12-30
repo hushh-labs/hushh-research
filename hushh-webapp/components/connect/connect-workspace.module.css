@@ -247,17 +247,14 @@
   color: var(--foreground);
   overflow-wrap: anywhere;
 }
-.circleOpen small {
+.circleOpen small { white-space: normal; overflow-wrap: break-word;
   display: block;
   margin-top: 2px;
   color: #8A8A93;
   font-size: 13px;
   font-weight: 400;
   line-height: 18px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  }
 :global(.dark) .circleOpen small {
   color: var(--app-secondary-label);
 }

@@ -222,7 +222,7 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
                 <span>{meta?.stageLabel ?? "Processing your portfolio. You can keep using the app."}</span>
               </p>
               {meta?.fileName ? (
-                <p className="truncate pl-6 text-xs text-muted-foreground">{meta.fileName}</p>
+                <p className="break-words pl-6 text-xs text-muted-foreground">{meta.fileName}</p>
               ) : null}
             </div>
             {userId ? (
@@ -381,7 +381,7 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
                 ) : (
                   <Building2 aria-hidden="true" className="size-4 shrink-0" />
                 )}
-                <span>{isPlaidBusy ? "Opening Plaid…" : "Link via Plaid"}</span>
+                <span>{isPlaidBusy ? "Opening Plaid" : "Link via Plaid"}</span>
               </Button>
             </div>
           </div>

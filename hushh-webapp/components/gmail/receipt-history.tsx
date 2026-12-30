@@ -18,7 +18,7 @@ export function ReceiptHistory({ session, getIdToken, allowRead, active, showEmp
   if (!resource.items.length && !resource.refreshing && !resource.error) return showEmpty ? <p role="status">No earlier saved receipts.</p> : null;
   return <section className="space-y-3" aria-label="Earlier saved receipts" data-testid="receipt-history" data-no-auto-fade="true" aria-busy={resource.refreshing}>
     <div className="flex min-h-20 items-center justify-between gap-3">
-      <HelperText as="p" role="status">{resource.refreshing ? "Opening earlier saved receipts…" : resource.error ??
+      <HelperText as="p" role="status">{resource.refreshing ? "Opening earlier saved receipts" : resource.error ??
         "Saved history · original Mail account unverified"}</HelperText>
       {resource.error ? <MailActionButton disabled={resource.refreshing} onClick={() => void open(true)}>Try opening history again</MailActionButton> : null}
     </div>

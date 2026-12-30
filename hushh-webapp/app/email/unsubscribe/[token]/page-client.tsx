@@ -208,7 +208,7 @@ export default function EmailUnsubscribePageClient() {
                     <Mail className="size-5" aria-hidden="true" />
                   </div>
                   <h1 className="font-[family-name:var(--font-app-display)] text-xl font-semibold tracking-tight text-balance sm:text-2xl">
-                    Checking your email link…
+                    Checking your email link
                   </h1>
                   <p className="max-w-xs text-sm leading-6 text-[color:var(--app-secondary-label)] text-pretty">
                     One moment while we load your Hussh One email preference.
@@ -247,7 +247,7 @@ export default function EmailUnsubscribePageClient() {
                       onClick={() => void handleConfirm()}
                     >
                       {status === "submitting"
-                        ? "Updating preference…"
+                        ? "Updating preference"
                         : "Unsubscribe in one click"}
                     </Button>
                     <Button

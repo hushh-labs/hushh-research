@@ -92,5 +92,5 @@ it("keeps flag-off React without native handles and avoids a loading flash", () 
   m.requested = true; m.reason = "inactive"; m.model!.locationLoading = true;
   view.rerender(<NativeLocationMemory />);
   expect(screen.queryByText("React fallback query:")).toBeNull();
-  expect(screen.getByRole("status").textContent).toBe("Opening Location memory…");
+  expect(screen.getByRole("status").textContent).toBe("Opening Location memory");
 });

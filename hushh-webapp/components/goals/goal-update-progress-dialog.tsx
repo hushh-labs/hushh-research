@@ -1,20 +1,21 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
-import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button as ActionButton } from "@/components/ui/button";
 import { HelperText } from "@/components/app-ui/typography";
-import { TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
+import { TaskSurfaceBody, TaskSurfaceFooter } from "@hushh/morphy/ui/task-surfaces";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import type { Goal } from "@/lib/goals/goal-model";
 import { resolveGoalMetrics, resolveGoalVisualType } from "@/lib/goals/goal-presentation";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
+import { GoalFormSheet } from "./goal-form-sheet";
 import { GoalTypeIconBadge } from "./goal-type-icon";
 
 export function GoalUpdateProgressDialog({
+  open,
   goal,
   tasksById,
   saving,
@@ -22,6 +23,8 @@ export function GoalUpdateProgressDialog({
   onSave,
   onClose,
 }: {
+  /** Stays mounted while false so the sheet can slide away. */
+  open: boolean;
   goal: Goal;
   tasksById: ReadonlyMap<string, TodoItem>;
   saving: boolean;
@@ -37,7 +40,7 @@ export function GoalUpdateProgressDialog({
   );
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  useBackLayer(ROUTES.ONE_GOALS, 3, () => {
+  useBackLayer(ROUTES.ONE_GOALS, open ? 3 : 0, () => {
     if (!saving) onClose();
     return true;
   });
@@ -70,72 +73,70 @@ export function GoalUpdateProgressDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
-      <TaskDialogContent
-        size="form"
-        srDescription={`Update progress for ${goal.title}.`}
-        showCloseButton={!saving}
-        className="max-sm:top-auto max-sm:bottom-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:rounded-t-[24px]"
-      >
-        <DialogHeader>
-          <DialogTitle>Update progress</DialogTitle>
-        </DialogHeader>
-        <TaskSurfaceBody>
-          <form noValidate onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-            <div className="flex items-center gap-3 rounded-[16px] border border-border/70 bg-[color:var(--app-neutral-fill)]/35 p-3.5">
-              <GoalTypeIconBadge type={visualType} size="sm" />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-foreground">{goal.title}</p>
-                <p className="text-xs text-[color:var(--app-secondary-label)]">
-                  {metrics.metricLabel}
-                </p>
-              </div>
+    <GoalFormSheet
+      open={open}
+      title="Update progress"
+      description={`Update progress for ${goal.title}.`}
+      busy={saving}
+      onRequestClose={onClose}
+    >
+      <form noValidate onSubmit={(e) => void handleSubmit(e)} className="contents">
+        <TaskSurfaceBody className="space-y-4">
+          <div className="flex items-center gap-3 rounded-[16px] border border-border/70 bg-[color:var(--app-neutral-fill)]/35 p-3.5">
+            <GoalTypeIconBadge type={visualType} size="sm" />
+            <div className="min-w-0 flex-1">
+              <p className="break-words text-sm font-semibold text-foreground">{goal.title}</p>
+              <p className="text-xs text-[color:var(--app-secondary-label)]">
+                {metrics.metricLabel}
+              </p>
             </div>
+          </div>
 
-            <div className="space-y-2">
-              <Label htmlFor={inputId} className="text-sm font-medium text-foreground">
-                {inputLabel}
-              </Label>
-              <Input
-                id={inputId}
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="any"
-                autoFocus
-                disabled={saving}
-                value={rawValue}
-                placeholder="0"
-                aria-invalid={Boolean(validationError)}
-                className="h-10 rounded-[12px] text-base tabular-nums"
-                onChange={(event) => {
-                  setRawValue(event.target.value);
-                  setValidationError(null);
-                }}
-              />
-              {validationError ? (
-                <HelperText role="alert" className="text-destructive">
-                  {validationError}
-                </HelperText>
-              ) : null}
-              {error ? (
-                <HelperText role="alert" className="text-destructive">
-                  {error}
-                </HelperText>
-              ) : null}
-            </div>
-
-            <ActionButton
-              type="submit"
-              size="prominent"
+          <div className="space-y-2">
+            <Label htmlFor={inputId} className="text-sm font-medium text-foreground">
+              {inputLabel}
+            </Label>
+            <Input
+              id={inputId}
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              autoFocus
               disabled={saving}
-              className="w-full justify-center"
-            >
-              {saving ? "Saving…" : "Save"}
-            </ActionButton>
-          </form>
+              value={rawValue}
+              placeholder="0"
+              aria-invalid={Boolean(validationError)}
+              className="h-10 rounded-[12px] text-base tabular-nums"
+              onChange={(event) => {
+                setRawValue(event.target.value);
+                setValidationError(null);
+              }}
+            />
+            {validationError ? (
+              <HelperText role="alert" className="text-destructive">
+                {validationError}
+              </HelperText>
+            ) : null}
+            {error ? (
+              <HelperText role="alert" className="text-destructive">
+                {error}
+              </HelperText>
+            ) : null}
+          </div>
         </TaskSurfaceBody>
-      </TaskDialogContent>
-    </Dialog>
+
+        <TaskSurfaceFooter>
+          <ActionButton
+            type="submit"
+            size="prominent"
+            disabled={saving}
+            className="w-full justify-center"
+          >
+            {saving ? "Saving" : "Save"}
+          </ActionButton>
+        </TaskSurfaceFooter>
+      </form>
+    </GoalFormSheet>
   );
 }

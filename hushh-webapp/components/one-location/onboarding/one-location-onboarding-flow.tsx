@@ -442,7 +442,7 @@ function ContactsScreen({
                     className="flex items-center justify-between gap-3 rounded-2xl border border-[#e4e6e9] bg-white px-4 py-3 dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-primary-surface)]"
                   >
                     <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[15px] font-medium text-[#151b26] dark:text-[color:var(--app-label)]">
-                      <button type="button" data-location-type-role="row-description" className="min-w-0 truncate text-left"
+                      <button type="button" data-location-type-role="row-description" className="min-w-0 break-words text-left"
                         aria-label={`View ${match.displayName}'s profile`}
                         onClick={event => openPersonProfilePreview({ userId: match.userId }, event.currentTarget)}>
                         {match.displayName}
@@ -712,7 +712,7 @@ function ReadyScreen({
           <button type="button" onClick={onBack} disabled={leaving || completing || joinBusy || contactState.kind === "busy" || addingContactIds.length > 0} className={cn(SHELL_ICON_BUTTON_CLASSNAME, "!h-11 !w-11 shrink-0")} aria-label="Go back">
             <ArrowLeft className="h-5 w-5" aria-hidden />
           </button>
-          <h1 ref={headingRef} tabIndex={-1} data-location-type-role="overlay-title" className="min-w-0 flex-1 truncate text-center text-[color:var(--app-label)] outline-none" data-one-ready-title>{LOCATION_ONBOARDING_CIRCLE_TITLE}</h1>
+          <h1 ref={headingRef} tabIndex={-1} data-location-type-role="overlay-title" className="min-w-0 flex-1 break-words text-center text-[color:var(--app-label)] outline-none" data-one-ready-title>{LOCATION_ONBOARDING_CIRCLE_TITLE}</h1>
           <div aria-hidden="true" className="flex shrink-0 items-center justify-end gap-1.5 sm:w-11">
             <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--app-accent)]/40" />
             <span className="h-1.5 w-5 rounded-full bg-[color:var(--app-accent)]" />
@@ -854,7 +854,7 @@ function ReadyScreen({
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
                       <KeyRound className="h-4 w-4" aria-hidden />
                     </span>
-                    <span data-location-type-role="utility-action" className="min-w-0 flex-1 truncate">Join a circle with a code</span>
+                    <span data-location-type-role="utility-action" className="min-w-0 flex-1 break-words">Join a circle with a code</span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                   </button>
                   <OnboardingOptionSheet routeId={routeId} open={activeDisclosure === "join"} onClose={() => onCloseDisclosure("join")} title="Join a circle with a code" busy={joinBusy} centered>
@@ -986,7 +986,7 @@ function ReadyScreen({
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
                       <UserPlus className="h-4 w-4" aria-hidden />
                     </span>
-                    <span data-location-type-role="utility-action" className="min-w-0 flex-1 truncate">Find contacts</span>
+                    <span data-location-type-role="utility-action" className="min-w-0 flex-1 break-words">Find contacts</span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                   </button>
                   <OnboardingOptionSheet routeId={routeId} open={activeDisclosure === "contacts"} onClose={() => onCloseDisclosure("contacts")} title="Find contacts" busy={contactState.kind === "busy" || addingContactIds.length > 0}>

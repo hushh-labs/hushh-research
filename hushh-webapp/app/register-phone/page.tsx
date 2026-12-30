@@ -391,7 +391,7 @@ export function PhoneMandatePageContent() {
   // redirect at the top of this component sends them to /login.
   if (!user) {
     return (
-      <HushhLoader stage="phone" label="Loading phone verification..." />
+      <HushhLoader stage="phone" label="Loading phone verification" />
     );
   }
 
@@ -417,7 +417,7 @@ export function PhoneMandatePageContent() {
   }
 
   if (admission?.userId !== user.uid || admission.status !== "ready") {
-    return <HushhLoader stage="phone" label="Checking phone requirement..." />;
+    return <HushhLoader stage="phone" label="Checking phone requirement" />;
   }
   // No vault gate here, whatever comes next. This page opens nothing private,
   // and every page that does has its own gate. A gate around the form also took
@@ -521,7 +521,7 @@ export function PhoneMandatePageContent() {
 
 export default function RegisterPhonePage() {
   return (
-    <Suspense fallback={<HushhLoader stage="phone" label="Loading phone verification..." />}>
+    <Suspense fallback={<HushhLoader stage="phone" label="Loading phone verification" />}>
       <PhoneMandatePageContent />
     </Suspense>
   );

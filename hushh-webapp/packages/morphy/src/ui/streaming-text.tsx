@@ -74,7 +74,7 @@ export function StreamingTextDisplay({
   textClassName,
   scrollThreshold = 100,
   smoothScroll = true,
-  placeholder = "Waiting for response...",
+  placeholder = "Waiting for response",
   formatAsHuman = false,
   onFormatComplete,
 }: StreamingTextDisplayProps) {

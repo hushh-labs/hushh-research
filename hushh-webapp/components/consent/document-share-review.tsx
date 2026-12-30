@@ -156,23 +156,23 @@ const STATUS_LABELS: Record<string, string> = {
   management_only: "Manage recorded access",
 };
 const ACTIVITY_LABELS: Record<Exclude<Activity, "idle" | "finding_files">, string> = {
-  loading: "Loading request…",
-  sharing: "Sharing…",
-  retrying_share: "Retrying sharing…",
-  allowing: "Allowing…",
-  declining: "Declining…",
-  cancelling: "Cancelling…",
-  restarting: "Starting a new search…",
-  preparing_share: "Preparing review…",
-  preparing_removal: "Preparing removal…",
-  enabling_background: "Enabling background Drive access…",
-  removing: "Removing access…",
+  loading: "Loading request",
+  sharing: "Sharing",
+  retrying_share: "Retrying sharing",
+  allowing: "Allowing",
+  declining: "Declining",
+  cancelling: "Cancelling",
+  restarting: "Starting a new search",
+  preparing_share: "Preparing review",
+  preparing_removal: "Preparing removal",
+  enabling_background: "Enabling background Drive access",
+  removing: "Removing access",
 };
 const STAGE_LABELS: Record<PrepareStage, string> = {
-  starting: "Finding files…",
-  searching: "Searching Drive…",
-  choosing: "Choosing files…",
-  checking: "Checking coverage…",
+  starting: "Finding files",
+  searching: "Searching Drive",
+  choosing: "Choosing files",
+  checking: "Checking coverage",
 };
 const TRUST_DESCRIPTION =
   "Agent One shares any Drive file they request, including future files, without asking. This can happen while you’re away if background preparation is on. You can stop future sharing anytime.";
@@ -1929,7 +1929,7 @@ function UnlockedDocumentReview({
                   })}
                 </SettingsGroup>
               </div>}
-              {searchPageLoading ? <HelperText>Loading files…</HelperText> : null}
+              {searchPageLoading ? <HelperText>Loading files</HelperText> : null}
               {searchPageError ? <div><HelperText role="alert">Couldn&apos;t load files.</HelperText>
                 <Button data-consent-role="compact-action" size="standard" variant="none" data-consent-quiet-action="true" onClick={() => setSearchPageRetry(value => value + 1)}>Try again</Button></div> : null}
               {searchPrevious.length || searchPage?.nextCursor ? (
@@ -2042,7 +2042,7 @@ function UnlockedDocumentReview({
                     trailing={file.openUrl ? <OriginalLink url={file.openUrl} googleEmail={googleEmail} /> : undefined} />)}
                 </SettingsGroup>
               </div>
-              {bulkPageLoading ? <HelperText>Loading files…</HelperText> : null}
+              {bulkPageLoading ? <HelperText>Loading files</HelperText> : null}
               {bulkPageError ? <div><HelperText role="alert">Couldn&apos;t load files.</HelperText>
                 <Button data-consent-role="compact-action" size="standard" variant="none" data-consent-quiet-action="true" onClick={() => setBulkPageRetry(value => value + 1)}>Try again</Button></div> : null}
               {bulkPrevious.length || bulkPage?.nextCursor ? (
@@ -2500,7 +2500,7 @@ function UnlockedDocumentReview({
                   ? "Some access needs review"
                   : `${(delivery.sharedCount ?? 0).toLocaleString()} files shared`}
             description={delivery.accessStopStatus === "pending"
-              ? "Checking Google Drive permissions…"
+              ? "Checking Google Drive permissions"
               : delivery.accessStopStatus === "removed"
                 ? "One's Viewer access was removed."
                 : delivery.accessStopStatus === "needs_attention"

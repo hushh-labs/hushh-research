@@ -7,13 +7,13 @@ import { useEffect, useState } from "react";
 import { AGENT_REFRESH_MESSAGES } from "@/lib/boot/boot-sequence";
 import { isRefreshing, subscribeRefreshing } from "@/lib/progress/refresh-activity";
 
-/** A refresh this short needs no words; the line at the top already shows it. */
-const REFRESH_WORDS_AFTER_MS = 700;
+/** One change needs no words, the rim already shows it. These are for data that keeps arriving. */
+const REFRESH_WORDS_AFTER_MS = 1_800;
 /** Long enough to read once the words are up. */
 const REFRESH_WORDS_MIN_MS = 1_600;
 
 /**
- * One playful line while the chat screen is only being refreshed, or null.
+ * One playful line while newer data keeps arriving in chat, or null.
  * It listens only while `active`, so a hidden chat never redraws for it.
  */
 export function useRefreshLine(active: boolean): string | null {

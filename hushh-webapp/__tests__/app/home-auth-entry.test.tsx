@@ -135,7 +135,7 @@ describe("authenticated root entry", () => {
     mocks.loading = true;
     const container = document.createElement("div");
     container.innerHTML = renderToString(<Home />);
-    expect(container.textContent).toBe(search ? "Preparing welcome…" : "Welcome");
+    expect(container.textContent).toBe(search ? "Preparing welcome" : "Welcome");
 
     mocks.loading = false;
     const onRecoverableError = vi.fn();
@@ -209,7 +209,7 @@ describe("authenticated root entry", () => {
     mocks.search = "";
     render(<Home />);
     expect(screen.getByRole("button", { name: "Welcome" })).toBeInTheDocument();
-    expect(screen.queryByText("Preparing welcome…")).toBeNull();
+    expect(screen.queryByText("Preparing welcome")).toBeNull();
     screen.getByRole("button", { name: "Welcome" }).click();
     expect(mocks.push).toHaveBeenCalledWith("/login");
   });
@@ -221,8 +221,8 @@ describe("authenticated root entry", () => {
     mocks.search = "";
     render(<Home />);
     expect(screen.queryByText("Welcome")).toBeNull();
-    expect(screen.getByText("Opening One…")).toBeInTheDocument();
-    expect(screen.queryByText("Preparing welcome…")).toBeNull();
+    expect(screen.getByText("Opening One")).toBeInTheDocument();
+    expect(screen.queryByText("Preparing welcome")).toBeNull();
   });
 
   it("shows Opening One instead of Preparing welcome while a returning signed-in session loads", () => {
@@ -231,8 +231,8 @@ describe("authenticated root entry", () => {
     mocks.search = "";
     render(<Home />);
     expect(screen.queryByText("Welcome")).toBeNull();
-    expect(screen.getByText("Opening One…")).toBeInTheDocument();
-    expect(screen.queryByText("Preparing welcome…")).toBeNull();
+    expect(screen.getByText("Opening One")).toBeInTheDocument();
+    expect(screen.queryByText("Preparing welcome")).toBeNull();
   });
 
   it("bypasses the guest intro for an already signed-in One invitation", async () => {
@@ -270,7 +270,7 @@ describe("authenticated root entry", () => {
       </StrictMode>,
     );
     expect(await screen.findByText("Chat workspace")).toBeTruthy();
-    expect(screen.queryByText("Opening chat…")).toBeNull();
+    expect(screen.queryByText("Opening chat")).toBeNull();
   });
 
   it("does not overwrite an invitation arrival after the home route unmounts", async () => {
@@ -378,8 +378,8 @@ describe("authenticated root entry", () => {
     render(<Home />);
 
     expect(screen.getByTestId("vault-lock-guard-mounted")).toBeInTheDocument();
-    expect(screen.queryByText("Opening chat…")).toBeNull();
-    expect(screen.queryByText("Checking vault…")).toBeNull();
+    expect(screen.queryByText("Opening chat")).toBeNull();
+    expect(screen.queryByText("Checking vault")).toBeNull();
     await waitFor(() => expect(mocks.resolveAfterLogin).toHaveBeenCalledTimes(1));
 
     // Background admission stays authoritative: a setup redirect still wins.
@@ -394,9 +394,9 @@ describe("authenticated root entry", () => {
 
     render(<Home />);
 
-    const loader = screen.getByText("Checking vault…");
+    const loader = screen.getByText("Checking vault");
     expect(loader).toHaveAttribute("data-loader-stage", "vault");
-    expect(screen.queryByText("Opening chat…")).toBeNull();
+    expect(screen.queryByText("Opening chat")).toBeNull();
   });
 
   it("still blocks explicit deep links behind admission resolution even when vault presence is cached", async () => {

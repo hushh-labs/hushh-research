@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
+import { useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
+import { snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@hushh/morphy/ui/button";
@@ -36,18 +38,22 @@ export function PlaceDetailSurface({
   onOpenChange: (open: boolean) => void;
   getIdToken: () => Promise<string | null>;
 }) {
-  const [details, setDetails] = useState<PlaceDetails | null>(null);
+  const userId = useSyncExternalStore(subscribeAuthSessionGeneration, () => snapshotValidatedAuthSessionOwner()?.userId ?? null, () => null);
+  const [read, setRead] = useState<{ placeId: string; details: PlaceDetails } | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
 
   const placeId = card?.placeId ?? null;
+  const live = read && read.placeId === placeId ? read.details : null;
+  // Places stay in memory only.
+  const details = useUnlockedDisplay(userId, placeId ? `place:${placeId}` : null, live);
 
   useEffect(() => {
     if (!open || !placeId) return;
     const controller = new AbortController();
     let cancelled = false;
 
-    setDetails(null);
+    setRead(null);
     setFailed(false);
     setLoading(true);
 
@@ -60,7 +66,7 @@ export function PlaceDetailSurface({
           placeId,
           signal: controller.signal,
         });
-        if (!cancelled) setDetails(next);
+        if (!cancelled) setRead({ placeId, details: next });
       } catch {
         if (cancelled || controller.signal.aborted) return;
         setFailed(true);
@@ -112,7 +118,7 @@ export function PlaceDetailSurface({
           <p className="type-callout text-muted-foreground">{address}</p>
         ) : null}
 
-        {loading ? (
+        {loading && !details ? (
           <div className="space-y-3" data-testid="place-detail-loading">
             <Skeleton className="h-4 w-2/3 rounded-lg" />
             <Skeleton className="h-4 w-1/2 rounded-lg" />

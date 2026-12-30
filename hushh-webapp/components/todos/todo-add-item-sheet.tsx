@@ -262,7 +262,7 @@ export function TodoAddItemSheet({
       <SheetContent
         data-one-type-scale="16-14-12"
         side="bottom"
-        className="mx-auto max-w-none gap-0 rounded-t-[var(--app-card-radius-feature)] border-0 bg-[color:var(--app-card-surface-default-solid)] p-0 sm:bottom-6 sm:max-w-[560px] sm:rounded-[18px]"
+        className="mx-auto max-w-none gap-0 rounded-t-[var(--app-card-radius-feature)] border-0 bg-[color:var(--app-card-surface-default-solid)] p-0 sm:bottom-[max(1.5rem,var(--kb-height,0px))] sm:max-w-[560px] sm:rounded-[18px]"
         showCloseButton={!saving}
       >
         {form}

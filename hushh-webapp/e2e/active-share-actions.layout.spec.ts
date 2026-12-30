@@ -216,7 +216,7 @@ test.describe("production Manage sharing comparison and Now banner", () => {
       }
       const location = page.locator('[data-grant-id="0_share"]');
       const sms = page.locator('[data-grant-id="0_sos"]');
-      await expect(location.getByRole("button", { name: /Stop the location share/ })).toHaveText("Stopping…");
+      await expect(location.getByRole("button", { name: /Stop the location share/ })).toHaveText("Stopping");
       await expect(location.getByRole("button", { name: /Stop the location share/ })).toBeDisabled();
       await expect(sms.getByRole("button")).toBeEnabled();
       const left = await location.boundingBox();

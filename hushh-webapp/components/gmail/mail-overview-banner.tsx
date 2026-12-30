@@ -92,16 +92,20 @@ export function MailOverviewBanner({
   const selectedDate = coverage?.historySince;
   const days = coverage?.windowDays ?? 7;
   const today = coverage?.historyZone;
-  const range = coverage?.mixedWindows ? "Mailboxes" : today ? "Today" : selectedDate
-    ? "Since " + dateLabel(selectedDate) : "Last " + days + (days === 1 ? " day" : " days");
+  const since = !coverage?.mixedWindows && !today && selectedDate;
+  const period = days + (days === 1 ? " day" : " days");
+  const range = coverage?.mixedWindows ? "Mailboxes" : today ? "Today" : since
+    ? "Since " + dateLabel(since) : null;
   const state = unavailable ? "Sync incomplete"
-    : coverage?.extendingSince ? "Syncing older mail"
+    : coverage?.extendingSince ? "Syncing more"
     : initial ? "Setting up Mail"
     : gaps.length ? "Sync incomplete"
-    : complete ? range + " synced"
+    : complete ? null
     : syncing ? "Checking mail"
     : coverage?.mayBePartial ? "Sync incomplete"
     : "Mail history";
+  const chip = state ?? (since ? range : (range ?? period) + " synced");
+  const history = state ?? (range ?? "Last " + period) + " synced";
   const first = name?.trim().split(/\s+/)[0];
   const canChoose = !!(extendHistory || changeHistory);
   return (
@@ -111,19 +115,19 @@ export function MailOverviewBanner({
         action={
           // Out of sight and reach until there is something to review. Its room stays, so nothing moves.
           <button type="button" style={{ visibility: reviewable ? undefined : "hidden" }} onClick={review}>
-            Review emails <ChevronRight aria-hidden="true" className="size-4" />
+            Review <ChevronRight aria-hidden="true" className="size-4" />
           </button>
         }
         chip={
           <button
             type="button"
-            aria-label={state === "Mail history" ? state : "Mail history, " + state}
+            aria-label={history === "Mail history" ? history : "Mail history, " + history}
             aria-haspopup="dialog"
             aria-expanded={open}
             onClick={() => setOpen(true)}
           >
             <span data-synced={complete}>
-              <i aria-hidden="true" /><span>{state}</span><ChevronDown aria-hidden="true" className="size-4" />
+              <i aria-hidden="true" /><span>{chip}</span><ChevronDown aria-hidden="true" className="size-4" />
             </span>
           </button>
         }

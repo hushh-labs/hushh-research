@@ -15,6 +15,7 @@ import {
   type WrappedExportKeyBundle,
 } from "@/lib/vault/export-encrypt";
 import { documentHash } from "@/lib/consent/document-hosting-crypto";
+import type { LoginShareUpload } from "@/lib/secrets/login-share";
 
 export type ExchangeKind =
   | "personal_details"
@@ -115,10 +116,13 @@ export type SecretShareRecord = {
   share_mode: SecretShareMode;
   status: "active" | "revoked" | "wiped" | "expired";
   recipient_user_id?: string | null;
+  recipient_key_id?: string | null;
   ciphertext_sha256: string;
   label_hint: string;
   view_count: number;
   max_views: number;
+  /** Metadata lists only: opens still allowed. */
+  views_left?: number;
   created_at?: string | null;
   expires_at?: string | null;
   revoked_at?: string | null;
@@ -562,8 +566,19 @@ export const InformationExchangeService = {
     return parseJson(res);
   },
 
+  /** Named shares sent to me (metadata only; never ciphertext). */
+  async listReceivedSecretShares(
+    vaultOwnerToken: string,
+  ): Promise<{ shares: SecretShareRecord[]; count: number }> {
+    const res = await ApiService.apiFetch(
+      "/api/one/information-exchange/secrets/shares/received",
+      { method: "GET", headers: authHeaders(vaultOwnerToken) },
+    );
+    return parseJson(res);
+  },
+
   async createSecretShare(
-    input: FragmentSecretSharePayload["upload"] | {
+    input: FragmentSecretSharePayload["upload"] | LoginShareUpload | {
       secret_id: string;
       share_mode: "named_connection";
       recipient_user_id: string;

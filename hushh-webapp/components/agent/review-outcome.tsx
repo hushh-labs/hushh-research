@@ -103,11 +103,11 @@ export function ReviewOutcome({ owner, thread, row, name, current, onSent, onOpe
           panel.current?.focus();
         }
       }} /> : <div className="flex min-h-11 items-center gap-1.5 text-muted-foreground">
-      {name && <span className="truncate text-foreground">{name}</span>}
+      {name && <span className="break-words text-foreground">{name}</span>}
       <span className="shrink-0">Dismissed ·</span>
       <Button type="button" variant="ghost" className="min-h-11 shrink-0 px-1 text-primary"
         aria-label={name ? `Review again for ${name}` : "Review again"} aria-busy={busy}
-        onClick={() => void run()}>{busy ? "Checking…" : "Review again"}</Button>
+        onClick={() => void run()}>{busy ? <span role="status">Checking</span> : "Review again"}</Button>
     </div>}
     {notice && <p role="status" className="text-muted-foreground">{notice}</p>}
   </div>;

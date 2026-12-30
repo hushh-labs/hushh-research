@@ -210,18 +210,6 @@ export function SegmentedTabs({
                 disabled && "cursor-not-allowed opacity-60",
               )}
           >
-            {/*
-              A tab label is product-owned copy, not user content, so it may
-              never resolve to an ellipsis: "Around yo…" is a defect, not
-              graceful degradation. `truncate` is still here because a label
-              that overflows must not blow the grid out instead -- the contract
-              marks the overflow as forbidden so a measurement can catch it,
-              rather than letting it silently look intentional.
-
-              These attributes are inert: no styling, no accessibility effect.
-              They exist so a headless width check can find every tab title in
-              the app from one shared primitive instead of per screen.
-            */}
             <span
               data-ui-contract="required-title"
               data-ui-truncation="forbid"
@@ -231,8 +219,7 @@ export function SegmentedTabs({
                 variant === "agent-top" && "ui-text-agent-tab-label",
                 !isFixedPill && !isSubordinate && !isFilter && "ui-text-form-label",
                 (isSubordinate || isFilter) && "text-xs font-normal",
-                !isSubordinate && !isFilter && "truncate",
-                (isSubordinate || isFilter) && "whitespace-nowrap",
+                "whitespace-nowrap",
               )}
             >
               {option.label}

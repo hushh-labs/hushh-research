@@ -79,6 +79,7 @@ def _serialize_share_summary(row: dict[str, Any]) -> dict[str, Any]:
         "label_hint": str(row.get("label_hint") or ""),
         "view_count": int(row.get("view_count") or 0),
         "max_views": int(row.get("max_views") or 0),
+        "views_left": max(0, int(row.get("max_views") or 0) - int(row.get("view_count") or 0)),
         "expires_at": _iso(expires_at),
         "revoked_at": _iso(row.get("revoked_at")),
         "wiped_at": _iso(row.get("wiped_at")),
@@ -95,10 +96,11 @@ class InformationExchangeReadQueries:
 
     async def _get_pool(self) -> Any:
         if self._pool_getter is not None:
-            return await self._pool_getter()
-        from hushh_mcp.services.db_pool import get_db_pool
+            pool = self._pool_getter()
+            return await pool if hasattr(pool, "__await__") else pool
+        from db.connection import get_pool
 
-        return await get_db_pool()
+        return await get_pool()
 
     async def list_envelopes(
         self,
@@ -180,6 +182,40 @@ class InformationExchangeReadQueries:
                    LIMIT $3""",
                 owner_user_id,
                 secret_id,
+                bounded,
+            )
+            items = [_serialize_share_summary(dict(r)) for r in rows]
+            return {"shares": items, "count": len(items)}
+
+        if conn is not None:
+            return await _op(conn)
+        pool = await self._get_pool()
+        async with pool.acquire() as acquired:
+            return await _op(acquired)
+
+    async def list_received_secret_shares(
+        self,
+        *,
+        recipient_user_id: str,
+        limit: int = 50,
+        conn: Any = None,
+    ) -> dict[str, Any]:
+        """List metadata-only named secret shares sent to recipient_user_id."""
+        bounded = max(1, min(int(limit), 100))
+
+        async def _op(c: Any) -> dict[str, Any]:
+            exists = await c.fetchval(
+                "SELECT to_regclass('information_exchange_secret_shares') IS NOT NULL"
+            )
+            if not exists:
+                return {"shares": [], "count": 0}
+            rows = await c.fetch(
+                """SELECT * FROM information_exchange_secret_shares
+                   WHERE recipient_user_id = $1
+                     AND share_mode = 'named_connection'
+                   ORDER BY created_at DESC
+                   LIMIT $2""",
+                recipient_user_id,
                 bounded,
             )
             items = [_serialize_share_summary(dict(r)) for r in rows]

@@ -25,7 +25,7 @@ export async function readPortfolioReviewInput(
   // rendered below it in PortfolioAgentReview so prose and cards never conflict.
   const cachedQuotes = getCachedPublicStockQuotesSnapshot();
   const repriced =
-    Object.keys(cachedQuotes).length > 0 && Array.isArray(portfolio.holdings) && portfolio.holdings.length > 0
+    Object.keys(cachedQuotes).length > 0 && Array.isArray(portfolio?.holdings) && portfolio.holdings.length > 0
       ? repricePortfolioWithLiveQuotes(portfolio, cachedQuotes)
       : null;
   const effectivePortfolio = repriced?.hasLivePricing ? repriced.portfolio : portfolio;
@@ -66,7 +66,7 @@ export async function readPortfolioReviewInput(
     horizon,
     loss_capacity: lossCapacity,
     valuation_basis: valuationBasis,
-    as_of: effectivePortfolio.account_info?.statement_period_end ?? null,
+    as_of: effectivePortfolio?.account_info?.statement_period_end ?? null,
     assessable:
       top.length > 0 &&
       allocationCoverage >= 99 &&

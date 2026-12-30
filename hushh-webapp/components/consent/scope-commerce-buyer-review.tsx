@@ -38,7 +38,7 @@ export function ScopeCommerceBuyerReview({ requestId, refreshRequest, quote, bal
       {funding.hostedPending ? <>
         <p data-consent-role="status" role="status" className="text-sm">Finish checkout in Stripe, then return here to confirm access.</p>
         <Button data-consent-role="compact-action" variant="ghost" onClick={funding.cancelHosted}>Close Stripe window</Button>
-      </> : funding.loading ? <p data-consent-role="status" role="status" className="text-sm">Checking payments…</p> : <CommerceFundingControls
+      </> : funding.loading ? <p data-consent-role="status" role="status" className="text-sm">Checking payments</p> : <CommerceFundingControls
         enabled={!expired && funding.account?.readiness?.capabilities.start_funding === true}
         busy={busy} amount={funding.amount} changeAmount={funding.changeAmount} maxCents={funding.account?.sandboxRemainingCents ?? null} checkout={checkout} />}
     </section> : null}

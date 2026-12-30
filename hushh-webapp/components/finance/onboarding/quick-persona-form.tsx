@@ -353,7 +353,7 @@ export function QuickPersonaForm({
           rippleEffect="fill"
           disabled={busy || answeredCount === 0}
         >
-          {busy ? "Saving…" : "Save profile"}
+          {busy ? "Saving" : "Save profile"}
         </ShellActionSurface>
       </footer>
     </form>

@@ -24663,7 +24663,7 @@
         "requires_trusted_tap": false,
         "surface": null
       },
-      "description": "Resets the person's own Hussh account after a tap confirmation: keeps sign-in and phone, erases the vault and everything else, and restarts onboarding. Not a deletion.",
+      "description": "Resets the person's own Hussh account after a tap confirmation: keeps sign-in and vault, clears personal setup and data, and restarts onboarding. Not a deletion.",
       "execution": {
         "binding_ref": "render:profile.reset_account",
         "executor": {
@@ -60203,7 +60203,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "6adccbf7b4a8d6d38d2fc4073a0ca5762f3213a29f16bf659f5682533266b867",
+      "projection_digest": "5d2fbe93a29a22120ca507a4dde0da3d2b18839ac7c213b674cf2a565249bc15",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60213,7 +60213,7 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "51858865adf7ded82133223184c2a9ba21adfeed48fd3230f0ece614d82a653a",
+        "capability_graph_evolution": "c48835f1ac3d59451248e94fa551fd740d4c5c2c4bdb703aa2c21a493be47136",
         "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
         "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
@@ -60222,7 +60222,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "84ad64689c74105a",
+      "source_revision": "6436c61d797dd76b",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61740,7 +61740,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "84ad64689c74105a",
+    "source_revision": "6436c61d797dd76b",
     "web": {
       "actions": [
         {
@@ -61783,7 +61783,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "5392d42f576ba898549a412481631f0607c5634dd2c63c8d9e52160445fd6279",
+      "projection_digest": "86cce3b811281101ab74cb8e9007b83f897a16415966dde0e5d6625363bcee8f",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61793,7 +61793,7 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "51858865adf7ded82133223184c2a9ba21adfeed48fd3230f0ece614d82a653a",
+        "capability_graph_evolution": "c48835f1ac3d59451248e94fa551fd740d4c5c2c4bdb703aa2c21a493be47136",
         "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
         "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
@@ -61802,7 +61802,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "84ad64689c74105a",
+      "source_revision": "6436c61d797dd76b",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -63359,7 +63359,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "84ad64689c74105a",
+  "revision": "6436c61d797dd76b",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -65597,14 +65597,10 @@
   "semantic_diff": {
     "added": [],
     "breaking": [],
-    "changed": [
-      "actions:profile.reset_account"
-    ],
+    "changed": [],
     "compatible": [],
-    "deprecated": [
-      "actions:profile.reset_account"
-    ],
-    "from_revision": "9aee54e8d3fb0322",
+    "deprecated": [],
+    "from_revision": null,
     "migrated": [],
     "removed": []
   },
@@ -67995,21 +67991,21 @@
     }
   ],
   "source_digests": {
-    "capability_graph_evolution": "51858865adf7ded82133223184c2a9ba21adfeed48fd3230f0ece614d82a653a",
+    "capability_graph_evolution": "c48835f1ac3d59451248e94fa551fd740d4c5c2c4bdb703aa2c21a493be47136",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "d9678bd0d1db94f7b222d5ac9dce68c5dd5bedc568aa5b43dbc139c28dc5c14a",
+    "kai_action_gateway": "bbbd8395a6f474a71172cc617fad5a2eb88ba7b75af724e6a927423c076fb378",
     "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-    "product_agent_registry": "0762cf02bd93166f1e016aa70794f86a535e0eff2b405757c4cac98105e281fa",
+    "product_agent_registry": "ab66fd159980ce23a0357fc035d519d6cb35d12ab74850442f4c35169553b68c",
     "route_orchestration_index": "8ae4da7f8285eaffc2749b99380820d94555f655d2ca970a1f23193520c48997",
     "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
   },
-  "source_revision": "84ad64689c74105a",
+  "source_revision": "6436c61d797dd76b",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "84ad64689c74105a",
+    "current_graph_revision": "6436c61d797dd76b",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {

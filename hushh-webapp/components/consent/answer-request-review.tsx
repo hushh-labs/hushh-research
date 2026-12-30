@@ -208,8 +208,8 @@ export function AnswerRequestReview({
 
           {matched ? (
             <>
-              <HelperText as="p">{runtime ? `One will use ${answerProcessorLabel(runtime)} to prepare this answer from the approved memory.` : processorFailed === processorKey ? "Could not verify the connected model. Update your agent or try again." : "Checking the connected model…"}</HelperText>
-              {!coverage ? <HelperText as="p" role="status">Checking what is recorded in your memory…</HelperText> : (
+              <HelperText as="p">{runtime ? `One will use ${answerProcessorLabel(runtime)} to prepare this answer from the approved memory.` : processorFailed === processorKey ? "Could not verify the connected model. Update your agent or try again." : "Checking the connected model"}</HelperText>
+              {!coverage ? <HelperText as="p" role="status">Checking what is recorded in your memory</HelperText> : (
                 <div role="status" className="space-y-1">
                   {coverage.available.length > 0 && <HelperText as="p">Available for this answer: {coverage.available.map(scope => scopeLabel(scope, request.proposedScopes)).join(", ")}</HelperText>}
                   {coverage.missing.length > 0 && <HelperText as="p">Not recorded: {coverage.missing.map(scope => scopeLabel(scope, request.proposedScopes)).join(", ")}</HelperText>}
@@ -232,7 +232,7 @@ export function AnswerRequestReview({
             </>
           ) : (
             <div role="status" className="space-y-2">
-              <HelperText as="p">{request.resolutionMode === null ? "Matching this question to your memory…" : "We couldn’t match this question to your memory."}</HelperText>
+              <HelperText as="p">{request.resolutionMode === null ? "Matching this question to your memory" : "We couldn’t match this question to your memory."}</HelperText>
               {request.resolutionMode !== null && <Button data-consent-role="compact-action" data-consent-quiet-action="true" type="button" disabled={busy} onClick={() => void run(token => AnswerRequestService.retryResolution(token, request.requestId))}>Retry matching</Button>}
             </div>
           )}

@@ -42,7 +42,7 @@ type EmailDeliveryHistoryCardProps = {
 function statusCopy(item: EmailDeliveryHistoryItem): string {
   switch (item.status) {
     case "sending":
-      return "Sending in the background…";
+      return "Sending in the background";
     case "sent":
       return "Mail sent";
     case "saved":
@@ -105,7 +105,7 @@ export function EmailDeliveryHistoryCard({
           <span className="block text-sm font-semibold text-foreground">
             {item.status === "sending" ? "Mail sending" : "Mail activity"}
           </span>
-          <span className="block truncate text-sm text-muted-foreground">
+          <span className="block break-words text-sm text-muted-foreground">
             {statusCopy(item)}
           </span>
         </span>
@@ -191,7 +191,7 @@ export function EmailDeliveryHistoryCard({
               disabled={checkingStatus}
               onClick={() => onCheckStatus(item)}
             >
-              {checkingStatus ? "Checking…" : "Check status"}
+              {checkingStatus ? <span role="status">Checking</span> : "Check status"}
             </Button>
           ) : null}
         {canRetry ? (
@@ -206,7 +206,7 @@ export function EmailDeliveryHistoryCard({
                     disabled={enablingGmailSend}
                     onClick={() => onEnableGmailSend(item)}
                   >
-                    {enablingGmailSend ? "Waiting for Google…" : gmailAction}
+                    {enablingGmailSend ? "Waiting for Google" : gmailAction}
                   </Button>
                   {enablingGmailSend && onCancelEnableGmailSend ? (
                     <Button type="button" variant="ghost" size="sm" onClick={onCancelEnableGmailSend}>

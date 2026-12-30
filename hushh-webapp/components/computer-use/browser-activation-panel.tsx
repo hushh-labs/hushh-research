@@ -54,11 +54,11 @@ export function useBrowserActivationModel({ userId, disabled, onScheduled, enabl
     if (!owner || !current(owner) || eligibility.current.disabled || pending.current) return;
     const operation = {}; pending.current = operation;
     setBusy(true);
-    setNotice("Checking Browser setup…");
+    setNotice("Checking Browser setup");
     try {
       const request = ApiService.getPersonalAgentBrowserPlan();
       await morphyToast.promise(request, {
-        loading: "Checking Browser setup…",
+        loading: "Checking Browser setup",
         success: () => current(owner) ? "Browser setup is ready to review." : null,
         error: () => current(owner) ? "Browser setup isn't ready for this agent yet." : null,
       }).unwrap();
@@ -76,7 +76,7 @@ export function useBrowserActivationModel({ userId, disabled, onScheduled, enabl
     const { offer, owner } = review;
     const operation = {}; pending.current = operation;
     setBusy(true);
-    setNotice("Scheduling Browser setup…");
+    setNotice("Scheduling Browser setup");
     if (approval.current?.release !== offer.releaseId || approval.current?.digest !== offer.browserPlanDigest || approval.current?.generation !== owner.generation) {
       approval.current = { release: offer.releaseId, digest: offer.browserPlanDigest, generation: owner.generation, key: crypto.randomUUID() };
     }
@@ -85,7 +85,7 @@ export function useBrowserActivationModel({ userId, disabled, onScheduled, enabl
         releaseId: offer.releaseId, browserPlanDigest: offer.browserPlanDigest,
         idempotencyKey: approval.current.key,
       }), {
-        loading: "Scheduling Browser setup…",
+        loading: "Scheduling Browser setup",
         success: () => current(owner) ? "Browser setup scheduled. Following your agent’s update." : null,
         error: () => current(owner) ? "Setup wasn't confirmed. Check update status before retrying." : null,
       }).unwrap();

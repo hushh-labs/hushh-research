@@ -116,7 +116,7 @@ export default function TrustedDevicesPage({
                 panePresentation && typographyStyles.status,
               )}
             >
-              <Loader2 className="size-4 animate-spin" /> Loading devices…
+              <Loader2 className="size-4 animate-spin" /> Loading devices
             </div>
           ) : null}
           {model.verificationUnfinished ? <p role="status" className="text-sm text-muted-foreground">Phone verification is unfinished. Choose a device to start a new check.</p> : null}
@@ -180,7 +180,7 @@ export default function TrustedDevicesPage({
                                 disabled={changingPuppy !== null || revoking || model.uncertain}
                                 onClick={() => void model.changePuppyAccess(device.device_id)}
                               >
-                                {changingPuppy === device.device_id ? "Updating…" : pendingPuppyWithdrawal.includes(device.device_id) ? "Retry withdrawal" : puppyAccess[device.device_id] ? "Disable Puppy" : "Enable Puppy"}
+                                {changingPuppy === device.device_id ? "Updating" : pendingPuppyWithdrawal.includes(device.device_id) ? "Retry withdrawal" : puppyAccess[device.device_id] ? "Disable Puppy" : "Enable Puppy"}
                               </Button>
                             ) : null}
                             <Button
@@ -219,7 +219,7 @@ export default function TrustedDevicesPage({
                       onClick={() => model.openPruneWebConfirm()}
                     >
                       {pruningWeb
-                        ? "Signing out…"
+                        ? "Signing out"
                         : hasCurrentBrowser
                           ? "Sign out other browsers"
                           : "Sign out all browsers"}
@@ -243,8 +243,8 @@ export default function TrustedDevicesPage({
                       icon={PROFILE_ICONS.globe}
                       iconTone="capability"
                       title={
-                        <span className="inline-flex items-center gap-2">
-                          <span className="truncate">{device.device_name}</span>
+                        <span className="inline-flex max-w-full flex-wrap items-center gap-2">
+                          <span className="min-w-0 break-words">{device.device_name}</span>
                           {isCurrent ? (
                             <span
                               data-testid="current-browser-badge"
@@ -408,7 +408,7 @@ export function TrustedDeviceConfirmation({ model }: { model: TrustedDevicesMode
                 void model.confirm();
               }}
             >
-              {revoking ? "Checking…" : "Unlink device"}
+              {revoking ? <span role="status">Checking</span> : "Unlink device"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </TaskAlertDialogContent>
@@ -442,7 +442,7 @@ export function TrustedDeviceConfirmation({ model }: { model: TrustedDevicesMode
               }}
             >
               {pruningWeb
-                ? "Signing out…"
+                ? "Signing out"
                 : hasCurrentBrowser
                   ? "Sign out other browsers"
                   : "Sign out all browsers"}

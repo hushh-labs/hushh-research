@@ -339,7 +339,7 @@ export function AgentMemorySaveCard({
               </div>
               {receipt.domains.map((domain) => (
                 <div role="row" className="contents" key={domain.domain} data-testid="memory-save-domain-row">
-                  <span role="cell" className="flex h-8 min-w-0 items-center truncate">{domain.label}</span>
+                  <span role="cell" className="flex min-h-8 min-w-0 items-center break-words">{domain.label}</span>
                   {([domain.saved, domain.updated, domain.merged] as const).map((count, index) => (
                     <span
                       role="cell"

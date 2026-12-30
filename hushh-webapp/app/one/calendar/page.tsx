@@ -7,7 +7,7 @@ import { isOneCapabilityEnabled } from "@/lib/onboarding/one-capabilities";
 /** Calendar is a first-class One agent, not a profile integration. */
 export default function CalendarPage() {
   if (!isOneCapabilityEnabled("calendar")) {
-    return <PausedCapabilityRedirect href={ROUTES.ONE_HOME} label="Opening One…" />;
+    return <PausedCapabilityRedirect href={ROUTES.ONE_HOME} label="Opening One" />;
   }
   // The native Mail connection for a secondary account needs this adapter to learn
   // the signed-in owner; without it the connection never starts in the app.

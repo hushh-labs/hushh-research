@@ -159,10 +159,6 @@ function mergeRecords<T extends object>(primary: T | null | undefined, fallback:
 type Row = { label: string; value: string };
 type LinkItem = { label: string; href: string };
 
-function truncatedList(values: string[], max = 3): string {
-  return values.slice(0, max).join(", ") + (values.length > max ? "…" : "");
-}
-
 function buildRows(advisor: RiaSecAdvisorRecord, firmRecord: RiaSecFirmRecord): Row[] {
   const rows: Row[] = [];
 
@@ -204,13 +200,13 @@ function buildRows(advisor: RiaSecAdvisorRecord, firmRecord: RiaSecFirmRecord): 
     const uniformStatus = statuses.size === 1 ? titleCase([...statuses][0]) : null;
     rows.push({
       label: stateEntries.length === 1 ? "Registered in" : `Registered in ${stateEntries.length}`,
-      value: [truncatedList(states), uniformStatus].filter(Boolean).join(" · "),
+      value: [states.join(", "), uniformStatus].filter(Boolean).join(" · "),
     });
   }
 
   const filed = firmRecord.notice_filed_states ?? [];
   if (filed.length) {
-    rows.push({ label: `Notice filed in ${filed.length}`, value: truncatedList(filed) });
+    rows.push({ label: `Notice filed in ${filed.length}`, value: filed.join(", ") });
   }
 
   for (const registration of (firmRecord.registrations ?? []).slice(0, 3)) {

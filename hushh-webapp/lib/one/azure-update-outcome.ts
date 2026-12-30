@@ -29,7 +29,7 @@ export const AZURE_UPDATE_COPY = {
     "Finish signing in with Microsoft in the window that opened. Your agent keeps its current version until the update starts.",
   updating: "Updating your agent",
   running: "This runs in your Azure subscription. You can keep using Hussh while it finishes.",
-  confirming: "Confirming the new version with your agent…",
+  confirming: "Confirming the new version with your agent",
   failed: "The update did not finish",
   unconfirmed: "We couldn’t confirm the update yet. Check for updates in a moment.",
   retry: "Try the update again",

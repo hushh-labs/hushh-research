@@ -14,7 +14,7 @@ export default function LocationMemoryDetailPage() {
   return (
     <div className="contents" data-one-type-scale="16-14-12">
       <PkmSettingsShell title="Location memory detail" titleVisuallyHidden>
-        <Suspense fallback={<p role="status" data-one-type-role="caption">Opening Location memory…</p>}>
+        <Suspense fallback={<p role="status" data-one-type-role="caption">Opening Location memory</p>}>
           <LocationMemoryDetail />
         </Suspense>
       </PkmSettingsShell>

@@ -32,7 +32,7 @@ export function PersonInformationRequestDialog({ open, onOpenChange, displayName
         <Button type="button" variant="none" effect="fade" data-consent-quiet-action="true" data-consent-action-context="task" data-voice-control-id="person-profile-request-cancel" onClick={() => onOpenChange(false)}>Cancel</Button>
         <Button type="button" disabled={!canSubmit || requesting}
           onClick={onSubmit} data-voice-control-id="person-profile-request-confirm">
-          {requesting ? "Sending…" : "Send request"}
+          {requesting ? "Sending" : "Send request"}
         </Button>
       </TaskSurfaceFooter>
     </TaskDialogContent>

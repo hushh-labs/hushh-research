@@ -11,7 +11,6 @@ import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-res
 import { formatSavedPortfolioMoney, resolvePortfolioCurrency } from "@/lib/finance/market-value-format";
 import { rankMovers, sinceBought } from "@/lib/finance/portfolio-performance";
 import {
-  isLiveQuotableHolding,
   repricePortfolioWithLiveQuotes,
   usePortfolioLiveQuotesStatus,
 } from "@/lib/finance/use-portfolio-live-quotes";
@@ -135,13 +134,6 @@ export function FinanceMoneySummaryCard({
     loadedPortfolio?.holdings,
     Boolean(loadedPortfolio?.holdings?.length),
   );
-  const hasQuotableHoldings = useMemo(
-    () =>
-      Boolean(
-        loadedPortfolio?.holdings?.some((row) => isLiveQuotableHolding(row)),
-      ),
-    [loadedPortfolio?.holdings],
-  );
 
   const summary = useMemo(() => {
     if (!loadedPortfolio || !Array.isArray(loadedPortfolio.holdings) || loadedPortfolio.holdings.length === 0) {
@@ -156,8 +148,8 @@ export function FinanceMoneySummaryCard({
     const livePricingSettled = repriced.hasLivePricing && !liveQuotesSettling;
     const basisLabel = livePricingSettled
       ? "Live prices"
-      : liveQuotesSettling
-        ? "Updating live prices…"
+      : repriced.hasLivePricing
+        ? "Some live prices"
         : statementDate
           ? `Statement · ${statementDate}`
           : "Saved portfolio";
@@ -174,50 +166,17 @@ export function FinanceMoneySummaryCard({
     };
   }, [liveQuotes, liveQuotesSettling, loadedPortfolio]);
 
-  const [quoteWaitExpired, setQuoteWaitExpired] = useState(false);
-  const portfolioHoldingsSignature = useMemo(
-    () =>
-      (loadedPortfolio?.holdings ?? [])
-        .map((h) => String(h.symbol || "").toUpperCase())
-        .sort()
-        .join(","),
-    [loadedPortfolio?.holdings],
-  );
-  useEffect(() => {
-    setQuoteWaitExpired(false);
-  }, [portfolioHoldingsSignature]);
-  const summaryHasLivePricing = Boolean(summary?.hasLivePricing);
-  const needsLiveQuoteWait =
-    portfolioOverride === undefined &&
-    Boolean(summary) &&
-    hasQuotableHoldings &&
-    (liveQuotesSettling || !summaryHasLivePricing);
-
-  useEffect(() => {
-    if (!needsLiveQuoteWait || quoteWaitExpired) return;
-    const timer = window.setTimeout(() => setQuoteWaitExpired(true), 1200);
-    return () => window.clearTimeout(timer);
-  }, [needsLiveQuoteWait, quoteWaitExpired]);
-
   if (!userId && portfolioOverride === undefined) {
     return null;
   }
 
-  const isUpdatingLivePrices = needsLiveQuoteWait && !quoteWaitExpired;
-
   if (summary) {
     const positive = (summary.gainValue ?? summary.gainPct ?? 0) >= 0;
     const GainIcon = positive ? TrendingUp : TrendingDown;
-    const displayBasisLabel = isUpdatingLivePrices
-      ? summary.basisLabel === "Updating live prices…"
-        ? "Updating live prices…"
-        : `${summary.basisLabel} · Updating live prices…`
-      : summary.basisLabel;
     return (
       <SurfaceCard
         className="mb-4"
         data-testid="finance-home-money-summary"
-        data-updating-live-prices={isUpdatingLivePrices ? "true" : undefined}
       >
         <SurfaceCardContent className="space-y-3 p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -235,14 +194,7 @@ export function FinanceMoneySummaryCard({
                       : "bg-muted text-muted-foreground",
                   )}
                 >
-                  {isUpdatingLivePrices ? (
-                    <span
-                      data-testid="finance-home-money-updating"
-                      className="inline-block size-1.5 animate-pulse rounded-full bg-primary"
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                  {displayBasisLabel}
+                  {summary.basisLabel}
                 </span>
               </div>
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

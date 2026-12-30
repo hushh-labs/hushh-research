@@ -109,13 +109,11 @@
 
 .eventTitle {
   display: block;
-  overflow: hidden;
   font-size: var(--app-side-pane-row-title-size, 14px);
   font-weight: var(--app-side-pane-row-title-weight, 550);
   line-height: var(--app-side-pane-row-title-line, 21px);
   letter-spacing: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 
 .eventTime {
@@ -126,7 +124,7 @@
   line-height: var(--profile-type-description-line, 18px);
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
 }
 
 .eventSource {
@@ -144,9 +142,7 @@
 
 .sourceLabel {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 
 .meetingIcon {
