@@ -732,14 +732,22 @@ for (const width of [390, 820, 1200]) {
         const banner = heroBanner.locator("[data-calendar-summary]");
         await expect(page.locator('[role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"]').first())
           .toHaveCSS("color", dark ? "rgb(145, 201, 255)" : "rgb(7, 85, 168)");
-        await expect(banner.locator("h2")).toHaveCSS("font-size", "14px");
-        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(235, 250, 244)" : "rgb(23, 56, 43)");
-        await expect(banner.locator("p")).toHaveCSS("font-size", "12px");
+        await expect(banner.locator("h2")).toHaveCSS("font-size", "16px");
+        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(248, 250, 255)" : "rgb(23, 48, 66)");
+        await expect(banner.locator("p")).toHaveCSS("font-size", "14px");
         for (const line of ["h2", "p"]) await expect(banner.locator(line)).toHaveCSS("font-family", /Jakarta|Google Sans|sans-serif/i);
         const canvas = await page.locator("body").evaluate(body => getComputedStyle(body).backgroundColor);
         await expect(page.locator("[data-app-top-bar]")).toHaveCSS("background-color", canvas);
         await expect(page.locator("[data-app-shell-root]")).toHaveCSS("background-color", canvas);
         expect((await heroBanner.boundingBox())!.width).toBeLessThanOrEqual(880);
+        const artwork = heroBanner.locator('svg[viewBox="0 0 300 144"]');
+        await expect(artwork).toBeVisible();
+        await expect(artwork).toHaveCSS("pointer-events", "none");
+        await expect(heroBanner.locator("img, image")).toHaveCount(0);
+        const artBox = (await artwork.locator("..").boundingBox())!;
+        const textBox = (await banner.boundingBox())!;
+        expect(artBox.x + artBox.width).toBeLessThanOrEqual(textBox.x + 2);
+        await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`harbor-${tab}-${width}-${dark}.png`) });
         if (tab !== "Schedule") continue;
         const hero = (await heroBanner.boundingBox())!;
         const selected = (await page.locator("button[data-date][aria-pressed=true]").boundingBox())!;
