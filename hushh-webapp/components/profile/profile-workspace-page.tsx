@@ -3932,23 +3932,24 @@ const ProfilePageContent = memo(function ProfilePageContent({
           voiceLabel="Payouts" voicePurpose="Opens payout setup and transaction history."
           chevron onClick={() => openVaultBackedPanel("payouts")} />
       </SettingsGroup>
-      <ProfileDisclosureGroup
-        icon={PROFILE_ICONS.mail}
-        title={EMAIL_MASTER_TITLE}
-        description={
-          emailPreference.value || lifecycleEmailPreference.value
-            ? formatEmailPreferencesSummary(emailPreference, lifecycleEmailPreference)
-            : "Optional reminders and product news."
-        }
-        testId="account-email-updates-toggle"
-      >
-        <div id="email-updates">
+      <div id="email-updates">
+        <ProfileDisclosureGroup
+          icon={PROFILE_ICONS.mail}
+          title={EMAIL_MASTER_TITLE}
+          description={
+            emailPreference.value || lifecycleEmailPreference.value
+              ? formatEmailPreferencesSummary(emailPreference, lifecycleEmailPreference)
+              : "Optional reminders and product news."
+          }
+          testId="account-email-updates-toggle"
+        >
           <UnifiedEmailPreferencesPanel
             marketing={emailPreference}
             lifecycle={lifecycleEmailPreference}
+            embeddedInDisclosure
           />
-        </div>
-      </ProfileDisclosureGroup>
+        </ProfileDisclosureGroup>
+      </div>
       <ProfileDisclosureGroup
         icon={PROFILE_ICONS.reset}
         tone="destructive"

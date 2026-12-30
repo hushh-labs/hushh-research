@@ -5,7 +5,7 @@ import { useRef, useState, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
-  MoreHorizontal,
+  ChevronDown,
   Pin,
   PinOff,
   Trash2,
@@ -68,7 +68,7 @@ export function DirectMessageInboxRow({
       </PersonSelectionSurface>
       <DropdownMenuTrigger asChild>
         <button type="button" className={styles.conversationOptions} aria-label="Chat options" disabled={menuDisabled}>
-          <MoreHorizontal className="size-5" aria-hidden="true" />
+          <ChevronDown className="size-[18px]" aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
     </div>

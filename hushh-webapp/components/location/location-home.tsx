@@ -23,13 +23,13 @@ import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import {
   Clock3,
   Hand,
-  LifeBuoy,
   Loader2,
   MapPinned,
   Navigation,
   Settings2,
   UserRoundCheck,
 } from "@/components/icons";
+import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 
 import {
   LocationStatusCard,
@@ -627,7 +627,7 @@ export function LocationHome() {
           onClick={() => go(hrefForLocationAction("check-in"))}
         />
         <QuickActionCard
-          icon={<LifeBuoy />}
+          icon={<SmsTextIcon />}
           title="Save My Soul"
           subtitle="Emergency"
           tone="red"

@@ -98,7 +98,9 @@ describe("the circle row's second line", () => {
     ]);
 
     const mark = screen.getByTestId("one-location-circle-sms-mark");
-    expect(mark.querySelector("[data-one-sms-text-icon]")).toBeTruthy();
+    const smsIcon = mark.querySelector("[data-one-sms-text-icon]");
+    expect(smsIcon).toBeTruthy();
+    expect(smsIcon?.textContent).toBe("SMS");
     expect(screen.getByText("Add emergency contacts here to alert them with your live location during a Save My Soul emergency. · 2 members including you · 1 contact.")).toBeTruthy();
     expect(screen.queryByTestId("siren")).toBeNull();
     expect(mark.className).toContain("bg-[color:var(--app-destructive)]");

@@ -145,6 +145,7 @@ import {
   Copy,
   Loader2,
   MessageCircle,
+  MessageSquareText,
   Mic,
   ChevronDown,
   ChevronRight,
@@ -159,7 +160,6 @@ import {
   Send,
   Smile,
   Star,
-  Plus,
   Image as ImageIcon,
   FilePenLine,
   FileText,
@@ -4009,7 +4009,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             </div>
             <div className={styles.inboxHeaderActions}>
               {!(lane === "people" && showArchivedChats) ? (
-                <button type="button" className={cn(styles.refreshButton, styles.inboxNewChatButton)} aria-label="New chat" title="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
+                <button type="button" className={cn(styles.refreshButton, styles.inboxNewChatButton)} aria-label="New chat" title="New chat" onClick={openNewChat}><MessageSquareText className="h-[19px] w-[19px]" aria-hidden="true" /></button>
               ) : null}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -5154,61 +5154,59 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     }}
                                   >
                                     {!message.deletedForEveryoneAt ? (
-                                      <MessageReactionMenu onSelect={(emoji) => saveReaction(message, emoji)} onMore={() => {
-                                        reactionPickerTarget.current = message.id;
-                                        setOpenReactionPicker(message.id);
-                                      }} />
-                                    ) : null}
-                                    {!message.deletedForEveryoneAt ? (
-                                      <div className={styles.messageMenuQuickGrid}>
-                                        <DropdownMenuItem className={styles.messageMenuQuickTile} disabled={sending || hasUnconfirmedSend} onSelect={() => startReply(message)}>
-                                          <ArrowBendUpLeft weight="fill" className="h-4 w-4" aria-hidden="true" />
+                                      <>
+                                        <MessageReactionMenu onSelect={(emoji) => saveReaction(message, emoji)} onMore={() => {
+                                          reactionPickerTarget.current = message.id;
+                                          setOpenReactionPicker(message.id);
+                                        }} />
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem disabled={sending || hasUnconfirmedSend} onSelect={() => startReply(message)}>
+                                          <ArrowBendUpLeft className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
                                           <span>Reply</span>
                                         </DropdownMenuItem>
                                         {openMessageMenu === message.id && directMessagePlainText(message.content)?.trim() ? (
-                                          <DropdownMenuItem className={styles.messageMenuQuickTile} data-voice-control-id="messages-people-copy-text" onSelect={() => { void copyMessageText(message); }}>
-                                            <Copy className="h-4 w-4" aria-hidden="true" />
+                                          <DropdownMenuItem data-voice-control-id="messages-people-copy-text" onSelect={() => { void copyMessageText(message); }}>
+                                            <Copy className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
                                             <span>Copy text</span>
                                           </DropdownMenuItem>
                                         ) : null}
                                         {directMessagePlainText(message.content) !== null &&
                                           (Boolean(message.content.trim()) || Boolean(message.attachment)) ? (
-                                          <DropdownMenuItem className={styles.messageMenuQuickTile} disabled={!isCurrentRead || pendingSelection || blockingLayer} onSelect={() => startForwarding(message)}>
-                                            <Share2 className="h-4 w-4" aria-hidden="true" />
+                                          <DropdownMenuItem disabled={!isCurrentRead || pendingSelection || blockingLayer} onSelect={() => startForwarding(message)}>
+                                            <Share2 className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
                                             <span>Forward</span>
                                           </DropdownMenuItem>
                                         ) : null}
-                                      </div>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem onSelect={() => toggleStarMessage(message.id)}>
+                                          <Star
+                                            weight={starredMessageSet.has(message.id) ? "fill" : "regular"}
+                                            className="h-[18px] w-[18px] shrink-0 text-muted-foreground"
+                                            aria-hidden="true"
+                                          />
+                                          <span>{starredMessageSet.has(message.id) ? "Unstar" : "Star"}</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem onSelect={() => togglePinMessage(message.id)}>
+                                          {bookmarks.pinnedMessageId === message.id ? (
+                                            <PinOff className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
+                                          ) : (
+                                            <Pin className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
+                                          )}
+                                          <span>{bookmarks.pinnedMessageId === message.id ? "Unpin" : "Pin"}</span>
+                                        </DropdownMenuItem>
+                                        {canEditDirectMessage(message) ? (
+                                          <DropdownMenuItem onSelect={() => startEditing(message)}>
+                                            <Pencil className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
+                                            <span>Edit</span>
+                                          </DropdownMenuItem>
+                                        ) : null}
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem onSelect={() => openMessageDialog("info")}>
+                                          <Info className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
+                                          <span>Message info</span>
+                                        </DropdownMenuItem>
+                                      </>
                                     ) : null}
-                                    {!message.deletedForEveryoneAt ? (
-                                      <DropdownMenuItem onSelect={() => toggleStarMessage(message.id)}>
-                                        <Star
-                                          weight={starredMessageSet.has(message.id) ? "fill" : "regular"}
-                                          className="h-3.5 w-3.5"
-                                          aria-hidden="true"
-                                        />
-                                        {starredMessageSet.has(message.id) ? "Unstar" : "Star"}
-                                      </DropdownMenuItem>
-                                    ) : null}
-                                    {!message.deletedForEveryoneAt ? (
-                                      <DropdownMenuItem onSelect={() => togglePinMessage(message.id)}>
-                                        {bookmarks.pinnedMessageId === message.id ? (
-                                          <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
-                                        ) : (
-                                          <Pin className="h-3.5 w-3.5" aria-hidden="true" />
-                                        )}
-                                        {bookmarks.pinnedMessageId === message.id ? "Unpin" : "Pin"}
-                                      </DropdownMenuItem>
-                                    ) : null}
-                                    {canEditDirectMessage(message) ? (
-                                      <DropdownMenuItem onSelect={() => startEditing(message)}>
-                                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                                        Edit
-                                      </DropdownMenuItem>
-                                    ) : null}
-                                    {!message.deletedForEveryoneAt ? <DropdownMenuItem className="min-h-11" onSelect={() => openMessageDialog("info")}>
-                                      <Info className="h-3.5 w-3.5" aria-hidden="true" />Message info
-                                    </DropdownMenuItem> : null}
                                     {!message.senderIsViewer && !message.deletedForEveryoneAt && user && userId && isCurrentRead && !pendingSelection && !blockingLayer
                                       ? <MessageSafetyMenuItems onSelect={openMessageDialog} /> : null}
                                     {!message.deletedForEveryoneAt ? <DropdownMenuSeparator /> : null}
@@ -5219,8 +5217,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         setDeleteRequest({ message, scope: "me" });
                                       }}
                                     >
-                                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                      Delete for me
+                                      <Trash2 className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                                      <span>Delete for me</span>
                                     </DropdownMenuItem>
                                     {message.senderIsViewer && !message.deletedForEveryoneAt ? (
                                       <DropdownMenuItem
@@ -5230,8 +5228,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                           setDeleteRequest({ message, scope: "everyone" });
                                         }}
                                       >
-                                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                        Delete for everyone
+                                        <Trash2 className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                                        <span>Delete for everyone</span>
                                       </DropdownMenuItem>
                                     ) : null}
                                   </DropdownMenuContent>
@@ -5794,6 +5792,50 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   <ChevronRight className="h-4 w-4" aria-hidden="true" />
                 </span>
               </button>
+              {contactInfoMedia.media.length + contactInfoMedia.docs.length > 0 ? (
+                <div className={styles.contactInfoMediaStrip} aria-label="Recent shared media and documents">
+                  {[
+                    ...contactInfoMedia.media.map((item) => ({ kind: "media" as const, id: item.id, createdAt: item.createdAt, item })),
+                    ...contactInfoMedia.docs.map((item) => ({ kind: "doc" as const, id: item.id, createdAt: item.createdAt, item })),
+                  ]
+                    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+                    .slice(0, 4)
+                    .map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      className={styles.contactInfoMediaThumb}
+                      aria-label={
+                        entry.kind === "media"
+                          ? `Open ${entry.item.attachment.name || entry.item.caption || "shared media"}`
+                          : `Jump to ${entry.item.name || "shared document"}`
+                      }
+                      onClick={() => {
+                        if (entry.kind === "media" && entry.item.attachment.kind === "photo") {
+                          setMediaGalleryTab("media");
+                          setMediaGalleryDirectItem({ messageId: entry.item.messageId, previewUrl: null });
+                          setMediaGalleryOpen(true);
+                          return;
+                        }
+                        if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+                          setContactInfoOpen(false);
+                        }
+                        void jumpToOriginal(entry.item.messageId);
+                      }}
+                    >
+                      {entry.kind === "media" ? (
+                        <span className={styles.contactInfoDocThumb} aria-hidden="true">
+                          {entry.item.attachment.kind === "video" ? <Play className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}
+                        </span>
+                      ) : (
+                        <span className={styles.contactInfoDocThumb} aria-hidden="true">
+                          <FileText className="h-4 w-4" />
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <SegmentedTabs
                 tabSetId="contact-info-shared"
                 variant="compact"

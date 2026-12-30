@@ -46,12 +46,12 @@
 
 
 /* The content panel follows Mail; payment-card faces retain their real proportions. */
-.browser { max-width:none; margin-top:16px; padding:20px; border:1px solid var(--app-card-border-standard); border-radius:var(--app-card-radius-feature); background:var(--app-card-surface-default-solid); box-shadow:var(--app-card-shadow-feature); }
-.selectedFace { width:100%; max-width:min(420px, calc((100dvh - 260px) * 1.586)); margin-inline:auto; }
+.browser { max-width:none; margin-top:0; padding:16px; border:1px solid var(--app-card-border-standard); border-radius:var(--app-card-radius-feature); background:var(--app-card-surface-default-solid); box-shadow:var(--app-card-shadow-feature); }
+.selectedFace { width:100%; max-width:min(100%, calc((100dvh - 260px) * 1.586)); margin-inline:auto; }
 .overviewSummary { align-items:flex-start; text-align:left; }
 .overviewSummary strong { font-size:40px; font-weight:600; line-height:1.1; }
 .demoNotice p,.disclaimer,.overviewSummary>span:last-child { font-size: var(--one-type-caption-size); line-height:18px; }
-@media(min-width:640px) { .browser { padding:32px; } }
+@media(min-width:640px) { .browser { padding:20px; } }
 
 .title { margin-bottom:16px; }
 
@@ -59,7 +59,7 @@
 .dock { max-width:460px; border:0; border-radius:0; box-shadow:none; padding-block:4px; background:var(--app-card-surface-default-solid); }
 .browser { padding-top:16px; }
 .browser [data-testid="wallet-preview-collection"],
-.browser [data-testid="wallet-add-collection"] { max-width:420px; }
+.browser [data-testid="wallet-add-collection"] { max-width:none; }
 
 /* Compact reference strip: retain touch targets without a tall surrounding shelf. */
 .dock { gap:6px; padding:0; min-height:44px; }
@@ -75,9 +75,9 @@
 .dockHost[data-scrolling-down="true"]:not(:focus-within) { visibility:hidden; pointer-events:none; }
 
 /* Keep the first card inset from the panel's rounded top edge. */
-.browser[data-mode="all"] { margin-top:0; padding-top:20px; }
+.browser[data-mode="all"] { margin-top:0; padding-top:16px; }
 @media(min-width:640px) {
-  .browser[data-mode="all"] { padding-top:32px; }
+  .browser[data-mode="all"] { padding-top:20px; }
 }
 
 /* Keep card navigation visually lightweight while retaining its hit area. */

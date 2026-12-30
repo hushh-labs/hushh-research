@@ -2521,7 +2521,7 @@ function NowHub({
     { key: "actions", layout: "tiles", rows: [
       { key: "ask", label: "Ask for location", symbol: "person.crop.circle.badge.questionmark", run: onRequestLocation },
       { key: "check-in", label: "Check in", symbol: "mappin.and.ellipse", run: onCheckIn },
-      { key: "sos", label: "Save My Soul alert", detail: "Send your live location to emergency contacts.", symbol: "sos.circle", destructive: true, run: onSos },
+      { key: "sos", label: "Emergency contact", detail: "Send your live location to emergency contacts.", symbol: "sos.circle", destructive: true, run: onSos },
     ] },
     { key: "more", rows: [
       ...activityRows.filter(row => row.value > 0).map(row => ({ key: row.voiceControlId, label: row.title, detail: String(row.value), run: row.onClick })),
@@ -2641,19 +2641,8 @@ function NowHub({
                       ? `Stop sharing with ${pendingStopSingle.name}?`
                       : "Stop sharing?"}
                 </AlertDialogTitle>
-                <AlertDialogDescription>
-                  {pendingStopSingle ? (
-                    <>
-                      {pendingStopSingle.name} will immediately stop seeing your live location.{" "}
-                      {pendingStopSingle.durationMode === "until_stopped"
-                        ? "Currently shared until you stop."
-                        : pendingStopSingle.expiresAt
-                          ? `Scheduled to end ${formatShareEndsAt(parseTimestamp(pendingStopSingle.expiresAt) ?? vm.nowMs, vm.nowMs)}.`
-                          : null}
-                    </>
-                  ) : (
-                    "Stop your active live location share."
-                  )}
+                <AlertDialogDescription className="sr-only">
+                  Confirm stopping live location sharing.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -2875,10 +2864,10 @@ function NowHub({
             actionId: "location.open_check_in",
           },
           {
-            title: "Save My Soul alert",
+            title: "Emergency contact",
             subtitle: "Send your live location to emergency contacts.",
-            ariaLabel: "Save My Soul alert - Send your live location to emergency contacts.",
-            icon: <SmsTextIcon />,
+            ariaLabel: "Emergency contact - Send your live location to emergency contacts.",
+            icon: <SmsTextIcon bare className="text-[11px] tracking-[-0.02em]" />,
             tone: "red",
             onClick: onSos,
             controlId: "one-location-action-sos",
@@ -3069,7 +3058,7 @@ function LocationActionGrid({ items }: { items: LocationActionGridItem[] }) {
               <span
                 aria-hidden
                 data-one-location-action-icon=""
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive-tint)] text-[color:var(--app-destructive)] transition-transform"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)] text-[color:var(--app-destructive-fg)] transition-transform"
             >
               {emergencyItem.icon}
             </span>
@@ -3639,23 +3628,8 @@ function LocationDetailFlow({
                       ? `Stop sharing with ${vm.grantRecipientLabel(pendingStopGrant)}?`
                       : "Stop sharing?"}
                   </AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {pendingStopGrant ? (
-                      <>
-                        {vm.grantRecipientLabel(pendingStopGrant)} will immediately stop seeing your{" "}
-                        {formatLocationPrecisionLabel(
-                          resolveEffectiveGrantPrecision(
-                            pendingStopGrant,
-                            vm.locationPrecision,
-                          ),
-                        ).toLowerCase()}
-                        .{" "}
-                        {pendingStopGrant.durationMode === "until_stopped" ||
-                        !pendingStopGrant.expiresAt
-                          ? "Currently set to Until you stop."
-                          : `Scheduled to end ${formatShareEndsAt(parseTimestamp(pendingStopGrant.expiresAt) ?? vm.nowMs, vm.nowMs)}.`}
-                      </>
-                    ) : null}
+                  <AlertDialogDescription className="sr-only">
+                    Confirm stopping live location sharing.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -4908,8 +4882,7 @@ export function PersonRow({
                 data-location-action-surface
                 className={cn(
                   LOCATION_PEOPLE_ACTION_LABEL_CLASSNAME,
-                  stopLabel !== "Manage" &&
-                    "!border-[color:var(--app-destructive)]/30 !bg-[color:var(--app-destructive)]/10 !text-[color:var(--app-destructive)]",
+                  stopLabel !== "Manage" && "!text-[color:var(--app-destructive)]",
                 )}
               >
                 {stopBusy ? "Stopping" : stopLabel}
@@ -6153,19 +6126,8 @@ export function PeopleHub({
                   ? `Stop sharing with ${pendingStopPerson.name}?`
                   : "Stop sharing?"}
             </AlertDialogTitle>
-            <AlertDialogDescription>
-              {pendingStopPerson ? (
-                <>
-                  {pendingStopPerson.name} will immediately stop seeing your live location.{" "}
-                  {pendingStopPerson.durationMode === "until_stopped"
-                    ? "Currently shared until you stop."
-                    : pendingStopPerson.expiresAt
-                      ? `Scheduled to end ${formatShareEndsAt(parseTimestamp(pendingStopPerson.expiresAt) ?? vm.nowMs, vm.nowMs)}.`
-                      : null}
-                </>
-              ) : (
-                "They will immediately stop seeing your live location."
-              )}
+            <AlertDialogDescription className="sr-only">
+              Confirm stopping live location sharing.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -6207,7 +6169,6 @@ const PUBLIC_LINK_DURATION_OPTIONS = [
   { value: "0.25", label: "15 min" },
   { value: "1", label: "1 hour" },
   { value: "2", label: "2 hours" },
-  { value: "3", label: "3 hours" },
 ] as const;
 
 function publicLinkStatusLabel(label?: string | null): string {
@@ -7304,13 +7265,12 @@ function ShareFlow({
       <SettingsRow leadingInteractive
         trailingInteractive={!ready && !alreadyHasLocationShare && Boolean(onSendTemporaryLink)}
         key={r.userId}
-        density="compact"
+        layout="person"
         disabled={alreadyHasLocationShare || (!ready && !onSendTemporaryLink)}
-        className={
-          selected && ready && !alreadyHasLocationShare
-            ? "bg-[color:var(--app-accent)]/[0.06]"
-            : undefined
-        }
+        className={cn(
+          "[&>.grid]:!min-h-[48px] [&>.grid]:!px-3.5 [&>.grid]:!py-1.5 after:!left-[62px]",
+          selected && ready && !alreadyHasLocationShare && "bg-[color:var(--app-accent)]/[0.06]",
+        )}
         onClick={
           ready && !alreadyHasLocationShare
             ? () => vm.toggleShareRecipient(r.userId, "share_flow")
@@ -7334,6 +7294,8 @@ function ShareFlow({
         }
         leading={
           <ConnectionPersonAvatar userId={r.userId}
+            size="list"
+            className="!size-9"
             label={label}
             photoUrl={r.photoUrl}
             verified={Boolean(r.isRia)}
@@ -7621,20 +7583,20 @@ function ShareFlow({
        * narrowed: the People tab, SOS contacts and the SMS flow still list
        * every Circle. */}
       {filtered.length ? (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {alreadySharing.length ? (
             <SettingsGroup
-              title={
-                <span className="flex w-full items-center justify-between gap-4">
-                  <span>Already sharing</span>
-                  <span className="font-normal text-muted-foreground">
-                    {alreadySharing.length}
-                  </span>
+              title="Already sharing"
+              titleAction={
+                <span className="ui-text-section-label font-normal text-muted-foreground tabular-nums">
+                  {alreadySharing.length}
                 </span>
               }
+              headingClassName="items-center"
               testId="one-location-share-already-sharing"
               separatorInset
               className="[&>div:first-child]:mt-0"
+              contentClassName="max-h-[240px] overflow-y-auto overscroll-contain [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/15 dark:[&::-webkit-scrollbar-thumb]:bg-white/20"
             >
               {alreadySharing.map((r) =>
                 renderShareRecipientRow(
@@ -7650,7 +7612,7 @@ function ShareFlow({
               testId="one-location-share-people"
               separatorInset
               className="[&>div:first-child]:mt-0"
-              contentClassName="max-h-[280px] overflow-y-auto overscroll-contain [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/15 dark:[&::-webkit-scrollbar-thumb]:bg-white/20"
+              contentClassName="max-h-[240px] overflow-y-auto overscroll-contain [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/15 dark:[&::-webkit-scrollbar-thumb]:bg-white/20"
             >
               {notSharing.map((r) => renderShareRecipientRow(r, undefined))}
             </SettingsGroup>
@@ -7779,15 +7741,19 @@ function ShareFlow({
                           : `${selected ? "Deselect" : "Select"} the ${circleDisplayName} Circle, ${circleSelectionDescription}`
                       }
                       leading={
-                        <span
-                          className={cn(
-                            "flex h-9 w-9 shrink-0 items-center justify-center rounded-full",
-                            circleRole.tile,
-                            circleRole.glyph,
-                          )}
-                        >
-                          <UsersRound className="h-[18px] w-[18px]" />
-                        </span>
+                        circle.systemKind === "sms" ? (
+                          <SmsTextIcon />
+                        ) : (
+                          <span
+                            className={cn(
+                              "flex h-9 w-9 shrink-0 items-center justify-center rounded-full",
+                              circleRole.tile,
+                              circleRole.glyph,
+                            )}
+                          >
+                            <UsersRound className="h-[18px] w-[18px]" />
+                          </span>
+                        )
                       }
                       title={circleDisplayName}
                       description={
@@ -8151,7 +8117,7 @@ function SelectionDot({ selected }: { selected: boolean }) {
     <span
       aria-hidden
       className={cn(
-        "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-[1.5px] transition-colors",
+        "flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px] transition-colors",
         selected
           ? "border-transparent bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)]"
           : "border-[color:var(--app-tertiary-label)] bg-transparent",
@@ -8159,7 +8125,7 @@ function SelectionDot({ selected }: { selected: boolean }) {
     >
       {selected ? (
         <Check
-          className="h-3.5 w-3.5"
+          className="h-2.5 w-2.5"
           weight="bold"
         />
       ) : null}
@@ -8227,17 +8193,33 @@ function RequestRecipientListRow({
         onClick={rowSelectable ? onSelect : undefined}
         aria-label={rowSelectable ? actionAriaLabel : undefined}
         aria-pressed={rowSelectable ? selected : undefined}
-        className="grid w-full min-h-[58px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 px-3.5 py-2 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
+        className="grid w-full min-h-[48px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 px-3.5 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
       >
-        <ContactAvatar userId={userId} label={name} photoUrl={photoUrl} verified={verified} fromContacts={fromContacts} />
-        <span className="min-w-0 flex-1">
-          <span data-location-type-role="row-title" className="flex min-w-0 items-center gap-1.5 text-[17px] font-normal leading-[22px] text-foreground">
+        <ConnectionPersonAvatar
+          userId={userId}
+          size="list"
+          className="!size-9"
+          label={name}
+          photoUrl={photoUrl}
+          verified={verified}
+          fromContacts={fromContacts}
+        />
+        <span className="min-w-0 flex-1 space-y-0.5">
+          <RowLabel
+            as="span"
+            data-location-type-role="row-title"
+            className="flex min-w-0 items-center gap-1.5"
+          >
             <span className="min-w-0 break-words">{name}</span>
-          </span>
+          </RowLabel>
           {subtitle ? (
-            <span data-location-type-role="row-description" className="mt-0.5 block break-words text-[13px] leading-4 text-muted-foreground">
+            <RowDescription
+              as="span"
+              data-location-type-role="row-description"
+              className="block break-words"
+            >
               {subtitle}
-            </span>
+            </RowDescription>
           ) : null}
         </span>
         <span className="col-start-3 row-start-1 flex shrink-0 items-center gap-1.5">
@@ -8277,7 +8259,7 @@ function RequestRecipientListRow({
           ) : null}
           {rowSelectable ? (
             <span
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center"
+              className="inline-flex size-[18px] shrink-0 items-center justify-center"
               aria-hidden="true"
             >
               <SelectionDot selected={selected} />
@@ -8788,6 +8770,9 @@ function AskFlow({
             testId="one-location-ask-recipients"
             ariaLabel="People you can ask"
             scrollMode="page"
+            maxHeightClassName="max-h-[240px]"
+            shellClassName="rounded-[var(--app-card-radius-standard,18px)] shadow-[var(--app-card-shadow-standard)]"
+            insetSeparators
             renderItem={(row) => {
               const r = row.recipient;
               const selected = vm.selectedRequestOwnerIds.includes(r.userId);
