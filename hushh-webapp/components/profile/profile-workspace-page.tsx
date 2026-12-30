@@ -2248,7 +2248,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
   const resetRowDescription = "Erases everything. Keeps sign-in and phone.";
   const resetDialogTitle = "Reset account?";
   const resetDialogDescription =
-    "Permanently deletes your vault, connected accounts and saved information. Only your sign-in and phone number stay. You'll create a new vault password next.";
+    "Permanently deletes your vault, connected accounts, referrals and saved information. Only your sign-in and phone number stay. You'll create a new vault password next.";
 
   const handleVaultUnlockOpenChange = (open: boolean) => {
     setShowVaultUnlock(open);

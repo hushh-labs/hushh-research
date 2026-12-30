@@ -171,7 +171,7 @@ describe("profile security deletion contract", () => {
   it("offers a reset-account path that keeps the account and re-runs setup", () => {
     expect(profilePageSource).toContain("Reset account?");
     expect(profilePageSource).toContain(
-      "Permanently deletes your vault, connected accounts and saved information. Only your sign-in and phone number stay.",
+      "Permanently deletes your vault, connected accounts, referrals and saved information. Only your sign-in and phone number stay.",
     );
     expect(profilePageSource).toContain('"Reset account"');
     expect(profilePageSource).toContain(

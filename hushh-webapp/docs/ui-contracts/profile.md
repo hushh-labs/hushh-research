@@ -454,7 +454,7 @@ remain placeholders; native/provider strings have separate owners.
 | --- | --- |
 | Phone status | `No phone number yet`; `Phone number temporarily unavailable`; `Checking phone number…`; blocked `Try again` / `Cancel`; linked `Continue`. |
 | Native phone | `Save phone number`; `Resend code`; code footer `Back`, number footer `Cancel`. |
-| Reset | `Reset account?` / `Permanently deletes your vault, connected accounts and saved information. Only your sign-in and phone number stay. You'll create a new vault password next.` / `Cancel` / `Reset account`. |
+| Reset | `Reset account?` / `Permanently deletes your vault, connected accounts, referrals and saved information. Only your sign-in and phone number stay. You'll create a new vault password next.` / `Cancel` / `Reset account`. |
 | Delete | `Delete account?` / `Deletes your account, vault, memory, chats, and connections.` / `Cancel` / `Delete account`. |
 | Lifecycle unlock | `Unlock to delete` / `This permanently removes encrypted records.`; `Unlock to reset` / `Saved details reset. Account and vault stay.`; `Unlock vault` / `Unlock your vault to continue.` |
 | Methods | `Create your vault` / `Secure saved details.`; `Loading vault methods...`; `Unlock vault` / `Change methods or password.`; `Add passkey`, `Add another passkey`, or capability-specific biometric label. |
