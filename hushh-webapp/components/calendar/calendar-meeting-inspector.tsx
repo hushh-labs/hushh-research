@@ -40,7 +40,7 @@ type Mode = "view" | "move" | "cancel";
  * was not declined or cancelled, and the owner manages it. Anything else stays read-only.
  */
 export function canChangeMeeting(event: CalendarEventSummary, now: number, zone: string): boolean {
-  const response = calendarResponse(event, event.account_email) ?? (event as { self_response?: string }).self_response;
+  const response = calendarResponse(event, event.account_email);
   const dimmed = Boolean(event.decline_view) || response === "declined" || event.status === "cancelled";
   return Boolean(eventInterval(event) && event.id && !dimmed && !isCalendarEventEnded(event, now, zone) && (event.can_manage ?? event.organizer?.self));
 }
@@ -364,7 +364,7 @@ export function CalendarMeetingInspector({
     }
   };
   const mine = rawAttendees.find(person => (person as { self?: boolean }).self || (email && person.email?.toLowerCase() === email.toLowerCase()));
-  const answered = calendarResponse(event, email) ?? (event as { self_response?: string }).self_response ?? mine?.response_status;
+  const answered = calendarResponse(event, email) ?? mine?.response_status;
   const isDeclined = Boolean(event.decline_view) || answered === "declined" || event.status === "cancelled";
   const canReply = !resolving && !ended && event.status !== "cancelled" && Boolean(local) && !ownsMeeting(event, email) && !organizer?.self && Boolean(mine || event.can_decline);
   const copyLink = async () => {
