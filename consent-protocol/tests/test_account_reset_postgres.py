@@ -323,6 +323,7 @@ async def test_a_proof_works_once_for_one_owner_and_one_vault(account, monkeypat
         assert (await client.post("/reset/prepare")).status_code == 401
         receipt = await client.get(f"/reset/{body['operation_id']}")
         assert receipt.json()["completed_at"] == first.json()["completed_at"]
+        assert receipt.json()["vault_replaced"] is False
     assert OTHER in await _owners(account, "vault_key_wrappers")
 
     # A late retry after a new vault exists returns the first outcome and erases nothing.
@@ -335,6 +336,7 @@ async def test_a_proof_works_once_for_one_owner_and_one_vault(account, monkeypat
     async with await _sign_in(account) as client:
         replay = await client.post("/reset", json=body)
     assert replay.json()["completed_at"] == first.json()["completed_at"]
+    assert replay.json()["vault_replaced"] is True
     assert OWNER in await _owners(account, "vault_key_wrappers")
     assert len(account.banks_removed) == 1
 
@@ -349,16 +351,21 @@ async def test_two_devices_confirming_together_reset_once(account):
 
 
 @pytest.mark.parametrize("sends_revision", [True, False])
-@pytest.mark.parametrize("already_complete", [True, False])
+@pytest.mark.parametrize(
+    "vault,already_complete",
+    # Without a vault or finished setup, the reset changes nothing here but the revision.
+    [("old", True), ("old", False), (None, False)],
+)
 async def test_a_reset_between_the_check_and_the_write_still_wins(
-    account, monkeypatch, sends_revision, already_complete
+    account, monkeypatch, sends_revision, vault, already_complete
 ):
     async with account.pool.acquire() as conn:
         await conn.execute(
-            "UPDATE vault_keys SET vault_key_hash='old',setup_state_updated_at=5,"
+            "UPDATE vault_keys SET vault_key_hash=$3,setup_state_updated_at=5,"
             "setup_completed=$2 WHERE user_id=$1",
             OWNER,
             already_complete,
+            vault,
         )
     loop = asyncio.get_running_loop()
     service = VaultKeysService()
@@ -383,7 +390,22 @@ async def test_a_reset_between_the_check_and_the_write_still_wins(
         )
     async with account.pool.acquire() as conn:
         row = await conn.fetchrow("SELECT * FROM vault_keys WHERE user_id=$1", OWNER)
-    assert row["setup_completed"] is False and reads == ["old"]
+    assert row["setup_completed"] is False and reads == [vault]
+
+
+async def test_setup_writes_sent_together_are_all_kept(account):
+    service = VaultKeysService()
+    await asyncio.gather(
+        service.update_pre_vault_state(user_id=OWNER, setup_completed=True),
+        service.update_pre_vault_state(user_id=OWNER, nav_setup_completed_at=7),
+        service.update_pre_vault_state(user_id=OWNER, setup_capability_ids=["calendar"]),
+        service.update_pre_vault_state(user_id=OWNER, setup_capability_declined_ids=["finance"]),
+    )
+    async with account.pool.acquire() as conn:
+        row = await conn.fetchrow("SELECT * FROM vault_keys WHERE user_id=$1", OWNER)
+    assert row["setup_completed"] is True and row["nav_setup_completed_at"] == 7
+    assert "calendar" in row["setup_capability_ids"]
+    assert "finance" in row["setup_capability_declined_ids"]
 
 
 def _blind_once(check):
