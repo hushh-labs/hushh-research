@@ -1,6 +1,7 @@
 """Timeout receipts identify the failed boundary without replaying the source."""
 
 import asyncio
+import time
 
 import pytest
 
@@ -86,3 +87,16 @@ async def test_bounded_adk_events_times_out_stalled_followup(monkeypatch):
             observed.append(event)
 
     assert observed == [first]
+
+
+@pytest.mark.asyncio
+async def test_simulated_clock_waits_for_real_background_work():
+    """Guards every timeout test: a slow machine must not look like a missed deadline."""
+    async with adk_test_clock():
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        later = asyncio.create_task(asyncio.sleep(0.4))
+        await asyncio.to_thread(time.sleep, 0.05)
+        assert loop.time() == started
+        await later
+        assert loop.time() - started == pytest.approx(0.4)
