@@ -10,7 +10,7 @@ import {
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarDate, calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
 import { bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
-import { isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
+import { isCalendarEventEnded, mergeMeetingResponse } from "@/lib/calendar/calendar-event-status";
 import { upperMeridiem, zoneAbbreviation } from "@/lib/calendar/calendar-insights-library-model";
 import { friendlyName } from "@/lib/calendar/calendar-invitation-model";
 import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
@@ -179,12 +179,14 @@ export function CalendarMeetingInspector({
       return podDetail.attendees.map(person => ({
         email: person.email,
         display_name: person.display_name,
-        response_status: person.self ? event.self_response ?? person.response_status : person.response_status,
+        response_status: (email ? person.email?.toLowerCase() === email.toLowerCase() : person.self)
+          ? mergeMeetingResponse(event.self_response, person.response_status)
+          : person.response_status,
         self: person.self,
       }));
     }
     return [];
-  }, [event.attendees, event.self_response, podDetail?.attendees]);
+  }, [email, event.attendees, event.self_response, podDetail?.attendees]);
 
   // Build ordered guest list (Organizer first when known, then remaining attendees) preserving RSVP status and self.
   const guests = useMemo(() => {
@@ -364,7 +366,7 @@ export function CalendarMeetingInspector({
     }
   };
   const mine = rawAttendees.find(person => email ? person.email?.toLowerCase() === email.toLowerCase() : person.self);
-  const answered = calendarResponse(event, email) ?? mine?.response_status;
+  const answered = mine?.response_status ?? calendarResponse(event, email);
   const isDeclined = Boolean(event.decline_view) || answered === "declined" || event.status === "cancelled";
   const canReply = !resolving && !ended && event.status !== "cancelled" && Boolean(local) && !ownsMeeting(event, email) && !organizer?.self && Boolean(mine || event.can_decline);
   const copyLink = async () => {

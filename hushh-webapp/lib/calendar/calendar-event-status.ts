@@ -4,6 +4,13 @@ export function isFinalInvitationResponse(status?: string | null): status is "ac
   return status === "accepted" || status === "declined";
 }
 
+/** A private day and its guest detail can arrive in either order. Never regress a saved answer. */
+export function mergeMeetingResponse<T extends string>(day?: T | null, detail?: T | null) {
+  if (isFinalInvitationResponse(day)) return day;
+  if (isFinalInvitationResponse(detail)) return detail;
+  return day === "tentative" ? day : detail ?? day ?? undefined;
+}
+
 /** Only a pending invitation can become Maybe. A final answer cannot be replaced. */
 export function canReplyToInvitation(current: string | null | undefined, next: "accepted" | "declined" | "tentative"): boolean {
   return !current || current === "needsAction" || (current === "tentative" && isFinalInvitationResponse(next));
