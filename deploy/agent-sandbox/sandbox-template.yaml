@@ -48,7 +48,7 @@ spec:
             - name: HUSSH_POD_MODE
               value: "1"
             - name: SENTINEL_CONTEXT_CACHE_ENABLED
-              value: "1"
+              value: "0"
             - name: HUSSH_SANDBOX_PROFILE
               value: virgin_pool_v1
             - name: VERTEX_LIVE_MODEL_ID
