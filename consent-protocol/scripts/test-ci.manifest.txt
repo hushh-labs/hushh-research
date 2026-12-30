@@ -794,6 +794,7 @@ tests/test_ci_status_gate_fails_closed.py
 # (request, approve with duration, export, decrypt, deny, revoke, cancel,
 # audit trail), the specialist parity golden, and the audit-record suites.
 tests/test_information_sharing_lifecycle_e2e.py
+tests/test_two_person_exchange_postgres.py
 tests/test_specialist_turn_parity.py
 tests/test_health_review_mode.py
 tests/test_reviewer_operator_token.py
