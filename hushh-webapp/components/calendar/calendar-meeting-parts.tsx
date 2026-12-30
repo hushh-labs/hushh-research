@@ -29,7 +29,18 @@ export function MeetingReplyRow({ children }: { children: ReactNode }) {
   return <div className={styles.replyRow}>
     <CheckCircle aria-hidden size={21} />
     <span>Going?</span>
-    <div className={styles.segments} role="radiogroup" aria-label="Going?">{children}</div>
+    <div className={styles.segments} role="radiogroup" aria-label="Going?" onKeyDown={event => {
+      // Only explicit activation sends an RSVP. Arrow keys just move focus.
+      const direction = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1 :
+        ["ArrowLeft", "ArrowUp"].includes(event.key) ? -1 : 0;
+      if (!direction) return;
+      const answers = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:enabled'));
+      const index = answers.indexOf(event.target as HTMLButtonElement);
+      if (index < 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      answers[(index + direction + answers.length) % answers.length]?.focus();
+    }}>{children}</div>
   </div>;
 }
 
@@ -105,14 +116,12 @@ export function MeetingGuests({ guests, count = guests.length, summary, photoFor
   </div>;
 }
 
-export function MeetingCalendar({ name, email, organizer }: {
-  name: string; email?: string | null; organizer: boolean;
-}) {
+export function MeetingCalendar({ email }: { email?: string | null }) {
   return <div className={styles.row}>
     <Calendar aria-hidden size={21} />
     <div className={styles.titleBlock}>
-      <span className={styles.rowLabel}>{name}{organizer ? <span className={styles.muted}> · Organizer</span> : null}</span>
-      <p className={styles.muted}>{calendarAccountKind(email)}{email && name !== email ? " · " + email : ""}</p>
+      <span className={styles.rowLabel}>Calendar</span>
+      {email && <p className={styles.muted}>{calendarAccountKind(email)} · {email}</p>}
     </div>
   </div>;
 }

@@ -344,7 +344,6 @@ export function CalendarMeetingInspector({
 
   const headingText = resolving ? "Resolve overlapping meetings" : (event.title?.trim() || "Untitled meeting");
   const when = interval ? fullDateTimeLine(interval, zone) : "All day";
-  const calendarOwnerName = organizer ? (friendlyName(organizer.email, organizer.displayName, true) || email) : (email || "Calendar");
   const reminderLabel = REMINDER_CHOICES.find(option => option.value === reminder)?.label ?? REMINDER_CHOICES[0].label;
   const chooseReminder = (value: string) => {
     setReminder(value);
@@ -506,7 +505,7 @@ export function CalendarMeetingInspector({
           </div>
         ) : null}
 
-        {!resolving ? <MeetingCalendar name={calendarOwnerName} email={email} organizer={Boolean(organizer)} /> : null}
+        {!resolving ? <MeetingCalendar email={email} /> : null}
 
         {!resolving && openFollowups.length > 0 ? (
           <section className={styles.stillOpen} aria-label="Still open follow-ups">

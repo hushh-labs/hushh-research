@@ -11,7 +11,7 @@ import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { MAX_REASON } from "@/lib/calendar/calendar-invitation-replies";
 import {
-  allDayInvitationLabel, compactRange, friendlyName, intervalOf, organizerName,
+  allDayInvitationLabel, compactRange, friendlyName, intervalOf,
   type InvitationClash, type InvitationOpening,
 } from "@/lib/calendar/calendar-invitation-model";
 
@@ -131,7 +131,6 @@ export function InvitationDetailDialog({
   const title = event.title?.trim() || "Untitled invitation";
   const when = allDayInvitationLabel(event) || event.next_time || (span ? fullDateTimeLine(span.start, span.end, zone) : "");
   const allDay = Boolean(event.start?.date);
-  const orgName = organizerName(event.organizer);
   const conferenceUrl = event.response_status === "accepted" ? safeMeetingUrl(event.conference_url) : null;
   const provider = conferenceUrl ? meetingProvider(event) : null;
 
@@ -256,7 +255,7 @@ export function InvitationDetailDialog({
             ) : null}
 
             <MeetingGuests guests={guests} photoFor={photoFor} />
-            <MeetingCalendar name={orgName} email={accountEmail} organizer={Boolean(event.organizer)} />
+            <MeetingCalendar email={accountEmail} />
 
             {onOfferTime ? (
               <div className={meeting.actionPills}>
