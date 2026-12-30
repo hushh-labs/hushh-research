@@ -817,7 +817,10 @@ PodChatRequest = Annotated[
 
 @router.post("")
 async def chat(input: PodChatRequest, owner: PodChatContext = Depends(context)):
+    from api.middlewares.rate_limit import admit_chat_turn
     from hushh_mcp.services.pod_chat_message_delete import finish_deletes
+
+    await admit_chat_turn(owner.owner, input.thread_id)
 
     # A message deleted while One was replying leaves before the model reads this chat again.
     if not _turn_running(owner, input.thread_id):

@@ -1,4 +1,5 @@
 "use client";
+import { userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
 import { MemoryShareReview } from "@/components/agent/memory-share-review";
 import { isMemoryShare, memoryShareProposal, reviewedShare, stillSaved, type ShareSelection } from "@/lib/agent/memory-share";
 import { BookingWorkspace } from "@/components/calendar/booking-workspace";
@@ -2086,11 +2087,17 @@ export function AgentChatWorkspace({
       : null;
   const initialSelectedConversationId = initialActiveSession
     ? initialActiveSession.conversationId
-    : initialHistorySnapshot &&
-        initialSelectedId &&
-        initialHistorySnapshot.conversations.some((item) => item.id === initialSelectedId)
+    : initialHistorySnapshot
       ? initialSelectedId
-      : initialPinnedOneConversationId;
+        ? initialHistorySnapshot.conversations.some((item) => item.id === initialSelectedId) ||
+          Boolean(
+            applicationOwnerId &&
+              peekAgentChatConversationMessages(applicationOwnerId, initialSelectedId)?.length,
+          )
+          ? initialSelectedId
+          : null
+        : initialPinnedOneConversationId
+      : null;
   const emailScopeRef = useRef({ ownerId: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch });
   if (emailScopeRef.current.ownerId !== renderedWorkspaceOwnerId || emailScopeRef.current.epoch !== vaultSessionEpoch) {
     emailScopeRef.current = { ownerId: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch };
@@ -4938,10 +4945,7 @@ export function AgentChatWorkspace({
       );
       let transcriptPending = false;
       if (!activeOwnsTranscript) {
-        const hasValidSelected =
-          Boolean(selectedId) &&
-          (snap.conversations.some((item) => item.id === selectedId) ||
-            isAgentTurnWatched(ownerId, selectedId!));
+        const hasValidSelected = Boolean(selectedId);
         const canonicalMainId = snapshotMainId ?? pendingMainChatIdRef.current;
         const targetConversationId = hasValidSelected
           ? selectedId!
@@ -7278,12 +7282,7 @@ export function AgentChatWorkspace({
       }
       // A deliberate selection may not be in the first page yet. Only an
       // authoritative 404 invalidates the pointer, never the owner's cache.
-      const hasValidSelected =
-        Boolean(selectedId) &&
-        (!refresh ||
-          snapshot.conversations.some((item) => item.id === selectedId) ||
-          isAgentTurnWatched(applicationOwnerId, selectedId!) ||
-          selectedId === conversationIdRef.current);
+      const hasValidSelected = Boolean(selectedId);
       const canonicalMainId = snapshotMainId ?? pendingMainChatIdRef.current;
       let targetConversationId = hasValidSelected
         ? selectedId!
@@ -7582,7 +7581,7 @@ export function AgentChatWorkspace({
         (pinnedOneConversationIdRef.current !== null &&
           nextConversationId === pinnedOneConversationIdRef.current);
       const isSameActiveConversation =
-        !switching &&
+        (!switching || preservePresentations) &&
         previousConversationId !== null &&
         nextConversationId === previousConversationId;
       setMessages((current) => {
@@ -7895,9 +7894,16 @@ export function AgentChatWorkspace({
   );
 
   const handleSelectConversation = useCallback(
-    async (nextConversationId: string, source: "switch" | "pinned-main" = "switch") => {
+    async (
+      nextConversationId: string,
+      source: "switch" | "pinned-main" = "switch",
+      options?: { reloadIfCurrent?: boolean },
+    ) => {
       if (nextConversationId === openingConversationId || historyInteractionDisabled) return;
-      if (nextConversationId === conversationId) {
+      const reloadCurrent = Boolean(
+        options?.reloadIfCurrent && nextConversationId === conversationId && !openingConversationId,
+      );
+      if (nextConversationId === conversationId && !reloadCurrent) {
         // Back to the chat that never left: drop the one that was opening.
         if (!openingConversationId) return;
         chatSessionRef.current.start();
@@ -7906,9 +7912,36 @@ export function AgentChatWorkspace({
         setIsLoadingHistory(false);
         return;
       }
+      if (reloadCurrent && (isStreaming || streamAbortControllerRef.current)) return;
       const token = getVaultOwnerToken();
       if (!token) {
         toast.error("Vault access expired. Unlock again to continue.");
+        return;
+      }
+      if (reloadCurrent) {
+        const chatEpoch = chatSessionRef.current.value;
+        try {
+          await restoreConversationMessages(
+            nextConversationId,
+            token,
+            () =>
+              chatSessionRef.current.isCurrent(chatEpoch) &&
+              conversationIdRef.current === nextConversationId &&
+              workspaceOwnerIdRef.current === applicationOwnerId,
+            true,
+            "switch",
+          );
+        } catch (error) {
+          if (
+            applicationOwnerId &&
+            isMissingChat(error) &&
+            selectedInAppChat(applicationOwnerId) === nextConversationId
+          ) {
+            clearInAppChatSelection(applicationOwnerId);
+          }
+          if (isMissingChat(error)) return;
+          if (chatSessionRef.current.isCurrent(chatEpoch)) toast.error("Could not load Agent chat.");
+        }
         return;
       }
       if (source === "switch") void chatMemory.trigger("switch").catch(() => undefined);
@@ -7927,7 +7960,15 @@ export function AgentChatWorkspace({
           setIsOneStreamDraft(true);
           if (applicationOwnerId) clearInAppChatSelection(applicationOwnerId);
         }
-      } catch {
+      } catch (error) {
+        if (
+          applicationOwnerId &&
+          isMissingChat(error) &&
+          selectedInAppChat(applicationOwnerId) === nextConversationId
+        ) {
+          clearInAppChatSelection(applicationOwnerId);
+        }
+        if (options?.reloadIfCurrent && isMissingChat(error)) return;
         if (chatSessionRef.current.isCurrent(chatEpoch)) toast.error("Could not load Agent chat.");
       } finally {
         if (chatSessionRef.current.isCurrent(chatEpoch)) {
@@ -7943,6 +7984,7 @@ export function AgentChatWorkspace({
       abortAgentTurnWork,
       getVaultOwnerToken,
       historyInteractionDisabled,
+      isStreaming,
       openingConversationId,
       restoreConversationMessages,
     ],
@@ -8128,7 +8170,7 @@ export function AgentChatWorkspace({
   useEffect(() => {
     return subscribeOpenAgentConversation(({ ownerId, conversationId: requestedId }) => {
       if (ownerId !== applicationOwnerId) return;
-      void handleSelectConversation(requestedId);
+      void handleSelectConversation(requestedId, "switch", { reloadIfCurrent: true });
     });
   }, [handleSelectConversation, applicationOwnerId]);
 
@@ -16491,7 +16533,7 @@ export function AgentChatWorkspace({
         })
       : Promise.reject(new Error("Unlock your vault to cancel this Calendar review. It may still be open."))
     ).then(cancelled, (error: unknown) =>
-      toast.error(error instanceof Error ? error.message : "Could not cancel this Calendar review.", {
+      toast.error(userSafeToastErrorMessage(error, "Could not cancel this Calendar review."), {
         className: calendarType.toast,
       }));
   };

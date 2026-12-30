@@ -1,14 +1,24 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { OwnerPodError } from "@/lib/services/owner-pod-crypto";
 
 const mocks = vi.hoisted(() => ({
   ownerId: "calendar-user",
   status: vi.fn(),
   startConnect: vi.fn(),
   getIdToken: vi.fn().mockResolvedValue("firebase-token"),
+  toastError: vi.fn(),
   popup: null as Window | null,
 }));
+
+vi.mock("sonner", async importOriginal => {
+  const original = await importOriginal<typeof import("sonner")>();
+  return {
+    ...original,
+    toast: Object.assign(original.toast, { error: mocks.toastError }),
+  };
+});
 
 vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({
@@ -103,5 +113,19 @@ describe("Calendar validated owner binding", () => {
       idToken: "firebase-token", userId: freshOwner, accessLevel: "manage",
     })));
     await act(async () => Promise.resolve());
+  });
+
+  it("replaces raw private-agent enrollment codes with plain English in status error toasts", async () => {
+    for (const code of ["POD_ENROLLMENT_REQUIRES_OWNER_SESSION", "SELF_ENROLL_FAILED:403"]) {
+      mocks.toastError.mockClear();
+      mocks.status.mockRejectedValueOnce(new OwnerPodError(code));
+      const view = render(<CalendarAgentPage />);
+      await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+      expect(mocks.toastError.mock.calls[0]?.[0]).toBe(
+        "Can't reach your private agent. Check Hosting settings.",
+      );
+      expect(String(mocks.toastError.mock.calls[0]?.[0])).not.toContain(code);
+      view.unmount();
+    }
   });
 });

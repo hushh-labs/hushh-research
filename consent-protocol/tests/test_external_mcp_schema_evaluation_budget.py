@@ -45,10 +45,11 @@ def test_a_pattern_properties_schema_still_works():
 
 def test_a_catastrophic_pattern_ends_the_call_instead_of_stalling_the_worker():
     schema = object_schema(name={"type": "string", "pattern": "^(a|a)+$"})
-    started = time.perf_counter()
+    # Bound evaluator work without charging this thread for time off CPU.
+    started = time.thread_time()
     with pytest.raises(ExternalMcpError) as caught:
         schema_is_valid(schema, {"name": "a" * 40 + "!"})
-    assert time.perf_counter() - started < 1
+    assert time.thread_time() - started < 1
     assert caught.value.code == "MCP_SCHEMA_LIMIT"
 
 
@@ -126,10 +127,12 @@ def test_a_nested_dialect_declaration_cannot_escape_the_bounds():
         "definitions": {"x": {"$schema": DRAFT7, "type": "string", "pattern": "^(a|a)+$"}},
         "properties": {"v": {"$ref": "#/definitions/x"}},
     }
-    started = time.perf_counter()
-    with pytest.raises(ExternalMcpError):
+    # Bound evaluator work without charging this thread for time off CPU.
+    started = time.thread_time()
+    with pytest.raises(ExternalMcpError) as caught:
         schema_is_valid(schema, {"v": "a" * 40 + "!"})
-    assert time.perf_counter() - started < 1
+    assert time.thread_time() - started < 1
+    assert caught.value.code == "MCP_SCHEMA_LIMIT"
 
 
 def test_the_budget_belongs_to_one_call_and_is_restored_afterwards():

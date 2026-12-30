@@ -16,7 +16,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.middleware import require_firebase_auth, require_vault_owner_token
+from api.middleware import (
+    require_firebase_auth,
+    require_firebase_auth_read_only,
+    require_vault_owner_token,
+)
 from api.routes.one import personal_agent as pa
 
 
@@ -169,7 +173,7 @@ def _status_client(monkeypatch, *, row=None, raises=False, enabled=False):
     monkeypatch.setattr(pa, "PersonalAgentRegistryRepo", lambda: FakeRepo())
     app = FastAPI()
     app.include_router(pa.router)
-    app.dependency_overrides[require_firebase_auth] = lambda: "uid1"
+    app.dependency_overrides[require_firebase_auth_read_only] = lambda: "uid1"
     return TestClient(app)
 
 
@@ -257,6 +261,7 @@ def _update_client(monkeypatch, *, row_override=None):
     app = FastAPI()
     app.include_router(pa.router)
     app.dependency_overrides[require_firebase_auth] = lambda: "uid1"
+    app.dependency_overrides[require_firebase_auth_read_only] = lambda: "uid1"
     return TestClient(app), calls
 
 
@@ -667,60 +672,40 @@ def test_update_approval_refuses_unverified_compatibility(monkeypatch):
     assert "approval" not in calls
 
 
-async def test_status_gates_pooled_cutover_placement_on_verified_phone(monkeypatch):
-    from unittest.mock import AsyncMock
+@pytest.mark.parametrize("phone_verified", [False, True])
+def test_status_authenticates_without_bootstrapping_the_owner(monkeypatch, phone_verified):
+    from unittest.mock import AsyncMock, Mock
 
+    from api import middleware
     from hushh_mcp.services import pooled_sandbox_cutover as cutover
+    from hushh_mcp.services.byoc_setup_job_service import ByocSetupJobRepo
+    from tests.test_pooled_sandbox_cutover import _enable_cutover, _FakeRegistry
 
-    monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
-    monkeypatch.setattr(cutover, "sandbox_pool_cutover_enabled", lambda: True)
-    placed_calls: list[str] = []
+    _enable_cutover(monkeypatch)
+    verify = Mock(return_value="owner")
+    sync = AsyncMock()
+    identity = AsyncMock(return_value={"owner": {"phone_verified": phone_verified}})
+    place = AsyncMock(return_value=None)
+    registry = _FakeRegistry()
+    monkeypatch.setattr(middleware, "verify_firebase_bearer", verify)
+    monkeypatch.setattr(middleware.ActorIdentityService, "sync_from_firebase_if_due", sync)
+    monkeypatch.setattr(pa.ActorIdentityService, "get_many", identity)
+    monkeypatch.setattr(pa, "PersonalAgentRegistryRepo", lambda: registry)
+    monkeypatch.setattr(ByocSetupJobRepo, "get", AsyncMock(return_value=None))
+    monkeypatch.setattr(cutover, "ensure_pooled_sandbox_placement", place)
 
-    async def fake_ensure(*, user_id: str, existing_row=None, registry=None, **_kwargs):
-        del existing_row, registry
-        placed_calls.append(user_id)
-        return {
-            "user_id": user_id,
-            "hushh_id": "ha1_verified",
-            "status": "provisioned",
-            "backend": "ace",
-            "deployment_target": "ace",
-            "backend_metadata": {"ready": True},
-        }
-
-    monkeypatch.setattr(cutover, "ensure_pooled_sandbox_placement", fake_ensure)
-
-    class FakeRepo:
-        async def get(self, _user_id):
-            return None
-
-    # Unverified user must not allocate or promote to ACE during /status polling.
-    unverified_identity = type(
-        "FakeId",
-        (),
-        {"get_many": AsyncMock(return_value={"uid-unverified": {"phone_verified": False}})},
-    )()
-    monkeypatch.setattr(pa, "ActorIdentityService", lambda: unverified_identity)
-    unverified_status = await pa.resolve_personal_agent_status(
-        user_id="uid-unverified", registry=FakeRepo()
-    )
-    assert unverified_status["state"] == "none"
-    assert placed_calls == []
-
-    # Verified user promotes cleanly.
-    verified_identity = type(
-        "FakeId",
-        (),
-        {"get_many": AsyncMock(return_value={"uid-verified": {"phone_verified": True}})},
-    )()
-    monkeypatch.setattr(pa, "ActorIdentityService", lambda: verified_identity)
-    verified_status = await pa.resolve_personal_agent_status(
-        user_id="uid-verified", registry=FakeRepo()
-    )
-    assert verified_status["state"] == "active"
-    assert verified_status["deploymentTarget"] == "ace"
-    assert verified_status["hostingMode"] == "hussh_pods"
-    assert placed_calls == ["uid-verified"]
+    app = FastAPI()
+    app.include_router(pa.router)
+    path = "/api/one/personal-agent/status"
+    with TestClient(app) as client:
+        assert client.get(path).status_code == 401
+        response = client.get(path, headers={"Authorization": "Bearer fixture"})
+        assert response.status_code == 200
+        assert response.json()["state"] == "none"
+    verify.assert_called_once_with("Bearer fixture")
+    sync.assert_not_awaited()
+    identity.assert_not_awaited()
+    place.assert_not_awaited()
 
 
 async def test_pooled_status_with_existing_marker_is_a_read(monkeypatch, tmp_path):
@@ -776,8 +761,8 @@ async def test_missing_marker_is_still_repaired(monkeypatch):
     monkeypatch.setattr(vault_keys_service, "VaultKeysService", lambda: keys)
     read = AsyncMock(return_value=["gmail"])
     monkeypatch.setattr(keys, "read_setup_capability_ids", read, raising=False)
-    update = AsyncMock()
+    update = AsyncMock(return_value={"setupCapabilityIds": ["cloud", "gmail"]})
     monkeypatch.setattr(keys, "update_pre_vault_state", update)
-    await owner_hosting_choice.write_cloud_setup_marker("owner")
+    assert await owner_hosting_choice.write_cloud_setup_marker("owner") is True
     read.assert_awaited_once_with("owner")
     update.assert_awaited_once_with(user_id="owner", setup_capability_ids=["cloud", "gmail"])

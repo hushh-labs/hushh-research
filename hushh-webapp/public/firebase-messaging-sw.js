@@ -266,7 +266,7 @@ function notificationTapTarget(data) {
   }
   if (type === "one_reply") {
     const conversationId = String(data?.conversation_id || "").trim();
-    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId)
+    return /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i.test(conversationId)
       ? `/?conversation=${encodeURIComponent(conversationId)}`
       : "/";
   }

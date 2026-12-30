@@ -829,3 +829,19 @@ it("keeps read frontiers monotonic and scoped to the active recipient key", asyn
   await h.message({ ...read, keyId: "other-owner-key", sequence: 999 });
   await h.push("location_circle_message", chatData("11")); expect(h.shown).toHaveLength(1);
 });
+
+it("routes one_reply clicks for both UUID and 32-hex ids and drops malformed ids", async () => {
+  const uuidId = "0b1f6c1e-3d4a-4c8b-9a51-6f2e7d8c9b0a";
+  const hex32Id = "0b1f6c1e3d4a4c8b9a516f2e7d8c9b0a";
+  const h = createHarness({ clientState: "none" });
+  await h.click({ type: "one_reply", conversation_id: uuidId });
+  await h.click({ type: "one_reply", conversation_id: hex32Id });
+  await h.click({ type: "one_reply", conversation_id: "../one/profile" });
+  await h.click({ type: "one_reply", conversation_id: "not-a-valid-id" });
+  expect(h.openedUrls).toEqual([
+    `/?conversation=${uuidId}`,
+    `/?conversation=${hex32Id}`,
+    "/",
+    "/",
+  ]);
+});

@@ -15,9 +15,9 @@ from hushh_mcp.services.pod_files.capability_checkpoint import publish_on_owner_
 from hushh_mcp.services.pod_update_capabilities import retain_late_update
 
 
-def observe_owner_supervisor_timeout(monkeypatch) -> Event:
-    """Signal when a real owner-loop supervisor proxy is actually cancelled."""
-    cancelled = Event()
+def observe_owner_supervisor_timeout(monkeypatch, started: Event) -> asyncio.Event:
+    """Start the real bridge timeout only once the callback being joined is running."""
+    cancelled = asyncio.Event()
     original_submit = asyncio.run_coroutine_threadsafe
 
     def observe_submit(coroutine, loop):
@@ -26,18 +26,23 @@ def observe_owner_supervisor_timeout(monkeypatch) -> Event:
 
             def observe_completion(completed):
                 if completed.cancelled():
-                    cancelled.set()
+                    loop.call_soon_threadsafe(cancelled.set)
 
             proxy.add_done_callback(observe_completion)
+            # This runs on the provider thread, before proxy.result(timeout=...).
+            # A separate test covers cancellation before the supervisor starts.
+            assert started.wait(5), "owner callback did not start"
         return proxy
 
     monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", observe_submit)
     return cancelled
 
 
-async def _timeout_case(*, joined, late_failure=False, timeout_cancelled: Event | None = None):
+async def _timeout_case(monkeypatch, *, joined, late_failure=False):
     loop = asyncio.get_running_loop()
-    started, finish, exited = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    started, finish, exited = Event(), asyncio.Event(), asyncio.Event()
+    if joined:
+        timeout_cancelled = observe_owner_supervisor_timeout(monkeypatch, started)
 
     async def write():
         started.set()
@@ -53,16 +58,16 @@ async def _timeout_case(*, joined, late_failure=False, timeout_cancelled: Event 
 
     pending = asyncio.create_task(asyncio.to_thread(provider))
     try:
-        await asyncio.wait_for(started.wait(), 1)
         if joined:
-            if timeout_cancelled is not None:
-                assert await asyncio.to_thread(timeout_cancelled.wait, 1)
+            await asyncio.wait_for(timeout_cancelled.wait(), 5)
+            assert started.is_set()
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(asyncio.shield(pending), 0.05)
             assert not pending.done() and not exited.is_set()
         else:
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(pending, 1)
+            assert await asyncio.to_thread(started.wait, 1)
             assert not exited.is_set()
     finally:
         finish.set()
@@ -74,12 +79,11 @@ async def _timeout_case(*, joined, late_failure=False, timeout_cancelled: Event 
 
 @pytest.mark.parametrize("late_failure", [False, True])
 async def test_timeout_joins_real_owner_callback_and_preserves_timeout(monkeypatch, late_failure):
-    cancelled = observe_owner_supervisor_timeout(monkeypatch)
-    await _timeout_case(joined=True, late_failure=late_failure, timeout_cancelled=cancelled)
+    await _timeout_case(monkeypatch, joined=True, late_failure=late_failure)
 
 
-async def test_byoc_callback_keeps_existing_timeout_behavior():
-    await _timeout_case(joined=False)
+async def test_byoc_callback_keeps_existing_timeout_behavior(monkeypatch):
+    await _timeout_case(monkeypatch, joined=False)
 
 
 async def test_callback_failure_before_timeout_is_not_relabelled():

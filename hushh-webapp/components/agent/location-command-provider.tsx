@@ -57,26 +57,16 @@ import { connectReviewRedirectMatches } from "@/lib/navigation/connect-routes";
 import { hasMountedLocalOnboardingHandler } from "@/lib/agent/local-onboarding-actions";
 import { useOptionalOneLocationInteractionSurface } from "@/components/one-location/onboarding/location-onboarding-interaction-surface";
 import type { LocationOnboardingRunResultV1 } from "@/lib/services/one-location-onboarding-run-client";
-import { OwnerPodError } from "@/lib/services/owner-pod-crypto";
+import { isOwnerPodConnectionError } from "@/lib/services/owner-pod-crypto";
 
 const OWNER_POD_UNVERIFIED_MESSAGE =
   "Your private agent connection could not be verified on this browser. Check Hosting settings and try again.";
-
-function isPrivateAgentConnectionError(error: unknown): boolean {
-  if (error instanceof OwnerPodError) return true;
-  if (error instanceof Error) {
-    return /^(?:POD_DIRECT_UNAVAILABLE:|SELF_ENROLL_FAILED:|POD_ENROLLMENT_REQUIRES_OWNER_SESSION$|POD_ADMISSION_REFUSED:|BINDING_UNAVAILABLE:|ENDPOINT_UNAVAILABLE:)/.test(
-      error.message,
-    );
-  }
-  return false;
-}
 
 function formatLocationCommandError(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message === "PRIVATE_AGENT_SIGN_IN_REQUIRED") {
     return "Sign in again to use location commands.";
   }
-  if (isPrivateAgentConnectionError(error)) return OWNER_POD_UNVERIFIED_MESSAGE;
+  if (isOwnerPodConnectionError(error)) return OWNER_POD_UNVERIFIED_MESSAGE;
   if (error instanceof Error && error.message.trim()) return error.message;
   return fallback;
 }
@@ -562,7 +552,7 @@ function useCommandController(enabled = true) {
       const generation = captureGeneration.current;
       void command.recover().catch((error) => {
         if (
-          isPrivateAgentConnectionError(error) ||
+          isOwnerPodConnectionError(error) ||
           (error instanceof DOMException && error.name === "AbortError")
         ) {
           return;

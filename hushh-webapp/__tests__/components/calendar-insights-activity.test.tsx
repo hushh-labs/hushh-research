@@ -217,7 +217,7 @@ describe("Calendar Insights page", () => {
     await new Promise(resolve => setTimeout(resolve, 1_600));
     // Two calendars, each read once for activity and once for history. "Slow down" is left for Retry.
     const first = 4;
-    if (retried) expect(mocks.read.mock.calls.length).toBeGreaterThan(first);
+    if (retried) await waitFor(() => expect(mocks.read.mock.calls.length).toBeGreaterThan(first));
     else expect(mocks.read).toHaveBeenCalledTimes(first);
   });
 

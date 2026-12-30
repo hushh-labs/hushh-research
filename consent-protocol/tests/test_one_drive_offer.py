@@ -311,7 +311,7 @@ async def test_only_the_offered_file_is_read_once_and_stays_redacted(monkeypatch
     )
     read = AsyncMock(return_value=result)
     monkeypatch.setattr(drive_tools, "_owner", AsyncMock(return_value="owner"))
-    monkeypatch.setattr(drive_tools, "_within_budget", lambda *_: True)
+    monkeypatch.setattr(drive_tools, "_within_budget", AsyncMock(return_value=True))
     monkeypatch.setattr(drive_tools, "_bounded_read", read)
 
     async def open_file(file_id):
