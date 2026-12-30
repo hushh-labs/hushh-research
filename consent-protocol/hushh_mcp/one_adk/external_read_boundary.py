@@ -222,6 +222,44 @@ MESSAGE_READ_TOOLS = frozenset(
 # no card. Saved chat redacts their results too.
 OUTSIDE_TEXT_TOOLS = frozenset({"files", "google_search", "finance", "get_ticker_news"})
 
+# Tools whose outbound request text must never carry a structured private identifier
+# (a card, account, or routing number) toward an outside service. This reuses the
+# already-audited card/account recognition in consent_safe_summarizer.scrub_sensitive_text
+# rather than a new pattern, so a public figure's own date (e.g. an ISO date) is never
+# mistaken for an account number, and this file adds no new pattern-matching of its own.
+_OUTBOUND_SEARCH_TOOLS = frozenset({"google_search"})
+
+
+def blocked_for_structured_identifier_in_search(tool: Any, args: dict) -> dict | None:
+    """Pre-dispatch refusal: block an outbound search carrying a structured private number.
+
+    Returns a blocked-status dict when `tool` is an outbound search tool and its
+    request text would be redacted by the shared, already-audited secret/account
+    scrubber. Returns None otherwise (including when the text is clean).
+    """
+    if getattr(tool, "name", "") not in _OUTBOUND_SEARCH_TOOLS:
+        return None
+    request_text = args.get("request")
+    if not isinstance(request_text, str) or not request_text:
+        return None
+    # Imported locally: consent_safe_summarizer sits downstream of this module in the
+    # import graph (via consent_redaction -> consent_continuation ->
+    # follow_up_suggestions, which imports names from this file), so importing it at
+    # module scope here would create a circular import.
+    from hushh_mcp.one_adk.consent_safe_summarizer import scrub_sensitive_text
+
+    if scrub_sensitive_text(request_text) == request_text:
+        return None
+    return {
+        "status": "blocked",
+        "reason": "private_identifier_in_search_request",
+        "message": (
+            "This looks like it has a private account, card, or routing number in it. "
+            "I can't send that to an outside search. Ask about the public figure on its "
+            "own, without the private number, and I can look that up."
+        ),
+    }
+
 
 _OWNER_AVAILABILITY_READ_TOOLS = frozenset(
     {
@@ -973,6 +1011,9 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
 
     if scheduled_finish_tool(tool, tool_context):
         return None
+    blocked = blocked_for_structured_identifier_in_search(tool, args)
+    if blocked is not None:
+        return blocked
     if getattr(tool, "name", "") in OUTSIDE_TEXT_TOOLS:
         # Before dispatch, so a call made beside it cannot act first.
         tool_context.state[STATE_OUTSIDE_TEXT] = getattr(tool_context, "invocation_id", None)

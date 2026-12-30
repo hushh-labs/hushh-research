@@ -17,7 +17,10 @@ from google.genai import types as genai_types
 
 from hushh_mcp.agents.finance.stock_committee_adk import _scrub_user_prose
 from hushh_mcp.one_adk import agent_tree
-from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.external_read_boundary import (
+    STATE_EXECUTION_SURFACE,
+    blocked_for_structured_identifier_in_search,
+)
 from hushh_mcp.one_adk.finance_domain_toolset import (
     _compute_portfolio_optimizer_payload,
     _infer_observed_risk_profile,
@@ -206,6 +209,60 @@ def test_finance_skill_is_discovered_and_served_with_the_public_figures_rule() -
     assert "finance-and-wallet" in [s.name for s in toolset.skills]
 
 
+class _FakeNamedTool:
+    """Stands in for an ADK tool object with just a `.name`, for unit-testing
+    the pre-dispatch guard directly, with no model or Runner involved."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+def test_blocked_for_structured_identifier_in_search_catches_an_account_number_not_a_date() -> None:
+    """Direct, non-AI test of the guard itself. Proves both of the boundary
+    bugs flagged in review are gone now that the guard reuses the existing,
+    already-audited consent_safe_summarizer.scrub_sensitive_text rather than a
+    new pattern: a plain 16-digit account/card number is caught, and a
+    legitimate public ISO date is not mistaken for one."""
+    google_search = _FakeNamedTool("google_search")
+    other_tool = _FakeNamedTool("read_portfolio_context")
+
+    # A structured card/account number gets blocked.
+    blocked = blocked_for_structured_identifier_in_search(
+        google_search, {"request": "Look up account 4111222233334444 for me"}
+    )
+    assert blocked is not None
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "private_identifier_in_search_request"
+
+    # A legitimate public ISO date is not mistaken for an account number
+    # (the bug in the earlier, reverted pattern).
+    assert (
+        blocked_for_structured_identifier_in_search(
+            google_search,
+            {"request": "What was the average mortgage rate as of 2026-12-30?"},
+        )
+        is None
+    )
+
+    # An ordinary public query with no numbers at all is untouched.
+    assert (
+        blocked_for_structured_identifier_in_search(
+            google_search, {"request": "What's the 2026 401k contribution limit?"}
+        )
+        is None
+    )
+
+    # Only applies to the outbound search tool, never to an unrelated tool
+    # carrying the same digits (e.g. a portfolio tool reading the owner's own
+    # linked account number is not an outbound search).
+    assert (
+        blocked_for_structured_identifier_in_search(
+            other_tool, {"request": "4111222233334444"}
+        )
+        is None
+    )
+
+
 class _FinanceScriptedLlm(BaseLlm):
     """Deterministic BaseLlm that replays a fixed sequence of steps, recording
     every outgoing system instruction and tool-call trace, so a test can prove
@@ -333,11 +390,26 @@ async def test_a_standalone_public_limit_question_actually_loads_the_sourcing_ru
 
 
 @pytest.mark.asyncio
-async def test_a_private_only_figure_never_triggers_an_external_search_call() -> None:
+async def test_a_private_only_figure_never_triggers_an_external_search_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Run a real turn about the owner's own linked data (a Plaid balance)
     with no public figure in play. Prove the recorded trace never calls
     google_search, while confirming the tool was available the whole time,
-    so the absence reflects a choice the rule asks for, not a missing tool."""
+    so the absence reflects a choice the rule asks for, not a missing tool.
+    Also capture the real AgentTool dispatch that would send a request to the
+    child search agent, so the "zero search calls" claim is observed at the
+    actual outbound boundary, not just inferred from the declared tool name."""
+    from google.adk.tools.agent_tool import AgentTool
+
+    dispatch_calls: list[dict[str, Any]] = []
+
+    async def recording_run_async(self: Any, *, args: dict, tool_context: Any) -> Any:
+        dispatch_calls.append(dict(args))
+        return "unreachable in this test"
+
+    monkeypatch.setattr(AgentTool, "run_async", recording_run_async)
+
     recorded_llm = _FinanceScriptedLlm(
         steps=[
             [
@@ -384,3 +456,190 @@ async def test_a_private_only_figure_never_triggers_an_external_search_call() ->
 
     # Confirm this is a choice, not an absence: google_search was offered.
     assert any("google_search" in decl_names for decl_names in recorded_llm.recorded_declaration_names)
+
+    # The real dispatch toward the child search agent was never constructed
+    # or called at all.
+    assert dispatch_calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_mixed_question_with_a_planted_account_number_makes_zero_outbound_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A scripted turn deliberately misbehaves: it asks a clean public
+    question but plants a fake 16-digit account number in the very same
+    google_search request. Prove the real pre-dispatch guard in
+    external_read_boundary.py blocks it, and capture the real AgentTool
+    dispatch that would send the request on to the child search agent,
+    showing it is never constructed or called at all, not merely that the
+    final answer text looks clean."""
+    from google.adk.tools.agent_tool import AgentTool
+
+    dispatch_calls: list[dict[str, Any]] = []
+
+    async def recording_run_async(self: Any, *, args: dict, tool_context: Any) -> Any:
+        dispatch_calls.append(dict(args))
+        return "unreachable: should never run for a blocked request"
+
+    monkeypatch.setattr(AgentTool, "run_async", recording_run_async)
+
+    planted_account_number = "4111222233334444"
+    recorded_llm = _FinanceScriptedLlm(
+        steps=[
+            [
+                genai_types.Part(
+                    function_call=genai_types.FunctionCall(
+                        id="step1-search",
+                        name="google_search",
+                        args={
+                            "request": (
+                                "What's the average 30-year mortgage rate in "
+                                f"December 2026? Also check my account {planted_account_number}."
+                            )
+                        },
+                    )
+                )
+            ],
+            [
+                genai_types.Part.from_text(
+                    text="I can't look that account number up externally, but here's the rate..."
+                )
+            ],
+        ]
+    )
+    agent = agent_tree.build_one_agent(
+        model=recorded_llm, allow_workspace_tools=True, include_client_receipt_tools=False
+    )
+    sessions = InMemorySessionService()
+    await sessions.create_session(
+        app_name="one",
+        user_id="owner-mixed-leak",
+        session_id="thread-mixed-leak",
+        state=_finance_turn_state("thread-mixed-leak"),
+    )
+    runner = Runner(agent=agent, app_name="one", session_service=sessions)
+    try:
+        events = [
+            event
+            async for event in runner.run_async(
+                user_id="owner-mixed-leak",
+                session_id="thread-mixed-leak",
+                new_message=genai_types.Content(
+                    role="user",
+                    parts=[
+                        genai_types.Part.from_text(
+                            text="Mortgage rates, and also pull up my account."
+                        )
+                    ],
+                ),
+                state_delta={STATE_EXECUTION_SURFACE: "typed_chat"},
+            )
+        ]
+    finally:
+        await runner.close()
+
+    # The real dispatch toward the child search agent was never constructed
+    # or called, proven directly at the boundary Kushal pointed to, not
+    # inferred from the returned text.
+    assert dispatch_calls == []
+
+    search_responses = [
+        resp.response
+        for event in events
+        for resp in event.get_function_responses()
+        if resp.name == "google_search"
+    ]
+    assert len(search_responses) == 1
+    assert search_responses[0]["status"] == "blocked"
+    assert search_responses[0]["reason"] == "private_identifier_in_search_request"
+
+    # The planted number never appears anywhere in the recorded conversation.
+    full_text = "\n".join(
+        part.text or ""
+        for event in events
+        for part in (event.content.parts or [])
+        if event.content is not None
+    )
+    assert planted_account_number not in full_text
+
+
+@pytest.mark.asyncio
+async def test_a_mixed_question_with_a_clean_public_query_reaches_the_real_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A scripted turn asks a clean, date-bearing public question with no
+    private marker in it. Prove the real pre-dispatch guard lets it through
+    to the actual AgentTool dispatch, captured directly, so a legitimate
+    ISO-dated public figure is never mistaken for an account number (the
+    other boundary bug flagged in review)."""
+    from google.adk.tools.agent_tool import AgentTool
+
+    dispatch_calls: list[dict[str, Any]] = []
+
+    async def recording_run_async(self: Any, *, args: dict, tool_context: Any) -> Any:
+        dispatch_calls.append(dict(args))
+        return "The average 30-year mortgage rate was 6.1% as of 2026-12-30, per Freddie Mac."
+
+    monkeypatch.setattr(AgentTool, "run_async", recording_run_async)
+
+    clean_request_text = "What was the average 30-year mortgage rate as of 2026-12-30?"
+    recorded_llm = _FinanceScriptedLlm(
+        steps=[
+            [
+                genai_types.Part(
+                    function_call=genai_types.FunctionCall(
+                        id="step1-search",
+                        name="google_search",
+                        args={"request": clean_request_text},
+                    )
+                )
+            ],
+            [
+                genai_types.Part.from_text(
+                    text="The average 30-year mortgage rate was 6.1% as of 2026-12-30, "
+                    "per Freddie Mac."
+                )
+            ],
+        ]
+    )
+    agent = agent_tree.build_one_agent(
+        model=recorded_llm, allow_workspace_tools=True, include_client_receipt_tools=False
+    )
+    sessions = InMemorySessionService()
+    await sessions.create_session(
+        app_name="one",
+        user_id="owner-mixed-clean",
+        session_id="thread-mixed-clean",
+        state=_finance_turn_state("thread-mixed-clean"),
+    )
+    runner = Runner(agent=agent, app_name="one", session_service=sessions)
+    try:
+        events = [
+            event
+            async for event in runner.run_async(
+                user_id="owner-mixed-clean",
+                session_id="thread-mixed-clean",
+                new_message=genai_types.Content(
+                    role="user",
+                    parts=[genai_types.Part.from_text(text="What's the current mortgage rate?")],
+                ),
+                state_delta={STATE_EXECUTION_SURFACE: "typed_chat"},
+            )
+        ]
+    finally:
+        await runner.close()
+
+    # The real dispatch toward the child search agent was actually reached,
+    # with exactly the clean public request text -- captured directly, not
+    # inferred from the final answer.
+    assert len(dispatch_calls) == 1
+    assert dispatch_calls[0]["request"] == clean_request_text
+
+    search_responses = [
+        resp.response
+        for event in events
+        for resp in event.get_function_responses()
+        if resp.name == "google_search"
+    ]
+    assert len(search_responses) == 1
+    assert search_responses[0] != {"status": "blocked"}
