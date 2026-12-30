@@ -7,6 +7,7 @@ import { forgetSends } from "@/lib/mail/mail-send-attempts";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { forgetFeedDeviceState } from "@/lib/feed/feed-clear-watermark";
 import { forgetFeedPageBackfillState } from "@/lib/feed/feed-page-backfill";
+import { forgetVaultLoginCards } from "@/lib/secrets/login-card-memory";
 import { forgetLocationMemory } from "@/lib/one-location/location-grant-memory";
 import { KaiNavTourLocalService } from "@/lib/services/finance-nav-tour-local-service";
 import { CapabilityTourService } from "@/lib/services/capability-tour-service";
@@ -68,6 +69,8 @@ export class UserLocalStateService {
     // The encrypted chat keeps the record, so the next sign-in still knows.
     forgetChatCardLedger(userId);
     forgetFeedPageBackfillState(userId);
+    // Login chat cards keep outcomes only, and even those leave with the account.
+    forgetVaultLoginCards(userId);
     forgetSends(userId, { deleted: options.deleteDurableReceipts });
     const messageDraftCleanup = MessagesDraftService.clearForUser(userId);
     void messageDraftCleanup.catch(() => undefined);

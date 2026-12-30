@@ -1898,6 +1898,24 @@ function toStoredSafeStructuredExperiences(
           content: { type: exp.type, historical: true },
         });
         break;
+      case "one.vault_login_save.v1":
+        // Labels only: the website name the owner said. Never a username or password.
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: { type: exp.type, offerId: exp.offerId, website: exp.website, historical: true },
+        });
+        break;
+      case "one.vault_login_share.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: {
+            type: exp.type, offerId: exp.offerId, person: exp.person, website: exp.website,
+            minutes: exp.minutes, historical: true,
+          },
+        });
+        break;
       case "one.finance_portfolio_upload.v1":
         out.push({
           id: entry.id,

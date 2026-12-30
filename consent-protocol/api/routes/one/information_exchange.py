@@ -205,6 +205,20 @@ async def list_secret_shares(
         raise _http(exc) from exc
 
 
+@router.get("/secrets/shares/received")
+async def list_received_secret_shares(
+    limit: int = Query(default=50, ge=1, le=100),
+    actor_user_id: str = Depends(_require_actor_user_id),
+):
+    try:
+        return await _reads().list_received_secret_shares(
+            recipient_user_id=actor_user_id,
+            limit=limit,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _http(exc) from exc
+
+
 @router.post("/secrets/shares")
 async def create_secret_share(
     payload: SecretShareCreateRequest,

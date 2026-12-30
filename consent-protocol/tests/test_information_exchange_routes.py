@@ -118,6 +118,9 @@ def test_hub_read_and_dual_auth_routes(monkeypatch):
     fake_reads.list_owner_secret_shares = AsyncMock(
         return_value={"shares": [{"share_id": "shs_1", "status": "active"}], "count": 1}
     )
+    fake_reads.list_received_secret_shares = AsyncMock(
+        return_value={"shares": [{"share_id": "secsh_rcv", "status": "active"}], "count": 1}
+    )
     fake_reads.get_secret_share_audit = AsyncMock(
         return_value={
             "share_id": "shs_1",
@@ -156,6 +159,16 @@ def test_hub_read_and_dual_auth_routes(monkeypatch):
     )
     assert list_shares.status_code == 200
     assert list_shares.json()["shares"][0]["share_id"] == "shs_1"
+
+    received = client.get(
+        "/api/one/information-exchange/secrets/shares/received",
+        headers={"Authorization": "Bearer fb-jwt-token"},
+    )
+    assert received.status_code == 200
+    assert received.json()["shares"][0]["share_id"] == "secsh_rcv"
+    fake_reads.list_received_secret_shares.assert_awaited_once_with(
+        recipient_user_id="recipient-fb-1", limit=50
+    )
 
     audit = client.get(
         "/api/one/information-exchange/secrets/shares/shs_1/audit",

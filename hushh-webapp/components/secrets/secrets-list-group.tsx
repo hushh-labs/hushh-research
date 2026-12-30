@@ -10,6 +10,7 @@ import { useSecretsListModel, type SecretsListModel } from "./use-secrets-list-m
 import { useWebsiteLogins } from "./use-website-logins";
 import { WebsiteLoginsList, type WebsiteLoginsHandle } from "./website-logins-workspace";
 import { VaultWalletCardsSection } from "./vault-wallet-cards-section";
+import { VaultSharedLoginsSection } from "./login-cards/vault-shared-logins-section";
 import {
   VaultManualSecretDialog,
   type ManualSecretDraft,
@@ -547,6 +548,7 @@ function SecretsListBody({
 
   const activeList = (
     <div className={singleList ? "space-y-4" : "space-y-3"} data-testid={`vault-tab-panel-${section}`}>
+      {(section === "all" || section === "logins") && !trimmedQuery && <VaultSharedLoginsSection />}
       {showLogins && (
         <WebsiteLoginsList
           model={loginModel}
