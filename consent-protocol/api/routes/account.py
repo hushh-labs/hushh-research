@@ -2705,12 +2705,11 @@ async def reset_account(
     token_data: dict = Depends(require_vault_owner_token),
 ):
     """
-    Reset the logged-in user's One account to a fresh, just-onboarded state.
+    Reset the logged-in user's One account to the state right after sign-up.
 
-    Clears all personal data (PKM, finance, Gmail, connected systems, consents, KYC,
-    location, marketplace, relationships) while KEEPING the One identity: the Firebase
-    user, the encrypted vault keys + unlock methods, and the actor profile spine. The
-    user re-runs onboarding on next login. Requires VAULT_OWNER token.
+    Removes everything a deletion removes, including the vault, its unlock methods
+    and the private agent, while keeping the sign-in and verified phone. The person
+    creates a new vault password next. Requires VAULT_OWNER token.
     """
     user_id = token_data["user_id"]
     logger.warning("Account reset requested for user %s", user_id)
@@ -2718,6 +2717,15 @@ async def reset_account(
     service = AccountService()
     result = await service.reset_account(user_id)
 
+    if result.get("error_code") == PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE:
+        # Nothing was removed: the agent in the owner's own cloud has to go first.
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE,
+                "message": "Remove your cloud setup before you reset your account.",
+            },
+        )
     if not result.get("success"):
         raise HTTPException(status_code=500, detail="Account reset failed")
 
