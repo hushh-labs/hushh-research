@@ -69,7 +69,9 @@ from hushh_mcp.services.account_reset_erasure import (
     assign_new_private_agent_identity,
     blank_vault_row,
     clear_attached_account_rows,
+    clear_unattached_choices,
     clear_uploaded_photo,
+    remove_unused_coin_wallets,
 )
 from hushh_mcp.services.connection_graph_service import (
     list_connection_graph_viewer_ids,
@@ -2082,6 +2084,8 @@ class AccountService:
                 results["vault_keys_reset"] = True
                 results["onboarding_reset"] = True
                 clear_uploaded_photo(conn, user_id, column_exists=self._column_exists)
+                clear_unattached_choices(conn, user_id, table_exists=self._table_exists)
+                remove_unused_coin_wallets(conn, user_id, table_exists=self._table_exists)
                 if erased_agent_ids:
                     assign_new_private_agent_identity(conn, user_id)
                 self._clear_live_memory_source_journal(conn, user_id, results, permanent=False)

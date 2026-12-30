@@ -21,12 +21,7 @@ from sqlalchemy.exc import IntegrityError
 
 _SIGN_IN = "Sign-in identity. A reset keeps the person signed in with the same number."
 _PHONE_PROOF = "Single-use phone proof. Clearing it could let a spent SMS proof run again."
-_REFERRAL = (
-    "Referral ledger shared with the other person. Completed credit is immutable, and "
-    "clearing it would let one account earn the same referral again."
-)
-_ABUSE_LIMIT = "Abuse limit. A reset must not refill it."
-_EMAIL_CHOICE = "Email opt-out for an address the person keeps."
+_COMPLETION = "The database refuses to erase completion history while the account exists."
 
 RESET_RETAINED_TABLES: Mapping[str, str] = MappingProxyType(
     {
@@ -45,33 +40,65 @@ RESET_RETAINED_TABLES: Mapping[str, str] = MappingProxyType(
         "account_phone_linked_deletions": _PHONE_PROOF,
         "account_phone_recovery_continuations": _PHONE_PROOF,
         "account_phone_transfers": _PHONE_PROOF,
-        "connection_request_budgets": _ABUSE_LIMIT,
-        "contact_sync_lookup_budgets": _ABUSE_LIMIT,
-        "one_area_discovery_search_budgets": _ABUSE_LIMIT,
-        "one_lifecycle_email_preferences": _EMAIL_CHOICE,
-        "one_marketing_preferences": _EMAIL_CHOICE,
-        "one_signup_campaign_attributions": "Records the original sign-up, which a reset is not.",
-        "one_referral_activity_days": _REFERRAL,
-        "one_referral_activity_receipts": _REFERRAL,
-        "one_referral_attributions": _REFERRAL,
-        "one_referral_circle_contributions": _REFERRAL,
-        "one_referral_circle_selections": _REFERRAL,
-        "one_referral_codes": _REFERRAL,
-        "one_referral_completions": _REFERRAL,
-        "one_referral_events": _REFERRAL,
-        "one_referral_leaderboard_snapshot_entries": _REFERRAL,
-        "one_referral_milestone_entitlements": _REFERRAL,
-        "one_referral_network_circles": _REFERRAL,
-        "one_referral_network_members": _REFERRAL,
-        "one_referral_presence_progress": _REFERRAL,
-        "one_referral_relationships": _REFERRAL,
-        "one_referral_risk_reviews": _REFERRAL,
-        "one_referral_score_events": _REFERRAL,
-        "one_referral_scoring_jobs": _REFERRAL,
-        "one_referral_streak_state": _REFERRAL,
-        "one_referral_weekly_awards": _REFERRAL,
-        "hashcoin_wallets": "Money owed to the same person.",
+        "one_referral_activity_receipts": _COMPLETION,
+        "one_referral_completions": _COMPLETION,
+        "one_referral_presence_progress": "Progress on the invitation another person sent.",
+        # Cleared below, except for the part that has to stay.
+        "hashcoin_wallets": "Money owed to the same person. An unused wallet is removed.",
+        "one_area_discovery_search_budgets": "Today's use only.",
     }
+)
+
+# Tables where only some of the owner's rows are theirs to erase. Being invited
+# is the other person's credit, so only the invitations this owner sent go.
+_OWN_SIDE_STATEMENTS: Mapping[str, str] = MappingProxyType(
+    {
+        "one_referral_attributions": (
+            "DELETE FROM one_referral_attributions WHERE referrer_user_id = :user_id"
+        ),
+        "one_referral_network_members": (
+            "DELETE FROM one_referral_network_members WHERE parent_user_id = :user_id"
+        ),
+        "one_referral_relationships": (
+            "DELETE FROM one_referral_relationships WHERE referrer_user_id = :user_id"
+        ),
+        # Points that back immutable completion history cannot be removed.
+        "one_referral_score_events": (
+            "DELETE FROM one_referral_score_events e WHERE e.user_id = :user_id "
+            "AND NOT EXISTS (SELECT 1 FROM one_referral_activity_receipts r "
+            "WHERE r.score_event_id IN (e.id, e.reverses_event_id))"
+        ),
+    }
+)
+
+# Usage counters. The current window stays, or repeated resets would lift the
+# limits on contact lookups, area searches and connection requests.
+_ENDED_LIMIT_WINDOWS: Mapping[str, Any] = MappingProxyType(
+    {
+        "connection_request_budgets": text(
+            "DELETE FROM connection_request_budgets WHERE user_id = :user_id "
+            "AND window_start < date_trunc('minute', NOW())"
+        ),
+        "contact_sync_lookup_budgets": text(
+            "DELETE FROM contact_sync_lookup_budgets WHERE user_id = :user_id "
+            "AND bucket_start < date_trunc('day', NOW())"
+        ),
+        "one_area_discovery_search_budgets": text(
+            "DELETE FROM one_area_discovery_search_budgets WHERE user_id = :user_id "
+            "AND bucket_date < (NOW() AT TIME ZONE 'UTC')::date"
+        ),
+    }
+)
+
+# Off, as for a new account. Deleting the row instead would mark the person as
+# permanently erased at the email provider, so they could never opt in again.
+_MARKETING_DEFAULT_SQL = text(
+    """
+    UPDATE one_marketing_preferences
+    SET enabled = FALSE, frequency = 'weekly', revision = revision + 1,
+        generation = gen_random_uuid(), email_hash = NULL, consent_at = NULL, chosen_at = NOW()
+    WHERE user_id = :user_id
+    """
 )
 
 # Owner rows a deletion removes by name because no foreign key reaches them.
@@ -179,7 +206,10 @@ def clear_attached_account_rows(conn: Any, user_id: str, results: dict[str, Any]
     """Remove every row a deletion would cascade away, in dependency order."""
     params = {"user_id": user_id}
     pending = [
-        (str(row["table_name"]), str(row["statement"]))
+        (
+            str(row["table_name"]),
+            _OWN_SIDE_STATEMENTS.get(str(row["table_name"]), str(row["statement"])),
+        )
         for row in conn.execute(_ATTACHED_ROWS_SQL).mappings().all()
         if row["table_name"] not in RESET_RETAINED_TABLES
     ]
@@ -216,6 +246,43 @@ def blank_vault_row(
     for column, statement in _OPTIONAL_VAULT_COLUMNS:
         if column_exists(conn, "vault_keys", column):
             conn.execute(statement, params)
+
+
+def clear_unattached_choices(
+    conn: Any, user_id: str, *, table_exists: Callable[[Any, str], bool]
+) -> None:
+    """Return email choices to off and drop usage counters whose window has ended."""
+    params = {"user_id": user_id}
+    if table_exists(conn, "one_marketing_preferences"):
+        conn.execute(_MARKETING_DEFAULT_SQL, params)
+    for table_name, statement in _ENDED_LIMIT_WINDOWS.items():
+        if table_exists(conn, table_name):
+            conn.execute(statement, params)
+
+
+def remove_unused_coin_wallets(
+    conn: Any, user_id: str, *, table_exists: Callable[[Any, str], bool]
+) -> None:
+    """Remove coin wallets that never held money.
+
+    Entries, payouts and redemptions reference their wallet, and the ledger is
+    append-only, so the database refuses to delete a wallet that has any.
+    """
+    if not table_exists(conn, "hashcoin_wallets"):
+        return
+    wallet_ids = conn.execute(
+        text("SELECT wallet_id FROM hashcoin_wallets WHERE user_id = :user_id FOR UPDATE"),
+        {"user_id": user_id},
+    ).scalars()
+    for wallet_id in list(wallet_ids):
+        try:
+            with conn.begin_nested():
+                conn.execute(
+                    text("DELETE FROM hashcoin_wallets WHERE wallet_id = :wallet_id"),
+                    {"wallet_id": wallet_id},
+                )
+        except IntegrityError:
+            continue
 
 
 def clear_uploaded_photo(
