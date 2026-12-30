@@ -211,6 +211,7 @@
   font-weight: 650;
 }
 .book svg { flex-shrink: 0; }
+@media (pointer: coarse) { .book { min-height: 44px; } }
 .empty { border-top: 1px solid var(--s-line); padding-top: 12px; color: var(--s-muted); }
 .empty button { flex: none; }
 .empty p { margin: 0; }

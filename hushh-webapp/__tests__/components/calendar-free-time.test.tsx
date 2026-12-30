@@ -79,12 +79,28 @@ describe("Free time card", () => {
     expect(screen.getByRole("slider")).toHaveAttribute("aria-valuemax", "1");
   });
 
-  it("displays Indian Standard Time for Asia/Kolkata without altering other timezone labels", () => {
-    const { card } = picker("2026-10-21", "Asia/Kolkata");
-    const view = render(card("05:00", "07:00"));
+  it("displays Indian Standard Time only for Asia/Kolkata and its Asia/Calcutta alias", () => {
+    const kolkata = picker("2026-10-21", "Asia/Kolkata");
+    const kolkataView = render(kolkata.card("05:00", "07:00"));
     expect(screen.getByText("Indian Standard Time")).toBeVisible();
     expect(screen.queryByText("India Standard Time")).toBeNull();
-    view.unmount();
+    kolkataView.unmount();
+
+    const calcutta = picker("2026-10-21", "Asia/Calcutta");
+    const calcuttaView = render(calcutta.card("05:00", "07:00"));
+    expect(screen.getByText("Indian Standard Time")).toBeVisible();
+    expect(screen.queryByText("India Standard Time")).toBeNull();
+    calcuttaView.unmount();
+
+    const colomboExpected = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Colombo",
+      timeZoneName: "long",
+    }).formatToParts(Date.parse("2026-10-21T05:00:00Z")).find(part => part.type === "timeZoneName")?.value ?? "Asia/Colombo";
+    const colombo = picker("2026-10-21", "Asia/Colombo");
+    const colomboView = render(colombo.card("05:00", "07:00"));
+    expect(screen.getByText(colomboExpected)).toBeVisible();
+    expect(screen.queryByText("Indian Standard Time")).toBeNull();
+    colomboView.unmount();
 
     const ny = picker("2026-10-21", "America/New_York");
     render(ny.card("14:00", "16:00"));
