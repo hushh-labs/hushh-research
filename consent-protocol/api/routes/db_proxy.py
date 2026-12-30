@@ -287,6 +287,8 @@ class VaultPreStateUpdateRequest(BaseModel):
     # Callback settlement must match the durable external attempt as well as
     # the observed revision, so an old callback cannot settle a replacement.
     expectedOnboardingCallbackAttemptId: str | None = Field(default=None, max_length=96)
+    # The setup revision this device last read. Refused only after a newer reset.
+    expectedSetupStateUpdatedAt: int | None = None
 
 
 class VaultGetRequest(BaseModel):
@@ -601,6 +603,7 @@ async def vault_pre_vault_state(
             expected_onboarding_callback_attempt_id=request.expectedOnboardingCallbackAttemptId,
             initial_contacts_source=request.initialContactsSource,
             initial_contacts_welcome_acknowledged=request.initialContactsWelcomeAcknowledged,
+            expected_setup_state_updated_at=request.expectedSetupStateUpdatedAt,
         )
         has_vault = await service.check_vault_exists(user_id, ensure_entry=False)
 
@@ -635,6 +638,11 @@ async def vault_pre_vault_state(
             phoneMandateExempt=state.get("phoneMandateExempt") is True,
         )
     except ValueError as exc:
+        if str(exc) == "account reset since read":
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "Your account was reset.", "code": "ACCOUNT_RESET_SINCE_READ"},
+            )
         if str(exc) == "stale onboarding journey":
             raise HTTPException(
                 status_code=409,

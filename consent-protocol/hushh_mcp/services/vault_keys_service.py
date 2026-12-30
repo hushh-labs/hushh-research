@@ -585,6 +585,7 @@ class VaultKeysService:
         expected_onboarding_callback_attempt_id: Optional[str] = None,
         initial_contacts_source: Optional[str] = None,
         initial_contacts_welcome_acknowledged: Optional[bool] = None,
+        expected_setup_state_updated_at: Optional[int] = None,
     ) -> Dict[str, Any]:
         return await run_in_threadpool(
             self._update_pre_vault_state_sync,
@@ -608,6 +609,7 @@ class VaultKeysService:
             expected_onboarding_callback_attempt_id,
             initial_contacts_source,
             initial_contacts_welcome_acknowledged,
+            expected_setup_state_updated_at,
         )
 
     def _update_pre_vault_state_sync(
@@ -632,6 +634,7 @@ class VaultKeysService:
         expected_onboarding_callback_attempt_id: Optional[str] = None,
         initial_contacts_source: Optional[str] = None,
         initial_contacts_welcome_acknowledged: Optional[bool] = None,
+        expected_setup_state_updated_at: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Persist DB-first setup markers (capability setup + nav tour) with basic
@@ -648,6 +651,13 @@ class VaultKeysService:
         user_id_clean = (user_id or "").strip()
         if not user_id_clean:
             raise ValueError("userId is required")
+
+        # A device that read its setup before a reset must not write it back.
+        if expected_setup_state_updated_at is not None:
+            from hushh_mcp.services.account_reset_proof import was_reset_after
+
+            if was_reset_after(self._get_db(), user_id_clean, expected_setup_state_updated_at):
+                raise ValueError("account reset since read")
 
         next_completed = (
             setup_completed if setup_completed is not None else current["setupCompleted"]
