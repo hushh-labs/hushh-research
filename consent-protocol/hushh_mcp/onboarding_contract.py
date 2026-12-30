@@ -38,6 +38,11 @@ SETUP_PREREQUISITE_ORDER = ("cloud", "connections")
 SETUP_STATE_ORDER = SETUP_PREREQUISITE_ORDER + SETUP_CAPABILITY_ORDER
 SETUP_STATE_IDS = frozenset(SETUP_STATE_ORDER)
 
+# Optional non-setup prompts that share the durable declined-id list without
+# ever becoming setup capabilities, prerequisites, or setup progress steps.
+SETUP_DECLINABLE_PROMPT_ORDER = ("profile-discovery",)
+SETUP_DECLINABLE_PROMPT_IDS = frozenset(SETUP_DECLINABLE_PROMPT_ORDER)
+
 
 def normalize_setup_capability_id(value: Any) -> str | None:
     """Return a current setup capability ID or ``None`` for stale input."""
@@ -60,21 +65,23 @@ def normalize_setup_capability_ids(values: Any) -> list[str]:
 
 
 def normalize_setup_capability_declined_ids(values: Any) -> list[str]:
-    """Return capabilities the person explicitly declined, in catalog order.
+    """Return capabilities and optional prompts the person explicitly declined, in catalog order.
 
-    Only the 7 optional capabilities are declinable -- the "connections"
-    prerequisite is mandatory and can never appear here, so this admits
-    against ``SETUP_CAPABILITY_IDS`` rather than the broader
-    ``SETUP_STATE_IDS`` that ``normalize_setup_capability_ids`` uses.
+    Only the 7 optional capabilities plus ``SETUP_DECLINABLE_PROMPT_IDS`` are
+    declinable -- mandatory prerequisites (``"cloud"``, ``"connections"``) can
+    never appear here, and prompt IDs stay excluded from
+    ``SETUP_CAPABILITY_IDS`` and ``SETUP_STATE_IDS``.
     """
     if not isinstance(values, list):
         return []
+    declinable_order = SETUP_CAPABILITY_ORDER + SETUP_DECLINABLE_PROMPT_ORDER
+    declinable_ids = SETUP_CAPABILITY_IDS | SETUP_DECLINABLE_PROMPT_IDS
     admitted = {
         setup_id
         for value in values
-        if isinstance(value, str) and (setup_id := value.strip()) in SETUP_CAPABILITY_IDS
+        if isinstance(value, str) and (setup_id := value.strip()) in declinable_ids
     }
-    return [setup_id for setup_id in SETUP_CAPABILITY_ORDER if setup_id in admitted]
+    return [setup_id for setup_id in declinable_order if setup_id in admitted]
 
 
 # One's conversational chat onboarding (after setup). The durable record holds

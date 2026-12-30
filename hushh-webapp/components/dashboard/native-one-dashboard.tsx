@@ -176,8 +176,11 @@ function LauncherBody({ roster, discovery, tasks, frame, presentation, openDisco
     ]);
   } else {
     section("utilities", [
-      ...(discovery.visible ? [row("discovery", discovery.ready ? "Review your profile" : "Claim your profile",
-        () => discovery.ready ? router.push(ROUTES.ONE_PROFILE_DISCOVERY) : openDiscovery(), { chevron: true })] : []),
+      ...(discovery.visible ? [
+        row("discovery", discovery.ready ? "Review your profile" : "Claim your profile",
+          () => discovery.ready ? router.push(ROUTES.ONE_PROFILE_DISCOVERY) : openDiscovery(), { chevron: true }),
+        row("discovery-dismiss", "Dismiss", () => discovery.dismiss()),
+      ] : []),
     ]);
   }
   const agents = roster.visibleModes.map(mode => {

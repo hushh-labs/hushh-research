@@ -213,6 +213,11 @@ import {
 import { useProfileNetWorthScore } from "./use-profile-net-worth-score";
 import { profileRouteRequiresUnlockedVault } from "./profile-vault-policy";
 import { NetWorthScoreCard, netWorthScoreDisplay } from "@/components/profile/net-worth-score-card";
+import {
+  PublicProfileDiscoveryCard,
+  PublicProfileDiscoveryEntryBody,
+  usePublicProfileDiscoveryEntry,
+} from "@/components/profile/public-profile-discovery-card";
 import { backProfilePane } from "@/lib/navigation/profile-pane-back";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import {
@@ -766,6 +771,16 @@ const ProfilePageContent = memo(function ProfilePageContent({
     open: () => openVaultBackedPanel("net-worth-score"),
     returnPath: () => buildProfilePaneHref(pathname, searchParams, { panel: "net-worth-score", detail: null }),
   });
+  const profileDiscovery = usePublicProfileDiscoveryEntry(applicationOwnerId, {
+    ignoreDismissed: true,
+    enabled: !closed && activePanel === null && (presentation !== "native-page" || nativeMenuOpen),
+  });
+  const { setOpen: setProfileDiscoveryOpen } = profileDiscovery;
+  useLayoutEffect(() => {
+    if (presentation === "native-page" && (!nativeMenuOpen || activePanel !== null)) {
+      setProfileDiscoveryOpen(false);
+    }
+  }, [presentation, nativeMenuOpen, activePanel, setProfileDiscoveryOpen]);
   const emailPreference = useMarketingPreference(activePanel === "account" ? applicationOwnerId ?? null : null, "account");
   const lifecycleEmailPreference = useLifecycleEmailPreference(activePanel === "account" ? applicationOwnerId ?? null : null);
   const nativeQuietTimeZoneOptions = useMemo(
@@ -4969,6 +4984,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
         <SurfaceStack compact>
           <NetWorthScoreCard report={nws.report} status={nws.status} primary={nws.primary}
             secondary={nws.secondary} onOpen={() => openVaultBackedPanel("net-worth-score")} />
+          <PublicProfileDiscoveryEntryBody model={profileDiscovery} dismissible={false} className="mb-0" />
           <div
             className="profile-home-content"
             onPointerMoveCapture={() => {
@@ -5505,7 +5521,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
   return <><RetainedProfileConnectors open={nativeMenuOpen && activePanel === "connectors" && vaultAccess.canMutateSecureData}
     connectorId={activeDetail?.startsWith("connector:") ? activeDetail.slice("connector:".length) : null}
     onConnectorChange={changeRetainedConnector} publish={setRetainedConnectors} />
-  <NativeProfilePresentation lifetime={nativeDetailOwner} detail={!!activePanel} onVoiceCapability={setNativeVoiceAvailable} onDevicesCapability={setNativeDevicesAvailable} onVaultCapability={setNativeVaultAvailable} onPricingCapability={setNativePricingAvailable} onPayoutCapability={setNativePaymentsAvailable} onMemoryCapability={setNativeMemoryAvailable} onSharedMemoryCapability={setNativeSharedMemoryAvailable} onSecretMemoryCapability={setNativeSecretsAvailable} onFinanceCapability={setNativeFinanceAvailable} onWorldModelCapability={setNativeWorldModelAvailable} onRuntimeCapability={setNativeRuntimeAvailable} onConnectorsCapability={setNativeConnectorsAvailable}
+  <NativeProfilePresentation lifetime={nativeDetailOwner} detail={!!activePanel || profileDiscovery.open} onVoiceCapability={setNativeVoiceAvailable} onDevicesCapability={setNativeDevicesAvailable} onVaultCapability={setNativeVaultAvailable} onPricingCapability={setNativePricingAvailable} onPayoutCapability={setNativePaymentsAvailable} onMemoryCapability={setNativeMemoryAvailable} onSharedMemoryCapability={setNativeSharedMemoryAvailable} onSecretMemoryCapability={setNativeSecretsAvailable} onFinanceCapability={setNativeFinanceAvailable} onWorldModelCapability={setNativeWorldModelAvailable} onRuntimeCapability={setNativeRuntimeAvailable} onConnectorsCapability={setNativeConnectorsAvailable}
     referrals={{ active: nativeReferralActive, pages: nativeReferrals.pages, rows: nativeReferrals.rows, editor: nativeReferrals.editor, formScene: nativeReferrals.formScene,
       root: () => updateProfileView({ panel: null, detail: null }, "replace") }}
     workspace={activePanel === "hosting" || activePanel === "software-updates" ? { kind: activePanel,
@@ -5721,12 +5737,33 @@ const ProfilePageContent = memo(function ProfilePageContent({
       ...(nws.unlocked ? { scoreCard: {
         ...netWorthScoreDisplay(nws.report), status: nws.status, primary: nws.primary, secondary: nws.secondary,
         onOpen: () => openVaultBackedPanel("net-worth-score"),
+      } } : {}),
+      ...(profileDiscovery.visible ? { profileDiscovery: {
+        label: profileDiscovery.ready ? "Review your profile" : "Claim your profile",
+        onOpen: () => {
+          if (profileDiscovery.ready) {
+            router.push(ROUTES.ONE_PROFILE_DISCOVERY);
+          } else {
+            setProfileDiscoveryOpen(true);
+          }
+        },
       } } : {}) }}
     page={{ pane: true, contentInset: "profile", bodyClassName: "profile-pane-scroll-root",
-      title: nativeActiveHeading?.owner === nativeDetailOwner ? nativeActiveHeading.title : typeof profileStackEntries.at(-1)?.title === "string" ? String(profileStackEntries.at(-1)?.title) : "Profile",
-      owner: applicationOwnerId, context: JSON.stringify([applicationOwnerId, snapshotVaultSessionEpoch(), activePanel, activeDetail]),
-      onClose: closeNativeProfile, onBack: () => backProfilePane(pathname, searchParams) }}>
-    {page}
+      title: profileDiscovery.open && !activePanel ? "Claim your profile" : nativeActiveHeading?.owner === nativeDetailOwner ? nativeActiveHeading.title : typeof profileStackEntries.at(-1)?.title === "string" ? String(profileStackEntries.at(-1)?.title) : "Profile",
+      owner: applicationOwnerId, context: JSON.stringify([applicationOwnerId, snapshotVaultSessionEpoch(), activePanel, activeDetail, profileDiscovery.open && !activePanel ? "profile-discovery" : null]),
+      onClose: () => { setProfileDiscoveryOpen(false); closeNativeProfile(); },
+      onBack: () => {
+        if (profileDiscovery.open && !activePanel) {
+          setProfileDiscoveryOpen(false);
+          return;
+        }
+        backProfilePane(pathname, searchParams);
+      } }}>
+    {profileDiscovery.open && !activePanel ? (
+      <div className="p-4">
+        <PublicProfileDiscoveryCard key={applicationOwnerId} userId={applicationOwnerId} />
+      </div>
+    ) : page}
   </NativeProfilePresentation></>;
 });
 
