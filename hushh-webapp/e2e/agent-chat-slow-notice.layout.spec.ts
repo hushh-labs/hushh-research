@@ -353,3 +353,159 @@ for (const dark of [false, true])
       const bottom = (await toast.boundingBox())!;
       expect(dock.y - bottom.y - bottom.height).toBeCloseTo(12, 0);
     });
+
+for (const width of [390, 1280]) {
+  test(`top-center notice clears Chat, tabbed shell and headerless headers at ${width}px`, async ({ page }) => {
+    await open(page, width, width === 390 ? 844 : 800, false);
+    const toast = page.locator("[data-sonner-toast]");
+    const close = toast.getByRole("button", { name: "Close toast" });
+    const shotDir = process.env.NOTICE_PLACEMENT_SHOT_DIR;
+    if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
+
+    // 1. Tabbed shell screen: [data-app-top-bar] + 48px tab strip extension.
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty("--top-shell-extension-h", "48px");
+      const bar = document.querySelector<HTMLElement>("[data-app-top-bar]")!;
+      bar.style.height = "var(--top-shell-mask-solid-height)";
+      bar.innerHTML = `<div style="width:100%;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;padding:0 16px 8px">
+        <div style="text-align:center;font-weight:600">Connect</div>
+        <div data-testid="fixture-tab-strip" style="display:flex;gap:8px;height:40px;align-items:center;justify-content:center;border-radius:999px;background:rgba(15,23,42,0.06);font-size:13px">
+          <span>People</span><span>Circles</span><span>Invites</span>
+        </div>
+      </div>`;
+      window.slowNotice.showToast("success");
+    });
+    await expect(toast).toHaveAttribute("data-mounted", "true");
+    const tabbedMetrics = await page.evaluate(() => {
+      const t = document.querySelector("[data-sonner-toast]")!.getBoundingClientRect();
+      const bar = document.querySelector("[data-app-top-bar]")!.getBoundingClientRect();
+      const tabs = document.querySelector("[data-testid='fixture-tab-strip']")!.getBoundingClientRect();
+      return { topGap: t.top - bar.bottom, clearsTabs: t.top >= tabs.bottom + 8 };
+    });
+    expect(tabbedMetrics.topGap).toBeCloseTo(12, 0);
+    expect(tabbedMetrics.clearsTabs).toBe(true);
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, `tabbed-${width}.png`), animations: "disabled" });
+    await close.click();
+    await expect(toast).toHaveCount(0);
+
+    // 2. Chat portrait screen: no [data-app-top-bar], owns menu, One's pill and profile button.
+    await page.evaluate(() => {
+      document.documentElement.style.removeProperty("--top-shell-extension-h");
+      document.querySelector("[data-app-top-bar]")?.remove();
+      const surface = document.querySelector<HTMLElement>("[data-one-chat-surface]")!;
+      surface.setAttribute("data-app-shell-root", "true");
+      surface.setAttribute("data-app-chat-active", "true");
+      const split = document.createElement("section");
+      split.setAttribute("data-one-chat-split-section", "true");
+      split.setAttribute("data-agent-surface-mode", "one");
+      split.style.cssText = "position:fixed;inset:0;pointer-events:none;";
+      split.innerHTML = `<div class="agent-chat-header" data-one-centered-header="true" data-agent-header-layout="portrait">
+        <button type="button" data-testid="fixture-chat-menu" style="width:44px;height:44px;border-radius:999px;background:rgba(15,23,42,0.08);pointer-events:auto;">Menu</button>
+        <div data-agent-chat-header-region="identity" style="display:flex;align-items:center;">
+          <div data-agent-chat-brand-tile style="border-radius:999px;background:rgba(15,23,42,0.12);"></div>
+          <div data-agent-chat-identity-pill="true" style="pointer-events:auto;">
+            <div data-agent-chat-name style="font-size:16px;line-height:20px;font-weight:600;">One</div>
+            <p style="margin:0;font-size:12px;line-height:16px;">Ready</p>
+          </div>
+        </div>
+        <div data-agent-chat-header-region="actions">
+          <button type="button" data-testid="fixture-chat-profile" style="width:44px;height:44px;border-radius:999px;background:rgba(15,23,42,0.08);pointer-events:auto;">Me</button>
+        </div>
+      </div>`;
+      surface.prepend(split);
+    });
+    await expect(page.locator("html")).toHaveAttribute("data-mark-chat-active", "");
+    await expect(page.locator("html")).toHaveAttribute("data-mark-chat-portrait", "");
+    await expect(page.locator("html")).not.toHaveAttribute("data-mark-top-bar", "");
+    await page.evaluate(() => window.slowNotice.showToast("success"));
+    await expect(toast).toHaveAttribute("data-mounted", "true");
+    const chatPortraitMetrics = await page.evaluate(() => {
+      const t = document.querySelector("[data-sonner-toast]")!.getBoundingClientRect();
+      const menu = document.querySelector<HTMLElement>("[data-testid='fixture-chat-menu']")!;
+      const profile = document.querySelector<HTMLElement>("[data-testid='fixture-chat-profile']")!;
+      const pill = document.querySelector<HTMLElement>("[data-agent-chat-identity-pill]")!;
+      const composer = document.querySelector("[data-testid='fixture-composer']")!.getBoundingClientRect();
+      const hit = (el: HTMLElement) => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      };
+      return {
+        pillGap: t.top - pill.getBoundingClientRect().bottom,
+        menuGap: t.top - menu.getBoundingClientRect().bottom,
+        profileGap: t.top - profile.getBoundingClientRect().bottom,
+        composerGap: composer.top - t.bottom,
+        menuHittable: hit(menu),
+        profileHittable: hit(profile),
+        pillHittable: hit(pill),
+      };
+    });
+    expect(chatPortraitMetrics.pillGap).toBeGreaterThanOrEqual(11);
+    expect(chatPortraitMetrics.pillGap).toBeLessThanOrEqual(16);
+    expect(chatPortraitMetrics.menuGap).toBeGreaterThanOrEqual(11);
+    expect(chatPortraitMetrics.profileGap).toBeGreaterThanOrEqual(11);
+    expect(chatPortraitMetrics.composerGap).toBeGreaterThanOrEqual(8);
+    expect(chatPortraitMetrics.menuHittable).toBe(true);
+    expect(chatPortraitMetrics.profileHittable).toBe(true);
+    expect(chatPortraitMetrics.pillHittable).toBe(true);
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, `chat-portrait-${width}.png`), animations: "disabled" });
+    await close.click();
+    await expect(toast).toHaveCount(0);
+
+    // 3. Chat compact layout (native/split): starts below the compact header row.
+    await page.evaluate(() => {
+      const header = document.querySelector<HTMLElement>(".agent-chat-header")!;
+      header.removeAttribute("data-one-centered-header");
+      header.setAttribute("data-agent-header-layout", "compact");
+    });
+    await expect(page.locator("html")).not.toHaveAttribute("data-mark-chat-portrait", "");
+    await page.evaluate(() => window.slowNotice.showToast("success"));
+    await expect(toast).toHaveAttribute("data-mounted", "true");
+    const chatCompactMetrics = await page.evaluate(() => {
+      const t = document.querySelector("[data-sonner-toast]")!.getBoundingClientRect();
+      const header = document.querySelector(".agent-chat-header")!.getBoundingClientRect();
+      const menu = document.querySelector<HTMLElement>("[data-testid='fixture-chat-menu']")!;
+      const profile = document.querySelector<HTMLElement>("[data-testid='fixture-chat-profile']")!;
+      const hit = (el: HTMLElement) => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      };
+      return {
+        headerGap: t.top - header.bottom,
+        menuGap: t.top - menu.getBoundingClientRect().bottom,
+        profileGap: t.top - profile.getBoundingClientRect().bottom,
+        menuHittable: hit(menu),
+        profileHittable: hit(profile),
+      };
+    });
+    expect(chatCompactMetrics.headerGap).toBeGreaterThanOrEqual(10);
+    expect(chatCompactMetrics.menuGap).toBeGreaterThanOrEqual(11);
+    expect(chatCompactMetrics.profileGap).toBeGreaterThanOrEqual(11);
+    expect(chatCompactMetrics.menuHittable).toBe(true);
+    expect(chatCompactMetrics.profileHittable).toBe(true);
+    await close.click();
+    await expect(toast).toHaveCount(0);
+
+    // 4. Headerless screen: no [data-app-top-bar] and no [data-app-chat-active].
+    await page.evaluate(() => {
+      const surface = document.querySelector<HTMLElement>("[data-one-chat-surface]")!;
+      surface.removeAttribute("data-app-chat-active");
+      document.querySelector('[data-one-chat-split-section="true"]')?.remove();
+    });
+    await expect(page.locator("html")).not.toHaveAttribute("data-mark-chat-active", "");
+    await expect(page.locator("html")).not.toHaveAttribute("data-mark-top-bar", "");
+    await page.evaluate(() => window.slowNotice.showToast("success"));
+    await expect(toast).toHaveAttribute("data-mounted", "true");
+    const headerlessGap = await page.evaluate(() => {
+      const marker = document.createElement("div");
+      marker.style.cssText = "position:fixed;top:var(--top-inset,0px)";
+      document.body.append(marker);
+      const safeTop = marker.getBoundingClientRect().top;
+      marker.remove();
+      return document.querySelector("[data-sonner-toast]")!.getBoundingClientRect().top - safeTop;
+    });
+    expect(headerlessGap).toBeCloseTo(12, 0);
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, `headerless-${width}.png`), animations: "disabled" });
+    await close.click();
+    await expect(toast).toHaveCount(0);
+  });
+}

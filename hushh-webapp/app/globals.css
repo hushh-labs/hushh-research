@@ -15217,6 +15217,44 @@ html[data-mark-top-bar] .toaster {
   );
 }
 
+/* Chat omits [data-app-top-bar] and owns its own header row. Keep notices
+ * below the menu button, One's identity pill and the profile button in both
+ * compact and centered portrait layouts. */
+html[data-mark-chat-active]:not([data-mark-top-bar]) .toaster {
+  --notice-top: max(
+    var(--top-inset, 0px),
+    var(--agent-chat-header-height)
+  );
+}
+
+@media (max-width: 767px) {
+  html[data-mark-chat-active][data-mark-chat-portrait]:not([data-mark-top-bar]) .toaster {
+    --notice-top: max(
+      var(--top-inset, 0px),
+      var(--agent-chat-header-height),
+      calc(
+        var(--agent-chat-header-safe-top, 0px) +
+        var(--agent-chat-header-control-top, 8px) +
+        clamp(52px, calc(100vw - 268px), 64px) + 13px + 2.25rem
+      )
+    );
+  }
+}
+
+@media (min-width: 768px) {
+  html[data-mark-chat-active][data-mark-chat-portrait]:not([data-mark-top-bar]):not([data-workspace-split-open="true"]) .toaster {
+    --notice-top: max(
+      var(--top-inset, 0px),
+      var(--agent-chat-header-height),
+      calc(
+        var(--agent-chat-header-safe-top, 0px) +
+        var(--agent-chat-header-control-top, 10px) +
+        104px + 13px + 2.25rem
+      )
+    );
+  }
+}
+
 /* Save errors must stay visible above sheets and dialogs. */
 [data-sonner-toaster] {
   z-index: 9500 !important;
