@@ -1565,7 +1565,7 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     expect(view.queryByRole("button", { name: "Close note" })).toBeNull();
 
     fireEvent.change(view.getByLabelText("Counter price in USD"), { target: { value: "15" } });
-    fireEvent.change(view.getByPlaceholderText("Optional note..."), {
+    fireEvent.change(view.getByPlaceholderText("Optional note"), {
       target: { value: "Includes direct phone and email" },
     });
 
@@ -1578,7 +1578,7 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     expect(counterBtn.getAttribute("aria-pressed")).toBe("false");
     expect(replyBtn.getAttribute("aria-pressed")).toBe("true");
 
-    const replyInput = view.getByPlaceholderText("Write a reply...") as HTMLTextAreaElement;
+    const replyInput = view.getByPlaceholderText("Write a reply") as HTMLTextAreaElement;
     expect(view.queryByPlaceholderText("Write a private reply...")).toBeNull();
     fireEvent.change(replyInput, { target: { value: "Email me at owner@hussh.si" } });
 
@@ -1587,13 +1587,13 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     expect(view.getByTestId("owner-counter-offer-form")).toBeTruthy();
     expect(view.queryByTestId("owner-unified-reply-composer")).toBeNull();
     expect((view.getByLabelText("Counter price in USD") as HTMLInputElement).value).toBe("15");
-    expect((view.getByPlaceholderText("Optional note...") as HTMLInputElement).value).toBe(
+    expect((view.getByPlaceholderText("Optional note") as HTMLInputElement).value).toBe(
       "Includes direct phone and email",
     );
 
     // Switch back to Write reply -> preserves reply draft, then toggle closed.
     fireEvent.click(replyBtn);
-    expect((view.getByPlaceholderText("Write a reply...") as HTMLTextAreaElement).value).toBe(
+    expect((view.getByPlaceholderText("Write a reply") as HTMLTextAreaElement).value).toBe(
       "Email me at owner@hussh.si",
     );
     fireEvent.click(replyBtn);

@@ -365,7 +365,7 @@ function ReviewControls({ model, busy, onConfirm, onSelectionChange, onDismiss, 
                 durationMode: duration ? (untilStopped ? "until_stopped" : "timed") : undefined,
               }, event)}
             >
-              {busy ? "Working…" : model.confirmLabel}
+              {busy ? "Working" : model.confirmLabel}
             </Button>
           ) : null}
         </div>

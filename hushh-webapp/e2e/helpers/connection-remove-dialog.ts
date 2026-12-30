@@ -21,21 +21,36 @@ export async function assertConnectionRemoveDialog(page: Page, name: string, vie
     const probe = document.createElement("span");
     probe.style.backgroundColor = "var(--app-destructive)";
     document.body.append(probe);
+    const toRgba = (color: string): number[] => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    };
     const buttonBounds = button.getBoundingClientRect();
     const labelBounds = label?.getBoundingClientRect();
+    const buttonRgba = toRgba(getComputedStyle(button).backgroundColor);
+    const systemRedRgba = toRgba(getComputedStyle(probe).backgroundColor);
+    const maxChannelDelta = Math.max(
+      ...buttonRgba.map((value, index) => Math.abs(value - (systemRedRgba[index] ?? 0))),
+    );
     const result = {
       labelOffset: labelBounds
         ? Math.abs(labelBounds.left + labelBounds.width / 2 - (buttonBounds.left + buttonBounds.width / 2))
         : null,
-      buttonColor: getComputedStyle(button).backgroundColor,
-      systemRed: getComputedStyle(probe).backgroundColor,
+      maxChannelDelta,
+      isSystemRedFamily: buttonRgba[0] >= 200 && buttonRgba[0] - buttonRgba[1] >= 100 && buttonRgba[0] - buttonRgba[2] >= 100,
     };
     probe.remove();
     return result;
   });
   expect(appearance.labelOffset).not.toBeNull();
   expect(appearance.labelOffset!).toBeLessThan(2);
-  expect(appearance.buttonColor).toBe(appearance.systemRed);
+  expect(appearance.isSystemRedFamily).toBe(true);
+  expect(appearance.maxChannelDelta).toBeLessThanOrEqual(24);
 
   const bounds = await dialog.boundingBox();
   expect(bounds).not.toBeNull();

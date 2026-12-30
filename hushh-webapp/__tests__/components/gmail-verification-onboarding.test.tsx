@@ -146,7 +146,7 @@ describe("GmailVerificationOnboarding", () => {
     expect(screen.getByText("KYC workspace")).toBeInTheDocument();
     expect(onDetailsChange).toHaveBeenCalledWith("");
     expect(mocks.toastInfo).toHaveBeenCalledWith(
-      "Saving your KYC details privately in the background…",
+      "Saving your KYC details privately in the background",
     );
     expect(mocks.saveProfile).toHaveBeenCalledWith(expect.objectContaining({
       userId: "user_1",

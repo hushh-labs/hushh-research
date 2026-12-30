@@ -1205,7 +1205,7 @@ export function SaveLocationModal({
   const nativeSections = field ? [] : [
     { key: "place", rows: [{ key: "category", label: "Save as", enabled: !interactionBusy, choices: (["home", "work", "other"] as const).map(value => ({ key: value, label: value === "home" ? "Home" : value === "work" ? "Work" : "Other", selected: category === value, run: () => handleCategoryChange(value) })) },
       { key: "label", label: "Place name", detail: customLabel || (category === "home" ? "Home" : category === "work" ? "Work" : "Other"), enabled: !interactionBusy, run: () => setNativeField("label") },
-      { key: "address", label: "Address · Required", detail: effectiveAddressLine || (loadingAddress ? "Finding address…" : "Enter the address"), enabled: !interactionBusy, run: () => setNativeField("address") },
+      { key: "address", label: "Address · Required", detail: effectiveAddressLine || (loadingAddress ? "Finding address" : "Enter the address"), enabled: !interactionBusy, run: () => setNativeField("address") },
       ...(collectAddressDetails ? [{ key: "house", label: "House or flat", detail: addressDetails.houseOrFlat || "Optional", enabled: !interactionBusy, run: () => setNativeField("house") }, { key: "landmark", label: "Landmark", detail: addressDetails.landmark || "Optional", enabled: !interactionBusy, run: () => setNativeField("landmark") }] : []),
       ...(canPickOnMap ? [{ key: "pin", label: "Edit pin on map", enabled: !interactionBusy, web: true, run: () => goToSlide(0) }] : []),
     ] },
@@ -1346,7 +1346,7 @@ export function SaveLocationModal({
         </>
       ) : unifiedOnboarding ? (
         <div
-          className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[color:var(--app-grouped-background)]"
+          className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[color:var(--app-grouped-background)] [.one-location-map-native_&]:bg-transparent"
           data-testid="one-location-onboarding-save-place-surface"
         >
           <header className="grid min-h-[72px] shrink-0 grid-cols-[minmax(64px,1fr)_minmax(120px,220px)_minmax(64px,1fr)] items-center gap-2 border-b border-border/60 bg-[color:var(--app-primary-surface)] px-4 pb-2 pt-[max(var(--app-safe-area-top-effective,0px),8px)] sm:px-6">
@@ -1440,7 +1440,7 @@ export function SaveLocationModal({
                       </p>
                       <p data-location-type-role="row-title" className="mt-0.5 break-words text-[14px] font-semibold leading-5 text-[color:var(--app-label)]">
                         {loadingAddress && !detectedAddress
-                          ? "Finding this address…"
+                          ? "Finding this address"
                           : detectedAddress ||
                             "Address not found — enter it beside the map."}
                       </p>
@@ -1468,7 +1468,7 @@ export function SaveLocationModal({
                   role="status"
                   className="mb-2 text-center text-one-caption text-muted-foreground"
                 >
-                  Getting the pin ready…
+                  Getting the pin ready
                 </p>
               ) : saveBlockedReason ? (
                 <p data-location-type-role="status"
@@ -1494,7 +1494,7 @@ export function SaveLocationModal({
                   <Check className="h-5 w-5" strokeWidth={2.6} aria-hidden />
                 )}
                 {saving || unifiedSaveInFlight
-                  ? "Saving…"
+                  ? "Saving"
                   : unifiedSaveError
                     ? "Try saving again"
                     : "Save & continue"}
@@ -1640,7 +1640,7 @@ export function SaveLocationModal({
               <DialogTitle
                 ref={detailsTitleRef}
                 tabIndex={-1}
-                className="min-w-0 flex-1 truncate text-center text-[17px] font-semibold leading-[22px] tracking-normal text-foreground outline-none"
+                className="min-w-0 flex-1 break-words text-center text-[17px] font-semibold leading-[22px] tracking-normal text-foreground outline-none"
               >
                 Address details
               </DialogTitle>
@@ -1678,9 +1678,9 @@ export function SaveLocationModal({
                 <p data-location-type-role="row-description" className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
                   Pinned
                 </p>
-                <p data-location-type-role="row-title" className="mt-0.5 line-clamp-2 text-[15px] font-semibold leading-5 text-foreground">
+                <p data-location-type-role="row-title" className="mt-0.5 break-words text-[15px] font-semibold leading-5 text-foreground">
                   {loadingAddress
-                    ? "Finding address…"
+                    ? "Finding address"
                     : detectedAddress || "No address found"}
                 </p>
               </div>
@@ -1747,7 +1747,7 @@ export function SaveLocationModal({
                 maxLength={300}
                 autoComplete={deferredUntilVault ? "off" : "street-address"}
                 placeholder={
-                  loadingAddress ? "Finding address…" : "12 MG Road, Bengaluru"
+                  loadingAddress ? "Finding address" : "12 MG Road, Bengaluru"
                 }
                 className={cn(
                   controlInputClassName,
@@ -1969,10 +1969,10 @@ export function SaveLocationModal({
               {loadingAddress ? (
                 <span data-location-type-role="row-description" className="mt-0.5 flex items-center gap-1.5 text-[15px] leading-5 text-muted-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" /> Finding your
-                  address…
+                  address
                 </span>
               ) : (
-                <p data-location-type-role="row-title" className="mt-0.5 truncate text-[15px] font-semibold leading-5 text-foreground">
+                <p data-location-type-role="row-title" className="mt-0.5 break-words text-[15px] font-semibold leading-5 text-foreground">
                   {resolvedAddress || "Address unavailable"}
                 </p>
               )}

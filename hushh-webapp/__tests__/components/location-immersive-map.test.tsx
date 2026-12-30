@@ -2249,7 +2249,7 @@ describe("LocationImmersiveMap demo experience", () => {
 
     seedConsentedRenderer();
     render(<LocationImmersiveMap surface="check-in" />);
-    expect(screen.getByText("Finding places near you…")).toBeInTheDocument();
+    expect(screen.getByText("Finding places near you")).toBeInTheDocument();
     expect(
       screen.getByText("Getting the map and nearby places ready."),
     ).toBeInTheDocument();
@@ -2270,7 +2270,7 @@ describe("LocationImmersiveMap demo experience", () => {
     seedConsentedRenderer();
     render(<LocationImmersiveMap surface="check-in" />);
     await waitFor(() => expect(mapHarness.map.setOnMarkerClickListener).toHaveBeenCalled());
-    expect(screen.getByText("Finding places near you…")).toBeInTheDocument();
+    expect(screen.getByText("Finding places near you")).toBeInTheDocument();
     expect(screen.getByTestId("nearby-check-in-sheet-mock")).toHaveAttribute("data-open", "false");
     fireEvent.click(screen.getByTestId("finish-check-in-startup"));
     await waitFor(() => expect(screen.queryByTestId("one-location-map-loading")).toBeNull());

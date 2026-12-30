@@ -103,7 +103,7 @@ function PaymentBlock({ view, withdrawn, ownerName, busy, withdrawConfirm, onPay
           trailing={
             presented.action === "pay" && view.amountCents !== null ? (
               <Button data-consent-role="compact-action" size="standard" aria-busy={busy === "pay"} disabled={busy !== null || payBlocked} onClick={onPay}>
-                {busy === "pay" ? "Opening Checkout…" : `Pay ${formatPaymentMoney(view.amountCents)}`}
+                {busy === "pay" ? "Opening Checkout" : `Pay ${formatPaymentMoney(view.amountCents)}`}
               </Button>
             ) : undefined
           }

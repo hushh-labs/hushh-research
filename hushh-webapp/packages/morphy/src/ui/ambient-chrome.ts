@@ -41,6 +41,7 @@ export function claimFixedTopSurface(tone: AmbientChromeSurfaceTone) {
 
 const TRANSIENT_OVERLAY_SELECTOR = [
   `[${AMBIENT_CHROME_IGNORE_ATTR}]`,
+  '[data-testid="one-voice-edge-glow"]',
   '[data-slot="dialog-overlay"]',
   '[data-slot="alert-dialog-overlay"]',
   "[data-radix-popper-content-wrapper]",
@@ -730,8 +731,14 @@ export function createAmbientChromeEngine(enabled = true): () => void {
       requestSample();
     }, AMBIENT_ROUTE_SETTLE_SAMPLE_MS);
   };
+  const clearTopSurfaceWithoutTopMask = () => {
+    if (!document.querySelector(`[${AMBIENT_CHROME_MASK_ATTR}="top"]`)) {
+      root.removeAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR);
+    }
+  };
   if (!deferForMotion()) {
     bindScrollRoot();
+    clearTopSurfaceWithoutTopMask();
 
     // Cold chrome needs contrast before first paint. A retained shell can
     // use the theme fallback until the route settles.
@@ -746,6 +753,7 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   engineRequestSample = () => {
     if (deferForMotion() || deferred) return;
     bindScrollRoot();
+    clearTopSurfaceWithoutTopMask();
     const hasFullBleed = hasFullBleedSurface();
     if (
       root.dataset.ambientChromePrimed === "true" &&

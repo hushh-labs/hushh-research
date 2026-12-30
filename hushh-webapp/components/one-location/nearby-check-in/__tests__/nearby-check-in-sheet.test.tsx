@@ -235,8 +235,8 @@ describe("NearbyCheckInSheet", () => {
     service.nearbyPlaces.mockResolvedValue([
       {
         placeId: "long-name-cafe",
-        text: "An exceptionally long nearby cafe name that should stay on one line",
-        name: "An exceptionally long nearby cafe name that should stay on one line",
+        text: "An exceptionally long nearby cafe name that wraps on a small screen",
+        name: "An exceptionally long nearby cafe name that wraps on a small screen",
         address: "1 Main Street",
         category: "Cafe",
         distanceMeters: 42,
@@ -294,9 +294,10 @@ describe("NearbyCheckInSheet", () => {
     ).not.toBeInTheDocument();
 
     const longName = await screen.findByText(
-      "An exceptionally long nearby cafe name that should stay on one line",
+      "An exceptionally long nearby cafe name that wraps on a small screen",
     );
-    expect(longName).toHaveClass("truncate");
+    expect(longName).toHaveClass("break-words");
+    expect(longName).not.toHaveClass("truncate");
     // The heading names the list; the radius it used to restate is drawn on
     // the map directly behind this panel.
     expect(

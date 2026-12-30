@@ -183,7 +183,7 @@ export function ScheduleAgentRunDialog({ client, status, onClose, onSaved }: {
           {message && <p role="alert" className="text-sm text-muted-foreground">{message}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={close}>{retrying ? "Close" : "Cancel"}</Button>
-            <Button type="submit" disabled={!available || busy}>{busy ? "Confirming…" : retrying ? "Retry confirmation" : "Confirm run"}</Button>
+            <Button type="submit" disabled={!available || busy}>{busy ? "Confirming" : retrying ? "Retry confirmation" : "Confirm run"}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

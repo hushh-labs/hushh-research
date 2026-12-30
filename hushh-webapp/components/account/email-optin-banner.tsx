@@ -308,7 +308,7 @@ function EmailOffer({
               void handleAllowEmails();
             }}
           >
-            {submittingAction === "allow" ? "Saving…" : "Allow"}
+            {submittingAction === "allow" ? "Saving" : "Allow"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

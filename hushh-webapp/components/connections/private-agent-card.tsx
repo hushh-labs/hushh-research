@@ -101,7 +101,7 @@ export function PrivateAgentCard({
               disabled={busy || inFlight}
               onClick={request}
             >
-              {busy ? "Starting…" : inFlight ? "Building…" : "Build my agent"}
+              {busy ? "Starting" : inFlight ? "Building" : "Build my agent"}
             </Button>
           )
         }

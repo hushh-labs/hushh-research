@@ -28,6 +28,7 @@ from hushh_mcp.one_adk.shared_with_me_card import (
     SHARED_WITH_ME_CARD_KIND,
     project_shared_with_me_card,
 )
+from hushh_mcp.one_adk.vault_login_cards import vault_login_card_history_descriptor
 
 _SAFE_PROFILE_PATH = re.compile(r"^/people/[A-Za-z0-9_-]{16,128}$")
 
@@ -682,6 +683,8 @@ def _safe_agent_history_metadata(
         )
         if descriptor is None:
             descriptor = finance_card_history_descriptor(part)
+        if descriptor is None:
+            descriptor = vault_login_card_history_descriptor(part)
         if descriptor is None:
             descriptor = _safe_discovery_descriptor(event, [part])
         if descriptor is None:

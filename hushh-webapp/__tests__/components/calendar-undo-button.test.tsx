@@ -20,7 +20,7 @@ describe("CalendarUndoButton", () => {
     fireEvent.click(button);
     fireEvent.click(button);
     expect(run).toHaveBeenCalledOnce();
-    expect(button).toHaveTextContent("Undoing…");
+    expect(button).toHaveTextContent("Undoing");
     await act(async () => finish());
     expect(screen.queryByRole("button")).toBeNull();
   });

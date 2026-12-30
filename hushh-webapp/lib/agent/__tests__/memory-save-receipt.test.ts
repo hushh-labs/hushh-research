@@ -141,8 +141,7 @@ it("shows a single correction in order only during opt-in review", () => {
   expect(memoryToastTitle("saved", before, corrected)).toBe("Saved to Wiki");
   const long = before.replace("Pune", "Pune near the park at the end of the long road beside the old school");
   const title = memoryToastTitle("ask", long, corrected);
-  expect(title).toContain(" → Lives in Austin");
-  expect(title.length).toBeLessThanOrEqual(72);
+  expect(title).toBe("Save this to memory?");
 });
 
 it("confirms the specific reverted item on explicit Undo and routes View Wiki to Personal Wiki", async () => {

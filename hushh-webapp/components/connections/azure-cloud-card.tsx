@@ -64,7 +64,7 @@ export function AzureCloudCard({ onConnect, busy = false }: AzureCloudCardProps)
           onClick={() => void onConnect()}
           data-testid="azure-connect"
         >
-          {busy ? "Opening Microsoft sign-in…" : "Connect Azure"}
+          {busy ? "Opening Microsoft sign-in" : "Connect Azure"}
         </Button>
       </div>
     </SettingsGroup>

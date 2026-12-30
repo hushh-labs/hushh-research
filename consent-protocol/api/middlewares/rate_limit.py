@@ -48,7 +48,9 @@ _HUSHH_TECH_PRODUCT_PREFIX = "/api/v1/products/hushh-tech/"
 #: for someone who has just pressed "Check more" on their contacts, so these
 #: paths get typed copy instead. Keep this list to routes a human actually
 #: triggers -- everything else is better served by the exact numeric limit.
+_PUBLIC_BOOKING = "/api/one/calendar/booking/public"
 _TYPED_RATE_LIMIT_PATHS = (
+    _PUBLIC_BOOKING,
     _HUSHH_TECH_PRODUCT_PREFIX,
     "/api/marketplace/contacts/match",
     "/api/one/connections/contact-sync",
@@ -60,6 +62,7 @@ _TYPED_RATE_LIMIT_PATHS = (
 )
 
 _TYPED_RATE_LIMIT_MESSAGES = {
+    _PUBLIC_BOOKING: "Please wait a minute before trying this booking link again.",
     "/api/auth/sso/": "Too many sign-in attempts. Give it a minute and try again.",
     "/api/marketplace/contacts/match": (
         "You have checked your contacts a few times just now. Give it a minute and try again."
@@ -100,6 +103,10 @@ def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
             "Pragma": "no-cache",
         },
     )
+    if path == _PUBLIC_BOOKING:
+        # All public Calendar read and write limits have a one-minute window.
+        # SlowAPI can be configured without its optional response headers.
+        response.headers["Retry-After"] = "60"
     return request.app.state.limiter._inject_headers(  # noqa: SLF001
         response,
         request.state.view_rate_limit,

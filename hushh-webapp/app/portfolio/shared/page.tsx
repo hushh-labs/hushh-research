@@ -228,8 +228,8 @@ function SnapshotView({ payload }: { payload: PortfolioSharePayload }) {
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold">{holding.symbol}</p>
-                        <p className="truncate text-xs text-slate-400">{holding.name}</p>
+                        <p className="break-words text-sm font-semibold">{holding.symbol}</p>
+                        <p className="break-words text-xs text-slate-400">{holding.name}</p>
                       </div>
                       <div className="text-right">
                         <p className="text-sm font-medium">{formatCurrency(holding.value)}</p>
@@ -255,7 +255,7 @@ function SnapshotView({ payload }: { payload: PortfolioSharePayload }) {
                   return (
                     <li key={sector.label} className="rounded-xl border border-slate-800/70 bg-slate-900/60 p-3">
                       <div className="flex items-center justify-between gap-3 text-xs text-slate-300">
-                        <span className="truncate">{sector.label}</span>
+                        <span className="break-words">{sector.label}</span>
                         <span>{sector.pct.toFixed(1)}%</span>
                       </div>
                       <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-800">

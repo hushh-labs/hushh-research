@@ -80,7 +80,7 @@ const BLOCK_REASON: Record<AccountBlock, string> = {
 export function cashOutBlock(bank: PayoutAccountState | null, openTransferUnreadable: boolean): string | null {
   // This build couldn't read the open transfer; a newer one can.
   if (openTransferUnreadable) return isNative() ? "Checking a transfer. Update the app to see it." : "Checking a transfer. Coins stay reserved.";
-  if (!bank || bank.loading) return "Checking your bank…";
+  if (!bank || bank.loading) return "Checking your bank";
   if (bank.failed || bank.stripeMode === "test") return "Bank check unavailable";
   const block = accountBlock(bank.account);
   return block ? BLOCK_REASON[block] : null;

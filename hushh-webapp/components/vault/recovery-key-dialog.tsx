@@ -76,8 +76,8 @@ export function RecoveryKeyDialog({
             </AlertDescription>
           </Alert>
 
-          <div className="p-4 bg-muted rounded-lg border-2 border-dashed">
-            <code className="text-sm font-mono break-all">
+          <div className="p-4 bg-muted rounded-lg border-2 border-dashed" data-vault-recovery-code>
+            <code className="select-text text-sm font-mono break-all">
               {recoveryKey}
             </code>
           </div>

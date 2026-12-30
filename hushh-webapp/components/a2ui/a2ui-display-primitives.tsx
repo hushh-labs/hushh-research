@@ -94,9 +94,9 @@ export function A2uiInstitutionChip({ badge }: { badge: A2uiInstitutionBadge }) 
       <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-one-caption font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
         {badge.monogram ?? badge.name.slice(0, 2).toUpperCase()}
       </span>
-      <span className="truncate font-medium text-foreground">{badge.name}</span>
+      <span className="break-words font-medium text-foreground">{badge.name}</span>
       {badge.subtitle ? (
-        <span className="hidden truncate text-muted-foreground sm:inline">
+        <span className="hidden break-words text-muted-foreground sm:inline">
           · {badge.subtitle}
         </span>
       ) : null}
@@ -707,7 +707,7 @@ export function renderA2uiDisplayPrimitive(
                 <span className={cn("inline-flex size-4 shrink-0 items-center justify-center rounded-full text-one-caption font-semibold", role.glyph)}>
                   {step.status === "completed" ? <CheckIcon className="size-3" /> : index + 1}
                 </span>
-                <span className="truncate font-medium text-foreground">{step.label}</span>
+                <span className="break-words font-medium text-foreground">{step.label}</span>
               </li>
             );
           })}
@@ -793,10 +793,10 @@ export function renderA2uiDisplayPrimitive(
         node.items.length === 1
           ? "grid-cols-1"
           : node.items.length === 2
-            ? "grid-cols-2"
+            ? "grid-cols-1 sm:grid-cols-2"
             : node.items.length === 3
-              ? "grid-cols-2 sm:grid-cols-3"
-              : "grid-cols-2 sm:grid-cols-4";
+              ? "grid-cols-1 sm:grid-cols-3"
+              : "grid-cols-1 sm:grid-cols-4";
       return (
         <div
           data-slot="a2ui-metric-strip"
@@ -828,8 +828,7 @@ export function renderA2uiDisplayPrimitive(
                 <div
                   className={cn(
                     "mt-1.5 font-semibold text-one-title text-foreground tabular-nums",
-                    val.trim().length <= 10 &&
-                      /^[$€£¥₹+\-−]?[\d,]+(?:\.\d+)?[%kKmMbB]?$/.test(val.trim())
+                    /^[$€£¥₹+\-−]?[\d,]+(?:\.\d+)?[%kKmMbB]?$/.test(val.trim())
                       ? "whitespace-nowrap"
                       : "break-words",
                   )}
@@ -998,7 +997,7 @@ export function renderA2uiDisplayPrimitive(
                 {showOrigin ? (
                   <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[color:var(--app-card-border-standard)] bg-background/80 px-2.5 py-0.5 text-one-caption text-muted-foreground">
                     <Globe className="size-3 shrink-0" />
-                    <span className="truncate">{originLabel}</span>
+                    <span className="break-words">{originLabel}</span>
                   </span>
                 ) : null}
                 <Badge
@@ -1009,7 +1008,7 @@ export function renderA2uiDisplayPrimitive(
                 </Badge>
               </div>
               <div className="space-y-1">
-                {showTitle ? <RowLabel className="truncate">{title}</RowLabel> : null}
+                {showTitle ? <RowLabel className="break-words">{title}</RowLabel> : null}
                 {statusText ? <RowDescription>{statusText}</RowDescription> : null}
               </div>
             </div>

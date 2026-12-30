@@ -34,7 +34,7 @@ export function MailInboxBanner({ place = "inbox", label, heading, unread = null
         Check for new mail <RefreshCw aria-hidden="true" className={`size-4 ${checking ? "motion-safe:animate-spin" : ""}`} />
       </button>
     }>
-      <h2 ref={heading} tabIndex={-1} title={(place === "label" && label) || undefined} className="line-clamp-1 break-all outline-none">{place !== "inbox" ? place ? (place === "label" && label) || placeLabel(place) : "Search results" : unread === null ? "Your inbox" : unread ? `${unread.toLocaleString()} unread in your inbox` : "Nothing unread in your inbox"}</h2>
+      <h2 ref={heading} tabIndex={-1} title={(place === "label" && label) || undefined} className="break-words outline-none">{place !== "inbox" ? place ? (place === "label" && label) || placeLabel(place) : "Search results" : unread === null ? "Your inbox" : unread ? `${unread.toLocaleString()} unread in your inbox` : "Nothing unread in your inbox"}</h2>
     </MailLine>
   );
 }

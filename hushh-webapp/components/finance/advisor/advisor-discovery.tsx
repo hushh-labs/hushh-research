@@ -370,7 +370,7 @@ export function AdvisorDiscovery({
             >
               {fitBadge ? `${fitBadge} · ${personaFitLine}` : personaFitLine}
             </span>
-            <span className="line-clamp-2 whitespace-normal break-words ui-text-helper-text">
+            <span className="break-words ui-text-helper-text">
               {person.ready ? description : "Secure introduction unavailable"}
             </span>
           </span>
@@ -471,7 +471,7 @@ export function AdvisorDiscovery({
               <label className="block text-[11px] font-medium text-muted-foreground">Country</label>
               <MorphyCombobox
                 aria-label="Recommendation country"
-                searchPlaceholder="Search country..."
+                searchPlaceholder="Search country"
                 value={recommendations.country}
                 onValueChange={(next) => {
                   setError(null);
@@ -514,7 +514,7 @@ export function AdvisorDiscovery({
                 onClick={recommendations.useDeviceLocation}
               >
                 <MapPinIcon className="size-3.5" aria-hidden />
-                {recommendations.locating ? "Locating…" : "Use my location"}
+                {recommendations.locating ? "Locating" : "Use my location"}
               </ShellActionSurface>
               {recommendations.appliedLocation ? (
                 <ShellActionSurface
@@ -611,7 +611,7 @@ export function AdvisorDiscovery({
           Showing {totalRenderedRows} verified {totalRenderedRows === 1 ? "advisor" : "advisors"} in your connected network. Switch to All to browse every verified advisor.
         </p>
       ) : null}
-      {loading ? <p role="status" className="ui-text-helper-text">Finding advisors…</p> : null}
+      {loading ? <p role="status" className="ui-text-helper-text">Finding advisors</p> : null}
       {failure && !recommendations.choosing ? <div role="alert">
         <p className="ui-text-helper-text">{failure}</p>
         <ShellActionSurface variant="pill" className={styles.discoveryAction} onClick={() => {

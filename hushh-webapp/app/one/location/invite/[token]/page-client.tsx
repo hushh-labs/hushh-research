@@ -429,7 +429,7 @@ export default function OneLocationCircleInvitePageClient({
                     ) : (
                       <UserPlus className="mr-2 h-4 w-4" aria-hidden="true" />
                     )}
-                    {claiming ? "Accepting invitation…" : "Accept invitation"}
+                    {claiming ? "Accepting invitation" : "Accept invitation"}
                   </Button>
                 </div>
               )}

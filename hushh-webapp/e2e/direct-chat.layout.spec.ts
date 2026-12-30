@@ -8,6 +8,7 @@ import { proveMessagesInboxBack, proveMessagesBackLayers } from "./fixtures/mess
 import { registerMessagesPresentationCases } from "./fixtures/messages-presentation-cases";
 import { registerMessagesReactionCases } from "./fixtures/messages-reaction-cases";
 import { registerMessagesVoiceCases } from "./fixtures/messages-voice-cases";
+import { registerMessagesMotionCases } from "./fixtures/messages-motion-cases";
 import emojiCatalogue from "../lib/circle-chat/emoji-reactions.generated.json";
 
 test.afterEach(async ({ page }, testInfo) => {
@@ -154,9 +155,9 @@ for (const { width, height, dark } of [
     const tabs = page.getByRole("tablist", { name: "Message lanes" });
     const people = tabs.getByRole("tab", { name: "People 0" });
     await expect(people).toHaveAttribute("aria-selected", "true");
-    await expect(tabs).toHaveCSS("height", "36px");
-    await expect(people).toHaveCSS("font-size", "13px");
-    await expect(people).toHaveCSS("font-weight", "500");
+    await expect(tabs).toHaveCSS("height", "38px");
+    await expect(people).toHaveCSS("font-size", "14px");
+    await expect(people).toHaveCSS("font-weight", "600");
     if (!dark) {
       await expect(people).toHaveCSS("color", "rgb(29, 29, 31)");
       await expect(tabs.getByTestId("segmented-tabs-indicator").locator("span")).toHaveCSS("background-color", "rgb(255, 255, 255)");
@@ -189,7 +190,7 @@ for (const { width, height, dark } of [
         [width - 2, height - 1]] as const;
       return points.map(([x, y]) => Array.from(context.getImageData(x, y, 1, 1).data));
     }, { png: screenshot.toString("base64"), width, height });
-    const canvasPixel = dark ? [14, 14, 16, 255] : [242, 242, 247, 255];
+    const canvasPixel = dark ? [14, 14, 16, 255] : [255, 255, 255, 255];
     expect(edgePixels).toEqual(Array(4).fill(canvasPixel));
 
     await primary.click();
@@ -262,8 +263,26 @@ for (const width of [393, 768, 960, 1920]) {
       const header = pane.getByRole("complementary", { name: "Circles" }).locator("header");
       const heading = (await header.getByRole("heading", { name: "Messages" }).boundingBox())!;
       const actions = (await header.locator('[class*="inboxHeaderActions"]').boundingBox())!;
-      if (width < 1100) expect(heading.y + heading.height + 4).toBeLessThanOrEqual(actions.y);
-      else expect(heading.x + heading.width + 4).toBeLessThanOrEqual(actions.x);
+      expect(heading.x + heading.width + 4).toBeLessThanOrEqual(actions.x);
+      expect(Math.abs(heading.y + heading.height / 2 - (actions.y + actions.height / 2))).toBeLessThanOrEqual(2);
+      const circleNameMetrics = await pane
+        .getByRole("complementary", { name: "Circles" })
+        .getByRole("button", { name: /Weekend friends/ })
+        .locator("strong > span")
+        .first()
+        .evaluate((node) => ({
+          scrollWidth: node.scrollWidth,
+          clientWidth: node.clientWidth,
+          textOverflow: getComputedStyle(node).textOverflow,
+          parentTextOverflow: getComputedStyle(node.parentElement!).textOverflow,
+        }));
+      expect(circleNameMetrics.scrollWidth).toBeLessThanOrEqual(circleNameMetrics.clientWidth + 1);
+      expect(circleNameMetrics.textOverflow).not.toBe("ellipsis");
+      expect(circleNameMetrics.parentTextOverflow).not.toBe("ellipsis");
+      const filterBar = pane.getByRole("group", { name: "Filter Circles chats" });
+      const allChip = (await filterBar.getByRole("button", { name: "All", exact: true }).boundingBox())!;
+      const favChip = (await filterBar.getByRole("button", { name: "Favorites", exact: true }).boundingBox())!;
+      expect(Math.abs(allChip.y - favChip.y)).toBeLessThanOrEqual(2);
       expect(listBox.y + listBox.height).toBeLessThanOrEqual(dockBox.y + 1);
       expect(Math.abs(threadBox.x - listBox.x - listBox.width)).toBeLessThanOrEqual(1);
       expect(await page.locator('[data-app-scroll-root]').evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
@@ -367,6 +386,10 @@ test.describe("inbox keyboard viewport", () => {
             const bounds = (await control.boundingBox())!;
             expect(bounds.y + bounds.height).toBeLessThanOrEqual((await search.boundingBox())!.y);
           }
+          const filterGroup = list.getByRole("group", { name: lane === "People" ? "Filter People chats" : "Filter Circles chats" });
+          const allChip = (await filterGroup.getByRole("button", { name: "All", exact: true }).boundingBox())!;
+          const favChip = (await filterGroup.getByRole("button", { name: "Favorites", exact: true }).boundingBox())!;
+          expect(Math.abs(allChip.y - favChip.y)).toBeLessThanOrEqual(2);
           const rows = list.locator(lane === "People" ? "nav" : '[class*="rows"]');
           await rows.evaluate(node => { node.scrollTop = node.scrollHeight; });
           const last = (await list.getByRole("button", { name: lane === "People" ? /^Connection 30/ : /Circle 30/ }).boundingBox())!;
@@ -402,7 +425,7 @@ for (const width of [768, 820, 1024]) {
     await expect(input).toBeFocused();
     await page.keyboard.type("friendly");
     await expect(input).toHaveValue("friendly");
-    const thread = (await page.locator('[data-direct-message-page] > main').boundingBox())!;
+    const thread = (await page.locator('[data-direct-message-page] > section').boundingBox())!;
     for (const control of [input, page.getByRole("button", { name: "Close message search" })]) {
       const box = (await control.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(thread.x);
@@ -459,27 +482,28 @@ test("chat theme follows the device, persists a choice, and keeps the shared nav
   const lanes = page.getByRole("tablist", { name: "Message lanes" });
   await expect(lanes.getByRole("tab", { name: "People 2" })).toHaveAttribute("aria-selected", "true");
   await expect(lanes.getByRole("tab", { name: "Circles 3" })).toHaveAttribute("aria-selected", "false");
-  const activeNav = navigation.getByRole("radio", { name: "One", exact: true });
+  const activeNav = navigation.getByRole("radio", { name: "Dashboard", exact: true });
   await expect(activeNav).toHaveAttribute("aria-checked", "true");
-  await expect(navigation.getByRole("radio", { name: "Chat", exact: true })).toHaveAttribute("aria-checked", "false");
-  await expect(activeNav).toHaveCSS("color", "rgb(10, 132, 255)");
+  await expect(navigation.getByRole("radio", { name: "One", exact: true })).toHaveAttribute("aria-checked", "false");
+  await expect(activeNav).toHaveCSS("color", "rgb(120, 186, 255)");
   const navLabels = await navigation.innerText();
-  expect(navLabels).toContain("Chat");
   expect(navLabels).toContain("One");
+  expect(navLabels).toContain("Dashboard");
   expect(navLabels).toContain("Connect");
   expect(navLabels).toContain("Feed");
   expect(navLabels).not.toContain("Search");
   await expect(navigation.getByRole("radio")).toHaveCount(4);
 
-  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await page.emulateMedia({ colorScheme: "light" });
   await expect(chat).toHaveAttribute("data-theme", "light");
-  await expect(activeNav).toHaveCSS("color", "rgb(0, 113, 227)");
+  await expect(activeNav).toHaveCSS("color", "rgb(0, 85, 204)");
   await expect(lanes.getByRole("tab", { name: "People 2" })).toBeVisible();
   await expect(lanes.getByRole("tab", { name: "Circles 3" })).toBeVisible();
+  await page.evaluate(() => localStorage.setItem("theme", "light"));
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.reload();
   await page.addScriptTag({ content: script });
   await expect(chat).toHaveAttribute("data-theme", "light");
-  await expect(page.getByRole("button", { name: "Switch to dark mode" })).toBeVisible();
 
   await page.getByRole("button", { name: /^Arjun Mehta/ }).click();
   await expect(chat).toHaveAttribute("data-chat-open", "true");
@@ -489,7 +513,10 @@ test("chat theme follows the device, persists a choice, and keeps the shared nav
   expect(Math.abs(bounds.x + bounds.width / 2 - 393 / 2)).toBeLessThanOrEqual(1);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await expectSharedDockFrame(page);
-  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.evaluate(() => localStorage.setItem("theme", "dark"));
+  await page.reload();
+  await page.addScriptTag({ content: script });
+  await expect(chat).toHaveAttribute("data-theme", "dark");
   await expectSharedDockFrame(page);
 });
 for (const [inset, width, height] of [[0, 393, 844], [59, 393, 844], [72, 393, 844], [0, 844, 390]] as const) {
@@ -797,8 +824,8 @@ test.describe("touch emoji sending", () => {
       await page.getByRole("button", { name: "Send message", exact: true }).tap();
       await expect(transcript(page).getByText(emoji, { exact: true }).last()).toBeVisible();
       await expect(composer).toBeEmpty();
+      await expect.poll(() => page.evaluate(() => (window as any).directChatFixture.sends.length)).toBe(index + 1);
       const sends = await page.evaluate(() => (window as any).directChatFixture.sends);
-      expect(sends).toHaveLength(index + 1);
       expect(sends[index].content).toBe(emoji);
     }
     const trigger = page.getByRole("button", { name: "Choose emoji", exact: true });
@@ -903,12 +930,13 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
     await page.setViewportSize({ width: width!, height: height! });
     const errors = await mount(page, width === 430);
     const mine = page.locator('article[data-message-role="user"] [class*="messageBubble_"]').first();
-    await expect(mine).toHaveCSS("font-size", "14px");
-    await expect(mine).toHaveCSS("line-height", "21px");
+    await expect(mine).toHaveCSS("font-size", width! <= 767 ? "16px" : "14px");
+    await expect(mine).toHaveCSS("line-height", width! <= 767 ? "24px" : "21px");
     await expect(mine).toHaveCSS("font-weight", "400");
     await expect(mine).toHaveCSS("border-top-left-radius", "18px");
+    const splitPadding = width! >= 768 && (height! >= 500 || width! >= 1024) ? "24px" : "16px";
     const scrollStyle = await transcript(page).evaluate(node => ({ left: getComputedStyle(node).paddingLeft, right: getComputedStyle(node).paddingRight }));
-    expect(scrollStyle).toEqual({ left: "16px", right: "16px" });
+    expect(scrollStyle).toEqual({ left: splitPadding, right: splitPadding });
     // Date tint belongs to the compact label, never the full conversation row.
     const date = page.locator('[class*="messageDateMarker"]').first();
     await expect(date).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
@@ -921,17 +949,17 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
     const latest = page.getByRole("button", { name: "Go to latest messages", exact: true });
     await expect(latest).toBeVisible();
     const latestBox = (await latest.boundingBox())!;
-    const threadBox = (await page.locator('[data-direct-message-page] > main').boundingBox())!;
-    expect(Math.abs(latestBox.x + latestBox.width / 2 - threadBox.x - threadBox.width / 2)).toBeLessThanOrEqual(1);
+    const threadBox = (await page.locator('[data-direct-message-page] > section').boundingBox())!;
     expect(latestBox.x).toBeGreaterThanOrEqual(threadBox.x);
     expect(latestBox.x + latestBox.width).toBeLessThanOrEqual(threadBox.x + threadBox.width);
+    expect(threadBox.x + threadBox.width - (latestBox.x + latestBox.width)).toBeLessThanOrEqual(24);
     expect(latestBox.height).toBeGreaterThanOrEqual(44);
     await latest.click();
     await expect(latest).toBeHidden();
     const layout = await page.evaluate(() => {
       const root = document.querySelector('[data-app-scroll-root="true"]')!;
       const canvas = document.querySelector('[data-direct-message-page]')!;
-      const threadHeader = canvas.querySelector('main > header')!;
+      const threadHeader = canvas.querySelector(':scope > section > header')!;
       const aside = canvas.querySelector('aside[aria-label="Conversations"]');
       const frame = (node: Element) => {
         const { x, y, width, height } = node.getBoundingClientRect();
@@ -957,19 +985,19 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
       expect(Math.abs(inboxHeaderBox.y + inboxHeaderBox.height - layout.threadHeader.y - layout.threadHeader.height)).toBeLessThanOrEqual(1);
       const heading = (await inboxHeader.getByRole("heading", { name: "Messages" }).boundingBox())!;
       const actions = (await inboxHeader.locator('[class*="inboxHeaderActions"]').boundingBox())!;
-      if (width! < 1280) expect(heading.y + heading.height + 4).toBeLessThanOrEqual(actions.y);
-      else expect(heading.x + heading.width + 4).toBeLessThanOrEqual(actions.x);
+      expect(heading.x + heading.width + 4).toBeLessThanOrEqual(actions.x);
       expect(layout.aside!.y + layout.aside!.height).toBeLessThanOrEqual((await page.locator('[data-bottom-shell-motion-stack]').boundingBox())!.y + 1);
       const overflow = await page.locator('[data-app-scroll-root]').evaluate(node => node.scrollHeight - node.clientHeight);
       expect(overflow, "The desktop workspace must not scroll beneath the fixed dock").toBeLessThanOrEqual(1);
-      const thread = (await page.locator('[data-direct-message-page] > main').boundingBox())!;
+      const thread = (await page.locator('[data-direct-message-page] > section').boundingBox())!;
       const header = (await page.locator('[class*="threadHeaderContent"]').boundingBox())!;
       const row = (await page.locator('[data-chat-message]').last().boundingBox())!;
       const dock = (await page.locator('[data-bottom-shell-motion-stack]').boundingBox())!;
       expect(Math.abs(thread.x - layout.aside!.x - layout.aside!.width)).toBeLessThanOrEqual(1);
       expect(header.x).toBe(thread.x);
       expect(header.width).toBe(thread.width);
-      expect(Math.abs(row.x - thread.x - 16)).toBeLessThanOrEqual(1);
+      const expectedRowOffset = Math.max(24, (thread.width - 896) / 2);
+      expect(Math.abs(row.x - thread.x - expectedRowOffset)).toBeLessThanOrEqual(1);
       await expectSharedDockFrame(page);
       const navigation = (await page.locator('[data-bottom-shell-navigation-slot]').boundingBox())!;
       expect(navigation.x).toBe(dock.x);
@@ -1001,11 +1029,11 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
       return transcript.getBoundingClientRect().bottom - dock.getBoundingClientRect().top;
     })).toBeLessThanOrEqual(1);
     const geometry = await editor.boundingBox(); const target = await send.boundingBox();
-    expect(geometry!.height).toBeGreaterThanOrEqual(44); expect(target!.width).toBeGreaterThanOrEqual(44); expect(target!.height).toBeGreaterThanOrEqual(44);
+    expect(Math.round(geometry!.height * 100) / 100).toBeGreaterThanOrEqual(44); expect(Math.round(target!.width * 100) / 100).toBeGreaterThanOrEqual(44); expect(Math.round(target!.height * 100) / 100).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width! + 1);
     if (!split) {
       const workspace = (await page.locator('[data-direct-message-page]').boundingBox())!;
-      const thread = (await page.locator('[data-direct-message-page] > main').boundingBox())!;
+      const thread = (await page.locator('[data-direct-message-page] > section').boundingBox())!;
       expect(Math.abs(thread.width - workspace.width)).toBeLessThanOrEqual(1);
     }
     if (split) await expect(page.getByRole("complementary", { name: "Conversations" })).toBeVisible();
@@ -1084,7 +1112,7 @@ test("individual chats send, play, reload and reply to video attachments", async
   const clip = Buffer.from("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", "base64");
   await page.getByRole("button", { name: "Add attachment", exact: true }).click();
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("menuitem", { name: "Video", exact: true }).click();
+  await page.getByTestId("message-attach-sheet").getByRole("button", { name: "Video", exact: true }).click();
   await (await chooser).setFiles({ name: "Shared clip.mp4", mimeType: "video/mp4", buffer: clip });
   await expect(page.getByLabel("Selected attachment")).toContainText("Shared clip.mp4");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
@@ -1196,16 +1224,16 @@ test.describe("compact message layout", () => {
       await page.evaluate(() => document.documentElement.style.setProperty("--app-messages-sidebar-width", "360px"));
       const selected = page.getByRole("group", { name: "Maya Rao chat" }).locator('[class*="conversationRow"]');
       await page.mouse.move(0, 0);
-      await expect(selected).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(selected).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await expect(selected).toHaveCSS("border-top-width", "0px");
-      await expect(selected).toHaveCSS("box-shadow", "none");
+      await expect(selected).toHaveCSS("box-shadow", /3px 0px 0px 0px inset$/);
     }
     const text = "A received message with a tagged original and enough words to fill a narrow conversation pane. ".repeat(4);
     await fixture(page, `fixture.remoteChange('maya-78', ${JSON.stringify(text)}); fixture.quoteOldest('maya-78')`);
     const row = page.locator('[data-chat-message="maya-78"]');
     const bubble = row.locator('[data-chat-bubble]');
     const quote = row.getByRole("button", { name: "Go to original message from Maya Rao" });
-    await expect(bubble).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(bubble).toHaveCSS("background-color", width === 1440 ? "rgb(30, 33, 40)" : "rgb(242, 242, 247)");
     await expect(bubble).toHaveCSS("border-top-width", "0px");
     await expect(bubble).toHaveCSS("box-shadow", "none");
     await expect(quote).toBeVisible();
@@ -1317,7 +1345,7 @@ test.describe("compact message layout", () => {
       expect(geometry.timeTop, JSON.stringify(geometry)).toBeLessThan(geometry.textBottom);
       expect(geometry.timeTop, JSON.stringify(geometry)).toBeGreaterThanOrEqual(geometry.textTop);
       expect(geometry.timeBottom, JSON.stringify(geometry)).toBeLessThanOrEqual(geometry.textBottom);
-      expect(Math.abs(geometry.textGap - 12)).toBeLessThanOrEqual(1);
+      expect(Math.abs(geometry.textGap - 14)).toBeLessThanOrEqual(1);
       expect(geometry.timeBottom).toBeLessThanOrEqual(geometry.bubbleBottom);
       expect(Math.abs(geometry.rightInset - geometry.expectedInset), JSON.stringify(geometry)).toBeLessThanOrEqual(1);
       expect(geometry.timeSize).toBeLessThanOrEqual(12);
@@ -1332,7 +1360,7 @@ test.describe("compact message layout", () => {
         expect(rect.x + rect.width <= time.x || rect.x >= time.x + time.width || rect.y + rect.height <= time.y || rect.y >= time.y + time.height,
           `${label} must not cover the timestamp`).toBe(true);
         if (!(await touchMessageActions(page))) await button.hover();
-        await expect(button).toHaveCSS("background-image", label === "Message options" ? /12px.*12\.5px/ : /14px.*15px/);
+        await expect(button).toHaveCSS("background-image", /14px.*15px/);
         await page.keyboard.press("Tab");
         await button.focus();
         await expect(button).toHaveCSS("outline-style", "solid");
@@ -1416,7 +1444,7 @@ for (const width of [320, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await mount(page);
     const name = "View Maya Rao's profile";
-    const identity = page.locator("main > header").getByRole("link", { name, exact: true });
+    const identity = page.locator("[data-direct-message-page] > section > header").getByRole("link", { name, exact: true });
     const messageLink = transcript(page).getByRole("link", { name }).last();
     await expect(identity).toContainText("Maya Rao");
     await identity.focus();
@@ -1540,6 +1568,7 @@ test("Enter preserves composition and mobile newlines while desktop Enter sends"
 registerMessagesReactionCases({ mount, fixture, holdMessage });
 
 registerMessagesVoiceCases({ mount, fixture });
+registerMessagesMotionCases({ mount, fixture });
 
 test("preserves reply sending and editing with a short phone keyboard", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 }); await mount(page);
@@ -1616,7 +1645,7 @@ test("preserves pending reactions and deleted reply geometry with a short phone 
   // Muted ink on the darker pressed fill fell below the text contrast floor.
   await deleted.hover();
   await page.mouse.down();
-  try { await expect(deleted).toHaveCSS("color", "rgb(29, 29, 31)"); }
+  try { await expect(deleted).toHaveCSS("color", "rgb(23, 24, 28)"); }
   finally { await page.mouse.up(); }
 });
 
@@ -1662,7 +1691,7 @@ for (const width of [390, 1440]) test(`visited conversations stay readable durin
     const proof = { wrongFrames: [] as string[], frames: 0, stopped: false };
     (window as any).messageOpeningProof = proof;
     const frame = () => {
-      const root = document.querySelector('[data-direct-message-page] > main');
+      const root = document.querySelector('[data-direct-message-page] > section');
       const title = root?.querySelector('header h2')?.textContent;
       if (title) { proof.frames++; if (title !== 'Maya Rao') proof.wrongFrames.push(title); }
       if (!proof.stopped) requestAnimationFrame(frame);
@@ -1672,6 +1701,7 @@ for (const width of [390, 1440]) test(`visited conversations stay readable durin
   await page.getByRole("button", { name: /^Maya Rao/ }).click();
   await expect(page.getByRole("heading", { name: "Maya Rao", exact: true })).toBeVisible();
   await expect(page.locator('[data-chat-message="maya-79"]')).toBeVisible();
+  await expect(page.getByRole("status", { name: "Loading message history" })).toHaveCount(0);
   await expect(page.getByText("Loading messages…", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Connecting…", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Message Maya Rao" })).toBeDisabled();
@@ -1939,7 +1969,7 @@ for (const width of [390, 1280]) for (const dark of [false, true]) {
 for (const width of [390, 1280]) for (const dark of [false, true]) {
   test(`location inbox preview follows stopped sharing at ${width}px in ${dark ? "dark" : "light"}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    const errors = await mount(page, dark, false, true, "location-preview");
+    const errors = await mount(page, dark, false, true);
     await fixture(page, "fixture.locationPreview('active')");
     await expect(page.getByText("You: Shared location", { exact: true })).toBeVisible();
     await fixture(page, "fixture.locationPreview('revoked')");

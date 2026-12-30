@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useRef, type ComponentProps, type ReactNode } from "react";
+import { useContext, useMemo, useRef, type ComponentProps, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
@@ -10,6 +11,8 @@ import { inboxMenu, mailTab, tabsAt, type MailSection, type MailPlace } from "@/
 import { ROUTES } from "@/lib/navigation/routes";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { MailStill } from "./gmail-workspace-navigation";
 import brief from "./mail-brief.module.css";
 import { MailAddress, MenuSwitch, useMailboxMenu, type MailboxUnread } from "./mail-header";
 import styles from "./mail-sections.module.css";
@@ -23,8 +26,10 @@ const COUNTED: Partial<Record<MailSection, string>> = { inbox: " unread" };
 
 /** Overview, Inbox and Follow-ups, in the top bar. The Inbox tab names the list that is open under it. */
 export function MailTabs({ value, name, onChange }: { value: MailPlace; /** What the open list is called, when that is a label of the owner's. */ name?: string; onChange?: (place: MailPlace) => void }) {
-  const tabs = useMemo(() => tabsAt(value, name).map((tab) => ({ ...tab, href: ROUTES.GMAIL })), [value, name]);
-  return (
+  // A long label of the owner's is written out in the banner under the tabs.
+  const tabs = useMemo(() => tabsAt(value, name && name.length > 12 ? "Label" : name).map((tab) => ({ ...tab, href: ROUTES.GMAIL })), [value, name]);
+  const still = useContext(MailStill);
+  const bar = (
     <NativeMailReactOnly>
       <TopBarRouteExtension width="agent">
         <div className={workspace.navigation} data-top-chrome-collapse-consumer="">
@@ -35,6 +40,7 @@ export function MailTabs({ value, name, onChange }: { value: MailPlace; /** What
       </TopBarRouteExtension>
     </NativeMailReactOnly>
   );
+  return still ? createPortal(bar, still.tabs) : bar;
 }
 
 /** Something about the rows that is on or off, and how to change that. */
@@ -151,6 +157,8 @@ export function MailControls({ value, onChange, unreadIn = {}, compose, tools, c
   /** The search. */
   children?: ReactNode;
 } & MenuProps) {
+  const still = useContext(MailStill), phone = useIsMobile();
+  const composing = compose ? <div className={styles.compose}>{compose}</div> : null;
   return (
     <div className={styles.controls}>
       {/* Kept while choosing, so the search holds what was typed. */}
@@ -158,9 +166,10 @@ export function MailControls({ value, onChange, unreadIn = {}, compose, tools, c
         <InboxMenu value={value} onChange={onChange} unreadIn={unreadIn} {...menu} />
         <div className={styles.search}>{children}</div>
         {tools}
-        {compose ? <div className={styles.compose}>{compose}</div> : null}
+        {phone && still ? null : composing}
       </div>
       {choosing ? <div className={styles.row}>{choosing}</div> : null}
+      {phone && still && !choosing ? createPortal(composing, still.compose) : null}
     </div>
   );
 }

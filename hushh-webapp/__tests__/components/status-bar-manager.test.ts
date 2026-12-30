@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Capacitor, SystemBars, SystemBarsStyle, SystemBarType } from "@capacitor/core";
 
 import { resolveNativeSystemBarStyle, StatusBarManager } from "@/components/status-bar-manager";
+import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
 
 import ScreenFrame from "@/components/one-ui/lib/ScreenFrame";
 
@@ -176,5 +177,50 @@ describe("StatusBarManager safe area", () => {
     probe.size(18);
     expect(style.getPropertyValue(property)).toBe("31px");
     expect(probe.disconnect).toHaveBeenCalledOnce();
+  });
+
+  it("re-applies dark-mode light status bar icons on Android when voice connects or focus returns", async () => {
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+    preference.theme = preference.resolvedTheme = "dark";
+    const setStyle = vi.mocked(SystemBars.setStyle);
+    setStyle.mockClear();
+    const root = document.documentElement;
+    const wasDark = root.classList.contains("dark");
+    root.classList.add("dark");
+    act(() => {
+      useAgentVoiceState.getState().reset();
+    });
+
+    const statusCalls = () =>
+      setStyle.mock.calls
+        .filter(([args]) => args.bar === SystemBarType.StatusBar)
+        .map(([args]) => args.style);
+
+    try {
+      render(createElement(StatusBarManager));
+      await act(async () => {});
+      expect(statusCalls()).toEqual([SystemBarsStyle.Dark]);
+
+      // Entering voice connecting forces SystemBars.setStyle(Dark) so Android never falls back to dark icons.
+      act(() => {
+        useAgentVoiceState.getState().setActive(true);
+        useAgentVoiceState.getState().setStatus("connecting");
+      });
+      await act(async () => {});
+      expect(statusCalls().length).toBeGreaterThanOrEqual(2);
+      expect(statusCalls().at(-1)).toBe(SystemBarsStyle.Dark);
+
+      const countBeforeFocus = statusCalls().length;
+      window.dispatchEvent(new Event("focus"));
+      await act(async () => {});
+      expect(statusCalls().length).toBe(countBeforeFocus + 1);
+      expect(statusCalls().at(-1)).toBe(SystemBarsStyle.Dark);
+    } finally {
+      act(() => {
+        useAgentVoiceState.getState().reset();
+      });
+      root.classList.toggle("dark", wasDark);
+    }
   });
 });

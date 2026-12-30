@@ -212,7 +212,7 @@ export function KycWorkspaceView({
                 onValueChange={setPhotoIdType}
                 options={PHOTO_ID_OPTIONS}
                 aria-label="Photo ID type"
-                searchPlaceholder="Search ID type..."
+                searchPlaceholder="Search ID type"
                 variant="ghost"
                 size="sm"
                 align="end"

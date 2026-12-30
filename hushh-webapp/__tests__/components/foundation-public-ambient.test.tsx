@@ -17,6 +17,15 @@ describe("FoundationPublicAmbient", () => {
     expect(screen.getByTestId("foundation-canvas")).toHaveClass("foundation-public-ambient");
   });
 
+  // Android draws the map under the whole page, so an opaque canvas would hide it.
+  it("steps aside while a native map is showing", async () => {
+    const { compile } = await import("tailwindcss");
+    render(<FoundationPublicAmbient />);
+    const classes = [...screen.getByTestId("foundation-canvas").classList];
+    const css = (await compile("@tailwind utilities;")).build(classes);
+    expect(css).toMatch(/one-location-map-native[^{]*\{\s*display: none/);
+  });
+
   it("uses the shared grouped canvas without a decorative wash or grain", () => {
     const css = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
     const lightBlockMatch = css.match(

@@ -700,7 +700,7 @@ export function ComputerUsePreview({
         {!hasPaintedOnce && !painted && !unavailable && activeStreaming ? (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-muted/90 px-4 text-center text-xs text-muted-foreground" role="status">
             <span className="h-4 w-4 animate-spin rounded-full border-2 border-foreground/20 border-t-foreground/70" aria-hidden />
-            <span>Starting private browser…</span>
+            <span>Starting private browser</span>
           </div>
         ) : !hasPaintedOnce && !painted && !unavailable ? (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-muted/50 px-6 text-center" role="status">
@@ -716,7 +716,7 @@ export function ComputerUsePreview({
             className="absolute bottom-3 left-1/2 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-[color:var(--app-separator)] bg-background/92 px-3 py-1.5 text-xs shadow-md [backdrop-filter:blur(var(--app-surface-blur-budget,10px))]"
           >
             <span className="size-2 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse" aria-hidden />
-            <span className="min-w-0 truncate font-medium text-foreground">
+            <span className="min-w-0 break-words font-medium text-foreground">
               One is browsing
               <span className="hidden sm:inline"> · Click anywhere to take over</span>
             </span>

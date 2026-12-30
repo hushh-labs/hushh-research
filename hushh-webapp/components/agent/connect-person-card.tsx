@@ -26,9 +26,9 @@ export type ConnectPersonCardProps = {
 
 function statusText(person: ConnectCardPerson, status: ConnectCardStatus): string {
   switch (status.kind) {
-    case "accepting": return "Accepting…";
-    case "rejecting": return "Declining…";
-    case "cancelling": return "Cancelling…";
+    case "accepting": return "Accepting";
+    case "rejecting": return "Declining";
+    case "cancelling": return "Cancelling";
     case "chooseSharing": return "Connect without sharing information?";
     case "expired": return status.message;
     case "accepted": return "Connected";
@@ -170,7 +170,7 @@ export function ConnectPersonCard({
             data-testid="connect-person-send"
             data-review-pulse={reviewPulse && waiting.length ? "true" : undefined}
           >
-            {!waiting.length ? "Sending…" : waiting.length > 1 ? `Send all ${waiting.length}` : "Send request"}
+            {!waiting.length ? "Sending" : waiting.length > 1 ? `Send all ${waiting.length}` : "Send request"}
           </Button>
         </div>
       ) : null}

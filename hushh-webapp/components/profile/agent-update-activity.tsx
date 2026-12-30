@@ -32,7 +32,7 @@ export function AgentUpdateActivity({
   const { progress } = follow;
   const retrySignIn = <>
     <Button disabled={follow.retrying} onClick={() => void follow.retry()}>
-      {follow.retrying ? "Opening Microsoft sign-in…" : "Continue with Microsoft"}
+      {follow.retrying ? "Opening Microsoft sign-in" : "Continue with Microsoft"}
     </Button>
     {follow.signInError ? <p className="text-sm text-destructive" role="status">{follow.signInError}</p> : null}
   </>;
@@ -100,7 +100,7 @@ function UpdateFailed({ message, follow }: { message: string; follow: AzureUpdat
       <p className="text-sm font-semibold text-destructive">{AZURE_UPDATE_COPY.failed}</p>
       <p className="text-sm text-destructive">{message}</p>
       <Button className="self-start" disabled={follow.retrying} onClick={() => void follow.retry()}>
-        {follow.retrying ? "Opening Microsoft sign-in…" : AZURE_UPDATE_COPY.retry}
+        {follow.retrying ? "Opening Microsoft sign-in" : AZURE_UPDATE_COPY.retry}
       </Button>
       {follow.signInError ? <p className="text-sm text-destructive">{follow.signInError}</p> : null}
     </div>

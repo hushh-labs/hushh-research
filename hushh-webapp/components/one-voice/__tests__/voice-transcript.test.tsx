@@ -59,7 +59,8 @@ describe("VoiceTranscript", () => {
     const lines = screen.getAllByTestId("one-voice-transcript-line");
     expect(lines).toHaveLength(1);
     expect(lines[0]).toHaveTextContent("For how long");
-    expect(lines[0]!.className).toContain("line-clamp-1");
+    expect(lines[0]).toHaveClass("break-words");
+    expect(lines[0]!.className).not.toContain("line-clamp-");
   });
 
   it("derives the pill status line from the latest line", () => {

@@ -23,6 +23,7 @@ import {
   subscribeFixedTopSurface,
   type AmbientChromeSurfaceTone,
 } from "@hushh/morphy/ui/ambient-chrome";
+import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
 import { commitPaletteTransition } from "@/lib/theme/theme-preference";
 
 /**
@@ -122,9 +123,11 @@ function observeSafeAreaInsetTop() {
 export function StatusBarManager() {
   const { resolvedTheme, theme } = useTheme();
   const nativeAppearance = useNativeControlAppearance();
+  const voiceActive = useAgentVoiceState((state) => state.active);
+  const voiceStatus = useAgentVoiceState((state) => state.status);
   const [mounted, setMounted] = useState(false);
   const isUpdating = useRef(false);
-  const pendingStyleRef = useRef<SystemBarsStyle | null>(null);
+  const pendingStyleRef = useRef<{ style: SystemBarsStyle; force: boolean } | null>(null);
   const appliedStyleRef = useRef<SystemBarsStyle | null>(null);
 
   // Wait for theme to be mounted to avoid hydration mismatch
@@ -198,22 +201,31 @@ export function StatusBarManager() {
     const root = document.documentElement;
     let disposed = false;
 
-    async function updateSystemBars() {
+    async function updateSystemBars(force = false) {
       if (disposed) return;
       const sampled = root.getAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR);
       const tone = fixedTopSurface() ?? (sampled === "dark" || sampled === "light" ? sampled : null);
+      const domTheme = root.classList.contains("dark")
+        ? "dark"
+        : root.classList.contains("light")
+          ? "light"
+          : undefined;
       const effectiveTheme = theme === "system" || !theme
         ? root.classList.contains("dark") ? "dark" : "light"
-        : resolvedTheme || theme;
+        : domTheme ?? resolvedTheme ?? theme;
       const style = resolveNativeSystemBarStyle(tone, effectiveTheme, theme);
-      pendingStyleRef.current = style;
+      const previousPending = pendingStyleRef.current;
+      pendingStyleRef.current = {
+        style,
+        force: force || Boolean(previousPending?.force),
+      };
       if (isUpdating.current) return;
       isUpdating.current = true;
       try {
         while (pendingStyleRef.current) {
-          const next = pendingStyleRef.current;
+          const { style: next, force: forceApply } = pendingStyleRef.current;
           pendingStyleRef.current = null;
-          if (next === appliedStyleRef.current) continue;
+          if (!forceApply && next === appliedStyleRef.current) continue;
           try {
             await Promise.all([
               SystemBars.setStyle({ bar: SystemBarType.StatusBar, style: next }),
@@ -232,20 +244,53 @@ export function StatusBarManager() {
     }
 
     // Sibling layout effects can release and reclaim the surface in the same commit.
-    const schedule = () => queueMicrotask(() => void updateSystemBars());
+    const schedule = () => queueMicrotask(() => void updateSystemBars(false));
+    const forceResync = () => queueMicrotask(() => void updateSystemBars(true));
+    const onVisibilityChange = () => {
+      if (!document.hidden) forceResync();
+    };
     const unsubscribe = subscribeFixedTopSurface(schedule);
     const observer = new MutationObserver(schedule);
     observer.observe(root, {
       attributes: true,
       attributeFilter: [AMBIENT_CHROME_TOP_SURFACE_ATTR, "class"],
     });
-    schedule();
+    window.addEventListener("focus", forceResync);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    let removeAppStateListener: (() => void) | null = null;
+    if (Capacitor.getPlatform() === "android") {
+      void import("@capacitor/app")
+        .then(async ({ App }) => {
+          if (disposed) return;
+          const handle = await App.addListener("appStateChange", ({ isActive }) => {
+            if (isActive) forceResync();
+          });
+          if (disposed) {
+            void handle.remove();
+            return;
+          }
+          removeAppStateListener = () => {
+            void handle.remove();
+          };
+        })
+        .catch(() => undefined);
+    }
+
+    if (voiceActive) {
+      forceResync();
+    } else {
+      schedule();
+    }
     return () => {
       disposed = true;
       unsubscribe();
       observer.disconnect();
+      window.removeEventListener("focus", forceResync);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      removeAppStateListener?.();
     };
-  }, [resolvedTheme, theme]);
+  }, [resolvedTheme, theme, voiceActive, voiceStatus]);
 
   return null;
 }

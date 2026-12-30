@@ -853,7 +853,7 @@ function buildOverlaysMatrixSurface(): A2uiSurface {
     {
       id: "command_box",
       component: "CommandSurface",
-      placeholder: "Filter A2UI actions...",
+      placeholder: "Filter A2UI actions",
       items: [
         { label: "Fetch Schwab PDF in Confidential Browser", intent: "cmd_fetch_schwab" },
         { label: "Connect Plaid Investments", intent: "cmd_connect_plaid" },

@@ -366,14 +366,14 @@ function useCommandController(enabled = true) {
     recordingRef.current = null;
     processingRef.current = true;
     setRecording(null);
-    setView({ phase: "working", message: "Finishing recording…" });
+    setView({ phase: "working", message: "Finishing recording" });
     useAgentVoiceState.getState().setStatus("transcribing");
     try {
       const audio = await capture.finish();
       if (generation !== captureGeneration.current) return;
       lease.current?.release("command_capture_finished");
       lease.current = null;
-      setView({ phase: "working", message: "Transcribing…" });
+      setView({ phase: "working", message: "Transcribing" });
       const transcript = await command.transcribe(audio.audioBase64);
       if (generation === captureGeneration.current)
         await command.submit(transcript);
@@ -737,13 +737,13 @@ function useCommandController(enabled = true) {
     workflowDirective.run.runId === workflowResult.run.runId
       ? (
           {
-            "one.location.position_pending.v2": "Finding your location…",
+            "one.location.position_pending.v2": "Finding your location",
             "one.location.place_choice.v2":
-              "Preparing your private saved place…",
+              "Preparing your private saved place",
             "one.location.place_persisting.v2":
-              "Preparing your private saved place…",
+              "Preparing your private saved place",
             "one.location.awaiting_vault_finalize.v2":
-              "Saving your location privately…",
+              "Saving your location privately",
           } as Record<string, string>
         )[workflowDirective.serverDirective.contractId]
       : undefined;

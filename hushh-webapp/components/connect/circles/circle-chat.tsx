@@ -5,11 +5,10 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ConversationComposer } from "@/components/app-ui/conversation-composer";
 import { guardMessagePaste, guardMessageTyping, messageLengthLabel, messageLimitFeedback } from "@/lib/direct-messages/message-length";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface";
-import { MessageCircle, ImageIcon, ArrowDown, Plus, Play, FileText, Smile, Mic, X } from "@/components/icons";
+import { MessageCircle, ImageIcon, ArrowDown, Smile, Mic, X } from "@/components/icons";
 import { CONNECT_CIRCLES_LIST_HREF } from "@/lib/navigation/connect-routes";
 import { CircleChatService, type CircleChatSession, type CircleChatState, type CircleChatReceipt, type CircleMembershipEvent, type CircleChatPage, type CircleMessageState, type ChatMutationResult } from "@/lib/services/circle-chat-service";
 import { ApiError, apiErrorCode } from "@/lib/services/api-client";
@@ -42,6 +41,8 @@ import laneStyles from "./circle-chat-lane.module.css";
 import inlineStyles from "./circle-chat-inline.module.css";
 import { useCircleChatInlineViewport } from "./use-circle-chat-inline-viewport";
 import quietStyles from "@/components/direct-messages/messages-quiet-action.module.css";
+import { MessageAttachMenu } from "@/components/direct-messages/message-attach-menu";
+import { useNewMessageEntrance } from "@/components/direct-messages/use-new-message-entrance";
 import { DirectMessageEmojiPicker } from "@/components/direct-messages/direct-message-emoji-picker";
 import { CircleMembershipEventPill, groupCircleMembershipEvents } from "./circle-chat-system-event";
 import { connectPersonName } from "@/lib/connections/person-label";
@@ -67,6 +68,20 @@ function cadence(signal: AbortSignal, earliest: number): Promise<void> {
     const timer = window.setTimeout(finish, delay);
     signal.addEventListener("abort", finish, { once: true });
   });
+}
+
+/** Joins and leaves go between the messages by time. Messages are never moved by it. */
+function orderTimeline<M extends { createdAt: string }, E extends { createdAt: string }, O>(
+  messages: readonly M[], events: readonly E[], outgoing: readonly O[],
+): (M | E | O)[] {
+  const waiting = [...events].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
+  const rows: (M | E)[] = [];
+  let next = 0;
+  for (const message of messages) {
+    while (next < waiting.length && Date.parse(waiting[next]!.createdAt) <= Date.parse(message.createdAt)) rows.push(waiting[next++]!);
+    rows.push(message);
+  }
+  return [...rows, ...waiting.slice(next), ...outgoing];
 }
 
 export function CircleChat({ session, circleName, initialOpen = false, onOpenIntentConsumed, onAccessLost, active: paneActive = true, collapsible = true, readingBlocked = false, chatLane = false, chatLaneTheme = "light", onBackToCircles, headerActionsHost }: {
@@ -205,7 +220,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
 
   const [galleryOpen, setGalleryOpen] = useState(false);
 
-  const alertsControl = open && state && !revoked ? <div className="inline-flex shrink-0 items-center gap-1.5">
+  const alertsControl = open && state && !revoked ? <div className="inline-flex shrink-0 items-center gap-1.5 max-[360px]:gap-1">
     <button
       type="button"
       aria-label="Media, links, and docs"
@@ -215,7 +230,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
     >
       <ImageIcon className="h-5 w-5" aria-hidden="true" />
     </button>
-    <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-[12px] text-muted-foreground">
+    <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 max-[360px]:gap-1.5 whitespace-nowrap text-[12px] text-muted-foreground">
     <span className={chatLane ? "sr-only" : undefined}>Alerts</span>
     <Switch size="ios" aria-label="Chat alerts" checked={!state.muted} disabled={muting} aria-busy={muting}
       title={state.muted ? "Turn on circle alerts" : "Mute circle alerts"}
@@ -232,8 +247,8 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
     <section ref={surface} data-one-chat-surface data-circle-chat-lane={chatLane || undefined} data-circle-chat-inline={!chatLane || undefined} data-messages-type-scale={chatLane || undefined} aria-label={`${circleName} chat`} aria-busy={!state && !error && !revoked} className={chatLane
     ? `${laneStyles.surface} flex h-full min-h-0 flex-col overflow-visible bg-transparent`
     : `${inlineStyles.surface} overflow-clip rounded-[var(--app-card-radius-standard)] border border-border bg-card`}>
-    {!chatLane ? <div className={`${inlineStyles.head} flex min-w-0 items-center justify-between gap-2 px-3 py-2 sm:px-5 ${open ? "border-b border-border/60" : ""}`}>
-      {collapsible ? <Button variant="text" className="min-h-11" onClick={() => { setOpen(!open); setStarted(true); }} disabled={revoked || !state} aria-expanded={open}>
+    {!chatLane ? <div className={`${inlineStyles.head} flex min-w-0 items-center justify-between gap-2 px-3 py-2 max-[360px]:gap-1 max-[360px]:px-2 sm:px-5 ${open ? "border-b border-border/60" : ""}`}>
+      {collapsible ? <Button variant="text" className="min-h-11 shrink-0 whitespace-nowrap max-[360px]:!px-1.5" onClick={() => { setOpen(!open); setStarted(true); }} disabled={revoked || !state} aria-expanded={open}>
         <MessageCircle aria-hidden="true" className="size-4" /> Circle chat
         {state && state.unreadCount > 0 ? <span aria-label={`${state.unreadCount} unread messages`} className="rounded-full bg-primary px-2 text-primary-foreground">{state.unreadCount}</span> : null}
       </Button> : <div className="flex min-w-0 items-center gap-2 text-[14px] font-semibold"><MessageCircle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="text-muted-foreground">Circle chat</span>
@@ -267,16 +282,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
               visible={open && paneActive}
               sendDisabled
               showSend={false}
-              leadingAction={
-                <button
-                  type="button"
-                  className={`${SHELL_ICON_BUTTON_CLASSNAME} ${laneStyles.attachButton} !h-11 !w-11`}
-                  aria-label="Attach photo, video, or document"
-                  disabled
-                >
-                  <Plus aria-hidden="true" className="size-5" />
-                </button>
-              }
+              leadingAction={<MessageAttachMenu disabled onPick={() => undefined} />}
               trailingAction={
                 <button
                   type="button"
@@ -384,7 +390,11 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   const pendingPrepend = useRef<{ id: string; offset: number } | null>(null);
   const rememberReadingPosition = (captureAnchor = loadingOlder) => {
     if (!visibleRef.current || !transcript.current) return;
-    readingPosition.current = transcript.current.scrollTop;
+    const element = transcript.current;
+    readingPosition.current = element.scrollTop;
+    if (element.scrollHeight - element.scrollTop - element.clientHeight > 24) {
+      atBottomRef.current = false;
+    }
     if (!captureAnchor) return;
     const viewportTop = transcript.current.getBoundingClientRect().top;
     const row = Array.from(messageList.current?.querySelectorAll<HTMLElement>("[data-chat-message]") ?? [])
@@ -535,7 +545,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     }
     setMessages(messagesRef.current);
     if (items.length && atBottomRef.current) requestAnimationFrame(() => {
-      if (active.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+      if (active.current && atBottomRef.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
     });
   }, [session.userId, accepts, clearOutgoingComposition]);
   const reactionSettled = useCallback((messageId: string, reactions?: NonNullable<OpenMessage["reactions"]>) => {
@@ -834,13 +844,14 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
             : {}),
         },
         failed: false,
+        ...(reply ? { replyToMessageId: reply.id } : {}),
         ...(attachmentKind === "photo" && file ? { localImage: file } : {}),
         delivery: "sending",
       };
       local.clientMessageId ||= local.id;
       outgoingRef.current = local; setOutgoing(local);
       atBottomRef.current = true; setAtBottom(true);
-      requestAnimationFrame(() => { if (active.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight; });
+      requestAnimationFrame(() => { if (active.current && atBottomRef.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight; });
     }
     const attempt = { id: sealed?.clientMessageId ?? local?.clientMessageId ?? null, confirmed: false };
     sendAttempt.current = attempt;
@@ -989,11 +1000,14 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           item.id === bookmarks.pinnedMessageId && !item.deletedForEveryoneAt && !item.failed,
       ) ?? null
     : null;
-  const timelineItems = useMemo(() => [
+  // Messages keep the order the circle gave them, and the one on its way is always last. Sorting by time mixed
+  // this device's clock with the server's, so a sent message could jump when it was confirmed.
+  const timelineItems = useMemo(() => orderTimeline([
     ...messages.map((message, index) => ({ kind: "message" as const, id: `${message.senderUserId}:${message.clientMessageId ?? message.id}`, createdAt: message.createdAt, message, previous: messages[index - 1] })),
-    ...(outgoing ? [{ kind: "message" as const, id: `${outgoing.senderUserId}:${outgoing.clientMessageId}`, createdAt: outgoing.createdAt, message: outgoing, previous: messages.at(-1) }] : []),
-    ...groupCircleMembershipEvents(membershipEvents).map((events) => ({ kind: "event" as const, id: events[0]!.id, createdAt: events.at(-1)!.createdAt, events })),
-  ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.kind.localeCompare(right.kind) || left.id.localeCompare(right.id)), [messages, outgoing, membershipEvents]);
+  ], groupCircleMembershipEvents(membershipEvents).map((events) => ({ kind: "event" as const, id: events[0]!.id, createdAt: events.at(-1)!.createdAt, events })),
+    outgoing ? [{ kind: "message" as const, id: `${outgoing.senderUserId}:${outgoing.clientMessageId}`, createdAt: outgoing.createdAt, message: outgoing, previous: messages.at(-1) }] : []), [messages, outgoing, membershipEvents]);
+  const rowKeys = useMemo(() => timelineItems.flatMap((item) => item.kind === "message" ? [item.id] : []), [timelineItems]);
+  useNewMessageEntrance(messageList, `${session.userId}:${session.circleId}`, rowKeys, visible && !loading);
 
   return <div className={`${file ? "[--chat-preview-height:5rem]" : "[--chat-preview-height:0px]"} ${chatLane ? "flex h-full min-h-0 flex-col" : inlineStyles.body}`}>
     {pinnedCircleMessage ? (
@@ -1064,14 +1078,14 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       ) : null}
       <div ref={bottom} className="h-1" />
     </div>
-    {!chatLane ? <div className={inlineStyles.latestControlSlot} data-circle-chat-latest-slot>{latestControl}</div> : null}
+    {!chatLane ? <div className={`${inlineStyles.latestControlSlot} [html.kb-open_&]:empty:!min-h-0`} data-circle-chat-latest-slot>{latestControl}</div> : null}
     <AgentDockPortal enabled={chatLane} active={visible} visible={visible}>
     <div className={chatLane ? laneStyles.composer : "relative space-y-2 border-t border-border/60 p-3 sm:px-5 sm:py-4"} data-theme={chatLane ? chatLaneTheme : undefined} data-circle-chat-composer data-messages-type-scale={chatLane || undefined}>
     {chatLane && latestControl ? <div className={laneStyles.latestControl}>{latestControl}</div> : null}
     {error ? <p role="alert" className="text-[12px] text-destructive">{error}</p> : null}
     {attachmentNotice && file && !outgoing && visible ? <p role="status" className="text-[12px] text-muted-foreground">{attachmentNotice}</p> : null}
-    {reply ? <div className="flex min-w-0 items-center gap-2 rounded-lg border-l-2 border-primary bg-muted/50 px-3 py-2" aria-label="Replying to message">
-      <div className="min-w-0 flex-1 text-[12px]"><p className="font-semibold"><bdi>{connectPersonName({ displayName: reply.senderName })}</bdi></p><p dir="auto" className="line-clamp-2 break-words">{messages.find((item) => item.id === reply.id)?.content?.text ?? reply.content?.text ?? "Attachment"}</p></div>
+    {reply && !(outgoing && sending) ? <div className="flex min-w-0 items-center gap-2 rounded-lg border-l-2 border-primary bg-muted/50 px-3 py-2" aria-label="Replying to message">
+      <div className="min-w-0 flex-1 text-[12px]"><p className="font-semibold"><bdi>{connectPersonName({ displayName: reply.senderName })}</bdi></p><p dir="auto" className="break-words">{messages.find((item) => item.id === reply.id)?.content?.text ?? reply.content?.text ?? "Attachment"}</p></div>
       <Button variant="plain" size="icon-touch" aria-label="Cancel reply" disabled={sending || Boolean(pending)} onClick={() => setReply(null)}><X aria-hidden="true" className="size-4" /></Button>
     </div> : null}
     {file && !outgoing ? file.type.startsWith("image/") ? <ImageAttachmentPreview key={`${file.name}:${file.lastModified}`} file={file} disabled={sending || Boolean(pending)} onThumbnail={(previewFile, thumbnail) => { if (previewFile === file) thumbnailRef.current = { file: previewFile, thumbnail }; }} onValidity={(previewFile, valid) => { if (previewFile === file) setValidFile(valid ? previewFile : null); }} onRemove={() => { fileRef.current = null; setFile(null); setValidFile(null); setAttachmentNotice(null); thumbnailRef.current = null; clearFileInputs(); }} />
@@ -1079,7 +1093,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" tabIndex={-1} aria-label="Attach photo, video, or document" data-circle-attachment-kind="photo" disabled={sending || Boolean(pending)} onChange={chooseAttachment} />
       <input ref={videoInput} type="file" accept="video/mp4,video/webm" className="hidden" tabIndex={-1} aria-label="Choose video" data-testid="circle-attachment-video" data-circle-attachment-kind="video" disabled={sending || Boolean(pending)} onChange={chooseAttachment} />
       <input ref={documentInput} type="file" accept="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,.pdf,.docx,.txt" className="hidden" tabIndex={-1} aria-label="Choose document" data-testid="circle-attachment-document" data-circle-attachment-kind="document" disabled={sending || Boolean(pending)} onChange={chooseAttachment} />
-    <ConversationComposer placeholder={chatLane ? `Message ${circleName}` : undefined} value={text} onChange={next => {
+    <ConversationComposer placeholder={chatLane ? `Message ${circleName}` : undefined} value={outgoing && sending ? "" : text} onChange={next => {
       if (chatLane && next.length > MAX_CHAT_TEXT) { setDraftLimitError(messageLimitFeedback(MAX_CHAT_TEXT)); return false; }
       setDraftLimitError(null); persistedDraft.update(next); return true;
     }} onSend={() => void send()} maxLength={MAX_CHAT_TEXT} visible={visible} editorRef={composerEditor}
@@ -1102,23 +1116,8 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         });
       }} />}
       emptyAction={<ChatLaneMicAction />}
-      leadingAction={<DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button type="button" className={`${SHELL_ICON_BUTTON_CLASSNAME} ${chatLane ? `${laneStyles.attachButton} !h-11 !w-11` : "!h-11 !w-11"}`} aria-label="Attach photo, video, or document" disabled={sending || Boolean(pending)}><Plus aria-hidden="true" className="size-5" /></button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="top" className="min-w-40" data-one-type-scale="16-14-12" data-messages-type-scale={chatLane || undefined}>
-          <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" onSelect={() => fileInput.current?.click()}>
-            <ImageIcon className="h-4 w-4" aria-hidden="true" /> Photo
-          </DropdownMenuItem>
-          <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" onSelect={() => videoInput.current?.click()}>
-            <Play className="h-4 w-4" aria-hidden="true" /> Video
-          </DropdownMenuItem>
-          <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" onSelect={() => documentInput.current?.click()}>
-            <FileText className="h-4 w-4" aria-hidden="true" /> Document
-          </DropdownMenuItem>
-          <p className="px-2 pb-0.5 pt-1 text-[12px] text-muted-foreground">Up to 5 MB</p>
-        </DropdownMenuContent>
-      </DropdownMenu>} />
+      leadingAction={<MessageAttachMenu disabled={sending || Boolean(pending)}
+        onPick={(kind) => (kind === "photo" ? fileInput : kind === "video" ? videoInput : documentInput).current?.click()} />} />
     {chatLane ? <p id={draftLengthFeedbackId} className={draftLimitError || text.length >= MAX_CHAT_TEXT ? "m-0 text-xs text-destructive" : text.length >= MAX_CHAT_TEXT * 0.9 ? "m-0 text-xs text-muted-foreground" : "sr-only"}
       role={draftLimitError || text.length >= MAX_CHAT_TEXT ? "status" : undefined} aria-live="polite">
       {draftLimitError ?? messageLengthLabel(text.length, MAX_CHAT_TEXT)}

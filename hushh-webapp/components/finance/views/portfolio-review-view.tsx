@@ -2372,10 +2372,10 @@ export function PortfolioReviewView({
           {isBusySaving ? <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" /> : null}
           {isBusySaving
             ? hasVault === false
-              ? "Creating Vault and saving portfolio..."
+              ? "Creating Vault and saving portfolio"
               : isSaving
-                ? "Securing portfolio in Vault..."
-                : "Saving portfolio in background..."
+                ? "Securing portfolio in Vault"
+                : "Saving portfolio in background"
             : onStageForFinish && !effectiveVaultKey
               ? "Save portfolio"
             : hasVault === false

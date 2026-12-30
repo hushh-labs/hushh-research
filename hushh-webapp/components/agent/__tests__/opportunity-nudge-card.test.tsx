@@ -163,7 +163,7 @@ describe("OpportunityNudgeStack", () => {
     const trigger = await findOpportunityTrigger();
     fireEvent.click(trigger);
 
-    expect(screen.getByText("Loading marketplace opportunities...")).toBeInTheDocument();
+    expect(screen.getByText("Loading marketplace opportunities")).toBeInTheDocument();
     expect(OneOpportunityService.listDue).not.toHaveBeenCalled();
     expect(OneMarketplaceService.listRequests).not.toHaveBeenCalled();
   });

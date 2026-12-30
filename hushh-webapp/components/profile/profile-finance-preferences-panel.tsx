@@ -55,7 +55,7 @@ export function ProfileKaiPreferencesPanel({
     return (
       <SurfaceCard>
         <SurfaceCardContent className="p-6">
-          <HushhLoader label="Loading preferences..." />
+          <HushhLoader label="Loading preferences" />
         </SurfaceCardContent>
       </SurfaceCard>
     );

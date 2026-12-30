@@ -103,7 +103,7 @@ export function CircleOnboarding(props:CircleOnboardingProps){
        {props.statusMessage?<p className="oc-status" role="status">{props.statusMessage}</p>:null}
        {props.circleError?<div className="oc-status" role="status">{props.circleError} <button type="button" onClick={()=>void invoke(props.onRetryCircle)}>Retry circle setup</button></div>:null}
        {canFindContacts?<button className="oc-find-link" type="button" disabled={actionBusy} onClick={()=>open('find')}>{source==='device'?<Icon name="phone" size={19} strokeWidth={2}/>:<GoogleIcon size={19}/>} {sourceLabel}<Icon name="arrow" size={17}/></button>:null}
-       <div className="oc-footer"><button className="oc-button oc-button--primary" type="button" disabled={actionBusy} onClick={()=>void doContinue()}>{actionBusy?'One moment…':'Continue to One'}<Icon name="arrow" size={19}/></button>
+       <div className="oc-footer"><button className="oc-button oc-button--primary" type="button" disabled={actionBusy} onClick={()=>void doContinue()}>{actionBusy?'One moment':'Continue to One'}<Icon name="arrow" size={19}/></button>
        {preview?<p className="oc-preview-note">Interactive preview. No contacts or accounts are accessed.</p>:null}
        </div>
      </section>

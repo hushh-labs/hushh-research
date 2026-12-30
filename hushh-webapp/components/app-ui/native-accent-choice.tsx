@@ -40,7 +40,7 @@ export function NativeAccentChoice({ value, owner, context, eligible }: {
           <span aria-hidden data-slot="accent-control-surface"
             className={cn(SHELL_ICON_BUTTON_CLASSNAME, "pointer-events-none absolute inset-x-0 inset-y-1 h-auto w-full group-hover/accent:bg-[color:var(--app-shell-surface-bg-hover)]")} />
           <span aria-hidden className="relative z-10 size-3 shrink-0 rounded-full bg-[color:var(--app-accent)]" />
-          <span className="relative z-10 min-w-0 flex-1 truncate text-xs">{label}</span>
+          <span className="relative z-10 flex-1 whitespace-nowrap text-xs">{label}</span>
           <MaterialRipple variant="blue" effect="glass" className="inset-y-1 rounded-full z-10" />
         </SelectTrigger>
         <SelectContent>

@@ -77,7 +77,7 @@ export function ExchangeEnvelopeOpenPanel({
   }, [envelopeId, reloadCount, resolveAuthToken]);
 
   if (loading) {
-    return <HelperText role="status">Checking sealed information exchange…</HelperText>;
+    return <HelperText role="status">Checking sealed information exchange</HelperText>;
   }
 
   if (error || !envelope) {

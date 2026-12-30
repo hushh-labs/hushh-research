@@ -326,9 +326,9 @@ export function DrivePacketCatalogView({ model, ownerModel }: { model: DrivePack
     {!customPacketsOnly && <CategoryPacketRows packets={packets} buyer={!!ownerPersonRef} defaults={periodPackets} onOpen={open} requestFor={requests.result} />}
     {ownerPersonRef ? <BuyerPacketRows packets={customPackets} requests={requests} ownerName={ownerName} onOpen={open} />
       : <OwnerPacketRows packets={customPackets} onOpen={open} />}
-    {loaded && !packets.length && !error && !customPacketsOnly && (!periodPackets || ownerPersonRef) && <SettingsRow title={ownerPersonRef ? "No packets yet" : preparationPaused ? "Preparation paused" : "Preparing packets…"} />}
+    {loaded && !packets.length && !error && !customPacketsOnly && (!periodPackets || ownerPersonRef) && <SettingsRow title={ownerPersonRef ? "No packets yet" : preparationPaused ? "Preparation paused" : "Preparing packets"} />}
     {error && <SettingsRow title="Couldn’t load packets." trailing={<Button data-consent-quiet-action="true" data-consent-role="compact-action" variant="ghost" size="compact" disabled={busy} onClick={() => void load()}>Retry</Button>} />}
-    {busy && !loaded && <SettingsRow title="Loading packets…" />}
+    {busy && !loaded && <SettingsRow title="Loading packets" />}
     {cursor && <Button data-consent-quiet-action="true" data-consent-role="compact-action" variant="outline" size="compact" disabled={busy} onClick={() => void load(cursor)}>Load more</Button>}
     </SettingsGroup>}
     {!ownerPersonRef && opened && (live || cursor) && (ownerModel ? <OwnerPacketPageView model={ownerModel} onClose={close} /> :
@@ -398,7 +398,7 @@ export function useOwnerPacketPageModel({ packet, token, guard, onChanged, onPre
   const actions: PacketPageAction[] = [];
   if (packet?.kind === "provider_discovery" && onMorePreview && packet.preview?.nextCursor) actions.push({ id: "more-preview", label: "Load more files",
     onSelect: () => { if (isCurrent()) onMorePreview(); }, disabled: previewBusy });
-  if (packet?.kind === "provider_discovery" && packet.version === 0 && onPreview) actions.push({ id: "preview", label: previewBusy ? "Searching…" : "Refresh files",
+  if (packet?.kind === "provider_discovery" && packet.version === 0 && onPreview) actions.push({ id: "preview", label: previewBusy ? "Searching" : "Refresh files",
     onSelect: () => { if (isCurrent()) onPreview(true); }, disabled: previewBusy, emphasis: "secondary" });
   if (packet?.canList && (!packet.listingEnabled || amount !== null && amount !== packet.priceCents)) actions.push({ id: "list",
     label: `List for ${formatDocumentRequestPrice(amount ?? packet.priceCents)}`, onSelect: () => void act("allow"), disabled: busy || amount === null,

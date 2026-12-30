@@ -258,7 +258,7 @@ function deferredReview<Props extends object>(load: () => Promise<ComponentType<
         />
       );
     }
-    if (!Review) return <p role="status">Loading request details…</p>;
+    if (!Review) return <p role="status">Loading request details</p>;
     return <Review {...props} />;
   }
   return Object.assign(DeferredReview, { warm, ready: () => resolved !== null });
@@ -957,7 +957,7 @@ function ConsentEntryRow({
           </span>
         ) : (
           <span className="flex flex-col gap-0.5">
-            <span className="line-clamp-2">
+            <span className="break-words">
               <span>{supportingCopy}</span>
               {counterpartSubtitle ? (
                 <>
@@ -1004,7 +1004,7 @@ function ConsentEntryRow({
                 }}
                 className="min-h-11 rounded-full border border-[color:var(--app-destructive-border)] px-2.5 text-[color:var(--app-destructive-deep)] hover:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive-bright)]"
               >
-                {stopBusy ? "Stopping…" : "Stop sharing"}
+                {stopBusy ? "Stopping" : "Stop sharing"}
               </Button>
             ) : (
               <ConsentStatusPill status={entry.status} />
@@ -1085,7 +1085,7 @@ function ConsentActiveRequestRow({
         title={resolveCounterpartLabel(head)}
         description={
           <span className="flex flex-col gap-0.5">
-            <span className="line-clamp-2">
+            <span className="break-words">
               <span>{label}</span>
               {counterpartSubtitle ? (
                 <>
@@ -1121,7 +1121,7 @@ function ConsentActiveRequestRow({
                 }}
                 className="min-h-11 rounded-full border border-[color:var(--app-destructive-border)] px-2.5 text-[color:var(--app-destructive-deep)] hover:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive-bright)]"
               >
-                {groupStopBusy ? "Stopping…" : "Stop sharing"}
+                {groupStopBusy ? "Stopping" : "Stop sharing"}
               </Button>
             ) : (
               <ConsentStatusPill status={head.status} />
@@ -1160,7 +1160,7 @@ function ConsentActiveRequestRow({
                       }}
                       className="min-h-11 rounded-full border border-[color:var(--app-destructive-border)] px-2.5 text-[color:var(--app-destructive-deep)] hover:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive-bright)]"
                     >
-                      {memberBusy ? "Stopping…" : "Stop sharing"}
+                      {memberBusy ? "Stopping" : "Stop sharing"}
                     </Button>
                   ) : undefined
                 }
@@ -1270,7 +1270,7 @@ function ConsentHistoryLifecycleDetails({
               onClick={() => onRevokeScope(String(trail.scope), requestId)}
             >
               {revokeBusy && activeAction?.kind === "revoke"
-                ? "Stopping…"
+                ? "Stopping"
                 : "Stop sharing"}
             </ActionButton>
           ) : null,
@@ -2149,7 +2149,7 @@ function ConsentEntryDetail({
             className="w-full"
             data-voice-control-id="consent_revoke"
           >
-            {revokeBusy ? "Stopping…" : "Stop sharing"}
+            {revokeBusy ? "Stopping" : "Stop sharing"}
           </ActionButton>
           <ConsentSharingRevokeDialog
             open={revokeDialogOpen}
@@ -2433,7 +2433,7 @@ function ConsentSurfaceListSection({
           loading || emptyMessage ? (
             <SettingsGroup embedded>
               <SettingsRow
-                title={loading ? "Loading…" : emptyMessage}
+                title={loading ? <span role="status">Loading</span> : emptyMessage}
                 className="min-h-[64px] py-3"
               />
             </SettingsGroup>
@@ -4378,7 +4378,7 @@ export function ConsentCenterPage() {
   }
   actionRow("refresh", "Refresh Access", retryConsentCenter);
   if (isConsentActionRefreshing) nativeRows[nativeRows.length - 1]!.enabled = false;
-  if (activeListLoading && nativeItems.length === 0) nativeRows.push({ id: nativeHandles("loading"), label: "Loading…", enabled: false, readOnly: true });
+  if (activeListLoading && nativeItems.length === 0) nativeRows.push({ id: nativeHandles("loading"), label: "Loading", enabled: false, readOnly: true, pending: true });
   if (!activeListLoading && nativeItems.length === 0) nativeRows.push({ id: nativeHandles("empty"), label: emptyListMessage, enabled: false, readOnly: true });
   if (tab === "active") {
     for (const group of groupActiveConsentEntries(activeSurfaceItems)) {
@@ -4536,7 +4536,7 @@ export function ConsentCenterPage() {
       <SettingsPresentationProvider density="compact">
         <AppPageContentRegion>
           {waitingForSheet && isPanelOpen ? (
-            waitingForSheet === "loading" ? <p role="status">Loading request details…</p> : null
+            waitingForSheet === "loading" ? <p role="status">Loading request details</p> : null
           ) : (
           <section data-testid="consent-manager-primary" className="min-h-0">
             <AccessibilityStatusAnnouncer message={accessibilityStatusMessage} />
@@ -4549,7 +4549,7 @@ export function ConsentCenterPage() {
                 first mouse drag moves the pane but never commits the tab. */}
             <section
               data-testid="consent-manager-list"
-              className="relative -mx-[var(--page-inline-gutter-standard)]"
+              className="relative"
             >
               <SwipeViews
                 tabSetId={TOP_SHELL_TAB_REGISTRY.consent.id}
@@ -4780,7 +4780,7 @@ export function ConsentCenterPage() {
                           : selectedRequestMissing
                             ? "This request is no longer available."
                             : selectedRequestResolving
-                              ? "Loading request…"
+                              ? "Loading request"
                               : "Choose a request from the list."}
               </span>
             </span>

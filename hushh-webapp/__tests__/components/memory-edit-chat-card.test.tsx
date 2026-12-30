@@ -8,11 +8,22 @@ vi.mock("@/lib/agent/memory-edit", () => ({
   saveMemoryEdit: edits.save,
   applyMemoryEditToWiki: edits.wiki,
 }));
-import { EditMemorySheet } from "@/components/files/edit-memory-sheet";
+const session = vi.hoisted(() => ({ owner: "owner" as string | null, epochOk: true }));
+vi.mock("@/lib/auth/session-owner", () => ({
+  snapshotValidatedAuthSessionOwner: () => (session.owner ? { userId: session.owner, generation: 1 } : null),
+}));
+vi.mock("@/lib/vault/session-epoch", () => ({
+  snapshotVaultSessionEpoch: () => 7,
+  isVaultSessionEpochCurrent: (epoch: number) => session.epochOk && epoch === 7,
+}));
+import { MemoryEditChatCard } from "@/components/agent/memory-edit-chat-card";
+import { consumeMemoryEdit, requestMemoryEdit, subscribeMemoryEditSaved } from "@/lib/agent/memory-edit-handoff";
 
-const onSaved = vi.fn(async () => undefined);
+const onSaved = vi.fn();
+const onDone = vi.fn();
+const handoff = { id: "edit-1", ownerId: "owner", vaultEpoch: 7, returnTo: "/one/files" };
 const open = () =>
-  render(<EditMemorySheet open onOpenChange={() => undefined} ownerId="owner" vaultKey="key" getToken={() => "token"} onSaved={onSaved} />);
+  render(<MemoryEditChatCard handoff={handoff} vaultKey="key" getToken={() => "token"} messagesReady onDone={onDone} />);
 const ask = (text: string) => {
   const box = screen.getByRole("textbox", { name: "Describe what you want to change in your memory" });
   fireEvent.change(box, { target: { value: text } });
@@ -23,12 +34,55 @@ const remove = (before: string) => ({ kind: "remove", before });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  session.owner = "owner";
+  session.epochOk = true;
   edits.propose.mockReset();
   edits.save.mockReset().mockResolvedValue({ wiki: true });
   edits.wiki.mockResolvedValue({ uncheckedFiles: 0, unlisted: [] });
 });
 
-describe("EditMemorySheet", () => {
+describe("memory edit handoff", () => {
+  it("opens once, and only for the owner and vault session that asked", () => {
+    expect(requestMemoryEdit({ ownerId: "owner", returnTo: "/one/files" })).toBe(true);
+    expect(consumeMemoryEdit()).toMatchObject({ ownerId: "owner", returnTo: "/one/files" });
+    expect(consumeMemoryEdit()).toBeNull();
+    requestMemoryEdit({ ownerId: "owner", returnTo: "/one/files" });
+    session.owner = "someone-else";
+    expect(consumeMemoryEdit()).toBeNull();
+    session.owner = "owner";
+    requestMemoryEdit({ ownerId: "owner", returnTo: "/one/files" });
+    session.epochOk = false;
+    expect(consumeMemoryEdit()).toBeNull();
+    expect(requestMemoryEdit({ ownerId: "another", returnTo: "/one/files" })).toBe(false);
+  });
+
+  it("never carries a way out of the app", () => {
+    for (const returnTo of ["https://example.com", "//example.com", "/\\example.com"]) {
+      requestMemoryEdit({ ownerId: "owner", returnTo });
+      expect(consumeMemoryEdit()?.returnTo).toBe("/");
+    }
+  });
+});
+
+describe("MemoryEditChatCard", () => {
+  it("saves nothing once the vault session that opened it has ended", async () => {
+    edits.propose.mockResolvedValue(proposal([remove("Lives in Delhi")]));
+    open(); ask("forget delhi");
+    const confirm = await screen.findByRole("button", { name: "Confirm" });
+    session.epochOk = false;
+    fireEvent.click(confirm);
+    expect(await screen.findByText("Unlock your vault, then try again.")).toBeInTheDocument();
+    expect(edits.save).not.toHaveBeenCalled();
+  });
+
+  it("stops an unanswered request when it closes", async () => {
+    edits.propose.mockReturnValue(new Promise(() => undefined));
+    const view = open(); ask("forget delhi");
+    await waitFor(() => expect(edits.propose).toHaveBeenCalled());
+    view.unmount();
+    expect(edits.propose.mock.calls[0]![0].signal.aborted).toBe(true);
+  });
+
   it("says the memory is already empty when there is nothing to forget", async () => {
     edits.propose.mockResolvedValue({ ...proposal([]), alreadyEmpty: true });
     open(); ask("delete all my memory");
@@ -38,10 +92,12 @@ describe("EditMemorySheet", () => {
 
   it("saves an addition straight away and refreshes the files", async () => {
     edits.propose.mockResolvedValue(proposal([{ kind: "add", text: "Likes tea", section: "Food" }]));
+    const stop = subscribeMemoryEditSaved(onSaved);
     open(); ask("I like tea");
     expect(await screen.findByText("Added 1 fact.")).toBeInTheDocument();
     expect(edits.save).toHaveBeenCalledTimes(1);
-    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith("owner");
+    stop();
   });
 
   it("asks before removing, and saves only the ticked facts", async () => {

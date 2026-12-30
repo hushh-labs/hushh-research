@@ -391,7 +391,7 @@ export function OneVoiceControl({
   const statusLine =
     collapsed && hasPanel ? transcriptStatusLine(state.transcript) : null;
   useNativeDockPort("voice", dock ? {
-    projection: { context: "live-voice", mode: "voice", text: "", placeholder: active ? (state.speaking ? "One is speaking…" : "Tap to stop") : "Talk to One",
+    projection: { context: "live-voice", mode: "voice", text: "", placeholder: active ? (state.speaking ? "One is speaking" : "Tap to stop") : "Talk to One",
       expanded: false, editable: false, sendEnabled: false, micEnabled: active,
       cancelEnabled: active, recording: false, recordingReady: false, supportsHold: false,
       muted: state.muted, attachments: [], attachmentRevision: 0, editorRevision: 0 },
@@ -568,7 +568,7 @@ export function OneVoiceControl({
               data-testid="one-voice-type-input"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder="Ask One…"
+              placeholder="Ask One"
               autoComplete="off"
               autoFocus
               enterKeyHint="send"
@@ -713,7 +713,7 @@ export function OneVoiceControl({
                   <AudioLines className="size-4 shrink-0" aria-hidden />
                 </span>
               </span>
-              <span className="min-w-0 truncate" role="status" aria-live="polite">
+              <span className="min-w-0 break-words" role="status" aria-live="polite">
                 {state.error ? "Try again" : "Talk to One"}
               </span>
             </button>

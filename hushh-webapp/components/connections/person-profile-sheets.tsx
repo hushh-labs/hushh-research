@@ -181,7 +181,7 @@ export function PersonSharedWithYouSheet({
                 >
                   <span className="flex min-w-0 items-center gap-2.5">
                     <Icon className="size-4 shrink-0 text-[color:var(--app-accent)]" weight="regular" aria-hidden="true" />
-                    <span className="truncate text-sm font-medium text-foreground">{group.domainLabel}</span>
+                    <span className="break-words text-sm font-medium text-foreground">{group.domainLabel}</span>
                   </span>
                   <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
                     <span>{group.views.length} {group.views.length === 1 ? "item" : "items"}</span>
@@ -277,7 +277,7 @@ export function PersonRequestHistorySheet({
       <SettingsGroup density="compact" separatorInset testId="person-profile-history-sheet">
         {bundles.length === 0 ? (
           <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
-            Loading requests…
+            Loading requests
           </p>
         ) : null}
         {bundles.map((bundle) => {
@@ -313,7 +313,7 @@ export function PersonRequestHistorySheet({
                   data-testid={bundle.detailsLoaded ? "person-profile-bundle-details" : undefined}
                 >
                   {bundle.loadingDetails ? (
-                    <p role="status" className="text-muted-foreground">Loading request details…</p>
+                    <p role="status" className="text-muted-foreground">Loading request details</p>
                   ) : null}
                   {bundle.events.length ? (
                     <ul className="space-y-1.5">
@@ -348,7 +348,7 @@ export function PersonRequestHistorySheet({
                         disabled={bundle.cancelling}
                         onClick={() => onCancelBundle(bundle.bundleId)}
                       >
-                        {bundle.cancelling ? "Withdrawing…" : "Withdraw request"}
+                        {bundle.cancelling ? "Withdrawing" : "Withdraw request"}
                       </Button>
                     ) : null}
                   </div>

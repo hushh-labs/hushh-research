@@ -17,7 +17,7 @@ describe("Kai stream presentation", () => {
       />,
     );
 
-    expect(screen.getByText("Live update...")).toBeInTheDocument();
+    expect(screen.getByText("Live update")).toBeInTheDocument();
     expect(screen.queryByText("Preparing stream...")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /analysis/i })).not.toBeInTheDocument();
   });

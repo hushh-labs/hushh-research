@@ -603,7 +603,7 @@ export function CalendarInsightsActivity({
         sendBy={requested.due ? `Send by ${shortDay(requested.due)}` : ""}
         links={requestedRow ? [{ label: requestedRow.files.includes("notes") ? "View meeting notes" : "View meeting", run: () => setSheet({ kind: "meeting", key: requestedRow.key, focus: "notes", from: null }) }] : []}
         actions={<>
-          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheetStyles.pill} ${sheetStyles.soft}`} disabled={busy === requested.id} onClick={() => void markDone(requested.id)}>{busy === requested.id ? "Saving…" : "Mark done"}</MorphyButton>
+          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheetStyles.pill} ${sheetStyles.soft}`} disabled={busy === requested.id} onClick={() => void markDone(requested.id)}>{busy === requested.id ? "Saving" : "Mark done"}</MorphyButton>
           <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheetStyles.pill} ${sheetStyles.primary}`} disabled={busy === requested.id} onClick={() => draftFollowup(requested.id, requested.title)}>{requestedQuote ? "Draft reply" : "Draft mail"}</MorphyButton>
         </>} />
     </InsightsFrame> : null}

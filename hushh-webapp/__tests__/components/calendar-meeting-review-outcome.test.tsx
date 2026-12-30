@@ -67,7 +67,7 @@ describe("Calendar organizer sharing outcome", () => {
     await giveAccess();
     expect(mocks.approve).toHaveBeenCalledTimes(1);
     expect(outcome()).toHaveAttribute("data-outcome", "approved");
-    expect(within(outcome()).getByText("Sharing…")).toBeInTheDocument();
+    expect(within(outcome()).getByText("Sharing")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Give access" })).toBeNull();
     expect(screen.getByText("Growth Sync", { exact: false })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to Feed" })).toHaveAttribute("href", "/one/feed");
@@ -76,7 +76,7 @@ describe("Calendar organizer sharing outcome", () => {
 
     mocks.status.mockResolvedValue({ ...base, revision: 4, status: "approved" });
     await flush(2_500);
-    expect(within(outcome()).getByText("Sharing…")).toBeInTheDocument();
+    expect(within(outcome()).getByText("Sharing")).toBeInTheDocument();
 
     mocks.status.mockResolvedValue({ ...base, revision: 5, status: "completed" });
     await flush(2_500);
@@ -126,7 +126,7 @@ describe("Calendar organizer sharing outcome", () => {
     mocks.preview.mockResolvedValue({ ...preview, status: "approved" });
     render(<DocumentRequestReviewRouter requestId={requestId} onChanged={mocks.onChanged} />);
     await flush(0);
-    expect(screen.getByText("Sharing…")).toBeInTheDocument();
+    expect(screen.getByText("Sharing")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Give access" })).toBeNull();
     mocks.status.mockResolvedValue({ ...base, revision: 4, status: "completed" });
     await flush(2_500);

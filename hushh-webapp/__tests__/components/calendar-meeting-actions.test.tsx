@@ -182,7 +182,7 @@ describe("Yes, No or Maybe", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(mocks.sendStatus).toHaveBeenCalled());
-    await waitFor(() => expect(screen.queryByText("Sending…")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Sending")).toBeNull());
     await expect(noteState("owner", invite.id!, "accepted")).resolves.toBeNull();
   });
 

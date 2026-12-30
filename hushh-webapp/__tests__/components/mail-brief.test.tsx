@@ -482,7 +482,7 @@ describe("Recent updates while a scan runs", () => {
     };
     render(<MailBriefSections {...props({ brief: part(first) })} />);
     const section = screen.getByRole("region", { name: "Needs your attention" });
-    expect(section).toHaveTextContent("Checking… 1,200 of about 8,000 conversations");
+    expect(section).toHaveTextContent("Checking 1,200 of about 8,000 conversations");
     expect(screen.queryByText("No action found.")).toBeNull();
     expect(screen.queryByText("No changes to report.")).toBeNull();
   });

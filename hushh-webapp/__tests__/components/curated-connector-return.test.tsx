@@ -67,7 +67,7 @@ describe("curated connector OAuth return", () => {
 
   it("completes through the owner-token route, never the Drive-only popup route", async () => {
     render(<Callback />);
-    await screen.findByText("Sign-in complete. Taking you back…");
+    await screen.findByText("Sign-in complete. Taking you back");
     expect(mocks.completeOAuth).toHaveBeenCalledExactlyOnceWith({
       vaultOwnerToken: "synthetic-owner-token",
       state: "signed-state",

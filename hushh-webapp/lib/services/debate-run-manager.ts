@@ -1065,7 +1065,7 @@ class DebateRunManager {
         this.upsertTask({
           ...latestTask,
           streamState: "reconnecting",
-          streamMessage: "Reconnecting live updates…",
+          streamMessage: "Reconnecting live updates",
           updatedAt: nowIso(),
         });
         await new Promise((resolve) =>

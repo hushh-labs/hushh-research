@@ -150,21 +150,21 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
                               className="inline-block size-1.5 shrink-0 rounded-full bg-primary"
                             />
                           ) : null}
-                          <span className="truncate font-medium text-foreground/90">{source.sender}</span>
+                          <span className="break-words font-medium text-foreground/90">{source.sender}</span>
                           {source.accountEmail ? (
-                            <span className="shrink-0 truncate rounded-full bg-foreground/[0.06] px-1.5 py-0.5 text-[11px] text-muted-foreground dark:bg-white/[0.08]">
+                            <span className="shrink-0 break-words rounded-full bg-foreground/[0.06] px-1.5 py-0.5 text-[11px] text-muted-foreground dark:bg-white/[0.08]">
                               {source.accountEmail}
                             </span>
                           ) : null}
                         </div>
                         <p className="whitespace-normal break-words text-sm font-medium leading-[1.35] text-foreground [overflow-wrap:anywhere]">{source.subject}</p>
                         {source.snippet ? (
-                          <p className="mt-0.5 line-clamp-2 whitespace-normal break-words text-xs leading-[1.4] text-muted-foreground [overflow-wrap:anywhere]">
+                          <p className="mt-0.5 break-words text-xs leading-[1.4] text-muted-foreground">
                             {source.snippet}
                           </p>
                         ) : null}
                         {source.attachments.length > 0 ? (
-                          <p className="truncate text-xs text-muted-foreground">
+                          <p className="break-words text-xs text-muted-foreground">
                             {source.attachments.length} {source.attachments.length === 1 ? "attachment" : "attachments"}: {source.attachments.join(", ")}
                           </p>
                         ) : null}
@@ -259,7 +259,7 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
               onClick={() => onCompileDriveNotes(
                 experience.ownerCompileQuery!, experience.ownerCompileWindow!,
               )}>
-              {driveCompilation?.status === "running" ? "Compiling original notes…" :
+              {driveCompilation?.status === "running" ? "Compiling original notes" :
                 driveCompilation?.status === "error" ? "Try compiling again" : "Compile original notes"}
             </Button>
           )}
@@ -439,11 +439,11 @@ export function TurnLocationPermissionCard({
       disabled={isBusy}
       onClick={() => void handleAllowLocation()}
     >
-      {isBusy ? "Checking…" : isDenied ? "Check again" : "Try again"}
+      {isBusy ? <span role="status">Checking</span> : isDenied ? "Check again" : "Try again"}
     </Button>
   ) : (
     <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-xs font-medium text-foreground">
-      <span>{isBusy ? "Locating…" : "Allow"}</span>
+      <span>{isBusy ? "Locating" : "Allow"}</span>
       <Switch
         aria-label="Allow device location"
         data-testid="turn-location-permission-switch"
@@ -608,7 +608,7 @@ function GoogleConnectorSetupCard({
           <div className="flex items-center gap-2">
             {connectingBrand ? <ConnectorBrandMark brand={connectingBrand} size="sm" /> : null}
             <p role="status" className="font-medium text-foreground">
-              {`Signing in to ${label}…`}
+              {`Signing in to ${label}`}
             </p>
           </div>
           {allowAction && connectingCtx?.cancelConnect ? (
@@ -736,7 +736,7 @@ function CustomConnectorsCard({
     >
       {experience.saved?.length ? <ul className="mt-2 divide-y divide-border" aria-label="Saved connectors">
         {experience.saved.map(item => <li key={item.id} className="flex min-h-11 items-center justify-between gap-3 py-1">
-          <span className="min-w-0 truncate text-foreground">{item.name}</span>
+          <span className="min-w-0 break-words text-foreground">{item.name}</span>
           <span className="shrink-0 text-xs text-muted-foreground">{item.status === "reconnect_needed" ? "Reconnect needed" : item.status === "disabled" ? "Off" : "Tools not checked"}</span>
         </li>)}
       </ul> : null}
@@ -816,7 +816,7 @@ export function PlaidConnectorChatCard({
       return;
     }
     setBusyAction("connect");
-    setStatusMessage("Opening Plaid Link…");
+    setStatusMessage("Opening Plaid Link");
     try {
       const result = await connectVaultPlaid({
         userId,
@@ -860,7 +860,7 @@ export function PlaidConnectorChatCard({
   const handleRefresh = async () => {
     if (!hasVaultAccess || !userId || !vaultKey || !vaultOwnerToken) return;
     setBusyAction("refresh");
-    setStatusMessage("Refreshing live balances from Plaid…");
+    setStatusMessage("Refreshing live balances from Plaid");
     try {
       const outcome = await refreshVaultConnections({
         userId,
@@ -918,7 +918,7 @@ export function PlaidConnectorChatCard({
               disabled={busyAction !== null}
               onClick={() => void handleRefresh()}
             >
-              {busyAction === "refresh" ? "Refreshing…" : "Refresh now"}
+              {busyAction === "refresh" ? "Refreshing" : "Refresh now"}
             </Button>
           ) : null}
           <Button
@@ -928,7 +928,7 @@ export function PlaidConnectorChatCard({
             disabled={busyAction !== null}
             onClick={(event) => void handleConnect(event.currentTarget)}
           >
-            {busyAction === "connect" ? "Opening Plaid…" : connected ? "Add bank" : "Connect bank"}
+            {busyAction === "connect" ? "Opening Plaid" : connected ? "Add bank" : "Connect bank"}
           </Button>
         </div>
       ) : null}
@@ -937,7 +937,7 @@ export function PlaidConnectorChatCard({
         <ul className="mt-2 divide-y divide-border/70" aria-label="Connected Plaid institutions">
           {connections.map(([itemId, conn]) => (
             <li key={itemId} className="flex min-h-10 items-center justify-between gap-3 py-1.5 text-xs">
-              <span className="min-w-0 truncate font-medium text-foreground">
+              <span className="min-w-0 break-words font-medium text-foreground">
                 {conn.institution_name || "Connected bank"}
               </span>
               <span className="shrink-0 text-muted-foreground">
@@ -1067,7 +1067,7 @@ function StripeConnectorChatCard({
             onClick={(event) => void startStripeOnboarding(event.currentTarget)}
           >
             {busy
-              ? "Opening Stripe…"
+              ? "Opening Stripe"
               : payoutsEnabled
                 ? "Manage payouts"
                 : connected
@@ -1171,7 +1171,7 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
   );
   const canAddAnother = connected && Boolean(vaultOwnerToken) && accounts.length < 20;
   const gmailState = isConnecting
-    ? "Signing in…"
+    ? "Signing in"
     : gmail.loadingStatus && !gmail.status && accounts.length === 0
       ? "Checking"
       : connectedAccounts.length > 1
@@ -1226,7 +1226,7 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
           <div className="flex items-center gap-2">
             <ConnectorBrandMark brand="gmail" size="sm" />
             <p role="status" className="font-medium text-foreground">
-              Signing in to Gmail…
+              Signing in to Gmail
             </p>
           </div>
           {allowAction && connectingCtx?.cancelConnect ? (
@@ -1299,7 +1299,7 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
                 disabled={busy || addingAccount || !user}
                 onClick={(event) => void handleAddAccount(event.currentTarget)}
               >
-                {addingAccount ? "Connecting…" : "Add another account"}
+                {addingAccount ? "Connecting" : "Add another account"}
               </Button>
             ) : null}
             {connected && onOpenConnections ? (
@@ -1339,7 +1339,7 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
       <ul className="mt-2 divide-y divide-border/70" aria-label="Connected Gmail accounts">
         {accounts.map((account) => (
           <li key={account.accountId} className="flex min-h-9 items-center justify-between gap-3 py-1 text-xs">
-            <span className="min-w-0 truncate font-medium text-foreground">
+            <span className="min-w-0 break-words font-medium text-foreground">
               {account.email || "Google account"}
             </span>
             <span className="shrink-0 text-muted-foreground">
@@ -1362,7 +1362,7 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
           setConfirm(false);
           void loadPrivateAccounts();
         });
-        morphyToast.promise(operation, { loading: "Disconnecting Gmail…", success: "Gmail disconnected.", error: "Could not disconnect Gmail. Check and retry." });
+        morphyToast.promise(operation, { loading: "Disconnecting Gmail", success: "Gmail disconnected.", error: "Could not disconnect Gmail. Check and retry." });
         void operation.catch(() => undefined).finally(() => setBusy(false));
       }}>Disconnect</AlertDialogAction>
     </AlertDialogFooter></AlertDialogContent></AlertDialog>

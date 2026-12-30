@@ -194,6 +194,6 @@ describe("Hosting choice cards on the cloud step", () => {
       fireEvent.click(commit);
     });
     expect(ApiService.selectHostedCloud).toHaveBeenCalledTimes(1);
-    expect(commit).toHaveTextContent("Setting that up…");
+    expect(commit).toHaveTextContent("Setting that up");
   });
 });

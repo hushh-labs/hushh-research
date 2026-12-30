@@ -98,7 +98,7 @@ function OpportunityNudgeCard({
           disabled={busy}
           onClick={() => onPublish(signal)}
         >
-          {busy ? "Publishing…" : "Publish for offers"}
+          {busy ? "Publishing" : "Publish for offers"}
         </Button>
         <button
           type="button"
@@ -167,7 +167,7 @@ function BuyerRequestCard({
           disabled={busy}
           onClick={() => onApprove(request)}
         >
-          {busy ? "Approving…" : "Approve access"}
+          {busy ? "Approving" : "Approve access"}
         </Button>
         <button
           type="button"
@@ -437,7 +437,7 @@ export function OpportunityNudgeStack({
                 type="button"
                 className="relative group flex min-w-0 flex-1 items-center justify-between gap-3 px-3 py-2 text-left text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground transition hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
               >
-                <span className="min-w-0 truncate">Marketplace opportunities</span>
+                <span className="min-w-0 break-words">Marketplace opportunities</span>
                 <span className="inline-flex shrink-0 items-center gap-2">
                   <span className="rounded-full bg-accent-surface px-2 py-0.5 text-[10px] font-semibold text-accent-strong">
                     {totalCount}
@@ -471,7 +471,7 @@ export function OpportunityNudgeStack({
               <div className="space-y-2 p-3">
                 {loading && totalCount === 0 ? (
                   <div className="rounded-xl border border-border/50 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-                    Loading marketplace opportunities...
+                    Loading marketplace opportunities
                   </div>
                 ) : (
                   cards

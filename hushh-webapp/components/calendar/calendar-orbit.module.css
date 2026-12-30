@@ -1,0 +1,114 @@
+.dial {
+  --dial-ink: #2b2621;
+  --dial-mid: #65584c;
+  --dial-brass: #8a4e18;
+  --art-ink: #2c2929;
+  --art-paper: #fffefa;
+  --dial-face: radial-gradient(ellipse at 47% 24%, #fff 0%, #fffcf7 48%, #fff6e8 100%);
+  position:relative;
+  container: face / inline-size;
+  width:100%;
+  aspect-ratio:1;
+  border-radius:50%;
+  isolation:isolate;
+  background:conic-gradient(from 30deg,#965b2c,#ffe4b2 11%,#c3925b 19%,#f8e5bd 30%,#905e36 44%,#ffe5ac 57%,#a87448 72%,#f8dca8 87%,#965b2c);
+  box-shadow:0 12px 24px -11px #733e142e, 0 2px 5px #6d411519;
+  user-select:none;
+  -webkit-user-select:none;
+}
+:global(.dark) .dial {
+  --dial-ink:#fff8ec;
+  --dial-mid:#e2d8cd;
+  --dial-brass:#ffcd86;
+  --art-ink:#f5ede5;
+  --art-paper:#242426;
+  --dial-face:radial-gradient(ellipse at 47% 24%,#343233 0%,#262529 62%,#1e1e23 100%);
+  box-shadow:0 10px 25px -10px #0009;
+}
+.dial::before {
+  content:"";
+  position:absolute;
+  inset:2.5px;
+  border-radius:inherit;
+  background:var(--dial-face);
+  box-shadow:inset 0 0 0 1px #895d3244,inset 0 2px 7px #764b2020;
+}
+.dial:focus-visible {outline:2px solid var(--s-link);outline-offset:4px}
+.dial > * {pointer-events:none;position:absolute;}
+.thumb {inset:0 auto 0 50%;width:0}
+.thumb::after {
+  content:"";
+  position:absolute;
+  top:5.75%;
+  left:0;
+  transform:translate(-50%,-50%);
+  border-radius:50%;
+  width:clamp(13px,5.4cqw,18px);
+  aspect-ratio:1;
+  background:radial-gradient(circle at 32% 25%,#fffee9,#ffdb92 28%,#e8a953 57%,#a36024 87%);
+  box-shadow:0 0 0 1px #8a4e18,0 2px 4px #70471366,0 0 15px 5px #ffbc423f;
+}
+.dial:has(.held) .thumb::after {box-shadow:0 0 0 1px #8a4e18,0 0 0 6px #ffbc4333,0 0 20px 8px #ffbc4250}
+.focusTime {
+  left:50%;
+  top:42%;
+  transform:translate(-50%,-50%);
+  display:grid;
+  justify-items:center;
+  gap:4px;
+  text-align:center;
+  white-space:nowrap;
+}
+.period {color:var(--dial-brass);font-size:12px;font-weight:600;line-height:17px;}
+.digital {display:grid;gap:2px;font-variant-numeric:tabular-nums;}
+.dialTime {color:var(--dial-ink);font-size:16px;line-height:22px;font-weight:680;}
+.dialTime small {font-size:14px;font-weight:580;}
+.dialEnd {color:var(--dial-mid);font-size:14px;line-height:18px;}
+.picture {width:55%;left:22.5%;top:59%;}
+.picture svg {width:100%;height:auto;}
+.dial .annulus {
+  inset:0;
+  border-radius:50%;
+  clip-path:polygon(0 0,100% 0,100% 80%,50% 59%,0 80%);
+  pointer-events:auto;
+  touch-action:none;
+  cursor:grab;
+}
+.dial .annulus.held,.held .mark {cursor:grabbing}
+.dial .centerPan {
+  inset:24%;
+  border-radius:50%;
+  pointer-events:auto;
+  touch-action:pan-y pinch-zoom;
+}
+.mark {
+  position:absolute;
+  display:grid;
+  grid-auto-flow:column;
+  place-content:center;
+  width:44px;
+  height:44px;
+  transform:translate(-50%,-50%);
+  font-variant-numeric:tabular-nums;
+  font-size:12px;
+  font-weight:550;
+  letter-spacing:-.02em;
+  line-height:16px;
+  color:var(--dial-mid);
+  cursor:pointer;
+}
+.mark em {font:inherit; padding-left:2px; font-size:10px; letter-spacing:0;}
+.mark[data-current] {color:var(--dial-brass);font-weight:740;}
+@media(hover:hover){.mark:hover {color:var(--dial-brass);text-decoration:underline;text-underline-offset:3px;}}
+@container face (max-width:265px) {
+  .digital,.focusTime {gap:1px}
+  .dialEnd {font-size:12px}
+  .picture {top:60%}
+}
+@media(prefers-reduced-motion:no-preference){
+  .picture {animation:appear var(--morphy-spring-default-duration) var(--morphy-spring-default-ease) both;}
+  @keyframes appear{from{opacity:.5;transform:translateY(3px)}to{opacity:1;transform:none}}
+}
+
+.dial .openings { inset:0; width:100%; height:100%; fill:var(--dial-mid); opacity:.42; }
+@container face (max-width:280px) { .mark em { display:none } }

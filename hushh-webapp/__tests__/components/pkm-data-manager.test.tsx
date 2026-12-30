@@ -229,7 +229,7 @@ describe("PkmDataManagerPanel", () => {
     );
 
     expect(screen.getByTestId("memory-background-status")).toHaveTextContent(
-      "Loading saved details…",
+      "Loading saved details",
     );
     expect(screen.queryByTestId("memory-saved-details-group")).toBeNull();
     expect(screen.queryByText("Checking sharing status")).toBeNull();
@@ -279,7 +279,7 @@ describe("PkmDataManagerPanel", () => {
     );
 
     expect(screen.getByTestId("memory-background-status")).toHaveTextContent(
-      "Updating sharing controls…",
+      "Updating sharing controls",
     );
     expect(screen.getByTestId("memory-category-financial")).toBeTruthy();
   });

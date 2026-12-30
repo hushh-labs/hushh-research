@@ -184,24 +184,7 @@ export function humanSharedDetails(data: unknown, fallbackLabel: string): Shared
   return [...rows.entries()].map(([label, values]) => ({ label, values }));
 }
 
-const LONG_VALUE = 160;
 const VISIBLE_ROWS = 6;
-
-function DetailValue({ value }: { value: string }) {
-  const [open, setOpen] = useState(false);
-  const long = value.length > LONG_VALUE;
-  return (
-    <span className="block">
-      <span className={long && !open ? "line-clamp-3" : undefined}>{value}</span>
-      {long ? (
-        <button type="button" onClick={() => setOpen((current) => !current)}
-          className="mt-1 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-accent-strong sm:min-h-8">
-          {open ? "Show less" : "Show more"}
-        </button>
-      ) : null}
-    </span>
-  );
-}
 
 /**
  * One row per shared item, headed by the server's human label for it
@@ -244,7 +227,7 @@ export function SharedDetailsList({ values }: {
           <div key={row.key} className="grid gap-0.5 px-3.5 py-2.5 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)] sm:gap-4">
             <dt data-consent-role="fact-label" className="text-xs font-medium text-muted-foreground sm:pt-0.5">{row.label}</dt>
             <dd data-consent-role="fact-value" className="min-w-0 space-y-1 text-sm leading-6 text-foreground [overflow-wrap:anywhere]">
-              {row.values.map((value, index) => <DetailValue key={index} value={value} />)}
+              {row.values.map((value, index) => <span className="block break-words" key={index}>{value}</span>)}
             </dd>
           </div>
         ))}

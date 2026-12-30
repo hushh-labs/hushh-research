@@ -151,7 +151,7 @@ describe("Agent One chat workspace wiring contract", () => {
       expect(text).not.toMatch(/MailReceiptResourceService\.refresh|GmailInformationRequestsService\.scan/);
     }
     // Mounted once, in the empty-chat welcome only, never over a conversation.
-    const welcome = source.slice(source.indexOf("!hasStartedConversation && !voiceActive ? ("), source.indexOf("{visibleMessages.map("));
+    const welcome = source.slice(source.indexOf("!hasStartedConversation && !voiceActive && !memoryEditHere ? ("), source.indexOf("{visibleMessages.map("));
     expect(welcome).toContain("<MailAttentionStack");
     expect(source.match(/<MailAttentionStack/g)).toHaveLength(1);
   });

@@ -74,7 +74,7 @@ function Fixture() {
                 aria-label="Location"
               />
               <span className={LOCATION_HEADER_STATUS_CLASSNAME}>
-                Location {checked ? "on" : "off"}
+                {checked ? "On" : "Off"}
               </span>
             </div>
           }

@@ -181,7 +181,7 @@ export function PlacesVisitedFlow() {
       });
     })();
     void morphyToast.promise(operation, {
-      loading: "Removing your rating and note…",
+      loading: "Removing your rating and note",
       success: "Rating and note removed.",
       error: "Couldn't remove both the rating and note. Try again.",
       variant: "destructive",
@@ -217,7 +217,7 @@ export function PlacesVisitedFlow() {
       {loading ? (
         <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Loading your places…
+          Loading your places
         </div>
       ) : loadError ? (
         <div
@@ -354,7 +354,7 @@ export function PlacesVisitedFlow() {
                 void confirmRemove();
               }}
             >
-              {removingBusy ? "Removing…" : "Remove"}
+              {removingBusy ? "Removing" : "Remove"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

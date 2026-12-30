@@ -59,23 +59,12 @@ describe("payout freshness line", () => {
     expect(announced()).toHaveTextContent(/^$/);
   });
 
-  it("shows Updating… only for a triggered read on data over 10 s old, and only after 400 ms", async () => {
-    show({ lastSuccessAt: NOW - 5_000, refreshing: true });
-    const view = render(<PayoutFreshness />);
+  it("keeps the last update time while a newer read runs", async () => {
+    show({ lastSuccessAt: NOW - 3 * 60_000, refreshing: true });
+    render(<PayoutFreshness />);
     await advance(1_000);
-    expect(line()).toHaveTextContent(/^$/);
-
-    show({ lastSuccessAt: NOW - 20_000 });
-    view.rerender(<PayoutFreshness />);
-    await advance(300);
-    expect(line()).toHaveTextContent(/^$/);
-    await advance(100);
-    expect(line()).toHaveTextContent(/^Updating…$/);
+    expect(line()).toHaveTextContent(/^Updated 3m ago$/);
     expect(announced()).toHaveTextContent(/^$/);
-
-    show({ refreshing: false });
-    view.rerender(<PayoutFreshness />);
-    expect(line()).toHaveTextContent(/^$/);
   });
 
   it("offers Retry after two failed reads and announces only failure and going offline", async () => {

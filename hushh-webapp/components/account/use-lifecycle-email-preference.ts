@@ -309,7 +309,7 @@ export function useLifecycleEmailPreference(userId: string | null) {
       if (!options?.silent) {
         scope.toast = morphyToast.promise(operation, {
           isCurrent: effectCurrent,
-          loading: "Saving reminder preferences...",
+          loading: "Saving reminder preferences",
           success: "Reminder preferences saved.",
           error: "Couldn't confirm reminder preferences. Review before trying again.",
         });

@@ -346,7 +346,7 @@ describe("a seller's packets, as a buyer sees them", () => {
       const view = render(<DrivePacketCatalog ownerPersonRef={seller} ownerName="Avery" customPacketsOnly />);
       await waitFor(() => expect(state.packets).toHaveBeenCalled());
       await waitFor(() => {
-        expect(screen.queryByText("Loading packets…")).toBeNull();
+        expect(screen.queryByText("Loading packets")).toBeNull();
       });
       expect(screen.queryByText("Couldn’t load packets.")).toBeNull();
       expect(screen.queryByRole("heading", { name: "Other document packets" })).toBeNull();

@@ -35,8 +35,9 @@ export type RecurringReminders = {
 const boxOf = ({ payments, added }: RecurringPayment) => (payments[0]?.box ?? added!.box);
 
 /** The payments that keep coming back. Found by rules in the receipts One already reads, and opened from the month's total. */
-export function MailReceiptRecurring({ state, notes, box, currency, reminders, first = null, onRetry, onClose }: {
+export function MailReceiptRecurring({ state, displayOnly, notes, box, currency, reminders, first = null, onRetry, onClose }: {
   state: RecurringState;
+  displayOnly?: boolean;
   notes: ReceiptNotesState;
   /** Where a new cost is kept, and the currency it starts with. */
   box: FollowupMailbox;
@@ -55,7 +56,7 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
   const ready = state.status === "ready" ? state : null;
   const maybe = ready?.maybe ?? [];
   const payments = [...(ready?.found ?? []), ...maybe, ...(ready?.removed ?? [])];
-  const opened = payments.find(({ key, added }) => chosen !== null && (key === chosen || added?.bill.patternKey === chosen));
+  const opened = displayOnly ? undefined : payments.find(({ key, added }) => chosen !== null && (key === chosen || added?.bill.patternKey === chosen));
   /** Back to the row that was pressed. */
   function back() {
     const from = chosen;
@@ -125,10 +126,10 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
           onEdit={notes.ready && opened.added?.bill.status === "tracking" ? () => setForm("edit") : undefined} onDate={notes.ready && !own(opened) ? (on) => setDate(opened, on) : undefined}
           choice={choice(opened)} onStop={notes.ready && ready!.found.includes(opened) ? () => { mark(opened, false); back(); } : undefined} />
       ) : null}
-      <div ref={list} hidden={Boolean(opened) || form !== null}>
+      <div ref={list} inert={displayOnly} hidden={Boolean(opened) || form !== null}>
         {notes.ready ? <button type="button" className={`${styles.link} ${styles.mathBack}`} onClick={() => setForm("add")}><Plus size={16} aria-hidden="true" />Add a cost</button> : null}
         <p role="status" className={styles.recurringNote}>
-          {state.status === "loading" ? "Checking the past year of receipts…"
+          {state.status === "loading" ? "Checking the past year of receipts"
             : state.status === "failed" ? "Couldn’t check your receipts."
             : ready!.reading ? "Still reading older receipts, so some may be missing."
             : ready!.found.length || maybe.length ? "From the past year of receipts, and what you add." : `No repeating payments found in the past year of receipts.${unclear ? ` ${unclear === 1 ? "1 receipt isn’t counted as paid, so it wasn’t" : `${unclear.toLocaleString()} receipts aren’t counted as paid, so they weren’t`} checked. Go back to a receipt’s month to say you paid it.` : ""}`}
@@ -163,7 +164,7 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
             <ul aria-label="Due soon" className={styles.snoozed}>
               {due.map(({ payment, on }) => (
                 <li key={`${payment.key} ${on}`}>
-                  <button type="button" onClick={() => setChosen(payment.key)}><b>{payment.shop}</b><small>{payment.ownDate ? shortDay(on) : `Around ${shortDay(on)}`}</small></button>
+                  <button type="button" onClick={() => setChosen(payment.key)}><b className="min-w-0 break-words">{payment.shop}</b><small>{payment.ownDate ? shortDay(on) : `Around ${shortDay(on)}`}</small></button>
                   <span className={styles.recurringAmount}>{signedMoney(nextCost(payment))}</span>
                 </li>
               ))}
@@ -176,7 +177,7 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
             <ul aria-label="May repeat" className={styles.snoozed}>
               {maybe.map((payment) => (
                 <li key={payment.key}>
-                  <button type="button" data-payment={payment.key} onClick={() => setChosen(payment.key)}><b>{payment.shop}</b><small>{whenCopy(payment, now)}</small></button>
+                  <button type="button" data-payment={payment.key} onClick={() => setChosen(payment.key)}><b className="min-w-0 break-words">{payment.shop}</b><small>{whenCopy(payment, now)}</small></button>
                   <span className={styles.recurringAmount}>{signedMoney(payment.last)}</span>
                   {choice(payment)}
                 </li>
@@ -191,7 +192,7 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
               {rows.map((payment) => (
                 <li key={payment.key}>
                   <button type="button" data-payment={payment.key} onClick={() => setChosen(payment.key)}>
-                    <b>{payment.shop}</b>
+                    <b className="min-w-0 break-words">{payment.shop}</b>
                     <small>{[whenCopy(payment, now), own(payment) ? "Added by you" : null].filter(Boolean).join(" · ")}</small>
                   </button>
                   {removed ? (
@@ -273,7 +274,7 @@ function OnePayment({ payment, now, mine, reminders, choice, onBack, onRead, onE
         <ul aria-label="Past payments" className={styles.snoozed}>
           {payments.map((row) => (
             <li key={row.source}>
-              <button type="button" onClick={() => onRead(row)}><b>{formatMailTime(row.received_at)}</b><small>{row.subject.trim() || "No subject"}</small></button>
+              <button type="button" onClick={() => onRead(row)}><b>{formatMailTime(row.received_at)}</b><small className="min-w-0 break-words">{row.subject.trim() || "No subject"}</small></button>
               <span>{signedMoney(row.money)}</span>
             </li>
           ))}

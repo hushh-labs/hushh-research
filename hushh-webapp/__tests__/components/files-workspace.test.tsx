@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { attempts, files, fileEntry, session } from "../fixtures/files-workspace";
+import { attempts, files, fileEntry, session, filesReady, chooseFilesOption } from "../fixtures/files-workspace";
 import { FilesWorkspace } from "@/components/files/files-workspace";
 import type { FileEntry } from "@/lib/files/service";
 import { FilesLocalError } from "@/lib/files/local-error";
@@ -43,11 +43,7 @@ describe("Files form submission", () => {
     publishValidatedAuthSessionPrincipal({ firebaseUid: "synthetic-owner", ownerId: session.ownerId, accountGeneration: 1 });
     render(<FilesWorkspace />);
     await waitFor(() => expect(files.list).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "New folder", exact: true }),
-      ).toBeEnabled(),
-    );
+    await filesReady();
     expect(screen.queryByTestId("files-recent")).toBeNull();
   });
 
@@ -63,10 +59,7 @@ describe("Files form submission", () => {
         }),
     );
     render(<FilesWorkspace />);
-    const create = await screen.findByRole("button", {
-      name: "New folder",
-      exact: true,
-    });
+    const create = await screen.findByRole("button", { name: "Upload", exact: true });
     expect(create).toBeDisabled();
     fireEvent.click(create);
     expect(files.createFolder).not.toHaveBeenCalled();
@@ -95,9 +88,7 @@ describe("Files form submission", () => {
     files.list.mockRejectedValueOnce(new TypeError("Connection interrupted"));
     render(<FilesWorkspace />);
     await waitFor(() => expect(files.list).toHaveBeenCalledTimes(2));
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "New folder" })).toBeEnabled(),
-    );
+    await filesReady();
     expect(
       screen.queryByText(/Couldn't reach Files right now/),
     ).toBeNull();
@@ -117,7 +108,7 @@ describe("Files form submission", () => {
       "/one/profile/hosting",
     );
     expect(screen.queryByText(/Reconnect pod/i)).toBeNull();
-    expect(screen.getByRole("button", { name: "New folder" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Upload", exact: true })).toBeDisabled();
   });
   it("ends the Files loading state when the library read never settles", async () => {
     vi.useFakeTimers();
@@ -134,7 +125,7 @@ describe("Files form submission", () => {
       expect(signal.aborted).toBe(true);
       expect(screen.getByText("Couldn't reach Files right now.")).toBeVisible();
       expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
-      expect(screen.queryByText("Opening Files…")).toBeNull();
+      expect(screen.queryByText("Opening Files")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -150,7 +141,7 @@ describe("Files form submission", () => {
       });
     render(<FilesWorkspace wakeRetryDelaysMs={[10, 10, 0]} />);
     await screen.findByTestId("files-warming-status");
-    expect(screen.getByText("Waking your private library…")).toBeInTheDocument();
+    expect(screen.getByText("Waking your private library")).toBeInTheDocument();
     expect(screen.queryByText(/Couldn't reach Files right now/)).toBeNull();
     expect(screen.queryByText(/Reconnect pod/i)).toBeNull();
     await screen.findByText("Roadmap.md");
@@ -192,14 +183,8 @@ describe("Files form submission", () => {
   });
   it("submits a new folder from Save using the shared button's real behavior", async () => {
     render(<FilesWorkspace />);
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "New folder", exact: true }),
-      ).toBeEnabled(),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "New folder", exact: true }),
-    );
+    await filesReady();
+    await chooseFilesOption("New folder");
     fireEvent.change(
       screen.getByRole("textbox", { name: "Name", exact: true }),
       {
@@ -339,12 +324,34 @@ describe("Files form submission", () => {
 
   // QA 18 Dec F15: Files and Personal wiki are two folders of one workspace,
   // so their switch is the compact secondary strip, not the hub tab strip.
-  it("ranks the Files and Personal wiki switch below the primary tabs", async () => {
+  it("puts both tabs in one swipe area and keeps the saved files beside the wiki", async () => {
+    const saved = { entries: [fileEntry({ id: "kept", name: "Kept.pdf" })], cursor: "" };
+    setFilesHostingCache(session.ownerId, session.vaultKey, "pod");
+    setFilesListCache(session.ownerId, "root", "", false, { ...saved, chunkBytes: 1024 });
+    files.list.mockResolvedValue(saved);
     render(<FilesWorkspace />);
-    const switcher = await screen.findByTestId("files-section-switcher");
-    const tablist = within(switcher).getByRole("tablist");
-    expect(tablist).toHaveAttribute("data-ui-variant", "compact");
-    expect(within(tablist).getByRole("tab", { name: "Personal wiki" })).toBeInTheDocument();
+    await screen.findByText("Kept.pdf");
+    const tablist = within(await screen.findByTestId("files-section-switcher")).getByRole("tablist");
+    fireEvent.click(within(tablist).getByRole("tab", { name: "Personal wiki" }));
+    await screen.findByTestId("files-personal-wiki-view");
+    expect(screen.getByText("Kept.pdf").closest('[role="tabpanel"]')).toHaveAttribute("aria-hidden", "true");
+    evictInMemoryFilesCacheForTests();
+  });
+
+  it("keeps every opened page when the list refreshes", async () => {
+    files.list.mockImplementation((async (_parent?: string, cursor?: string) =>
+      cursor
+        ? { entries: [fileEntry({ id: "two", name: "Two.pdf" })], cursor: "" }
+        : { entries: [fileEntry({ id: "one", name: "One.pdf" })], cursor: "next" }) as typeof files.list);
+    render(<FilesWorkspace />);
+    await screen.findByText("One.pdf");
+    fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+    await screen.findByText("Two.pdf");
+    await filesReady();
+    const reads = files.list.mock.calls.length;
+    await chooseFilesOption("Refresh");
+    await waitFor(() => expect(files.list.mock.calls.length).toBe(reads + 2));
+    expect(screen.getByText("Two.pdf")).toBeInTheDocument();
   });
 
   it("keeps the Files upload link and picker out of Personal wiki", async () => {
@@ -525,5 +532,24 @@ describe("Files form submission", () => {
       await deleteEncryptedOwnerUiRecords();
       session.vaultKey = "synthetic-memory-only";
     }
+  });
+
+  it("anchors the bulk action bar with bottom-2 without duplicating scroll-root bottom clearance", async () => {
+    files.list.mockResolvedValue({
+      entries: [fileEntry({ id: "pick-1", name: "Pick.pdf" })],
+      cursor: "",
+    });
+    render(<FilesWorkspace />);
+    await screen.findByText("Pick.pdf");
+    await filesReady();
+
+    await chooseFilesOption("Select");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select Pick.pdf" }));
+
+    const bar = await screen.findByTestId("files-bulk-action-bar");
+    expect(bar).toHaveTextContent("1 selected");
+    expect(bar.className).toContain("sticky");
+    expect(bar.className).toContain("bottom-2");
+    expect(bar.className).not.toContain("--app-bottom-content-clearance");
   });
 });

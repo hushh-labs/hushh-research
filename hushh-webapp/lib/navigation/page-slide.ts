@@ -108,7 +108,7 @@ function revealTab(deck: HTMLElement, tab: string): Under | null {
   show();
   for (const node of asleep) observer.observe(node, { attributes: true, attributeFilter: ["style"] });
   pane.dataset.pageSlideUnder = tab;
-  const restoreDeck = force(deck, { display: "block" });
+  const restoreDeck = force(deck, { display: "block", "content-visibility": "visible" });
   const restorePane = force(pane, { display: "flex", visibility: "visible", "content-visibility": "visible" });
   const top = Number(scroller.dataset.retainedScrollTop);
   if (top > 0) scroller.scrollTop = top;
@@ -299,6 +299,10 @@ export function openPageSlide(href: string): PageSlide | null {
       run(width, Math.max(0, velocity), () => {
         if (phase !== "leaving") return;
         phase = "left";
+        // Focus leaves with the page. Lost while React takes the page apart, it
+        // makes the browser restyle the half finished swap.
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && (page.contains(focused) || bar?.contains(focused))) focused.blur();
         timer = window.setTimeout(() => { if (phase === "left") { phase = "returning"; run(0, 0, close); } }, ROUTE_WAIT_MS);
         if (leave() === false) { window.clearTimeout(timer); phase = "returning"; run(0, 0, close); }
       });

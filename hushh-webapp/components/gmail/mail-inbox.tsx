@@ -81,9 +81,17 @@ function inboxSectionCacheKey(
   return `${MAIL_OVERVIEW_CACHE_PREFIX}${owner}_inbox_${box.account}:${box.connection}:${section}`;
 }
 
-type SavedInboxStream = Pick<MailInboxStream, "box" | "at" | "started"> & { rows: Omit<InboxItem, "preview">[] };
+type SavedInboxStream = Pick<MailInboxStream, "box" | "started"> & {
+  checkedAt: number;
+  rows: Omit<InboxItem, "preview">[];
+};
+type InboxStreamInput = Pick<MailInboxStream, "box" | "started"> & {
+  checkedAt?: number;
+  at?: number;
+  rows: Omit<InboxItem, "preview">[];
+};
 
-function savedStream(stream: SavedInboxStream): SavedInboxStream {
+function savedStream(stream: InboxStreamInput): SavedInboxStream {
   const { account, connection, address } = stream.box;
   const box = { account, connection, address };
   const rows = stream.rows.slice(0, MAIL_PAGE_SIZE).filter(row => !row.draft).map(row => ({
@@ -91,24 +99,25 @@ function savedStream(stream: SavedInboxStream): SavedInboxStream {
     received_at: row.received_at, unread: row.unread, starred: row.starred,
     has_attachment: row.has_attachment, message_count: row.message_count,
   }));
-  return { box, rows, at: stream.at, started: true };
+  return { box, rows, checkedAt: stream.checkedAt ?? stream.at ?? 0, started: true };
 }
 
 function displayStream(stream: SavedInboxStream): MailInboxStream {
-  const { box, rows, at } = savedStream(stream);
-  return { box, rows: rows.map(row => ({ ...row, preview: "" })), at, started: true, cursor: null, total: null, unread: null, failed: false };
+  const { box, rows, checkedAt } = savedStream(stream);
+  return { box, rows: rows.map(row => ({ ...row, preview: "" })), at: checkedAt, started: true, cursor: null, total: null, unread: null, failed: false };
 }
 
 function isPlainInboxStream(value: unknown, box: FollowupMailbox): value is SavedInboxStream {
   if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<SavedInboxStream>;
+  const candidate = value as Partial<InboxStreamInput>;
+  const checkedAt = candidate.checkedAt ?? candidate.at;
   return (
     Boolean(candidate.box) &&
     candidate.box?.account === box.account &&
     candidate.box?.connection === box.connection &&
     Array.isArray(candidate.rows) &&
     typeof candidate.started === "boolean" &&
-    typeof candidate.at === "number"
+    typeof checkedAt === "number"
   );
 }
 
@@ -425,13 +434,18 @@ function ScopedInbox({ owner = null, unlockGen, revision, boxes: given, section 
   const [checking, setChecking] = useState(false);
   const frame = useRef<HTMLElement>(null);
 
-  const receipts = useReceiptMonth(boxes, section === "receipts", answers);
+  const receiptDisplay = useMemo(() => owner && section === "receipts"
+    ? { owner, key: JSON.stringify([revision, grantsOf(boxes)]) } : undefined, [owner, section, revision, boxes]);
+  const receipts = useReceiptMonth(boxes, section === "receipts", answers, receiptDisplay);
   const notes = useReceiptNotes(boxes, section === "receipts", receiptNotes);
   const [showMath, setShowMath] = useState(false);
   /** Open at the list, or at one payment. */
   const [showRecurring, setShowRecurring] = useState<{ first: string | null } | null>(null);
   // After the month itself, so the total never waits for the year behind it.
-  const recurring = useReceiptRecurring(boxes, section === "receipts" && (showRecurring !== null || !receipts.current || (receipts.state?.status === "ready" && !receipts.state.month.pending)), receipts.answers, notes.hidden, notes.bills);
+  const readYear = section === "receipts" && !receipts.showingSaved && receipts.state?.status === "ready"
+    && (showRecurring !== null || !receipts.current || !receipts.state.month.pending);
+  const recurring = useReceiptRecurring(boxes, readYear, receipts.answers, notes.hidden, notes.bills, receiptDisplay);
+  const monthFailed = receipts.state?.status === "failed" || receipts.state?.status === "outdated";
   const { current } = receipts;
   const hint = useMemo(() => {
     const state = recurring.state;
@@ -452,8 +466,8 @@ function ScopedInbox({ owner = null, unlockGen, revision, boxes: given, section 
   const monthState = useMemo(() => {
     if (receipts.state?.status !== "ready") return receipts.state;
     const { start, month } = receipts.state;
-    return { ...receipts.state, month: applyAdded(month, notes.bills.filter(({ bill }) => bill.source === "manual"), start, monthStart(start, 1), new Date(), recurring.state.status === "ready" ? recurring.state.rows : []) };
-  }, [receipts.state, notes.bills, recurring.state]);
+    return { ...receipts.state, month: applyAdded(month, notes.bills.filter(({ bill }) => bill.source === "manual"), start, monthStart(start, 1), new Date(), !recurring.showingSaved && recurring.state.status === "ready" ? recurring.state.rows : []) };
+  }, [receipts.state, notes.bills, recurring.state, recurring.showingSaved]);
   const { drafts, sent } = useFolderCounts(boxes, true, draftsChanged, owner);
   // The menu counts the Inbox, so that is always read. Another section is read when it is first opened.
   useEffect(() => {
@@ -876,7 +890,7 @@ function ScopedInbox({ owner = null, unlockGen, revision, boxes: given, section 
     </div>
   ) : null;
   const openedNow = opened && (changes.view(opened, true) ?? opened);
-  const openedReceipt = openedNow && section === "receipts" && receipts.state?.status === "ready"
+  const openedReceipt = openedNow && section === "receipts" && !receipts.showingSaved && receipts.state?.status === "ready"
     ? receipts.state.month.rows.find((row) => row.thread_ref === openedNow.thread_ref && row.box.connection === openedNow.box.connection) : undefined;
   const copy = sectionCopy(listed);
   const narrowing = search ? search.filters : filters;
@@ -907,12 +921,12 @@ function ScopedInbox({ owner = null, unlockGen, revision, boxes: given, section 
           snoozed={list.displayOnly ? undefined : { count: snoozed.length, onOpen: () => setShowSnoozed(true) }}
           compact={{ on: view === "compact", onChange: (on) => setView(on ? "compact" : "expanded") }}
           hidden={{ on: hidePreviews, onChange: setHidePreviews }}
-          compose={<MailComposeButton boxes={boxes} onCompose={onCompose} className={styles.compose} />}
+          compose={opened ? null : <MailComposeButton boxes={boxes} onCompose={onCompose} className={styles.compose} />}
           tools={kind === "draft" ? null : <MailControl label="Select" icon={CheckCircle2} disabled={!pickable.length || changingMany} onClick={() => { bulk.close(); setChosen(NONE_CHOSEN); }} />}
           choosing={chosen ? <>
             {pickedHere.length === pickable.length && !chosen.beyond.length && (state.hasNext || page > 0) && reaching !== "unable" ? (
               <button type="button" className={styles.link} disabled={reaching === "reading"} onClick={() => void reach()}>
-                {reaching ? "Selecting…" : `${total !== null && total <= MAIL_CHOICE_MAX ? `Select all ${total.toLocaleString()}` : `Select up to ${MAIL_CHOICE_MAX}`} in ${search ? "Results" : section === "label" ? "this label" : placeLabel(listed)}`}
+                {reaching ? "Selecting" : `${total !== null && total <= MAIL_CHOICE_MAX ? `Select all ${total.toLocaleString()}` : `Select up to ${MAIL_CHOICE_MAX}`} in ${search ? "Results" : section === "label" ? "this label" : placeLabel(listed)}`}
               </button>
             ) : null}
             <button type="button" className={styles.link} disabled={!pickable.length}
@@ -930,12 +944,12 @@ function ScopedInbox({ owner = null, unlockGen, revision, boxes: given, section 
             <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} backDepth={opened ? 0 : inner + 2} onChange={narrow} />
           </div>
         ) : null}
-        {section === "receipts" && !search ? <MailReceiptTotal state={monthState} hint={hint} withoutAdded={notes.failed} addedRead={!receiptNotes || notes.ready} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} onShowRecurring={() => setShowRecurring({ first: null })} /> : null}
+        {section === "receipts" && !search ? <MailReceiptTotal state={monthState} displayOnly={receipts.showingSaved} hint={hint} withoutAdded={notes.failed} addedRead={!receiptNotes || notes.ready} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} onShowRecurring={() => setShowRecurring({ first: null })} /> : null}
         {/* Words that wait in the box have no results yet, so the rows of the list under it are not shown as if they were. */}
         <div className={styles.under}>
         {typed?.text.trim() ? (
           <div className={`${styles.card} ${styles.empty}`}>
-            <button type="button" className={styles.link} onClick={() => { setSearching(false); find(typed); }}>Search for “{typed.text.trim()}”</button>
+            <button type="button" className={`${styles.link} min-w-0 max-w-full break-words`} onClick={() => { setSearching(false); find(typed); }}>Search for “{typed.text.trim()}”</button>
           </div>
         ) : null}
         <div className={styles.browse} style={typed?.text.trim() ? { visibility: "hidden" } : undefined}>
@@ -943,7 +957,7 @@ function ScopedInbox({ owner = null, unlockGen, revision, boxes: given, section 
         {search?.typed ? (
           <div role="status" className={styles.notice}>
             <p>{nothing ? `No results for ${search.text} either` : <>Showing results for <b>{search.text}</b></>}</p>
-            <button type="button" className={styles.link} onClick={() => find({ text: search.typed!, person: null, filters: search.filters, exact: true })}>Search only for “{search.typed}”</button>
+            <button type="button" className={`${styles.link} min-w-0 max-w-full break-words`} onClick={() => find({ text: search.typed!, person: null, filters: search.filters, exact: true })}>Search only for “{search.typed}”</button>
           </div>
         ) : null}
         {state.unread.length ? (
@@ -975,13 +989,13 @@ function ScopedInbox({ owner = null, unlockGen, revision, boxes: given, section 
             <MailMessageList items={rows} label="Conversations" view={view} now={now} multiple={boxes.length > 1} kind={kind} selected={chosen?.sources ?? null} foundBy={foundBy} previews={!hidePreviews} invitationOf={invitationOf} on={list.displayOnly ? null : on} />
           ) : state.status === "ready" && !list.displayOnly ? (
             <div role="status" className={styles.empty}>
-              <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? state.unread.length ? "No emails match in the mailboxes that loaded." : spelling ? "No emails match. Checking the spelling…" : "No emails match." : unlisted ? "This label isn’t in the mailboxes shown." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
+              <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? state.unread.length ? "No emails match in the mailboxes that loaded." : spelling ? "No emails match. Checking the spelling" : "No emails match." : unlisted ? "This label isn’t in the mailboxes shown." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
               {search && isPlainSearch(search) && !state.hasNext && !page ? <p>Search looks for whole words, and not in Spam or Trash.</p> : null}
               {near.map((person) => (
-                <button key={person.address} type="button" className={styles.link} onClick={() => find({ text: "", person, filters: search!.filters })}>Did you mean {person.name}?</button>
+                <button key={person.address} type="button" className={`${styles.link} min-w-0 max-w-full break-words`} onClick={() => find({ text: "", person, filters: search!.filters })}>Did you mean {person.name}?</button>
               ))}
               {alike.map((text) => (
-                <button key={text} type="button" className={styles.link} onClick={() => find({ text, person: null, filters: search!.filters })}>Did you mean {text}?</button>
+                <button key={text} type="button" className={`${styles.link} min-w-0 max-w-full break-words`} onClick={() => find({ text, person: null, filters: search!.filters })}>Did you mean {text}?</button>
               ))}
               {isFiltered(narrowing) && !state.hasNext && !page ? <button type="button" className={styles.link} onClick={() => narrow({})}>Clear filters</button> : null}
             </div>
@@ -1032,9 +1046,9 @@ function ScopedInbox({ owner = null, unlockGen, revision, boxes: given, section 
         if (opened && !search) close();
         snooze(item, until);
       }} />
-      {showRecurring ? <MailReceiptRecurring state={recurring.state} notes={notes} box={boxes[0]!} first={showRecurring.first} reminders={reminders}
-        currency={(monthState?.status === "ready" && monthState.month.net[0]?.currency) || "USD"} onRetry={recurring.retry} onClose={() => setShowRecurring(null)} /> : null}
-      {showMath && monthState?.status === "ready" ? (
+      {showRecurring ? <MailReceiptRecurring state={monthFailed ? { status: "failed" } : recurring.state} displayOnly={!monthFailed && recurring.showingSaved} notes={notes} box={boxes[0]!} first={showRecurring.first} reminders={reminders}
+        currency={(!receipts.showingSaved && monthState?.status === "ready" && monthState.month.net[0]?.currency) || "USD"} onRetry={monthFailed ? receipts.read : recurring.retry} onClose={() => setShowRecurring(null)} /> : null}
+      {showMath && !receipts.showingSaved && monthState?.status === "ready" ? (
         <MailReceiptMath title={`${monthName(monthState.start)} spending`} month={monthState.month} notes={notes} onAdded={(first) => { setShowMath(false); setShowRecurring({ first }); }} onAnswer={receipts.answer} unsaved={receipts.unsaved} onClose={() => setShowMath(false)} />
       ) : null}
       <MailSnoozedDialog open={showSnoozed} rows={snoozed} onClose={() => setShowSnoozed(false)}

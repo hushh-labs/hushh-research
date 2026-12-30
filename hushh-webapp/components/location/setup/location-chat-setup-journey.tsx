@@ -97,6 +97,6 @@ export function LocationChatSetupJourney({ handoffId, Intro }: {
     <Button onClick={() => { setRetry(null); void finishIntro(); }}>Try again</Button>
     <Button variant="plain" onClick={() => void cancel()}>Return to Chat</Button>
   </div>;
-  if (!scope || loaded !== scope) return <HushhLoader variant="page" label="Opening Location setup…" />;
+  if (!scope || loaded !== scope) return <HushhLoader variant="page" label="Opening Location setup" />;
   return <Intro complete={finishIntro} cancel={cancel} />;
 }

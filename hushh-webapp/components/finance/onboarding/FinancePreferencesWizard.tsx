@@ -165,7 +165,7 @@ export function KaiPreferencesWizard(props: {
                 aria-busy={isSubmitting}
                 disabled={!canContinue || isSubmitting}
               >
-                {isSubmitting ? "Saving..." : primaryLabel}
+                {isSubmitting ? "Saving" : primaryLabel}
               </ActionButton>
             </div>
           </div>
@@ -273,7 +273,7 @@ function FinanceSetupForm({ model, terminalFooter }: { model: KaiPreferencesWiza
           </RadioGroup>
         </fieldset>)}
         <Button type="submit" data-voice-control-id="kai_wizard_launch_dashboard" variant="none" effect="fill" fullWidth loading={model.isSubmitting} disabled={!model.canSubmit || model.isSubmitting}
-          className="min-h-11 rounded-full !bg-primary text-sm !text-primary-foreground disabled:!bg-muted disabled:!text-muted-foreground">{model.isSubmitting ? "Saving…" : "Continue"}</Button>
+          className="min-h-11 rounded-full !bg-primary text-sm !text-primary-foreground disabled:!bg-muted disabled:!text-muted-foreground">{model.isSubmitting ? "Saving" : "Continue"}</Button>
       </form>
       {terminalFooter}
     </div>

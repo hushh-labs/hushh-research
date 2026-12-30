@@ -106,7 +106,7 @@ export function CalendarInvitationDetail({ event, zone, people = new Map(), prof
     {event.conflict_summary && <div className={styles.detailSection}><p className={styles.sectionLabel}>Conflicts</p><p>{event.conflict_summary}</p></div>}
     {workspaceLayout ? <>
     {event.description || event.location ? <div className={styles.detailSection}>
-      {event.description ? <><p className={styles.sectionLabel}>Description</p><p className={styles.description}>{invitationDescription(event.description).slice(0, 100)}</p>{invitationDescription(event.description).length > 100 && <details><summary>Full description</summary><p className={styles.description}>{invitationDescription(event.description)}</p></details>}</> : null}
+      {event.description ? <><p className={styles.sectionLabel}>Description</p><p className={styles.description}>{invitationDescription(event.description)}</p></> : null}
       {event.location ? <p className={styles.location}><MapPin aria-hidden className="size-4 shrink-0" />{event.location}</p> : null}
     </div> : null}
     <div className={styles.detailSection}><p className={styles.sectionLabel}>Guests ({guests.length})</p>
@@ -127,7 +127,7 @@ export function CalendarInvitationDetail({ event, zone, people = new Map(), prof
       })}</ul>
     </div></> : <>
     <div className={styles.detailSection}><p className={styles.sectionLabel}>Organiser</p><div className={styles.person}><InvitationAvatar userId={profileId(organizerPerson)} name={organizerName} email={event.organizer?.email} photoUrl={organizerPerson?.photoUrl} size="lg" /><div className={styles.copy}><p>{organizerName}</p></div></div>
-      {event.description ? <><p className={`${styles.sectionLabel} ${styles.descriptionLabel}`}>Description</p><p className={styles.description}>{invitationDescription(event.description).slice(0, 100)}</p>{invitationDescription(event.description).length > 100 && <details><summary>Full description</summary><p className={styles.description}>{invitationDescription(event.description)}</p></details>}</> : null}
+      {event.description ? <><p className={`${styles.sectionLabel} ${styles.descriptionLabel}`}>Description</p><p className={styles.description}>{invitationDescription(event.description)}</p></> : null}
       {event.location ? <p className={styles.location}><MapPin aria-hidden className="size-4 shrink-0" />{event.location}</p> : null}
     </div>
     <div className={styles.detailSection}><p className={styles.sectionLabel}>Attendees ({event.attendee_count || guests.length || "unavailable"})</p><ul className={styles.attendees}>{guests.map((attendee, index) => <li key={`${attendee.email}:${index}`} data-declined={attendee.response_status === "declined" || undefined}>

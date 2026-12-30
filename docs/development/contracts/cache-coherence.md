@@ -691,8 +691,17 @@ behind it, also after the app was closed.
   invitations and follow-ups, tokens, sessions, vault facts, route mappings and drafts.
 - **Not saved yet:** Mail. It stays in memory until every way to disconnect Gmail
   removes its copies.
-- **One sign of work:** while a visited screen reads, one thin line runs left to
-  right at the top (`.app-refresh-line`). No spinner or shape replaces the content.
+- **In memory only:** use `useUnlockedDisplay` for a copy that must not reach the
+  device, such as Circles, analysis history and details of people or places nearby.
+  It ends with a lock or an owner change. Use `useSealedDisplay` when the copy may
+  return after a restart. Both hooks only paint.
+- **One sign, only for newer data:** a read shows nothing. When a visit's own read
+  replaces what is on screen with something different, one thin line runs left to
+  right at the very top (`step-progress-bar.tsx`, `lib/progress/refresh-activity.ts`).
+  Only Chat with One shows it on its header instead, never both. The same answer
+  again, a first load and a background poll stay quiet. A store outside
+  `CacheService` calls `noteNewData()`. A screen never adds its own refresh pill, bar,
+  spinner or "Updating" words. A button may spin for the person's own tap.
 
 ### Market session refresh
 

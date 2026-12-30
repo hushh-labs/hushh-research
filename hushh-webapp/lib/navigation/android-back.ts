@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { createPointerVelocityTracker } from "@hushh/morphy/physics/closed-form-spring";
 import { dismissTopmostOverlay, hasBackLayer, registerBackLayer, unwindBackLayer } from "@/lib/navigation/back-layers";
-import { beginBackDrag, type BackDrag } from "@/lib/navigation/back-stage";
+import { beginBackDrag, hasDraggableBackLayer, type BackDrag } from "@/lib/navigation/back-stage";
 import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { navigateTopShellBack } from "@/lib/navigation/top-shell-back";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
@@ -65,10 +65,12 @@ function currentPage(): string {
   return `${window.location.pathname}${window.location.search}`;
 }
 
-/** An open sheet or a screen that owns Back: the page itself must stay still. */
+/** An open sheet or a screen that owns Back (unless it exposes a draggable layer): the page itself must stay still. */
 function isBackOwnedAbovePage(): boolean {
-  return document.querySelector(OPEN_OVERLAY) !== null ||
-    hasBackLayer(window.location.pathname, new URLSearchParams(window.location.search));
+  if (document.querySelector(OPEN_OVERLAY) !== null) return true;
+  const pathname = window.location.pathname;
+  const searchParams = new URLSearchParams(window.location.search);
+  return hasBackLayer(pathname, searchParams) && !hasDraggableBackLayer(pathname, searchParams);
 }
 
 /**
@@ -76,7 +78,7 @@ function isBackOwnedAbovePage(): boolean {
  * drag, a finished gesture is an ordinary Back: `completeBack` decides.
  */
 function createNativeBackGesture(completeBack: (motion?: "done") => ReturnType<typeof resolveAndroidBack>) {
-  let active: { drag: BackDrag; page: string } | null = null;
+  let active: { drag: BackDrag; page: string; draggableLayer: boolean } | null = null;
   const velocity = createPointerVelocityTracker();
 
   const take = () => { const current = active; active = null; return current; };
@@ -92,9 +94,13 @@ function createNativeBackGesture(completeBack: (motion?: "done") => ReturnType<t
     abandon,
     start({ progressAt }: NativeBackDetail) {
       abandon();
+      const draggableLayer = hasDraggableBackLayer(
+        window.location.pathname,
+        new URLSearchParams(window.location.search),
+      );
       const drag = isBackOwnedAbovePage() ? null : beginBackDrag();
       if (!drag) return;
-      active = { drag, page: currentPage() };
+      active = { drag, page: currentPage(), draggableLayer };
       velocity.reset(0, progressAt);
     },
     progress(detail: NativeBackDetail) {
@@ -117,8 +123,9 @@ function createNativeBackGesture(completeBack: (motion?: "done") => ReturnType<t
       current.drag.commit(detail ? Math.max(0, velocity.velocityPxPerSec(detail.at)) : 0, () => {
         if (completed) return false;
         completed = true;
-        // The page has left, so the route must not animate again. False puts it back.
-        return completeBack("done") === "parent";
+        // The page or conversation layer has left, so do not animate again. False puts it back.
+        const outcome = completeBack("done");
+        return outcome === "parent" || (current.draggableLayer && outcome === "screen");
       });
     },
   };

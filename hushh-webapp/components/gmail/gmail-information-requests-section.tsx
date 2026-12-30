@@ -230,7 +230,7 @@ function WorkflowCard({
           <p className={`${mailStyles.rowName} text-foreground`}>
             Information requested
           </p>
-          <p className="truncate text-xs text-muted-foreground">
+          <p className="break-words text-xs text-muted-foreground">
             {fieldLabels(workflow)}
           </p>
           {workflow.received_at ? (
@@ -393,7 +393,7 @@ function WorkflowQueueCard({
             <p data-consent-role="row-title" className={`${mailStyles.rowName} text-foreground`}>
               Information requested
             </p>
-            <p data-consent-role="helper" className="line-clamp-2 text-xs leading-5 text-muted-foreground sm:truncate sm:leading-normal">
+            <p data-consent-role="helper" className="break-words text-xs leading-5 text-muted-foreground sm:leading-normal">
               {fieldLabels(workflow)}
             </p>
             <p data-consent-role="helper" className="text-xs text-muted-foreground">
@@ -445,7 +445,7 @@ function ActivityCard({
     <div className="consent-presentation-surface flex items-start justify-between gap-3 rounded-xl border border-[color:var(--app-card-border-standard)] bg-background/60 px-3.5 py-3">
       <div className="min-w-0 space-y-1">
         <p data-consent-role="row-title" className={`${mailStyles.rowName} text-foreground`}>{label}</p>
-        <p data-consent-role="helper" className="truncate text-xs text-muted-foreground">
+        <p data-consent-role="helper" className="break-words text-xs text-muted-foreground">
           {fieldLabels(workflow)}
         </p>
         {timestamp ? (
@@ -1440,7 +1440,7 @@ function GmailInformationRequestsWorkspace({
               disabled={activityLoading}
               onClick={() => void loadActivity(true)}
             >
-              {activityLoading ? "Loading activity…" : "Load more activity"}
+              {activityLoading ? <span role="status">Loading activity</span> : "Load more activity"}
             </Button>
           ) : null}
         </div>
@@ -1514,7 +1514,7 @@ function GmailInformationRequestsWorkspace({
               {updating ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               ) : null}
-              {updating ? "Starting…" : "Start monitoring"}
+              {updating ? "Starting" : "Start monitoring"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1544,7 +1544,7 @@ function GmailInformationRequestsWorkspace({
                 });
               }}
             >
-              {updating ? "Turning off…" : "Turn off and delete activity"}
+              {updating ? "Turning off" : "Turn off and delete activity"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1564,7 +1564,7 @@ function GmailInformationRequestsWorkspace({
       { key: "disable", label: "Turn off", enabled: !updating && !loading && !scanningInbox && preference !== null,
         run: () => setShowDisableConfirm(true) },
     ] : [
-      { key: "enable", label: updating ? "Starting…" : vaultKey && vaultOwnerToken ? "Start monitoring" : "Unlock to start",
+      { key: "enable", label: updating ? "Starting" : vaultKey && vaultOwnerToken ? "Start monitoring" : "Unlock to start",
         enabled: !updating && !loading && !scanningInbox && preference !== null, web: !vaultKey || !vaultOwnerToken,
         run: () => vaultKey && vaultOwnerToken ? setShowEnableConfirm(true) : setMonitoring(true) },
       { key: "stop", label: "Stop anytime." },
@@ -1603,22 +1603,22 @@ function GmailInformationRequestsWorkspace({
         }
       }
       if (entries.length) nativeSections.push({ key: "kyc-items", title: listView === "requests" ? "KYC requests" : "KYC activity", rows: entries });
-      else nativeSections.push({ key: "kyc-empty", rows: [{ key: "empty", label: listView === "activity" && activityLoading ? "Loading activity…" : loading && preference === null ? "Loading requests…" : listView === "requests" ? "No KYC requests found yet." : "No KYC activity yet. Sent messages remain available in Gmail.", pending: listView === "activity" ? activityLoading : loading && preference === null }] });
+      else nativeSections.push({ key: "kyc-empty", rows: [{ key: "empty", label: listView === "activity" && activityLoading ? "Loading activity" : loading && preference === null ? "Loading requests" : listView === "requests" ? "No KYC requests found yet." : "No KYC activity yet. Sent messages remain available in Gmail.", pending: listView === "activity" ? activityLoading : loading && preference === null }] });
       nativeSections.push({ key: "kyc-pagination", rows: [
         ...(index > 0 ? [{ key: "previous-kyc", label: "Previous", run: () => setNativePage(index - 1) }] : []),
         ...((index + 1) * 24 < items.length ? [{ key: "next-kyc", label: "Next", run: () => setNativePage(index + 1) }] : []),
         ...(listView === "requests" && nextOffset !== null ? [{ key: "load-requests", label: "Load more", enabled: !loading, run: () => loadMore() }] : []),
-        ...(listView === "activity" && activityNextOffset !== null ? [{ key: "load-activity", label: activityLoading ? "Loading activity…" : "Load more activity", enabled: !activityLoading, run: () => loadActivity(true) }] : []),
+        ...(listView === "activity" && activityNextOffset !== null ? [{ key: "load-activity", label: activityLoading ? "Loading activity" : "Load more activity", enabled: !activityLoading, run: () => loadActivity(true) }] : []),
       ] });
     }
   }
   return <NativeMailLayer active={nativeActive && active} title="KYC" includeRoot sections={nativeSections}
     webChild={Boolean(selectedWorkflow)} fallback={fallback}
     confirmation={showEnableConfirm ? { title: "Start monitoring?", description: "We’ll use AI to check your 30 most recent inbox messages and new mail for KYC requests. You choose what to include in a private draft and when to send it.",
-      confirm: { key: "monitoring-enable", label: updating ? "Starting…" : "Start monitoring", enabled: !updating, pending: updating, run: () => setMonitoring(true).finally(() => setShowEnableConfirm(false)) },
+      confirm: { key: "monitoring-enable", label: updating ? "Starting" : "Start monitoring", enabled: !updating, pending: updating, run: () => setMonitoring(true).finally(() => setShowEnableConfirm(false)) },
       cancelLabel: "Not now", cancel: () => setShowEnableConfirm(false),
     } : showDisableConfirm ? { title: "Turn off monitoring?", description: "This stops checking new Gmail emails and clears the requests shown here. Your Gmail emails are not deleted.",
-      confirm: { key: "monitoring-disable", label: updating ? "Turning off…" : "Turn off and delete activity", enabled: !updating, pending: updating,
+      confirm: { key: "monitoring-disable", label: updating ? "Turning off" : "Turn off and delete activity", enabled: !updating, pending: updating,
         run: () => setMonitoring(false).then(updated => { if (updated) setShowDisableConfirm(false); }) },
       cancelLabel: "Keep monitoring on", cancel: () => setShowDisableConfirm(false),
     } : undefined} />;

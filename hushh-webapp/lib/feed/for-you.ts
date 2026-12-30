@@ -1,4 +1,5 @@
 import type { RedactedCalendarEvent } from "@/lib/calendar/use-calendar-upcoming-events";
+import type { GmailNudge } from "@/lib/services/gmail-receipts-service";
 import { memoryV2PageHasText, type MemoryV2Page } from "@/lib/pkm/memory-v2";
 
 /** The two halves of Feed: suggestions made for the owner, and what is waiting on them. */
@@ -21,10 +22,10 @@ export function forYouMemoryState(params: {
   return params.pages.some((page) => memoryV2PageHasText(page.body)) ? "has-memory" : "empty";
 }
 
-/** One card in For you. Today it only comes from the owner's own Calendar. */
+/** A Calendar card in For you: still to come today, or the next days when today is done. */
 export type ForYouCard = {
   id: string;
-  kind: "today";
+  kind: "today" | "upcoming";
   source: string;
   title: string;
   when: string;
@@ -101,6 +102,84 @@ export function todayCalendarCards(
     .slice(0, MAX_TODAY_CARDS);
 }
 
+const MAX_UPCOMING_CARDS = 3;
+const UPCOMING_DAYS = 7;
+
+function dayLabel(at: number, now: number, locale?: string): string {
+  const day = new Date(at);
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (sameLocalDay(at, tomorrow.getTime())) return "Tomorrow";
+  return new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short" }).format(day);
+}
+
+/**
+ * The next Calendar events after today, within a week, for an owner whose day
+ * holds nothing more: Feed then still shows what is coming instead of nothing.
+ */
+export function upcomingCalendarCards(
+  events: readonly RedactedCalendarEvent[],
+  now: number,
+  locale?: string,
+): ForYouCard[] {
+  const endOfToday = new Date(now);
+  endOfToday.setHours(24, 0, 0, 0);
+  const horizon = endOfToday.getTime() + UPCOMING_DAYS * 86_400_000;
+  const cards: ForYouCard[] = [];
+  events.forEach((event, index) => {
+    if (event.status === "cancelled") return;
+    const start = instant(event.start);
+    if (!start || start.at < endOfToday.getTime() || start.at >= horizon) return;
+    const end = instant(event.end);
+    const endsAt = end ? end.at : start.at + (start.allDay ? 86_400_000 : 3_600_000);
+    const time = start.allDay
+      ? "All day"
+      : end && !end.allDay
+        ? `${clock(start.at, locale)} – ${clock(end.at, locale)}`
+        : clock(start.at, locale);
+    const when = `${dayLabel(start.at, now, locale)} · ${time}`;
+    cards.push({
+      id: `calendar:${event.id ?? `${start.at}:${index}`}`,
+      kind: "upcoming",
+      source: "From Calendar",
+      title: event.title?.trim() || "Untitled event",
+      when: event.conferenceUrl ? `${when} · Google Meet` : when,
+      startsAt: start.at,
+      endsAt,
+      ...(event.conferenceUrl ? { conferenceUrl: event.conferenceUrl } : {}),
+    });
+  });
+  return cards
+    .sort((a, b) => a.startsAt - b.startsAt || a.title.localeCompare(b.title))
+    .slice(0, MAX_UPCOMING_CARDS);
+}
+
+/** Mail waiting on the owner, for one For you card. Shown on this device only. */
+export type ForYouInbox = {
+  count: number;
+  /** The newest few: who wrote and the subject. */
+  lines: { id: string; from: string; subject: string }[];
+};
+
+export function inboxSummary(nudges: readonly GmailNudge[]): ForYouInbox | null {
+  const waiting = nudges
+    .filter((nudge) => nudge.type === "needs_reply")
+    .sort((a, b) => (Date.parse(b.received_at ?? "") || 0) - (Date.parse(a.received_at ?? "") || 0));
+  if (!waiting.length) return null;
+  return {
+    count: waiting.length,
+    lines: waiting.slice(0, 2).map((nudge) => ({
+      id: nudge.thread_id || nudge.message_id,
+      from: nudge.sender?.trim() || nudge.sender_email?.split("@")[0] || "Someone",
+      subject: nudge.title?.trim() || "(no subject)",
+    })),
+  };
+}
+
+export function inboxTitle(count: number): string {
+  return count === 1 ? "1 email needs your reply" : `${count > 99 ? "99+" : count} emails need your reply`;
+}
+
 /** True from 10 minutes before a call until it ends. */
 export function canJoinNow(card: Pick<ForYouCard, "startsAt" | "endsAt" | "conferenceUrl">, now: number): boolean {
   return Boolean(card.conferenceUrl) && now >= card.startsAt - 10 * 60_000 && now < card.endsAt;
@@ -143,6 +222,19 @@ export function feedTopicsPrompt(topics: readonly string[]): string {
   return `I'm interested in ${topics.join(", ")}. Save these to my memory as Feed interests so For you can suggest things about them.`;
 }
 
-export function meetingPrepPrompt(card: Pick<ForYouCard, "title" | "when">): string {
-  return `Prepare a short brief for "${card.title}" (${card.when}, today). Use only my already-connected Calendar, Mail and Drive context; do not ask to connect any new service.`;
+export function meetingPrepPrompt(card: Pick<ForYouCard, "title" | "when"> & { kind?: ForYouCard["kind"] }): string {
+  const day = card.kind === "upcoming" ? "" : ", today";
+  return `Prepare a short brief for "${card.title}" (${card.when}${day}). Use only my already-connected Calendar, Mail and Drive context; do not ask to connect any new service.`;
+}
+
+export const INBOX_CATCH_UP_PROMPT =
+  "Go through the emails waiting for my reply. For each, tell me in one line who it is from and what they need, then offer a short draft reply. Use only my already-connected Gmail.";
+
+export const WEEK_PLAN_PROMPT =
+  "My calendar is open for the next 7 days. Using what you know about my goals and plans, suggest how to use this week. Keep it short.";
+
+export function suggestionPrompt(card: { kind: "news" | "idea"; title: string; summary?: string; url: string | null }): string {
+  return card.kind === "news"
+    ? `Tell me more about this story and why it matters to me: "${card.title}".${card.url ? ` Source: ${card.url}` : ""}`
+    : `Help me act on this idea: "${card.title}".`;
 }

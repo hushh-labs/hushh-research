@@ -28,7 +28,7 @@ vi.mock("@/lib/services/pkm-write-coordinator", () => ({ PkmWriteCoordinator: {
 
 import {
   appendMarkdownMemoryFacts, clearMarkdownMemory, loadMarkdownMemory, loadMemoryV2Revisions, markdownMemoryToAgentContext,
-  asksBeforeSavingMemory, loadOlderNotesSource, peekMarkdownMemory, peekMemoryProvenance, replaceMarkdownMemoryDocument, setAskBeforeSavingMemory, stageMarkdownMemoryFacts,
+  asksBeforeSavingMemory, loadOlderNotesSource, peekMarkdownMemory, peekMemoryProvenance, replaceChatMarkdownMemory, replaceMarkdownMemoryDocument, setAskBeforeSavingMemory, stageMarkdownMemoryFacts,
 } from "@/lib/pkm/markdown-memory";
 import { emptyMemoryV2, parseMemoryV2, readMemoryV2Page, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import { dispatchLocalPkmDomainChanged } from "@/lib/pkm/pkm-domain-change-events";
@@ -148,6 +148,25 @@ describe("the index and settings beside the pages", () => {
   it("can be turned on before anything was ever saved, and the memory still opens", async () => {
     expect(await setAskBeforeSavingMemory({ ...session, enabled: true })).toBe(true);
     expect((await reload()).markdown).toBe(emptyMemoryV2());
+  });
+
+  it("blocks app_feed automatic writes in storage when Ask before saving memory is enabled", async () => {
+    await append(["Likes tea"]);
+    expect(await setAskBeforeSavingMemory({ ...session, enabled: true })).toBe(true);
+    const loaded = await reload();
+    const withFeed = spliceMemoryV2Page(loaded.markdown, "feed", "# Feed\n\n- Tea", { folder: "preferences", owner: false });
+    await expect(
+      replaceChatMarkdownMemory({
+        ...session,
+        markdown: withFeed,
+        expectedMarkdown: loaded.markdown,
+        expectedPersisted: true,
+        revisionReason: "app_feed",
+        confirmation,
+        beforeEffect: async () => undefined,
+      }),
+    ).rejects.toThrow("MEMORY_REVIEW_REQUIRED");
+    expect(readMemoryV2Page((await reload()).markdown, "feed")).toBeNull();
   });
 });
 

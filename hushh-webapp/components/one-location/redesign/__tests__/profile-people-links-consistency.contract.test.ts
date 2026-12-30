@@ -36,7 +36,7 @@ describe("Profile, Location People, and Location Links consistency contract", ()
       "components/one-location/redesign/location-hub-summary.tsx",
     );
 
-    expect(source).toContain('return "Finding you\\u2026";');
+    expect(source).toContain('return "Finding you";');
     expect(source).toContain("const status = locationStatusLabel({");
     expect(source).toContain("accuracyLimited: vm.locationAccuracyLimited");
   });

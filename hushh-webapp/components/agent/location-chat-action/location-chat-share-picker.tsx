@@ -213,7 +213,7 @@ export function LocationChatSharePicker({ token, ownerId, initialMode = "share_l
         <h4 className="px-2 text-xs font-semibold text-muted-foreground">Connections</h4>
         {people.map((person) => audienceButton(`person:${person.userId}`, { label: person.displayName, personUserId: person.userId },
           requesting || person.canReceiveLocation ? person.maskedPhone ?? undefined : "Location setup needed", !requesting && !person.canReceiveLocation))}
-        {loading ? <p role="status" className="px-2 py-1 text-sm text-muted-foreground">Loading connections…</p> : null}
+        {loading ? <p role="status" className="px-2 py-1 text-sm text-muted-foreground">Loading connections</p> : null}
         {!loading && !failedDirectory && !people.length ? <p className="px-2 py-1 text-sm text-muted-foreground">No matching connections.</p> : null}
         {failedDirectory ? <Button variant="ghost" onClick={() => setDirectoryRetry((count) => count + 1)}>Retry connections</Button> : null}
         {directory?.hasMore && !failedDirectory ? <Button variant="ghost" disabled={loading} onClick={() => setPage(directory.page + 1)}>Show more connections</Button> : null}

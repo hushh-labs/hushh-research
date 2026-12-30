@@ -8,7 +8,7 @@ export default function OneSetupCloudAzureReturnPage() {
   // here with ?code=...&state=...), and Next requires a boundary around any
   // client search-param read during prerender.
   return (
-    <Suspense fallback={<HushhLoader label="Finishing Microsoft sign-in…" />}>
+    <Suspense fallback={<HushhLoader label="Finishing Microsoft sign-in" />}>
       <AzureCloudReturnPage />
     </Suspense>
   );

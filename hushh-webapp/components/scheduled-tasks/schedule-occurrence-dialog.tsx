@@ -120,7 +120,7 @@ export function ScheduleOccurrenceDialog({ task, client, busy, open, onOpenChang
               </>
             ) : <p role="status" className="text-sm">No upcoming runs to change.</p>
           ) : error ? <p role="alert" className="text-sm">{error}</p>
-            : <p role="status" className="text-sm">Loading upcoming runs…</p>}
+            : <p role="status" className="text-sm">Loading upcoming runs</p>}
           <DialogFooter>
             <Button type="button" variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
             <Button type="submit" disabled={busy || !selected || (moving && !validTime)}>

@@ -24,7 +24,7 @@ export function MapPersonTrayChip({ person, initials, selectedPerson, personStal
     <PersonSelectionSurface
       key={person.key}
       type="button"
-      className={`flex h-11 shrink-0 items-center gap-2 rounded-full border px-2.5 pr-3 text-left text-sm transition-colors ${
+      className={`flex min-h-11 shrink-0 items-center gap-2 rounded-[22px] border px-2.5 py-1 pr-3 text-left text-sm transition-colors ${
         selectedPerson
           ? selectedClassName
           : "border-border/60 bg-muted/70 text-foreground hover:bg-muted"
@@ -74,11 +74,11 @@ export function MapPersonTrayChip({ person, initials, selectedPerson, personStal
         ) : null}
       </span>
       <span className="flex min-w-0 flex-col leading-tight">
-        <span data-location-type-role="row-title" className="max-w-28 truncate font-medium">
+        <span data-location-type-role="row-title" className="max-w-28 break-words font-medium">
           {person.label}
         </span>
         {lastSeen ? (
-          <span data-location-type-role="row-description" className={cn("max-w-28 truncate text-[11px]", selectedPerson ? "text-white" : "text-muted-foreground")}>
+          <span data-location-type-role="row-description" className={cn("max-w-28 break-words text-[11px]", selectedPerson ? "text-white" : "text-muted-foreground")}>
             {lastSeen}
           </span>
         ) : null}
@@ -100,7 +100,7 @@ export function MapSharingPersonRow({ person, hasPin, compact, onOpen }: {
       : "flex min-h-11 w-full items-center gap-2 rounded-[12px] px-2 py-1.5 text-left text-[15px] leading-5 group/map-sharing-person focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-accent)]"}
     onClick={onOpen}>
     <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--app-accent)]" aria-hidden="true" />
-    <span data-location-type-role="row-title" className="min-w-0 flex-1 truncate group-hover/map-sharing-person:text-[color:var(--app-accent)]">{person.label}</span>
+    <span data-location-type-role="row-title" className="min-w-0 flex-1 break-words group-hover/map-sharing-person:text-[color:var(--app-accent)]">{person.label}</span>
     {!compact && hasPin ? <span data-location-type-role="helper" className="shrink-0 text-[11px] font-medium text-muted-foreground" aria-hidden="true">On your map</span> : null}
     {person.userId ? <PersonProfileButton userId={person.userId} label={person.label} className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground"><User className="size-4" aria-hidden="true" /></PersonProfileButton> : null}
   </PersonSelectionSurface>;

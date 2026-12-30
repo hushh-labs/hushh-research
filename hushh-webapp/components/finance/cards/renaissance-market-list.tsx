@@ -873,7 +873,7 @@ export function RiaPicksList({
                   onClick={() => setSelectedRow(row)}
                   className={cn(
                     styles.interactiveRow,
-                    "group relative isolate flex w-full items-center gap-3 border-t border-border/60 px-4 py-4 text-left first:border-t-0",
+                    "group relative isolate flex w-full flex-wrap items-center gap-3 border-t border-border/60 px-4 py-4 text-left first:border-t-0",
                   )}
                 >
                   <div className="shrink-0">
@@ -884,7 +884,7 @@ export function RiaPicksList({
                       loading={index < 15 ? "eager" : "lazy"}
                     />
                   </div>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-[1_1_7rem] break-words">
                     <p data-stock-name className="text-sm font-semibold text-foreground">{row.symbol}</p>
                     <p data-stock-meta className="mt-1 text-xs leading-[18px] text-muted-foreground">{row.company_name || row.symbol}</p>
                     <p data-stock-meta className="mt-1 flex flex-wrap gap-x-2 text-xs leading-[18px] text-muted-foreground">
@@ -902,7 +902,7 @@ export function RiaPicksList({
                   </div>
                   <div
                     className={cn(
-                      "shrink-0 text-right tabular-nums",
+                      "ml-auto shrink-0 whitespace-nowrap text-right tabular-nums",
                       isMobile ? "min-w-[5.25rem]" : "",
                     )}
                   >
@@ -914,7 +914,7 @@ export function RiaPicksList({
                       )}
                     >
                       {isSearchQuotePending
-                        ? "Loading price…"
+                        ? "Loading price"
                         : formatNativeCurrency(row.price, rowCurrency)}
                     </p>
                     <p
@@ -930,7 +930,7 @@ export function RiaPicksList({
                       )}
                     >
                       {isSearchQuotePending
-                        ? "…"
+                        ? null
                         : changePct === null
                           ? "Change unavailable"
                           : `${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}%`}

@@ -13,7 +13,7 @@
 .copy strong, .copy small { display: block; overflow-wrap: anywhere; }
 .copy strong { font-size: 14px; line-height: 20px; font-weight: 600; }
 .copy small { font-size: 12px; line-height: 18px; color: #526171; }
-.keep { flex: none; min-height: 44px; max-width: min(100%, 16rem); padding: 0 14px; border: 0; border-radius: 12px; background: var(--app-accent, #1e5fd8); color: var(--app-accent-fg, #fff); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keep { flex: none; min-height: 44px; max-width: min(100%, 16rem); padding: 0 14px; border: 0; border-radius: 12px; background: var(--app-accent, #1e5fd8); color: var(--app-accent-fg, #fff); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .keep:disabled { opacity: .5; }
 /* Calendar's 16 and 14 sizes, set through the shared tokens the dialog's heading and buttons read. */
 .confirm {

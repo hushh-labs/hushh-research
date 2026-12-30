@@ -261,7 +261,7 @@ export function DirectMessageLocationShareCard({
         </span>
         {!isVaultUnlocked || checking ? (
           isVaultUnlocked ? (
-            <span className="text-[length:var(--one-type-caption-size,12px)] text-muted-foreground">Checking…</span>
+            <span role="status" className="text-[length:var(--one-type-caption-size,12px)] text-muted-foreground">Checking</span>
           ) : null
         ) : active ? (
           <StatusPill tone="live">Active</StatusPill>
@@ -276,7 +276,7 @@ export function DirectMessageLocationShareCard({
         {!isVaultUnlocked
           ? "Unlock your vault to view live location status."
           : checking
-            ? "Checking live location share…"
+            ? "Checking live location share"
             : active && grant
               ? durationText(grant)
               : ended ? "This location share has ended."
@@ -311,7 +311,7 @@ export function DirectMessageLocationShareCard({
         {isVaultUnlocked && (unavailable || error || retrying) ? (
           <Button type="button" variant="none" size="sm" disabled={retrying}
             onClick={() => void handleRetry()} className="min-h-11 px-2.5 text-xs">
-            {retrying ? "Retrying\u2026" : "Try again"}
+            {retrying ? <span role="status">Retrying</span> : "Try again"}
           </Button>
         ) : null}
         {active ? (
@@ -331,7 +331,7 @@ export function DirectMessageLocationShareCard({
             onClick={() => void handleStop()}
             className="h-9 px-2.5 text-xs text-muted-foreground hover:text-destructive"
           >
-            {busy ? "Stopping…" : "Stop sharing"}
+            {busy ? <span role="status">Stopping</span> : "Stop sharing"}
           </Button>
         ) : null}
       </div>

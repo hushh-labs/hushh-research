@@ -92,7 +92,7 @@ export function HandshakeTimeline({
           className="h-5 w-5 animate-spin text-muted-foreground"
           aria-hidden="true"
         />
-        <span className="sr-only">Loading timeline...</span>
+        <span className="sr-only">Loading timeline</span>
       </div>
     );
   }

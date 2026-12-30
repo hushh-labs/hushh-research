@@ -110,10 +110,10 @@ function UnlockedFileSearch({ criteria, revision, onCount, capture }: Options & 
     {files.length ? <SettingsGroup separatorInset>{files.map(file => <SettingsRow key={`${file.audience}:${file.fileRef}`} icon={FileText} title={file.name}
       description={`Drive · ${new Date(file.recordedAt).toLocaleDateString()}`} chevron onClick={() => setSelection({ requestId: file.requestId, fileRef: file.fileRef, audience: file.audience })} />)}</SettingsGroup> : null}
     {failed ? <p role="status" className="text-xs text-muted-foreground">Some files couldn’t be checked.</p> : null}
-    {busy ? <p role="status" className="text-xs text-muted-foreground">Searching files…</p> : more || failed ? <Button variant="ghost" onClick={() => void search(true)}>{failed ? "Retry files" : "More files"}</Button> : null}
+    {busy ? <p role="status" className="text-xs text-muted-foreground">Searching files</p> : more || failed ? <Button variant="ghost" onClick={() => void search(true)}>{failed ? "Retry files" : "More files"}</Button> : null}
     {selection ? <SettingsDetailPanel open onOpenChange={open => { if (!open) close(); }} mobilePresentation="sheet" title={visible?.file?.name || "File"} headerTextOverflow="wrap">
       <div className="space-y-3 px-4 pb-5">
-        {!visible ? <p role="status" className="text-sm text-muted-foreground">Checking access…</p> : visible.failed ? <p role="status" className="text-sm text-muted-foreground">File unavailable</p> : visible.file ? <>
+        {!visible ? <p role="status" className="text-sm text-muted-foreground">Checking access</p> : visible.failed ? <p role="status" className="text-sm text-muted-foreground">File unavailable</p> : visible.file ? <>
           <p className="text-sm text-muted-foreground">{visible.file.status === "access_changed" ? "Sharing changed" : "Shared"}</p>
           <Button asChild><a href={visible.file.openUrl} target="_blank" rel="noopener noreferrer">Open file</a></Button>
           {requestHref ? <Button asChild variant="ghost"><Link href={requestHref} onClick={() => armFeedSearchReturn(requestHref)} prefetch={false}>View request</Link></Button> : null}

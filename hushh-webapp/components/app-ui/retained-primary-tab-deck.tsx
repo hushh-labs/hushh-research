@@ -28,7 +28,7 @@ import {
   useRetainedTabActive,
 } from "@/components/app-ui/retained-tab-activity-context";
 import { OwnTabAddress } from "@/components/app-ui/own-tab-address";
-import { holdExtensionHeight, setTabsOpen } from "@/components/app-ui/top-bar-route-extension";
+import { setTabsOpen, settleOpenTabHeight } from "@/components/app-ui/top-bar-route-extension";
 import { WorkspaceSurfaceErrorBoundary } from "@/components/app-ui/route-error-boundary";
 import {
   resolveSignedInShellContentOffset,
@@ -306,10 +306,9 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
     return () => observer.disconnect();
   }, [active, scrollMode]);
 
-  // Child claims run first, so this holds the height of this tab's own header.
+  // This tab holds the height of its own header.
   useLayoutEffect(() => {
-    const pane = scrollRef.current?.parentElement;
-    if (active && pane) holdExtensionHeight(pane);
+    if (active) settleOpenTabHeight();
   }, [active]);
 
   // The space above the content follows the screen that is open. A tab that
@@ -389,16 +388,21 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   const parked = drawn && !painted;
   const sliding = leaving && !active;
   const offscreen = sliding || parked;
-  // Inert restyles the pane. Defer it until keyboard traversal needs it.
+  const paneRef = useRef<HTMLDivElement>(null);
+  // A sleeping sheet is display:none. Only guard traversal when it is drawn,
+  // including a back swipe that page-slide.ts reveals outside React.
   const [stepsWithTab, setStepsWithTab] = useState(false);
+  if (active && stepsWithTab) setStepsWithTab(false);
   useLayoutEffect(() => {
-    if (!offscreen || stepsWithTab) return;
+    if (active || stepsWithTab) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Tab") flushSync(() => setStepsWithTab(true));
+      if (event.key !== "Tab") return;
+      if (!offscreen && !paneRef.current?.hasAttribute("data-page-slide-under")) return;
+      flushSync(() => setStepsWithTab(true));
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [offscreen, stepsWithTab]);
+  }, [active, offscreen, stepsWithTab]);
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (painted || !content) return;
@@ -431,14 +435,11 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
       for (const animation of endless) if (animation.playState === "paused") animation.play();
     };
   }, [painted, parked]);
-  // inert and pointer-events pass down, so setting them on a screen that is
-  // still sliding away restyles all of it in the frame the next one opens. A
-  // clear sheet blocks touch until it is hidden, when both cost nothing.
-  const paneRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    if (active) return;
     const focused = document.activeElement;
-    if (offscreen && focused instanceof HTMLElement && paneRef.current?.contains(focused)) focused.blur();
-  }, [offscreen]);
+    if (focused instanceof HTMLElement && paneRef.current?.contains(focused)) focused.blur();
+  }, [active]);
   const combinedStyle = useMemo<CSSProperties>(
     () => ({
       ...baseStyle,
@@ -465,8 +466,8 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
         className="flex flex-col flex-1 min-h-0"
         style={combinedStyle}
         hidden={!active}
-        inert={!active && (!offscreen || stepsWithTab)}
-        onFocusCapture={offscreen ? (event) => {
+        inert={stepsWithTab}
+        onFocusCapture={!active ? (event) => {
           event.stopPropagation();
           (event.target as HTMLElement).blur();
         } : undefined}
@@ -502,7 +503,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
                   <Suspense
                     fallback={
                       <>
-                        <RouteSuspenseFallback label={`Loading ${SLOT_SURFACE_LABELS[paneId]}…`} />
+                        <RouteSuspenseFallback label={`Loading ${SLOT_SURFACE_LABELS[paneId]}`} />
                         <ScanPaneOnReveal />
                       </>
                     }
@@ -663,6 +664,20 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
   // keeps its content until the slide is over, which also takes the cost of
   // putting it to sleep out of the tap.
   const deckRef = useRef<HTMLElement | null>(null);
+  // A browser forgets the styles of all that sits in a box it does not display,
+  // so the first tab opened after a full page was worked out from nothing. A box
+  // that only skips its content keeps them. Inline and important: page-slide.ts
+  // says why. Set in the commit itself, before a layout effect can read the page.
+  useInsertionEffect(() => {
+    const deck = deckRef.current;
+    if (!deck || activeSlot !== null) return;
+    deck.style.setProperty("display", "block", "important");
+    deck.style.setProperty("content-visibility", "hidden", "important");
+    return () => {
+      deck.style.removeProperty("display");
+      deck.style.removeProperty("content-visibility");
+    };
+  }, [activeSlot]);
   // Where the last slide stopped when another tab was tapped before it ended.
   const interruptedAtRef = useRef<{ slot: PrimaryRetainedTabSlot; percent: number } | null>(null);
   const [swap, setSwap] = useState<{

@@ -443,7 +443,7 @@ describe("market route overlays", () => {
       expect(source).toContain(source === portfolioImport ? "PageHeader" : "KaiWorkspaceHeader");
       expect(source).toContain("AppPageContentRegion");
     }
-    expect(portfolioDashboard).toContain("Loading portfolio sources...");
+    expect(portfolioDashboard).toContain("Loading portfolio sources");
     expect(portfolioDashboard).toContain('workspace="portfolio"');
     expect(portfolioFlow).toContain('state === "checking"');
     expect(portfolioFlow).toContain("KaiWorkspaceHeader");

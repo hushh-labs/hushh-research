@@ -246,7 +246,7 @@ describe("asking a connection about their Drive", () => {
       send();
       await waitFor(() => expect(finish).toBeTypeOf("function"));
       expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Sending…" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Sending" })).toBeDisabled();
       fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
       expect(screen.getByRole("dialog")).toBeVisible();
       await act(async () => finish(queryView()));

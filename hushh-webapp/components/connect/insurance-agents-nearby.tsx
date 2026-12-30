@@ -353,7 +353,7 @@ export function InsuranceAgentsNearby({
           role="status"
           data-testid="insurance-agents-refreshing"
         >
-          Updating nearby…
+          Updating nearby
         </p>
       ) : null}
 
@@ -375,7 +375,7 @@ export function InsuranceAgentsNearby({
               }
             }}
           >
-            {loadingMore ? "Loading…" : pageError ? "Try again" : "Show more"}
+            {loadingMore ? <span role="status">Loading</span> : pageError ? "Try again" : "Show more"}
           </Button>
         </div>
       ) : null}

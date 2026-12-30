@@ -35,7 +35,7 @@ export function WorldModelFactRow({
 }) {
   return (
     <SettingsRow
-      title={<span className="line-clamp-2 [overflow-wrap:anywhere]">{statement}</span>}
+      title={<span className="break-words">{statement}</span>}
       description={
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="min-w-0 [overflow-wrap:anywhere]">{meta}</span>
@@ -75,7 +75,7 @@ export function WorldModelFactRow({
             >
               <X className="size-4" aria-hidden="true" />
             </Button>
-            {saving ? <HelperText role="status">Saving…</HelperText> : null}
+            {saving ? <HelperText role="status">Saving</HelperText> : null}
             {failed && !saving ? (
               <HelperText role="status">Couldn’t save. Try again.</HelperText>
             ) : null}

@@ -801,7 +801,7 @@ export class AuthService {
   ): Promise<AuthResult> {
     if (Capacitor.isNativePlatform()) {
       this.debugLog("🍎 [AuthService] Starting native Email/Password Sign-In");
-      const toastId = toast.loading("Signing in as reviewer...");
+      const toastId = toast.loading("Signing in as reviewer");
 
       try {
         const result = await FirebaseAuthentication.signInWithEmailAndPassword({
@@ -943,7 +943,7 @@ export class AuthService {
     this.debugLog(
       "🍎 [AuthService] Starting native Google Sign-In via FirebaseAuthentication",
     );
-    const toastId = toast.loading("Signing in with Google...");
+    const toastId = toast.loading("Signing in with Google");
 
     try {
       this.debugLog(
@@ -1306,7 +1306,7 @@ export class AuthService {
     this.debugLog(
       "🍎 [AuthService] Starting native Apple Sign-In via HushhAuth Plugin",
     );
-    const toastId = toast.loading("Signing in with Apple...");
+    const toastId = toast.loading("Signing in with Apple");
 
     try {
       const result = await HushhAuth.signInWithApple();

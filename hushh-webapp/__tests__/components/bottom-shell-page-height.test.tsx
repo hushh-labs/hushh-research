@@ -5,6 +5,7 @@ vi.mock("@/components/navbar", () => ({ Navbar: () => <nav /> }));
 vi.mock("@/components/agent/native-agent-dock", () => ({ NativeAgentDock: () => null, useNativeDockFrame: () => null }));
 vi.mock("@/components/agent/agent-bar", () => ({ AgentBar: () => <div /> }));
 
+import { createRootShellMirror } from "@/lib/navigation/root-shell-mirror";
 import { AppBottomShell } from "@/components/app-ui/app-bottom-shell";
 
 let height = 110;
@@ -31,19 +32,46 @@ const chat = { navigationHidden: false, agentBarHidden: true, retainedChatHeight
 
 it("leaves the page alone while Chat's message box grows, tells the notices, and catches up on leaving", () => {
   const view = (model: typeof chat) => <><div data-notice-frame="" data-testid="notices" /><AppBottomShell model={model} /></>;
-  const { rerender, getByTestId } = render(view(chat));
+  const { container, rerender, getByTestId } = render(view(chat));
   expect(published(root)).toBe("110px");
   const write = vi.spyOn(root.style, "setProperty");
   grow(157);
   grow(181);
   expect(write).not.toHaveBeenCalled();
   expect(published(getByTestId("notices"))).toBe("181px");
+  const observe = vi.spyOn(ResizeObserver.prototype, "observe");
+  const unobserve = vi.spyOn(ResizeObserver.prototype, "unobserve");
+  const shell = container.querySelector("[data-app-bottom-shell]");
   rerender(view({ ...chat, agentBarHidden: false }));
+  expect(unobserve).toHaveBeenCalledWith(shell);
+  expect(observe).toHaveBeenCalledWith(shell);
+  expect(write).not.toHaveBeenCalled();
+  grow(181);
   expect(published(root)).toBe("181px");
+
+  rerender(view(chat));
+  grow(220);
+  write.mockClear();
+  rerender(view({ ...chat, agentBarHidden: false }));
+  grow(181);
+  expect(write).not.toHaveBeenCalled();
+  expect(published(getByTestId("notices"))).toBe("181px");
 });
 
-it("still publishes every size where the page itself makes room", () => {
+it("updates page clearance without making the returning tab rewrite the root mask height", () => {
+  const mirror = createRootShellMirror(root);
+  const apply = () => mirror.apply(
+    (key) => key === "--bottom-chrome-full-height"
+      ? "calc(var(--app-bottom-shell-height) + var(--bottom-chrome-fade-overscan))"
+      : "",
+    { appShellOffsetMode: "normal", appShellRouteLayout: "standard", appTopShellProfile: "bar" },
+  );
   render(<AppBottomShell model={{ navigationHidden: false, agentBarHidden: false }} />);
+  apply();
+  const write = vi.spyOn(root.style, "setProperty");
   grow(157);
   expect(published(root)).toBe("157px");
+  expect(apply()).toBe(0);
+  expect(write).toHaveBeenCalledTimes(1);
+  mirror.restore();
 });

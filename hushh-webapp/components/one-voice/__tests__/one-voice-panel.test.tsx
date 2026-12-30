@@ -1009,7 +1009,7 @@ describe("OneVoicePanel: Save My Soul", () => {
     { type: "state", state: "listening" },
   ];
 
-  it("shows the armed card and 'Sending your position…' while the device publishes, never Done or a failure", () => {
+  it("shows the armed card and 'Sending your position' while the device publishes, never Done or a failure", () => {
     const state = replay(armedFrames);
     expect(state.clientStep?.stepId).toBe("step_SECRET");
     expect(isSosPublishStep(state.clientStep)).toBe(true);
@@ -1020,7 +1020,7 @@ describe("OneVoicePanel: Save My Soul", () => {
       "Armed · sending your position",
     );
     expect(screen.getByTestId("one-voice-sos-publishing")).toHaveTextContent(
-      "Sending your position…",
+      "Sending your position",
     );
     // One SOS result card, in the pending tone.
     expect(screen.getAllByTestId("one-voice-tool-result")).toHaveLength(1);

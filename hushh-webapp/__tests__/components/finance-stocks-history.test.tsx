@@ -49,7 +49,7 @@ describe("Stocks loading recovery", () => {
     state.market.loading = true;
     state.market.refreshing = true;
     rerender(<KaiStocksView history={<p>Saved entries</p>} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Loading stocks…");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading stocks");
     const retry = screen.getByRole("button", { name: "Retry loading stocks" });
     expect(retry).toBeDisabled();
     fireEvent.click(retry);
@@ -69,7 +69,7 @@ describe("Stocks loading recovery", () => {
     state.market.error = null;
     state.market.refreshing = true;
     rerender(<KaiStocksView />);
-    expect(screen.getByRole("status")).toHaveTextContent("Updating stocks…");
+    expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByText("MSFT")).toBeVisible();
     state.market.refreshing = false;
     rerender(<KaiStocksView />);
@@ -165,4 +165,33 @@ it("previews a report before export and closes its local layer before route Back
   expect(screen.queryByRole("dialog")).toBeNull();
   unmount();
   state.params = new URLSearchParams("tab=analysis");
+});
+
+it("pages more than 20 saved analyses through LongListEnd while keeping total count and search accurate", () => {
+  const entries = Array.from({ length: 35 }, (_, index) => ({
+    ticker: `T${String(index + 1).padStart(2, "0")}`,
+    timestamp: "2026-10-20T14:00:00Z",
+    decision: index % 2 === 0 ? "buy" : "hold",
+    confidence: 0.8,
+    consensus_reached: true,
+    agent_votes: {},
+    final_statement: "Saved analysis",
+    raw_card: {},
+    companyName: `Company ${index + 1}`,
+  }));
+
+  render(<AnalysisHistoryList entries={entries} onOpen={vi.fn()} onDelete={vi.fn()} />);
+
+  expect(screen.getByText("35 companies")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /^Open T\d+ analysis$/ })).toHaveLength(20);
+  expect(screen.getByTestId("long-list-end")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(screen.getAllByRole("button", { name: /^Open T\d+ analysis$/ })).toHaveLength(35);
+  expect(screen.queryByTestId("long-list-end")).toBeNull();
+
+  // Search still matches rows past index 20.
+  fireEvent.change(screen.getByLabelText("Search saved analyses"), { target: { value: "T35" } });
+  expect(screen.getByText("1 company")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /^Open T\d+ analysis$/ })).toHaveLength(1);
 });

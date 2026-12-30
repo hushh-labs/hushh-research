@@ -1,3 +1,11 @@
+import {
+  VAULT_LOGIN_SAVE_EXPERIENCE_TYPE,
+  VAULT_LOGIN_SHARE_EXPERIENCE_TYPE,
+  parseVaultLoginSave,
+  parseVaultLoginShare,
+  parseVaultLoginToolResult,
+  type VaultLoginExperience,
+} from "./vault-login-experiences";
 import { parseMailRows } from "@/lib/agent/mail-rows";
 import {
   FINANCE_PORTFOLIO_EXPERIENCE_TYPE,
@@ -327,6 +335,7 @@ export type AgentStructuredExperience =
   | StyleSettingsOfferExperience
   | TurnLocationPermissionExperience
   | FinanceCardExperience
+  | VaultLoginExperience
   | MailBriefExperience
   | ReceiptSetupExperience
   | SensitiveCodeRevealExperience
@@ -874,6 +883,8 @@ const EXPERIENCE_REGISTRY: Record<string, ExperienceParser> = {
   [FINANCE_TOP_GAINERS_EXPERIENCE_TYPE]: parseFinanceTopGainers,
   [FINANCE_STOCK_PREVIEW_EXPERIENCE_TYPE]: parseFinanceStockPreview,
   [NATIVE_FINANCE_RECEIPT_TYPE]: parseNativeFinanceReceipt,
+  [VAULT_LOGIN_SAVE_EXPERIENCE_TYPE]: parseVaultLoginSave,
+  [VAULT_LOGIN_SHARE_EXPERIENCE_TYPE]: parseVaultLoginShare,
   [SHARED_WITH_ME_CARD_EXPERIENCE_TYPE]: parseSharedWithMeCard,
   [SCOPE_DISCOVERY_EXPERIENCE_TYPE]: parseScopeDiscovery,
   [INFORMATION_REQUEST_REVIEW_EXPERIENCE_TYPE]: parseInformationRequestReview,
@@ -923,6 +934,8 @@ export function parseAgentToolResultExperience(
   if (sharedCard) return sharedCard;
   const financeCard = parseFinanceToolResult(toolName, content);
   if (financeCard) return financeCard;
+  const vaultLoginCard = parseVaultLoginToolResult(toolName, content);
+  if (vaultLoginCard) return vaultLoginCard;
   const directMailReadTool =
     toolName === "gmail_search_mail" ||
     toolName === "gmail_scan_receipts" ||

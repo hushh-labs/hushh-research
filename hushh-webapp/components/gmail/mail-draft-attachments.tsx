@@ -214,7 +214,7 @@ export function MailDraftAttachments({
               <FileFace name={file.name} mime={file.mime} />
               <span className={styles.text}>
                 <span className={styles.name}>{file.name}</span>
-                <span className={styles.meta} role="status">Attaching… {formatBytes(file.size)}</span>
+                <span className={styles.meta} role="status">Attaching {formatBytes(file.size)}</span>
                 <span className={styles.progress} role="progressbar" aria-label={`Attaching ${file.name}`} />
               </span>
               <button

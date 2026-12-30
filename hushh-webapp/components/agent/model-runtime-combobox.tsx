@@ -164,7 +164,7 @@ export function ModelRuntimeCombobox({
         {puppy ? <Laptop aria-hidden className="size-4 shrink-0" /> :
           effective ? <OneModelProviderIcon providerKey={preference?.effective_provider} modelId={effective} /> :
           <Cloud aria-hidden className="size-4 shrink-0" />}
-        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span className="min-w-0 flex-1 break-words">{label}</span>
         <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <MaterialRipple variant="none" effect="glass" disabled={disabled} disableHover />
       </span>
@@ -185,7 +185,7 @@ export function ModelRuntimeCombobox({
           {cloudShown && (
             <Button variant="bare" size={null} role="option" aria-selected={!puppy} tabIndex={puppy ? -1 : 0} className={row} onClick={() => select("one")}>
               <Cloud aria-hidden className="size-4" />
-              <span className="flex-1 truncate">{cloudLabel}</span>
+              <span className="flex-1 break-words">{cloudLabel}</span>
               {!puppy && <CheckIcon aria-hidden className="size-4" />}
             </Button>
           )}

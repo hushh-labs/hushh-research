@@ -5,7 +5,7 @@ type RouteSuspenseFallbackProps = {
 };
 
 export function RouteSuspenseFallback({
-  label = "Loading page…",
+  label = "Loading page",
 }: RouteSuspenseFallbackProps) {
   return (
     <div

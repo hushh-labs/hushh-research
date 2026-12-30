@@ -39,7 +39,7 @@ import { CacheService } from "@/lib/services/cache-service";
 import { CalendarInsightsRequestError, CalendarInsightsService } from "@/lib/services/calendar-insights-service";
 import { CalendarMeetingReviewService } from "@/lib/services/calendar-meeting-review-service";
 
-const SHARING = "Checking access…";
+const SHARING = "Checking access";
 const SENT = "Request sent · Waiting for organizer";
 const UNVERIFIED = "Sharing finished, but this account's access isn't verified yet.";
 const HINT = "Requests work once you're connected on One.";
@@ -158,7 +158,7 @@ describe("Calendar recordings and notes: requester and organizer as separate ses
     giveAccess(organizer.ui);
     await advance(50);
     expect(world.approvals).toEqual([requestId]);
-    expect(organizer.ui.getByText("Sharing…")).toBeInTheDocument();
+    expect(organizer.ui.getByText("Sharing")).toBeInTheDocument();
     expect(organizer.ui.getByRole("link", { name: "Back to Feed" })).toHaveAttribute("href", "/one/feed");
     // Approval and a queued job are not access.
     expect(world.shareCount()).toBe(0);
@@ -326,7 +326,7 @@ describe("Calendar recordings and notes: requester and organizer as separate ses
     expect(world.approvals).toEqual([]);
     world.finishSharing();
     expect(world.shareCount()).toBe(0);
-    expect(organizer.ui.queryByText("Sharing…")).toBeNull();
+    expect(organizer.ui.queryByText("Sharing")).toBeNull();
     await elapse(62_000);
     expect(requester.ui.queryByRole("button", { name: /^Open/ })).toBeNull();
     expect(requester.ui.getAllByText(SENT).length).toBeGreaterThan(0);

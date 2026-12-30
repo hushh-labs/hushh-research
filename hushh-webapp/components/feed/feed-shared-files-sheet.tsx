@@ -47,7 +47,7 @@ const HOLD_TO_CONFIRM_MS = 600;
  * scale): 13px titles, 11px secondary lines, 12px actions. The detail panel's
  * own title and description use the header scale every request dialog shares.
  */
-const ROW_TITLE_CLASS = "block truncate text-[13px] leading-[1.25] max-[360px]:text-[12.5px]";
+const ROW_TITLE_CLASS = "block break-words text-[13px] leading-[1.25] max-[360px]:text-[12.5px]";
 const ROW_META_CLASS =
   "mt-px block text-[11px] leading-[1.35] text-[color:var(--app-secondary-label)] max-[360px]:text-[10px]";
 const NOTE_CLASS = "px-1 py-3 text-[11px] leading-[1.35] text-[color:var(--app-secondary-label)]";
@@ -525,7 +525,7 @@ export function FeedSharedFilesSheet({
                   disabled={loadingMore}
                   onClick={() => void loadMore()}
                 >
-                  {loadingMore ? "Loading" : "Load more"}
+                  {loadingMore ? <span role="status">Loading</span> : "Load more"}
                 </button>
               </div>
             ) : null}

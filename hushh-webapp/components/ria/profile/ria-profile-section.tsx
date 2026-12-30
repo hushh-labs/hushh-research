@@ -632,7 +632,7 @@ function RiaDossierCard() {
       {preparing ? (
         <div className="flex items-center gap-2">
           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-          <p data-one-type-role="heading" className="text-one-heading font-semibold">Preparing your dossier…</p>
+          <p data-one-type-role="heading" className="text-one-heading font-semibold">Preparing your dossier</p>
         </div>
       ) : null}
       {ready ? (
@@ -997,7 +997,7 @@ export function RiaProfileSection({
     return (
       <div className="flex min-h-56 items-center justify-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" />
-        Loading profile...
+        Loading profile
       </div>
     );
   }
@@ -1223,7 +1223,7 @@ export function RiaProfileSection({
               {refreshingLicense ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Updating...
+                  Updating
                 </>
               ) : (
                 "Update official information"
@@ -1303,7 +1303,7 @@ export function RiaProfileSection({
               }}
               data-testid="ria-delete-confirm-action"
             >
-              {deleting ? "Deleting..." : "Delete profile"}
+              {deleting ? "Deleting" : "Delete profile"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

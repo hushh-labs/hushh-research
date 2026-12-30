@@ -71,7 +71,7 @@ export function YourMoneyCard({ wallet, bank, liveRedeemEnabled, bankRows, fresh
     <SettingsGroup title="Document/answer earnings" density="compact" description={wallet.failed ? undefined : freshness}>
       <SettingsRow testId="payout-coins-row" icon={ProfileAccountWalletIcon} iconTone="capability"
         title={data ? coins(data.live.balanceCoins) : "hussh Coins"}
-        description={data ? coinSummary(data.live, liveRedeemEnabled, bank) : wallet.loading ? "Loading…" : undefined}
+        description={data ? coinSummary(data.live, liveRedeemEnabled, bank) : wallet.loading ? <span role="status">Loading</span> : undefined}
         trailing={data && data.live.amountCents !== 0 ? <span className="tabular-nums">{money(data.live.amountCents)}</span> : undefined}
         chevron onClick={() => { setCoinsSeen(true); setCoinsOpen(true); }} />
       {hold ? <SettingsRow testId="payout-hold-row" icon={ProfileInnerReviewIcon} iconTone="capability"

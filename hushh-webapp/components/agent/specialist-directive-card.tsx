@@ -91,7 +91,7 @@ export function SpecialistDirectiveCard({
           data-testid="specialist-directive-items"
         >
           {items.map((item, index) => (
-            <li key={index} className="truncate">
+            <li key={index} className="break-words">
               {item}
             </li>
           ))}

@@ -25,8 +25,8 @@ const number = (value: number | null | undefined) => typeof value === "number" &
 function Label({ holding }: PreviewRow) {
   return <span className={cn("block min-w-0 space-y-1", holding && "motion-step-enter")}>
     {holding ? <>
-      <span className="block truncate ui-text-row-label-emphasized">{holding.symbol || holding.ticker || holding.symbol_cusip || holding.cusip || holding.security_id || holding.name || holding.description}</span>
-      <span className="block truncate ui-text-row-description text-muted-foreground">{holding.name || holding.description}</span>
+      <span className="block break-words ui-text-row-label-emphasized">{holding.symbol || holding.ticker || holding.symbol_cusip || holding.cusip || holding.security_id || holding.name || holding.description}</span>
+      <span className="block break-words ui-text-row-description text-muted-foreground">{holding.name || holding.description}</span>
     </> : <><Bar className="w-12" /><Bar className="h-2.5 w-24" /></>}
   </span>;
 }
@@ -42,7 +42,7 @@ const columns: ColumnDef<PreviewRow>[] = [
           Read
         </span>
       ) : (
-        <span className="flex min-h-8 items-center text-xs text-muted-foreground">Reading…</span>
+        <span className="flex min-h-8 items-center text-xs text-muted-foreground">Reading</span>
       ),
   },
   { id: "holding", header: "Holding", cell: ({ row }) => <Label {...row.original} /> },
@@ -54,7 +54,7 @@ const columns: ColumnDef<PreviewRow>[] = [
 function ReadOnlyFacts({ facts }: { facts: Record<string, string | number | null | undefined> }) {
   const entries = Object.entries(facts).filter(([, value]) => value != null && value !== "");
   if (!entries.length) return null;
-  return <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">{entries.map(([label, value]) => <div key={label} className="min-w-0">
+  return <dl className="flex flex-wrap gap-3">{entries.map(([label, value]) => <div key={label} className="max-w-full flex-[1_1_8rem]">
     <dt className="ui-text-row-description text-muted-foreground">{label}</dt><dd className="ui-text-row-label break-words motion-step-enter">{value}</dd>
   </div>)}</dl>;
 }
@@ -114,7 +114,7 @@ export function ImportReviewPlaceholder({ rows = [], total, extraction }: { rows
             ? typeof total === "number" && total >= sourceRows.length
               ? `${sourceRows.length} of ${total} holdings read`
               : `${sourceRows.length} ${sourceRows.length === 1 ? "holding" : "holdings"} read`
-            : "Reading holdings…"}
+            : "Reading holdings"}
         </span>
       }
     >
@@ -123,14 +123,14 @@ export function ImportReviewPlaceholder({ rows = [], total, extraction }: { rows
           <p className="mb-2 text-xs text-muted-foreground">
             {sourceRows.length > 0
               ? "Holdings appear below as each section is read. You will be able to edit and confirm before saving."
-              : "Reading your statement and extracting holdings…"}
+              : "Reading your statement and extracting holdings"}
           </p>
           {extraction && extraction.foundCount > extraction.retainedCount ? <p className="ui-text-row-description text-muted-foreground">Showing the first {extraction.retainedCount.toLocaleString()} of {extraction.foundCount.toLocaleString()} entries found. All entries will be available when checking finishes.</p> : null}
           <DataTable columns={columns} data={data} enableSearch={false} tableClassName={financeStyles.reviewTable}
             paginate={data.length > 10} density="compact" renderMobileCard={row => (
-              <article className="motion-step-enter grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-b border-border py-2">
+              <article className="motion-step-enter flex flex-wrap items-start justify-between gap-2 border-b border-border py-2">
                 <Label {...row} />
-                <span className="grid min-h-24 justify-items-end gap-1 text-right">
+                <span className="ml-auto grid min-h-24 justify-items-end gap-1 whitespace-nowrap text-right">
                   <span className="ui-text-row-label tabular-nums">{formatImportNumber(row.holding?.market_value, row.currency) ?? <Bar className="w-16" />}</span>
                   <span className="ui-text-row-description tabular-nums text-muted-foreground">{number(row.holding?.quantity) ?? <Bar className="w-14" />}</span>
                   <span className="ui-text-row-description tabular-nums">{formatImportNumber(row.holding?.unrealized_gain_loss, row.currency) ?? <Bar className="w-12" />}</span><span aria-hidden="true" className="min-h-11 w-20" />

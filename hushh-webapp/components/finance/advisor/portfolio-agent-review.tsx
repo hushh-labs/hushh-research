@@ -148,8 +148,8 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
       <SurfaceCard>
         <SurfaceCardContent className="space-y-1 p-3.5">
           <p className="text-[11px] font-medium text-muted-foreground">Largest stock</p>
-          <p className="truncate text-base font-semibold tabular-nums text-foreground">
-            {largest ? `${largest.displaySymbol} · ${largestWeight?.toFixed(1)}%` : "—"}
+          <p className="text-base font-semibold tabular-nums text-foreground">
+            {largest ? <><span className="break-words">{largest.displaySymbol}</span> · <span className="whitespace-nowrap">{largestWeight?.toFixed(1)}%</span></> : "—"}
           </p>
           <p className={cn("text-[11px] font-medium", concentrationTone)}>{concentrationLabel}</p>
         </SurfaceCardContent>
@@ -250,7 +250,7 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
                 <div className="flex min-w-0 items-center gap-2">
                   <SymbolAvatar symbol={row.symbol} name={row.name} size="sm" logo loading="eager" />
                   <span className="font-semibold text-foreground">{row.symbol}</span>
-                  <span className="truncate text-muted-foreground">{row.name}</span>
+                  <span className="break-words text-muted-foreground">{row.name}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-2 tabular-nums">
                   {row.gainLossPct !== null ? (
@@ -409,9 +409,9 @@ export function PortfolioAgentReview({
             </div>
           ) : (
             <p role="status" className="ui-text-helper-text">
-              {state.status === "reviewing" ? "Reviewing your saved portfolio…"
-                : state.status === "authorizing" ? "Confirming your portfolio…"
-                  : "Opening your saved review…"}
+              {state.status === "reviewing" ? "Reviewing your saved portfolio"
+                : state.status === "authorizing" ? "Confirming your portfolio"
+                  : "Opening your saved review"}
             </p>
           )}
           </SurfaceCardContent>
@@ -478,7 +478,7 @@ export function PortfolioAgentReview({
                     {scorePillars.map((pillar) => (
                       <div key={pillar.label} className="min-w-0">
                         <p className="font-semibold text-foreground">{pillar.label}</p>
-                        <p className="truncate text-muted-foreground">{pillar.detail}</p>
+                        <p className="break-words text-muted-foreground">{pillar.detail}</p>
                       </div>
                     ))}
                   </div>

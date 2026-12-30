@@ -26,9 +26,25 @@ export function NativeWalletAccessPanel({ ownerId, getContext, handle, publish, 
   const actions = new Map<string, (choice: NativeWorkspaceChoice) => void | Promise<unknown>>();
   const sections: NativeDrawerSection[] = [];
   const busy = access.busy || !!history.busy || sharing.busy;
+  const optionalText = (value: string | null | undefined, limit: number): string | undefined => {
+    const trimmed = typeof value === "string" ? value.trim() : "";
+    return trimmed ? trimmed.slice(0, limit) : undefined;
+  };
   const row = (key: string, label: string, action?: () => void | Promise<unknown>, extra: Partial<NativeDrawerRow> = {}): NativeDrawerRow => {
     const id = handle(key); if (action) actions.set(id, action);
-    return { id, label, enabled: !busy, ...(!action ? { readOnly: true } : {}), ...extra };
+    const { detail, trailing, ...rest } = extra;
+    const safeLabel = optionalText(label, 4096) ?? "Shared card";
+    const safeDetail = optionalText(detail, 4096);
+    const safeTrailing = optionalText(trailing, 32);
+    return {
+      id,
+      label: safeLabel,
+      enabled: !busy,
+      ...(!action ? { readOnly: true } : {}),
+      ...rest,
+      ...(safeDetail ? { detail: safeDetail } : {}),
+      ...(safeTrailing ? { trailing: safeTrailing } : {}),
+    };
   };
   const group = (key: string, rows: NativeDrawerRow[], title?: string) => sections.push({ id: handle(`section-${key}`), ...(title ? { title } : {}), rows });
   const back = () => {
@@ -67,7 +83,7 @@ export function NativeWalletAccessPanel({ ownerId, getContext, handle, publish, 
       row("history-revoke", "Revoke access", () => history.revoke(history.selection!), { destructive: true }), row("history-keep", "Keep sharing", () => history.setSelection(null))]);
   } else if (history.detail) {
     const item = history.detail;
-    title = item.recipientName;
+    title = optionalText(item.recipientName, 256) ?? "Shared card";
     const date = (value: string) => new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
     group("history-details", [row("card", "Shared card", undefined, { detail: item.displayLabel }), row("history-status", "Status", undefined, { detail: item.status }),
       row("shared", "Shared", undefined, { detail: date(item.createdAt) }), row("history-duration", "Access time", undefined, { detail: `${item.durationMinutes} minutes` }), row("history-expiry", "Expires", undefined, { detail: date(item.expiresAt) }),
@@ -77,9 +93,16 @@ export function NativeWalletAccessPanel({ ownerId, getContext, handle, publish, 
     group("activity", item.activity.length ? item.activity.filter((event, index, events) => event.event !== "SHARE_OPENED" || index === events.findIndex(candidate => candidate.event === "SHARE_OPENED")).map((event, index) => row(`event-${index}`, event.event.toLowerCase().replaceAll("_", " "), undefined, { detail: date(event.at) })) : [row("no-activity", "No activity yet")], "Activity");
     if (item.status === "active") group("history-actions", [row("history-revoke-open", "Revoke access", () => history.setSelection(item), { destructive: true })]);
   } else {
-    group("grants", !access.current ? [row("loading", "Loading shared access…")] : access.current.error ? [row("retry", "Try again", () => access.setRevision(value => value + 1), { detail: "Could not load shared access." })] : access.current.grants.length ? access.current.grants.map(entry => row(`grant-${entry.request_id || entry.id}`, entry.counterpart_label || "Requester", () => access.open(entry, true), { detail: walletSharingKind(entry) === "details" ? "Card details" : "Card summary", chevron: true })) : [row("empty", "Not shared with anyone yet.")], "Wallet-wide access");
+    const seenGrants = new Map<string, number>();
+    const seenHistory = new Map<string, number>();
+    const uniqueKey = (seen: Map<string, number>, base: string) => {
+      const count = seen.get(base) ?? 0;
+      seen.set(base, count + 1);
+      return count ? `${base}-${count}` : base;
+    };
+    group("grants", !access.current ? [row("loading", "Loading shared access…")] : access.current.error ? [row("retry", "Try again", () => access.setRevision(value => value + 1), { detail: "Could not load shared access." })] : access.current.grants.length ? access.current.grants.map((entry, index) => row(uniqueKey(seenGrants, `grant-${entry.request_id || entry.id || index}`), optionalText(entry.counterpart_label, 4096) ?? "Requester", () => access.open(entry, true), { detail: walletSharingKind(entry) === "details" ? "Card details" : "Card summary", chevron: true })) : [row("empty", "Not shared with anyone yet.")], "Wallet-wide access");
     if (history.profile?.context.isCurrent()) group("share-profile", [row("share-profile", "Share Wallet Profile", () => sharing.setOpen(true), { artworkId: "invite", chevron: true })]);
-    group("history", history.failed ? [row("history-retry", "Try again", history.retry, { detail: history.unavailable ? "Card sharing is unavailable. Automatic refresh is paused." : "Could not refresh card sharing." })] : !history.current ? [row("history-loading", "Loading shared cards…")] : history.current.page.items.length ? history.current.page.items.map(item => row(`history-${item.id}`, item.recipientName, () => history.setOpened({ id: item.id, cardType: item.cardType }), { detail: item.displayLabel, trailing: item.status, chevron: true })) : [row("history-empty", "No cards shared yet")], "Shared cards");
+    group("history", history.failed ? [row("history-retry", "Try again", history.retry, { detail: history.unavailable ? "Card sharing is unavailable. Automatic refresh is paused." : "Could not refresh card sharing." })] : !history.current ? [row("history-loading", "Loading shared cards…")] : history.current.page.items.length ? history.current.page.items.map(item => row(uniqueKey(seenHistory, `history-${item.cardType}-${item.id}`), optionalText(item.recipientName, 4096) ?? "Recipient", () => history.setOpened({ id: item.id, cardType: item.cardType }), { detail: optionalText(item.displayLabel, 4096), trailing: optionalText(item.status, 32), chevron: true })) : [row("history-empty", "No cards shared yet")], "Shared cards");
     if (history.current?.page.nextCursor) group("more", [row("more", history.loading ? "Loading more shares…" : history.moreFailed ? "Retry loading shares" : "Load more shares", history.loadMore, { enabled: !history.loading })]);
   }
   const shareScene = sharing.open || sharing.revokeTarget ? nativeWalletSharingScene({ sharing, page: "share", disabled: busy && !sharing.busy, handle: key => handle(`profile-${key}`), back }) : null;

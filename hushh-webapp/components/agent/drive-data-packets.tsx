@@ -69,18 +69,18 @@ export function useDriveDataPackets(active: boolean, connection: string, backgro
     change(value => ({ ...value, saving: true, failed: null }));
     try {
       const operation = DriveGroupService.setProcessing(lease.token, !value.overview.status.enabled, current);
-      void morphyToast.promise(operation, { loading: "Saving…", success: "Saved", error: "Couldn’t save data packet preparation." });
+      void morphyToast.promise(operation, { loading: "Saving", success: "Saved", error: "Couldn’t save data packet preparation." });
       const overview = await operation;
       current(); change(value => ({ ...value, overview }));
     } catch { try { current(); change(value => ({ ...value, failed: "processing" })); } catch { /* Retired write. */ } }
     finally { lease.lock = false; change(value => ({ ...value, saving: false })); }
   };
   const status = value.overview?.status;
-  const caption = !status ? "Checking data packets…" : !status.enabled ? "Prepare four folders from your Drive. Files stay in Drive." :
+  const caption = !status ? "Checking data packets" : !status.enabled ? "Prepare four folders from your Drive. Files stay in Drive." :
     background === false || status.state === "paused" ? "Preparation is paused while Background Drive access is off." :
     status.state === "ready" ? `${status.indexedFiles.toLocaleString()} files indexed.` :
     status.state === "incomplete" || status.limited ? "Some files still need checking. Saved files are shown below." :
-    `${status.indexedFiles.toLocaleString()} files indexed. Preparation is continuing…`;
+    `${status.indexedFiles.toLocaleString()} files indexed. Preparation is continuing`;
   return { ...value, caption, refresh, open: (key: DriveShelf) => { void load(key); }, close,
     retry: () => value.selected ? load(value.selected) : refresh(),
     more: () => value.selected && value.page?.nextCursor !== null && value.page?.nextCursor !== undefined ? load(value.selected, value.page.nextCursor) : Promise.resolve(),
@@ -112,13 +112,13 @@ export function DriveDataPacketsView({ model }: { model: DriveDataPacketsModel }
         {!!page?.items.length && <SettingsGroup density="compact">{page.items.map(file => <SettingsRow key={file.ref} title={file.title}
           description={file.day ?? undefined} chevron ariaLabel={`Open ${file.title} in Google Drive`} onClick={() => model.openFile(file)} />)}</SettingsGroup>}
         {page && !page.items.length && !loading && <p className="text-sm text-muted-foreground">No indexed files in this folder yet.</p>}
-        {loading && <p role="status" className="text-sm text-muted-foreground">Loading files…</p>}
+        {loading && <p role="status" className="text-sm text-muted-foreground">Loading files</p>}
         {failed === "files" && <p role="alert" className="text-sm">Couldn’t load files. <Button variant="ghost" size="compact" onClick={() => void model.retry()}>Retry files</Button></p>}
         {page?.nextCursor !== null && page?.nextCursor !== undefined && <Button variant="outline" size="compact" disabled={loading} onClick={() => void model.more()}>Load more files</Button>}
       </div>}
       {!overview.status.enabled && <p className="px-1 text-xs text-muted-foreground">{DRIVE_GROUP_DISCLOSURE}</p>}
       <Button variant="outline" size="compact" disabled={!model.canToggle} onClick={() => void model.toggle()}>
-        {saving ? "Saving…" : overview.status.enabled ? "Pause data packets" : "Prepare data packets"}</Button>
+        {saving ? "Saving" : overview.status.enabled ? "Pause data packets" : "Prepare data packets"}</Button>
       {!overview.status.enabled && !model.canToggle && <p className="px-1 text-xs text-muted-foreground">Turn on Background Drive access first.</p>}
     </>}
     {failed === "overview" && <p role="alert" className="text-sm">Couldn’t check data packets. <Button variant="ghost" size="compact" disabled={saving} onClick={() => void model.refresh()}>Retry data packets</Button></p>}
