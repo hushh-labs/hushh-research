@@ -64,7 +64,7 @@ from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_509 = (
-    REPO_ROOT / "consent-protocol" / "db" / "migrations" / "509_sandbox_owner_leases.sql"
+    REPO_ROOT / "consent-protocol" / "db" / "migrations" / "parked" / "990_sandbox_owner_leases.sql"
 )
 _DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
 
