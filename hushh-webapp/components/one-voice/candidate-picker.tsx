@@ -157,11 +157,11 @@ export function CandidatePicker({
                 />
               )}
               <span className="flex min-w-0 flex-1 flex-col leading-tight">
-                <span className="truncate text-[15px] font-medium text-[color:var(--app-label)]">
+                <span className="break-words text-[15px] font-medium text-[color:var(--app-label)]">
                   {name}
                 </span>
                 {detail ? (
-                  <span className="truncate text-[12px] text-[color:var(--app-secondary-label)]">
+                  <span className="break-words text-[12px] text-[color:var(--app-secondary-label)]">
                     {detail}
                   </span>
                 ) : null}

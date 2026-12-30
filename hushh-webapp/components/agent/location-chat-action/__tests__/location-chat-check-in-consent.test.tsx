@@ -316,7 +316,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     expect(openCheckInLink.className).toContain("min-h-11");
     expect(openCheckInLink.getAttribute("href")).toBe("/one/location/check-in?durationMinutes=15");
 
-    // Step 1a: typing "30 minutes" selects locally WITHOUT locking the composer or showing "Checking Location…".
+    // Step 1a: typing "30 minutes" selects locally WITHOUT locking the composer or showing "Checking Location".
     let step1: ReturnType<typeof dispatchLocationComposerReply> | undefined;
     await act(async () => {
       step1 = dispatchLocationComposerReply({
@@ -518,7 +518,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
           handle: replyHandler!,
           pendingLockRef,
         }),
-      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location" });
     });
     await waitFor(() => expect(published).toContain("Checkout unavailable"));
     expect(pendingLockRef.current).toBeNull();
@@ -532,7 +532,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
           handle: replyHandler!,
           pendingLockRef,
         }),
-      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location" });
     });
     await waitFor(() => expect(checkoutNearbyMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(pendingLockRef.current).toBeNull());
@@ -573,7 +573,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
           handle: okHandler!,
           pendingLockRef: okLockRef,
         }),
-      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location" });
     });
 
     expect(await screen.findByText("Venue A Coffee")).toBeTruthy();
@@ -647,7 +647,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
           handle: errHandler!,
           pendingLockRef: errLockRef,
         }),
-      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location" });
     });
 
     await waitFor(() => expect(errPublished).toContain("Nearby lookup timed out"));

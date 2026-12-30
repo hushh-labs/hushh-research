@@ -50,11 +50,8 @@ const MailboxContext = createContext<MailHeaderProps | null>(null);
 /** The mailboxes every place in Mail can switch between. */
 export const MailboxProvider = MailboxContext.Provider;
 
-/** An address in one line. A long one is shortened before the @, so two at different companies never look the same. */
 export function MailAddress({ email }: { email: string }) {
-  const at = email.lastIndexOf("@");
-  if (at < 1) return <span className={styles.address}><span>{email}</span></span>;
-  return <span className={styles.address} title={email}><span data-long={at > 8 ? "" : undefined}>{email.slice(0, at)}</span><span>{email.slice(at)}</span></span>;
+  return <span className={styles.address} title={email}>{email}</span>;
 }
 
 /** A mailbox in a menu: its name and what is to be said about it, then its address. */

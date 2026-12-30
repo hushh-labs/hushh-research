@@ -672,7 +672,7 @@ function OwnerCloudSetupPage({
     selectedHosting === "hosted" && (!hostedUnderMaintenance || sandboxChoiceEnabled)
       ? {
           label: hostedSaving
-            ? "Setting that up…"
+            ? "Setting that up"
             : sandboxChoiceEnabled
               ? isFirstRunFunnel
                 ? FIRST_RUN_HOSTED_ACTION
@@ -1082,7 +1082,7 @@ function OwnerCloudSetupPage({
             data-testid="byoc-cloud-checking"
             aria-live="polite"
           >
-            Checking your agent home…
+            Checking your agent home
           </p>
         ) : hostingMode === "byoc" && directBlocker ? (
           <div className="space-y-4">
@@ -1251,7 +1251,7 @@ function OwnerCloudSetupPage({
               }
               data-testid="byoc-reserved-project-deploy"
             >
-              {saving ? "Starting…" : "Deploy to your cloud"}
+              {saving ? "Starting" : "Deploy to your cloud"}
             </button>
           </div>
         ) : reservedProjectId ? (
@@ -1457,7 +1457,7 @@ function OwnerCloudSetupPage({
             className="text-sm text-[var(--app-text-secondary)]"
             data-testid="byoc-cloud-saving"
           >
-            Checking whether we can reach that project…
+            Checking whether we can reach that project
           </p>
         ) : null}
 
@@ -1591,7 +1591,7 @@ function OwnerCloudSetupPage({
             data-testid="first-run-step-4-finalizing"
             className="mt-4 text-center text-xs font-medium text-[var(--app-text-secondary)]"
           >
-            Finishing your setup…
+            Finishing your setup
           </p>
         ) : null}
         {shownError && isVaultUnlocked && !finalizingSetup ? (

@@ -266,7 +266,7 @@ export function MailTrackDialog({
             <button type="button" className={styles.primary} disabled>Track</button>
           ) : promise || busy ? (
             <button type="button" className={styles.primary} disabled={busy} onClick={() => promise && track(promise)}>
-              {promise && busy ? "Saving…" : "Track"}
+              {promise && busy ? "Saving" : "Track"}
             </button>
           ) : (
             <button type="submit" form={formId} className={styles.primary} disabled={!expectation.trim()}>
@@ -305,7 +305,7 @@ export function MailTrackDialog({
               </div>
             ) : !rows ? (
               <p className={styles.state} role="status">
-                {applied || query.trim() ? "Searching…" : "Loading recent conversations…"}
+                {applied || query.trim() ? "Searching" : "Loading recent conversations"}
               </p>
             ) : rows.length === 0 ? (
               <p className={styles.state} role="status">
@@ -363,7 +363,7 @@ export function MailTrackDialog({
         >
           {busy && !error ? (
             <p className={styles.state} role="status">
-              Working out what to watch for…
+              Working out what to watch for
             </p>
           ) : (
             <label className={styles.field}>

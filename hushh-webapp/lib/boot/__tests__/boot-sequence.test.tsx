@@ -213,7 +213,7 @@ describe("boot surface with real guards", () => {
     expect(screen.getByTestId("boot-surface")).toBe(surface);
     expect(surface).toHaveAttribute("data-boot-phase", "visible");
     const initialWakeLine = screen.getByRole("status").textContent ?? "";
-    expect(initialWakeLine).toBe("Opening Hussh…");
+    expect(initialWakeLine).toBe("Opening Hussh");
     expect(surface.querySelector("[data-boot-title]")).toHaveTextContent(initialWakeLine);
     expect(surface.querySelector(".boot-status-dot")).toBeNull();
     expect(surface.querySelector("[data-boot-line]")).toBeNull();

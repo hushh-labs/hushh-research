@@ -466,7 +466,7 @@ export function LocationLinks() {
             className="h-4 w-4 animate-spin motion-reduce:animate-none"
             aria-hidden
           />
-          <span className={MUTED_TEXT}>Loading your links…</span>
+          <span className={MUTED_TEXT}>Loading your links</span>
         </div>
       ) : null}
 
@@ -548,7 +548,7 @@ export function LocationLinks() {
                       onClick={() => void revoke(invite)}
                       data-testid="link-revoke"
                     >
-                      {revokingId === invite.id ? "Revoking…" : "Revoke"}
+                      {revokingId === invite.id ? "Revoking" : "Revoke"}
                     </Button>
                   </div>
                 ) : null}

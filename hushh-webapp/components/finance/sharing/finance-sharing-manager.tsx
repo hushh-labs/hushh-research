@@ -299,7 +299,7 @@ export function FinanceSharingManager({
         ) : null}
         {busy && !items.length ? (
           <p role="status" className="py-6 text-sm text-muted-foreground">
-            Checking access…
+            Checking access
           </p>
         ) : null}
         {!busy && !items.length && !error ? (
@@ -432,7 +432,7 @@ export function FinanceSharingManager({
               disabled={busy}
               onClick={() => void stop()}
             >
-              {busy ? "Stopping…" : "Stop sharing"}
+              {busy ? "Stopping" : "Stop sharing"}
             </ShellActionSurface>
           </div>
         }

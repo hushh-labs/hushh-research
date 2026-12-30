@@ -1,5 +1,6 @@
 """Real grant rotation and stale-work checks on an isolated test PostgreSQL cluster."""
 
+import contextlib
 import hashlib
 import importlib.util
 import uuid
@@ -8,8 +9,10 @@ from unittest.mock import AsyncMock
 
 import asyncpg
 import pytest
+import sqlalchemy
 
 from hushh_mcp.services import gmail_personal_information_request_service as monitor
+from hushh_mcp.services.feed_source_context import _mail_projection
 from tests.services.test_external_connector_lifecycle_postgres import (
     connector_postgres_url as connector_postgres_url,
 )
@@ -117,6 +120,103 @@ async def _exercise_dark_expansion(pool, conn):
     """)
         == 1
     )
+
+
+async def _feed_shows_request(conn, user_id, workflow_id):
+    joins, _, required = _mail_projection(lambda table: table.startswith("gmail_personal"), {})
+    # The Feed runs this text through SQLAlchemy, where a stray colon becomes a parameter.
+    query = f"""SELECT {required["mail_information_request_detected"]}
+        FROM (SELECT $1::text user_id, $2::text source_row_id,
+              'mail_information_request_detected'::text event_type) f {" ".join(joins)}"""
+    assert not sqlalchemy.text(query).compile().params
+    return await conn.fetchval(query, user_id, workflow_id)
+
+
+async def _assert_unbound_opt_in_reads_and_authorizes_nothing(conn, monkeypatch):
+    """The new version may serve before the strict step, next to rows 26.12.5 left behind."""
+    gmail = AsyncMock()
+    gmail.verify_personal_monitor_subject.return_value = "Z"
+    gmail.capture_personal_inbox_monitor_history_id.return_value = "history-Z"
+    service = monitor.PersonalGmailInformationRequestService(gmail_service=gmail)
+    transaction = conn.transaction()
+    await transaction.start()
+    try:
+        # One connection, so the service sees this test's uncommitted rows.
+        shared = AsyncMock()
+        shared.acquire = lambda: contextlib.nullcontext(conn)
+        monkeypatch.setattr(monitor, "get_pool", AsyncMock(return_value=shared))
+        await conn.execute("""
+            ALTER TABLE gmail_personal_information_requests
+              ADD COLUMN IF NOT EXISTS reply_send_action_id text
+        """)
+        old = str(
+            await conn.fetchval("""
+                SELECT workflow_id FROM gmail_personal_information_requests
+                WHERE user_id='uncertain' AND status='detected'
+            """)
+        )
+        assert not await service.is_open_workflow(user_id="uncertain", workflow_id=old)
+        with pytest.raises(monitor.PersonalGmailInformationRequestError) as refused:
+            await service._validated_workflow_source(user_id="uncertain", workflow_id=old)
+        assert refused.value.status_code == 404
+        shown = await service.get_preference(user_id="uncertain")
+        assert not shown["monitoring_enabled"] and shown["needs_restart"]
+        assert (await service.list_workflows(user_id="uncertain"))["total_count"] == 0
+        assert not await service._claim_enabled_users(max_users=10)
+        with pytest.raises(monitor.PersonalGmailInformationRequestError):
+            await service.refresh_candidate_scopes(user_id="uncertain", workflow_id=old)
+
+        # An opt-in turned off with a request still open must not revive it either.
+        await conn.execute("""
+            UPDATE gmail_personal_information_request_preferences
+            SET monitoring_enabled=false, monitoring_enabled_at=NULL WHERE user_id='uncertain'
+        """)
+
+        # Turning it on again binds the current grant without turning it off first.
+        grant = str(
+            await conn.fetchval("""
+                SELECT followup_read_generation FROM kai_gmail_connections
+                WHERE user_id='uncertain'
+            """)
+        )
+        shown = await service.set_preference(
+            user_id="uncertain", enabled=True, mailbox_grant_revision=grant
+        )
+        assert shown["monitoring_enabled"] and not shown["needs_restart"]
+        assert not await service.is_open_workflow(user_id="uncertain", workflow_id=old)
+        state = await service._monitor_state(user_id="uncertain")
+        assert state["monitor_history_id"] == "history-Z"
+        # A second tap keeps the bound opt-in as it is.
+        await service.set_preference(
+            user_id="uncertain", enabled=True, mailbox_grant_revision=grant
+        )
+        assert await service._monitor_state(user_id="uncertain") == state
+
+        new = str(
+            await conn.fetchval("""
+                INSERT INTO gmail_personal_information_requests
+                  (workflow_id,user_id,status,gmail_message_id,gmail_thread_id,source_hmac,classification_confidence)
+                VALUES (gen_random_uuid(),'uncertain','detected','new','thread',repeat('d',64),0.95)
+                RETURNING workflow_id
+            """)
+        )
+        assert await service.is_open_workflow(user_id="uncertain", workflow_id=new)
+        assert not await service.is_open_workflow(user_id="legacy", workflow_id=new)
+        assert await _feed_shows_request(conn, "uncertain", new)
+        async with conn.transaction():
+            await conn.execute("""
+                UPDATE kai_gmail_connections SET scope_csv='openid' WHERE user_id='uncertain'
+            """)
+            assert not await service.is_open_workflow(user_id="uncertain", workflow_id=new)
+        # No reset trigger exists yet. A changed grant must close the request by itself.
+        await conn.execute(
+            "UPDATE kai_gmail_connections SET revoked=true WHERE user_id='uncertain'"
+        )
+        assert not await service.is_open_workflow(user_id="uncertain", workflow_id=new)
+        assert not (await service.get_preference(user_id="uncertain"))["monitoring_enabled"]
+        assert not await _feed_shows_request(conn, "uncertain", new)
+    finally:
+        await transaction.rollback()
 
 
 async def _assert_strict_writer_boundary(conn, user_id):
@@ -374,6 +474,7 @@ async def test_replacing_mailbox_invalidates_the_entire_monitor(
             await _exercise_dark_expansion(pool, conn)
             async with conn.transaction():
                 await dark_stage_schema.verify_expansion(conn)
+            await _assert_unbound_opt_in_reads_and_authorizes_nothing(conn, monkeypatch)
             migration = next(MIGRATIONS.glob("497_*.sql")).read_text()
             await conn.execute(migration)
             async with conn.transaction():

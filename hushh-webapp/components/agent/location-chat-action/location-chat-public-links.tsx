@@ -148,8 +148,8 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
   const targetLabel = target?.linkLabel?.trim() ? ` “${target.linkLabel.trim()}”` : "";
   const targetAudience = target?.intendedAudience?.trim() ? ` for ${target.intendedAudience.trim()}` : "";
   const question = feedback || (error ? `${error} Tap Try again to check your links, or Cancel.`
-    : busyId ? "Checking your public location link…"
-    : !links ? "Checking your public links…"
+    : busyId ? "Checking your public location link"
+    : !links ? "Checking your public links"
     : !active.length ? "You have no active public location links."
     : active.length > 1 ? `You have ${active.length} active public links. Tap Revoke all ${active.length} links to confirm, or Keep links.`
     : !target ? "Your public link changed. Ask me to review your current links."
@@ -231,7 +231,7 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-xs">
           <a
             aria-label="Open your location link"
-            className="min-w-0 flex-1 truncate font-mono text-primary underline"
+            className="min-w-0 flex-1 break-words font-mono text-primary underline"
             href={targetUrl}
             title={displayTargetUrl}
             target="_blank"
@@ -278,7 +278,7 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
       <p>{error}</p><Button type="button" variant="outline" disabled={busyId !== null} onClick={() => { void refresh(); }}>Try again</Button>
     </div> : null}
     {feedback ? <p role="status" className="text-sm text-muted-foreground">{feedback}</p> : null}
-    {links === null && !error ? <p role="status" className="text-sm text-muted-foreground">Loading public links…</p> : null}
+    {links === null && !error ? <p role="status" className="text-sm text-muted-foreground">Loading public links</p> : null}
     {links !== null && !owned.length ? <p className="text-sm text-muted-foreground">You haven’t created a public location link.</p> : null}
     {owned.map((invite) => {
       const active = isActive(invite, now);

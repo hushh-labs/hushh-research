@@ -195,7 +195,7 @@ function ReplaySession({ owner, epoch }: { owner: AuthSessionOwnerSnapshot; epoc
           {phase === "renew" && (
             <>{count > 0 && "Partial results discarded. "}There isn’t enough session time for a full replay. Renew your session, then select Run again.</>
           )}
-          {phase === "renewing" && "Renewing your session…"}
+          {phase === "renewing" && "Renewing your session"}
           {phase === "still-short" && (
             <>
               The session still expires too soon. {retryAt ? (

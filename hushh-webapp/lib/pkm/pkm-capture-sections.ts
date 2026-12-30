@@ -15,11 +15,9 @@ export type PkmCaptureSection = {
   retryable: boolean;
 };
 
-const LABEL_CHARS = 80;
-
-function clamp(text: string): string {
+function sectionLabel(text: string): string {
   const single = text.replace(/\s+/g, " ").trim();
-  return single.length <= LABEL_CHARS ? single : `${single.slice(0, LABEL_CHARS - 1).trimEnd()}…`;
+  return single;
 }
 
 function firstLine(source: string, start: number, end: number): string {
@@ -67,7 +65,7 @@ export function describePkmCaptureSection(
     ? firstLine(source, block.sourceContext.at(-1)!.start, block.sourceContext.at(-1)!.end)
     : "";
   const opening = range ? firstLine(source, range.start, range.end) : "";
-  const label = clamp([heading, opening].filter(Boolean).join(" · ")) || "Part of this note";
+  const label = sectionLabel([heading, opening].filter(Boolean).join(" · ")) || "Part of this note";
   return {
     key: pkmCaptureSectionKey(block),
     label,

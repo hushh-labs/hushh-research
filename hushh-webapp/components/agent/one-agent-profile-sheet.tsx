@@ -3,14 +3,15 @@
 import { BrowserTabManager } from "@/components/computer-use/browser-tab-manager";
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import Link from "next/link";
-import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, startTransition, useCallback, useEffect, useId, useLayoutEffect, useMemo, useOptimistic, useRef, useState, type CSSProperties, type ReactNode, type RefObject, type TouchEvent } from "react";
 
+import { ProfilePaneDrag } from "@/components/app-ui/profile-pane-drag";
 import { RetainedSidePane } from "@/components/app-ui/retained-side-pane";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { humanizeToolBadge } from "@/components/app-ui/stream-progress-panel";
 import headerStyles from "@/components/app-ui/profile-pane-header-controls.module.css";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LiveMirrorPreview } from "@/components/profile/live-mirror-preview";
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
 import { ChatAuxiliarySectionErrorBoundary } from "@/components/agent/chat-render-error-boundary";
@@ -46,7 +47,11 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { useOneDisplayName } from "@/lib/agent/use-one-display-name";
 import { nativeDrawersPlatformEligible } from "@/lib/capacitor/native-drawers";
-import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { snapshotVaultSessionEpoch, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
+import { requestTopShellTabSelection, topShellTabSwipePositionVariable, useTopShellTabSwipeState } from "@/lib/navigation/top-shell-tab-swipe-progress";
+import { afterNextPaint } from "@hushh/morphy/physics/gesture-frame";
+import { afterMotion } from "@hushh/morphy/physics/motion-activity";
+import { SWIPE_PANEL_GAP, SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { NativeFeaturePage } from "@/components/app-ui/native-feature-page";
 import { describeLiveActivity } from "@/lib/pkm/live-activity/live-activity-copy";
 import {
@@ -346,22 +351,22 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
     return (
       <div
         data-testid={`action-log-run-${run.id}`}
-        className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left"
+        className="flex min-h-[52px] w-full flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 text-left"
       >
         {leading}
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[13.5px] font-medium leading-[1.3] text-foreground">
+        <div className="min-w-0 flex-[1_1_8rem]">
+          <p className="break-words text-[13.5px] font-medium leading-[1.3] text-foreground">
             {run.title}
           </p>
           {run.subtitle ? (
-            <p className="mt-0.5 truncate text-[12px] leading-[1.35] text-muted-foreground">
+            <p className="mt-0.5 break-words text-[12px] leading-[1.35] text-muted-foreground">
               {run.subtitle}
             </p>
           ) : null}
         </div>
         <span
           className={cn(
-            "shrink-0 font-mono text-[11.5px] tabular-nums",
+            "ml-auto shrink-0 whitespace-nowrap font-mono text-[11.5px] tabular-nums",
             isRunning ? "font-medium text-[color:var(--app-accent)]" : "text-muted-foreground",
           )}
         >
@@ -377,12 +382,12 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((current) => !current)}
-        className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors duration-[120ms] hover:bg-foreground/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex min-h-[52px] w-full flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 text-left transition-colors duration-[120ms] hover:bg-foreground/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         {leading}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-[13.5px] font-medium leading-[1.3] text-foreground">
+        <div className="min-w-0 flex-[1_1_8rem]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="min-w-0 break-words text-[13.5px] font-medium leading-[1.3] text-foreground">
               {run.title}
             </span>
             {run.substeps.length > 1 ? (
@@ -395,12 +400,12 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
             ) : null}
           </div>
           {run.subtitle ? (
-            <p className="mt-0.5 truncate text-[12px] leading-[1.35] text-muted-foreground">
+            <p className="mt-0.5 break-words text-[12px] leading-[1.35] text-muted-foreground">
               {run.subtitle}
             </p>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           <span
             className={cn(
               "font-mono text-[11.5px] tabular-nums",
@@ -425,13 +430,13 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
           className="mb-3 ml-[30px] mr-3.5 space-y-2 pl-4 pt-0.5"
         >
           {run.substeps.map((sub: AgentActionSubstep) => (
-            <li key={sub.id} className="flex items-start justify-between gap-2 text-xs leading-snug">
-              <div className="flex min-w-0 items-start gap-2">
+            <li key={sub.id} className="flex flex-wrap items-start gap-x-2 gap-y-1 text-xs leading-snug">
+              <div className="flex min-w-0 flex-[1_1_8rem] items-start gap-2">
                 <span className="mt-0.5 shrink-0">
                   <SubstepStatusDot status={sub.status} />
                 </span>
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
                     <span className="font-medium text-foreground">{sub.label}</span>
                     {sub.toolBadge ? (
                       <span
@@ -452,7 +457,7 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
                   ) : null}
                 </div>
               </div>
-              <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground/80">
+              <span className="ml-auto shrink-0 whitespace-nowrap font-mono text-[10.5px] tabular-nums text-muted-foreground/80">
                 {formatDurationOrTime({
                   status: sub.status,
                   durationMs: sub.durationMs,
@@ -479,7 +484,7 @@ type UnifiedActionTimelineRow =
       icon: ActionVisualIconKey;
     };
 
-function OneActivityWorkspace({
+const OneActivityWorkspace = memo(function OneActivityWorkspace({
   ownerId,
   active,
   isVaultUnlocked,
@@ -694,19 +699,19 @@ function OneActivityWorkspace({
                     ) : (
                       <div
                         key={row.id}
-                        className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left"
+                        className="flex min-h-[52px] w-full flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 text-left"
                       >
                         <ActionLogIconWell brand={row.brand} icon={row.icon} />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-[13.5px] font-medium leading-[1.3] text-foreground">
+                        <div className="min-w-0 flex-[1_1_8rem]">
+                          <p className="break-words text-[13.5px] font-medium leading-[1.3] text-foreground">
                             {row.title}
                           </p>
-                          <p className="mt-0.5 truncate text-[12px] leading-[1.35] text-muted-foreground">
+                          <p className="mt-0.5 break-words text-[12px] leading-[1.35] text-muted-foreground">
                             {row.subtitle}
                           </p>
                         </div>
                         <time
-                          className="shrink-0 font-mono text-[11.5px] tabular-nums text-muted-foreground"
+                          className="ml-auto shrink-0 whitespace-nowrap font-mono text-[11.5px] tabular-nums text-muted-foreground"
                           dateTime={new Date(row.atMs).toISOString()}
                         >
                           {activityTimeFormat.format(row.atMs)}
@@ -727,12 +732,12 @@ function OneActivityWorkspace({
                   type="button"
                   disabled={loadingMore}
                   onClick={() => void handleLoadMore()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-50"
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-50"
                 >
                   {loadingMore ? (
                     <>
                       <Loader2 className="size-3 animate-spin" aria-hidden />
-                      Loading earlier activity…
+                      Loading earlier activity
                     </>
                   ) : (
                     "Load earlier activity"
@@ -754,7 +759,7 @@ function OneActivityWorkspace({
       </section>
     </div>
   );
-}
+});
 
 type OneAgentProfileProps = {
   closedScope?: string;
@@ -836,9 +841,14 @@ const WebOneAgentProfile = memo(function WebOneAgentProfile({
   const closePointerActivationRef = useRef(0);
   const titleId = useId();
   const descriptionId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const close = () => onOpenChange(false);
   return (
     <RetainedSidePane
       open={open}
+      contentRef={panelRef}
+      overlayRef={scrimRef}
       onOpenChange={onOpenChange}
       side="right"
       keepMounted
@@ -892,6 +902,17 @@ const WebOneAgentProfile = memo(function WebOneAgentProfile({
           <X className="size-[22px]" aria-hidden />
         </ShellActionSurface>
       </div>
+      {/* `canGoBack` is what lets the shared pull start at the screen edge. This
+          pane has no stacked screens, so that pull closes it like any other. */}
+      <ProfilePaneDrag
+        open={open}
+        canGoBack
+        onBack={close}
+        presentationKey="one-profile"
+        panelRef={panelRef}
+        scrimRef={scrimRef}
+        onClose={close}
+      />
       <p id={descriptionId} data-slot="sheet-description" className="sr-only">
         One agent activity, tasks, and approvals.
       </p>
@@ -916,7 +937,20 @@ const WebOneAgentProfile = memo(function WebOneAgentProfile({
   previous.triggerRef === next.triggerRef && previous.onOpenChange === next.onOpenChange
 );
 
-const ONE_PROFILE_TAB_ORDER = ["activity", "todo", "approvals"] as const;
+const ONE_PANE_TAB_SET = "one-pane";
+const ONE_PANE_TABS = [
+  { value: "activity", label: "Activity", icon: Activity },
+  { value: "todo", label: "Tasks", icon: ClipboardList },
+  { value: "approvals", label: "Approvals", icon: ShieldCheck },
+] as const;
+type OnePaneTab = (typeof ONE_PANE_TABS)[number]["value"];
+const isOnePaneTab = (value: string): value is OnePaneTab =>
+  ONE_PANE_TABS.some((entry) => entry.value === value);
+/** The same strip of screen that the app's edge back swipe uses. */
+const SCREEN_EDGE_PX = 28;
+/** Longer than the pane's own slide, so the other pages never draw during it. */
+const OTHER_PAGES_AFTER_MS = 600;
+const OneTasksPage = memo(OneTodoPreview);
 
 function ApprovalButton({ action, locked, run }: {
   action: FeedActionButton;
@@ -1063,9 +1097,18 @@ function OneApprovalsWorkspace({
   onNavigate: () => void;
 }) {
   const { actionables, loading, error, retry, inventoryIncomplete } = useFeedActionables({
-    enabled: active,
+    // Behind another tab it keeps what it has and asks for nothing.
+    paused: !active,
     allPending: true,
   });
+  // Paused, "nothing here" only means that nothing was read yet. It says so once a read has settled.
+  const [known, setKnown] = useState(active && !loading);
+  const [checked, setChecked] = useState(loading);
+  if (loading && !checked) setChecked(true);
+  useEffect(() => {
+    if (known || !active || loading) return;
+    return afterNextPaint(() => setKnown(true));
+  }, [active, known, loading]);
   const [retrying, setRetrying] = useState(false);
   const refresh = async () => {
     setRetrying(true);
@@ -1095,6 +1138,7 @@ function OneApprovalsWorkspace({
         <SettingsGroup
           embedded
           separatorInset
+          headingClassName="mt-0 mb-1 items-baseline"
           title={
             pendingApprovals.length > 0
               ? `Pending approvals (${pendingApprovals.length})`
@@ -1104,7 +1148,7 @@ function OneApprovalsWorkspace({
             <Link
               href={ROUTES.CONSENTS}
               onClick={onNavigate}
-              className="ui-text-trailing-action inline-flex min-h-11 items-center rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="ui-text-trailing-action inline-flex min-h-11 items-center whitespace-nowrap rounded-md -mr-1 px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Access
             </Link>
@@ -1143,11 +1187,11 @@ function OneApprovalsWorkspace({
                 </ChatAuxiliarySectionErrorBoundary>
               ),
             )
-          ) : loading ? (
-            <div className="px-4 py-4 text-[13px] text-muted-foreground">
-              Checking pending approvals…
-            </div>
-          ) : !error && !inventoryIncomplete ? (
+          ) : loading || (checked && !known && !error) ? (
+            <p role="status" className="px-4 py-4 text-[13px] text-muted-foreground">
+              Checking pending approvals
+            </p>
+          ) : known && !error && !inventoryIncomplete ? (
             <div className="px-4 py-5 text-center">
               <p className="text-[13.5px] font-medium text-foreground">
                 No approvals waiting.
@@ -1185,71 +1229,89 @@ function OneProfileContent({
   const { user, userId } = useAuth();
   const profileName = useOneDisplayName(open);
   const { vaultKey, vaultOwnerToken, isVaultUnlocked } = useVault();
-  const [tab, setTab] = useState("activity");
+  const [tab, setTab] = useState<OnePaneTab>("activity");
+  // The pressed tab is drawn as chosen at once; its page is drawn between frames.
+  const [shownTab, setShownTab] = useOptimistic(tab);
   const [todoDetailOpen, setTodoDetailOpen] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const activeTabIndex = Math.max(
-    0,
-    ONE_PROFILE_TAB_ORDER.indexOf(tab as (typeof ONE_PROFILE_TAB_ORDER)[number]),
-  );
+  const swipe = useTopShellTabSwipeState(ONE_PANE_TAB_SET);
+  const swipePosition = topShellTabSwipePositionVariable(ONE_PANE_TAB_SET);
+
+  // A new owner, a lock or a new unlock starts over: nothing drawn before it stays.
+  const session = user && userId
+    ? `${userId}:${isVaultUnlocked}:${snapshotVaultUnlockGeneration()}`
+    : null;
+  // Once opened a page stays drawn, so coming back to it never starts from nothing.
+  const [drawn, setDrawn] = useState<{ session: string | null; tabs: readonly OnePaneTab[] }>({ session: null, tabs: [] });
+  const known = drawn.session === session ? drawn.tabs : [];
+  if (open && (drawn.session !== session || !known.includes(tab))) {
+    setDrawn({ session, tabs: known.includes(tab) ? known : [...known, tab] });
+  }
+  const isDrawn = (value: OnePaneTab) => session !== null && (known.includes(value) || (open && tab === value));
+  useEffect(() => {
+    if (!open || !session) return;
+    // The next page is already there when a finger pulls it in. It shows its saved copy and does no work.
+    let cancel: (() => void) | undefined;
+    const timer = window.setTimeout(() => {
+      cancel = afterMotion(() => startTransition(() =>
+        setDrawn({ session, tabs: ONE_PANE_TABS.map((entry) => entry.value) })));
+    }, OTHER_PAGES_AFTER_MS);
+    return () => {
+      window.clearTimeout(timer);
+      cancel?.();
+    };
+  }, [open, session]);
+
+  const latest = useRef({ tab, onOpenChange, onTodoBackChange });
+  useLayoutEffect(() => {
+    latest.current = { tab, onOpenChange, onTodoBackChange };
+  });
+  const closePane = useCallback(() => latest.current.onOpenChange(false), []);
+  // A task that is open behind another tab does not take Back or Escape.
+  const taskBack = useRef<(() => boolean) | null>(null);
+  const changeTaskBack = useCallback((handler: (() => boolean) | null) => {
+    taskBack.current = handler;
+    latest.current.onTodoBackChange?.(handler && (() => latest.current.tab === "todo" && handler()));
+  }, []);
+
   const changeTab = (value: string) => {
-    setTab(value);
-    if (value !== "todo") setTodoDetailOpen(false);
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    if (!isOnePaneTab(value) || value === shownTab) return;
+    requestTopShellTabSelection(ONE_PANE_TAB_SET, value);
+    startTransition(() => {
+      setShownTab(value);
+      setTab(value);
+    });
   };
 
-  let activity: ReactNode = (
-    <p className={styles.notice}>Sign in to view agent activity.</p>
-  );
-  if (open && tab === "activity" && user && userId) {
-    activity = (
-      <OneActivityWorkspace
-        key={userId}
-        ownerId={userId}
-        active={open && tab === "activity"}
-        isVaultUnlocked={isVaultUnlocked}
-        sessionActions={sessionActions}
-      />
-    );
-  }
+  /**
+   * Who owns a sideways swipe is decided when the finger lands. The tabs do.
+   * Only on the first tab, where no page lies on the closing side, or from the
+   * very edge of the screen, does the pull that closes the pane take part.
+   */
+  const claimSwipe = (event: TouchEvent<HTMLDivElement>) => {
+    const touch = event.touches[0];
+    const body = event.currentTarget;
+    const fromEdge = Boolean(touch && touch.clientX <= SCREEN_EDGE_PX);
+    const inTask = tab === "todo" && taskBack.current !== null;
+    body.toggleAttribute("data-no-profile-swipe", !fromEdge && tab !== ONE_PANE_TABS[0].value);
+    // A nested pager's area is one the tab pager leaves alone.
+    for (const page of body.querySelectorAll<HTMLElement>("[data-one-profile-scroll]")) {
+      if (fromEdge || inTask) page.dataset.swipeViewsRoot = "true";
+      else delete page.dataset.swipeViewsRoot;
+    }
+  };
 
-  let todo: ReactNode = (
-    <p className={styles.notice}>Sign in to view your to-do list.</p>
+  const detailOpen = todoDetailOpen && tab === "todo";
+  const page = (value: OnePaneTab, content: ReactNode) => (
+    <div key={value} className={styles.scroll} data-one-profile-scroll={value}>
+      {content}
+    </div>
   );
-  if (open && tab === "todo" && user && userId) {
-    todo = (
-      <div className={styles.todoPanel}>
-        <OneTodoPreview
-          key={userId}
-          user={user}
-          ownerId={userId}
-          vaultKey={vaultKey}
-          vaultOwnerToken={vaultOwnerToken}
-          isVaultUnlocked={isVaultUnlocked}
-          onDetailBackChange={onTodoBackChange}
-          onDetailModeChange={setTodoDetailOpen}
-        />
-      </div>
-    );
-  }
-
-  let approvals: ReactNode = (
-    <p className={styles.notice}>Sign in to review pending approvals.</p>
-  );
-  if (open && tab === "approvals" && user && userId) {
-    approvals = (
-      <OneApprovalsWorkspace
-        key={userId}
-        active={open && tab === "approvals"}
-        onNavigate={() => onOpenChange(false)}
-      />
-    );
-  }
 
   return (
     <div
       className={styles.content}
-      data-todo-detail={todoDetailOpen ? "true" : undefined}
+      data-todo-detail={detailOpen ? "true" : undefined}
+      onTouchStartCapture={claimSwipe}
     >
       <div className={cn(styles.hero, sheet && styles.heroWithClose)}>
         <div className={styles.heroIdentity}>
@@ -1292,59 +1354,90 @@ function OneProfileContent({
           {modelControl}
         </div>
       ) : null}
-      <Tabs value={tab} onValueChange={changeTab} className={styles.tabs}>
+      <Tabs value={shownTab} onValueChange={changeTab} className={styles.tabs}>
         <div className={styles.tabRail}>
-          <TabsList className={styles.tabList} aria-label="One agent sections">
+          <TabsList
+            className={styles.tabList}
+            aria-label="One agent sections"
+            data-top-shell-tab-set={ONE_PANE_TAB_SET}
+            style={{ [swipePosition]: swipe.position } as CSSProperties}
+          >
             <span
               aria-hidden="true"
               className={styles.tabIndicator}
-              style={{ transform: `translate3d(${activeTabIndex * 100}%, 0, 0)` }}
+              data-pager-owned={swipe.pagerOwned || undefined}
+              style={{ transform: `translate3d(calc(var(${swipePosition}, 0) * 100%), 0, 0)` }}
             />
-            <TabsTrigger
-              value="activity"
-              className={styles.tabTrigger}
-              onPointerDown={(event) => {
-                if (isPrimarySidePanePointerDown(event) && tab !== "activity") {
-                  changeTab("activity");
-                }
-              }}
-            >
-              <Activity aria-hidden /> Activity
-            </TabsTrigger>
-            <TabsTrigger
-              value="todo"
-              className={styles.tabTrigger}
-              onPointerDown={(event) => {
-                if (isPrimarySidePanePointerDown(event) && tab !== "todo") {
-                  changeTab("todo");
-                }
-              }}
-            >
-              <ClipboardList aria-hidden /> Tasks
-            </TabsTrigger>
-            <TabsTrigger
-              value="approvals"
-              data-approvals-tab=""
-              className={styles.tabTrigger}
-              onPointerDown={(event) => {
-                if (isPrimarySidePanePointerDown(event) && tab !== "approvals") {
-                  changeTab("approvals");
-                }
-              }}
-            >
-              <ShieldCheck aria-hidden /> Approvals
-            </TabsTrigger>
+            {ONE_PANE_TABS.map(({ value, label, icon: Icon }) => (
+              <TabsTrigger
+                key={value}
+                value={value}
+                id={`top-shell-${ONE_PANE_TAB_SET}-tab-${value}`}
+                aria-controls={`top-shell-${ONE_PANE_TAB_SET}-panel-${value}`}
+                data-approvals-tab={value === "approvals" ? "" : undefined}
+                className={styles.tabTrigger}
+                onPointerDown={(event) => {
+                  if (isPrimarySidePanePointerDown(event)) changeTab(value);
+                }}
+              >
+                <Icon aria-hidden /> {label}
+              </TabsTrigger>
+            ))}
           </TabsList>
         </div>
-        <div ref={scrollRef} className={styles.scroll} data-one-profile-scroll>
-          <TabsContent value="activity">
-            {open && tab === "activity" && user && userId && isVaultUnlocked && vaultKey && vaultOwnerToken ? (
-              <BrowserTabManager ownerId={userId} onOpenPreview={() => onOpenChange(false)} />
-            ) : null}
-            {activity}
-          </TabsContent>
-          <TabsContent value="todo">{todo}</TabsContent>
-          <TabsContent value="approvals">{approvals}</TabsContent>
+        <div className={styles.pager}>
+          <SwipeViews
+            options={ONE_PANE_TABS}
+            tabSetId={ONE_PANE_TAB_SET}
+            activeValue={tab}
+            onSelectionChange={(value) => { if (isOnePaneTab(value)) setTab(value); }}
+            panelGap={SWIPE_PANEL_GAP}
+            viewportMinHeight="100%"
+            preserveControlActivationAfterSwipe
+          >
+            {page("activity", !session || !user || !userId ? (
+              <p className={styles.notice}>Sign in to view agent activity.</p>
+            ) : isDrawn("activity") ? (
+              <>
+                {open && tab === "activity" && isVaultUnlocked && vaultKey && vaultOwnerToken ? (
+                  <BrowserTabManager ownerId={userId} onOpenPreview={closePane} />
+                ) : null}
+                <OneActivityWorkspace
+                  key={session}
+                  ownerId={userId}
+                  active={open && tab === "activity"}
+                  isVaultUnlocked={isVaultUnlocked}
+                  sessionActions={sessionActions}
+                />
+              </>
+            ) : null)}
+            {page("todo", !session || !user || !userId ? (
+              <p className={styles.notice}>Sign in to view your to-do list.</p>
+            ) : isDrawn("todo") ? (
+              <div className={styles.todoPanel}>
+                <OneTasksPage
+                  key={session}
+                  active={open && tab === "todo"}
+                  user={user}
+                  ownerId={userId}
+                  vaultKey={vaultKey}
+                  vaultOwnerToken={vaultOwnerToken}
+                  isVaultUnlocked={isVaultUnlocked}
+                  onDetailBackChange={changeTaskBack}
+                  onDetailModeChange={setTodoDetailOpen}
+                />
+              </div>
+            ) : null)}
+            {page("approvals", !session || !user || !userId ? (
+              <p className={styles.notice}>Sign in to review pending approvals.</p>
+            ) : isDrawn("approvals") ? (
+              <OneApprovalsWorkspace
+                key={session}
+                active={open && tab === "approvals"}
+                onNavigate={closePane}
+              />
+            ) : null)}
+          </SwipeViews>
         </div>
       </Tabs>
     </div>

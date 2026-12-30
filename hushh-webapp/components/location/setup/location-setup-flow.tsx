@@ -189,7 +189,7 @@ function RecipientKeyStep({
           <div className="min-w-0 flex-1">
             <MediumRowLabel as="p">
               {busy
-                ? "Securing this device…"
+                ? "Securing this device"
                 : error
                   ? "This device's key isn't registered yet"
                   : "Device key ready"}

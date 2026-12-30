@@ -39,6 +39,12 @@ export const MEMORY_V2_FOLDERS = [
 ] as const;
 export type MemoryV2Folder = (typeof MEMORY_V2_FOLDERS)[number];
 export const MEMORY_V2_REVISION_LIMIT = 20;
+/**
+ * The page the memory writer keeps for the owner's Feed: interests, who and what
+ * they follow, and what they asked to see less of. It repeats facts that live
+ * on other pages, so dropping a line from it never loses a fact.
+ */
+export const MEMORY_V2_FEED_PAGE = "feed";
 /** Bounded so version history never makes the encrypted domain unreasonably large. */
 export const MEMORY_V2_REVISION_MAX_TOTAL_CHARS = 480_000;
 
@@ -367,7 +373,8 @@ export function readMemoryV2Page(markdown: string, slug: string): MemoryV2Page |
   return parsed.ok ? (parsed.pages.find((page) => page.slug === slug) ?? null) : null;
 }
 
-export type MemoryV2UpdateMode = "chat" | "edit" | "import";
+/** feed: the app asks for the `feed` page alone, rebuilt from what memory already holds. */
+export type MemoryV2UpdateMode = "chat" | "edit" | "import" | "feed";
 
 /** The model's claim that the owner asked for a change, with the owner's own words as proof. */
 export type MemoryV2OwnerRequest = { page: string; action: "correct" | "remove"; quote: string };
@@ -546,7 +553,7 @@ function lostFacts(before: readonly MemoryV2Page[], after: readonly MemoryV2Page
   );
   const lost = new Map<string, MemoryLine[]>();
   for (const page of before) {
-    if (asked.has(page.slug)) continue;
+    if (asked.has(page.slug) || page.slug === MEMORY_V2_FEED_PAGE) continue;
     if (hasDeleteIntent && !isMemoryV2CorePage(page.slug)) {
       const pageTokens = [...meaningfulTokens(page.slug.replace(/-/g, " ")), ...meaningfulTokens(page.title)];
       if (pageTokens.some((word) => said.has(word))) continue;
@@ -671,6 +678,9 @@ export function validateMemoryV2Rewrite(params: {
     if (extra < 0) return { ok: false, reason: "too_many_pages" };
     const [page] = pages.splice(extra, 1);
     changedPages.splice(changedPages.indexOf(page!.slug), 1);
+    // The feed page only repeats other pages: with no room it is left out, never
+    // poured into memory.md as facts.
+    if (page!.slug === MEMORY_V2_FEED_PAGE) continue;
     addTo("memory", page!.body.split("\n").filter((line) => line.trim() && !HEADING_RE.test(line))
       .map((line) => ({ heading: "## Facts", text: /^\s*[-*+]\s/.test(line) ? line.trim() : `- ${line.trim()}` })));
   }
@@ -692,6 +702,43 @@ export function validateMemoryV2Rewrite(params: {
   }
   const removalPages = [...asked].filter(([, actions]) => actions.has("remove")).map(([slug]) => slug);
   return { ok: true, markdown, changedPages, restoredPages, removalPages };
+}
+
+/** Bullets a feed page may hold; the writer is asked for fewer. */
+const MEMORY_V2_FEED_MAX_BULLETS = 40;
+
+/**
+ * Puts the writer's `feed` page into the saved document and takes nothing else
+ * from its answer: every other page stays exactly as it was. A `feed` page the
+ * owner wrote by hand is never replaced. `changed` is false when the page is
+ * already the same.
+ */
+export function spliceMemoryV2FeedPage(params: { previous: string; proposed: string; now?: Date }):
+  { ok: true; markdown: string; changed: boolean } | { ok: false; reason: string } {
+  if (!isMemoryV2Markdown(params.previous)) return { ok: false, reason: "not_paged" };
+  const current = parseMemoryV2(repairMemoryV2(params.previous));
+  if (!current.ok) return { ok: false, reason: `unparseable:${current.error}` };
+  const next = parseMemoryV2(params.proposed.trim());
+  if (!next.ok) return { ok: false, reason: `unparseable:${next.error}` };
+  const offered = next.pages.find((page) => page.slug === MEMORY_V2_FEED_PAGE);
+  const body = offered ? cleanBody(offered.body) : "";
+  if (!memoryV2PageHasText(body)) return { ok: false, reason: "no_feed_page" };
+  if (bulletsOf(body).length > MEMORY_V2_FEED_MAX_BULLETS) return { ok: false, reason: "feed_page_too_long" };
+  const index = current.pages.findIndex((page) => page.slug === MEMORY_V2_FEED_PAGE);
+  const existing = index >= 0 ? current.pages[index]! : null;
+  if (existing?.owner) return { ok: false, reason: "owner_page" };
+  if (existing && existing.body === body) return { ok: true, markdown: serializeMemoryV2(current.pages), changed: false };
+  if (!existing && current.pages.length >= MEMORY_V2_MAX_PAGES) return { ok: false, reason: "too_many_pages" };
+  const feed: MemoryV2Page = {
+    slug: MEMORY_V2_FEED_PAGE, folder: "preferences", updated: todayIso(params.now), owner: false,
+    title: titleOf(MEMORY_V2_FEED_PAGE, body), body,
+  };
+  const pages = existing
+    ? current.pages.map((page, at) => (at === index ? feed : page))
+    : [...current.pages, feed];
+  const markdown = serializeMemoryV2(pages);
+  if (markdown.length > MEMORY_V2_MAX_CHARS) return { ok: false, reason: "too_large" };
+  return { ok: true, markdown, changed: true };
 }
 
 export type MemoryV2Revision = { markdown: string; saved_at: string; reason: string };

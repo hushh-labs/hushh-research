@@ -178,7 +178,7 @@ describe("ToolResultCard", () => {
     expect(document.querySelector("[data-sonner-toast]")).toBeNull();
   });
 
-  it("reads a successful voice navigation as Opening…, never as a failure", () => {
+  it("reads a successful voice navigation as Opening, never as a failure", () => {
     // Regression: every voice navigation card said "That didn't go through".
     const { container } = render(
       <ToolResultCard
@@ -195,7 +195,7 @@ describe("ToolResultCard", () => {
     expect(card).toHaveAttribute("role", "status");
     expect(
       screen.getByTestId("one-voice-tool-result-headline"),
-    ).toHaveTextContent("Opening…");
+    ).toHaveTextContent(/^Opening$/);
     expect(container.textContent).not.toContain("didn't go through");
     expect(container.textContent).not.toContain("Done");
   });

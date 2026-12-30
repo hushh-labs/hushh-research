@@ -121,7 +121,7 @@ export function EntityCard({
         <span
           data-testid="one-voice-entity-name"
           className={cn(
-            "truncate text-[color:var(--app-label)]",
+            "break-words text-[color:var(--app-label)]",
             compact ? "text-[13px] font-medium" : "text-[15px] font-semibold",
           )}
         >
@@ -130,7 +130,7 @@ export function EntityCard({
         {label ? (
           <span
             data-testid="one-voice-entity-relationship"
-            className="truncate text-[12px] text-[color:var(--app-secondary-label)]"
+            className="break-words text-[12px] text-[color:var(--app-secondary-label)]"
           >
             {label}
           </span>

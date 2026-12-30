@@ -31,14 +31,14 @@ let css: string;
 const HALF_PX = 0.5;
 const STAGES = ["session", "vault", "phone", "setup", "workspace"] as const;
 const ALL_STAGES = ["session", "redirect", "reconnect", "vault", "phone", "setup", "workspace"] as const;
-const TITLE = "Opening Hussh…";
+const TITLE = "Opening Hussh";
 // The labels the old per-guard loaders painted (fixture LEGACY table).
 const LEGACY_LABELS: Record<(typeof STAGES)[number], string> = {
-  session: "Checking session...",
-  vault: "Checking vault...",
-  phone: "Checking phone requirement...",
+  session: "Checking session",
+  vault: "Checking vault",
+  phone: "Checking phone requirement",
   setup: "Checking setup...",
-  workspace: "Opening chat…",
+  workspace: "Opening chat",
 };
 // The native asset is the continuity reference, independently of runtime CSS.
 async function inkBounds(png: Buffer) {

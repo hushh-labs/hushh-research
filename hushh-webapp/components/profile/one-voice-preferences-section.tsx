@@ -175,6 +175,7 @@ export function OneVoicePreferencesSection({
         description={live.description}
         trailing={
           <Badge
+            role="status"
             variant={STATUS_BADGE_VARIANT[live.status]}
             data-testid="one-voice-live-status"
             data-status={live.status}

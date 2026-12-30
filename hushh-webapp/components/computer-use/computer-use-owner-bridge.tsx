@@ -64,7 +64,7 @@ export function ComputerUseOwnerBridge({ ownerId, getVaultOwnerToken }: { ownerI
     setPhase("starting");
     const operation = client.start({ requestId: terms.requestId, goal: terms.goal, allowedOrigins: [terms.origin] }, request.signal);
     morphyToast.promise(operation, {
-      loading: "Preparing the browser…", success: "Browser task created.",
+      loading: "Preparing the browser", success: "Browser task created.",
       error: "Couldn’t start the browser. Try again in a moment.",
     });
     try {
@@ -94,7 +94,7 @@ export function ComputerUseOwnerBridge({ ownerId, getVaultOwnerToken }: { ownerI
         <ShellActionSurface variant="pill" className="min-h-11" disabled={phase === "checking" || phase === "starting"}
           onClick={() => setPhase("closed")}>Close</ShellActionSurface>
       </div>
-      {phase === "checking" ? <p className="text-sm text-muted-foreground" role="status">Checking browser availability…</p>
+      {phase === "checking" ? <p className="text-sm text-muted-foreground" role="status">Checking browser availability</p>
         : phase === "unavailable" ? <p className="text-sm text-muted-foreground" role="status">Browser isn’t available on Agent One yet.</p>
         : <form onSubmit={(event) => { void start(event); }} className="space-y-[var(--app-form-section-gap)]">
           <div className="space-y-[var(--app-form-field-gap)]">

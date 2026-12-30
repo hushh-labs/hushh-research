@@ -241,6 +241,17 @@ export function DirectMessageEmojiPicker({
         collisionPadding={8}
         className={styles.content}
         aria-label="Emoji picker"
+        onFocusOutside={(event) => {
+          // A sibling DropdownMenu finishing its exit animation can fire
+          // onItemLeave -> content.focus(); never dismiss the freshly opened picker.
+          const target = event.target;
+          if (
+            target instanceof HTMLElement &&
+            target.closest('[data-slot="dropdown-menu-content"][data-state="closed"]')
+          ) {
+            event.preventDefault();
+          }
+        }}
         onOpenAutoFocus={(event) => {
           // Keep the first tap stable on phones: Search opens the keyboard
           // only when requested, rather than moving the grid on picker open.

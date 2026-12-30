@@ -234,7 +234,7 @@ GET https://host.example/.well-known/hussh
 \`\`\`
 POST {issuer}/hello
 { "version": "pchp/2026-07-12",
-  "requester": "...verifiable id...",
+  "requester": "...verifiable id",
   "scope": ["portfolio.read"],
   "purpose": "Prepare 2026 tax return" }
 \`\`\`

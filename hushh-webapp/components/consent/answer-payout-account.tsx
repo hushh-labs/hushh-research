@@ -47,7 +47,7 @@ function AnswerPayoutAccountView({ model }: { model: AnswerPayoutAccountModel })
   return (
     <div className="consent-presentation-surface space-y-1">
       <Button data-consent-role="compact-action" data-consent-quiet-action="true" type="button" variant="none" size="standard" disabled={!status.user || action.busy || hosted.hostedPending} onClick={manage}>
-        {action.busy || hosted.hostedPending ? "Checking payout setup…" : "Manage answer payouts"}
+        {action.busy || hosted.hostedPending ? "Checking payout setup" : "Manage answer payouts"}
       </Button>
       <HelperText as="p">
         Answer earnings deduct Hushh’s 3% fee and Stripe’s actual processing fee.

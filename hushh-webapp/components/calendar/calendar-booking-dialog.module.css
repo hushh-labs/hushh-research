@@ -17,15 +17,15 @@
 .timeGrid input::-webkit-datetime-edit { padding: 0; }
 .guestField, .titleField { display: grid; min-width: 0; gap: .3rem; }
 .accountIdentity { display: flex; align-items: center; gap: .5rem; min-width: 0; color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 13px); font-weight: 400; line-height: var(--profile-type-description-line, normal); }
-.accountIdentity > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accountIdentity > span:last-child { min-width: 0; white-space: normal; overflow-wrap: break-word; }
 .description { font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, normal); }
 .description summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-right: 12px; list-style: none; cursor: pointer; font-size: var(--type-form-label-size); line-height: var(--type-form-label-line); font-weight: var(--type-form-label-weight); }
 .description summary::-webkit-details-marker { display: none; }
 .description summary svg { flex: none; width: 16px; height: 16px; opacity: .6; transition: rotate var(--morphy-spring-default-duration) var(--morphy-spring-default-ease); }
 .description[open] summary svg { rotate: 180deg; }
-.descriptionInput { min-height: 44px; max-height: 10rem; field-sizing: content; resize: vertical; font-weight: 400; }
-.fields input.fixed { height: 44px; cursor: default; text-overflow: ellipsis; }
-.description textarea { margin-top: .2rem; field-sizing: fixed; min-height: 6rem; max-height: 10rem; resize: vertical; }
+.fields .descriptionInput { min-height: 44px; max-height: 10rem; field-sizing: content; resize: none; overflow-y: auto; border-radius: var(--app-input-radius, 14px); font-weight: 400; }
+.fields .fixed { min-height: 44px; field-sizing: content; resize: none; cursor: default; overflow-wrap: break-word; }
+.description textarea { margin-top: .2rem; field-sizing: fixed; min-height: 6rem; max-height: 10rem; resize: none; }
 .conflicts { font-size: var(--type-row-description-size); line-height: var(--type-row-description-line); font-weight: var(--type-row-description-weight); padding-left: 1.2rem; color: var(--app-destructive); overflow-wrap: anywhere; }
 .error { color: var(--app-destructive); font-size: var(--profile-type-description-size, 13px); line-height: var(--profile-type-description-line, 19px); }
 .alternatives { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-size: var(--profile-type-description-size, 13px); line-height: var(--profile-type-description-line, normal); }

@@ -19,6 +19,7 @@ import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activi
 import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useStepProgress } from "@/lib/progress/step-progress-context";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   resolveRegisteredTopShellTabValue,
@@ -37,12 +38,12 @@ import financeStyles from "@/components/finance/shared/finance-workspace.module.
 
 const portfolioLoading = (
   <div className="flex min-h-64 w-full items-center justify-center">
-    <HushhLoader variant="inline" label="Loading portfolio workspace..." />
+    <HushhLoader variant="inline" label="Loading portfolio" />
   </div>
 );
 const stocksLoading = (
   <div className="flex min-h-64 w-full items-center justify-center">
-    <HushhLoader variant="inline" label="Loading stocks workspace..." />
+    <HushhLoader variant="inline" label="Loading stocks" />
   </div>
 );
 
@@ -85,6 +86,13 @@ function ColdFinancePanel({ active, onReady, children }: {
   return active ? children : null;
 }
 
+/** A tab that already has something to show opens without the loading line. */
+function hasSavedCopy(owner: string | undefined, tab: PortfolioTab) {
+  return Boolean(owner && CacheService.getInstance().peek(
+    tab === "portfolio" ? CACHE_KEYS.PORTFOLIO_DATA(owner) : CACHE_KEYS.KAI_MARKET_HOME_BASELINE(owner, 7),
+  )?.data);
+}
+
 /** Canonical query-tabbed Finance workspace. */
 export function KaiMarketHubPage() {
   const { user, userId, loading: authLoading } = useAuth();
@@ -109,6 +117,7 @@ export function KaiMarketHubPage() {
       router.replace(`${ROUTES.KAI_PORTFOLIO_ANALYSIS}?focus=advisors`);
     }
   }, [rawRequestedTab, router]);
+  const [firstTab] = useState(activeTab);
   const [flowState, setFlowState] = useState<FlowState>(
     activeTab === "portfolio" ? "checking" : "dashboard",
   );
@@ -166,12 +175,12 @@ export function KaiMarketHubPage() {
   useEffect(() => {
     if (authLoading) return;
     if (!initialized) {
-      registerSteps(2);
+      if (!hasSavedCopy(user?.uid, firstTab)) registerSteps(2);
       setInitialized(true);
     }
     if (user) completeStep();
     return () => reset();
-  }, [authLoading, completeStep, initialized, registerSteps, reset, user]);
+  }, [firstTab, authLoading, completeStep, initialized, registerSteps, reset, user]);
 
   useEffect(() => {
     if (initialized && flowState !== "checking") completeStep();
@@ -239,8 +248,7 @@ export function KaiMarketHubPage() {
         onSelectionCommit={(value) => commitTab(value as PortfolioTab)}
         heightMode="active"
         holdHeightDuringTransition={false}
-        panelInset="none"
-        panelGap={0}
+        panelInset="page"
         viewportMinHeight="fill"
         className="mt-[var(--page-header-section-gap)]"
       >

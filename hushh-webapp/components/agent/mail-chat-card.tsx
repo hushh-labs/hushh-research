@@ -252,7 +252,7 @@ function MailBriefCard({
 
 const RECEIPT_SYNC_LABELS: Record<ReceiptSetupExperience["state"], string> = {
   sync_required: "Receipts aren't synced on this device yet.",
-  syncing: "Syncing receipts…",
+  syncing: "Syncing receipts",
   synced: "Receipts synced on this device.",
   sync_incomplete: "Receipt sync didn't finish on this device.",
 };

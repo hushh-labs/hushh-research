@@ -668,7 +668,7 @@ describe("A2uiConnectorSurfaceCard", () => {
     expect(
       container.querySelector('img[data-connector-brand="google_drive"]')?.getAttribute("src"),
     ).toBe("/icons/connectors/drive.svg");
-    expect(screen.getAllByText("Signing in…").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Signing in").length).toBeGreaterThanOrEqual(1);
 
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
     fireEvent.click(cancelBtn);

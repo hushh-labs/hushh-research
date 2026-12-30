@@ -84,8 +84,8 @@ export function HoldingMobileCard({
         className="min-h-0 w-full text-left outline-none transition-opacity hover:opacity-95 focus-visible:ring-2 focus-visible:ring-ring/60 rounded-lg p-0.5"
         aria-label={`Open holding details for ${holding.symbol}`}
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-[1_1_9rem] items-center gap-2">
             <SymbolAvatar
               symbol={holding.symbol}
               name={holding.name}
@@ -98,7 +98,7 @@ export function HoldingMobileCard({
             <div className="min-w-0">
               <p
                 className={cn(
-                  "app-card-title truncate uppercase text-foreground",
+                  "app-card-title break-words uppercase text-foreground",
                   holding.pendingDelete && "line-through"
                 )}
                 title={holding.symbol || "—"}
@@ -107,7 +107,7 @@ export function HoldingMobileCard({
               </p>
               <p
                 className={cn(
-                  "app-body-text truncate text-muted-foreground",
+                  "app-body-text break-words text-muted-foreground",
                   holding.pendingDelete && "line-through"
                 )}
                 title={holding.name || "Unnamed security"}
@@ -116,16 +116,16 @@ export function HoldingMobileCard({
               </p>
               <p
                 className={cn(
-                  "app-label-text mt-0.5 truncate text-muted-foreground",
+                  "app-label-text mt-0.5 text-muted-foreground",
                   holding.pendingDelete && "line-through"
                 )}
               >
-                {formatShares(holding.shares)} shares · avg {averagePriceText}
+                <span className="whitespace-nowrap">{formatShares(holding.shares)} shares</span> · <span className="whitespace-nowrap">avg {averagePriceText}</span>
               </p>
             </div>
           </div>
 
-          <div className="w-[8.9rem] shrink-0 text-right tabular-nums sm:w-[9.25rem]">
+          <div className="ml-auto shrink-0 text-right tabular-nums">
             <p
               className={cn(
                 "app-card-title text-foreground",
@@ -135,7 +135,7 @@ export function HoldingMobileCard({
               {formatSavedPortfolioMoney(holding.marketValue, holding.currency)}
             </p>
             <p className={cn("app-feature-point", gainLossTone, holding.pendingDelete && "line-through")}>
-              {formatSignedCurrency(holding.gainLossValue, holding.currency)}
+              <span className="whitespace-nowrap">{formatSignedCurrency(holding.gainLossValue, holding.currency)}</span>
               {holding.gainLossPct !== null ? ` · ${formatSignedPercent(holding.gainLossPct)}` : ""}
             </p>
           </div>

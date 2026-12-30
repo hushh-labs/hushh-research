@@ -492,7 +492,7 @@ export function AnswerRequestCard({
     <Button data-consent-role="compact-action" type="button" size="standard" variant="none"
       data-consent-quiet-action="true" className="w-full rounded-full border border-border/80"
       disabled={busy || refreshing} aria-busy={refreshing} onClick={refreshQuestion}>
-      {refreshing ? "Refreshing…" : "Refresh question"}
+      {refreshing ? "Refreshing" : "Refresh question"}
     </Button>
     {currentManualRefresh?.notice ? <HelperText role="status">{currentManualRefresh.notice}</HelperText> : null}
   </div>;
@@ -944,7 +944,7 @@ export function AnswerRequestCard({
                 ? "Answer prepared. They can pay once they see it."
               : state.requestStatus === "approved"
                 ? busy
-                  ? "Preparing answer…"
+                  ? "Preparing answer"
                   : prepareOutcome === "empty"
                     ? "Answer not present in their memory. They will not be charged."
                     : "Your device prepares the approved answer while your memory is unlocked."
@@ -959,7 +959,7 @@ export function AnswerRequestCard({
             onClick={() => void prepare()}
           >
             {busy
-              ? "Preparing answer…"
+              ? "Preparing answer"
               : state.requestStatus === "answering"
                 ? "Write answer"
                 : prepareOutcome === "failed"
@@ -998,7 +998,7 @@ export function AnswerRequestCard({
                   void run((token) => AnswerRequestService.revoke(token, requestId));
                 }}
               >
-                {busy ? "Revoking…" : "Revoke & dispose"}
+                {busy ? "Revoking" : "Revoke & dispose"}
               </Button>
             </div>
           </div>
@@ -1159,7 +1159,7 @@ export function AnswerRequestCard({
                     disabled={busy}
                     maxLength={280}
                     aria-label="Optional counter-offer note"
-                    placeholder="Optional note..."
+                    placeholder="Optional note"
                     data-testid="requester-counter-note-input"
                     className="h-10 min-w-[160px] flex-1 rounded-full border border-border/70 bg-background px-3.5 text-[16px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring sm:h-9 sm:text-[13px]"
                   />
@@ -1293,7 +1293,7 @@ export function AnswerRequestCard({
                       }
                     >
                       {busy
-                        ? "Settling…"
+                        ? "Settling"
                         : `Pay with ${escrowQuote.amountCoins.toLocaleString()} hussh Coins`}
                     </Button>
                     <Button
@@ -1306,7 +1306,7 @@ export function AnswerRequestCard({
                       disabled={busy}
                       onClick={() => void openCheckout()}
                     >
-                      {busy ? "Opening…" : `Pay with card (${money(payment.amountCents)})`}
+                      {busy ? "Opening" : `Pay with card (${money(payment.amountCents)})`}
                     </Button>
                   </div>
                 ) : (
@@ -1320,7 +1320,7 @@ export function AnswerRequestCard({
                     disabled={busy}
                     onClick={() => void openCheckout()}
                   >
-                    {busy ? "Opening…" : `Pay ${money(payment.amountCents)}`}
+                    {busy ? "Opening" : `Pay ${money(payment.amountCents)}`}
                   </Button>
                 )}
               </>
@@ -1465,7 +1465,7 @@ export function AnswerRequestCard({
                         {savedToFiles
                           ? "Saved to Files"
                           : savingToFiles
-                            ? "Saving…"
+                            ? "Saving"
                             : "Save to Files"}
                       </Button>
                       <Button
@@ -1530,7 +1530,7 @@ export function AnswerRequestCard({
                 }
               }}
             >
-              {busy ? "Opening…" : "Open answer"}
+              {busy ? "Opening" : "Open answer"}
             </Button>
           )
         ) : null}
@@ -1598,7 +1598,7 @@ export function AnswerRequestCard({
                 })
               }
             >
-              {busy ? "Cancelling…" : "Cancel request"}
+              {busy ? "Cancelling" : "Cancel request"}
             </Button>
             {messagesLane ? refreshControl : <Button
               data-consent-role="compact-action"

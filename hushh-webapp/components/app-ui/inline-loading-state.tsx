@@ -9,7 +9,7 @@ interface InlineLoadingStateProps {
 }
 
 export function InlineLoadingState({
-  label = "Loading…",
+  label = "Loading",
   className,
   iconClassName,
 }: InlineLoadingStateProps) {

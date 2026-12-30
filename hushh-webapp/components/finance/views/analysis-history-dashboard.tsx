@@ -7,6 +7,7 @@ import {
   Loader2,
 } from "@/components/icons";
 import { Icon } from "@hushh/morphy/ui";
+import { useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { Badge } from "@/components/ui/badge";
 // Search is provided globally via Kai layout (bottom bar)
 import {
@@ -385,7 +386,7 @@ function DebateInputsCard({
       <SurfaceCardContent className="space-y-3 px-4 pb-4">
         {loading ? (
           <SurfaceInset className="border-dashed p-3 text-sm text-muted-foreground">
-            Loading debate context from vault...
+            Loading debate context from vault
           </SurfaceInset>
         ) : !hasPortfolio ? (
           <SurfaceInset className="border-dashed p-3 text-sm text-muted-foreground">
@@ -496,7 +497,9 @@ export function AnalysisHistoryDashboard({
   const [debateSnapshotLoading, setDebateSnapshotLoading] = useState(true);
 
   const [historyMap, setHistoryMap] = useState<AnalysisHistoryMap>({});
-  const entries = useMemo(() => processHistory(historyMap), [historyMap]);
+  const [historyReady, setHistoryReady] = useState(false);
+  const shownHistory = useUnlockedDisplay(vaultKey ? userId : null, "analysis-history", historyReady ? historyMap : null);
+  const entries = useMemo(() => processHistory(shownHistory ?? historyMap), [shownHistory, historyMap]);
   const historyRequest = useRef(0);
   const [pendingDelete, setPendingDelete] = useState<AnalysisHistoryEntry | null>(null);
   const [deleteInFlight, setDeleteInFlight] = useState(false);
@@ -510,7 +513,7 @@ export function AnalysisHistoryDashboard({
     if (showLoader) setLoading(true);
     try {
       const history = await KaiHistoryService.getAllHistory({ userId, vaultKey, vaultOwnerToken });
-      if (request === historyRequest.current) setHistoryMap(history);
+      if (request === historyRequest.current) { setHistoryMap(history); setHistoryReady(true); }
     } finally {
       if (request === historyRequest.current) setLoading(false);
     }
@@ -616,6 +619,7 @@ export function AnalysisHistoryDashboard({
   useEffect(() => {
     if (!userId || !vaultKey) {
       setHistoryMap({});
+      setHistoryReady(false);
       setLoading(false);
       setDebateSnapshotLoading(false);
       return;
@@ -644,12 +648,12 @@ export function AnalysisHistoryDashboard({
   }, [entries]);
 
   // ----- Loading state -----
-  if (loading) {
+  if (loading && !shownHistory) {
     return (
       <div className="w-full">
         <SurfaceCard className="overflow-hidden">
           <SurfaceCardContent className="flex items-center justify-center p-4">
-            <HushhLoader variant="inline" label="Loading analysis history…" />
+            <HushhLoader variant="inline" label="Loading analysis history" />
           </SurfaceCardContent>
         </SurfaceCard>
       </div>
@@ -712,7 +716,7 @@ export function AnalysisHistoryDashboard({
               {deleteInFlight ? (
                 <span className="inline-flex items-center gap-2">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Deleting...
+                  Deleting
                 </span>
               ) : (
                 "Delete"

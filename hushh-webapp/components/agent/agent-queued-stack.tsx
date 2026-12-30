@@ -62,18 +62,18 @@ export function AgentQueuedStack({
       >
         <span className="tabular-nums">{prompts.length} queued</span>
         {sendingImmediately && !deliveryUnconfirmed ? (
-          <span className="min-w-0 truncate text-[color:var(--app-accent)]">
-            {prompts.length > 1 || hasComposerDraft ? "Sending together now…" : "Sending now…"}
+          <span className="min-w-0 break-words text-[color:var(--app-accent)]">
+            {prompts.length > 1 || hasComposerDraft ? "Sending together now" : "Sending now"}
           </span>
         ) : warmingUp && !deliveryUnconfirmed ? (
           <span
             data-testid="agent-chat-queue-warming-status"
-            className="min-w-0 truncate text-foreground/80"
+            className="min-w-0 break-words text-foreground/80"
           >
             Waking One · Sends automatically when ready
           </span>
         ) : (
-          <span className="min-w-0 truncate">
+          <span className="min-w-0 break-words">
             {deliveryUnconfirmed
               ? "Checking delivery before another message is sent"
               : joining ? "Reading next" : "Sends when this reply ends"}
@@ -121,7 +121,7 @@ export function AgentQueuedStack({
               ) : (
                 <span
                   data-testid="agent-chat-queued-text"
-                  className="min-w-0 flex-1 truncate text-[14px] leading-5 text-foreground"
+                  className="min-w-0 flex-1 break-words text-[14px] leading-5 text-foreground"
                 >
                   {label}
                 </span>

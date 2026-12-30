@@ -1369,7 +1369,7 @@ export function ConsentNotificationProvider({
             persisted,
           );
           console.info(
-            "[NotificationProvider] Revalidating FCM delivery state after restore...",
+            "[NotificationProvider] Revalidating FCM delivery state after restore",
           );
         }
       }

@@ -2,12 +2,16 @@
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { NativeMailLayer, useNativeMailPaneActive, type MailNativeSection } from "./native-mail-workspace";
 
+import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { forgetUnlockedDisplay, keepUnlockedDisplay, peekUnlockedDisplay } from "@/lib/cache/use-sealed-display";
+import { accessEnded } from "@/lib/goals/planning-display";
 import { withDeadline } from "@/lib/utils/with-deadline";
 import mailStyles from "./mail-workspace.module.css";
 
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -276,7 +280,7 @@ function ReceiptResolveAction({
         {resolving ? (
           <>
             <Loader2 aria-hidden="true" className="mr-2 size-4 animate-spin" />
-            Checking details…
+            Checking details
           </>
         ) : error ? (
           "Try again"
@@ -481,6 +485,8 @@ export function GmailRecentReceipts({
     GmailReceiptSourceEvidence[]
   >([]);
   const [detailLoading, setDetailLoading] = useState(false);
+  // False while the last answer stands in for the current one. Changes wait for the current one.
+  const [detailCurrent, setDetailCurrent] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [liveUnavailable, setLiveUnavailable] = useState<string | null>(null);
   const [detailAttempt, setDetailAttempt] = useState(0);
@@ -827,7 +833,8 @@ export function GmailRecentReceipts({
     if (displayPage > pageCount) setDisplayPage(pageCount);
   }, [displayPage, pageCount]);
 
-  useEffect(() => {
+  // Before paint, so a receipt opened before never shows a frame without its details.
+  useLayoutEffect(() => {
     if (!selectedReceiptKey || !selectedReceiptAvailable) {
       setReceiptDetail(null);
       setEmailExcerpt(null);
@@ -839,36 +846,38 @@ export function GmailRecentReceipts({
     }
 
     const controller = new AbortController();
-    setReceiptDetail(null);
-    setEmailExcerpt(null);
-    setSourceEvidence([]);
+    const owner = snapshotValidatedAuthSessionOwner()?.userId;
+    const copyKey = `receipt-detail:${accountKey}:${selectedReceiptKey}`;
+    type Detail = Awaited<ReturnType<typeof loadReceiptDetail>>;
+    const show = (detail: Detail | null) => {
+      setReceiptDetail(detail?.item ?? null);
+      setLiveUnavailable(detail?.live_unavailable ?? null);
+      setSourceEvidence(detail?.source_evidence || []);
+      // Only email provenance may be labelled Email preview. A useful detail
+      // can come from an attached invoice and remains in the structured rows.
+      const excerpt = detail?.email_excerpt?.text?.trim() ? detail.email_excerpt : null;
+      const text = excerpt?.text ?? detail?.item.cleaned_preview;
+      setEmailExcerpt(text ? { label: excerpt?.label || "Email preview", text } : null);
+    };
+    const saved = peekUnlockedDisplay<Detail>(owner, copyKey);
+    show(saved);
+    setDetailCurrent(false);
     setDetailError(null);
-    setLiveUnavailable(null);
-    setDetailLoading(true);
+    setDetailLoading(!saved);
     void withDeadline(loadReceiptDetail(selectedReceiptKey, controller.signal), Date.now() + 30_000)
       .then((detail) => {
         if (controller.signal.aborted) return;
-        setReceiptDetail(detail.item);
-        setLiveUnavailable(detail.live_unavailable ?? null);
+        show(detail);
+        setDetailCurrent(true);
+        if (!detail.live_unavailable) keepUnlockedDisplay(owner, copyKey, detail);
         onReceiptDetailLoaded?.(detail.item);
-        const excerpt = detail.email_excerpt;
-        setSourceEvidence(detail.source_evidence || []);
-        // Only email provenance may be labelled Email preview. A useful detail
-        // can come from an attached invoice and remains in the structured rows.
-        const availablePassage = detail.item.cleaned_preview;
-        setEmailExcerpt(
-          excerpt?.text?.trim()
-            ? {
-                label: excerpt.label || "Email preview",
-                text: excerpt.text,
-              }
-            : availablePassage
-              ? { label: "Email preview", text: availablePassage }
-              : null,
-        );
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
+        if (accessEnded(error)) {
+          forgetUnlockedDisplay(owner, copyKey);
+          show(null);
+        }
         setDetailError(
           error instanceof Error && error.name === "TimeoutError"
             ? "Opening the original receipt took too long."
@@ -885,6 +894,7 @@ export function GmailRecentReceipts({
 
     return () => controller.abort();
   }, [
+    accountKey,
     detailAttempt,
     loadReceiptDetail,
     onReceiptDetailLoaded,
@@ -1157,7 +1167,7 @@ export function GmailRecentReceipts({
         ) : null}
         {(detailLoading || (selectedReceiptAvailable && !receiptDetail && !detailError)) ? (
           <p className="text-[12px] leading-[18px] text-muted-foreground" role="status">
-            Opening the original receipt…
+            Opening the original receipt
           </p>
         ) : null}
         {detailError ? (
@@ -1216,7 +1226,7 @@ export function GmailRecentReceipts({
                   <dd className="min-w-0 text-right">
                     <button
                       type="button"
-                      disabled={categoryPending}
+                      disabled={categoryPending || !detailCurrent}
                       data-testid="receipt-category-edit-trigger"
                       onClick={() => {
                         setCategorySaveError(null);
@@ -1224,7 +1234,7 @@ export function GmailRecentReceipts({
                       }}
                       className={`${mailStyles.rowName} inline-flex min-h-11 min-w-0 max-w-full items-center justify-end gap-1 rounded-full px-2 py-1 text-right text-foreground transition-colors hover:bg-foreground/[0.06]`}
                     >
-                      <span className="min-w-0 truncate [unicode-bidi:isolate]">
+                      <span className="min-w-0 break-words [unicode-bidi:isolate]">
                         {selectedRow?.category === "Other"
                           ? "Uncategorized"
                           : selectedRow?.category || (receiptDetail.category === "Other" ? "Uncategorized" : receiptDetail.category) || "Uncategorized"}
@@ -1290,10 +1300,10 @@ export function GmailRecentReceipts({
                 <ul className="divide-y divide-border/60">
                   {detailLineItems.map((lineItem, index) => (
                     <li
-                      className="flex items-baseline justify-between gap-3 py-2 text-[12px] leading-[18px] first:pt-0 last:pb-0"
+                      className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2 text-[12px] leading-[18px] first:pt-0 last:pb-0"
                       key={`${lineItem.description}:${index}`}
                     >
-                      <span className="min-w-0 break-words text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]">
+                      <span className="min-w-0 flex-[1_1_9rem] break-words text-foreground [unicode-bidi:isolate]">
                         {formatReceiptPassage(lineItem.description)}
                         {lineItem.quantity && lineItem.quantity !== 1 ? (
                           <span className="ml-1.5 text-xs text-muted-foreground">
@@ -1302,7 +1312,7 @@ export function GmailRecentReceipts({
                         ) : null}
                       </span>
                       {lineItem.amount_decimal ? (
-                        <span className="shrink-0 tabular-nums text-muted-foreground">
+                        <span className="ms-auto shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">
                           {receiptDetail.currency
                             ? formatReceiptAmount(
                                 receiptDetail.currency,
@@ -1338,7 +1348,7 @@ export function GmailRecentReceipts({
                         </span>
                       </div>
                       {event.detail || event.subject ? (
-                        <p className={`${mailStyles.support} line-clamp-2 break-words text-muted-foreground`}>
+                        <p className={`${mailStyles.support} break-words text-muted-foreground`}>
                           {formatReceiptPassage(event.detail || event.subject || "")}
                         </p>
                       ) : null}
@@ -1491,9 +1501,9 @@ function ReceiptDetailRow({
   if (!normalizedValue) return null;
 
   return (
-    <div className="grid grid-cols-[minmax(0,0.36fr)_minmax(0,0.64fr)] gap-3 py-3">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-3">
       <dt className={`${mailStyles.support} text-muted-foreground`}>{label}</dt>
-      <dd className={`min-w-0 break-words text-right text-[12px] leading-[18px] font-[550] text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]`}>
+      <dd className="ms-auto min-w-0 max-w-full break-words text-right text-[12px] leading-[18px] font-[550] text-foreground [unicode-bidi:isolate]">
         {normalizedValue}
       </dd>
     </div>

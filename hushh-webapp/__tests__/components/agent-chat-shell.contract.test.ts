@@ -385,7 +385,7 @@ describe("private-agent chat shell contract", () => {
     const workspace = read("components/agent/agent-chat-workspace.tsx");
 
     expect(workspace).toMatch(
-      /:\s*!hasStartedConversation\s*&&\s*!voiceActive\s*\?/,
+      /:\s*!hasStartedConversation\s*&&\s*!voiceActive\s*&&\s*!memoryEditHere\s*\?/,
     );
     // The two facts that made them collide, so this reads as a real constraint
     // rather than a copy of the line above: the card is a bottom overlay, and

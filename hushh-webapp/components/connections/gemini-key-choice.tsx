@@ -254,7 +254,7 @@ export function GeminiKeyChoice({
             {credentialValidation.status === "checking" ? (
               <span className="inline-flex items-center gap-1.5">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                Checking key access and available quota…
+                Checking key access and available quota
               </span>
             ) : credentialValidation.status === "ready" ? (
               <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">

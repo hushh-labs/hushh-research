@@ -501,7 +501,7 @@ export function ProfileResearchCard(props: Props) {
           !embedded) && (
           <HelperText>
             {phase === "loading"
-              ? "Reading your pages…"
+              ? "Reading your pages"
               : phase === "failed"
                 ? "Personal World Model is unavailable right now."
                 : phase === "saved"
@@ -560,8 +560,8 @@ export function ProfileResearchCard(props: Props) {
         {busy && (
           <HelperText role="status">
             {phase === "preparing"
-              ? "Preparing selected details…"
-              : "Saving…"}
+              ? "Preparing selected details"
+              : "Saving"}
           </HelperText>
         )}
         {saveStarted && !busy && (
@@ -606,7 +606,7 @@ export function ProfileResearchCard(props: Props) {
                   disabled={busy || !report || !selected.size}
                 >
                   {busy
-                    ? "Saving…"
+                    ? "Saving"
                     : saveStarted
                       ? "Retry save"
                       : worldModel

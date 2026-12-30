@@ -380,7 +380,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     </div>
     {dates ? <div className="grid grid-cols-2 gap-3 text-sm"><label>From<Input type="date" value={from} onChange={event => setFrom(event.target.value)}/></label><label>Through<Input type="date" min={from || undefined} value={through} onChange={event => setThrough(event.target.value)}/></label></div> : null}
     {failed ? <Button variant="ghost" className="min-h-11 px-3" onClick={submitCurrent}>Retry search</Button> : null}
-    {busy ? <p role="status" className="text-xs text-muted-foreground">Searching…</p> : null}
+    {busy ? <p role="status" className="text-xs text-muted-foreground">Searching</p> : null}
     {suggestion ? <Button variant="ghost" className="min-h-11 px-3" onClick={() => changeQuery(suggestion)}>Search “{suggestion}”</Button> : null}
     {visibleHit ? <section aria-label="Top Hit"><p className="px-2 text-xs text-muted-foreground">Top Hit</p><SettingsGroup separatorInset shellClassName="overflow-hidden rounded-[var(--settings-group-radius)]">
       {activityHit ? <FeedRow item={activityHit} unread={false} openable onOpen={openResult}/> : visibleHit.kind !== "activity" ? <Button variant="ghost" className="h-auto min-h-14 w-full justify-start rounded-[var(--settings-group-radius)] px-4 text-left" onClick={() => navigate(visibleHit.href)}>{visibleHit.label}</Button> : null}

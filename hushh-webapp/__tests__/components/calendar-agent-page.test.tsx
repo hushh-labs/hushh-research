@@ -598,7 +598,7 @@ describe("CalendarAgentPage", () => {
     let resolveStatus!: (value: unknown) => void;
     mocks.status.mockImplementationOnce(() => new Promise((resolve) => { resolveStatus = resolve; }));
     render(<CalendarAgentPage journeyVariant={journeyVariant} />);
-    expect(screen.getByRole("status").textContent).toBe("Checking Calendar connection…");
+    expect(screen.getByRole("status").textContent).toBe("Checking Calendar connection");
     expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect your calendar" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Connect Google Calendar" })).toBeNull();
@@ -626,7 +626,7 @@ describe("CalendarAgentPage", () => {
     mocks.status.mockImplementationOnce(() => new Promise((resolve) => { resolveStatus = resolve; }));
     render(<CalendarAgentPage journeyVariant="workspace" />);
     const check = screen.getByRole("status");
-    expect(check.textContent).toBe("Checking Calendar connection…");
+    expect(check.textContent).toBe("Checking Calendar connection");
     expect(check.querySelector(".animate-spin")).toBeNull();
     expect(check.querySelector(".sr-only")).not.toBeNull();
     await waitFor(() => expect(mocks.status).toHaveBeenCalledOnce());
@@ -639,7 +639,7 @@ describe("CalendarAgentPage", () => {
     mocks.authLoading = authLoading;
     render(<CalendarAgentPage />);
     if (authLoading) {
-      expect(screen.getByRole("status").textContent).toBe("Checking Calendar connection…");
+      expect(screen.getByRole("status").textContent).toBe("Checking Calendar connection");
       expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();
       expect(screen.queryByRole("button", { name: "Connect your calendar" })).toBeNull();
     } else {
@@ -656,7 +656,7 @@ describe("CalendarAgentPage", () => {
   it("waits neutrally while an OAuth callback saves the connection", async () => {
     const view = render(<CalendarAgentPage connectionPending />);
     expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();
-    expect(screen.getByRole("status").textContent).toBe("Finishing Calendar connection…");
+    expect(screen.getByRole("status").textContent).toBe("Finishing Calendar connection");
     expect(screen.queryByRole("button", { name: "Connect your calendar" })).toBeNull();
     expect(mocks.status).not.toHaveBeenCalled();
     mocks.status.mockResolvedValue({ configured: true, connected: false, status: "disconnected", scope_csv: "" });
@@ -690,14 +690,14 @@ describe("CalendarAgentPage", () => {
     expect(screen.getByTestId("native-route-calendar")).toHaveAttribute("data-native-data-state", "error");
     expect(screen.getByTestId("native-route-calendar")).toHaveAttribute("data-native-error-code", "calendar_status_unavailable");
     expect(screen.getByText("Calendar connection couldn’t load. Try again.")).toBeTruthy();
-    expect(screen.queryByText("Checking Calendar connection…")).toBeNull();
+    expect(screen.queryByText("Checking Calendar connection")).toBeNull();
     expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();
     let resolveStatus!: (value: unknown) => void;
     mocks.status.mockImplementationOnce(() => new Promise(resolve => { resolveStatus = resolve; }));
     fireEvent.click(retry);
     expect(screen.getByTestId("native-route-calendar")).toHaveAttribute("data-native-data-state", "loading");
     expect(screen.getByTestId("native-route-calendar")).toHaveAttribute("data-native-error-code", "");
-    expect(screen.getByRole("status").textContent).toBe("Checking Calendar connection…");
+    expect(screen.getByRole("status").textContent).toBe("Checking Calendar connection");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(2));
     await act(async () => resolveStatus({ configured: true, connected: true, status: "connected", access_level: "read", scope_csv: "" }));
@@ -1125,7 +1125,7 @@ describe("CalendarAgentPage", () => {
     expect(screen.queryByText("old@example.com")).toBeNull();
     expect(screen.queryByText("Connected")).toBeNull();
     expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();
-    expect(screen.getByRole("status").textContent).toBe("Checking Calendar connection…");
+    expect(screen.getByRole("status").textContent).toBe("Checking Calendar connection");
     expect(screen.queryByRole("button", { name: "Connect your calendar" })).toBeNull();
     await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(2));
     await act(async () => finish({ configured: true, connected: false, status: "disconnected", scope_csv: "" }));
@@ -1143,7 +1143,7 @@ describe("CalendarAgentPage", () => {
     view.rerender(<CalendarAgentPage />);
     await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(2));
     await act(async () => rejectOld(new Error("Old request failed")));
-    expect(screen.getByRole("status").textContent).toBe("Checking Calendar connection…");
+    expect(screen.getByRole("status").textContent).toBe("Checking Calendar connection");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();
     await act(async () => resolveNew({ configured: true, connected: true, status: "connected", access_level: "read", scope_csv: "" }));

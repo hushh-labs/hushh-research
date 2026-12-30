@@ -17,8 +17,11 @@ vi.mock("@capacitor/app", () => ({ App: {
   addListener: async (_name: string, back: typeof native.back) => { native.back = back; return { remove: native.remove }; },
   minimizeApp: native.minimize,
 } }));
-const stage = vi.hoisted(() => ({ begin: vi.fn() }));
-vi.mock("@/lib/navigation/back-stage", () => ({ beginBackDrag: stage.begin }));
+const stage = vi.hoisted(() => ({ begin: vi.fn(), draggable: vi.fn(() => false) }));
+vi.mock("@/lib/navigation/back-stage", () => ({
+  beginBackDrag: stage.begin,
+  hasDraggableBackLayer: stage.draggable,
+}));
 vi.mock("@/lib/utils/browser-navigation", () => ({ requestInternalAppNavigation: vi.fn() }));
 
 function mountDialog(id: string, state = "open", role = "dialog") {
@@ -203,6 +206,30 @@ describe("android back gesture that follows the finger", () => {
     expect(stage.begin).not.toHaveBeenCalled();
     expect(back).toHaveBeenCalledOnce();
     expect(requestInternalAppNavigation).not.toHaveBeenCalled();
+  });
+
+  it("drags a single-pane conversation back layer and unwinds it on commit", () => {
+    window.history.replaceState(null, "", "/one/messages");
+    const back = vi.fn(() => true);
+    const release = registerBackLayer({ pathname: "/one/messages", depth: 1, back });
+    stage.draggable.mockReturnValue(true);
+    const drag = newDrag();
+    try {
+      send("start");
+      send("progress", 0.45);
+      send("commit", 0.45);
+      expect(stage.begin).toHaveBeenCalledOnce();
+      expect(drag.move).toHaveBeenCalled();
+      expect(drag.commit).toHaveBeenCalledOnce();
+      expect(back).not.toHaveBeenCalled();
+      const [, navigate] = drag.commit.mock.calls[0]!;
+      expect(navigate()).toBe(true);
+      expect(back).toHaveBeenCalledOnce();
+      expect(requestInternalAppNavigation).not.toHaveBeenCalled();
+    } finally {
+      stage.draggable.mockReturnValue(false);
+      release();
+    }
   });
 
   it("gives Back to a sheet that opened during the pull, and puts the page back", () => {

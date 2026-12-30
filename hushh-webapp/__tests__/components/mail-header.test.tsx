@@ -76,10 +76,10 @@ describe("the mailbox menu", () => {
     await waitFor(() => expect(screen.getByTestId("mail-account-chip")).toHaveFocus());
   });
 
-  it("shortens a long address before the @ and says all of it", () => {
-    render(<MailAddress email="maximiliana.featherstonehaugh@northfold.example.com" />);
-    expect(screen.getByText("@northfold.example.com")).toBeInTheDocument();
-    expect(screen.getByTitle("maximiliana.featherstonehaugh@northfold.example.com")).toBeInTheDocument();
+  it("shows the full mailbox address, including the domain", () => {
+    const address = "long.mailbox.name.for.display@northfold.example.com";
+    render(<MailAddress email={address} />);
+    expect(screen.getByTitle(address)).toHaveTextContent(address);
   });
 
   it("names the mailboxes that are on, and says how many once they do not fit", () => {

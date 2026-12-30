@@ -421,7 +421,7 @@ describe("the mailbox check and the draft for a task run together", () => {
     const slow = pending<Awaited<ReturnType<typeof mail.draft>>>();
     mail.draft.mockReturnValueOnce(slow.promise);
     fireEvent.click(await screen.findByRole("button", { name: "Ask about the payment term" }));
-    await screen.findByText("Preparing your draft…");
+    await screen.findByText("Preparing your draft");
     const writer = mail.draft.mock.calls[0]![3];
     fireEvent.click(screen.getByRole("button", { name: "Close detail panel" }));
     await waitFor(() => expect(writer.aborted).toBe(true));

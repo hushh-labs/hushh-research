@@ -127,7 +127,7 @@ function PortfolioPicker({ userId, vaultKey, vaultOwnerToken, epoch, deleting }:
     }
   }
 
-  if (sources.isLoading && !saving) return <p role="status" className="ui-text-row-description">Loading portfolios…</p>;
+  if (sources.isLoading && !saving) return <p role="status" className="ui-text-row-description">Loading portfolios</p>;
   if (sources.error) return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <p role="status" className="ui-text-row-description">{sources.error}</p>
@@ -149,7 +149,7 @@ function PortfolioPicker({ userId, vaultKey, vaultOwnerToken, epoch, deleting }:
           </p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="standard" variant="destructive" disabled={saving} onClick={() => void applySelection()}>
-              {saving ? "Deleting…" : "Delete statement"}
+              {saving ? "Deleting" : "Delete statement"}
             </Button>
             <Button type="button" size="standard" variant="plain" disabled={saving} onClick={() => setReview(null)}>Cancel</Button>
           </div>
@@ -171,7 +171,7 @@ function PortfolioPicker({ userId, vaultKey, vaultOwnerToken, epoch, deleting }:
           />
           <Button type="button" size="standard" variant="blue" onClick={() => void applySelection()}
             disabled={saving || !choice || !sources.canChangePortfolioSource}>
-            {deleting ? (saving ? "Opening review…" : "Review deletion") : (saving ? "Switching…" : "Use portfolio")}
+            {deleting ? (saving ? "Opening review" : "Review deletion") : (saving ? "Switching" : "Use portfolio")}
           </Button>
         </div>
       ) : <p className="ui-text-row-description">{deleting ? "No saved statements are available." : "No other saved portfolios are available."}</p>}

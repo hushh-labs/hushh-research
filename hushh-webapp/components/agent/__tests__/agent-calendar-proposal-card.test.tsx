@@ -239,7 +239,7 @@ describe("AgentCalendarProposalCard", () => {
       />,
     );
 
-    expect(screen.getByText("Working…")).toBeTruthy();
+    expect(screen.getByText("Working")).toBeTruthy();
   });
 
   it("tags its bottom CTA action row with data-chat-latest-controls for settled-turn reveal and Jump to latest", () => {

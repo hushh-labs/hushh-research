@@ -8,6 +8,7 @@ import { gmailWorkspaceTab, gmailWorkspaceView, MailPlaces, type GmailWorkspace 
 import { expectMailPlace, openMailMenu } from "@/__tests__/utils/mail-places";
 import { MailControls, MailTabs } from "@/components/gmail/mail-sections";
 import { useMailWorkspacePlace } from "@/components/gmail/use-mail-workspace-place";
+import { setTopShellTabSwipeState } from "@/lib/navigation/top-shell-tab-swipe-progress";
 import { hasBackLayer, unwindBackLayer } from "@/lib/navigation/back-layers";
 
 describe("Gmail workspace navigation", () => {
@@ -52,7 +53,7 @@ describe("Gmail workspace navigation", () => {
   });
 
   it("keeps the Overview and Follow-ups mounted as one panel, and hides it over the lists", () => {
-    const at = (value: GmailWorkspace) => <MailPlaces value={value} mail={<p>Lists</p>}><input aria-label="Synthetic note" defaultValue="Kept" /></MailPlaces>;
+    const at = (value: GmailWorkspace) => <MailPlaces value={value} onPlace={() => {}} copies="owner" mail={<p>Lists</p>}><input aria-label="Synthetic note" defaultValue="Kept" /></MailPlaces>;
     const { rerender } = render(at("overview"));
     const note = screen.getByRole("textbox", { name: "Synthetic note" });
     fireEvent.change(note, { target: { value: "Edited" } });
@@ -64,6 +65,26 @@ describe("Gmail workspace navigation", () => {
     rerender(at("overview"));
     expect(screen.getByRole("textbox", { name: "Synthetic note" })).toBe(note);
     expect(note).toHaveValue("Edited");
+  });
+
+  // Mail on screen after a lock or a change of mailbox would show one owner's mail to another.
+  it("shows a still copy of the page being left only while pages move, and only for the same owner", () => {
+    const at = (value: GmailWorkspace, owner: string | null) => <MailPlaces value={value} onPlace={() => {}} copies={owner} mail={value === "inbox" ? <p id="row">Lease from Asha</p> : null}><p>Checks</p></MailPlaces>;
+    const { rerender } = render(at("inbox", "owner"));
+    const move = (moving: boolean) => act(() => setTopShellTabSwipeState("gmail-workspace", 1, moving));
+    move(true);
+    rerender(at("overview", "owner"));
+    expect(screen.getAllByText("Lease from Asha")).toHaveLength(1);
+    expect(document.getElementById("row")).toBeNull();
+    move(false);
+    expect(screen.queryByText("Lease from Asha")).toBeNull();
+    move(true);
+    expect(screen.getByText("Lease from Asha").closest("[inert]")).not.toBeNull();
+    rerender(at("overview", null));
+    expect(screen.queryByText("Lease from Asha")).toBeNull();
+    rerender(at("overview", "owner"));
+    expect(screen.queryByText("Lease from Asha")).toBeNull();
+    move(false);
   });
 });
 

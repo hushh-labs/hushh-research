@@ -416,4 +416,64 @@ describe("SecretItemsPanel", () => {
     fireEvent.click(copy);
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(VALUE));
   });
+
+  it("pages more than 20 saved secrets through LongListEnd", () => {
+    const manyItems: SecretPanelItem[] = Array.from({ length: 35 }, (_, index) => ({
+      id: `sec_${String(index + 1).padStart(16, "0")}`,
+      label: `Secret ${index + 1}`,
+      kindLabel: "API key",
+      offer: null,
+      filedLabel: null,
+    }));
+    const summaries = manyItems.map((item) => ({ id: item.id, kind: "api_key" as const }));
+    panel({
+      items: manyItems,
+      vault: {
+        summaries,
+        busyId: null,
+        onEdit: vi.fn(),
+        onUpdate: vi.fn(),
+        testId: "vault-keys-governance-group",
+        emptyLabel: "No keys",
+      },
+    });
+
+    expect(screen.getAllByTestId("secret-row")).toHaveLength(20);
+    expect(screen.getByTestId("long-list-end")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(screen.getAllByTestId("secret-row")).toHaveLength(35);
+    expect(screen.queryByTestId("long-list-end")).toBeNull();
+  });
+
+  it("pages more than 20 website logins through LongListEnd without breaking search", async () => {
+    revealFixture.uid = "fixture-a";
+    revealFixture.key = "fixture-key-a";
+    revealFixture.authorized = true;
+    revealFixture.privacy = undefined;
+    publishValidatedAuthSessionOwner(revealFixture.uid);
+    const logins = Array.from({ length: 35 }, (_, index) => ({
+      id: `sec_login_${String(index + 1).padStart(8, "0")}`,
+      label: `Portal ${String(index + 1).padStart(2, "0")}`,
+      boundOrigins: [`https://portal-${index + 1}.example.com`],
+      staySignedInEnabled: false,
+      revision: 1,
+      updatedAt: "2026-11-26",
+    }));
+    credentialFixture.list.mockResolvedValue(logins);
+
+    const view = render(<WebsiteLoginsWorkspace />);
+    await act(async () => {});
+
+    expect(screen.getAllByRole("button", { name: /^Actions for Portal / })).toHaveLength(20);
+    expect(screen.getByTestId("long-list-end")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(screen.getAllByRole("button", { name: /^Actions for Portal / })).toHaveLength(35);
+    expect(screen.queryByTestId("long-list-end")).toBeNull();
+
+    // Search filters against the full list, including rows beyond page 1.
+    view.rerender(<WebsiteLoginsWorkspace searchQuery="Portal 35" />);
+    expect(screen.getAllByRole("button", { name: /^Actions for Portal / })).toHaveLength(1);
+    expect(screen.getByText("Portal 35")).toBeTruthy();
+  });
 });

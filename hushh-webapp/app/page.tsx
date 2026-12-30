@@ -206,7 +206,7 @@ function HomeContent() {
       return (
         <HushhLoader
           stage="session"
-          label={isReturningUser ? "Opening One…" : "Preparing welcome…"}
+          label={isReturningUser ? "Opening One" : "Preparing welcome"}
         />
       );
     }
@@ -240,9 +240,9 @@ function HomeContent() {
     }
     if (!authenticatedRootReady && !canRenderAuthenticatedRootImmediately) {
       return isVaultUnlocked ? (
-        <HushhLoader stage="workspace" label="Opening chat…" />
+        <HushhLoader stage="workspace" label="Opening chat" />
       ) : (
-        <HushhLoader stage="vault" label="Checking vault…" />
+        <HushhLoader stage="vault" label="Checking vault" />
       );
     }
     return (
@@ -259,7 +259,7 @@ function HomeContent() {
               <SandboxCutoverStatusPill />
               <Suspense
                 fallback={
-                  <HushhLoader stage="workspace" label="Loading chat…" />
+                  <HushhLoader stage="workspace" label="Loading chat" />
                 }
               >
                 <AgentChatWorkspace />

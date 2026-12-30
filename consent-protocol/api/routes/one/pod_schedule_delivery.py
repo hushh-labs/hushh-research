@@ -10,8 +10,11 @@ from api.routes.one.pod_scheduled_tasks import PrivateScheduleRoute
 from hushh_mcp.services.hosted_ace_placement import retained_hosted_ace_placement
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
 from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
+    FEED_WAKE_OFFER_PATH,
     OFFER_PATH,
+    FeedWakeOffer,
     SandboxScheduleOffer,
+    enqueue_feed_wake,
     enqueue_sandbox_schedule,
     normalize_sandbox_environment,
     sandbox_scheduled_delivery_enabled,
@@ -56,6 +59,24 @@ async def offer_sandbox_schedule(
     _, _, placement = await _verified_schedule_publisher(request, authorization)
     try:
         await run_in_threadpool(enqueue_sandbox_schedule, body, placement=placement)
+    except ScheduleRefused as exc:
+        status = 409 if exc.code == "SCHEDULE_DELIVERY_REFUSED" else 503
+        raise HTTPException(status, detail={"code": exc.code}) from None
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+@router.post(FEED_WAKE_OFFER_PATH, status_code=204)
+async def offer_feed_wake(
+    request: Request, body: FeedWakeOffer, authorization: str | None = Header(default=None)
+) -> Response:
+    """Book the owner's next For you morning run. Only a due time crosses this door."""
+    try:
+        sandbox_worker_email()
+    except ScheduleRefused as exc:
+        raise HTTPException(503, detail={"code": exc.code}) from None
+    _, _, placement = await _verified_schedule_publisher(request, authorization)
+    try:
+        await run_in_threadpool(enqueue_feed_wake, body, placement=placement)
     except ScheduleRefused as exc:
         status = 409 if exc.code == "SCHEDULE_DELIVERY_REFUSED" else 503
         raise HTTPException(status, detail={"code": exc.code}) from None

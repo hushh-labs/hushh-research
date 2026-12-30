@@ -60,7 +60,7 @@ export function nativeMemoryCapture(
       ...(!action ? { readOnly: true } : {}) });
   };
 
-  if (model.captureLoading) row("status-loading", "Preparing Memory…");
+  if (model.captureLoading) row("status-loading", "Preparing Memory");
   if (model.captureMessage) row("status-message", model.captureMessage);
   model.captureCards.forEach((card, index) => {
     const destination = describeAgentPkmCardDestination(card, model.domainTitles);
@@ -92,7 +92,7 @@ export function nativeMemoryCapture(
       { enabled: !model.captureSaving, selected: model.captureSharingImpactAcknowledged });
   }
   if (model.captureCards.length > 0) {
-    row("save", model.captureSaving ? "Saving…" : "Save to Memory", undefined, () => model.saveMemoryCapture(), {
+    row("save", model.captureSaving ? "Saving" : "Save to Memory", undefined, () => model.saveMemoryCapture(), {
       enabled: !model.captureSaving && model.captureSaveableCards.length > 0 && model.captureRetryingSectionKey === null &&
         (!model.captureHasSharedRecipients || model.captureSharingImpactAcknowledged),
       pending: model.captureSaving,

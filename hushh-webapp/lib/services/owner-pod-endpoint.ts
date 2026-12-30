@@ -207,6 +207,12 @@ export async function readCurrentBrowserSubjectId(userId: string): Promise<strin
   }
 }
 
+// The hub refuses some sign-ins outright, and asking again cannot change that.
+// Every background read enrols first, so one refused phone asked up to once a
+// second. The answer is kept for a minute, or until the sign-in or vault changes.
+const ENROLLMENT_REFUSAL_MS = 60_000;
+const enrollmentRefusals = new Map<string, { refusal: string; until: number }>();
+
 /** Enrol THIS installation as an app subject of the owner's pod. Idempotent. */
 async function ensureAppEnrollmentUnlocked(
   userId: string,
@@ -218,8 +224,14 @@ async function ensureAppEnrollmentUnlocked(
   if (shouldSkipReviewerBackgroundWritesForAutomation()) {
     throw new OwnerPodError("POD_ENROLLMENT_REQUIRES_OWNER_SESSION");
   }
+  ensureBackoffSessionListeners();
+  const refused = enrollmentRefusals.get(userId);
+  if (refused && (transport.now ?? Date.now)() < refused.until) {
+    throw new OwnerPodEnrollmentError(refused.refusal);
+  }
   const record = await ensureAppKey(userId);
   if (record.subjectId) return record.subjectId;
+  const resetToken = currentBackoffResetVersion(userId);
   const response = await transport.hub("/api/account/trusted-devices/self-enroll", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -232,9 +244,16 @@ async function ensureAppEnrollmentUnlocked(
   if (!response.ok) {
     if (response.status === 403) {
       const { detail } = await readJson(response);
-      throw new OwnerPodEnrollmentError(
+      const error = new OwnerPodEnrollmentError(
         detail && typeof detail === "object" && "code" in detail ? detail.code : null,
       );
+      if (error.refusal && currentBackoffResetVersion(userId) === resetToken) {
+        enrollmentRefusals.set(userId, {
+          refusal: error.refusal,
+          until: (transport.now ?? Date.now)() + ENROLLMENT_REFUSAL_MS,
+        });
+      }
+      throw error;
     }
     throw new OwnerPodError(`SELF_ENROLL_FAILED:${response.status}`);
   }
@@ -853,6 +872,7 @@ function resetEndpointBackoffForUser(userId: string): void {
 
 function resetAllEndpointBackoffs(): void {
   unavailableBackoffs.clear();
+  enrollmentRefusals.clear();
   globalBackoffResetVersion += 1;
 }
 
@@ -1009,6 +1029,7 @@ export function clearPinnedPodEndpoint(userId: string): Promise<void> {
 
 export function forgetOwnerPodState(userId: string): Promise<void> {
   discoveries.delete(userId);
+  enrollmentRefusals.delete(userId);
   resetEndpointBackoffForUser(userId);
   return withOwnerPodSessionLock(userId, () => forgetOwnerPodStateUnlocked(userId));
 }

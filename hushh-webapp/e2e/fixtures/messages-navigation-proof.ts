@@ -8,7 +8,7 @@ export async function proveMessagesInboxBack(page: Page, mount: MountMessages, w
   const back = page.getByRole("button", { name: "Go back", exact: true });
   await expect(back).toBeVisible();
   const heading = (await page.getByRole("heading", { name: "Messages", exact: true }).boundingBox())!;
-  const firstAction = (await page.getByRole("button", { name: /Switch to .* mode/ }).boundingBox())!;
+  const firstAction = (await page.getByRole("button", { name: "New chat", exact: true }).boundingBox())!;
   const backBox = (await back.boundingBox())!;
   expect(heading.x - backBox.x - backBox.width).toBeLessThanOrEqual(16);
   expect(Math.abs(heading.y + heading.height / 2 - (backBox.y + backBox.height / 2))).toBeLessThanOrEqual(12);
@@ -48,7 +48,7 @@ export function readCircleInboxGeometry(heading: Locator) {
     const headerElement = el.closest("header")!;
     const header = headerElement.getBoundingClientRect();
     const title = el.getBoundingClientRect();
-    const action = headerElement.querySelector('[aria-label="Refresh circles"]')!.getBoundingClientRect();
+    const action = headerElement.querySelector('[aria-label="Switch theme"], [aria-label="Create circle"]')!.getBoundingClientRect();
     const aside = el.closest("aside")!;
     const pane = el.closest("[data-circle-messages-pane]")!;
     return {

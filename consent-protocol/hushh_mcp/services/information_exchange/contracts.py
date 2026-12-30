@@ -176,6 +176,8 @@ class SecretShareCreateRequest(StrictExchangeModel):
     aad_b64: str = Field(min_length=4, max_length=2048)
     ciphertext_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     expires_in_hours: int = Field(default=24, ge=1, le=8760)
+    # Person-to-person login shares use short timers; when set it wins over hours.
+    expires_in_minutes: int | None = Field(default=None, ge=5, le=525_600)
     max_views: int = Field(default=5, ge=1, le=10000)
     label_hint: str = Field(default="Shared secret", min_length=1, max_length=2048)
 

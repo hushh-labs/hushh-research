@@ -63,7 +63,7 @@ export function usePacketPublications(enabled: boolean) {
     const isCurrent = () => { try { current(); return true; } catch { return false; } };
     try {
       const operation = FinancialPacketSummaryService.setVisibility(lease.token!, value.preference, next, current);
-      lease.toast = morphyToast.promise(operation, { isCurrent, loading: "Saving…", success: "Profile updated", error: "Couldn’t confirm the change. Refresh to check." });
+      lease.toast = morphyToast.promise(operation, { isCurrent, loading: "Saving", success: "Profile updated", error: "Couldn’t confirm the change. Refresh to check." });
       const preference = await operation;
       current();
       DrivePacketResourceService.publish(lease.key, RESOURCE, current, preference);
@@ -98,7 +98,7 @@ export function packetPublicationsNative(model: PacketPublicationsModel | undefi
   return [
     model.preference ? { ...toggle("profile-visibility", "Show on profile", model.preference.enabled,
       !model.busy, next => { void model.setEnabled(next); }), detail: PACKET_PUBLICATIONS_NOTICE }
-      : read("profile-visibility-loading", "Show on profile", "Loading profile setting…"),
+      : read("profile-visibility-loading", "Show on profile", "Loading profile setting"),
     ...(model.error ? [bind("profile-visibility-retry", "Retry profile setting", () => model.load(true), { enabled: !model.busy })] : []),
   ];
 }

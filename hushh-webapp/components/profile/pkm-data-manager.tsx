@@ -119,7 +119,6 @@ function DomainCard({
       iconTone="capability"
       title={domain.title}
       description={description || "Saved details ready to review."}
-      textOverflow="truncate"
       onClick={onOpen}
       chevron
       trailing={
@@ -267,15 +266,15 @@ export function PkmDataManagerPanel({
 
   if (loading && !summary) {
     return (
-      <MemoryBackgroundStatus>Loading saved details…</MemoryBackgroundStatus>
+      <MemoryBackgroundStatus>Loading saved details</MemoryBackgroundStatus>
     );
   }
 
   const metadataStatus = !metadataReady
-    ? metadataError || "Loading saved details…"
+    ? metadataError || "Loading saved details"
     : null;
   const sharingStatus = metadataReady
-    ? sharingError || (!sharingReady ? "Updating sharing controls…" : null)
+    ? sharingError || (!sharingReady ? "Updating sharing controls" : null)
     : null;
 
   return (
@@ -412,7 +411,7 @@ function ConnectionCard({
               {connection.domains.length} categor
               {connection.domains.length === 1 ? "y" : "ies"}
             </Badge>
-            <span className="min-w-0 truncate">
+            <span className="min-w-0 break-words">
               {connection.domains.slice(0, 2).join(" · ")}
             </span>
           </div>
@@ -574,7 +573,7 @@ export function PkmDomainDetailPanel({
           {manifestLoading ? (
             <SurfaceInset className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
               <RefreshCw className="h-4 w-4 animate-spin" />
-              Loading shareable sections...
+              Loading shareable sections
             </SurfaceInset>
           ) : permissions.length > 0 ? (
             // Was a flat permissions.map with no grouping, no search and no
@@ -628,7 +627,7 @@ export function PkmDomainDetailPanel({
             {previewLoading ? (
               <SurfaceInset className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
                 <RefreshCw className="h-4 w-4 animate-spin" />
-                Loading saved values...
+                Loading saved values
               </SurfaceInset>
             ) : previewError ? (
               <SurfaceInset className="flex items-start gap-2 p-4 text-sm text-amber-700 dark:text-amber-300">
@@ -690,7 +689,7 @@ export function PkmAccessManagerPanel({
     return (
       <SurfaceInset className="flex items-center gap-2 px-4 py-4 text-sm text-muted-foreground">
         <RefreshCw className="h-4 w-4 animate-spin" />
-        Loading access state...
+        Loading access state
       </SurfaceInset>
     );
   }

@@ -76,7 +76,7 @@ export async function buildMailWorkspaceFixture(
       emptyOutDir: false,
       // An IIFE replaces import.meta.url with undefined. The PDF preview
       // needs a real module URL to resolve its bundled, local PDF.js worker.
-      rolldownOptions: options.module ? { output: { codeSplitting: false } } : undefined,
+      rolldownOptions: { output: { codeSplitting: false } },
       lib: {
         entry: path.join(root, options.entry ?? (followups ? "e2e/fixtures/mail-followups.tsx" : "e2e/fixtures/mail-workspace.tsx")),
         name: "Fixture",

@@ -310,6 +310,7 @@ class MainActivity : BridgeActivity() {
         bridge?.webView?.let { BackGestureForwarder.install(this, it) }
         configureEdgeToEdgeSystemBars()
         bridge?.webView?.let { KeyboardInsetForwarder.install(this, it) }
+        bridge?.webView?.let { NativeWebViewLongClickGuard.install(it) }
         bridge?.webView?.settings?.mediaPlaybackRequiresUserGesture = false
         preferHighRefreshDisplayMode()
 

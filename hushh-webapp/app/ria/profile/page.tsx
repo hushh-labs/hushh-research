@@ -102,7 +102,7 @@ function Profile() {
       {display?.length && (authLoading || loading || (!status && loadError)) ? (
         <AdviserDisplay rows={display} />
       ) : authLoading || loading ? (
-        <InlineLoadingState label="Loading profile…" />
+        <InlineLoadingState label="Loading profile" />
       ) : loadError && !status ? (
         <div className="space-y-4 rounded-[22px] border border-[color:var(--border)] bg-[color:var(--card)] p-5">
           <div>

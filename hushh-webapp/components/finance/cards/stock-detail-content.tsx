@@ -255,7 +255,7 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
     <RenaissanceVerdictCard row={{ ...row, company_facts: facts }} loading={waitingForFacts} />
     <section aria-label="Company facts" aria-busy={waitingForFacts} className="space-y-3">
       <SectionLabel role="heading" aria-level={3}>Company facts</SectionLabel>
-      {waitingForFacts && <p role="status" className={styles.description}>Loading company facts…</p>}
+      {waitingForFacts && <p role="status" className={styles.description}>Loading company facts</p>}
       <dl className={styles.facts}>{financialFacts.filter(([, value]) => !waitingForFacts || value !== "Unavailable").map(([label, value]) => <div key={label} className={styles.fact}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
       {!waitingForFacts && <p className="text-xs leading-[18px] text-muted-foreground">{facts?.source || "Financial source unavailable"}{facts?.retrieved_at ? ` · Retrieved ${asOf(facts.retrieved_at)}` : ""}{facts?.stale ? " · Cached" : ""}{facts?.ratio_basis ? ` · ${facts.ratio_basis}` : ""}</p>}
     </section>
@@ -263,9 +263,9 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
       <SectionLabel role="heading" aria-level={3}>Company news</SectionLabel>
       {companyNews.length ? <div className="divide-y divide-border">{companyNews.map((item, index) => <button key={item.url} type="button"
         className="flex min-h-14 w-full items-start gap-3 py-4 text-left focus-visible:outline-2 focus-visible:outline-ring" onClick={() => openExternalUrl(item.url)}>
-        <div className="min-w-0 flex-1"><p className="text-sm font-medium leading-[21px]">{item.title}</p><p className="mt-1 text-xs leading-[18px] text-muted-foreground">{item.source_name} · {asOf(item.published_at)}</p>{item.summary ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{item.summary}</p> : null}</div>
+        <div className="min-w-0 flex-1 break-words"><p className="text-sm font-medium leading-[21px]">{item.title}</p><p className="mt-1 text-xs leading-[18px] text-muted-foreground">{item.source_name} · <span className="whitespace-nowrap">{asOf(item.published_at)}</span></p>{item.summary ? <p className="mt-1 text-xs text-muted-foreground">{item.summary}</p> : null}</div>
         <OneMarketNewsCover row={item} index={index} thumbnail className="h-16 w-16 shrink-0 rounded-lg" />
-      </button>)}</div> : <p className={styles.description}>{newsLoading ? "Loading company news…" : newsError ? "Company news is temporarily unavailable." : "No company headlines are available."}</p>}
+      </button>)}</div> : <p className={styles.description}>{newsLoading ? "Loading company news" : newsError ? "Company news is temporarily unavailable." : "No company headlines are available."}</p>}
     </section>
   </div>;
 }

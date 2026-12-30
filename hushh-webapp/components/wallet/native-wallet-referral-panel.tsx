@@ -19,9 +19,25 @@ export function NativeWalletReferralPanel({ handle, publish, onClose, ...props }
   const actions = new Map<string, (choice: NativeWorkspaceChoice) => void | Promise<unknown>>();
   const sections: NativeDrawerSection[] = [];
   const busy = !!model.busy || sharing.sharing;
+  const optionalText = (value: string | null | undefined, limit: number): string | undefined => {
+    const trimmed = typeof value === "string" ? value.trim() : "";
+    return trimmed ? trimmed.slice(0, limit) : undefined;
+  };
   const row = (key: string, label: string, action?: (choice: NativeWorkspaceChoice) => void | Promise<unknown>, extra: Partial<NativeDrawerRow> = {}): NativeDrawerRow => {
     const id = handle(key); if (action) actions.set(id, action);
-    return { id, label, enabled: !busy, ...(!action ? { readOnly: true } : {}), ...extra };
+    const { detail, trailing, ...rest } = extra;
+    const safeLabel = optionalText(label, 4096) ?? "Referral";
+    const safeDetail = optionalText(detail, 4096);
+    const safeTrailing = optionalText(trailing, 32);
+    return {
+      id,
+      label: safeLabel,
+      enabled: !busy,
+      ...(!action ? { readOnly: true } : {}),
+      ...rest,
+      ...(safeDetail ? { detail: safeDetail } : {}),
+      ...(safeTrailing ? { trailing: safeTrailing } : {}),
+    };
   };
   const group = (key: string, rows: NativeDrawerRow[], title?: string) => sections.push({ id: handle(`section-${key}`), ...(title ? { title } : {}), rows });
   let title = "Referral";
@@ -41,7 +57,22 @@ export function NativeWalletReferralPanel({ handle, publish, onClose, ...props }
       row("qualified", "Qualified referrals", undefined, { trailing: summary.qualified_count.toLocaleString() }),
       row("progress", "In progress", undefined, { trailing: summary.in_progress_count.toLocaleString() }),
       row("review", "Under review", undefined, { trailing: summary.under_review_count.toLocaleString() })], "Referral activity");
-    if (summary.referrals.length) group("recent", summary.referrals.map((referral, index) => row(`recent-${index}`, referral.status, undefined, { detail: referral.step, trailing: referral.started_on })), "Recent referrals");
+    if (summary.referrals.length) {
+      group(
+        "recent",
+        summary.referrals.map((referral, index) => {
+          const detail = optionalText(referral.step, 4096);
+          const trailing = optionalText(referral.started_on, 32);
+          return row(
+            `recent-${index}`,
+            optionalText(referral.status, 4096) ?? "Referral",
+            undefined,
+            { ...(detail ? { detail } : {}), ...(trailing ? { trailing } : {}) },
+          );
+        }),
+        "Recent referrals",
+      );
+    }
   }
   useLayoutEffect(() => publish({ title, busy, sections, actions, collectionNavigation: !model.confirmRevoke, back: () => { if (model.confirmRevoke) model.setConfirmRevoke(false); else onClose(); }, ...(!model.confirmRevoke ? images : {}) }));
   return null;

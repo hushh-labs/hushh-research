@@ -129,13 +129,13 @@ function domainLabel(domain: string, titles: ReadonlyMap<string, string>): strin
 
 function itemText(card: AgentPkmPreviewCard): string {
   const text = String(card.source_text || "").replace(/\s+/g, " ").trim();
-  return text.length > 160 ? `${text.slice(0, 159).trimEnd()}…` : text;
+  return text;
 }
 
 /** The owner's line without its Markdown markers (`#`, `- `, `**`); the words are unchanged. */
 function lineText(text: string): string {
   const line = toPlainMemoryText(text).replace(/\s+/g, " ").trim();
-  return line.length > 240 ? `${line.slice(0, 239).trimEnd()}…` : line;
+  return line;
 }
 
 function pathLabel(path: string | null): string | null {

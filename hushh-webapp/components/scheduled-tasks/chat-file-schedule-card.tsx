@@ -121,7 +121,7 @@ export function ChatFileScheduleCard({ proposal, credentials, onSettled, onEdito
             setCursor(""); setFolderPath(path => path.slice(0, -1));
           }}>Parent folder</Button> : null}
           {error ? <p role="alert" className="text-sm">{error}</p> : null}
-          {!page && !error ? <p role="status" className="text-sm">Checking private Files…</p> : null}
+          {!page && !error ? <p role="status" className="text-sm">Checking private Files</p> : null}
           {page?.entries.length === 0 ? <p className="text-sm">No eligible files or folders on this page.</p> : null}
           {page?.entries.map(entry => (
             <Button key={entry.id} variant="outline" className="h-auto min-h-11 justify-start whitespace-normal break-all text-left" onClick={() => {

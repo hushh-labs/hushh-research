@@ -58,7 +58,6 @@ const ROLE_LABELS: Record<string, string> = {
   commenter: "Commenter",
   writer: "Editor",
 };
-const TITLE_LIMIT = 80;
 
 function cardText(value: unknown, fallback: string): string {
   if (typeof value !== "string") return fallback;
@@ -67,10 +66,7 @@ function cardText(value: unknown, fallback: string): string {
     .replace(/["“”„‟«»‹›]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  if (!text) return fallback;
-  return text.length <= TITLE_LIMIT
-    ? text
-    : `${text.slice(0, TITLE_LIMIT - 1).trimEnd()}…`;
+  return text || fallback;
 }
 
 /**

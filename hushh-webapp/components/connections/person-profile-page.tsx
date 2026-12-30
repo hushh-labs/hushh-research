@@ -1209,7 +1209,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
           data-native-route="native-route-person-profile"
         >
           <p className="text-one-body text-muted-foreground" role={publicProfileUnavailable ? "alert" : "status"}>
-            {publicProfileUnavailable ? "This profile is unavailable." : "Loading profile…"}
+            {publicProfileUnavailable ? "This profile is unavailable." : "Loading profile"}
           </p>
           {publicProfileUnavailable && !profileMissing ? <Button type="button" variant="none" onClick={() => setPublicReloadToken((value) => value + 1)}>Try again</Button> : null}
         </div>
@@ -1277,7 +1277,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
             </>
           ) : saved && !viewerProfile ? (
             <StatusPill className={styles.status} tone="neutral">{saved.statusLabel}</StatusPill>
-          ) : user ? <span role="status" className="text-sm text-muted-foreground">Checking connection…</span> : null}
+          ) : user ? <span role="status" className="text-sm text-muted-foreground">Checking connection</span> : null}
           contacts={<>
             {viewerProfile?.relationship.status === "connected" && viewerProfile.contactEmail ? (
             <a href={`mailto:${viewerProfile.contactEmail}`}>
@@ -1483,7 +1483,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               ) : null}
               {relationshipBusy ? (
                 <p role="status" className="text-[12px] text-muted-foreground">
-                  Sending your connection request…
+                  Sending your connection request
                 </p>
               ) : null}
             </div>
@@ -1530,7 +1530,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 Cancel
               </Button>
               <Button type="button" variant="destructive" size="compact" disabled={blockingUser || !canBlockPerson} data-testid="person-profile-block-confirm" onClick={() => void handleBlockPerson()}>
-                {blockingUser ? "Blocking…" : "Block"}
+                {blockingUser ? "Blocking" : "Block"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -1571,7 +1571,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 disabled={reportingUser || !incomingRequestId}
                 onClick={() => void handleReportPerson()}
               >
-                {reportingUser ? "Submitting…" : "Submit report"}
+                {reportingUser ? "Submitting" : "Submit report"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -1613,7 +1613,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               <h2 id="shared-with-you-heading" className={styles.heading}>Shared with you</h2>
               <p className="sr-only">End-to-end encrypted information shared with your account, opened on this device only.</p>
 
-              {!sharedLabels ? <p role="status" className="text-sm text-muted-foreground">Checking shared information…</p> : sharedLabels.length ? (
+              {!sharedLabels ? <p role="status" className="text-sm text-muted-foreground">Checking shared information</p> : sharedLabels.length ? (
                 <SettingsGroup density="compact" separatorInset>
                   <SettingsRow
                     density="compact"
@@ -1684,7 +1684,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                   <p className="text-muted-foreground">{allScopes.length} of {displayViewerProfile.scopeCatalog.totalCount} loaded. Search covers loaded items.</p>
                   <Button type="button" size="compact" variant="none" effect="fade" disabled={!viewerProfile || catalogLoading}
                     onClick={() => void loadMoreScopes()}>
-                    {catalogLoading ? "Loading more…" : catalogError ? "Try again" : "Load more"}
+                    {catalogLoading ? "Loading more" : catalogError ? "Try again" : "Load more"}
                   </Button>
                 </div>
               ) : null}
@@ -1824,7 +1824,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               onClick={() => void submitRequest()}
               data-voice-control-id="person-profile-request-confirm"
             >
-              {requesting ? "Sending…" : "Send request"}
+              {requesting ? "Sending" : "Send request"}
             </Button>
           </DialogFooter>
         </DialogContent>

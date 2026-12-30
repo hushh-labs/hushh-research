@@ -137,7 +137,7 @@ export function CalendarFollowupRow({ title, description, busy, onReview, onKeep
         if (event.key === "ArrowRight") onKeep(); else onRemove(event.currentTarget);
       }}>
       <Mail className="size-4 shrink-0 text-[var(--app-accent)]" aria-hidden />
-      <span className={styles.copy}><strong className="line-clamp-2">{title}</strong>
+      <span className={styles.copy}><strong className="break-words">{title}</strong>
         <span className={styles.muted}>{description}</span></span>
       <span className={styles.reviewLabel}>Review</span>
     </Button>

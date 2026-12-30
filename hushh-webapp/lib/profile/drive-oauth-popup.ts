@@ -73,7 +73,7 @@ export function openDriveOAuthPopup(): Window | null {
   const popup = openOAuthWindow(`one-drive-${crypto.randomUUID()}`)?.target ?? null;
   if (popup) {
     popup.document.title = "Connecting Google Drive";
-    popup.document.body.textContent = "Opening secure Google sign-in…";
+    popup.document.body.textContent = "Opening secure Google sign-in";
   }
   return popup;
 }

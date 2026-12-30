@@ -11,6 +11,7 @@ from typing import Any
 
 from hushh_mcp.services.feed_location_facts import location_facts
 from hushh_mcp.services.feed_search_identity import identity_projection
+from hushh_mcp.services.gmail_request_monitor_grant import CURRENT_GRANT_SQL
 
 RELATIONS: dict[str, frozenset[str]] = {
     "connections": frozenset({"user_a_id", "user_b_id", "status"}),
@@ -46,6 +47,9 @@ RELATIONS: dict[str, frozenset[str]] = {
     ),
     "gmail_personal_information_requests": frozenset(
         {"workflow_id", "user_id", "reply_send_action_id", "status"}
+    ),
+    "gmail_personal_information_request_preferences": frozenset(
+        {"user_id", "monitoring_enabled", "monitor_mail_generation", "monitor_subject_sha256"}
     ),
     "gmail_owner_send_actions": frozenset({"action_id", "user_id", "state"}),
     "google_provider_connections": frozenset({"user_id", "provider", "status"}),
@@ -172,8 +176,14 @@ def _mail_projection(has: SchemaHas, columns: Mapping[str, Set[str]]) -> Project
           FROM gmail_personal_information_requests candidate WHERE candidate.user_id=f.user_id AND (( f.event_type='mail_information_request_detected' AND candidate.workflow_id={_uuid("f.source_row_id")})
             OR (f.event_type='mail_message_sent' AND candidate.reply_send_action_id=f.source_row_id {confirmed_owner}))) fkw ON TRUE""")  # nosec B608 -- authored SQL fragments; all request values use bind parameters.
         patches.append("jsonb_strip_nulls(jsonb_build_object('workflow_id',fkw.workflow_id::text))")
+        # A request is open only under the mailbox grant its owner opted in for.
+        current_grant = (
+            f" AND EXISTS(SELECT 1 FROM gmail_personal_information_request_preferences p WHERE p.user_id=f.user_id AND {CURRENT_GRANT_SQL})"  # nosec B608 -- authored SQL fragments
+            if has("gmail_personal_information_request_preferences")
+            else ""
+        )
         required["mail_information_request_detected"] = (
-            "fkw.workflow_id IS NOT NULL AND fkw.status='detected'"
+            f"fkw.workflow_id IS NOT NULL AND fkw.status='detected'{current_grant}"
         )
     if has("gmail_owner_send_actions"):
         joins.append("""LEFT JOIN gmail_owner_send_actions fsa ON fsa.user_id=f.user_id

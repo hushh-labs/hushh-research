@@ -20,8 +20,8 @@ export function AdviserDisplay({ rows }: { rows: { title: string; subtitle?: str
     <ul className="divide-y divide-border rounded-[22px] border border-border bg-card">
       {rows.map(({ title, subtitle }, index) => (
         <li key={index} className="px-4 py-3">
-          <p className="truncate text-sm font-semibold text-foreground">{title}</p>
-          {subtitle ? <p className="truncate text-xs text-muted-foreground">{subtitle}</p> : null}
+          <p className="break-words text-sm font-semibold text-foreground">{title}</p>
+          {subtitle ? <p className="break-words text-xs text-muted-foreground">{subtitle}</p> : null}
         </li>
       ))}
     </ul>

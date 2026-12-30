@@ -33,8 +33,8 @@ export default function OneGmailPageClient() {
     else if (opensKyc) router.replace(ROUTES.ONE_KYC);
   }, [enabled, opensKyc, router]);
 
-  if (!enabled) return <RouteLoadingState label="Opening One…" />;
-  if (opensKyc) return <RouteLoadingState label="Opening KYC…" />;
+  if (!enabled) return <RouteLoadingState label="Opening One" />;
+  if (opensKyc) return <RouteLoadingState label="Opening KYC" />;
 
   return (
     <CapabilityVaultPrerequisite

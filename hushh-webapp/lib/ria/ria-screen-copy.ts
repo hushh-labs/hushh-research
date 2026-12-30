@@ -77,7 +77,7 @@ export const RIA_COPY = {
       title: "Connected investors",
       description: "Status, access, research, and explorer in one place.",
     },
-    loading: "Loading clients…",
+    loading: "Loading clients",
     empty: "No connected investors yet.",
     browse: "Browse the marketplace",
     setupGate: {

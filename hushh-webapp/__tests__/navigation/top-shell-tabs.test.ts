@@ -16,7 +16,7 @@ describe("top shell contextual tabs", () => {
       queryParam: "tab", defaultValue: "files",
       tabs: [
         { value: "files", label: "Files", href: "/one/pkm?tab=files" },
-        { value: "vault", label: "Vault & Secrets", href: "/one/pkm?tab=vault" },
+        { value: "vault", label: "Vault & Secrets", compactLabel: "Vault", href: "/one/pkm?tab=vault" },
         { value: "sharing", label: "Sharing", href: "/one/pkm?tab=sharing" },
       ],
     });

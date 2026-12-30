@@ -394,7 +394,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
           {titleMissing && titleTried ? <p id={`${fieldId}-title-error`} className={styles.error} role="alert">Enter a meeting title.</p> : null}
         </div> : null}
         {!change && only && draft.accountId === only.account_id
-          ? <label>Calendar<Input className={styles.fixed} readOnly tabIndex={-1} onMouseDown={event => event.preventDefault()} value={accountEmail} /></label>
+          ? <label>Calendar<Textarea rows={1} className={styles.fixed} readOnly tabIndex={-1} onMouseDown={event => event.preventDefault()} value={accountEmail} /></label>
           : <>
             {!change && opening.scope === "all" ? <label>Calendar<CalendarSelect value={draft.accountId} onChange={event => edit({ accountId: event.target.value })} disabled={busy}>
               <option value="">Choose a writable account</option>
@@ -421,7 +421,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
           {draft.meetingType === "phone" ? <label>Phone number<Input type="tel" value={draft.phone} onChange={event => edit({ phone: event.target.value })} placeholder="+1 (555) 123-4567" disabled={busy} /></label> : null}
           {draft.meetingType === "in_person" ? <label>Location<Input value={draft.location} onChange={event => edit({ location: event.target.value })} placeholder="Where to meet" disabled={busy} /></label> : null}
         </>}
-        <label>Description (optional)<Textarea className={styles.descriptionInput} rows={1} aria-label="Description" placeholder="Add agenda or notes..." maxLength={8000} value={draft.description} onChange={event => edit({ description: event.target.value })} disabled={busy} /></label></> : null}
+        <label>Description (optional)<Textarea className={styles.descriptionInput} rows={1} aria-label="Description" placeholder="Agenda or notes" maxLength={8000} value={draft.description} onChange={event => edit({ description: event.target.value })} disabled={busy} /></label></> : null}
       </fieldset>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
       {liveAlternatives.length ? <div className={styles.alternatives}>{liveAlternatives.slice(0, 3).map(window =>
@@ -433,7 +433,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         <Button variant="outline" onClick={close} disabled={busy}>{uncertain ? "Close" : "Cancel"}</Button>
         {review && !opening.cancelReason ? <Button variant="ghost" disabled={busy} onClick={() => setReview(null)}>Edit</Button> : null}
         <Button onClick={() => void schedule()} disabled={busy || uncertain || !draft.accountId || titleMissing}>
-          {original ? (busy ? "Saving…" : "Save") : busy ? (review ? (cancelling ? "Cancelling…" : change ? "Moving…" : opening.personal ? "Adding…" : "Scheduling…") : opening.reviewFirst || change ? "Checking Calendar…" : "Scheduling…") : review ? (cancelling ? "Confirm cancellation" : change ? "Confirm move" : opening.personal ? "Add to calendar" : "Confirm meeting") : opening.reviewFirst || change ? "Review" : title}
+          {original ? (busy ? "Saving" : "Save") : busy ? (review ? (cancelling ? "Cancelling" : change ? "Moving" : opening.personal ? "Adding" : "Scheduling") : opening.reviewFirst || change ? "Checking Calendar" : "Scheduling") : review ? (cancelling ? "Confirm cancellation" : change ? "Confirm move" : opening.personal ? "Add to calendar" : "Confirm meeting") : opening.reviewFirst || change ? "Review" : title}
         </Button>
       </div>
       <AlertDialog open={discarding} onOpenChange={setDiscarding}>

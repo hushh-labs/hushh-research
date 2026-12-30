@@ -533,7 +533,7 @@ test.describe("Talk to One: this device's Location switch (mocked relay, real pa
     await expect(switchLocator).toHaveAttribute("aria-checked", "true", {
       timeout: 15_000,
     });
-    await expect(statusLocator).toHaveText("Location on", { timeout: 30_000 });
+    await expect(statusLocator).toHaveText("On", { timeout: 30_000 });
     // The interim pending result never renders a card; the settled one does.
     await expect(resultCard).toHaveCount(0);
     relay.emit(settled("c1", "on", "Location is on."));
@@ -591,7 +591,7 @@ test.describe("Talk to One: this device's Location switch (mocked relay, real pa
     await expect(switchLocator).toHaveAttribute("aria-checked", "false", {
       timeout: 15_000,
     });
-    await expect(statusLocator).toHaveText("Location off", { timeout: 15_000 });
+    await expect(statusLocator).toHaveText("Off", { timeout: 15_000 });
     relay.emit(settled("c3", "off", "Location is off."));
     await expect(resultCard).toContainText("Location is off.", {
       timeout: 10_000,

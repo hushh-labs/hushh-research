@@ -281,7 +281,7 @@ export function DecryptedGrantCard({
               <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
                 {overline}
               </span>
-              <h3 className="truncate text-base sm:text-lg font-bold tracking-tight text-foreground">
+              <h3 className="break-words text-base sm:text-lg font-bold tracking-tight text-foreground">
                 {title}
               </h3>
             </div>
@@ -315,7 +315,7 @@ export function DecryptedGrantCard({
           ) : isDecrypting ? (
             <div className="flex items-center gap-3 py-4 text-xs font-medium text-muted-foreground">
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-              <span>Opening encrypted information…</span>
+              <span>Opening encrypted information</span>
             </div>
           ) : isVaultUnlocked ? (
             <div className="flex items-center justify-between py-3">

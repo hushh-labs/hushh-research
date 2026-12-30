@@ -35,11 +35,11 @@ export function DirectMessagePinnedBanner({
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-[color:var(--app-accent)] dark:bg-white/[0.08]">
           <Pin weight="fill" className="h-3.5 w-3.5" aria-hidden="true" />
         </span>
-        <span className="min-w-0 flex-1">
+        <span className="max-h-[var(--messages-editor-max-size)] min-w-0 flex-1 overflow-y-auto break-words">
           <span className="block text-[length:var(--one-type-caption-size,12px)] font-medium leading-tight text-muted-foreground">
             Pinned · {author}
           </span>
-          <span className="block truncate text-[length:var(--one-type-body-size,14px)] text-foreground">
+          <span className="block text-[length:var(--one-type-body-size,14px)] text-foreground">
             {preview}
           </span>
         </span>

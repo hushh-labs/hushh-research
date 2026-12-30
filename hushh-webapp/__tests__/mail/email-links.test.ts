@@ -14,15 +14,14 @@ describe("the label of a link", () => {
     expect(linkLabel("https://example.test/")).toBe("example.test");
   });
 
-  it("keeps a short query and drops one that would make the label long", () => {
-    expect(linkLabel("https://example.test/go?code=FED-26")).toBe("example.test/go?code=FED-26");
+  it("omits queries even when they are short", () => {
+    expect(linkLabel("https://example.test/go?code=FED-26")).toBe("example.test/go");
     expect(linkLabel("https://thefirstlabs.live/assessment?code=FED-2026")).toBe("thefirstlabs.live/assessment");
   });
 
-  it("ends a long page in an ellipsis instead of running on", () => {
+  it("shows just the host when the path makes the label too long", () => {
     const label = linkLabel("https://track.example.test/click/very/long/path/that/never/ends/and/ends");
-    expect(label.length).toBeLessThanOrEqual(40);
-    expect(label.endsWith("…")).toBe(true);
+    expect(label).toBe("track.example.test");
   });
 });
 

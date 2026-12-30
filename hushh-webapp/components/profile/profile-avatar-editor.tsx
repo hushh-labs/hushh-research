@@ -100,7 +100,7 @@ export function ProfileAvatarEditor({ openOnMount = false, optionsOnMount = fals
       },
     );
     toast.promiseText(upload, {
-      loading: "Updating photo...",
+      loading: "Updating photo",
       success: "Profile photo updated.",
       error: (error) =>
         error instanceof Error ? error.message : "Could not update photo.",
@@ -130,7 +130,7 @@ export function ProfileAvatarEditor({ openOnMount = false, optionsOnMount = fals
       },
     );
     toast.promiseText(removal, {
-      loading: "Removing photo...",
+      loading: "Removing photo",
       success: "Profile photo removed.",
       error: (error) =>
         error instanceof Error ? error.message : "Could not remove photo.",

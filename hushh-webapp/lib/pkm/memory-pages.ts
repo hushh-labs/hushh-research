@@ -34,12 +34,6 @@ export function memoryPageSize(page: Pick<MemoryV2Page, "body">): string {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-/** First line of real text, for the row preview. */
-export function memoryPagePreview(page: Pick<MemoryV2Page, "body">): string {
-  const line = page.body.split("\n").find((text) => text.trim() && !/^\s*(#|<!--|```|---)/.test(text)) ?? "";
-  return line.replace(/^\s*(?:[-*+]|\d+\.|>)\s+/, "").replace(/(\*\*|__|`)/g, "").trim();
-}
-
 export type MemorySearchLine = { number: number; text: string; ranges: Array<[number, number]> };
 export type MemorySearchResult = { page: MemoryV2Page; lines: MemorySearchLine[]; matches: number };
 

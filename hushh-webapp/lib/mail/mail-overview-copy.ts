@@ -188,9 +188,9 @@ export function formatSentStamp(iso: string, now: Date = new Date()): string {
 
 /** What the owner reads while the brief is built: the step the hub is on, in plain words. */
 export function briefStageLine(stage: BriefStage | null): string {
-  if (!stage || stage.stage === "connecting") return "Checking recent mail…";
-  if (stage.stage === "reading") return "Reading your recent mail…";
+  if (!stage || stage.stage === "connecting") return "Checking recent mail";
+  if (stage.stage === "reading") return "Reading your recent mail";
   return stage.messages
-    ? `Working out what needs you across ${stage.messages.toLocaleString("en-US")} messages…`
-    : "Working out what needs you…";
+    ? `Working out what needs you across ${stage.messages.toLocaleString("en-US")} messages`
+    : "Working out what needs you";
 }

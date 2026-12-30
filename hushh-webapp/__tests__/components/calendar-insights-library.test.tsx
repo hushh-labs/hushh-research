@@ -290,7 +290,7 @@ describe("Calendar Insights meeting library", () => {
     expect(screen.getByRole("heading", { name: "Recordings & Notes" })).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Search meetings on this day" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Notes", exact: true })).toBeInTheDocument();
-    expect(screen.getByText("Checking meetings…")).toBeInTheDocument();
+    expect(screen.getByText("Checking meetings")).toBeInTheDocument();
     expect(screen.queryByLabelText("Insights loading")).toBeNull();
   });
 
@@ -384,7 +384,7 @@ describe("Calendar Insights meeting library", () => {
     const initialReads = reads();
     for (const value of ["A", "Al", "Alpha"]) fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
     expect(reads()).toBe(initialReads);
-    expect(screen.getByText("Searching meetings…")).toBeInTheDocument();
+    expect(screen.getByText("Searching meetings")).toBeInTheDocument();
     await waitFor(() => expect(reads()).toBe(initialReads + 1));
   });
 });

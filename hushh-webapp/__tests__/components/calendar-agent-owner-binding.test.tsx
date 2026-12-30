@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { storeCalendarStatusCopy } from "@/lib/calendar/calendar-schedule-resource";
 import { OwnerPodError } from "@/lib/services/owner-pod-crypto";
 
 const mocks = vi.hoisted(() => ({
@@ -113,6 +114,30 @@ describe("Calendar validated owner binding", () => {
       idToken: "firebase-token", userId: freshOwner, accessLevel: "manage",
     })));
     await act(async () => Promise.resolve());
+  });
+
+  it("discards an in-flight cached preview when the owner changes before the cache paint", async () => {
+    const nextOwner = `acct_${"b".repeat(32)}`;
+    const preview = {
+      configured: true, connected: true, status: "connected" as const,
+      google_email: "preview@example.com", scope_csv: "calendar.events",
+    };
+    mocks.status.mockImplementation(() => new Promise(() => {}));
+    const view = render(<CalendarAgentPage />);
+    await waitFor(() => expect(mocks.status).toHaveBeenCalled());
+    act(() => {
+      storeCalendarStatusCopy(mocks.ownerId, preview);
+      mocks.ownerId = nextOwner;
+      publishValidatedAuthSessionPrincipal({
+        firebaseUid: "calendar-user", ownerId: nextOwner, accountGeneration: 1,
+      });
+      view.rerender(<CalendarAgentPage />);
+    });
+    expect(screen.queryByText("preview@example.com")).toBeNull();
+    // A copy restored for the current owner can still paint before the live read.
+    act(() => storeCalendarStatusCopy(nextOwner, { ...preview, google_email: "current@example.com" }));
+    expect(await screen.findByText("current@example.com")).toBeVisible();
+    expect(screen.getByRole("main")).toHaveAttribute("data-owner-id", nextOwner);
   });
 
   it("replaces raw private-agent enrollment codes with plain English in status error toasts", async () => {

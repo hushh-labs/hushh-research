@@ -246,6 +246,8 @@ _ACTIVITY_TOOLS = frozenset(
         "show_portfolio_card",
         "show_portfolio_upload",
         "show_stock_preview",
+        "show_save_login_card",
+        "show_share_login_card",
         "get_market_quotes",
         "get_market_movers",
         "get_ticker_news",

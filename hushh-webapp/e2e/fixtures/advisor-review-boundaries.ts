@@ -3,6 +3,8 @@ import type { AdvisorReview, AdvisorSnapshot } from "@/lib/advisor-review/contra
 import { readSavedFinance } from "./finance-sharing-boundaries";
 import { matchAdvisorServices, normalizeAdvisorService, type AdvisorService } from "@/lib/advisor-review/matching";
 
+export { selectProfileFromFinancialDomain } from "../../lib/services/finance-profile-service";
+
 export const KaiProfileSyncService = {
   getPendingSyncState: async () => ({ hasPending: false }),
   syncPendingToVault: async () => ({ synced: false }),

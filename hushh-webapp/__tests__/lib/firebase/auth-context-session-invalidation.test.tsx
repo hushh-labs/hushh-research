@@ -249,7 +249,7 @@ describe("@feature_account_deletion @trace_loop AuthProvider terminal session in
     const created = deferred<Response>();
     mocks.apiStartFreshAccount.mockReturnValueOnce(created.promise);
     fireEvent.click(screen.getByRole("button", { name: "Start fresh" }));
-    expect(await screen.findByRole("button", { name: "Starting…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Starting" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeEnabled();
     await act(async () => { created.resolve(Response.json({}, { status: 409 })); await created.promise; });
   });
@@ -1203,7 +1203,7 @@ describe("@feature_account_deletion @trace_loop AuthProvider terminal session in
     const token=deferred<string>();
     vi.mocked((mocks.firebaseUser as User).getIdToken).mockReturnValueOnce(token.promise);
     fireEvent.click(confirm);
-    expect(screen.getByText("Confirming…")).toBeDisabled();
+    expect(screen.getByText("Confirming")).toBeDisabled();
     if(switchOwner){
       const nextOwner=makeUser("account-b");
       mocks.firebaseUser=nextOwner;

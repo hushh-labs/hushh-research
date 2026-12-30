@@ -28,7 +28,7 @@ export function meetingOutcome(status: string): MeetingOutcome | null {
   switch (status) {
     case "approved":
       return {
-        inProgress: true, tone: "progress", title: "Sharing…",
+        inProgress: true, tone: "progress", title: "Sharing",
         detail: "Google Drive is giving access. You can leave this page; the requester's Calendar updates once their account can open the files.",
       };
     case "completed":

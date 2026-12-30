@@ -232,8 +232,8 @@ function AgentMessageMediaChip({
           <BookOpen className="size-4 opacity-95" aria-hidden="true" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium leading-tight">{attachment.name}</span>
-          <span className="block truncate text-xs opacity-80">
+          <span className="block break-words text-sm font-medium leading-tight">{attachment.name}</span>
+          <span className="block break-words text-xs opacity-80">
             {formatAttachmentSize(attachment.byteSize)} ·{" "}
             {isCoreFile ? "Core file" : "Personal Wiki"}
           </span>
@@ -279,8 +279,8 @@ function AgentMessageMediaChip({
             </span>
           )}
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium leading-tight">{attachment.name}</span>
-            <span className="block truncate text-xs opacity-80">
+            <span className="block break-words text-sm font-medium leading-tight">{attachment.name}</span>
+            <span className="block break-words text-xs opacity-80">
               {formatAttachmentSize(attachment.byteSize)} ·{" "}
               {(CORE_AGENT_MARKDOWN_IDS as readonly string[]).includes(attachment.name.toLowerCase())
                 ? "Core file"
@@ -376,7 +376,7 @@ function AgentMessageAttachmentChip({
       >
         <FileText className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{attachment.name}</span>
+          <span className="block break-words text-sm font-medium">{attachment.name}</span>
           <span className="block text-xs opacity-80">{formatTextAttachmentSize(attachment)}</span>
         </span>
         <ChevronRight className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />

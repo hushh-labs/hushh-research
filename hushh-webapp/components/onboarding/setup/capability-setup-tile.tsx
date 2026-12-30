@@ -127,7 +127,7 @@ export function SetupNavigationTile({
       }
       title={title}
       description={
-        description ? <div className="line-clamp-2 md:line-clamp-none">{description}</div> : undefined
+        description ? <div className="break-words">{description}</div> : undefined
       }
       trailing={
         statusLabel ? (
@@ -222,7 +222,7 @@ export function CapabilitySetupTile({
       }
       title={title}
       description={
-        <div className="line-clamp-2 md:line-clamp-none">
+        <div className="break-words">
           {description}
         </div>
       }

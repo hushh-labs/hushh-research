@@ -79,8 +79,8 @@ function TaskTabs({ controller, showPreview }: {
               onClick={() => tab.active ? showPreview() : void change("switch_tab", tab.tabId)}>
               <Globe aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm" dir="auto">{label}</span>
-                {site && site !== label ? <span className="block truncate text-xs text-muted-foreground">{site}</span> : null}
+                <span className="block break-words text-sm" dir="auto">{label}</span>
+                {site && site !== label ? <span className="block break-words text-xs text-muted-foreground">{site}</span> : null}
               </span>
               {tab.active ? <Check className="size-4 shrink-0" aria-hidden /> : null}
             </button>
