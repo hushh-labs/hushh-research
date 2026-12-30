@@ -75,6 +75,8 @@ export function TaskEditorDialog({
   );
   const [linkedGoalId, setLinkedGoalId] = useState<string>(initialGoalId ?? "__none__");
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useBackLayer(ROUTES.ONE_GOALS, open ? 3 : 0, () => {
     if (!saving) onClose();
@@ -86,7 +88,15 @@ export function TaskEditorDialog({
       { value: "__none__", label: "None" },
       ...goals
         .filter((goal) => goal.status !== "deleted")
-        .map((goal) => ({ value: goal.id, label: goal.title })),
+        .map((goal) => ({
+          value: goal.id,
+          label:
+            goal.status === "archived"
+              ? `${goal.title} (Paused)`
+              : goal.status === "completed"
+                ? `${goal.title} (Completed)`
+                : goal.title,
+        })),
     ],
     [goals],
   );
@@ -258,19 +268,50 @@ export function TaskEditorDialog({
               </div>
 
               {task && onDelete ? (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => {
-                    void onDelete(task).then((ok) => {
-                      if (ok) onClose();
-                    });
-                  }}
-                  className="flex min-h-[48px] w-full items-center gap-2 py-1.5 text-left text-sm font-medium text-destructive transition-opacity hover:opacity-80 disabled:opacity-50"
-                >
-                  <Trash2 className="size-4 shrink-0" aria-hidden="true" />
-                  <span>Delete task</span>
-                </button>
+                confirmDelete ? (
+                  <div className="space-y-2 rounded-[12px] border border-destructive/25 bg-destructive/5 p-3">
+                    <p className="text-sm font-medium text-foreground">
+                      Delete &ldquo;{task.title}&rdquo;?
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                      <ActionButton
+                        type="button"
+                        size="compact"
+                        variant="secondary"
+                        disabled={saving || deleting}
+                        onClick={() => setConfirmDelete(false)}
+                      >
+                        Cancel
+                      </ActionButton>
+                      <ActionButton
+                        type="button"
+                        size="compact"
+                        variant="destructive"
+                        disabled={saving || deleting}
+                        onClick={() => {
+                          setDeleting(true);
+                          void onDelete(task)
+                            .then((ok) => {
+                              if (ok) onClose();
+                            })
+                            .finally(() => setDeleting(false));
+                        }}
+                      >
+                        {deleting ? "Deleting…" : "Delete task"}
+                      </ActionButton>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={saving || deleting}
+                    onClick={() => setConfirmDelete(true)}
+                    className="flex min-h-[48px] w-full items-center gap-2 py-1.5 text-left text-sm font-medium text-destructive transition-opacity hover:opacity-80 disabled:opacity-50"
+                  >
+                    <Trash2 className="size-4 shrink-0" aria-hidden="true" />
+                    <span>Delete task</span>
+                  </button>
+                )
               ) : null}
             </div>
           </fieldset>
@@ -291,10 +332,10 @@ export function TaskEditorDialog({
           <ActionButton
             type="submit"
             size="prominent"
-            disabled={saving || !title.trim()}
+            disabled={saving || deleting || !title.trim()}
             className="w-full justify-center"
           >
-            {saving ? "Saving" : task ? "Save changes" : "Save task"}
+            {deleting ? "Deleting…" : saving ? "Saving…" : task ? "Save changes" : "Save task"}
           </ActionButton>
         </TaskSurfaceFooter>
       </form>

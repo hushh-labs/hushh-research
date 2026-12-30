@@ -717,6 +717,10 @@ export function ManualGoalEditor({
                     Add step
                   </Button>
                 </div>
+              ) : editingPlan ? (
+                <HelperText className="pt-1 text-xs">
+                  Up to {MAX_GOAL_STEPS} steps can be edited here. Add additional steps from the Goal detail page.
+                </HelperText>
               ) : null}
             </div>
           ) : null}

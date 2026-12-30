@@ -1258,7 +1258,10 @@ function OwnerGoalsWorkspace({
                                   className="inline-flex size-[18px] items-center justify-center rounded-full border-[1.75px] border-foreground/25 transition-colors group-hover/step-check:border-[color:var(--app-accent)] dark:border-white/30"
                                 />
                               </ShellActionSurface>
-                              <span className="min-w-0 flex-1 break-words text-xs text-foreground">
+                              <span
+                                title={nextStep.title}
+                                className="min-w-0 flex-1 break-words text-xs text-foreground"
+                              >
                                 {nextStep.title}
                               </span>
                             </div>
