@@ -83,6 +83,7 @@ from hushh_mcp.services.account_generation_service import (
     AccountGenerationService,
     AccountPrincipal,
 )
+from hushh_mcp.services.account_reset_cleanup import MAX_BANK_CONNECTIONS
 from hushh_mcp.services.account_service import (
     PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE as PERSONAL_AGENT_DEPROVISION_REQUIRED_CODE,
 )
@@ -2768,9 +2769,20 @@ async def reset_account(
     body = payload if isinstance(payload, dict) else {}
     if body.get("confirmation") != reset_proof.RESET_CONFIRMATION:
         return _reset_response({"error_code": reset_proof.RESET_CONFIRMATION_REQUIRED})
+    # From the vault being erased, which alone holds them. Never logged or stored.
+    tokens = body.get("bank_access_tokens")
+    bank_access_tokens = [
+        token
+        for token in (tokens if isinstance(tokens, list) else [])[:MAX_BANK_CONNECTIONS]
+        if isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._-]{8,256}", token)
+    ]
     logger.warning("Account reset requested for user %s", user_id)
     return _reset_response(
-        await AccountService().reset_account(user_id, str(body.get("operation_id") or ""))
+        await AccountService().reset_account(
+            user_id,
+            str(body.get("operation_id") or ""),
+            bank_access_tokens=bank_access_tokens,
+        )
     )
 
 

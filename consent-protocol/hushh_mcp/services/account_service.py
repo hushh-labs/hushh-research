@@ -16,6 +16,7 @@ from sqlalchemy import text
 from db.db_client import get_db, get_db_connection
 from hushh_mcp.consent.audit_logger import get_trace_id
 from hushh_mcp.services import account_choice_erasure as choices
+from hushh_mcp.services import account_reset_cleanup as reset_cleanup
 from hushh_mcp.services import account_reset_proof as reset_proof
 from hushh_mcp.services.account_answer_erasure import guard_answer_erasure
 from hushh_mcp.services.account_connection_sharing_erasure import (
@@ -1994,7 +1995,9 @@ class AccountService:
         logger.warning("Account reset refused for %s: %s", user_id, code)
         return code
 
-    async def reset_account(self, user_id: str, operation_id: str) -> Dict[str, Any]:
+    async def reset_account(
+        self, user_id: str, operation_id: str, *, bank_access_tokens: Iterable[str] = ()
+    ) -> Dict[str, Any]:
         """Return the account to the state right after sign-up and phone verification.
 
         Everything a full deletion removes is removed here too: private data, the
@@ -2005,6 +2008,9 @@ class AccountService:
 
         ``operation_id`` is the proof from ``prepare_reset``. Repeating a completed
         operation returns its first receipt and erases nothing.
+
+        ``bank_access_tokens`` come from the vault being erased. They are used once,
+        after the commit, so a refused reset leaves every bank connected.
         """
         try:
             operation_id = reset_proof.normalize_operation_id(operation_id)
@@ -2034,19 +2040,37 @@ class AccountService:
             result, provider_credentials, erased_agent_ids = await asyncio.to_thread(
                 self._reset_account_transaction, user_id, operation_id, erase_files
             )
-            if not result["success"]:
+            if not result["success"] or result.get("replayed"):
                 return result
-            if erased_agent_ids:
-                from hushh_mcp.services.account_personal_agent_erasure import (
-                    purge_pooled_ace_storage_prefixes_best_effort,
-                )
-
-                await purge_pooled_ace_storage_prefixes_best_effort(erased_agent_ids)
-            released = await release_provider_grants_after_erasure(provider_credentials)
+            purged, released, banks = await asyncio.gather(
+                reset_cleanup.purge_agent_storage(erased_agent_ids),
+                release_provider_grants_after_erasure(provider_credentials),
+                reset_cleanup.release_bank_connections(list(bank_access_tokens)),
+            )
             result["details"]["provider_grant_release"] = released
+            # The reset is done either way. Private agent storage is retried by the
+            # cleanup worker; an outside connection has to be removed by the person.
+            result["cleanup"] = {
+                "private_agent": "complete" if purged else "pending",
+                "connected_apps": "complete"
+                if reset_cleanup.provider_release_complete(released)
+                else "failed",
+                "banks": "complete" if banks else "failed",
+            }
+            await asyncio.to_thread(
+                self._record_reset_cleanup, user_id, operation_id, result["cleanup"]
+            )
             return result
 
         return await self._settle_despite_cancellation(reset_and_release())
+
+    @staticmethod
+    def _record_reset_cleanup(user_id: str, operation_id: str, cleanup: dict[str, str]) -> None:
+        try:
+            with get_db_connection() as conn:
+                reset_proof.update_reset_cleanup(conn, user_id, operation_id, cleanup)
+        except Exception:  # the receipt then says cleanup is not confirmed
+            logger.warning("account.reset_cleanup_unrecorded", exc_info=True)
 
     def _reset_account_transaction(
         self, user_id: str, operation_id: str, erase_files: Callable[[], None]
@@ -2175,8 +2199,10 @@ class AccountService:
                 clear_uploaded_photo(conn, user_id, column_exists=self._column_exists)
                 clear_unattached_choices(conn, user_id, table_exists=self._table_exists)
                 remove_unused_coin_wallets(conn, user_id, table_exists=self._table_exists)
-                if erased_agent_ids:
+                if self._table_exists(conn, "personal_agent_registry"):
                     assign_new_private_agent_identity(conn, user_id)
+                if erased_agent_ids:
+                    reset_cleanup.queue_agent_storage_purge(conn, erased_agent_ids)
                 self._clear_live_memory_source_journal(conn, user_id, results, permanent=False)
                 receipt = {
                     "success": True,
@@ -2184,6 +2210,11 @@ class AccountService:
                     "account_reset": True,
                     "operation_id": operation_id,
                     "completed_at": now_ms,
+                    "cleanup": {
+                        "private_agent": "pending",
+                        "connected_apps": "unconfirmed",
+                        "banks": "unconfirmed",
+                    },
                 }
                 reset_proof.record_reset_receipt(conn, user_id, receipt, earlier=earlier_receipts)
                 # Stored files cannot be rolled back, so they go last: every check
