@@ -1,5 +1,6 @@
 "use client";
 
+import { useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { writeLastMessagesSelection } from "@/lib/direct-messages/last-selection";
 import { createNativeWorkspaceHandles } from "@/lib/capacitor/use-native-workspace-handoff";
@@ -238,13 +239,17 @@ export function ConnectCirclesTab({
   }>({ token: null, ownerId: null, circles: [] });
   const loadedForSession =
     loaded.token === vaultOwnerToken && loaded.ownerId === currentUserId;
-  // Relayed summaries must never cross an unlock/account change, even for one render.
-  const circles = useMemo(
-    () => (vaultOwnerToken && loadedForSession ? loaded.circles : []),
-    [loaded.circles, loadedForSession, vaultOwnerToken],
-  );
   const [fetching, setLoading] = useState(true);
   const [loadError, setError] = useState<string | null>(null);
+  const savedCircles = useUnlockedDisplay(
+    vaultOwnerToken ? currentUserId : null, "circles",
+    loadedForSession && !loadError && !fetching ? loaded.circles : null,
+  );
+  // Relayed summaries must never cross an unlock/account change, even for one render.
+  const circles = useMemo(
+    () => (!vaultOwnerToken ? [] : loadedForSession ? loaded.circles : savedCircles ?? []),
+    [loaded.circles, loadedForSession, savedCircles, vaultOwnerToken],
+  );
   const loading = fetching || Boolean(vaultOwnerToken && !loadedForSession);
   const error = loadedForSession ? loadError : null;
   const [busy, setBusy] = useState(false);

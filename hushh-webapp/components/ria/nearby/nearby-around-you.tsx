@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { Loader2, MapPin, Star, Trash2, UserRound } from "@/components/icons";
 
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
@@ -136,7 +137,11 @@ export function NearbyAroundYou() {
   const [selected, setSelected] = useState<NearbyRecord | null>(null);
   const [shortlisted, setShortlisted] = useState<Set<string>>(new Set());
   const [shortlistEntries, setShortlistEntries] = useState<NearbyShortlistEntry[]>([]);
-  const [shortlistLoading, setShortlistLoading] = useState(false);
+  const [shortlistRead, setShortlistRead] = useState(false);
+  const savedShortlist = useUnlockedDisplay(userId, "prospect-shortlist", shortlistRead ? shortlistEntries : null);
+  const shownShortlist = shortlistRead ? shortlistEntries : savedShortlist ?? shortlistEntries;
+  const [shortlistChecking, setShortlistChecking] = useState(false);
+  const shortlistLoading = shortlistChecking && !shownShortlist.length;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
@@ -213,7 +218,8 @@ export function NearbyAroundYou() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      setShortlistLoading(true);
+      setShortlistChecking(true);
+      setShortlistRead(false);
       try {
         const idToken = await userRef.current?.getIdToken();
         if (!idToken || cancelled) return;
@@ -221,11 +227,12 @@ export function NearbyAroundYou() {
         if (cancelled) return;
         const activeEntries = entries.filter((e) => e.status === "shortlisted");
         setShortlistEntries(activeEntries);
+        setShortlistRead(true);
         setShortlisted(new Set(activeEntries.map(personIdFromShortlist)));
       } catch {
         // A shortlist that will not load must not block discovery.
       } finally {
-        if (!cancelled) setShortlistLoading(false);
+        if (!cancelled) setShortlistChecking(false);
       }
     })();
     return () => {
@@ -297,9 +304,9 @@ export function NearbyAroundYou() {
       if (!idToken) return;
       const record = recordFromShortlistEntry(entry);
       const personId = record.personId;
-      const previousEntries = shortlistEntries;
-      setShortlistEntries((current) =>
-        current.filter((item) => personIdFromShortlist(item) !== personId),
+      const previousEntries = shownShortlist;
+      setShortlistEntries(
+        previousEntries.filter((item) => personIdFromShortlist(item) !== personId),
       );
       setShortlisted((current) => {
         const next = new Set(current);
@@ -317,7 +324,7 @@ export function NearbyAroundYou() {
         });
       }
     },
-    [shortlistEntries, user],
+    [shownShortlist, user],
   );
 
   const picker = (
@@ -326,6 +333,7 @@ export function NearbyAroundYou() {
       onOpenChange={setPickerOpen}
       onAnchor={(next) => {
         setFilters(DEFAULT_NEARBY_FILTERS);
+        setResult(null);
         setAnchor(next);
       }}
     />
@@ -336,7 +344,7 @@ export function NearbyAroundYou() {
     return (
       <SettingsGroupStack>
         <ShortlistedProspects
-          entries={shortlistEntries}
+          entries={shownShortlist}
           loading={shortlistLoading}
           onRemove={handleRemoveShortlistEntry}
         />
@@ -383,7 +391,7 @@ export function NearbyAroundYou() {
   return (
     <div className="flex flex-col gap-4">
       <ShortlistedProspects
-        entries={shortlistEntries}
+        entries={shownShortlist}
         loading={shortlistLoading}
         onRemove={handleRemoveShortlistEntry}
       />
@@ -425,7 +433,7 @@ export function NearbyAroundYou() {
         ) : null}
       </SettingsGroup>
 
-      {loading ? (
+      {loading && !records.length ? (
         <SettingsGroup>
           <NearbyLoadingStatus label="Finding nearby records…" />
         </SettingsGroup>
@@ -553,7 +561,7 @@ function ShortlistedProspects({
       }
     >
       {loading ? (
-        <NearbyLoadingStatus label="Loading saved prospects…" />
+        <NearbyLoadingStatus label="Loading saved prospects" />
       ) : entries.length === 0 ? (
         <div className="px-4 py-5">
           <p className="text-sm text-muted-foreground">No shortlisted prospects yet.</p>

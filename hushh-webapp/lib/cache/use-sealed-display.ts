@@ -2,13 +2,23 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { activeCopyGeneration, subscribeCopySession } from "@/lib/cache/last-copy-store";
-import { CacheService, displayCopyPrefix } from "@/lib/services/cache-service";
+import { CacheService, displayCopyPrefix, unlockedCopyPrefix } from "@/lib/services/cache-service";
 
 const empty = () => null;
 const subscribe = (notify: () => void) => CacheService.getInstance().subscribe(notify);
 
 /** A display projection only. Access checks, actions and navigation must use the live response. */
-export function useSealedDisplay<T>(
+export function useSealedDisplay<T>(ownerId: string | null | undefined, key: string | null, live: T | null | undefined): T | null {
+  return useDisplay(displayCopyPrefix, ownerId, key, live);
+}
+
+/** The same, for what must never be written to the device, such as Circles and places. It ends with the unlock. */
+export function useUnlockedDisplay<T>(ownerId: string | null | undefined, key: string | null, live: T | null | undefined): T | null {
+  return useDisplay(unlockedCopyPrefix, ownerId, key, live);
+}
+
+function useDisplay<T>(
+  prefix: (ownerId: string) => string,
   ownerId: string | null | undefined,
   key: string | null,
   live: T | null | undefined,
@@ -17,7 +27,7 @@ export function useSealedDisplay<T>(
   const generation = useSyncExternalStore(
     subscribeCopySession, () => ownerId ? activeCopyGeneration(ownerId) : null, empty,
   );
-  const name = ownerId && key && generation !== null ? displayCopyPrefix(ownerId) + key : null;
+  const name = ownerId && key && generation !== null ? prefix(ownerId) + key : null;
   const saved = useSyncExternalStore(
     subscribe,
     () => name && live == null ? cache.peek<T>(name)?.data ?? null : null,

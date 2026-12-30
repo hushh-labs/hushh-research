@@ -168,6 +168,7 @@ import { VOICE_CONFIRM_DATA_KEY } from "@/lib/finance/actions/voice-action-card"
 import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { useStepProgress } from "@/lib/progress/step-progress-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { currentPkmInvalidationEpoch } from "@/lib/cache/pkm-invalidation-epoch";
 import { useConsentPendingSummaryCount } from "@/lib/consent/use-consent-pending-summary-count";
 import { isPkmDeveloperHost } from "@/app/one/pkm/developer-visibility";
@@ -1695,7 +1696,8 @@ const ProfilePageContent = memo(function ProfilePageContent({
       }
 
       if (!initialized) {
-        registerSteps(1);
+        // The line means a first load. With a saved copy the new answer arrives quietly.
+        if (!applicationOwnerId || !CacheService.getInstance().peek(CACHE_KEYS.PKM_METADATA(applicationOwnerId))) registerSteps(1);
         setInitialized(true);
       }
 

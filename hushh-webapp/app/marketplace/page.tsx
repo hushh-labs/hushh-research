@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import {
   ArrowLeftRight,
@@ -232,12 +233,24 @@ export default function MarketplacePage() {
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [hasLoadedDirectory, setHasLoadedDirectory] = useState(false);
+  const [directoryRead, setDirectoryRead] = useState<{ persona: string; ok: boolean } | null>(null);
   const [actionLoadingUserId, setActionLoadingUserId] = useState<string | null>(null);
-  const [rias, setRias] = useState<MarketplaceRia[]>([]);
-  const [investors, setInvestors] = useState<MarketplaceInvestor[]>([]);
-  const [investorDeckMeta, setInvestorDeckMeta] =
+  const [liveRias, setRias] = useState<MarketplaceRia[]>([]);
+  const [liveInvestors, setInvestors] = useState<MarketplaceInvestor[]>([]);
+  const [liveDeckMeta, setInvestorDeckMeta] =
     useState<MarketplaceInvestorDeckResponse | null>(null);
+  // The whole list, without a search, paints at once next time.
+  const liveDirectory = useMemo(
+    () => !loading && !query && directoryRead?.ok && directoryRead.persona === currentPersona
+      ? { rias: liveRias, investors: liveInvestors, meta: liveDeckMeta } : null,
+    [currentPersona, directoryRead, liveDeckMeta, liveInvestors, liveRias, loading, query],
+  );
+  const savedDirectory = useSealedDisplay(ownerId, query ? null : `marketplace:${currentPersona}`, liveDirectory);
+  const paintSaved = Boolean(savedDirectory) && (loading || !directoryRead);
+  const rias = paintSaved ? savedDirectory!.rias : liveRias;
+  const investors = paintSaved ? savedDirectory!.investors : liveInvestors;
+  const investorDeckMeta = paintSaved ? savedDirectory!.meta : liveDeckMeta;
+  const hasLoadedDirectory = Boolean(directoryRead) || paintSaved;
   const [relationships, setRelationships] = useState<RiaClientAccess[]>([]);
   const [advisorConnections, setAdvisorConnections] = useState<ConsentCenterEntry[]>([]);
   const [iamUnavailable, setIamUnavailable] = useState(false);
@@ -582,7 +595,8 @@ export default function MarketplacePage() {
 
     async function loadMarketplace() {
       setLoading(true);
-      setHasLoadedDirectory(false);
+      setDirectoryRead(null);
+      let ok = false;
       setIamUnavailable(false);
       try {
         const investorLoader = async (): Promise<MarketplaceInvestorDeckResponse> => {
@@ -633,6 +647,7 @@ export default function MarketplacePage() {
             (result) => result.status === "rejected"
           ) as PromiseRejectedResult[];
           setIamUnavailable(failures.some((result) => isIAMSchemaNotReadyError(result.reason)));
+          ok = failures.length === 0;
         }
       } catch (error) {
         if (!cancelled) {
@@ -644,7 +659,7 @@ export default function MarketplacePage() {
       } finally {
         if (!cancelled) {
           setLoading(false);
-          setHasLoadedDirectory(true);
+          setDirectoryRead({ persona: currentPersona, ok });
         }
       }
     }
@@ -1444,9 +1459,9 @@ export default function MarketplacePage() {
 
       {!iamUnavailable && view === "swipe" ? (
         <div className="pb-16">
-          {!hasLoadedDirectory || loading ? (
+          {!hasLoadedDirectory || (loading && !paintSaved) ? (
             <div className="flex min-h-[420px] items-center justify-center px-6 py-14 text-center">
-              <p className="text-sm text-muted-foreground">Loading discovery…</p>
+              <p className="text-sm text-muted-foreground">Loading people and advisors</p>
             </div>
           ) : swipeCard ? (
             <div className="px-0 pb-2 pt-1 sm:px-1 sm:pt-2">

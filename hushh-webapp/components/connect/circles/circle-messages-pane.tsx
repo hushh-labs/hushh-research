@@ -1,5 +1,6 @@
 "use client";
 
+import { useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { VAULT_UNLOCK_TITLE, vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CircleChatService, type CircleChatSession } from "@/lib/services/circle-chat-service";
@@ -358,8 +359,11 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
   }, [directoryScope, refreshRevision]);
 
   const directoryReady = loaded?.scope === directoryScope;
-  const circles = useMemo(() => loaded?.scope === directoryScope ? loaded.circles : [], [loaded, directoryScope]);
-  const previews = useMemo(() => loaded?.scope === directoryScope ? loaded.previews : undefined, [loaded, directoryScope]);
+  const inbox = useMemo(() => loaded?.scope === directoryScope
+    ? { circles: loaded.circles, previews: loaded.previews, previewsAvailable: loaded.previewsAvailable } : null, [loaded, directoryScope]);
+  const shownInbox = useUnlockedDisplay(token && vaultKey ? ownerId : null, "circle-inbox", inbox);
+  const circles = useMemo(() => shownInbox?.circles ?? [], [shownInbox]);
+  const previews = shownInbox?.previews;
   const inboxProjectionError = directoryReady && loaded.previewsAvailable === false;
   useEffect(() => { onCircleCountChange?.(directoryReady ? circles.length : null); }, [directoryReady, circles.length, onCircleCountChange]);
   const normalizedSearch = search.trim().toLocaleLowerCase();
@@ -647,8 +651,8 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
         <CircleInboxRow
           key={circle.id}
           circle={circle}
-          preview={loaded?.scope === directoryScope ? loaded.previews?.[circle.id] : undefined}
-          previewsAvailable={loaded?.scope === directoryScope && loaded.previewsAvailable}
+          preview={previews?.[circle.id]}
+          previewsAvailable={shownInbox?.previewsAvailable === true}
           selected={selectedId === circle.id}
           pinned={pinnedSet.has(circle.id)}
           archived={archivedSet.has(circle.id)}

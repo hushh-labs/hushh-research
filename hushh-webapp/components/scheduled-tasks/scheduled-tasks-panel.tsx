@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -116,6 +117,8 @@ export function useScheduledTasksModel(
   const [busy, setBusy] = useState("");
   const [placementMessage, setPlacementMessage] = useState("");
   const [readRevision, setReadRevision] = useState(0);
+  // The last list stays while a new read runs. Its controls wait for the live client.
+  const savedStatus = useSealedDisplay(visible ? ownerId : null, "scheduled-work", review?.status);
   const active = useRef(false);
   const work = useRef<AbortController | null>(null);
   const close = () => {
@@ -269,7 +272,7 @@ export function useScheduledTasksModel(
     setReview(null);
     setReadRevision(value => value + 1);
   };
-  return { open, changeOpen, close, client: review?.client, status: review?.status ?? null, message, checking, busy, placementMessage, control, refresh };
+  return { open, changeOpen, close, client: review?.client, status: review?.status ?? (message || placementMessage ? null : savedStatus), message, checking, busy, placementMessage, control, refresh };
 }
 
 function OwnerScheduledTasksPanel({ ownerId }: { ownerId: string }) {
@@ -330,7 +333,7 @@ export function ScheduledRunActions({ task, model }: {
   model: ReturnType<typeof useScheduledTasksModel>;
 }) {
   const { busy, checking, client, control, status } = model;
-  const disabled = checking || Boolean(busy);
+  const disabled = checking || Boolean(busy) || !client;
   const scheduled = task.state === "scheduled" && !task.run_now_pending;
   const recurring = scheduled && task.repeat !== "once" &&
     (task.capability === FILE_ORGANIZATION_TEMPLATE || task.capability === ONE_TASK_TEMPLATE);
@@ -502,7 +505,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
       {placementMessage && <p role="status" className="text-sm text-muted-foreground">{placementMessage}</p>}
       {checking && !status && (
         <p role="status" className="text-sm text-muted-foreground">
-          Loading scheduled work...
+          Loading scheduled work
         </p>
       )}
       {status && !status.available && (

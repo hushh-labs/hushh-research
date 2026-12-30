@@ -142,11 +142,12 @@ export function ManagePortfolioView() {
   );
   const pendingDeleteCount = holdings.length - activeHoldings.length;
 
-  // Register 2 steps: Auth check, Load holdings
+  // Register 2 steps: Auth check, Load holdings. Holdings already in memory paint without a loading line.
+  const [startsEmpty] = useState(() => !(userId && getPortfolioData(userId)?.holdings?.length));
   useEffect(() => {
-    registerSteps(2);
+    if (startsEmpty) registerSteps(2);
     return () => reset();
-  }, [registerSteps, reset]);
+  }, [registerSteps, reset, startsEmpty]);
 
   useEffect(() => {
     setBusyOperation("portfolio_manage_active", true);

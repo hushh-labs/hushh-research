@@ -396,6 +396,7 @@ class CacheService {
         key.startsWith(`calendar_invitations_${userId}_`) ||
         key.startsWith(`calendar_insights_${userId}_`) ||
         key === `open_task_rows_${userId}` ||
+        key.startsWith(unlockedCopyPrefix(userId)) ||
         key.startsWith(`drive_packet_${userId}_`)
         || key.startsWith(`referral_dashboard_${userId}_`)
       ) {
@@ -514,7 +515,7 @@ const SCREEN_PREFIXES = [
 /** Painted from memory only, so shown but never sealed. */
 const MEMORY_SCREEN_PREFIXES = [
   "analysis_history_", "calendar_insights_", "calendar_invitations_", "connected_systems_",
-  "display:", "mail_brief_", "mail_overview_", "one_location_state_", "open_task_rows_", "ria_",
+  "display:", "mail_brief_", "mail_overview_", "one_location_state_", "open_task_rows_", "ria_", "shown:",
 ] as const;
 const COUNT_KEY = /_count_|_counts_|_summary_|_onboarding_status_|_license_verify_/;
 
@@ -525,6 +526,8 @@ export function isDisplayedCopy(key: string): boolean {
 }
 
 export const displayCopyPrefix = (ownerId: string) => `display:${ownerId.length}:${ownerId}:`;
+/** Kept in memory until the vault locks. Never sealed. */
+export const unlockedCopyPrefix = (ownerId: string) => `shown:${ownerId.length}:${ownerId}:`;
 
 export function isScreenCopy(key: string, ownerId: string): boolean {
   if (key.startsWith("display:")) return Boolean(ownerId) && key.startsWith(displayCopyPrefix(ownerId));
