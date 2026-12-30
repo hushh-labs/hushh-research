@@ -4882,9 +4882,27 @@ final class NativeSupportTests: XCTestCase {
         #if DEBUG
         XCTAssertEqual(plugin.presentationInvalidations, invalidations,
             "A keyboard cycle must not retire presentation or notify React to replace its native controls")
+        let wasShielded = HushhSessionPrivacyShield.shared.snapshot().shielded
         notifications.post(name: UIApplication.willResignActiveNotification, object: nil)
         XCTAssertGreaterThan(plugin.presentationInvalidations, invalidations,
             "Privacy still retires the protected presentation immediately")
+        if !wasShielded {
+            let shield = HushhSessionPrivacyShield.shared
+            let doc = "synthetic-keyboard-fence-restore-\(UUID().uuidString)"
+            shield.observeDocument(doc)
+            shield.markAppActive()
+            let restored = expectation(description: "Shared privacy shield restored after synthetic resign-active")
+            shield.completeSessionValidation(
+                generation: shield.snapshot().generation,
+                documentId: doc,
+                appIsActive: true
+            ) { released in
+                XCTAssertTrue(released, "Synthetic resign-active test must restore shared privacy shield for later tests")
+                restored.fulfill()
+            }
+            await fulfillment(of: [restored], timeout: 5)
+            shield.retireDocument(doc)
+        }
         #endif
     }
 
@@ -6556,6 +6574,9 @@ final class NativeSupportTests: XCTestCase {
         let previous = scene.windows.first(where: \.isKeyWindow)
         let window = UIWindow(windowScene: scene), parent = UIViewController()
         window.rootViewController = parent; window.makeKeyAndVisible()
+        parent.view.setNeedsLayout()
+        parent.view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
 
         let privacyGen = HushhSessionPrivacyShield.shared.snapshot().generation
