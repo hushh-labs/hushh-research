@@ -253,7 +253,7 @@ run_gcloud scheduler jobs create http hussh-stress-deadman --project="$PROJECT_I
 
 run_gcloud pubsub topics create "$TOPIC" --project="$PROJECT_ID"
 run_gcloud pubsub topics add-iam-policy-binding "$TOPIC" --project="$PROJECT_ID" \
-  --member=serviceAccount:billing-budget-alerts@system.gserviceaccount.com --role=roles/pubsub.publisher
+  --member=serviceAccount:billing-budget-alert@system.gserviceaccount.com --role=roles/pubsub.publisher
 run_gcloud iam service-accounts add-iam-policy-binding "$INVOKER_SA" --project="$PROJECT_ID" \
   --member="serviceAccount:service-${PROJECT_NUMBER}@gcp-sa-pubsub.iam.gserviceaccount.com" \
   --role=roles/iam.serviceAccountTokenCreator
