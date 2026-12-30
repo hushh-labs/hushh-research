@@ -97,8 +97,8 @@ from api.routes.one.pod_plaid_vault import router as pod_plaid_vault_router
 from api.routes.one.pod_puppy_relay import router as pod_puppy_relay_router  # noqa: E402
 from api.routes.one.pod_scheduled_tasks import router as pod_scheduled_tasks_router
 from api.routes.one.pod_session import router as pod_session_router  # noqa: E402
-from api.routes.one.pod_sync import router as pod_sync_router  # noqa: E402
 from api.routes.one.pod_shopping import router as pod_shopping_router
+from api.routes.one.pod_sync import router as pod_sync_router  # noqa: E402
 from api.routes.one.pod_todo_sources import router as pod_todo_sources_router
 from api.routes.one.pod_turn import router as pod_turn_router  # noqa: E402
 from db.connection import DatabaseUnavailableError  # noqa: E402
