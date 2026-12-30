@@ -306,7 +306,10 @@ describe("DirectMessagesPage", () => {
     CacheService.getInstance().clear();
     for (const item of toast.getToasts()) toast.dismiss(item.id);
     mocks.user = { uid: "viewer-1", getIdToken: vi.fn().mockResolvedValue("test-token") };
-    act(() => publishValidatedAuthSessionOwner("viewer-1"));
+    act(() => {
+      advanceVaultSessionEpoch();
+      publishValidatedAuthSessionOwner("viewer-1");
+    });
     mocks.search = "person=person-1";
     mocks.signedIn = true;
     mocks.commandActive = false;
@@ -4281,16 +4284,21 @@ describe("DirectMessagesPage", () => {
     });
   });
 
-  it("keeps an in-flight Favorites fetch alive when Pin fails and never caches the unconfirmed value", async () => {
+  it("keeps an in-flight Favorites fetch alive when Pin fails and preserves confirmed Unpin across failed Favorites refresh", async () => {
     let rejectPin!: (reason?: unknown) => void;
     let resolveFavorites!: (value: { items: Array<typeof mocks.conversation>; unreadCount: number; nextCursor: null }) => void;
+    let favoritesCalls = 0;
     const favChat = { ...mocks.conversation, favorite: true, pinnedAt: null, archivedAt: null };
     let favoritesSignal: AbortSignal | undefined;
 
     mocks.listConversations.mockImplementation(async (params: { filter?: string; signal?: AbortSignal }) => {
       if (params?.filter === "favorites") {
+        favoritesCalls += 1;
         favoritesSignal = params.signal;
-        return new Promise((resolve) => { resolveFavorites = resolve; });
+        if (favoritesCalls === 1) {
+          return new Promise((resolve) => { resolveFavorites = resolve; });
+        }
+        throw new Error("Favorites refresh failed");
       }
       return { items: [favChat], unreadCount: 0, nextCursor: null };
     });
@@ -4315,18 +4323,78 @@ describe("DirectMessagesPage", () => {
     // In-flight Favorites fetch MUST NOT be aborted by an optimistic preference write.
     expect(favoritesSignal?.aborted).toBe(false);
 
+    // Wait for the queued async write to start before rejecting it.
+    await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(1));
+
+    // Switch back to All before the Pin fails; returning to Favorites must not show unconfirmed Pin.
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Filter People chats" })).getByRole("button", { name: "All", exact: true }),
+    );
     await act(async () => {
       rejectPin(new Error("Pin failed"));
     });
     await waitFor(() => {
       expect(within(drawer).getByRole("button", { name: "Pin" })).not.toHaveAttribute("data-active");
     });
-    expect(favoritesSignal?.aborted).toBe(false);
 
     await act(async () => {
       resolveFavorites({ items: [favChat], unreadCount: 0, nextCursor: null });
     });
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Filter People chats" })).getByRole("button", { name: "Favorites", exact: true }),
+    );
+    await waitFor(() => expect(favoritesCalls).toBeGreaterThanOrEqual(2));
     expect(within(drawer).getByRole("button", { name: "Pin" })).not.toHaveAttribute("data-active");
+  });
+
+  it("preserves confirmed Pin on direct threads outside both inbox slices and clears retiring pending entries on remount", async () => {
+    let resolvePendingWrite!: (value: { conversationId: string; pinnedAt: string | null; archivedAt: string | null }) => void;
+    mocks.listConversations.mockResolvedValue({ items: [], unreadCount: 0, nextCursor: null });
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: { ...mocks.conversation, pinnedAt: null, archivedAt: null },
+      items: [],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.updateConversationPreferences
+      .mockResolvedValueOnce({
+        conversationId: mocks.conversation.id,
+        pinnedAt: "2026-10-06T09:30:00Z",
+        archivedAt: null,
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolvePendingWrite = resolve; }));
+
+    const firstMount = renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const drawer = await screen.findByRole("complementary", { name: "Contact info" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Pin" }));
+    await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true"));
+
+    // Focus refresh returns history omitting preference columns -> confirmed Pin must survive.
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(mocks.getConversationMessages).toHaveBeenCalledTimes(2));
+    expect(within(drawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true");
+
+    // Start an unpin write, unmount immediately before it settles, then remount.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Pinned" }));
+    await waitFor(() => expect(mocks.updateConversationPreferences).toHaveBeenCalledTimes(2));
+    firstMount.unmount();
+
+    renderConnectionThread();
+    const nextComposer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(nextComposer).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Contact info" }));
+    const nextDrawer = await screen.findByRole("complementary", { name: "Contact info" });
+    // Retiring caller's skipped pending Unpin must be cleared on unmount so confirmed Pin shows immediately.
+    expect(within(nextDrawer).getByRole("button", { name: "Pinned" })).toHaveAttribute("data-active", "true");
+    await act(async () => {
+      resolvePendingWrite({ conversationId: mocks.conversation.id, pinnedAt: null, archivedAt: null });
+    });
   });
 
   it("cancels queued preference writes and error toasts on same-user vault epoch change", async () => {

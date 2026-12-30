@@ -7,6 +7,7 @@ import { DirectMessagesService, type DirectMessage, type DirectMessageConversati
 import { trackCacheResourceResolved } from "@/lib/observability/client";
 import { subscribeToDirectMessagesUpdated } from "./direct-message-events";
 import {
+  type ChatPreferencePatch,
   getChatPreferenceVersion,
   overlayPendingChatPreferences,
   reconcileChatPreferenceReadList,
@@ -16,6 +17,42 @@ import {
 
 export type DirectMessageInboxPreview = DirectMessageConversation & { latestMessageRemoval?: { messageId: string } };
 const EMPTY_ITEMS: DirectMessageInboxPreview[] = [];
+
+function matchesInboxFilter(filter: DirectMessageInboxFilter, item: DirectMessageInboxPreview): boolean {
+  if (filter === "all") return true;
+  if (item.archivedAt) return false;
+  if (filter === "favorites") return item.favorite !== false;
+  return true;
+}
+
+function patchFilteredPreferenceItems(
+  targetFilter: DirectMessageInboxFilter,
+  items: DirectMessageInboxPreview[],
+  conversationId: string,
+  patch: ChatPreferencePatch,
+): { items: DirectMessageInboxPreview[]; changed: boolean } {
+  let changed = false;
+  const next: DirectMessageInboxPreview[] = [];
+  for (const item of items) {
+    if (item.id !== conversationId) {
+      next.push(item);
+      continue;
+    }
+    const updated: DirectMessageInboxPreview = {
+      ...item,
+      ...(patch.pinnedAt !== undefined ? { pinnedAt: patch.pinnedAt } : {}),
+      ...(patch.archivedAt !== undefined ? { archivedAt: patch.archivedAt } : {}),
+      ...(patch.muted !== undefined ? { muted: patch.muted } : {}),
+      ...(patch.favorite !== undefined ? { favorite: patch.favorite } : {}),
+    };
+    changed = true;
+    if (matchesInboxFilter(targetFilter, updated)) {
+      next.push(updated);
+    }
+  }
+  return changed ? { items: next, changed: true } : { items, changed: false };
+}
+
 type View = {
   scope: object;
   items: DirectMessageInboxPreview[];
@@ -110,7 +147,8 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
       }
       if (!more) life.cursors.clear();
       if (cursor) life.cursors.add(cursor);
-      const reconciledPageItems = reconcileChatPreferenceReadList(ownerId, readSeq, page.items);
+      const reconciledPageItems = reconcileChatPreferenceReadList(ownerId, readSeq, page.items)
+        .filter(item => matchesInboxFilter(filter, item));
       const nextItems = more
         ? [...previous.items, ...reconciledPageItems.filter(item => !previous.items.some(existing => existing.id === item.id))]
         : reconciledPageItems;
@@ -144,7 +182,8 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
           freshness: warm ? "stale" : "missing",
           durationMs: Math.max(0, performance.now() - startedAt),
         });
-        publish({ ...previous, pending: false, error: "Chats could not be refreshed. Try again." });
+        const latest = snapshot.current.scope === scope ? snapshot.current : previous;
+        publish({ ...latest, pending: false, error: "Chats could not be refreshed. Try again." });
       }
     } finally {
       if (life.request === controller) {
@@ -206,6 +245,37 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
       publish({ ...previous, pending: false, hydrated: true, error: null, items: nextItems });
     }
   }, [scope, filter, ownerId, credentialScope, publish]);
+  /**
+   * Apply a server-confirmed preference change to active and cached filtered
+   * rows without aborting any in-flight reads.
+   */
+  const applyConfirmedPreference = useCallback((conversationId: string, patch: ChatPreferencePatch) => {
+    if (!ownerId) return;
+    const authGen = getAuthSessionGeneration();
+    const epoch = snapshotVaultSessionEpoch();
+    for (const [entryFilter, entry] of warmCache.current.entries()) {
+      if (
+        entry.ownerId !== ownerId ||
+        entry.credentialScope !== credentialScope ||
+        entry.authGeneration !== authGen ||
+        entry.epoch !== epoch
+      ) {
+        warmCache.current.delete(entryFilter);
+        continue;
+      }
+      const patched = patchFilteredPreferenceItems(entryFilter, entry.items, conversationId, patch);
+      if (patched.changed) {
+        warmCache.current.set(entryFilter, { ...entry, items: patched.items });
+      }
+    }
+    const current = snapshot.current;
+    if (current.scope === scope && filter !== "all") {
+      const patched = patchFilteredPreferenceItems(filter, current.items, conversationId, patch);
+      if (patched.changed) {
+        publish({ ...current, items: patched.items });
+      }
+    }
+  }, [ownerId, credentialScope, scope, filter, publish]);
   const forget = useCallback((id: string) => projectConfirmed(items => items.filter(item => item.id !== id)), [projectConfirmed]);
   const invalidateFilter = useCallback((target: DirectMessageInboxFilter) => {
     warmCache.current.delete(target);
@@ -245,5 +315,5 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [ownerId, baseView.items, preferenceVersion],
   );
-  return { ...baseView, items: displayItems, refresh, loadMore, forget, invalidateFilter, markRemoved };
+  return { ...baseView, items: displayItems, refresh, loadMore, forget, invalidateFilter, markRemoved, applyConfirmedPreference };
 }
