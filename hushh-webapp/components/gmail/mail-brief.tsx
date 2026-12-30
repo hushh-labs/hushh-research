@@ -663,8 +663,8 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const [begun, setBegun] = useState(false);
   const drawn = begun || Boolean(brief.data || briefFailure);
   if (drawn && !begun) setBegun(true);
-  // Only a check that covered everything can say that there is nothing.
-  const covered = Boolean(brief.data && !briefFailure && !brief.data.coverage.mayBePartial && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention"));
+  // Only a check that covered everything, the owner's saved choices included, can say that there is nothing.
+  const covered = Boolean(!props.followupsFailed && brief.data && !briefFailure && !brief.data.coverage.mayBePartial && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention"));
   const soon = (date: string | null | undefined) => (daysUntil(date ?? "", now) ?? Infinity) <= SOON_DAYS;
   const cardRow = (item: AttentionItem): ConversationRow => ({
     id: cardKey(item),
