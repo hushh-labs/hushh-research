@@ -26,6 +26,7 @@ from hushh_mcp.services.gmail_personal_information_request_service import (
     _source_fingerprint,
 )
 from hushh_mcp.services.gmail_receipts_service import GmailApiError, GmailReceiptsService
+from hushh_mcp.services.gmail_request_monitor_grant import CURRENT_GRANT_SQL
 
 
 @pytest.fixture(autouse=True)
@@ -1868,7 +1869,8 @@ async def test_refresh_candidate_scopes_uses_current_manifest_metadata(monkeypat
 
     class Connection:
         async def fetchrow(self, query: str, *args):
-            assert "SELECT requested_field_labels" in query
+            assert "SELECT w.requested_field_labels" in query
+            assert CURRENT_GRANT_SQL in query
             assert args == ("workflow-1", "owner")
             return {
                 "requested_field_labels": ["name", "age", "college_information"],
