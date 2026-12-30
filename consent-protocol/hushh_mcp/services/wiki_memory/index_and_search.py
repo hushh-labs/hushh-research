@@ -278,12 +278,14 @@ class LexicalSearchIndex:
         return index
 
     def upsert_page(self, page: WikiPageRevision) -> None:
+        from .writer import strip_secrets_for_search
+
         active_claims_text = " ".join(
             f"{claim.claim_id} {claim.statement}"
             for claim in page.claims
             if claim.status in {"active", "uncertain"}
         )
-        field_texts = {
+        raw_field_texts = {
             "title": f"{page.page_id} {page.title}",
             "claims": active_claims_text,
             "tldr": page.tldr,
@@ -291,7 +293,8 @@ class LexicalSearchIndex:
         }
         fields: dict[str, dict[str, int]] = {}
         for field_name in sorted(_FIELD_WEIGHTS):
-            counts = Counter(tokenize_wiki_text(field_texts[field_name]))
+            screened, _, _ = strip_secrets_for_search(raw_field_texts[field_name])
+            counts = Counter(tokenize_wiki_text(screened))
             fields[field_name] = {term: counts[term] for term in sorted(counts)}
         self._documents[page.page_id] = {
             "revision": page.revision,

@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -34,12 +35,49 @@ from .contracts import (
     validate_idempotency_key,
     validate_page_id,
     validate_projection_domain,
+    validate_projection_json_path,
     validate_projection_receipt_id,
     validate_source_id,
     validate_title,
     validate_tombstone_id,
 )
-from .index_and_search import BacklinkGraph, ClaimIndex, LexicalSearchIndex
+from .index_and_search import BacklinkGraph, ClaimIndex, LexicalSearchIndex, tokenize_wiki_text
+
+KEYRING_MAGIC = b"HWK2"
+KEYRING_MIGRATION_CHECKPOINT = "keyring_v2_migration"
+HOT_DIGEST_PINS_CHECKPOINT = "hot_digest_pins"
+WIKI_KEYRING_WRITE_V2_ENV = "HUSSH_WIKI_KEYRING_WRITE_V2"
+WIKI_KEYRING_EAGER_MIGRATE_ENV = "HUSSH_WIKI_KEYRING_EAGER_MIGRATE"
+_TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
+_DAMAGED_MIGRATION_ERROR_CODES = frozenset(
+    {
+        "WIKI_INTEGRITY_FAILURE",
+        "WIKI_SCHEMA_INVALID",
+        "WIKI_NOT_FOUND",
+        "WIKI_IDEMPOTENCY_CONFLICT",
+    }
+)
+
+
+def wiki_keyring_eager_migrate_enabled() -> bool:
+    """Return True only when operators explicitly enable eager legacy v1 -> HWK2 wake migration."""
+    return (os.getenv(WIKI_KEYRING_EAGER_MIGRATE_ENV) or "0").strip().lower() in _TRUTHY_ENV_VALUES
+
+
+def wiki_keyring_write_v2_enabled() -> bool:
+    """Return True when new/rotated Wiki pages should write HWK2 v2 random-salt keyring heads.
+
+    3-step zero-downtime rollout contract:
+    - Step 1 (default, both env toggles unset/``"0"``): dual v1+v2 reader; new pages, batch
+      creates, and v1 rotations write rollback-safe v1 heads carrying ``content_key_b64``.
+    - Step 2 (``HUSSH_WIKI_KEYRING_WRITE_V2=1``): new pages, batch creates, and rotations
+      write HWK2 v2 random-salt keyring heads (zero ``content_key_b64`` in head).
+    - Step 3 (``HUSSH_WIKI_KEYRING_EAGER_MIGRATE=1``): implies HWK2 v2 writes and triggers
+      one-time crash-safe wake migration converting legacy v1 pages into HWK2.
+    """
+    if (os.getenv(WIKI_KEYRING_WRITE_V2_ENV) or "0").strip().lower() in _TRUTHY_ENV_VALUES:
+        return True
+    return wiki_keyring_eager_migrate_enabled()
 
 
 def _aad_bytes(*, owner: str, account_generation: int, library_id: str, path: str) -> bytes:
@@ -86,6 +124,7 @@ class WikiLibrary:
         check: Callable[[], Awaitable[None]],
         account_generation: int = 0,
         library_id: str = "default",
+        write_v2_keyring: bool | None = None,
     ) -> None:
         if (
             not owner
@@ -95,11 +134,14 @@ class WikiLibrary:
             or not library_id
         ):
             raise ValueError("WikiLibrary requires owner, 32-byte key, generation, and library_id")
+        if write_v2_keyring is not None and type(write_v2_keyring) is not bool:
+            raise ValueError("write_v2_keyring must be a bool or None")
         self.owner = owner
         self.store = store
         self.check = check
         self.account_generation = account_generation
         self.library_id = library_id
+        self._write_v2_keyring_override: bool | None = write_v2_keyring
 
         scope = f"{owner}/{account_generation}/{library_id}".encode("utf-8")
         self._enc_key = HKDF(
@@ -120,14 +162,474 @@ class WikiLibrary:
             salt=None,
             info=b"hussh/pod-wiki/page-keys/v1/" + scope,
         ).derive(key)
+        self._keyring_wrap_key = HKDF(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=None,
+            info=b"hussh/pod-wiki/keyring-wrap/v2/" + scope,
+        ).derive(key)
+        self._keyring_loaded: bool = False
+        self._keyring_epoch: int = 0
+        self._keyring_deks: dict[tuple[str, int], bytes] = {}
+        self._keyring_page_epochs: dict[str, int] = {}
+        self._keyring_erased_pages: set[str] = set()
+        self._keyring_erased_epochs: dict[str, set[int]] = {}
+        self._wake_keyring_migration_done: bool = False
+        self._wake_keyring_migration_damaged_ids: list[str] = []
 
-    def _derive_page_content_key(self, page_id: str, key_epoch: int = 0) -> bytes:
+    @property
+    def keyring_epoch(self) -> int:
+        return self._keyring_epoch
+
+    @property
+    def write_v2_keyring(self) -> bool:
+        """Return True when new/rotated Wiki pages should write HWK2 v2 keyring heads."""
+        if self._write_v2_keyring_override is not None:
+            return self._write_v2_keyring_override
+        return wiki_keyring_write_v2_enabled()
+
+    def _derive_legacy_v1_page_content_key(self, page_id: str, key_epoch: int = 0) -> bytes:
+        """Deterministic v1 page content key derivation for Step-1 rollback writes and migration."""
         return HKDF(
             algorithm=hashes.SHA256(),
             length=32,
             salt=None,
             info=f"page-key:{page_id}:{key_epoch}".encode("utf-8"),
         ).derive(self._page_key_root)
+
+    def _mint_random_page_dek(self, page_id: str, key_epoch: int) -> bytes:
+        """Mint an independent 256-bit DEK with unstored 128-bit random salt.
+
+        Because the random salt is never persisted anywhere, destroying the wrapped DEK
+        slot in the sealed monotonic keyring makes prior ciphertexts mathematically
+        unrecoverable even to a holder of the owner's master key.
+        """
+        validated_id = validate_page_id(page_id)
+        random_salt = secrets.token_bytes(16)
+        return HKDF(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=random_salt,
+            info=(
+                f"hussh/pod-wiki/dek/v2/{self.owner}/{self.account_generation}/"
+                f"{self.library_id}/{validated_id}/{key_epoch}"
+            ).encode("utf-8"),
+        ).derive(self._page_key_root)
+
+    def _keyring_path(self) -> str:
+        return f"wiki/v1/custody/{self._opaque('keyring')}.bin"
+
+    def _private_fact_path(self, domain: str, json_path: str) -> str:
+        clean_domain = validate_projection_domain(domain)
+        clean_path = validate_projection_json_path(json_path)
+        return (
+            f"wiki/v1/private_facts/{self._opaque(f'private_fact:{clean_domain}:{clean_path}')}.bin"
+        )
+
+    def _keyring_outer_aad(self, path: str, epoch: int) -> bytes:
+        return (
+            f"hussh/pod-wiki/keyring/v2|{self.owner}|{self.account_generation}|"
+            f"{self.library_id}|{path}|epoch={epoch}"
+        ).encode("utf-8")
+
+    def _keyring_entry_aad(self, page_id: str, key_epoch: int) -> bytes:
+        return (
+            f"hussh/pod-wiki/page-dek/v2|{self.owner}|{self.account_generation}|"
+            f"{self.library_id}|{page_id}|epoch={key_epoch}"
+        ).encode("utf-8")
+
+    def _is_epoch_erased(self, page_id: str, key_epoch: int) -> bool:
+        return (
+            page_id in self._keyring_erased_pages
+            or key_epoch in self._keyring_erased_epochs.get(page_id, set())
+        )
+
+    def _purge_erased_slots_in_memory(self) -> None:
+        for pid in list(self._keyring_erased_pages):
+            self._keyring_page_epochs.pop(pid, None)
+            for slot in [k for k in self._keyring_deks if k[0] == pid]:
+                del self._keyring_deks[slot]
+        for pid, dead_epochs in list(self._keyring_erased_epochs.items()):
+            for ep in dead_epochs:
+                self._keyring_deks.pop((pid, ep), None)
+
+    def export_keyring_snapshot(self) -> dict[str, Any]:
+        """Export active wrapped page DEKs and monotonic erase-wins metadata (zero raw plaintext DEKs)."""
+        aead = AESGCM(self._keyring_wrap_key)
+        entries: list[dict[str, Any]] = []
+        for (page_id, key_epoch), dek in sorted(self._keyring_deks.items()):
+            if self._is_epoch_erased(page_id, key_epoch):
+                continue
+            nonce = secrets.token_bytes(12)
+            wrapped = nonce + aead.encrypt(nonce, dek, self._keyring_entry_aad(page_id, key_epoch))
+            entries.append(
+                {
+                    "page_id": page_id,
+                    "key_epoch": key_epoch,
+                    "wrapped_b64": base64.b64encode(wrapped).decode("ascii"),
+                }
+            )
+        erased_epochs_out = {
+            pid: sorted(eps) for pid, eps in sorted(self._keyring_erased_epochs.items()) if eps
+        }
+        return {
+            "format": 2,
+            "owner": self.owner,
+            "account_generation": self.account_generation,
+            "library_id": self.library_id,
+            "keyring_epoch": self._keyring_epoch,
+            "erased_pages": sorted(self._keyring_erased_pages),
+            "erased_epochs": erased_epochs_out,
+            "page_epochs": dict(sorted(self._keyring_page_epochs.items())),
+            "entries": entries,
+        }
+
+    def _seal_keyring_snapshot(self, path: str, snapshot: dict[str, Any], epoch: int) -> bytes:
+        payload = json.dumps(
+            {**snapshot, "keyring_epoch": epoch},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+        nonce = secrets.token_bytes(12)
+        ct = AESGCM(self._keyring_wrap_key).encrypt(
+            nonce, payload, self._keyring_outer_aad(path, epoch)
+        )
+        return KEYRING_MAGIC + epoch.to_bytes(4, "big") + nonce + ct
+
+    def _decode_keyring_blob(self, path: str, blob: bytes) -> tuple[int, dict[str, Any]]:
+        if (
+            not isinstance(blob, (bytes, bytearray))
+            or len(blob) < 4 + 4 + 12 + 16
+            or bytes(blob[:4]) != KEYRING_MAGIC
+        ):
+            raise WikiRefused("WIKI_INTEGRITY_FAILURE", 409)
+        epoch = int.from_bytes(blob[4:8], "big")
+        nonce = bytes(blob[8:20])
+        ct = bytes(blob[20:])
+        try:
+            opened = AESGCM(self._keyring_wrap_key).decrypt(
+                nonce, ct, self._keyring_outer_aad(path, epoch)
+            )
+            parsed = json.loads(opened.decode("utf-8"))
+        except Exception as exc:
+            raise WikiRefused("WIKI_INTEGRITY_FAILURE", 409) from exc
+        if (
+            not isinstance(parsed, dict)
+            or parsed.get("format") != 2
+            or parsed.get("owner") != self.owner
+            or int(parsed.get("account_generation", -1)) != self.account_generation
+            or parsed.get("library_id") != self.library_id
+        ):
+            raise WikiRefused("WIKI_INTEGRITY_FAILURE", 409)
+        return epoch, parsed
+
+    def _unwrap_snapshot_deks(
+        self,
+        snapshot: dict[str, Any],
+        *,
+        erased_pages: set[str],
+        erased_epochs: dict[str, set[int]],
+    ) -> tuple[dict[tuple[str, int], bytes], int]:
+        aead = AESGCM(self._keyring_wrap_key)
+        unwrapped: dict[tuple[str, int], bytes] = {}
+        blocked = 0
+        for entry in snapshot.get("entries") or ():
+            if not isinstance(entry, dict):
+                raise WikiRefused("WIKI_SCHEMA_INVALID", 409)
+            pid = validate_page_id(entry.get("page_id"))
+            ep = int(entry.get("key_epoch", 0))
+            if pid in erased_pages or ep in erased_epochs.get(pid, set()):
+                blocked += 1
+                continue
+            try:
+                raw = base64.b64decode(str(entry["wrapped_b64"]), validate=True)
+                if len(raw) < 12 + 16:
+                    raise ValueError("wrapped DEK too short")
+                dek = aead.decrypt(raw[:12], raw[12:], self._keyring_entry_aad(pid, ep))
+            except Exception as exc:
+                raise WikiRefused("WIKI_INTEGRITY_FAILURE", 409) from exc
+            if len(dek) != 32:
+                raise WikiRefused("WIKI_INTEGRITY_FAILURE", 409)
+            unwrapped[(pid, ep)] = dek
+        return unwrapped, blocked
+
+    async def _collect_durable_page_tombstones(self) -> set[str]:
+        paths = await self._list_all_paths("wiki/v1/tombstones")
+        if not paths:
+            return set()
+        dead_pages: set[str] = set()
+        for path in paths:
+            raw, _ = await self._read_json(path)
+            if raw is None:
+                continue
+            tb = WikiTombstone.from_mapping(raw)
+            if tb.target_kind == "page":
+                dead_pages.add(tb.target_id)
+        return dead_pages
+
+    async def _load_keyring_from_store(self) -> None:
+        await self.check()
+        path = self._keyring_path()
+        raw, _ = await self.store.get_with_generation(path)
+        tomb_pages = await self._collect_durable_page_tombstones()
+        prior_persisted_erased: set[str] = set()
+
+        if raw is not None:
+            store_epoch, snap = self._decode_keyring_blob(path, raw)
+            prior_persisted_erased = {str(p) for p in (snap.get("erased_pages") or ())}
+            self._keyring_erased_pages.update(prior_persisted_erased)
+            raw_erased_epochs = snap.get("erased_epochs") or {}
+            if isinstance(raw_erased_epochs, dict):
+                for pid, eps in raw_erased_epochs.items():
+                    self._keyring_erased_epochs.setdefault(str(pid), set()).update(
+                        int(e) for e in (eps or ())
+                    )
+            self._keyring_erased_pages.update(tomb_pages)
+            unwrapped, _ = self._unwrap_snapshot_deks(
+                snap,
+                erased_pages=self._keyring_erased_pages,
+                erased_epochs=self._keyring_erased_epochs,
+            )
+            self._keyring_deks.update(unwrapped)
+            raw_page_epochs = snap.get("page_epochs") or {}
+            if isinstance(raw_page_epochs, dict):
+                for pid, ep in raw_page_epochs.items():
+                    spid = str(pid)
+                    if spid not in self._keyring_erased_pages:
+                        self._keyring_page_epochs[spid] = max(
+                            self._keyring_page_epochs.get(spid, 0), int(ep)
+                        )
+            self._keyring_epoch = max(self._keyring_epoch, store_epoch)
+        else:
+            self._keyring_erased_pages.update(tomb_pages)
+
+        self._purge_erased_slots_in_memory()
+        self._keyring_loaded = True
+        if tomb_pages and not tomb_pages.issubset(prior_persisted_erased):
+            await self._persist_keyring(bump_epoch=True)
+
+    async def _persist_keyring(self, *, bump_epoch: bool = True) -> int:
+        await self.check()
+        path = self._keyring_path()
+        existing_raw, existing_ver = await self.store.get_with_generation(path)
+        tomb_pages = await self._collect_durable_page_tombstones()
+        self._keyring_erased_pages.update(tomb_pages)
+
+        if existing_raw is not None:
+            existing_epoch, existing_snap = self._decode_keyring_blob(path, existing_raw)
+            if self._keyring_epoch < existing_epoch:
+                raise WikiRefused("WIKI_KEYRING_ROLLBACK_REFUSED", 409)
+            for pid in existing_snap.get("erased_pages") or ():
+                self._keyring_erased_pages.add(str(pid))
+            raw_erased_epochs = existing_snap.get("erased_epochs") or {}
+            if isinstance(raw_erased_epochs, dict):
+                for pid, eps in raw_erased_epochs.items():
+                    self._keyring_erased_epochs.setdefault(str(pid), set()).update(
+                        int(e) for e in (eps or ())
+                    )
+            next_epoch = max(
+                self._keyring_epoch + (1 if bump_epoch else 0),
+                existing_epoch + 1,
+            )
+        else:
+            next_epoch = max(self._keyring_epoch + (1 if bump_epoch else 0), 1)
+
+        self._purge_erased_slots_in_memory()
+        snapshot = self.export_keyring_snapshot()
+        sealed = self._seal_keyring_snapshot(path, snapshot, next_epoch)
+        committed = await self.store.put_if_generation(path, sealed, existing_ver)
+        if committed is None:
+            raise WikiRefused("WIKI_KEYRING_CAS_CONFLICT", 409)
+        self._keyring_epoch = next_epoch
+        self._keyring_loaded = True
+        return next_epoch
+
+    async def save_keyring_snapshot(self, snapshot: dict[str, Any]) -> int:
+        """Attempt to commit an external keyring snapshot; refuses monotonic epoch rollback."""
+        await self.check()
+        if (
+            not isinstance(snapshot, dict)
+            or snapshot.get("format") != 2
+            or snapshot.get("owner") != self.owner
+            or int(snapshot.get("account_generation", -1)) != self.account_generation
+            or snapshot.get("library_id") != self.library_id
+        ):
+            raise WikiRefused("WIKI_INTEGRITY_FAILURE", 409)
+        snap_epoch = int(snapshot.get("keyring_epoch", 0))
+        path = self._keyring_path()
+        existing_raw, existing_ver = await self.store.get_with_generation(path)
+        if existing_raw is not None:
+            existing_epoch, existing_snap = self._decode_keyring_blob(path, existing_raw)
+            if snap_epoch < existing_epoch:
+                raise WikiRefused("WIKI_KEYRING_ROLLBACK_REFUSED", 409)
+            erased_pages = {str(p) for p in (existing_snap.get("erased_pages") or ())}
+            erased_epochs: dict[str, set[int]] = {}
+            for pid, eps in (existing_snap.get("erased_epochs") or {}).items():
+                erased_epochs.setdefault(str(pid), set()).update(int(e) for e in (eps or ()))
+            next_epoch = max(snap_epoch, existing_epoch) + 1
+        else:
+            erased_pages = set()
+            erased_epochs = {}
+            next_epoch = max(snap_epoch, 1)
+
+        erased_pages.update(str(p) for p in (snapshot.get("erased_pages") or ()))
+        erased_pages.update(await self._collect_durable_page_tombstones())
+        for pid, eps in (snapshot.get("erased_epochs") or {}).items():
+            erased_epochs.setdefault(str(pid), set()).update(int(e) for e in (eps or ()))
+        unwrapped, _ = self._unwrap_snapshot_deks(
+            snapshot, erased_pages=erased_pages, erased_epochs=erased_epochs
+        )
+        self._keyring_erased_pages.update(erased_pages)
+        for pid, eps in erased_epochs.items():
+            self._keyring_erased_epochs.setdefault(pid, set()).update(eps)
+        self._keyring_deks.update(unwrapped)
+        self._purge_erased_slots_in_memory()
+        self._keyring_epoch = max(self._keyring_epoch, next_epoch - 1)
+        sealed = self._seal_keyring_snapshot(path, self.export_keyring_snapshot(), next_epoch)
+        committed = await self.store.put_if_generation(path, sealed, existing_ver)
+        if committed is None:
+            raise WikiRefused("WIKI_KEYRING_CAS_CONFLICT", 409)
+        self._keyring_epoch = next_epoch
+        self._keyring_loaded = True
+        return next_epoch
+
+    async def reconcile_keyring_snapshot(self, snapshot: dict[str, Any]) -> dict[str, int]:
+        """Merge a backup/older keyring snapshot using monotonic erase-wins semantics.
+
+        Surviving live page keys missing locally can be recovered, while any page or epoch
+        erased locally, in the store keyring, or in durable tombstones is strictly refused
+        from resurrection.
+        """
+        await self.check()
+        if (
+            not isinstance(snapshot, dict)
+            or snapshot.get("format") != 2
+            or snapshot.get("owner") != self.owner
+            or int(snapshot.get("account_generation", -1)) != self.account_generation
+            or snapshot.get("library_id") != self.library_id
+        ):
+            raise WikiRefused("WIKI_INTEGRITY_FAILURE", 409)
+        await self._load_keyring_from_store()
+        snap_epoch = int(snapshot.get("keyring_epoch", 0))
+        self._keyring_erased_pages.update(str(p) for p in (snapshot.get("erased_pages") or ()))
+        for pid, eps in (snapshot.get("erased_epochs") or {}).items():
+            self._keyring_erased_epochs.setdefault(str(pid), set()).update(
+                int(e) for e in (eps or ())
+            )
+        self._purge_erased_slots_in_memory()
+
+        unwrapped, blocked = self._unwrap_snapshot_deks(
+            snapshot,
+            erased_pages=self._keyring_erased_pages,
+            erased_epochs=self._keyring_erased_epochs,
+        )
+        recovered = 0
+        for (pid, ep), dek in unwrapped.items():
+            if (pid, ep) not in self._keyring_deks:
+                self._keyring_deks[(pid, ep)] = dek
+                self._keyring_page_epochs[pid] = max(self._keyring_page_epochs.get(pid, 0), ep)
+                recovered += 1
+        self._keyring_epoch = max(self._keyring_epoch, snap_epoch)
+        next_epoch = await self._persist_keyring(bump_epoch=True)
+        return {
+            "recovered_keys": recovered,
+            "blocked_erased_keys": blocked,
+            "keyring_epoch": next_epoch,
+        }
+
+    async def _ensure_page_dek_in_keyring(self, page_id: str, key_epoch: int) -> bytes:
+        """Write-ahead mint or load a random-salt page DEK inside the sealed monotonic keyring."""
+        validated_id = validate_page_id(page_id)
+        if not self._keyring_loaded:
+            await self._load_keyring_from_store()
+        if self._is_epoch_erased(validated_id, key_epoch):
+            raise WikiRefused("WIKI_KEY_ERASED", 410)
+        slot = (validated_id, key_epoch)
+        existing = self._keyring_deks.get(slot)
+        if existing is not None:
+            return existing
+
+        prev_keyring_epoch = self._keyring_epoch
+        prev_page_epoch = self._keyring_page_epochs.get(validated_id)
+        dek = self._mint_random_page_dek(validated_id, key_epoch)
+        self._keyring_deks[slot] = dek
+        self._keyring_page_epochs[validated_id] = max(prev_page_epoch or 0, key_epoch)
+        try:
+            await self._persist_keyring(bump_epoch=True)
+        except Exception:
+            self._keyring_deks.pop(slot, None)
+            if prev_page_epoch is None:
+                self._keyring_page_epochs.pop(validated_id, None)
+            else:
+                self._keyring_page_epochs[validated_id] = prev_page_epoch
+            self._keyring_epoch = prev_keyring_epoch
+            raise
+        return dek
+
+    async def _shred_page_epochs_in_keyring(
+        self, page_id: str, *, keep_epoch: int | None = None
+    ) -> int:
+        """Irreversibly destroy DEK slots for ``page_id`` and record erase-wins tombstones in keyring."""
+        validated_id = validate_page_id(page_id)
+        if not self._keyring_loaded:
+            await self._load_keyring_from_store()
+        shredded = 0
+        dead_epochs = self._keyring_erased_epochs.setdefault(validated_id, set())
+        for slot in [k for k in self._keyring_deks if k[0] == validated_id]:
+            if keep_epoch is None or slot[1] != keep_epoch:
+                del self._keyring_deks[slot]
+                dead_epochs.add(slot[1])
+                shredded += 1
+        if keep_epoch is None:
+            self._keyring_erased_pages.add(validated_id)
+            self._keyring_page_epochs.pop(validated_id, None)
+        else:
+            for ep in range(keep_epoch):
+                dead_epochs.add(ep)
+            self._keyring_page_epochs[validated_id] = max(
+                self._keyring_page_epochs.get(validated_id, 0), keep_epoch
+            )
+        await self._persist_keyring(bump_epoch=True)
+        return shredded
+
+    async def _resolve_head_page_key(self, head: dict[str, Any]) -> bytes:
+        page_id = validate_page_id(head.get("page_id"))
+        key_epoch = int(head.get("key_epoch", 0) or 0)
+        key_version = int(head.get("key_version", 1) or 1)
+        if not self._keyring_loaded:
+            await self._load_keyring_from_store()
+        if self._is_epoch_erased(page_id, key_epoch):
+            raise WikiRefused("WIKI_KEY_ERASED", 410)
+        if key_version >= 2:
+            dek = self._keyring_deks.get((page_id, key_epoch))
+            if dek is None:
+                await self._load_keyring_from_store()
+                if self._is_epoch_erased(page_id, key_epoch):
+                    raise WikiRefused("WIKI_KEY_ERASED", 410)
+                dek = self._keyring_deks.get((page_id, key_epoch))
+            if dek is None:
+                raise WikiRefused("WIKI_KEY_ERASED", 410)
+            return dek
+        return self._head_key(head)
+
+    async def _resolve_spec_page_key(self, spec: dict[str, Any]) -> bytes:
+        page_id = validate_page_id(spec.get("page_id"))
+        key_version = int(spec.get("key_version", 1) or 1)
+        key_epoch = int(spec.get("key_epoch", 0) or 0)
+        if key_version >= 2:
+            if not self._keyring_loaded:
+                await self._load_keyring_from_store()
+            if self._is_epoch_erased(page_id, key_epoch):
+                raise WikiRefused("WIKI_KEY_ERASED", 410)
+            dek = self._keyring_deks.get((page_id, key_epoch))
+            if dek is None:
+                await self._load_keyring_from_store()
+                dek = self._keyring_deks.get((page_id, key_epoch))
+            if dek is None:
+                raise WikiRefused("WIKI_KEY_ERASED", 410)
+            return dek
+        return self._head_key(spec)
 
     def _opaque(self, label: str) -> str:
         return hmac.new(self._names_key, label.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -456,8 +958,16 @@ class WikiLibrary:
                 return await self.read_page(resolved_id, revision=replay_rev)
             raise WikiRefused("WIKI_REVISION_CONFLICT", 409)
 
+        use_v2_keyring = self.write_v2_keyring
         now_ms = int(time.time() * 1000)
-        page_key = self._derive_page_content_key(resolved_id, key_epoch=0)
+        if use_v2_keyring:
+            page_key = await self._ensure_page_dek_in_keyring(resolved_id, 0)
+        else:
+            if not self._keyring_loaded:
+                await self._load_keyring_from_store()
+            if self._is_epoch_erased(resolved_id, 0):
+                raise WikiRefused("WIKI_KEY_ERASED", 410)
+            page_key = self._derive_legacy_v1_page_content_key(resolved_id, 0)
         rev_id = self._make_revision_id(resolved_id, 1, idem)
         rev_path = self._revision_path(rev_id)
         existing_rev_bytes, _ = await self.store.get_with_generation(rev_path)
@@ -487,7 +997,7 @@ class WikiLibrary:
         )
         await self._write_immutable_revision(revision_doc, revision_id=rev_id, page_key=page_key)
 
-        head_doc = {
+        head_doc: dict[str, Any] = {
             "page_id": resolved_id,
             "revision": 1,
             "title": revision_doc.title,
@@ -496,7 +1006,8 @@ class WikiLibrary:
             "status_as_of": revision_doc.status_as_of,
             "updated_at": now_ms,
             "state": "ready",
-            "content_key_b64": base64.b64encode(page_key).decode("ascii"),
+            "key_version": 2 if use_v2_keyring else 1,
+            "key_epoch": 0,
             "revision_ids": {"1": rev_id},
             "recent_commits": [
                 {
@@ -507,6 +1018,8 @@ class WikiLibrary:
                 }
             ],
         }
+        if not use_v2_keyring:
+            head_doc["content_key_b64"] = base64.b64encode(page_key).decode("ascii")
         await self._write_json(head_path, head_doc, ABSENT)
         await self._refresh_indexes_for_page(revision_doc)
         return revision_doc.to_public_dict()
@@ -519,6 +1032,10 @@ class WikiLibrary:
         require_settled: bool = False,
     ) -> dict[str, Any]:
         validated_id = validate_page_id(page_id)
+        if not self._keyring_loaded:
+            await self._load_keyring_from_store()
+        if validated_id in self._keyring_erased_pages:
+            raise WikiRefused("WIKI_KEY_ERASED", 410)
         raw_head, _ = await self._read_json(self._head_path(validated_id))
         if raw_head is None:
             raise WikiRefused("WIKI_NOT_FOUND", 404)
@@ -539,7 +1056,7 @@ class WikiLibrary:
             or target_rev > int(effective_head["revision"])
         ):
             raise WikiRefused("WIKI_NOT_FOUND", 404)
-        page_key = self._head_key(effective_head)
+        page_key = await self._resolve_head_page_key(effective_head)
         rev_id = self._revision_id_for(effective_head, target_rev)
         page = await self._read_revision_with_key(rev_id, page_key=page_key)
         return page.to_public_dict(pending_batch_id=pending_batch_id)
@@ -555,7 +1072,7 @@ class WikiLibrary:
             raise WikiRefused("WIKI_NOT_FOUND", 404)
         rev = int(effective_head["revision"])
         rev_id = self._revision_id_for(effective_head, rev)
-        return self._head_key(effective_head), self._revision_path(rev_id)
+        return await self._resolve_head_page_key(effective_head), self._revision_path(rev_id)
 
     async def edit_page(
         self,
@@ -612,7 +1129,7 @@ class WikiLibrary:
         if int(effective_head["revision"]) != expected_revision:
             raise WikiRefused("WIKI_REVISION_CONFLICT", 409)
 
-        page_key = self._head_key(effective_head)
+        page_key = await self._resolve_head_page_key(effective_head)
         current_rev_id = self._revision_id_for(effective_head, expected_revision)
         current_doc = await self._read_revision_with_key(current_rev_id, page_key=page_key)
         target_rev = expected_revision + 1
@@ -640,10 +1157,8 @@ class WikiLibrary:
             tldr=current_doc.tldr if tldr is None else tldr,
             status_as_of=current_doc.status_as_of if status_as_of is None else status_as_of,
             body=current_doc.body if body is None else body,
-            claims=(
-                [claim.to_dict() for claim in current_doc.claims] if claims is None else claims
-            ),
-            links=[edge.to_dict() for edge in current_doc.links] if links is None else links,
+            claims=current_doc.claims if claims is None else list(claims),
+            links=current_doc.links if links is None else list(links),
             source_ids=list(current_doc.source_ids) if source_ids is None else source_ids,
             updated_at=now_ms,
         )
@@ -764,6 +1279,8 @@ class WikiLibrary:
         import asyncio
 
         normalized_folder = None if folder is None else validate_folder(folder)
+        if not self._keyring_loaded:
+            await self._load_keyring_from_store()
         paths = await self._list_all_paths("wiki/v1/heads")
         if not paths:
             return []
@@ -776,6 +1293,8 @@ class WikiLibrary:
                     return None
                 effective_head, pending_batch_id = await self._resolve_effective_head(raw_head)
             if effective_head is None or effective_head.get("state") == "trashed":
+                return None
+            if str(effective_head.get("page_id") or "") in self._keyring_erased_pages:
                 return None
             if normalized_folder is not None and effective_head.get("folder") != normalized_folder:
                 return None
@@ -850,7 +1369,20 @@ class WikiLibrary:
                         raise WikiRefused("WIKI_BATCH_INCOMPLETE", 409)
                     if effective_existing is not None:
                         raise WikiRefused("WIKI_REVISION_CONFLICT", 409)
-                page_key = self._derive_page_content_key(page_id, key_epoch=0)
+                if self.write_v2_keyring:
+                    page_key = await self._ensure_page_dek_in_keyring(page_id, 0)
+                    spec_key_version = 2
+                    spec_key_epoch = 0
+                    spec_legacy_key_b64: str | None = None
+                else:
+                    if not self._keyring_loaded:
+                        await self._load_keyring_from_store()
+                    if self._is_epoch_erased(page_id, 0):
+                        raise WikiRefused("WIKI_KEY_ERASED", 410)
+                    page_key = self._derive_legacy_v1_page_content_key(page_id, 0)
+                    spec_key_version = 1
+                    spec_key_epoch = 0
+                    spec_legacy_key_b64 = base64.b64encode(page_key).decode("ascii")
                 target_doc = WikiPageRevision.build(
                     page_id=page_id,
                     revision=1,
@@ -874,7 +1406,12 @@ class WikiLibrary:
                     raise WikiRefused("WIKI_NOT_FOUND", 404)
                 if int(effective_existing["revision"]) != expected_rev:
                     raise WikiRefused("WIKI_REVISION_CONFLICT", 409)
-                page_key = self._head_key(effective_existing)
+                page_key = await self._resolve_head_page_key(effective_existing)
+                spec_key_version = int(effective_existing.get("key_version", 1) or 1)
+                spec_key_epoch = int(effective_existing.get("key_epoch", 0) or 0)
+                spec_legacy_key_b64 = (
+                    base64.b64encode(page_key).decode("ascii") if spec_key_version < 2 else None
+                )
                 current_rev_id = self._revision_id_for(effective_existing, expected_rev)
                 current_doc = await self._read_revision_with_key(current_rev_id, page_key=page_key)
                 target_doc = WikiPageRevision.build(
@@ -913,20 +1450,23 @@ class WikiLibrary:
             await self._write_immutable_revision(
                 target_doc, revision_id=target_rev_id, page_key=page_key
             )
-            prepared_specs.append(
-                {
-                    "page_id": page_id,
-                    "base_revision": expected_rev,
-                    "target_revision": target_doc.revision,
-                    "target_revision_id": target_rev_id,
-                    "title": target_doc.title,
-                    "folder": target_doc.folder,
-                    "status_as_of": target_doc.status_as_of,
-                    "updated_at": target_doc.updated_at,
-                    "content_sha256": target_doc.content_sha256(),
-                    "content_key_b64": base64.b64encode(page_key).decode("ascii"),
-                }
-            )
+            spec_entry: dict[str, Any] = {
+                "page_id": page_id,
+                "base_revision": expected_rev,
+                "target_revision": target_doc.revision,
+                "target_revision_id": target_rev_id,
+                "title": target_doc.title,
+                "folder": target_doc.folder,
+                "tldr": target_doc.tldr,
+                "status_as_of": target_doc.status_as_of,
+                "updated_at": target_doc.updated_at,
+                "content_sha256": target_doc.content_sha256(),
+                "key_version": spec_key_version,
+                "key_epoch": spec_key_epoch,
+            }
+            if spec_legacy_key_b64 is not None:
+                spec_entry["content_key_b64"] = spec_legacy_key_b64
+            prepared_specs.append(spec_entry)
 
         batch_record = {
             "batch_id": batch_id,
@@ -984,19 +1524,27 @@ class WikiLibrary:
                         if int(spec["base_revision"]) == 0:
                             if raw_head is not None and int(raw_head.get("revision", 0)) >= 1:
                                 raise WikiRefused("WIKI_REVISION_CONFLICT", 409)
-                            staging_head = {
+                            default_key_version = 1 if spec.get("content_key_b64") else 2
+                            staging_head: dict[str, Any] = {
                                 "page_id": page_id,
                                 "revision": 0,
                                 "title": spec["title"],
                                 "folder": spec["folder"],
+                                "tldr": str(spec.get("tldr") or ""),
                                 "status_as_of": spec["status_as_of"],
                                 "updated_at": spec["updated_at"],
                                 "state": "ready",
-                                "content_key_b64": spec["content_key_b64"],
+                                "key_version": int(
+                                    spec.get("key_version", default_key_version)
+                                    or default_key_version
+                                ),
+                                "key_epoch": int(spec.get("key_epoch", 0) or 0),
                                 "revision_ids": {},
                                 "recent_commits": [],
                                 "staged": staged_payload,
                             }
+                            if spec.get("content_key_b64"):
+                                staging_head["content_key_b64"] = spec["content_key_b64"]
                             await self._write_json(
                                 head_path, staging_head, ABSENT if raw_head is None else head_gen
                             )
@@ -1071,7 +1619,7 @@ class WikiLibrary:
                         if exc.code != "WIKI_REVISION_CONFLICT":
                             raise
 
-            page_key = base64.b64decode(spec["content_key_b64"])
+            page_key = await self._resolve_spec_page_key(spec)
             rev_doc = await self._read_revision_with_key(
                 spec["target_revision_id"], page_key=page_key
             )
@@ -1164,7 +1712,7 @@ class WikiLibrary:
             try:
                 live_source = await self.read_page(source_id)
             except WikiRefused as exc:
-                if exc.code in {"WIKI_NOT_FOUND", "WIKI_BATCH_INCOMPLETE"}:
+                if exc.code in {"WIKI_NOT_FOUND", "WIKI_BATCH_INCOMPLETE", "WIKI_KEY_ERASED"}:
                     continue
                 raise
             matching_edges = [
@@ -1194,7 +1742,7 @@ class WikiLibrary:
             try:
                 live_dest = await self.read_page(dest_id)
             except WikiRefused as exc:
-                if exc.code in {"WIKI_NOT_FOUND", "WIKI_BATCH_INCOMPLETE"}:
+                if exc.code in {"WIKI_NOT_FOUND", "WIKI_BATCH_INCOMPLETE", "WIKI_KEY_ERASED"}:
                     continue
                 raise
             entry = {
@@ -1242,17 +1790,20 @@ class WikiLibrary:
             try:
                 live_page = await self.read_page(candidate["page_id"])
             except WikiRefused as exc:
-                if exc.code in {"WIKI_NOT_FOUND", "WIKI_BATCH_INCOMPLETE"}:
+                if exc.code in {"WIKI_NOT_FOUND", "WIKI_BATCH_INCOMPLETE", "WIKI_KEY_ERASED"}:
                     continue
                 raise
             if normalized_folder is not None and live_page["folder"] != normalized_folder:
                 continue
+            from .writer import strip_secret_spans
+
             active_claims = [
                 claim for claim in live_page["claims"] if claim["status"] in {"active", "uncertain"}
             ]
-            snippet = live_page["tldr"] or (
+            raw_snippet = live_page["tldr"] or (
                 active_claims[0]["statement"] if active_claims else live_page["body"][:200]
             )
+            snippet, _ = strip_secret_spans(str(raw_snippet))
             results.append(
                 {
                     "page_id": live_page["page_id"],
@@ -1278,7 +1829,12 @@ class WikiLibrary:
             effective_head, _ = await self._resolve_effective_head(raw_head)
             if effective_head is None or effective_head.get("state") == "trashed":
                 continue
-            page_key = self._head_key(effective_head)
+            try:
+                page_key = await self._resolve_head_page_key(effective_head)
+            except WikiRefused as exc:
+                if exc.code == "WIKI_KEY_ERASED":
+                    continue
+                raise
             rev_id = self._revision_id_for(effective_head, int(effective_head["revision"]))
             rev_doc = await self._read_revision_with_key(rev_id, page_key=page_key)
             live_revisions.append(rev_doc)
@@ -1382,6 +1938,8 @@ class WikiLibrary:
                 raise WikiRefused("WIKI_IDEMPOTENCY_CONFLICT", 409)
             return stored.to_dict()
         await self._write_json(path, parsed.to_dict(), ABSENT)
+        if parsed.target_kind == "page":
+            await self._shred_page_epochs_in_keyring(parsed.target_id, keep_epoch=None)
         return parsed.to_dict()
 
     async def get_tombstone(self, tombstone_id: str) -> dict[str, Any]:
@@ -1507,6 +2065,8 @@ class WikiLibrary:
         except WikiRefused as exc:
             if exc.code == "WIKI_NOT_FOUND":
                 return {"status": "absent", "claim_id": validated_claim_id}
+            if exc.code == "WIKI_KEY_ERASED":
+                return {"status": "stale", "claim_id": validated_claim_id, "reason": "key_erased"}
             if exc.code == "WIKI_BATCH_INCOMPLETE":
                 return {
                     "status": "unavailable",
@@ -1677,12 +2237,12 @@ class WikiLibrary:
         idempotency_key: str,
         delete_retired_blobs: bool = False,
     ) -> dict[str, Any]:
-        """Rotate a page's 256-bit content key and prune prior revision pointers on Forget.
+        """Rotate a page's random-salt 256-bit content key in the sealed monotonic keyring.
 
-        Distinguishes ``key_destroyed`` (old per-page content key retired from the active head
-        and latest revision re-sealed under a fresh epoch key) from
-        ``physical_erasure_under_retention`` (underlying retired revision blobs deleted if the
-        store supports physical deletion and ``delete_retired_blobs=True``).
+        Mints a fresh unstored-random-salt DEK at ``new_epoch``, commits it write-ahead to the
+        sealed monotonic keyring, re-seals the latest revision, updates the head to v2 (without
+        raw keys in the head), and shreds all prior DEK epochs so ``key_destroyed=True`` is
+        mathematically irreversible even to a holder of the owner's master key.
         """
         await self.check()
         validated_id = validate_page_id(page_id)
@@ -1698,32 +2258,57 @@ class WikiLibrary:
             raise WikiRefused("WIKI_NOT_FOUND", 404)
 
         current_rev = int(effective_head["revision"])
+        old_key_version = int(effective_head.get("key_version", 1) or 1)
         old_epoch = int(effective_head.get("key_epoch", 0) or 0)
-        new_epoch = old_epoch + 1
-        old_key = self._head_key(effective_head)
+        old_key = await self._resolve_head_page_key(effective_head)
+        # Preserve v2 keyring handling for already-v2 pages (never downgrade v2 -> v1),
+        # while keeping v1 rotations rollback-safe during Step 1 (write_v2_keyring=False).
+        use_v2_keyring = self.write_v2_keyring or old_key_version >= 2
+        if use_v2_keyring:
+            new_epoch = max(old_epoch, self._keyring_page_epochs.get(validated_id, 0)) + 1
+        else:
+            new_epoch = old_epoch + 1
         current_rev_id = self._revision_id_for(effective_head, current_rev)
         current_doc = await self._read_revision_with_key(current_rev_id, page_key=old_key)
 
-        new_key = self._derive_page_content_key(validated_id, key_epoch=new_epoch)
+        if use_v2_keyring:
+            new_key = await self._ensure_page_dek_in_keyring(validated_id, new_epoch)
+        else:
+            new_key = self._derive_legacy_v1_page_content_key(validated_id, new_epoch)
         rotated_rev_id = self._make_revision_id(
             validated_id, current_rev, f"{idem}:epoch:{new_epoch}"
         )
         await self._write_immutable_revision(
             current_doc, revision_id=rotated_rev_id, page_key=new_key
         )
+        verified_doc = await self._read_revision_with_key(rotated_rev_id, page_key=new_key)
+        if verified_doc.content_sha256() != current_doc.content_sha256():
+            raise WikiRefused("WIKI_INTEGRITY_FAILURE", 409)
 
         retired_rev_ids = [
             str(rid)
-            for rev_key, rid in dict(effective_head.get("revision_ids") or {}).items()
+            for _rev_key, rid in dict(effective_head.get("revision_ids") or {}).items()
             if str(rid) != rotated_rev_id
         ]
-        updated_head = {
+        target_key_version = 2 if use_v2_keyring else 1
+        updated_head: dict[str, Any] = {
             **effective_head,
+            "key_version": target_key_version,
             "key_epoch": new_epoch,
-            "content_key_b64": base64.b64encode(new_key).decode("ascii"),
             "revision_ids": {str(current_rev): rotated_rev_id},
         }
+        if use_v2_keyring:
+            updated_head.pop("content_key_b64", None)
+        else:
+            updated_head["content_key_b64"] = base64.b64encode(new_key).decode("ascii")
+        updated_head.pop("format", None)
         await self._write_json(head_path, updated_head, head_gen)
+
+        shredded_slots = (
+            await self._shred_page_epochs_in_keyring(validated_id, keep_epoch=new_epoch)
+            if use_v2_keyring
+            else 0
+        )
 
         blobs_deleted = 0
         delete_fn = getattr(self.store, "delete", None)
@@ -1739,6 +2324,9 @@ class WikiLibrary:
             "revision": current_rev,
             "old_key_epoch": old_epoch,
             "new_key_epoch": new_epoch,
+            "key_version": target_key_version,
+            "keyring_epoch": self._keyring_epoch,
+            "shredded_key_slots": shredded_slots,
             "key_destroyed": True,
             "retired_revision_count": len(retired_rev_ids),
             "physical_erasure_supported": physical_supported,
@@ -1749,3 +2337,386 @@ class WikiLibrary:
                 and blobs_deleted == len(retired_rev_ids)
             ),
         }
+
+    async def forget_page(
+        self,
+        page_id: str,
+        *,
+        idempotency_key: str,
+        delete_blobs: bool = True,
+    ) -> dict[str, Any]:
+        """Permanently erase a Wiki page: durable tombstone + keyring DEK shred + blob removal."""
+        await self.check()
+        validated_id = validate_page_id(page_id)
+        idem = validate_idempotency_key(idempotency_key)
+        head_path = self._head_path(validated_id)
+        raw_head, _ = await self._read_json(head_path)
+        rev_ids: list[str] = []
+        if raw_head is not None:
+            rev_ids = [str(rid) for rid in dict(raw_head.get("revision_ids") or {}).values()]
+
+        tb_hex = hashlib.sha256(
+            f"{self.owner}|page_forget|{validated_id}".encode("utf-8")
+        ).hexdigest()[:16]
+        tombstone = WikiTombstone(
+            tombstone_id=f"wtb_{tb_hex}",
+            target_kind="page",
+            target_id=validated_id,
+            reason_code="owner_request",
+            created_at=int(time.time() * 1000),
+            page_id=validated_id,
+        )
+        # Write-ahead durable tombstone also shreds all page DEKs inside the monotonic keyring.
+        await self.put_tombstone(tombstone, idempotency_key=f"{idem}:page_tb"[:120])
+
+        blobs_deleted = 0
+        delete_fn = getattr(self.store, "delete", None)
+        if delete_blobs and callable(delete_fn):
+            for rid in rev_ids:
+                if await delete_fn(self._revision_path(rid)):
+                    blobs_deleted += 1
+            if raw_head is not None and await delete_fn(head_path):
+                blobs_deleted += 1
+
+        return {
+            "page_id": validated_id,
+            "tombstone_id": tombstone.tombstone_id,
+            "key_destroyed": True,
+            "keyring_epoch": self._keyring_epoch,
+            "blobs_deleted_count": blobs_deleted,
+        }
+
+    async def migrate_legacy_v1_pages_to_keyring(
+        self,
+        *,
+        delete_retired_blobs: bool = True,
+        force_scan: bool = False,
+        _fail_after_step: str | None = None,
+    ) -> dict[str, Any]:
+        """Idempotent, crash-safe one-time wake migration of legacy v1 deterministic-key pages.
+
+        Re-wraps every legacy v1 page (``key_version < 2`` or ``content_key_b64`` in head)
+        into a fresh unstored-random-salt DEK committed write-ahead to the sealed monotonic
+        keyring, verifies every re-sealed revision ciphertext before flipping the head, shreds
+        the legacy epoch in the keyring, and purges retired legacy revision blobs.
+        """
+        await self.check()
+        if not force_scan:
+            ckpt, _ = await self.read_named_checkpoint(KEYRING_MIGRATION_CHECKPOINT)
+            if ckpt is not None and ckpt.get("status") == "completed":
+                self._wake_keyring_migration_done = True
+                return {
+                    "status": "already_completed",
+                    "migrated_count": 0,
+                    "migrated_page_ids": [],
+                    "purged_legacy_blobs": 0,
+                    "skipped_pending_batches": 0,
+                    "skipped_damaged_page_ids": [],
+                    "keyring_epoch": self._keyring_epoch,
+                }
+
+        head_paths = await self._list_all_paths("wiki/v1/heads")
+        if not head_paths:
+            self._wake_keyring_migration_done = True
+            return {
+                "status": "noop",
+                "migrated_count": 0,
+                "migrated_page_ids": [],
+                "purged_legacy_blobs": 0,
+                "skipped_pending_batches": 0,
+                "skipped_damaged_page_ids": [],
+                "keyring_epoch": self._keyring_epoch,
+            }
+
+        await self._load_keyring_from_store()
+        delete_fn = getattr(self.store, "delete", None)
+        can_delete = bool(delete_retired_blobs and callable(delete_fn))
+
+        migrated_page_ids: list[str] = []
+        skipped_damaged_page_ids: list[str] = []
+        purged_legacy_blobs = 0
+        skipped_pending_batches = 0
+
+        for head_path in head_paths:
+            page_id_for_damage = head_path
+            try:
+                raw_head, head_gen = await self._read_json(head_path)
+                if raw_head is None:
+                    continue
+                raw_page_id = raw_head.get("page_id")
+                if isinstance(raw_page_id, str) and raw_page_id:
+                    page_id_for_damage = raw_page_id
+                effective_head, pending_batch_id = await self._resolve_effective_head(raw_head)
+                if pending_batch_id is not None:
+                    skipped_pending_batches += 1
+                    continue
+                if effective_head is None:
+                    continue
+
+                page_id = validate_page_id(effective_head.get("page_id"))
+                page_id_for_damage = page_id
+                if page_id in self._keyring_erased_pages:
+                    continue
+
+                is_v2 = (
+                    int(effective_head.get("key_version", 1) or 1) >= 2
+                    and "content_key_b64" not in effective_head
+                )
+                if is_v2:
+                    # Finish crash-recovery cleanup of any legacy blobs deferred after head commit.
+                    pending_purge = list(effective_head.get("pending_legacy_purge_ids") or ())
+                    if pending_purge:
+                        old_ep = int(effective_head.get("key_epoch", 1) or 1)
+                        await self._shred_page_epochs_in_keyring(page_id, keep_epoch=old_ep)
+                        if can_delete and callable(delete_fn):
+                            for old_rid in pending_purge:
+                                if await delete_fn(self._revision_path(str(old_rid))):
+                                    purged_legacy_blobs += 1
+                        cleaned_head = dict(effective_head)
+                        cleaned_head.pop("pending_legacy_purge_ids", None)
+                        cleaned_head.pop("format", None)
+                        await self._write_json(head_path, cleaned_head, head_gen)
+                    continue
+
+                old_epoch = int(effective_head.get("key_epoch", 0) or 0)
+                old_key = self._head_key(effective_head)
+                old_rev_map = dict(effective_head.get("revision_ids") or {})
+                if not old_rev_map:
+                    skipped_damaged_page_ids.append(page_id)
+                    continue
+
+                # Step A: Read and verify EVERY existing revision before writing anything.
+                # Any unreadable/tampered legacy revision fails here before keyring or head mutation,
+                # preserving the damaged page's original ciphertext untouched.
+                revisions_plain: list[tuple[str, str, WikiPageRevision]] = []
+                for rev_str, old_rid in sorted(old_rev_map.items(), key=lambda kv: int(kv[0])):
+                    doc = await self._read_revision_with_key(str(old_rid), page_key=old_key)
+                    revisions_plain.append((str(rev_str), str(old_rid), doc))
+
+                # Step B: Write-ahead mint/reuse deterministic target epoch DEK in sealed keyring.
+                target_epoch = old_epoch + 1
+                new_key = await self._ensure_page_dek_in_keyring(page_id, target_epoch)
+                if _fail_after_step == "keyring_mint":
+                    raise RuntimeError("simulated_migration_crash_after_keyring_mint")
+
+                # Step C: Re-seal every revision under new_key and verify ciphertext before head flip.
+                new_rev_map: dict[str, str] = {}
+                retired_old_ids: list[str] = []
+                for rev_str, old_rid, doc in revisions_plain:
+                    new_rid = self._make_revision_id(
+                        page_id,
+                        int(rev_str),
+                        f"keyring_v2_migrate:epoch:{target_epoch}",
+                    )
+                    await self._write_immutable_revision(doc, revision_id=new_rid, page_key=new_key)
+                    reopened = await self._read_revision_with_key(new_rid, page_key=new_key)
+                    if reopened.content_sha256() != doc.content_sha256():
+                        raise WikiRefused("WIKI_INTEGRITY_FAILURE", 409)
+                    new_rev_map[rev_str] = new_rid
+                    if old_rid != new_rid:
+                        retired_old_ids.append(old_rid)
+                if _fail_after_step == "reseal_revision":
+                    raise RuntimeError("simulated_migration_crash_after_reseal_revision")
+
+                # Step D: Atomic CAS head switch from v1 to v2 (retaining pending purge list for crash recovery
+                # and preserving state/trashed metadata in place).
+                migrated_head: dict[str, Any] = {
+                    **effective_head,
+                    "key_version": 2,
+                    "key_epoch": target_epoch,
+                    "revision_ids": new_rev_map,
+                }
+                migrated_head.pop("content_key_b64", None)
+                migrated_head.pop("format", None)
+                if retired_old_ids:
+                    migrated_head["pending_legacy_purge_ids"] = retired_old_ids
+                next_head_gen = await self._write_json(head_path, migrated_head, head_gen)
+                if _fail_after_step == "head_commit":
+                    raise RuntimeError("simulated_migration_crash_after_head_commit")
+
+                # Step E: Mark old deterministic epoch erased in keyring and purge retired legacy blobs.
+                await self._shred_page_epochs_in_keyring(page_id, keep_epoch=target_epoch)
+                if _fail_after_step == "keyring_shred":
+                    raise RuntimeError("simulated_migration_crash_after_keyring_shred")
+
+                if retired_old_ids:
+                    if can_delete and callable(delete_fn):
+                        for old_rid in retired_old_ids:
+                            if await delete_fn(self._revision_path(old_rid)):
+                                purged_legacy_blobs += 1
+                    final_head = dict(migrated_head)
+                    final_head.pop("pending_legacy_purge_ids", None)
+                    await self._write_json(head_path, final_head, next_head_gen)
+
+                migrated_page_ids.append(page_id)
+            except WikiRefused as exc:
+                if exc.code not in _DAMAGED_MIGRATION_ERROR_CODES:
+                    raise
+                skipped_damaged_page_ids.append(page_id_for_damage)
+                continue
+            except (ValueError, KeyError, TypeError):
+                skipped_damaged_page_ids.append(page_id_for_damage)
+                continue
+
+        unique_damaged = sorted(set(skipped_damaged_page_ids))
+        status = "partial" if (skipped_pending_batches > 0 or unique_damaged) else "completed"
+        if status == "completed" and (migrated_page_ids or purged_legacy_blobs or force_scan):
+            await self.write_named_checkpoint(
+                KEYRING_MIGRATION_CHECKPOINT,
+                {
+                    "status": "completed",
+                    "migrated_page_ids": sorted(migrated_page_ids),
+                    "purged_legacy_blobs": purged_legacy_blobs,
+                    "keyring_epoch": self._keyring_epoch,
+                    "completed_at": int(time.time() * 1000),
+                },
+            )
+        if status == "completed":
+            self._wake_keyring_migration_done = True
+            self._wake_keyring_migration_damaged_ids = []
+        return {
+            "status": status,
+            "migrated_count": len(migrated_page_ids),
+            "migrated_page_ids": sorted(migrated_page_ids),
+            "purged_legacy_blobs": purged_legacy_blobs,
+            "skipped_pending_batches": skipped_pending_batches,
+            "skipped_damaged_page_ids": unique_damaged,
+            "keyring_epoch": self._keyring_epoch,
+        }
+
+    # ------------------------------------------------------------------
+    # Hot-digest persistent pinning (KGP Q4)
+    # ------------------------------------------------------------------
+
+    async def get_hot_digest_pins(self) -> dict[str, list[str]]:
+        """Read persistent pinned folders and page IDs for 8,000-char hot-digest retention."""
+        payload, _ = await self.read_named_checkpoint(HOT_DIGEST_PINS_CHECKPOINT)
+        if not isinstance(payload, dict):
+            return {"pinned_folders": [], "pinned_page_ids": []}
+        folders = sorted(
+            {
+                str(f).strip().strip("/").lower()
+                for f in (payload.get("pinned_folders") or ())
+                if str(f or "").strip()
+            }
+        )
+        page_ids = sorted(
+            {
+                validate_page_id(pid)
+                for pid in (payload.get("pinned_page_ids") or ())
+                if str(pid or "").strip()
+            }
+        )
+        return {"pinned_folders": folders, "pinned_page_ids": page_ids}
+
+    async def pin_page(self, page_id: str) -> dict[str, list[str]]:
+        validated_id = validate_page_id(page_id)
+        pins = await self.get_hot_digest_pins()
+        if validated_id not in pins["pinned_page_ids"]:
+            pins["pinned_page_ids"] = sorted({*pins["pinned_page_ids"], validated_id})
+            await self.write_named_checkpoint(HOT_DIGEST_PINS_CHECKPOINT, pins)
+        return pins
+
+    async def unpin_page(self, page_id: str) -> dict[str, list[str]]:
+        validated_id = validate_page_id(page_id)
+        pins = await self.get_hot_digest_pins()
+        if validated_id in pins["pinned_page_ids"]:
+            pins["pinned_page_ids"] = [p for p in pins["pinned_page_ids"] if p != validated_id]
+            await self.write_named_checkpoint(HOT_DIGEST_PINS_CHECKPOINT, pins)
+        return pins
+
+    async def pin_folder(self, folder: str) -> dict[str, list[str]]:
+        norm = validate_folder(folder).lower()
+        pins = await self.get_hot_digest_pins()
+        if norm not in pins["pinned_folders"]:
+            pins["pinned_folders"] = sorted({*pins["pinned_folders"], norm})
+            await self.write_named_checkpoint(HOT_DIGEST_PINS_CHECKPOINT, pins)
+        return pins
+
+    async def unpin_folder(self, folder: str) -> dict[str, list[str]]:
+        norm = validate_folder(folder).lower()
+        pins = await self.get_hot_digest_pins()
+        if norm in pins["pinned_folders"]:
+            pins["pinned_folders"] = [f for f in pins["pinned_folders"] if f != norm]
+            await self.write_named_checkpoint(HOT_DIGEST_PINS_CHECKPOINT, pins)
+        return pins
+
+    # ------------------------------------------------------------------
+    # Owner-private reclassified facts (KGP Q2 / Q3)
+    # ------------------------------------------------------------------
+
+    async def put_owner_private_fact(
+        self,
+        *,
+        domain: str,
+        json_path: str,
+        value: Any,
+        source_ids: list[str] | tuple[str, ...] = (),
+        page_id: str | None = None,
+        claim_id: str | None = None,
+        reason: str = "reclassified_private",
+    ) -> dict[str, Any]:
+        """Store an encrypted owner-private fact excluded from ordinary Wiki search/hot digest."""
+        clean_domain = validate_projection_domain(domain)
+        clean_path = validate_projection_json_path(json_path)
+        path = self._private_fact_path(clean_domain, clean_path)
+        existing, gen = await self._read_json(path)
+        next_rev = int(existing.get("revision", 0)) + 1 if existing is not None else 1
+        record: dict[str, Any] = {
+            "domain": clean_domain,
+            "json_path": clean_path,
+            "value": value,
+            "local_only": True,
+            "projection_state": "private_candidate",
+            "exposure_eligibility": False,
+            "reason": str(reason or "reclassified_private")[:96],
+            "source_ids": [validate_source_id(s) for s in source_ids],
+            "revision": next_rev,
+            "updated_at": int(time.time() * 1000),
+        }
+        if page_id is not None:
+            record["origin_page_id"] = validate_page_id(page_id)
+        if claim_id is not None:
+            record["origin_claim_id"] = validate_claim_id(claim_id)
+        await self._write_json(path, record, gen)
+        return record
+
+    async def get_owner_private_fact(self, domain: str, json_path: str) -> dict[str, Any] | None:
+        raw, _ = await self._read_json(self._private_fact_path(domain, json_path))
+        if raw is None:
+            return None
+        out = dict(raw)
+        out.pop("format", None)
+        return out
+
+    async def recall_owner_private_facts(
+        self,
+        query: str,
+        *,
+        verify_owner: Callable[[str], bool],
+    ) -> list[dict[str, Any]]:
+        """Recall owner-private facts strictly after verifying owner identity."""
+        await self.check()
+        if not callable(verify_owner) or not bool(verify_owner(self.owner)):
+            raise WikiRefused("WIKI_OWNER_VERIFICATION_REQUIRED", 403)
+        q_tokens = set(tokenize_wiki_text(query))
+        paths = await self._list_all_paths("wiki/v1/private_facts")
+        hits: list[dict[str, Any]] = []
+        for path in paths:
+            raw, _ = await self._read_json(path)
+            if raw is None:
+                continue
+            rec = dict(raw)
+            rec.pop("format", None)
+            haystack = set(
+                tokenize_wiki_text(
+                    f"{rec.get('domain', '')} {rec.get('json_path', '')} "
+                    f"{json.dumps(rec.get('value', ''), ensure_ascii=False)}"
+                )
+            )
+            if not q_tokens or (q_tokens & haystack):
+                hits.append(rec)
+        hits.sort(
+            key=lambda item: (-int(item.get("updated_at") or 0), item["domain"], item["json_path"])
+        )
+        return hits
