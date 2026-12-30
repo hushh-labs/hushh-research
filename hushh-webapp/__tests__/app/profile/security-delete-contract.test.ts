@@ -171,7 +171,7 @@ describe("profile security deletion contract", () => {
   it("offers a reset-account path that keeps the account and re-runs setup", () => {
     expect(profilePageSource).toContain("Reset account?");
     expect(profilePageSource).toContain(
-      "Clears saved details and setup progress. Your sign-in and vault stay.",
+      "Permanently deletes your vault, connected accounts and saved information. Only your sign-in and phone number stay.",
     );
     expect(profilePageSource).toContain('"Reset account"');
     expect(profilePageSource).toContain(
@@ -206,7 +206,7 @@ describe("profile lifecycle voice settlement contract", () => {
       profilePageSource.indexOf("const handleResetClick = async ()"),
     );
     expect(resetBody.indexOf("resolveResetOutcome(result)")).toBeLessThan(
-      resetBody.indexOf("CacheSyncService.onAccountDeleted(owner.ownerId)"),
+      resetBody.indexOf("clearDeviceAfterAccountReset(owner.ownerId)"),
     );
     expect(resetBody).toContain("error: (error: unknown) => resetErrorMessage(error)");
     expect(resetBody).not.toContain('error: "Failed to reset account. Please try again."');

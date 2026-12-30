@@ -16,12 +16,12 @@ import { useRef } from "react";
 import { snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { useAuth } from "@/hooks/use-auth";
 import { buildLoginRouteWithAuthSessionNotice } from "@/lib/auth/session-invalidation";
-import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
   executeVerifiedAccountDeletion,
   resolveDeleteAccountAuth,
   revokeVaultBanksBeforeErasure,
 } from "@/lib/flows/delete-account";
+import { clearDeviceAfterAccountReset } from "@/lib/flows/reset-account";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   ACCOUNT_LIFECYCLE_STEP_KIND,
@@ -33,7 +33,6 @@ import {
   setOnboardingFlowActiveCookie,
   setOnboardingRequiredCookie,
 } from "@/lib/services/onboarding-route-cookie";
-import { UserLocalStateService } from "@/lib/services/user-local-state-service";
 import { useVault } from "@/lib/vault/vault-context";
 
 export function AccountLifecycleStepBridge() {
@@ -67,8 +66,7 @@ export function AccountLifecycleStepBridge() {
           return AccountService.resetAccount(token);
         },
         afterReset: async (uid) => {
-          CacheSyncService.onAccountDeleted(uid);
-          await UserLocalStateService.clearForUser(uid, { deleteDurableReceipts: true });
+          await clearDeviceAfterAccountReset(uid);
           if (!isCurrent()) return;
           setOnboardingRequiredCookie(true);
           setOnboardingFlowActiveCookie(true);

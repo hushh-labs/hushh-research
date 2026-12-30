@@ -51,6 +51,10 @@ export class AccountResetNotConfirmedError extends Error {
 
 export function resetErrorMessage(error: unknown): string {
   if (error instanceof AccountResetNotConfirmedError) return error.message;
+  // The server refused before removing anything, so say what to do first.
+  if (apiErrorCode(error) === ACCOUNT_DELETION_EXTERNAL_RESOURCES_REQUIRE_DEPROVISIONING_CODE) {
+    return "Remove your cloud setup before you reset your account.";
+  }
   return "Failed to reset account. Please try again.";
 }
 

@@ -180,6 +180,7 @@ import {
   resolveDeleteAccountAuth,
   revokeVaultBanksBeforeErasure,
 } from "@/lib/flows/delete-account";
+import { clearDeviceAfterAccountReset } from "@/lib/flows/reset-account";
 import { buildLoginRouteWithAuthSessionNotice } from "@/lib/auth/session-invalidation";
 import {
   normalizeInternalRouteHref,
@@ -285,7 +286,6 @@ import { loadProfilePkmMetadataForVaultState } from "@/lib/profile/profile-pkm-m
 import { applySlicePosture } from "@/lib/personal-knowledge-model/slice-publishing";
 import { formatMaskedPhoneNumber } from "@/lib/services/phone-display";
 import type { DomainManifest } from "@/lib/personal-knowledge-model/manifest";
-import { UserLocalStateService } from "@/lib/services/user-local-state-service";
 import { VaultService, type VaultWrapper } from "@/lib/services/vault-service";
 import type { VaultMethod } from "@/lib/services/vault-method-service";
 import {
@@ -1968,20 +1968,19 @@ const ProfilePageContent = memo(function ProfilePageContent({
             }
             settlement.committed = true;
 
-            CacheSyncService.onAccountDeleted(owner.ownerId);
-            await UserLocalStateService.clearForUser(owner.ownerId, { deleteDurableReceipts: true });
+            await clearDeviceAfterAccountReset(owner.ownerId);
             if (!isCurrent()) return;
             await refreshPersonaState({ force: true });
             if (!isCurrent()) return;
 
-            // Reset returns the account to a fresh, just-onboarded state: keep
-            // the identity and vault, but re-run onboarding on the next visit.
+            // Only the sign-in and phone are left. Home asks for a new vault
+            // password next, then every feature is set up again.
             setOnboardingRequiredCookie(true);
             setOnboardingFlowActiveCookie(true);
           })(),
           {
             loading: "Resetting your account...",
-            success: "Account reset. Restarting onboarding...",
+            success: "Account reset. Create a new vault password.",
             error: (error: unknown) => resetErrorMessage(error),
             variant: "destructive",
           },
@@ -1989,9 +1988,8 @@ const ProfilePageContent = memo(function ProfilePageContent({
         .unwrap();
 
       if (isCurrent()) {
-        // The reset ended this unlock's access on the server. Lock before
-        // leaving, so setup opens with one clean unlock instead of failing
-        // requests; the chat home owns first-run setup.
+        // The open vault no longer exists on the server. Lock before leaving,
+        // so home opens on creating a new one instead of failing requests.
         lockVault();
         router.replace(ROUTES.HOME);
       }
@@ -2227,10 +2225,10 @@ const ProfilePageContent = memo(function ProfilePageContent({
   const deleteDialogTitle = DELETE_ACCOUNT_DIALOG_TITLE;
   const deleteDialogDescription = DELETE_ACCOUNT_DIALOG_DESCRIPTION;
 
-  const resetRowDescription = "Clears saved details. Keeps sign-in.";
+  const resetRowDescription = "Erases everything. Keeps sign-in and phone.";
   const resetDialogTitle = "Reset account?";
   const resetDialogDescription =
-    "Clears saved details and setup progress. Your sign-in and vault stay.";
+    "Permanently deletes your vault, connected accounts and saved information. Only your sign-in and phone number stay. You'll create a new vault password next.";
 
   const handleVaultUnlockOpenChange = (open: boolean) => {
     setShowVaultUnlock(open);
@@ -2266,7 +2264,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
     vaultUnlockReason === "delete_account"
       ? "This permanently removes encrypted records."
       : vaultUnlockReason === "reset_account"
-        ? "Saved details reset. Account and vault stay."
+        ? "This permanently deletes your vault and everything in it."
         : vaultUnlockPrompt("to continue.");
 
   const displayedUnlockMethod = effectiveVaultMethod ?? vaultMethod;
