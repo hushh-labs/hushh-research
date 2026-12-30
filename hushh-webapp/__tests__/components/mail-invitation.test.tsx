@@ -66,7 +66,7 @@ it("reads the calendar once for every invitation of a mailbox, and not at all wi
   expect(seen.read).toHaveBeenCalledTimes(1);
 });
 
-it("accepts with one tap, shows it at once, sends it once and can take it back", async () => {
+it("accepts with one tap, sends once and ignores legacy Undo deadlines", async () => {
   let land = () => undefined as void;
   seen.send.mockImplementationOnce(async (path: string, init: RequestInit) => { await new Promise<void>((done) => { land = done; }); return answered("accepted")(path, init); });
   render(<List items={[email(hex("a"), "Review")]} />);
@@ -78,12 +78,26 @@ it("accepts with one tap, shows it at once, sends it once and can take it back",
   await act(async () => land());
   expect(sent()).toEqual([expect.objectContaining({ ref: hex("a"), response: "accepted", scope: "instance", attempt: 0, acknowledge_conflicts: false })]);
 
-  seen.send.mockImplementationOnce(answered("needsAction", { undoes: "accepted" }));
-  fireEvent.click(await button("Undo your answer to Review"));
-  expect(screen.getByRole("button", { name: "Accept Review" })).toBeDisabled();
-  await waitFor(() => expect(screen.getByRole("button", { name: "Accept Review" })).toBeEnabled());
-  expect(sent()[1]).toMatchObject({ response: "needsAction", attempt: 1 });
-  expect(seen.read).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("group")).not.toHaveAttribute("aria-busy");
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(seen.read).toHaveBeenCalledTimes(1);
+});
+
+it("only offers Accept and Decline on a signed Maybe and keeps a stale Maybe read-only", async () => {
+  seen.read.mockImplementation(async () => calendar([
+    event("a", { response_status: "tentative" }),
+    event("b", { response_status: "tentative", review_revision: hex("7") }),
+  ]));
+  seen.send.mockImplementationOnce(answered("declined"));
+  render(<List items={[email(hex("a"), "Review"), email(hex("b"), "Standup")]} />);
+  expect(await button("Accept Review")).toBeEnabled();
+  expect(screen.getAllByText("You said maybe")).toHaveLength(2);
+  expect(screen.getAllByRole("button")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Decline Review" }));
+  await waitFor(() => expect(screen.getByRole("group", { name: "Invitation: Review" })).not.toHaveAttribute("aria-busy"));
+  expect(screen.getByText("You declined")).toBeVisible();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(sent()).toEqual([expect.objectContaining({ ref: hex("a"), response: "declined", attempt: 0 })]);
 });
 
 it("answers a series as a whole, and says what a meeting overlaps before it is accepted", async () => {
@@ -92,7 +106,8 @@ it("answers a series as a whole, and says what a meeting overlaps before it is a
   await button("Accept Standup");
   expect(screen.getByText("Overlaps Sync")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Accept Standup" }));
-  await button("Undo your answer to Standup");
+  await waitFor(() => expect(screen.getByRole("group")).not.toHaveAttribute("aria-busy"));
+  expect(screen.queryByRole("button")).toBeNull();
   expect(sent()[0]).toMatchObject({ scope: "series", acknowledge_conflicts: true });
 });
 
@@ -110,7 +125,8 @@ it("signs an old list again before it answers, and stops when the invitation is 
   seen.read.mockImplementationOnce(async () => calendar([event("a")], { review: { chat: "calendar-invitations", card: old, total: 1, rows: [row("a")] } }));
   render(<List items={[email(hex("a"), "Review")]} />);
   fireEvent.click(await button("Accept Review"));
-  await button("Undo your answer to Review");
+  await waitFor(() => expect(screen.getByRole("group")).not.toHaveAttribute("aria-busy"));
+  expect(screen.getByText("You accepted")).toBeVisible();
   expect(JSON.parse((seen.send.mock.calls[0]![1] as RequestInit).body as string).card).not.toBe(old);
   cleanup();
 
