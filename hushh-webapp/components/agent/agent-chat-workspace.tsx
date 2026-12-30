@@ -312,7 +312,6 @@ import {
   type OneChatReplyMessageDetail,
 } from "./workspace/message-action-bar";
 import {
-  buildReplyExcerpt,
   deleteAgentChatMessage,
   exchangeIds,
   formatReplyDraftText,
@@ -2692,6 +2691,7 @@ export function AgentChatWorkspace({
   );
   const [refreshingHistoryList, setRefreshingHistoryList] = useState(false);
   const [historyReadyForSlot, setHistoryReadyForSlot] = useState(() => historyListOwner.current !== null);
+  const historyReadyForSlotRef = useRef(historyListOwner.current !== null);
   const [slotHistoryFailed, setSlotHistoryFailed] = useState(false);
   const [slotHistoryRetry, setSlotHistoryRetry] = useState(0);
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
@@ -4484,7 +4484,7 @@ export function AgentChatWorkspace({
     if (isVoiceConnecting) return "Voice connecting";
     if (isTurnReconnecting) return wakeStatus;
     if (isWritingResponse) return activeFinanceSpecialist ? "Writing finance review…" : "Writing…";
-    if (isToolWorking) return activeFinanceSpecialist ? "Reviewing finance data…" : "Working";
+    if (isToolWorking) return activeFinanceSpecialist ? "Reviewing finance data" : "Working";
     if (directiveConnectWaiting) return "Waiting";
     if (memoryStatusText) return memoryStatusText;
     if (finishingResponse) return "Finishing…";
@@ -4494,7 +4494,7 @@ export function AgentChatWorkspace({
     if (isAgentWaking || chatWake.isChecking || slowNoticeState === "waking")
       return wakeStatus;
     if (isChatLoading || isStreaming) {
-      return activeFinanceSpecialist ? "Checking finance context…" : ONE_TURN_PHASE_LABELS.thinking;
+      return activeFinanceSpecialist ? "Checking finance context" : ONE_TURN_PHASE_LABELS.thinking;
     }
     if (agentFault) return AGENT_FAULT_TEXT[agentFault];
     if (milestoneMoment || replyJustFinished) return "Done";
@@ -5005,13 +5005,22 @@ export function AgentChatWorkspace({
           : isOneStreamDraftRef.current
             ? canonicalMainId
             : null;
-        const targetCachedMessages = targetConversationId
+        const targetConversationSummary = targetConversationId
+          ? snap.conversations.find((item) => item.id === targetConversationId) ?? null
+          : null;
+        const peekedTargetMessages = targetConversationId
           ? targetConversationId === snap.latestConversationId &&
             snap.latestMessages.length > 0
             ? snap.latestMessages
-            : (peekAgentChatConversationMessages(ownerId, targetConversationId) ?? [])
-          : [];
-        transcriptPending = Boolean(targetConversationId && !targetCachedMessages.length);
+            : peekAgentChatConversationMessages(ownerId, targetConversationId)
+          : null;
+        const targetCachedMessages = peekedTargetMessages ?? [];
+        const knownEmptyConversation =
+          Boolean(targetConversationId) &&
+          (peekedTargetMessages !== null || targetConversationSummary?.message_count === 0);
+        transcriptPending = Boolean(
+          targetConversationId && !targetCachedMessages.length && !knownEmptyConversation,
+        );
         if (targetConversationId && targetCachedMessages.length > 0) {
           const restored = storedMessagesToAgentMessages(targetCachedMessages).map(
             (message) => ({
@@ -5039,8 +5048,14 @@ export function AgentChatWorkspace({
           );
         }
       }
-      setHistoryReadyForSlot(!transcriptPending);
-      setIsLoadingHistory(transcriptPending);
+      const alreadyReadyForOwner =
+        historyReadyForSlotRef.current && workspaceOwnerIdRef.current === ownerId;
+      const nextHistoryReady = !transcriptPending || alreadyReadyForOwner;
+      historyReadyForSlotRef.current = nextHistoryReady;
+      setHistoryReadyForSlot(nextHistoryReady);
+      if (!alreadyReadyForOwner) {
+        setIsLoadingHistory(transcriptPending);
+      }
       return true;
     },
     [restoreHistoryConversation],
@@ -5174,6 +5189,7 @@ export function AgentChatWorkspace({
     setEditingQueuedPromptId(null);
     setEditingQueuedPromptText("");
     historyLoadKeyRef.current = null;
+    historyReadyForSlotRef.current = false;
     setHistoryReadyForSlot(false);
     setRefreshingHistoryList(false);
     setRestoringHistoryList(false);
@@ -5533,7 +5549,7 @@ export function AgentChatWorkspace({
       const url = await beginLocationChatSetup({ ownerId: applicationOwnerId, vaultKey, vaultEpoch: vaultSessionEpoch,
         conversationId: thread, messageId: anchor.id, proposal: { ...proposal, conversation: true } });
       if (!url || openingLocationSetup.current !== attempt || !origin.current() || window.location.pathname !== ROUTES.HOME) return false;
-      writeLocationConversationText(proposal.id, "Opening Location setup…");
+      writeLocationConversationText(proposal.id, "Opening Location setup");
       upsertAgentChatHistoryConversation({ userId: applicationOwnerId, conversationId: thread, vaultKey,
         messages: agentMessagesToStoredMessages(messagesRef.current, thread) });
       liveLocationOrigin.current = null;
@@ -6328,7 +6344,7 @@ export function AgentChatWorkspace({
       const attendanceChatEpoch = chatSessionRef.current.value;
       const id = `calendar-attendance-${handoff.id}`;
       setMessages(current => [...current, { id, role: "assistant", timestamp, sentAtMs,
-        text: `Declining ${attendance.title} and sending your email to ${attendance.recipient}…`, presentation: "calendar",
+        text: `Declining ${attendance.title} and sending your email to ${attendance.recipient}`, presentation: "calendar",
         status: "done", renderAsPlainAssistantMessage: true }]);
       void attendance.outcome.then(outcome => {
         if (!isVaultSessionEpochCurrent(attendance.epoch) || !chatSessionRef.current.isCurrent(attendanceChatEpoch)) return;
@@ -7102,7 +7118,7 @@ export function AgentChatWorkspace({
           resetResponseOutput();
           stopping = true;
           setMessages(items => items.map(item => item.id === assistantId ? {
-            ...item, status: "streaming", text: item.text || "Stopping…",
+            ...item, status: "streaming", text: item.text || "Stopping",
           } : item));
           setStoppableTurn(false);
           setIsChatLoading(false);
@@ -7147,7 +7163,7 @@ export function AgentChatWorkspace({
           });
           await running;
           if (stopping && operationCurrent()) setMessages(items => items.map(item =>
-            item.id === assistantId ? { ...item, status: "done", text: item.text === "Stopping…" ? "Stopped." : item.text,
+            item.id === assistantId ? { ...item, status: "done", text: item.text === "Stopping" ? "Stopped." : item.text,
               streamEvents: settleVisibleStreamEvents(item.streamEvents, "blocked"),
             } : item));
         } catch (error) {
@@ -7282,6 +7298,7 @@ export function AgentChatWorkspace({
       skipInitialHistoryLoadRef.current = false;
       historyLoadKeyRef.current = loadKey;
       setRestoringHistoryList(false);
+      historyReadyForSlotRef.current = true;
       setHistoryReadyForSlot(true);
       return;
     }
@@ -7345,14 +7362,23 @@ export function AgentChatWorkspace({
       if (!targetConversationId) {
         updateConversationId(null, false);
         setMessages((current) =>
-          mergePendingConsentMessages([createGreetingMessage()], current),
+          current.length === 1 && current[0]?.id === "agent-greeting"
+            ? current
+            : mergePendingConsentMessages([createGreetingMessage()], current),
         );
         return;
       }
       // A turn the person left is still running server-side: read fresh
       // history rather than the cache, and show it as in progress.
       // A cached list can already be ready while the first Main transcript is pending.
-      if (targetConversationId === snapshotMainId && conversationIdRef.current === null) {
+      const knownEmptyMain =
+        snapshot.conversations.find((item) => item.id === targetConversationId)?.message_count === 0;
+      if (
+        !historyReadyForSlotRef.current &&
+        !knownEmptyMain &&
+        targetConversationId === snapshotMainId &&
+        conversationIdRef.current === null
+      ) {
         setIsLoadingHistory(true);
       }
       const reattaching = isAgentTurnWatched(applicationOwnerId, targetConversationId);
@@ -7435,12 +7461,13 @@ export function AgentChatWorkspace({
       if (skipInitialHistoryLoadRef.current) {
         skipInitialHistoryLoadRef.current = false;
         historyLoadKeyRef.current = loadKey;
+        historyReadyForSlotRef.current = true;
         setHistoryReadyForSlot(true);
         return;
       }
       historyLoadKeyRef.current = loadKey;
       if (!restoreCurrent()) return;
-      if (!cached) setIsLoadingHistory(true);
+      if (!cached && !historyReadyForSlotRef.current) setIsLoadingHistory(true);
       setSlotHistoryFailed(false);
       let retainedCache = false;
       try {
@@ -7467,6 +7494,7 @@ export function AgentChatWorkspace({
           if (!restoreCurrent()) return;
           if (isAgentChatHistorySnapshotCurrent(applicationOwnerId, effectiveCached)) {
             retainedCache = true;
+            historyReadyForSlotRef.current = true;
             setHistoryReadyForSlot(true);
             setIsLoadingHistory(false);
             // A fresh settled thread needs no network request. Watched turns
@@ -7489,6 +7517,7 @@ export function AgentChatWorkspace({
             await applySnapshot(next, Boolean(effectiveCached));
             if (!restoreCurrent()) return;
             if (!isAgentChatHistorySnapshotCurrent(applicationOwnerId, next)) throw new AgentChatHistoryInvalidatedError();
+            historyReadyForSlotRef.current = true;
             setHistoryReadyForSlot(true);
             break;
           } catch (error) {
@@ -7496,7 +7525,7 @@ export function AgentChatWorkspace({
           }
         }
       } catch {
-        if (restoreCurrent() && !retainedCache) {
+        if (restoreCurrent() && !retainedCache && !historyReadyForSlotRef.current) {
           historyLoadKeyRef.current = null;
           setSlotHistoryFailed(true);
         }
@@ -7519,7 +7548,9 @@ export function AgentChatWorkspace({
     });
     return () => {
       cancelled = true;
-      if (!settled && historyLoadKeyRef.current === loadKey) historyLoadKeyRef.current = null;
+      if (!settled && !historyReadyForSlotRef.current && historyLoadKeyRef.current === loadKey) {
+        historyLoadKeyRef.current = null;
+      }
       setRestoringHistoryList(false);
     };
   }, [hasChatAccess, recoveryInspectionPending, restoreHistoryConversation, restorePendingMcpReviews, slotHistoryRetry, updateConversationId, applicationOwnerId, vaultKey, vaultOwnerToken]);
@@ -7898,15 +7929,10 @@ export function AgentChatWorkspace({
       const currentList = historyListOwner.current;
       const preserveVisibleList = force && currentList?.auth.userId === owner.userId &&
         currentList.epoch === epoch && isValidatedAuthSessionOwnerCurrent(currentList.auth);
-      if (!preserveVisibleList) {
-        if (memCached && memCached.conversations.length > 0) {
-          historyListOwner.current = { auth: owner, epoch };
-          setConversations(memCached.conversations);
-          setTotalFocusedConversationsCount(memCached.totalFocusedCount ?? null);
-          setIsLoadingHistory(false);
-        } else {
-          setIsLoadingHistory(true);
-        }
+      if (!preserveVisibleList && memCached && memCached.conversations.length > 0) {
+        historyListOwner.current = { auth: owner, epoch };
+        setConversations(memCached.conversations);
+        setTotalFocusedConversationsCount(memCached.totalFocusedCount ?? null);
       }
       try {
         if (!preserveVisibleList && (!memCached || memCached.conversations.length === 0)) {
@@ -7919,12 +7945,7 @@ export function AgentChatWorkspace({
               historyListOwner.current = { auth: owner, epoch };
               setConversations(hydrated.conversations);
               setTotalFocusedConversationsCount(hydrated.totalFocusedCount ?? null);
-              setIsLoadingHistory(false);
-            } else if (stillCurrent()) {
-              setIsLoadingHistory(true);
             }
-          } else if (stillCurrent()) {
-            setIsLoadingHistory(true);
           }
         }
         const next = await warmAgentChatHistoryCache({
@@ -7940,7 +7961,6 @@ export function AgentChatWorkspace({
         return next.conversations;
       } finally {
         if (historyListRequest.current === request) setRefreshingHistoryList(false);
-        if (stillCurrent()) setIsLoadingHistory(false);
       }
     },
     [getVaultOwnerToken, applicationOwnerId],
@@ -13063,7 +13083,7 @@ export function AgentChatWorkspace({
             if (!applyCardAnswer(card, answer)) {
               replyInChat("That didn’t go through. If the card is still there, use its button.");
             } else if (answer.activity && answer.approve.length) {
-              setActiveToolCalls(items => [...items, { id: answer.cardId, label: "Working…",
+              setActiveToolCalls(items => [...items, { id: answer.cardId, label: "Working",
                 icon: agentActivityIconForTool(answer.activity) }]);
             }
           },
@@ -15385,7 +15405,7 @@ export function AgentChatWorkspace({
     return enqueueReviewedDirective(directive, {
       asked,
       scope: "calendar",
-      pendingText: CALENDAR_PENDING_TEXT[String(directive.directive.payload.action)] ?? "Updating Calendar…",
+      pendingText: CALENDAR_PENDING_TEXT[String(directive.directive.payload.action)] ?? "Updating Calendar",
       doneText: "Calendar updated.",
       failedText: "The Calendar change could not be completed.",
       failureText: calendarFailureText,
@@ -15437,7 +15457,7 @@ export function AgentChatWorkspace({
     const action = gmailMailboxAction(payload);
     enqueueReviewedDirective(directive, {
       scope: "gmail-mailbox",
-      pendingText: action ? GMAIL_MAILBOX_ACTION_COPY[action].pending : "Updating Gmail…",
+      pendingText: action ? GMAIL_MAILBOX_ACTION_COPY[action].pending : "Updating Gmail",
       doneText: "Gmail updated.",
       failedText: "The Gmail change could not be completed.",
       run: () => runGmailMailboxDirective(directive.directive, auth),
@@ -15452,7 +15472,7 @@ export function AgentChatWorkspace({
   ) =>
     enqueueReviewedDirective(directive, {
       scope: "gmail-todo",
-      pendingText: "Adding to your To-do list…",
+      pendingText: "Adding to your To-do list",
       doneText: "Added to your To-do list.",
       failedText: "The item couldn’t be added to your To-do list.",
       run: () =>
@@ -16302,7 +16322,7 @@ export function AgentChatWorkspace({
         role: "assistant",
         ...stampNow(),
         text: "",
-        locationChatText: "Stopping active location sharing…",
+        locationChatText: "Stopping active location sharing",
         locationChatProposal: stopProposal,
         locationComposerProposal: true,
         status: "done",
@@ -16598,7 +16618,7 @@ export function AgentChatWorkspace({
         summary={String(payload.summary ?? directive.message)}
         confirmLabel={String(payload.confirmLabel ?? "Continue")}
         busy={specialistBusy}
-        busyLabel={directiveConnectWaiting ? "Waiting for Google…" : undefined}
+        busyLabel={directiveConnectWaiting ? "Waiting for Google" : undefined}
         cancelWhileBusy={directiveConnectWaiting}
         onCancel={cancelCalendarDirective}
         onConfirm={() => {
@@ -18404,14 +18424,20 @@ export function AgentChatWorkspace({
     const stage = transcript?.closest<HTMLElement>("[data-agent-surface-stage]") ?? transcript;
     if (!stack || !transcript || !stage || typeof ResizeObserver === "undefined") return;
     const publish = () => {
-      const height = `${Math.ceil(isCanonicalChatRoute && nativeDockPorts?.layout ? nativeDockPorts.layout.frame.height : stack.getBoundingClientRect().height)}px`;
+      const measuredHeight = Math.ceil(
+        isCanonicalChatRoute && nativeDockPorts?.layout
+          ? nativeDockPorts.layout.frame.height
+          : stack.getBoundingClientRect().height,
+      );
+      const existingHeight = stage.style.getPropertyValue("--agent-chat-composer-stack-height");
+      const height = `${measuredHeight}px`;
       const nativeLayout = isCanonicalChatRoute && nativeDockPorts?.owned ? nativeDockPorts.layout : null;
       const occlusion = nativeLayout && nativeLayout.viewport.width === window.innerWidth && nativeLayout.viewport.height === window.innerHeight
         ? `${Math.max(0, Math.ceil(stage.getBoundingClientRect().bottom - nativeLayout.frame.y + 16))}px`
         : "";
       // Read geometry before changing padding, and leave identical observer
-      // deliveries alone.
-      if (stage.style.getPropertyValue("--agent-chat-composer-stack-height") !== height) {
+      // deliveries alone. Never overwrite a cached height with 0px while hidden.
+      if ((measuredHeight > 0 || !existingHeight) && existingHeight !== height) {
         stage.style.setProperty("--agent-chat-composer-stack-height", height);
       }
       if (stage.style.getPropertyValue("--agent-chat-native-occlusion") !== occlusion) {
@@ -18435,11 +18461,11 @@ export function AgentChatWorkspace({
       }
       scheduleMessagesBelowCount();
     };
-    publish();
     let layoutFrame = 0;
     const scheduleLayout = () => {
       if (!layoutFrame) layoutFrame = requestAnimationFrame(() => { layoutFrame = 0; publish(); });
     };
+    scheduleLayout();
     const observer = new ResizeObserver(scheduleLayout);
     observer.observe(stack);
     const unsubscribe = nativeDockPorts?.subscribeLayout(scheduleLayout);
@@ -19080,8 +19106,8 @@ export function AgentChatWorkspace({
                   <span className="flex min-w-0 items-center gap-3">
                     <CardNetworkMark brand={summary.brand} />
                     <span className="min-w-0">
-                      <span className="flex items-center gap-1.5">
-                        <span className="block truncate text-sm leading-[21px] font-[550]">
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span className="block break-words text-sm leading-[21px] font-[550]">
                           {summary.nickname || cardNetworkLabel(summary.brand)}
                         </span>
                         {isDefaultCard ? (
@@ -19093,7 +19119,7 @@ export function AgentChatWorkspace({
                           </span>
                         ) : null}
                       </span>
-                      <span className="block truncate text-xs leading-[18px] text-[color:var(--app-secondary-label)]">
+                      <span className="block break-words text-xs leading-[18px] text-[color:var(--app-secondary-label)]">
                         {cardNetworkLabel(summary.brand)} ····{summary.last4} ·{" "}
                         {String(summary.expiryMonth).padStart(2, "0")}/{summary.expiryYear} ·{" "}
                         {summary.issuingRegion}
@@ -20297,7 +20323,7 @@ export function AgentChatWorkspace({
                         data-testid="open-ended-rolled-receipt"
                         className="my-1.5 flex min-h-[42px] items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/45 bg-foreground/[0.02] px-3.5 py-2 text-xs text-muted-foreground"
                       >
-                        <span className="truncate font-medium text-foreground/85">
+                        <span className="min-w-0 break-words font-medium text-foreground/85">
                           {rolledReq.requesterDisplayName?.trim()
                             ? `Request from ${rolledReq.requesterDisplayName.trim()}`
                             : "File request received"}
@@ -20336,7 +20362,7 @@ export function AgentChatWorkspace({
                           ? sanitizeHistoricalLocationText(
                               message.locationChatText || message.text || "",
                             )
-                          : message.locationChatText || "Checking Location…"
+                          : message.locationChatText || "Checking Location"
                       }
                     />
                   ) : message.role === "assistant"
@@ -21500,7 +21526,7 @@ export function AgentChatWorkspace({
                         busy={specialistBusy}
                         onConfirm={onConfirm}
                         busyLabel={
-                          directiveConnectWaiting ? "Waiting for Google…" : undefined
+                          directiveConnectWaiting ? "Waiting for Google" : undefined
                         }
                         cancelWhileBusy={directiveConnectWaiting}
                         onCancel={onCancel}
@@ -21670,7 +21696,7 @@ export function AgentChatWorkspace({
                       });
                     }}
                     busyLabel={
-                      directiveConnectWaiting ? "Waiting for Google…" : undefined
+                      directiveConnectWaiting ? "Waiting for Google" : undefined
                     }
                     cancelWhileBusy={directiveConnectWaiting}
                     onCancel={() => {
@@ -21966,7 +21992,7 @@ export function AgentChatWorkspace({
                     disabled={queuedDeliveryChecking}
                     onClick={() => void recheckQueuedDelivery()}
                   >
-                    {queuedDeliveryChecking ? "Checking…" : "Check delivery"}
+                    {queuedDeliveryChecking ? "Checking" : "Check delivery"}
                   </Button>
                 </div>
               ) : null}
@@ -21977,7 +22003,7 @@ export function AgentChatWorkspace({
                   aria-live="polite"
                   className="my-2 flex min-h-[42px] items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/55 bg-foreground/[0.025] px-3.5 py-2 text-xs text-foreground"
                 >
-                  <span className="truncate font-medium text-muted-foreground">
+                  <span className="min-w-0 break-words font-medium text-muted-foreground">
                     New version of One ready
                   </span>
                   <button
@@ -22241,8 +22267,8 @@ export function AgentChatWorkspace({
                         <span className="font-medium text-foreground">
                           Replying to {replyTarget.role === "user" ? "You" : "One"}
                         </span>
-                        <p className="truncate text-[11px] text-muted-foreground">
-                          {buildReplyExcerpt(replyTarget.text, 140)}
+                        <p className="break-words text-[11px] text-muted-foreground">
+                          {replyTarget.text}
                         </p>
                       </div>
                     </div>

@@ -13823,9 +13823,19 @@ html.native-ios [data-agent-settled-row="true"] {
   }
 }
 @media (max-width: 767px) {
-  /* Mirror portrait Chat header's 8px inline gutter onto :root so body-portalled
-     side drawers overlap the left hamburger and right Profile avatar at 0.0px. */
-  :root[data-mark-chat-portrait][data-mark-chat-portrait],
+  /* Mirror portrait Chat header's 8px inline gutter onto body-portalled side
+     drawers so they overlap the left hamburger and right Profile avatar at 0.0px
+     without restyling the entire document when data-mark-chat-portrait flips. */
+  :root[data-mark-chat-portrait][data-mark-chat-portrait]
+    :is(
+      [data-agent-history-drawer],
+      [data-chat-detail-pane][data-app-side-pane],
+      [data-chat-detail-pane],
+      [data-app-side-pane],
+      .profile-pane-sheet,
+      [data-native-panel-group="profile"],
+      [data-profile-preview]
+    ),
   .agent-chat-header[data-agent-header-layout="portrait"] {
     --agent-chat-header-inline-gutter: 8px;
   }

@@ -2,14 +2,17 @@ import { fixture as chat, resetCalendarChatFixture } from "./calendar-chat-works
 import { Activity } from "react";
 import { beginMotion } from "@hushh/morphy/physics/motion-activity";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import * as navigation from "next/navigation";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
+import { AgentBarSurface, RetainedAgentBar } from "@/components/agent/agent-bar-surface";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { __resetSettledChatWakeForTests } from "@/lib/agent/use-settled-chat-wake";
 import { publishValidatedAuthSessionPrincipal, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { clearAgentChatHistoryCache } from "@/lib/agent/agent-chat-history-cache";
 import { requestMemoryEdit } from "@/lib/agent/memory-edit-handoff";
 import { ApiService } from "@/lib/services/api-service";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const wake = vi.hoisted(() => ({ value: {
   isChecking: false, isWaking: false, isWarmingUp: false, wakeNow: () => undefined,
@@ -228,4 +231,194 @@ it("opens memory editing from another screen once, in this chat, and Done takes 
   back();
   await pause();
   expect(screen.queryByTestId("memory-edit-chat-card")).toBeNull();
+}, 20_000);
+
+it("keeps an empty Welcome chat scrolled with zero skeletons across Chat -> Connect -> Chat and Chat -> Finance -> Chat", async () => {
+  const path = vi.spyOn(navigation, "usePathname").mockReturnValue("/");
+  let listCalls = 0;
+  let releasePendingList: (() => void) | null = null;
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => {
+    listCalls += 1;
+    if (listCalls === 1) {
+      return Response.json({ conversations: [] });
+    }
+    await new Promise<void>((resolve) => { releasePendingList = resolve; });
+    return Response.json({ conversations: [] });
+  });
+  const encoder = new TextEncoder();
+  vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (route) => {
+    if (route === "agent-chat/events") {
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          setTimeout(() => {
+            try {
+              controller.enqueue(encoder.encode('event: snapshot\ndata: {"active":[]}\n\n'));
+            } catch {
+              // stream aborted
+            }
+          }, 40);
+        },
+      }), { headers: { "Content-Type": "text/event-stream" } });
+    }
+    return Response.json({});
+  });
+
+  const view = render(tree(true));
+  await waitFor(() => expect(screen.queryByRole("status", { name: /^Opening/ })).toBeNull());
+  await pause(120);
+
+  const transcript = screen.getByRole("region", { name: "Agent conversation history" });
+  const layout = { top: 0, height: 883 };
+  Object.defineProperty(transcript, "clientHeight", { configurable: true, get: () => 560 });
+  Object.defineProperty(transcript, "scrollHeight", { configurable: true, get: () => layout.height });
+  Object.defineProperty(transcript, "scrollTop", { configurable: true, get: () => layout.top, set: (v) => { layout.top = v; } });
+  transcript.scrollTo = ((options: ScrollToOptions) => { layout.top = options.top ?? layout.top; }) as typeof transcript.scrollTo;
+
+  // Scroll the Welcome screen to 129px before leaving Chat.
+  layout.top = 129;
+  fireEvent.scroll(transcript);
+  await pause(50);
+
+  // Leave Chat -> Connect (both pathname and Activity change, plus cold cache & silent token renewal).
+  path.mockReturnValue("/one/connect");
+  view.rerender(tree(false));
+  layout.top = 0;
+  clearAgentChatHistoryCache("owner");
+  act(() => { advanceVaultSessionEpoch({ renewal: true }); });
+
+  // Return Connect -> Chat: frame 1 and post-SSE-snapshot (+180ms) must stay at 129px with ZERO skeletons.
+  path.mockReturnValue("/");
+  view.rerender(tree(true));
+  expect(layout.top).toBe(129);
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  await pause(180);
+  expect(listCalls).toBeGreaterThanOrEqual(2);
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  expect(screen.queryByRole("status", { name: /^Opening/ })).toBeNull();
+  expect(layout.top).toBe(129);
+  expect(screen.getByRole("region", { name: "Agent conversation history" })).toBe(transcript);
+
+  // Leave Chat -> Finance -> Chat: same invariant.
+  path.mockReturnValue("/one/finance");
+  view.rerender(tree(false));
+  layout.top = 0;
+  path.mockReturnValue("/");
+  view.rerender(tree(true));
+  expect(layout.top).toBe(129);
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  await pause(180);
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  expect(layout.top).toBe(129);
+
+  releasePendingList?.();
+}, 20_000);
+
+it("keeps a zero-message pinned main chat and loaded main chat free of skeletons across real pathname + Activity returns", async () => {
+  const path = vi.spyOn(navigation, "usePathname").mockReturnValue("/");
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () =>
+    Response.json({ conversations: [{ id: "main", title: "One", is_main_chat: true, status: "active", message_count: 0 }] }),
+  );
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () =>
+    Response.json({ conversation_id: "main", messages: [] }),
+  );
+
+  const view = render(tree(true));
+  await waitFor(() => expect(screen.queryByRole("status", { name: /^Opening/ })).toBeNull());
+  await pause(100);
+
+  const transcript = screen.getByRole("region", { name: "Agent conversation history" });
+  const layout = { top: 0, height: 883 };
+  Object.defineProperty(transcript, "clientHeight", { configurable: true, get: () => 560 });
+  Object.defineProperty(transcript, "scrollHeight", { configurable: true, get: () => layout.height });
+  Object.defineProperty(transcript, "scrollTop", { configurable: true, get: () => layout.top, set: (v) => { layout.top = v; } });
+  transcript.scrollTo = ((options: ScrollToOptions) => { layout.top = options.top ?? layout.top; }) as typeof transcript.scrollTo;
+
+  layout.top = 129;
+  fireEvent.scroll(transcript);
+
+  // Leave to Connect + silent token renewal + return to Chat.
+  path.mockReturnValue("/one/connect");
+  view.rerender(tree(false));
+  layout.top = 0;
+  act(() => { advanceVaultSessionEpoch({ renewal: true }); });
+  path.mockReturnValue("/");
+  view.rerender(tree(true));
+
+  expect(layout.top).toBe(129);
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  await pause(150);
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  expect(layout.top).toBe(129);
+}, 20_000);
+
+it("keeps a loaded conversation scrolled with zero skeletons across real pathname + Activity returns and defers dock stack measurement off commit", async () => {
+  const path = vi.spyOn(navigation, "usePathname").mockReturnValue("/");
+  const dockTree = (active: boolean) => (
+    <AgentDockProvider>
+      <AgentDockVoiceBoundary>
+        <RetainedAgentBar>{null}</RetainedAgentBar>
+      </AgentDockVoiceBoundary>
+      <Activity mode={active ? "visible" : "hidden"}><AgentChatWorkspace retainedCanonicalRoot /></Activity>
+    </AgentDockProvider>
+  );
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({ conversations: [
+    { id: "main", title: "One", is_main_chat: true, status: "active", message_count: 4 }] }));
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () =>
+    Response.json({ conversation_id: "main", messages: history(4) }));
+  const view = render(dockTree(true));
+  await screen.findByText("text 4");
+  await pause(200);
+  const transcript = screen.getByRole("region", { name: "Agent conversation history" });
+  const layout = { top: 1400, height: 2000 };
+  Object.defineProperty(transcript, "clientHeight", { configurable: true, get: () => HEIGHT });
+  Object.defineProperty(transcript, "scrollHeight", { configurable: true, get: () => layout.height });
+  Object.defineProperty(transcript, "scrollTop", { configurable: true, get: () => layout.top, set: value => { layout.top = value; } });
+  transcript.scrollTo = ((options: ScrollToOptions) => { layout.top = options.top ?? layout.top; }) as typeof transcript.scrollTo;
+  fireEvent.wheel(transcript);
+  layout.top = 1400;
+  fireEvent.scroll(transcript);
+  layout.top = 500;
+  fireEvent.scroll(transcript);
+
+  // Leave Chat -> Connect with real pathname + Activity toggle.
+  path.mockReturnValue("/one/connect");
+  view.rerender(dockTree(false));
+  layout.top = 0;
+
+  // Instrument dock frame ([data-agent-bar-shell]) getBoundingClientRect right before returning to Chat.
+  const dockFrame = document.querySelector<HTMLElement>("[data-agent-bar-shell]");
+  expect(dockFrame).not.toBeNull();
+  const dockRectSpy = vi.spyOn(dockFrame!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 500, 390, 72));
+  dockRectSpy.mockClear();
+
+  const rafQueue: FrameRequestCallback[] = [];
+  const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+    rafQueue.push(cb);
+    return rafQueue.length;
+  });
+
+  try {
+    path.mockReturnValue("/");
+    view.rerender(dockTree(true));
+
+    // Zero synchronous forced reflow on the dock frame during Into-Chat effect commit.
+    expect(dockRectSpy).not.toHaveBeenCalled();
+    expect(layout.top).toBe(500);
+    expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+    expect(screen.getByText("text 4")).toBeInTheDocument();
+
+    // Deferred measurement runs cleanly on the next animation frame.
+    act(() => {
+      const queued = rafQueue.splice(0);
+      queued.forEach((cb) => cb(16));
+    });
+    expect(dockRectSpy).toHaveBeenCalled();
+  } finally {
+    rafSpy.mockRestore();
+  }
+
+  await pause(120);
+  expect(layout.top).toBe(500);
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  expect(screen.getByRole("region", { name: "Agent conversation history" })).toBe(transcript);
 }, 20_000);
