@@ -240,6 +240,18 @@ describe("UserLocalStateService", () => {
     for (const key of feedKeys("uid-b")) expect(window.localStorage.getItem(key)).toBe("1");
   });
 
+  it("shows the Location introduction again after Reset or deletion, not after sign-out", async () => {
+    const keys = ["one_location_onboarding_v2:user_1", "one_location_first_run_guide_v1:user_1"];
+    for (const key of [...keys, "one_location_onboarding_v2:user_2"]) localStorage.setItem(key, "1");
+
+    await UserLocalStateService.clearForUser("user_1");
+    expect(keys.map((key) => localStorage.getItem(key))).toEqual(["1", "1"]);
+
+    await UserLocalStateService.clearForUser("user_1", { deleteDurableReceipts: true });
+    expect(keys.map((key) => localStorage.getItem(key))).toEqual([null, null]);
+    expect(localStorage.getItem("one_location_onboarding_v2:user_2")).toBe("1");
+  });
+
   it("removes device key material for a deleted account, even if one store fails", async () => {
     mocks.forgetLocationRecipientKey.mockRejectedValue(new Error("idb blocked"));
     mocks.clearDeviceVaultSecrets.mockResolvedValue(undefined);

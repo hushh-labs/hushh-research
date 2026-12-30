@@ -6,6 +6,7 @@ import { forgetKeptReminderChoices } from "@/lib/calendar/calendar-reminders";
 import { forgetSends } from "@/lib/mail/mail-send-attempts";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { forgetFeedDeviceState } from "@/lib/feed/feed-clear-watermark";
+import { forgetLocationOnboarding } from "@/lib/one-location/onboarding-storage";
 import { forgetLocationMemory } from "@/lib/one-location/location-grant-memory";
 import { KaiNavTourLocalService } from "@/lib/services/finance-nav-tour-local-service";
 import { CapabilityTourService } from "@/lib/services/capability-tour-service";
@@ -31,10 +32,10 @@ import { VaultQuickUnlockTrustLocalService } from "@/lib/services/vault-quick-un
  */
 export class UserLocalStateService {
   /**
-   * Remove device-held key material that only a deleted account may lose: the
-   * One Location private key and the native vault quick-unlock secret. Never
-   * called on sign-out, where both must survive for the next unlock. Never
-   * throws, because the account deletion it follows has already committed.
+   * Remove device-held key material that only a deleted or reset account may
+   * lose: the One Location private key and the native vault quick-unlock secret.
+   * Never called on sign-out, where both must survive for the next unlock. Never
+   * throws, because the erasure it follows has already committed.
    */
   static async clearDeviceSecretsForDeletedAccount(userId: string): Promise<void> {
     if (!userId) return;
@@ -98,6 +99,8 @@ export class UserLocalStateService {
       forgetKeptReminderChoices(userId);
       // The deleted owner's id must not stay on the device; sign-out keeps the seen notice.
       clearLiveActivityNotice(userId);
+      // Sign-out keeps the seen introduction; a fresh account starts with it.
+      forgetLocationOnboarding(userId);
     }
 
     OneSetupCompletionHintService.clear(userId);
