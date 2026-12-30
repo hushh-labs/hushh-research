@@ -58,8 +58,12 @@ FIRST_CHAT_ONBOARDING = json.dumps(
 )
 
 
-class _VaultGenerationChanged(Exception):
-    """The vault was created or replaced between reading setup state and writing it."""
+# Every write moves the revision, so writes sent together take turns.
+_SETUP_WRITE_ATTEMPTS = 6
+
+
+class _SetupStateChanged(Exception):
+    """The account row changed between reading setup state and writing it."""
 
 
 class VaultKeysService:
@@ -618,10 +622,10 @@ class VaultKeysService:
 
     def _update_pre_vault_state_sync(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
         """Write setup state, reading again when the vault changed underneath it."""
-        for _ in range(3):
+        for _ in range(_SETUP_WRITE_ATTEMPTS):
             try:
                 return self._write_pre_vault_state(*args, **kwargs)
-            except _VaultGenerationChanged:
+            except _SetupStateChanged:
                 continue
         raise RuntimeError("Failed to update pre-vault state")
 
@@ -708,7 +712,8 @@ class VaultKeysService:
             "setup_completed_at": next_completed_at,
             "nav_setup_completed_at": next_tour_completed_at,
             "nav_setup_skipped_at": next_tour_skipped_at,
-            "setup_state_updated_at": now_ms,
+            # Always moves forward, whatever the clocks of two servers say.
+            "setup_state_updated_at": max(now_ms, (current["setupStateUpdatedAt"] or 0) + 1),
             "updated_at": now_ms,
         }
         enroll_initial_contacts = False
@@ -864,15 +869,17 @@ class VaultKeysService:
             # Nothing to write, but an answer read before a reset is still wrong.
             self._refuse_setup_from_before_reset(user_id_clean, seen_at)
             return current
-        # A reset clears the vault key on this same row, so the database compares the
-        # vault this write was based on and applies the write as one step.
-        read_hash = row.get("vault_key_hash")
+        # A reset can leave every column but the revision as it was: an account without a
+        # vault that never finished setup. So the database compares the revision and the
+        # vault this write was based on, and applies the write as one step.
         update_query = db.table("vault_keys").update(update_payload).eq("user_id", user_id_clean)
-        update_query = (
-            update_query.is_("vault_key_hash", None)
-            if read_hash is None
-            else update_query.eq("vault_key_hash", read_hash)
-        )
+        for column in ("setup_state_updated_at", "vault_key_hash"):
+            read_value = row.get(column)
+            update_query = (
+                update_query.is_(column, None)
+                if read_value is None
+                else update_query.eq(column, read_value)
+            )
         if completing:
             update_query = (
                 update_query.is_("setup_completed", None)
@@ -901,8 +908,8 @@ class VaultKeysService:
         updated = update_query.execute()
         if not updated.data:
             self._refuse_setup_from_before_reset(user_id_clean, seen_at)
-            if self._read_vault_key_hash(user_id_clean) != read_hash:
-                raise _VaultGenerationChanged
+            if self._can_retry_setup_write(user_id_clean, row, update_payload):
+                raise _SetupStateChanged
             if enroll_initial_contacts:
                 latest = self._get_pre_vault_state_sync(user_id_clean)
                 if (
@@ -936,17 +943,31 @@ class VaultKeysService:
         if was_reset_after(self._get_db(), user_id, seen_at_ms):
             raise ValueError("account reset since read")
 
-    def _read_vault_key_hash(self, user_id: str) -> Optional[str]:
+    def _can_retry_setup_write(
+        self, user_id: str, read: Dict[str, Any], update_payload: Dict[str, Any]
+    ) -> bool:
+        """Whether another write got in between, so this one must be worked out again."""
         rows = (
             self._get_db()
             .table("vault_keys")
-            .select("vault_key_hash")
+            .select("vault_key_hash,setup_state_updated_at,one_chat_onboarding")
             .eq("user_id", user_id)
             .limit(1)
             .execute()
             .data
         )
-        return rows[0].get("vault_key_hash") if rows else None
+        if not rows:
+            return False
+        latest = rows[0]
+        # First chat progress is never replayed over someone else's newer progress.
+        if "one_chat_onboarding" in update_payload and latest.get(
+            "one_chat_onboarding"
+        ) != read.get("one_chat_onboarding"):
+            return False
+        return any(
+            latest.get(column) != read.get(column)
+            for column in ("setup_state_updated_at", "vault_key_hash")
+        )
 
     @staticmethod
     def _sync_referral_qualification(user_id: str) -> None:
