@@ -310,6 +310,37 @@ def _run_step(step: dict, *, cwd: Path, env: dict[str, str]) -> subprocess.Compl
     )
 
 
+@pytest.mark.parametrize(
+    "backend,status,hold_review,expected",
+    [
+        ("production", "draft", "true", 0),
+        ("production", "draft", "false", 1),
+        ("production", "draft", "", 1),
+        ("stage_dark", "draft", "true", 1),
+        ("uat", "draft", "true", 1),
+        ("production", "completed", "false", 0),
+        ("production", "completed", "true", 0),
+    ],
+)
+def test_android_production_track_release_policy(
+    tmp_path: Path, backend: str, status: str, hold_review: str, expected: int
+) -> None:
+    steps = _steps(_workflow("ship-android-playstore-v1.yml"), "ship")
+    step = _named(steps, "Validate target track and backend target")
+    result = _run_step(
+        step,
+        cwd=tmp_path,
+        env={
+            "BACKEND_TARGET": backend,
+            "TARGET_TRACK": "production",
+            "DRY_RUN": "false",
+            "RELEASE_STATUS": status,
+            "CHANGES_NOT_SENT": hold_review,
+        },
+    )
+    assert result.returncode == expected, result.stderr
+
+
 def test_android_release_refuses_unsupported_tracks_and_non_prod_public_uploads(
     tmp_path: Path,
 ) -> None:
@@ -317,6 +348,7 @@ def test_android_release_refuses_unsupported_tracks_and_non_prod_public_uploads(
         _steps(_workflow("ship-android-playstore-v1.yml"), "ship"),
         "Validate target track and backend target",
     )
+    assert step["env"]["CHANGES_NOT_SENT"] == "${{ inputs.changes_not_sent_for_review }}"
     assert step["env"]["DRY_RUN"] == "${{ inputs.dry_run }}"
     for backend, track, dry_run in (
         ("stage_dark", "internal", "false"),
@@ -344,18 +376,6 @@ def test_android_release_refuses_unsupported_tracks_and_non_prod_public_uploads(
         },
     )
     assert draft_internal.returncode == 0, draft_internal.stderr
-    draft_prod = _run_step(
-        step,
-        cwd=tmp_path,
-        env={
-            "BACKEND_TARGET": "production",
-            "TARGET_TRACK": "production",
-            "DRY_RUN": "false",
-            "RELEASE_STATUS": "draft",
-        },
-    )
-    assert draft_prod.returncode != 0
-    assert "Refusing draft release_status on public production track." in draft_prod.stderr
     for backend in ("stage_dark", "uat"):
         for dry_run in ("false", "", "TRUE"):
             result = _run_step(
