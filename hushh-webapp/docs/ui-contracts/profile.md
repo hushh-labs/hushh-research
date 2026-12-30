@@ -141,12 +141,13 @@ confirmation controls and native Back/close cannot replay the operation.
 
 | Confirmation | Explicit commit | Confirmed result |
 | --- | --- | --- |
-| Reset account? | **Cancel** / **Reset account** | After bank-revocation preflight, requires backend `success && account_reset`; then clears owned local state/receipts and restarts setup while preserving identity/vault. |
+| Reset account? | **Cancel** / **Reset account** | Prepares one operation for the current vault when it opens; the button is enabled once that is ready. Requires backend `success && account_reset`; then locks, clears owned local state/receipts and asks for a new vault. Keeps the sign-in. |
 | Delete account? | **Cancel** / **Delete account**; locked entry can read **Unlock to delete account** | Requires verified deletion, performs account cleanup, and signs out to the account-deleted login notice. |
 
-Both operations revoke vault bank connections **before** the backend
-reset/delete request. A failed or unknown account operation can therefore
-already have disconnected banks. Local erasure and the success result require
+Deletion revokes vault bank connections **before** the backend request, so a
+failed or unknown deletion can already have disconnected banks. Reset sends the
+tokens with its request, and the server disconnects banks only after it commits.
+Local erasure and the success result require
 verified backend completion. Sources:
 [verified deletion](../../lib/flows/delete-account.ts) and
 [reset handler](../../components/profile/profile-workspace-page.tsx).
@@ -357,7 +358,8 @@ backend directly and some vault/account operations use native bridges.
 | Phone lookup/status | Existing auth context and verified identity refresh, not standalone phone-row GET | Verified claim wins; confirmed absence prevents provider phone resurrection. Masks display. Retry forces recovery; country/search local. |
 | Send/resend phone code | Firebase SDK/native phone owner; UAT-only POST `/api/account/phone/uat-test/start`,F,`{phone_number}`→`{success,eligible,verification_id,reason}` | Explicit sending, six-digit code; wrong/expired/rate-limit retains flow. Already linked Continue can skip OTP. OS verification UI external. |
 | Save phone | POST `/api/account/phone/claim`,F,`{phone_id_token,expected_user_id}`; linked provider refresh `?require_success=true` with `{verified_phone_number}` | `{success,user_id,identity,phone_verified,phone_session_cleanup}`; exact phone/UID readback required. UAT confirm body `{phone_number,verification_code,verification_id,expected_user_id}`. Back to number does not claim identity. |
-| Reset final | POST `/api/account/reset`,V,no body | Require `success && account_reset`; banks revoked first, then reset/clear local owned state. Cancel no reset. Unknown may already have disconnected banks; reconcile, no automatic fresh retry. |
+| Reset open | POST `/api/account/reset/prepare`,V | Ties one operation to the current vault. A refusal closes the confirmation and says why. |
+| Reset final | POST `/api/account/reset`,V,`operation_id,confirmation,bank_access_tokens,banks_listed` | Require `success && account_reset`; then lock and clear local owned state. Cancel no reset. Unknown keeps the operation and reads GET `/api/account/reset/{operation_id}`; never an automatic fresh retry. |
 | Delete final | DELETE `/api/account/delete`,V,`{target:"both"}` | `{success,account_deleted,requested_target,deleted_target,remaining_personas,ready_to_start_fresh,details}` required proof→cleanup/signout notice. Native HushhAccount variant. Cancel only closes preflight; issuing token/unlock is not erasure. |
 | Trusted devices/Refresh | GET `/api/account/trusted-devices`,F→`{devices:[{device_id,device_name,platform,status,…syncFields}]}` | Sync display derives heartbeat age/model/sync/seal state; failed read not equivalent to no devices. |
 | Unlink device confirm | DELETE `/api/account/trusted-devices/<id>`,F,no body | Confirmed revocation retained even failed refresh. Cancel no DELETE; lost/5xx/408 blocks replay until reconciliation. |
@@ -456,7 +458,7 @@ remain placeholders; native/provider strings have separate owners.
 | Native phone | `Save phone number`; `Resend code`; code footer `Back`, number footer `Cancel`. |
 | Reset | `Reset account?` / `Permanently deletes your vault, files, connected accounts and saved information. Your sign-in, phone number, accepted terms, coin balance and completed referrals stay. You'll create a new vault password next.` / `Cancel` / `Reset account`. |
 | Delete | `Delete account?` / `Deletes your account, vault, memory, chats, and connections.` / `Cancel` / `Delete account`. |
-| Lifecycle unlock | `Unlock to delete` / `This permanently removes encrypted records.`; `Unlock to reset` / `Saved details reset. Account and vault stay.`; `Unlock vault` / `Unlock your vault to continue.` |
+| Lifecycle unlock | `Unlock to delete` / `This permanently removes encrypted records.`; `Unlock to reset` / `This permanently deletes your vault and everything in it.`; `Unlock vault` / `Unlock your vault to continue.` |
 | Methods | `Create your vault` / `Secure saved details.`; `Loading vault methods...`; `Unlock vault` / `Change methods or password.`; `Add passkey`, `Add another passkey`, or capability-specific biometric label. |
 | Wrapper detail | `Website` when RP id exists; `Use as default`; confirmation `Remove passkey?` / `Cancel` / `Remove passkey`. Password/Browser passkey/Device passkey/device label are derived locally. |
 | Uncertain methods | `We couldn't confirm the change. Refresh your methods before trying again.`; mutations disabled until refresh. |

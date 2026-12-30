@@ -15,11 +15,12 @@
 
 import type { DeleteAccountAuthResolution } from "@/lib/flows/delete-account";
 import {
+  AccountResetNotConfirmedError,
   classifyDeletionError,
+  isResetRefusal,
   resolveResetOutcome,
 } from "@/lib/profile/profile-action-outcomes";
 import type { AccountResetResult } from "@/lib/services/account-service";
-import { ApiError } from "@/lib/services/api-client";
 
 export const ACCOUNT_LIFECYCLE_STEP_KIND = "account_lifecycle" as const;
 
@@ -50,7 +51,12 @@ export type LifecycleStepDeps = {
     userId: string;
     existingVaultOwnerToken: string | null;
   }) => Promise<DeleteAccountAuthResolution>;
-  resetAccount: (token: string) => Promise<AccountResetResult>;
+  /** Runs exactly the operation the confirmation card was shown for. */
+  resetAccount: (params: {
+    token: string;
+    operationId: string;
+    hasVault: boolean;
+  }) => Promise<AccountResetResult>;
   /** Runs only after a backend-confirmed reset. */
   afterReset: (uid: string, result: AccountResetResult) => Promise<void>;
   executeDeletion: (params: { userId: string; vaultOwnerToken: string }) => Promise<void>;
@@ -72,13 +78,17 @@ function ok(operation: LifecycleOperation, outcome: LifecycleStepOutcome): Lifec
 
 export function parseLifecycleStep(
   step: { kind: string; payload?: Record<string, unknown> } | null | undefined,
-): { operation: LifecycleOperation; userId: string } | null {
+): { operation: LifecycleOperation; userId: string; operationId: string | null } | null {
   if (!step || step.kind !== ACCOUNT_LIFECYCLE_STEP_KIND) return null;
   const operation = step.payload?.operation;
   const userId = step.payload?.user_id;
   if (operation !== "reset" && operation !== "delete") return null;
   if (typeof userId !== "string" || !userId.trim()) return null;
-  return { operation, userId: userId.trim() };
+  const operationId = step.payload?.operation_id;
+  const boundId = typeof operationId === "string" && operationId.trim() ? operationId.trim() : null;
+  // A reset without its operation cannot say which vault the person confirmed.
+  if (operation === "reset" && !boundId) return null;
+  return { operation, userId: userId.trim(), operationId: boundId };
 }
 
 export async function runAccountLifecycleStep(
@@ -87,7 +97,7 @@ export async function runAccountLifecycleStep(
 ): Promise<LifecycleStepReport> {
   const parsed = parseLifecycleStep(step);
   if (!parsed) return fail("reset", "failed", "malformed_step");
-  const { operation, userId } = parsed;
+  const { operation, userId, operationId } = parsed;
 
   // Owner binding: the step names the owner who tapped; this device must be
   // signed in as exactly that person, or nothing runs.
@@ -110,14 +120,17 @@ export async function runAccountLifecycleStep(
   }
   const token = auth.token;
 
-  if (operation === "reset") {
+  if (operation === "reset" && operationId) {
     let result: AccountResetResult;
     try {
-      result = await deps.resetAccount(token);
+      result = await deps.resetAccount({ token, operationId, hasVault: auth.hasVault });
     } catch (error) {
-      // A 409 is the server refusing before it erased anything.
-      if (error instanceof ApiError && error.status === 409) {
+      // Only a refusal code the server gives before erasing proves "not reset".
+      if (isResetRefusal(error)) {
         return ok("reset", classifyDeletionError(error) === "blocked_external" ? "blocked_external" : "not_reset");
+      }
+      if (error instanceof AccountResetNotConfirmedError && error.outcome === "not_reset") {
+        return ok("reset", "not_reset");
       }
       // A lost response after a possible commit. Never "not reset": the
       // server verifies from its own stamp.

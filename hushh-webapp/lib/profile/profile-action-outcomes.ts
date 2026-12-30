@@ -59,20 +59,34 @@ export function resetErrorMessage(error: unknown): string {
   return refusal ?? "Failed to reset account. Please try again.";
 }
 
+/**
+ * Whether the server said it refused before erasing anything. Only a known code
+ * proves that: any other failure, whatever its status, leaves the outcome open.
+ */
+export function isResetRefusal(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 409) return false;
+  const code = apiErrorCode(error) ?? "";
+  return (
+    code === ACCOUNT_DELETION_EXTERNAL_RESOURCES_REQUIRE_DEPROVISIONING_CODE ||
+    Object.hasOwn(RESET_REFUSALS, code)
+  );
+}
+
 const RESET_REFUSALS: Record<string, string> = {
   ACCOUNT_RESET_CONFIRMATION_REQUIRED: "Update the app, then reset again. Nothing was erased.",
   ACCOUNT_RESET_CONFIRMATION_EXPIRED: "That took too long. Reset again. Nothing was erased.",
   ACCOUNT_RESET_VAULT_CHANGED: "Your vault changed. Unlock it and reset again. Nothing was erased.",
   ACCOUNT_RESET_PAYMENTS_PENDING: "Settle your answer payments first. Nothing was erased.",
   ACCOUNT_RESET_BUSY: "Your account is busy. Try again in a moment. Nothing was erased.",
-  ACCOUNT_RESET_FILES_PENDING: "Your files are still being removed. Reset again to finish.",
+  ACCOUNT_RESET_FILES_BUSY: "A file is still uploading. Try again when it finishes. Nothing was erased.",
 };
 
 /** What a finished reset could not remove, in words the person can act on. */
 export function resetFollowUpMessage(
-  cleanup: AccountResetResult["cleanup"],
+  result: Pick<AccountResetResult, "cleanup" | "cleanup_now">,
   deviceCleared: boolean,
 ): string | null {
+  const cleanup = result.cleanup_now ?? result.cleanup;
   const steps: string[] = [];
   if (cleanup?.connected_apps && cleanup.connected_apps !== "complete") {
     steps.push("Remove One from your Google account and other connected apps.");

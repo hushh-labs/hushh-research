@@ -83,9 +83,21 @@ export async function clearPendingSeal(params: {
   }
 }
 
-/** Tokens of links that never reached the vault. Read only: nothing is disconnected. */
+/**
+ * Tokens of links that never reached the vault. Read only: nothing is disconnected.
+ * Rejects when the record cannot be read, so a failure never looks like "no links".
+ */
 export async function readPendingSealTokens(userId: string, vaultKey: string): Promise<string[]> {
-  return (await readPending(userId, vaultKey)).map((seal) => seal.accessToken);
+  const record = await SecureResourceCacheService.readRequired<PendingSeals>({
+    userId,
+    resourceKey: RESOURCE_KEY,
+    vaultKey,
+  });
+  if (record === null) return [];
+  if (record.version !== 1 || !Array.isArray(record.seals)) {
+    throw new Error("Pending bank links could not be read.");
+  }
+  return record.seals.map((seal) => seal.accessToken);
 }
 
 export type PendingSealRecovery = { disconnected: number; alreadySealed: number; failed: number };

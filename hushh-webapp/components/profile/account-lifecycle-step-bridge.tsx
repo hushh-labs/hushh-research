@@ -24,7 +24,7 @@ import {
   clearDeviceAfterAccountReset,
   endVaultAfterAccountReset,
   requestAccountReset,
-  retryDeviceCleanupAfterReset,
+  settleResetOnStart,
 } from "@/lib/flows/reset-account";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -50,7 +50,7 @@ export function AccountLifecycleStepBridge() {
   useEffect(() => {
     const owner = snapshotValidatedAuthSessionPrincipal();
     if (!signedInUid || owner?.firebaseUid !== signedInUid) return;
-    void retryDeviceCleanupAfterReset(owner.ownerId).catch(() => undefined);
+    void settleResetOnStart(owner.ownerId).catch(() => undefined);
   }, [signedInUid]);
 
   useVoiceToolEffects({
@@ -66,20 +66,22 @@ export function AccountLifecycleStepBridge() {
         currentUid: isCurrent() ? owner!.ownerId : null,
         existingVaultOwnerToken: vaultOwnerToken ?? null,
         resolveAuth: (params) => resolveDeleteAccountAuth({ ...params, owner: owner ?? undefined }),
-        resetAccount: async (token) => {
+        resetAccount: async ({ token, operationId, hasVault }) => {
           if (!sessionUser || !owner || !isCurrent()) throw new Error("Signed out before reset could run.");
           return requestAccountReset({
             userId: owner.ownerId,
             isCurrent,
+            operationId,
+            hasVault,
             vaultKey,
             vaultOwnerToken: token,
           });
         },
         afterReset: async (uid, result) => {
           // Same order as Profile: lock first, then the cleanup that can fail.
-          endVaultAfterAccountReset(uid, lockVault);
+          endVaultAfterAccountReset(uid, { lockVault, isCurrent });
           const deviceCleared = await clearDeviceAfterAccountReset(uid);
-          const followUp = resetFollowUpMessage(result.cleanup, deviceCleared);
+          const followUp = resetFollowUpMessage(result, deviceCleared);
           if (followUp) morphyToast.warning(followUp);
           if (!isCurrent()) return;
           setOnboardingRequiredCookie(true);

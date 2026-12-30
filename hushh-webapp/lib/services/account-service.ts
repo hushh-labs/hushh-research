@@ -106,12 +106,18 @@ export interface LostVaultDeletionReview {
   local_erasure_required: boolean;
 }
 
+export type AccountResetCleanup = Partial<
+  Record<"private_agent" | "files" | "connected_apps" | "banks", string>
+>;
+
 export interface AccountResetResult {
   success: boolean;
   account_deleted?: boolean;
   account_reset?: boolean;
   /** Work outside the account's own data. "pending" is retried by the server. */
-  cleanup?: Partial<Record<"private_agent" | "connected_apps" | "banks", string>>;
+  cleanup?: AccountResetCleanup;
+  /** The same work as it stands now, when an earlier receipt is read again. */
+  cleanup_now?: AccountResetCleanup;
   error?: string;
   details?: Record<string, unknown>;
 }
@@ -336,7 +342,11 @@ export class AccountServiceImpl {
    */
   async resetAccount(
     vaultOwnerToken: string,
-    { operationId, bankAccessTokens }: { operationId: string; bankAccessTokens: string[] },
+    {
+      operationId,
+      bankAccessTokens,
+      banksListed,
+    }: { operationId: string; bankAccessTokens: string[]; banksListed: boolean },
   ): Promise<AccountResetResult> {
     if (!vaultOwnerToken) {
       throw new Error("VAULT_OWNER token required - vault must be unlocked");
@@ -357,6 +367,7 @@ export class AccountServiceImpl {
           operation_id: operationId,
           confirmation: "erase_vault_and_data",
           bank_access_tokens: bankAccessTokens,
+          banks_listed: banksListed,
         }),
       });
       trackEvent("account_reset_completed", {

@@ -200,14 +200,20 @@ describe("profile lifecycle voice settlement contract", () => {
       profilePageSource.indexOf("const handleResetClick = async ()"),
     );
     // Then the vault locks, before the device cleanup that can fail.
-    const order = [
-      "resolveResetOutcome(result)",
-      "endVaultAfterAccountReset(owner.ownerId, lockVault)",
-      "clearDeviceAfterAccountReset(owner.ownerId)",
-      "router.replace(ROUTES.HOME)",
-    ].map((step) => resetBody.indexOf(step));
-    expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(order[0]).toBeGreaterThan(-1);
+    const finishBody = profilePageSource.slice(
+      profilePageSource.indexOf("const finishReset = async ("),
+      profilePageSource.indexOf("const handleResetAccount = async ()"),
+    );
+    for (const [body, steps] of [
+      [resetBody, ["resolveResetOutcome(result)", "finishReset(owner.ownerId", "router.replace(ROUTES.HOME)"]],
+      [finishBody, ["endVaultAfterAccountReset(ownerId, { lockVault, isCurrent })", "clearDeviceAfterAccountReset(ownerId)"]],
+    ] as const) {
+      const order = steps.map((step) => body.indexOf(step));
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(order[0]).toBeGreaterThan(-1);
+    }
+    // The tap submits the operation taken when the confirmation opened.
+    expect(resetBody).not.toContain("prepareAccountReset(");
     expect(resetBody).toContain("error: (error: unknown) => resetErrorMessage(error)");
     expect(resetBody).not.toContain('error: "Failed to reset account. Please try again."');
   });
