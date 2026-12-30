@@ -70,7 +70,7 @@ export type PastFilter = typeof FILTERS[number];
 export function CalendarInsightsView({
   zone, next, nextBusy, partialMail, followupsChecking, openCount, waitingCount, onOpenWaiting, dueToday, notesCount, recordingsCount, filesChecking, filter, onFilter, mailDisconnected,
   groups, shown, total, query, expanded, historyChecking, canLoadEarlier, earlierBusy, emptyText,
-  paging, onPage, onQuery, onToggleAll, onLoadEarlier, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenMeeting, banner,
+  paging, onPage, onQuery, onToggleAll, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenMeeting, banner,
   period, onPeriod, onOpenTasks,
   onLoadMore, onClearFilters,
 }: {
@@ -159,8 +159,6 @@ export function CalendarInsightsView({
           <p className={styles.status}>{emptyText}</p>
           {query && onClearFilters ? (
             <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} onClick={onClearFilters}>Clear search</MorphyButton>
-          ) : canLoadEarlier ? (
-            <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} disabled={earlierBusy} onClick={onLoadEarlier}>Load earlier meetings</MorphyButton>
           ) : null}
         </div>
       ) : null}

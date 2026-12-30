@@ -196,18 +196,21 @@
 .book {
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  min-height: 46px;
-  gap: 18px;
-  width: auto;
-  min-width: 198px;
-  padding-inline: 16px;
+  justify-content: center;
+  min-height: 38px;
+  gap: 6px;
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 16px;
   border-radius: 12px;
   background: var(--s-selected);
   color: var(--s-on-selected);
   font-size: 14px;
+  line-height: 18px;
   font-weight: 650;
 }
+.book svg { flex-shrink: 0; }
 .empty { border-top: 1px solid var(--s-line); padding-top: 12px; color: var(--s-muted); }
 .empty button { flex: none; }
 .empty p { margin: 0; }
@@ -275,10 +278,9 @@
   .footer { padding-top: 12px; }
   .selection { column-gap: 6px; }
   .selection svg { width: 16px; }
-  .book { min-width: 0; width: auto; flex: 1; max-width: 230px; justify-content: center; gap: 8px; padding-inline: 10px; }
 }
 @container free-time (max-width: 445px) {
-  .book { flex: none; width: 100%; max-width: none; justify-content: space-between; padding-inline: 14px; }
+  .book { flex: none; margin-inline: auto; }
   .selection { display: flex; flex-wrap: wrap; justify-content: center; width: 100%; }
   .footer { gap: 8px; }
   .context span { line-height: 15px; }

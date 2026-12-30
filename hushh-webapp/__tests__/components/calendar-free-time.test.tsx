@@ -78,4 +78,16 @@ describe("Free time card", () => {
     fireEvent.click(screen.getByRole("button", { name: "View Orbit" }));
     expect(screen.getByRole("slider")).toHaveAttribute("aria-valuemax", "1");
   });
+
+  it("displays Indian Standard Time for Asia/Kolkata without altering other timezone labels", () => {
+    const { card } = picker("2026-10-21", "Asia/Kolkata");
+    const view = render(card("05:00", "07:00"));
+    expect(screen.getByText("Indian Standard Time")).toBeVisible();
+    expect(screen.queryByText("India Standard Time")).toBeNull();
+    view.unmount();
+
+    const ny = picker("2026-10-21", "America/New_York");
+    render(ny.card("14:00", "16:00"));
+    expect(screen.getByText("Eastern Daylight Time")).toBeVisible();
+  });
 });
