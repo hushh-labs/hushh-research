@@ -17,6 +17,8 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import text
 
+from hushh_mcp.services.desktop_push import send_push
+
 logger = logging.getLogger(__name__)
 PREVIEW_INFO = b"hussh-chat-preview-v1:"
 
@@ -398,7 +400,7 @@ def deliver_chat_push(
                 # after that work, while the installation's delivery lock is held.
                 if eligible is not None and not eligible(False, conn):
                     continue
-                messaging.send(message)
+                send_push(messaging, message)
                 conn.execute(
                     text(
                         "INSERT INTO chat_push_device_deliveries(event_id, device_id, recipient_user_id, direct_message_id, circle_message_id) VALUES(:event, :device, :user, :direct, :circle) ON CONFLICT DO NOTHING"

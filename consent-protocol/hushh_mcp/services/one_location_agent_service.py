@@ -55,6 +55,7 @@ from hushh_mcp.services.account_deletion_lifecycle_service import (
 from hushh_mcp.services.connection_discovery_sql import PUBLIC_RECOMMENDATION_FILTER_SQL
 from hushh_mcp.services.connection_mutuals import MUTUAL_DIRECTORY_FILTER_SQL
 from hushh_mcp.services.contact_sync_contract import CONTACT_SYNC_CONSENT_CONTRACT_VERSION
+from hushh_mcp.services.desktop_push import DesktopPush, send_push
 from hushh_mcp.services.directory_candidate_statement import (
     SEARCH_DIRECTORY_CAP,
     SUGGESTED_DIRECTORY_CAP,
@@ -554,7 +555,7 @@ def _submit_notification_send(
 ) -> bool:
     def _deliver() -> None:
         try:
-            messaging.send(message)
+            send_push(messaging, message)
         except (messaging.UnregisteredError, messaging.SenderIdMismatchError):
             try:
                 remove_stale_push_token(get_db(), user_id, token)
@@ -596,7 +597,11 @@ def _submit_notification_batch(
     """Deliver one or more FCM messages on the background executor, batching via send_each when supported."""
     if not items:
         return False
-    if len(items) == 1 or not callable(getattr(messaging, "send_each", None)):
+    if (
+        len(items) == 1
+        or not callable(getattr(messaging, "send_each", None))
+        or any(isinstance(message, DesktopPush) for _, message in items)
+    ):
         submitted = False
         for token, message in items:
             queued = _submit_notification_send(
