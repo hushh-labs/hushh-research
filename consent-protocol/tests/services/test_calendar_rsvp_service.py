@@ -201,7 +201,7 @@ def test_calendar_only_review_rejects_wrong_owner_tampering_and_expiry(
     assert mail.sends == []
 
 
-@pytest.mark.parametrize("review_kind", ["rsvp", "workspace"])
+@pytest.mark.parametrize("review_kind", ["rsvp", "workspace", "legacy_owner"])
 @pytest.mark.parametrize("status", ["accepted", "declined"])
 async def test_final_invitation_cannot_prepare_another_direct_response(
     monkeypatch, review_kind, status
@@ -209,7 +209,9 @@ async def test_final_invitation_cannot_prepare_another_direct_response(
     service, calendar, db, mail = _service(monkeypatch)
     calendar.event["attendees"][1]["responseStatus"] = status
     with pytest.raises(GoogleConnectionError) as caught:
-        await service.review(user_id="owner", event_id="event/id", review_kind=review_kind)
+        await service.review(
+            user_id="owner", event_id="event/id", review_kind=review_kind, allow_change=True
+        )
 
     assert caught.value.reason_code == "calendar_invitation_already_responded"
     assert not db.rows
@@ -220,6 +222,9 @@ async def test_final_invitation_cannot_prepare_another_direct_response(
 def test_confirm_rechecks_final_invitation_before_provider_write(monkeypatch):
     service, calendar, _, mail = _service(monkeypatch)
     review = _review(service, calendar)
+    # A still-valid review prepared by an older release cannot bypass the new rule.
+    plan = service._open(review["review_token"], "calendar-review-v1")
+    review["review_token"] = service._seal({**plan, "allow_change": True}, "calendar-review-v1")
     calendar.event["attendees"][1]["responseStatus"] = "accepted"
 
     result = asyncio.run(
@@ -266,24 +271,22 @@ async def test_maybe_requires_provider_attendee_confirmation(monkeypatch, verifi
     assert result["email"] == "not_sent" and not mail.sends
 
 
-@pytest.mark.parametrize("status", ["accepted", "declined"])
-async def test_a_changed_answer_is_reviewed_only_for_a_calendar_reply(monkeypatch, status):
+async def test_two_reviews_of_maybe_can_only_finalize_once(monkeypatch):
     service, calendar, db, mail = _service(monkeypatch)
-    calendar.event["attendees"][1]["responseStatus"] = status
+    calendar.event["attendees"][1]["responseStatus"] = "tentative"
+    params = dict(user_id="owner", event_id="event/id", review_kind="rsvp", allow_change=True)
+    with pytest.raises(GoogleConnectionError) as denied:
+        await service.review(**params, response_status="tentative")
+    assert denied.value.status_code == 409 and not db.rows
+    first = await service.review(**params, response_status="declined")
+    second = await service.review(**params, response_status="declined")
 
-    # The email-sending review never reopens an answered invitation.
-    with pytest.raises(GoogleConnectionError):
-        await service.review(
-            user_id="owner", event_id="event/id", review_kind="workspace", allow_change=True
+    async def confirm(review):
+        return await service.confirm_rsvp(
+            user_id="owner", review_id=review["review_id"], review_token=review["review_token"]
         )
 
-    review = await service.review(
-        user_id="owner",
-        event_id="event/id",
-        response_status="tentative",
-        review_kind="rsvp",
-        allow_change=True,
-    )
-
-    assert review["review_id"] and not mail.sends
-    assert service._open(review["review_token"], "calendar-review-v1")["allow_change"] is True
+    assert (await confirm(first))["calendar"] == "declined"
+    assert (await confirm(second))["calendar"] == "failed"
+    assert len([r for r in calendar.requests if r["method"] == "PATCH"]) == 1
+    assert not mail.sends

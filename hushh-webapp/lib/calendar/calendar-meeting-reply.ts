@@ -1,3 +1,4 @@
+import { calendarResponse, canReplyToInvitation } from "./calendar-event-status";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { reviewBoardBooking } from "@/lib/calendar/calendar-board-booking";
@@ -35,7 +36,9 @@ export function ownsMeeting(event: CalendarEventSummary, accountEmail: string): 
 /** Write the owner's Yes, No or Maybe on a meeting they were invited to. Sends no email. */
 export async function answerMeeting(target: MeetingTarget, answer: MeetingAnswer): Promise<void> {
   const { event, accountId, accountEmail, zone, date, userId } = target;
-  if (!event.id) throw new Error("This meeting can't be answered here.");
+  if (!event.id || event.status === "cancelled" || ownsMeeting(event, accountEmail)) throw new Error("This meeting can't be answered here.");
+  const previous = calendarResponse(event, accountEmail);
+  if (!canReplyToInvitation(previous, answer)) throw new Error("You already answered this invitation.");
   const current = sessionGuard(userId);
   let calendar: string;
   let problem: string | null = null;
@@ -53,7 +56,7 @@ export async function answerMeeting(target: MeetingTarget, answer: MeetingAnswer
     const review = await GoogleCalendarService.reviewRsvp({
       firebaseIdToken, eventId: event.id, calendarId: event.source_calendar_id || event.calendar_id || "primary",
       accountId, expectedAccountEmail: accountEmail || undefined, responseStatus: answer, timeZone: zone,
-      allowChange: true, isEffectCurrent: current,
+      allowChange: previous === "tentative", isEffectCurrent: current,
     });
     if (!current()) throw new Error("Your signed-in account changed. Try again.");
     const result = await GoogleCalendarService.confirmRsvp({

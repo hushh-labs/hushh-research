@@ -20,7 +20,7 @@ function blockFacts({ event, events, account, now, zone, nextKey, multiAccount, 
 }): { label: string; status: string } {
   const interval = { start: Date.parse(event.start!.dateTime!), end: Date.parse(event.end!.dateTime!) };
   const email = account?.google_email || event.account_email || "";
-  const response = calendarResponse(event, email) ?? (event as { self_response?: string }).self_response;
+  const response = calendarResponse(event, email);
   const clashes = overlappingEvents(event, events);
   const sourceIncluded = account?.calendar_options?.find(calendar => calendar.id === (event.source_calendar_id || event.calendar_id))?.availability_default_included !== false;
   const timing = phase === "live" ? "Live now" : phase === "soon" ? `In ${Math.max(1, Math.ceil((interval.start - now) / 60_000))} min` : occurrenceKey(event) === nextKey ? "Up next" : "";
@@ -44,7 +44,7 @@ function Block({ block, startHour, hours, events, accounts, now, zone, nextKey, 
   const phase = meetingPhase(event, now);
   const account = accounts.find(item => item.account_id === event.account_id);
   const email = account?.google_email || event.account_email || "";
-  const response = calendarResponse(event, email) ?? (event as { self_response?: string }).self_response;
+  const response = calendarResponse(event, email);
   const dimmed = Boolean(event.decline_view) || response === "declined" || event.status === "cancelled";
   const variant: TimelineVariant = selected || phase === "live" ? "solid" : block.variant;
   const range = rangeLabel(Date.parse(event.start!.dateTime!), Date.parse(event.end!.dateTime!), zone);
