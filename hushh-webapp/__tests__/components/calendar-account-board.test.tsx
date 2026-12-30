@@ -1078,10 +1078,15 @@ describe("three-account Calendar board", () => {
     expect(document.querySelector("[data-calendar-agenda-summary]")).toBeNull();
     const banner = document.querySelector('[data-calendar-hero-banner="schedule"]');
     expect(banner?.querySelector("[data-calendar-summary]")).not.toBeNull();
+    // The illustration is already painted before the pending read completes.
+    const artwork = banner?.querySelector('svg[viewBox="0 0 300 144"]');
+    expect(artwork).toBeInTheDocument();
+    expect(banner?.querySelector("img, image")).toBeNull();
     await act(async () => { finish({ ...board, time_zone: calendarTimeZone() }); });
     await screen.findByRole("button", { name: /^Planning review/ });
     expect(banner?.textContent).toMatch(/meeting/);
     expect(banner?.textContent).toMatch(/First at /);
+    expect(document.querySelector('[data-calendar-hero-banner="schedule"] svg[viewBox="0 0 300 144"]')).toBe(artwork);
     expect(document.querySelector("[data-event] > i")).toBeNull();
     fireEvent.click(within(banner as HTMLElement).getByRole("button", { name: /First at / }));
     expect(await screen.findByRole("dialog")).toHaveTextContent("Planning review");
