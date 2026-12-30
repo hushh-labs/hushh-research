@@ -96,10 +96,11 @@ class InformationExchangeReadQueries:
 
     async def _get_pool(self) -> Any:
         if self._pool_getter is not None:
-            return await self._pool_getter()
-        from hushh_mcp.services.db_pool import get_db_pool
+            pool = self._pool_getter()
+            return await pool if hasattr(pool, "__await__") else pool
+        from db.connection import get_pool
 
-        return await get_db_pool()
+        return await get_pool()
 
     async def list_envelopes(
         self,

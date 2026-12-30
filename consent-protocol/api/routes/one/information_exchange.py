@@ -7,6 +7,7 @@ Zero plaintext private values, file keys, or #k= URL fragments ever enter these 
 
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -25,6 +26,7 @@ from hushh_mcp.services.information_exchange.read_queries import InformationExch
 from hushh_mcp.services.information_exchange.secret_share_authority import SecretShareAuthority
 
 router = APIRouter(prefix="/api/one/information-exchange", tags=["Information Exchange"])
+logger = logging.getLogger(__name__)
 
 
 def _escrow() -> EnvelopeEscrowService:
@@ -85,6 +87,7 @@ def _http(exc: Exception) -> HTTPException:
         return HTTPException(
             status_code=400, detail={"code": "invalid_argument", "message": str(exc)}
         )
+    logger.error("Information exchange route failed with %s", type(exc).__name__)
     return HTTPException(status_code=500, detail={"code": "information_exchange_unavailable"})
 
 

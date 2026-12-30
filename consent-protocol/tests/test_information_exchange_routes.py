@@ -7,6 +7,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -232,3 +233,61 @@ def test_pod_prepare_rejects_missing_scope_before_any_connector_work(monkeypatch
     assert result.status_code == 403
     authority.verify_session.assert_called_once_with("synthetic", expected_role=ROLE_APP)
     dispatcher.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_read_queries_default_pool_uses_db_connection_get_pool(monkeypatch):
+    import db.connection as db_connection
+    from hushh_mcp.services.information_exchange.contracts import ExchangeError
+    from hushh_mcp.services.information_exchange.read_queries import (
+        InformationExchangeReadQueries,
+    )
+
+    class _FakeConn:
+        async def fetchval(self, _sql: str, *_args):
+            return False
+
+        async def fetch(self, _sql: str, *_args):
+            return []
+
+        async def fetchrow(self, _sql: str, *_args):
+            return None
+
+    class _FakeAcquire:
+        async def __aenter__(self):
+            return _FakeConn()
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    class _FakePool:
+        def acquire(self):
+            return _FakeAcquire()
+
+    async def _fake_get_pool():
+        return _FakePool()
+
+    monkeypatch.setattr(db_connection, "get_pool", _fake_get_pool)
+    reader = InformationExchangeReadQueries()
+
+    envelopes = await reader.list_envelopes(actor_user_id="owner-1")
+    shares = await reader.list_owner_secret_shares(owner_user_id="owner-1")
+    received = await reader.list_received_secret_shares(recipient_user_id="recipient-1")
+    with pytest.raises(ExchangeError) as exc_info:
+        await reader.get_secret_share_audit(share_id="shs_missing", owner_user_id="owner-1")
+
+    assert envelopes == {"envelopes": [], "count": 0}
+    assert shares == {"shares": [], "count": 0}
+    assert received == {"shares": [], "count": 0}
+    assert exc_info.value.code == "secret_share_not_found"
+
+
+def test_http_logs_unexpected_exception_type_only(caplog):
+    import logging
+
+    with caplog.at_level(logging.ERROR, logger="api.routes.one.information_exchange"):
+        exc = hub_route._http(RuntimeError("private-payload-must-not-appear"))
+
+    assert exc.status_code == 500
+    assert any("RuntimeError" in rec.message for rec in caplog.records)
+    assert all("private-payload-must-not-appear" not in rec.message for rec in caplog.records)
