@@ -43,7 +43,7 @@ import {
   CheckIcon as Check,
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { hasShellHeaderRim, useAgentRimState } from "@/lib/agent/agent-edge-state";
+import { hasPlainTopTitle } from "@/lib/agent/agent-edge-state";
 import { OneAgentWake } from "@/components/dashboard/one-agent-presence";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
@@ -353,15 +353,6 @@ function isPrimaryHeaderOutOfView(header: HTMLElement | null): boolean {
   return header.getBoundingClientRect().bottom <= readTopShellReservedHeight();
 }
 
-function HeaderRefreshRim() {
-  const state = useAgentRimState({ includeRefresh: true });
-  return (
-    <span aria-hidden="true" className="contents" data-agent-state={state ?? undefined}>
-      <span data-agent-edge="true">{state === "starting" && <span data-agent-edge-trail="true" />}</span>
-    </span>
-  );
-}
-
 /* ── TopShellBreadcrumbTrail ───────────────────────────────────────── */
 /**
  * Renders immediate context beside the back arrow: at most the parent and the
@@ -372,10 +363,8 @@ function HeaderRefreshRim() {
  */
 function TopShellBreadcrumbTrail({
   items,
-  refreshPath,
 }: {
   items: TopShellBreadcrumbItem[];
-  refreshPath: string | null;
 }) {
   if (!items.length) return null;
   const hasParent = items.length > 1;
@@ -386,7 +375,6 @@ function TopShellBreadcrumbTrail({
       data-top-bar-heading=""
       className="ui-text-navigation-title top-shell-ambient-ink pointer-events-auto flex min-w-0 items-center gap-1 text-current"
     >
-      {refreshPath && <HeaderRefreshRim key={refreshPath} />}
       {items.map((item, index) => {
         const isLast = index === items.length - 1;
         return (
@@ -1050,8 +1038,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
   useNativePresentationRegions(nativeRegionRef, !hideChrome);
   if (hideChrome) return null;
 
-  const plainTopTitle = hasShellHeaderRim(normalizedPathname);
-  const showRefreshRim = plainTopTitle && !topChromeFullyCollapsed && isAuthenticated && isVaultUnlocked;
+  const plainTopTitle = hasPlainTopTitle(normalizedPathname);
 
   return (
     <div
@@ -1167,7 +1154,6 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                       aria-label="One."
                       className="top-shell-ambient-ink pointer-events-none flex h-11 min-w-[92px] items-center justify-start gap-2 overflow-visible text-current"
                     >
-                      {showRefreshRim && <HeaderRefreshRim />}
                       <HushhMark
                         aria-hidden
                         className="h-7 w-7 items-center justify-center overflow-visible"
@@ -1206,10 +1192,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                   )}
                 >
                   {model.mode === "bar-with-tabs" && model.tabs.id === "public" ? null : hasBreadcrumbTrail ? (
-                    <TopShellBreadcrumbTrail
-                      items={breadcrumbTrailItems}
-                      refreshPath={showRefreshRim && !showOneHomeBrand ? normalizedPathname : null}
-                    />
+                    <TopShellBreadcrumbTrail items={breadcrumbTrailItems} />
                   ) : centerTitle ? (
                     centerTitle.interactive && canShowPersonaSwitcher ? (
                       <div className="pointer-events-auto inline-flex min-w-0 max-w-full items-center justify-center">

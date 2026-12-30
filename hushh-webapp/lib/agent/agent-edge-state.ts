@@ -63,8 +63,6 @@ export function resolveAgentEdgeState(input: {
 export function hasPlainTopTitle(pathname: string): boolean {
   return pathname === ROUTES.ONE_HOME || pathname === ROUTES.CONNECT || pathname === ROUTES.ONE_FEED;
 }
-/** The top bar's name for it until it drops its own rim. */
-export const hasShellHeaderRim = hasPlainTopTitle;
 
 /** Only Chat shows a refresh on its header. Every other screen uses the line at the top. */
 export function hasHeaderRim(pathname: string | null): boolean {
