@@ -38,8 +38,7 @@ vi.mock("@/lib/cache/cache-sync-service", () => ({
 }));
 
 import {
-  clearDeviceAfterAccountReset,
-  endVaultAfterAccountReset,
+  finishAccountResetOnDevice,
   prepareAccountReset,
   requestAccountReset,
   retryDeviceCleanupAfterReset,
@@ -48,6 +47,8 @@ import {
 import { resetErrorMessage, resetFollowUpMessage } from "@/lib/profile/profile-action-outcomes";
 import { accountResetGeneration } from "@/lib/services/account-reset-fence";
 import { ApiError } from "@/lib/services/api-client";
+import { closeDeviceKeyRemovals } from "@/lib/services/device-key-fence";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const request = {
   userId: "owner",
@@ -58,6 +59,14 @@ const request = {
   isCurrent: () => true,
 };
 const done = { success: true, account_reset: true };
+const session = { lockVault: () => calls.push("lock"), isCurrent: () => true };
+
+/** The reset ran, but neither its answer nor its receipt reached this device. */
+async function loseTheAnswer() {
+  mocks.resetAccount.mockRejectedValue(new TypeError("network"));
+  mocks.readReset.mockRejectedValue(new TypeError("network"));
+  await expect(requestAccountReset(request)).rejects.toMatchObject({ outcome: "unknown" });
+}
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -142,33 +151,30 @@ describe("requestAccountReset", () => {
 });
 
 describe("after a confirmed reset", () => {
-  it("locks before anything else and retires earlier reads", () => {
+  it("locks before anything else and retires earlier reads", async () => {
     const before = accountResetGeneration("owner");
-    const lockVault = () => calls.push("lock");
-    endVaultAfterAccountReset("owner", { lockVault, isCurrent: () => true });
-    expect(calls).toEqual(["lock", "vault-cache", "caches"]);
+    mocks.clearSecrets.mockImplementation(async () => calls.push("keys") > 0);
+    await expect(finishAccountResetOnDevice("owner", done, session)).resolves.toBe("cleared");
+    expect(calls).toEqual(["lock", "vault-cache", "caches", "keys"]);
     expect(accountResetGeneration("owner")).toBe(before + 1);
   });
 
-  it("never locks the vault of someone who signed in since", () => {
-    const lockVault = () => calls.push("lock");
-    endVaultAfterAccountReset("owner", { lockVault, isCurrent: () => false });
+  it("never locks the vault of someone who signed in since", async () => {
+    await finishAccountResetOnDevice("owner", done, { ...session, isCurrent: () => false });
     expect(calls).toEqual(["vault-cache", "caches"]);
   });
 
-  it("finishes the cleanup on the next start when the answer was lost", async () => {
-    mocks.resetAccount.mockRejectedValue(new TypeError("network"));
-    mocks.readReset.mockRejectedValue(new TypeError("network"));
-    await requestAccountReset(request).catch(() => undefined);
+  it("finishes on the next start when the answer was lost", async () => {
+    await loseTheAnswer();
     mocks.readReset.mockResolvedValue(done);
-    mocks.checkVault.mockResolvedValue(false);
-    await settleResetOnStart("owner");
+    await settleResetOnStart("owner", session);
+    expect(calls[0]).toBe("lock");
     expect(mocks.clearSecrets).toHaveBeenCalledTimes(1);
   });
 
   it("reports unlock keys it could not remove and finishes on the next start", async () => {
     mocks.clearSecrets.mockResolvedValue(false);
-    await expect(clearDeviceAfterAccountReset("owner")).resolves.toBe(false);
+    await expect(finishAccountResetOnDevice("owner", done, session)).resolves.toBe("leftovers");
     expect(resetFollowUpMessage({}, false)).toContain("old unlock keys");
 
     mocks.clearSecrets.mockClear().mockResolvedValue(true);
@@ -180,10 +186,48 @@ describe("after a confirmed reset", () => {
 
   it("never removes the unlock keys of a vault created since", async () => {
     mocks.clearSecrets.mockResolvedValue(false);
-    await clearDeviceAfterAccountReset("owner");
+    await finishAccountResetOnDevice("owner", done, session);
     mocks.clearSecrets.mockClear();
     mocks.checkVault.mockResolvedValue(true);
     await retryDeviceCleanupAfterReset("owner");
     expect(mocks.clearSecrets).not.toHaveBeenCalled();
+  });
+});
+
+describe("a receipt that arrives after a new vault was created", () => {
+  const replaced = { ...done, vault_replaced: true };
+
+  it.each([
+    ["on this device", () => closeDeviceKeyRemovals("owner"), done],
+    ["and opened", () => advanceVaultSessionEpoch(), replaced],
+  ])("asks about the new vault instead, when it was created %s", async (_where, create, receipt) => {
+    await loseTheAnswer();
+    create();
+    mocks.readReset.mockResolvedValue(receipt);
+    mocks.prepareReset.mockResolvedValue({ operation_id: "for-new-vault" });
+    await expect(prepareAccountReset(request)).resolves.toEqual({
+      kind: "ready",
+      operationId: "for-new-vault",
+    });
+    expect(calls).toEqual([]);
+    expect(mocks.clearSecrets).not.toHaveBeenCalled();
+  });
+
+  it("leaves the new vault alone on the next start", async () => {
+    await loseTheAnswer();
+    advanceVaultSessionEpoch();
+    mocks.readReset.mockResolvedValue(replaced);
+    await settleResetOnStart("owner", session);
+    await retryDeviceCleanupAfterReset("owner");
+    expect(calls).toEqual([]);
+    expect(mocks.clearSecrets).not.toHaveBeenCalled();
+  });
+
+  it("still locks and clears the erased vault that is open here", async () => {
+    await loseTheAnswer();
+    mocks.readReset.mockResolvedValue(replaced);
+    await expect(prepareAccountReset(request)).resolves.toMatchObject({ kind: "already_reset" });
+    await expect(finishAccountResetOnDevice("owner", replaced, session)).resolves.toBe("cleared");
+    expect(calls[0]).toBe("lock");
   });
 });

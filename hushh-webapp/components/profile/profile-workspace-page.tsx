@@ -181,8 +181,7 @@ import {
   resolveDeleteAccountAuth,
 } from "@/lib/flows/delete-account";
 import {
-  clearDeviceAfterAccountReset,
-  endVaultAfterAccountReset,
+  finishAccountResetOnDevice,
   prepareAccountReset,
   requestAccountReset,
 } from "@/lib/flows/reset-account";
@@ -2001,10 +2000,9 @@ const ProfilePageContent = memo(function ProfilePageContent({
     isCurrent: () => boolean,
     result: AccountResetResult,
   ): Promise<string | null> => {
-    endVaultAfterAccountReset(ownerId, { lockVault, isCurrent });
-    const deviceCleared = await clearDeviceAfterAccountReset(ownerId);
-    const followUp = resetFollowUpMessage(result, deviceCleared);
-    if (!isCurrent()) return followUp;
+    const device = await finishAccountResetOnDevice(ownerId, result, { lockVault, isCurrent });
+    const followUp = resetFollowUpMessage(result, device !== "leftovers");
+    if (!isCurrent() || device === "replaced") return followUp;
     // Only the sign-in and phone are left. Home asks for a new vault
     // password next, then every feature is set up again.
     setOnboardingRequiredCookie(true);

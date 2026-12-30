@@ -21,8 +21,7 @@ import {
   resolveDeleteAccountAuth,
 } from "@/lib/flows/delete-account";
 import {
-  clearDeviceAfterAccountReset,
-  endVaultAfterAccountReset,
+  finishAccountResetOnDevice,
   requestAccountReset,
   settleResetOnStart,
 } from "@/lib/flows/reset-account";
@@ -46,11 +45,16 @@ export function AccountLifecycleStepBridge() {
   const router = useRouter();
   const handledRef = useRef<Set<string>>(new Set());
   const signedInUid = user?.uid;
+  const lockVaultRef = useRef(lockVault);
+  useEffect(() => { lockVaultRef.current = lockVault; }, [lockVault]);
 
   useEffect(() => {
     const owner = snapshotValidatedAuthSessionPrincipal();
     if (!signedInUid || owner?.firebaseUid !== signedInUid) return;
-    void settleResetOnStart(owner.ownerId).catch(() => undefined);
+    void settleResetOnStart(owner.ownerId, {
+      lockVault: () => lockVaultRef.current(),
+      isCurrent: () => isValidatedAuthSessionOwnerCurrent(owner),
+    }).catch(() => undefined);
   }, [signedInUid]);
 
   useVoiceToolEffects({
@@ -79,11 +83,10 @@ export function AccountLifecycleStepBridge() {
         },
         afterReset: async (uid, result) => {
           // Same order as Profile: lock first, then the cleanup that can fail.
-          endVaultAfterAccountReset(uid, { lockVault, isCurrent });
-          const deviceCleared = await clearDeviceAfterAccountReset(uid);
-          const followUp = resetFollowUpMessage(result, deviceCleared);
+          const device = await finishAccountResetOnDevice(uid, result, { lockVault, isCurrent });
+          const followUp = resetFollowUpMessage(result, device !== "leftovers");
           if (followUp) morphyToast.warning(followUp);
-          if (!isCurrent()) return;
+          if (!isCurrent() || device === "replaced") return;
           setOnboardingRequiredCookie(true);
           setOnboardingFlowActiveCookie(true);
           router.replace(ROUTES.HOME);

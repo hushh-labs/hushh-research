@@ -9,6 +9,7 @@ import { beginDeviceKeyRemoval, type DeviceKeyRemoval } from "@/lib/services/dev
 import { UserLocalStateService } from "@/lib/services/user-local-state-service";
 import { VaultService } from "@/lib/services/vault-service";
 import { withDeadline } from "@/lib/utils/with-deadline";
+import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 
 const BANK_READ_DEADLINE_MS = 8_000;
 const DEVICE_CLEANUP_DEADLINE_MS = 6_000;
@@ -51,6 +52,36 @@ function setUnsettledOperation(userId: string, operationId: string | null): void
   }
 }
 
+/**
+ * What this device held when it asked for a reset. The answer can arrive much later,
+ * when the person already created a new vault, and that vault must be left alone.
+ */
+type DeviceAtReset = {
+  operationId: string;
+  /** Only removes keys that were here before the reset was asked for. */
+  removal: DeviceKeyRemoval;
+  /** The vault session that asked, or null when the app restarted since. */
+  unlockGeneration: number | null;
+};
+const devicesAtReset = new Map<string, DeviceAtReset>();
+
+function deviceAtReset(userId: string, operationId: string): DeviceAtReset {
+  const known = devicesAtReset.get(userId);
+  if (known?.operationId === operationId) return known;
+  const device = { operationId, removal: beginDeviceKeyRemoval(userId), unlockGeneration: null };
+  devicesAtReset.set(userId, device);
+  return device;
+}
+
+/** True once this device can hold the keys or the open session of a newer vault. */
+function belongsToNewVault(device: DeviceAtReset, result: AccountResetResult): boolean {
+  if (!device.removal.isOpen("vault")) return true;
+  const sameSession =
+    device.unlockGeneration !== null && isVaultUnlockGenerationCurrent(device.unlockGeneration);
+  // Still in the session that asked: whatever is open here is the erased vault.
+  return result.vault_replaced === true && !sameSession;
+}
+
 const isMissingReceipt = (error: unknown) => error instanceof ApiError && error.status === 404;
 
 /**
@@ -60,10 +91,13 @@ const isMissingReceipt = (error: unknown) => error instanceof ApiError && error.
 export async function prepareAccountReset(owner: ResetOwner): Promise<PreparedReset> {
   const unsettled = readUnsettledOperation(owner.userId);
   if (unsettled) {
+    const device = deviceAtReset(owner.userId, unsettled);
     try {
       const result = await AccountService.readReset(unsettled);
       setUnsettledOperation(owner.userId, null);
-      return { kind: "already_reset", result };
+      if (!belongsToNewVault(device, result)) return { kind: "already_reset", result };
+      // That reset is over and a new vault replaced it. This confirmation is for the new one.
+      forgetReset(owner.userId);
     } catch (error) {
       // Still no answer, so a second reset must not start on top of the first.
       if (!isMissingReceipt(error)) throw new AccountResetNotConfirmedError("unknown");
@@ -100,6 +134,11 @@ async function readBankTokens({ userId, hasVault, vaultKey, vaultOwnerToken }: R
 /** Run the reset the person confirmed. It never asks the server for another operation. */
 export async function requestAccountReset(request: ResetRequest): Promise<AccountResetResult> {
   const { userId, operationId } = request;
+  devicesAtReset.set(userId, {
+    operationId,
+    removal: beginDeviceKeyRemoval(userId),
+    unlockGeneration: snapshotVaultUnlockGeneration(),
+  });
   const banks = await readBankTokens(request);
   if (!request.isCurrent()) throw new Error("Account changed before reset.");
   // Kept until the outcome is known, also when the app closes in between.
@@ -136,15 +175,14 @@ export async function requestAccountReset(request: ResetRequest): Promise<Accoun
   }
 }
 
+type ResetSession = { lockVault: () => void; isCurrent: () => boolean };
+
 /**
  * Runs in the same tick as the confirmation, before anything that can fail: the
  * open vault no longer exists, and nothing read before now may be shown again.
  * The lock acts on whoever is signed in, so it only runs for the same person.
  */
-export function endVaultAfterAccountReset(
-  userId: string,
-  { lockVault, isCurrent }: { lockVault: () => void; isCurrent: () => boolean },
-): void {
+function endErasedVault(userId: string, { lockVault, isCurrent }: ResetSession): void {
   if (isCurrent()) lockVault();
   markAccountReset(userId);
   VaultService.invalidateVaultStateCache(userId);
@@ -167,10 +205,7 @@ function setCleanupPending(userId: string, pending: boolean): void {
  * its sign-in, including the device unlock keys. Returns false when something is
  * still here; the next start of the app then tries again.
  */
-export async function clearDeviceAfterAccountReset(
-  userId: string,
-  removal: DeviceKeyRemoval = beginDeviceKeyRemoval(userId),
-): Promise<boolean> {
+async function clearErasedDevice(userId: string, removal: DeviceKeyRemoval): Promise<boolean> {
   setCleanupPending(userId, true);
   for (let attempt = 0; attempt < DEVICE_CLEANUP_ATTEMPTS; attempt += 1) {
     const [secrets, local] = await Promise.allSettled([
@@ -192,19 +227,45 @@ export async function clearDeviceAfterAccountReset(
   return false;
 }
 
-/** Learn how a reset ended whose answer was lost, then finish this device's cleanup. */
-export async function settleResetOnStart(userId: string): Promise<void> {
-  const unsettled = readUnsettledOperation(userId);
-  if (unsettled) {
-    try {
-      await AccountService.readReset(unsettled);
-      setCleanupPending(userId, true);
-      setUnsettledOperation(userId, null);
-    } catch {
-      // Not known yet. The next reset or the next start asks again.
-    }
+function forgetReset(userId: string): void {
+  devicesAtReset.delete(userId);
+  setCleanupPending(userId, false);
+}
+
+/**
+ * What this device does once the server confirmed a reset, however late it learns so.
+ * "replaced" means a new vault is here already, and nothing of it was touched.
+ */
+export async function finishAccountResetOnDevice(
+  userId: string,
+  result: AccountResetResult,
+  session: ResetSession,
+): Promise<"cleared" | "leftovers" | "replaced"> {
+  const device = devicesAtReset.get(userId) ?? deviceAtReset(userId, "");
+  if (belongsToNewVault(device, result)) {
+    forgetReset(userId);
+    return "replaced";
   }
-  await retryDeviceCleanupAfterReset(userId);
+  endErasedVault(userId, session);
+  const cleared = await clearErasedDevice(userId, device.removal);
+  devicesAtReset.delete(userId);
+  return cleared ? "cleared" : "leftovers";
+}
+
+/** Learn how a reset ended whose answer was lost, then finish this device's cleanup. */
+export async function settleResetOnStart(userId: string, session: ResetSession): Promise<void> {
+  const unsettled = readUnsettledOperation(userId);
+  if (!unsettled) return retryDeviceCleanupAfterReset(userId);
+  deviceAtReset(userId, unsettled);
+  let result: AccountResetResult;
+  try {
+    result = await AccountService.readReset(unsettled);
+  } catch {
+    // Not known yet. The next reset or the next start asks again.
+    return retryDeviceCleanupAfterReset(userId);
+  }
+  setUnsettledOperation(userId, null);
+  await finishAccountResetOnDevice(userId, result, session);
 }
 
 /** Finish a cleanup that failed earlier, unless a new vault already replaced it. */
@@ -217,5 +278,5 @@ export async function retryDeviceCleanupAfterReset(userId: string): Promise<void
   }
   // A new vault stores its unlock keys in the same places. They must not be removed.
   if (await VaultService.checkVault(userId)) setCleanupPending(userId, false);
-  else await clearDeviceAfterAccountReset(userId, removal);
+  else await clearErasedDevice(userId, removal);
 }

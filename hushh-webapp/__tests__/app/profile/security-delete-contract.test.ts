@@ -206,7 +206,7 @@ describe("profile lifecycle voice settlement contract", () => {
     );
     for (const [body, steps] of [
       [resetBody, ["resolveResetOutcome(result)", "finishReset(owner.ownerId", "router.replace(ROUTES.HOME)"]],
-      [finishBody, ["endVaultAfterAccountReset(ownerId, { lockVault, isCurrent })", "clearDeviceAfterAccountReset(ownerId)"]],
+      [finishBody, ["finishAccountResetOnDevice(ownerId, result, { lockVault, isCurrent })", "setOnboardingRequiredCookie(true)"]],
     ] as const) {
       const order = steps.map((step) => body.indexOf(step));
       expect(order).toEqual([...order].sort((a, b) => a - b));

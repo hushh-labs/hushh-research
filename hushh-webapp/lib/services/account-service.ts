@@ -118,6 +118,8 @@ export interface AccountResetResult {
   cleanup?: AccountResetCleanup;
   /** The same work as it stands now, when an earlier receipt is read again. */
   cleanup_now?: AccountResetCleanup;
+  /** Another vault exists since. Nothing on this device may be locked or removed for it. */
+  vault_replaced?: boolean;
   error?: string;
   details?: Record<string, unknown>;
 }
