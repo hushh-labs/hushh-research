@@ -58,6 +58,7 @@ import {
   type GoogleCalendarStatus,
 } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
+import { userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { trackEvent } from "@/lib/observability/client";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
@@ -251,9 +252,7 @@ export function CalendarAgentPage({
     void refresh().catch((error) => {
       if (identityRef.current !== identity) return;
       toast.error(
-        error instanceof Error
-          ? error.message
-          : "Unable to load Calendar connection.",
+        userSafeToastErrorMessage(error, "Unable to load Calendar connection."),
         { className: presentationStyles.toast },
       );
     });
@@ -584,7 +583,13 @@ export function CalendarAgentPage({
         } else {
           if (settled.outcome === "cancelled") activity.settled("cancelled");
           if (settled.outcome === "failed")
-            morphyToast.error(settled.message || "Google Calendar could not be connected.", { className: presentationStyles.toast });
+            morphyToast.error(
+              userSafeToastErrorMessage(
+                settled.message,
+                "Google Calendar could not be connected.",
+              ),
+              { className: presentationStyles.toast },
+            );
           acknowledge();
         }
       } else {
@@ -605,7 +610,13 @@ export function CalendarAgentPage({
         rememberPrivateConnectorCustody(operationOwnerId);
         try { await connectPrivately(); }
         catch (privateError) {
-          toast.error(privateError instanceof Error ? privateError.message : "Unable to connect Google Calendar.", { className: presentationStyles.toast });
+          toast.error(
+            userSafeToastErrorMessage(
+              privateError,
+              "Unable to connect Google Calendar.",
+            ),
+            { className: presentationStyles.toast },
+          );
         }
         return;
       }
@@ -618,7 +629,7 @@ export function CalendarAgentPage({
       popup?.close();
       setPopupWaiting(false);
       toast.error(
-        error instanceof Error ? error.message : "Unable to connect Google Calendar.",
+        userSafeToastErrorMessage(error, "Unable to connect Google Calendar."),
         { className: presentationStyles.toast },
       );
       setBusy(false);

@@ -96,13 +96,14 @@ def test_capability_recovers_automatically_once_the_cooldown_lapses(monkeypatch)
     The cooldown is a suppression window, not a latch: when it lapses the mark
     is dropped so the next real request re-probes the provider.
     """
-    monkeypatch.setattr(ch, "_COOLDOWN_SECONDS", 0.05)
+    now = 0.0
+    monkeypatch.setattr(ch, "_now", lambda: now)
     ch.record_capability_failure("voice", "provider_unavailable")
     assert ch.is_available("voice") is False
 
-    import time
-
-    time.sleep(0.06)
+    now = ch._COOLDOWN_SECONDS - 0.001
+    assert ch.is_available("voice") is False
+    now = ch._COOLDOWN_SECONDS
 
     assert ch.is_available("voice") is True, "must recover with no redeploy"
 

@@ -7,7 +7,7 @@ import hashlib
 from typing import Literal
 
 from hushh_mcp.services.pod_sandbox_scheduled_delivery import SandboxScheduledDelivery
-from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused, occurrence_id
+from hushh_mcp.services.pod_scheduled_contracts import INBOX, ScheduleRefused, occurrence_id
 from hushh_mcp.services.pod_scheduled_journal import ScheduledTaskJournal, SettledOccurrence
 from hushh_mcp.services.pod_scheduled_recurrence import update_ended_approval
 from hushh_mcp.services.scheduled_run_notice import (
@@ -39,7 +39,7 @@ class ScheduledRunNotices:
         target = SettledOccurrence(schedule_id, occurrence)
         rows, _ = await self.journal.snapshot(settled_occurrence=target, background=True)
         row = rows.get(schedule_id)
-        if not row:
+        if not row or row["capability"] == INBOX:
             return
         if row["incarnation"] != self.journal.access.incarnation:
             await self._ask_for_approval(row, occurrence)

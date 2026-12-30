@@ -13,6 +13,7 @@ from hushh_mcp.one_adk import drive_offer, drive_tools
 from hushh_mcp.one_adk.private_chat_state import write_private
 from hushh_mcp.services.external_mcp_client import ExternalMcpToolResult
 from hushh_mcp.services.google_drive_adapter import DriveReadError
+from tests.helpers.shared_counts import SharedCounts
 
 ID = "1NotesLaunchSyncAbCdEfGhIjKlMnOpQr"
 OWNER_WORDS = "Ask neelam.rao@example.com for the bank names."
@@ -23,9 +24,7 @@ def counted(monkeypatch):
     """The suite runs with limiting off; these cases turn it on with empty buckets."""
     monkeypatch.setattr(limiter, "enabled", True)
     monkeypatch.setattr(drive_tools, "_reading_now", asyncio.Semaphore(3))
-    limiter.reset()
-    yield
-    limiter.reset()
+    return SharedCounts(monkeypatch)
 
 
 class _Drive:
@@ -65,7 +64,7 @@ async def _read(context, tool: str = "read_file_content"):
     return await drive_tools.read_google_drive(tool, {"fileId": ID}, context)
 
 
-async def test_one_chat_and_one_person_each_have_a_ceiling(monkeypatch):
+async def test_one_chat_and_one_person_each_have_a_ceiling(monkeypatch, counted):
     drive = _use(monkeypatch, _Drive())
     chat_limit = int(RateLimits.DRIVE_CHAT_READ_ONE_CHAT.split("/")[0])
     person_limit = int(RateLimits.DRIVE_CHAT_READ.split("/")[0])
@@ -77,13 +76,18 @@ async def test_one_chat_and_one_person_each_have_a_ceiling(monkeypatch):
     assert (refused["status"], refused["reason"]) == ("unavailable", "rate_limited")
     assert "not read" in refused["message"] and drive.calls == chat_limit
 
-    limiter.reset()
+    counted.used.clear()
     drive.calls = 0
     for turn in range(person_limit):
         assert (await _read(_context(f"chat-{turn}")))["status"] == "ok"
     assert (await _read(_context("one-more")))["reason"] == "rate_limited"
     assert drive.calls == person_limit
     assert (await _read(_context("one-more", "someone-else")))["status"] == "ok"
+    # Without the count nothing is read, and nobody is told they asked too often.
+    counted.down, drive.calls = True, 0
+    uncounted = await _read(_context("c9", "someone-else"))
+    assert uncounted["status"] == "unavailable" and "reason" not in uncounted
+    assert "not read" in uncounted["message"] and drive.calls == 0
 
 
 async def test_a_slow_drive_is_given_up_on_and_nothing_is_claimed(monkeypatch):
@@ -99,8 +103,8 @@ async def test_only_a_few_reads_run_at_once_and_waiting_counts(monkeypatch):
     drive = _use(monkeypatch, _Drive(wait=0.02))
     await asyncio.gather(*(_read(_context()) for _ in range(8)))
     assert (drive.calls, drive.most) == (8, 3)
-    monkeypatch.setattr(drive_tools, "READ_SECONDS", 0.05)
-    drive.wait = 0.04
+    monkeypatch.setattr(drive_tools, "READ_SECONDS", 0.5)
+    drive.wait = 0.3
     late = await asyncio.gather(*(_read(_context("c2")) for _ in range(6)))
     assert [one["status"] for one in late].count("unavailable") == 3
 

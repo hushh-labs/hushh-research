@@ -292,4 +292,20 @@ describe("starter identity", () => {
       findStarterCircle([circle({ name: " Finance " })], finance)?.id,
     ).toBe("finance-id");
   });
+
+  it("treats any owned family circle as satisfying the Family starter idea", () => {
+    const family = CIRCLE_STARTERS.find((item) => item.id === "family")!;
+    expect(
+      findStarterCircle(
+        [circle({ id: "hawk", name: "hawk", kind: "family" })],
+        family,
+      )?.id,
+    ).toBe("hawk");
+    expect(
+      findStarterCircle(
+        [circle({ id: "joined-fam", name: "Parents", kind: "family", role: "member" })],
+        family,
+      ),
+    ).toBeUndefined();
+  });
 });

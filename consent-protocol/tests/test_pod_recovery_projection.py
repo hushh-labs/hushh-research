@@ -570,7 +570,6 @@ async def test_cold_projection_parallel_prefetch_preserves_orphan_tamper_and_byt
 ):
     import asyncio
     import secrets
-    import time
 
     from hushh_mcp.services.pod_commit_log import PodLogConflict
     from hushh_mcp.services.pod_s3_object_store import PrefixTokenObjectStore
@@ -589,7 +588,7 @@ async def test_cold_projection_parallel_prefetch_preserves_orphan_tamper_and_byt
     (tmp_path / "remote_backing" / orphan_future_seq).write_bytes(secrets.token_bytes(96))
     assert records_dir.is_dir()
 
-    def _make_remote_prefix_store(*, delay_s: float = 0.012):
+    def _make_remote_prefix_store():
         state = {"in_flight": 0, "max_in_flight": 0, "reads": [], "list_calls": []}
         store = PrefixTokenObjectStore(
             "https://hub.example/api/one/pod/storage-gateway/pods/ha1_recovery_fixture",
@@ -602,7 +601,8 @@ async def test_cold_projection_parallel_prefetch_preserves_orphan_tamper_and_byt
             state["in_flight"] += 1
             state["max_in_flight"] = max(state["max_in_flight"], state["in_flight"])
             try:
-                await asyncio.sleep(delay_s)
+                # Give every scheduled read a turn before this one can finish.
+                await asyncio.sleep(0)
                 return await backing.get(key)
             finally:
                 state["in_flight"] -= 1
@@ -629,14 +629,10 @@ async def test_cold_projection_parallel_prefetch_preserves_orphan_tamper_and_byt
         store.list_page = _list_page  # type: ignore[method-assign]
         return store, state
 
-    remote, remote_state = _make_remote_prefix_store(delay_s=0.012)
+    remote, remote_state = _make_remote_prefix_store()
     reader_log = PodCommitLog(remote, DEK, owner_id=OWNER)
-    started = time.monotonic()
     recovered = await OwnerRecoveryProjection(owner=OWNER).replay(reader_log)
-    elapsed = time.monotonic() - started
-
-    # Sequential 120 * 12ms = 1.44s; parallel 24-way prefetch finishes well under 0.5s.
-    assert elapsed < 0.65, f"expected parallel prefetch speedup, took {elapsed:.3f}s"
+    # Serial prefetch can never have more than one read outstanding.
     assert remote_state["max_in_flight"] >= 12
     assert len(recovered) == 12
     assert await backing.get(KEY) is not None
@@ -646,7 +642,7 @@ async def test_cold_projection_parallel_prefetch_preserves_orphan_tamper_and_byt
     assert reader_log._get_cached_blob(head_obj["key"]) is not None
 
     # Byte-limit cap must raise PodLogConflict, never PodLogTampered("missing record").
-    capped_store, _ = _make_remote_prefix_store(delay_s=0.002)
+    capped_store, _ = _make_remote_prefix_store()
     capped_log = PodCommitLog(
         capped_store,
         DEK,
@@ -674,7 +670,7 @@ async def test_cold_projection_parallel_prefetch_preserves_orphan_tamper_and_byt
     corrupted[-4] ^= 0xFF
     victim.write_bytes(bytes(corrupted))
 
-    tampered_store, _ = _make_remote_prefix_store(delay_s=0.002)
+    tampered_store, _ = _make_remote_prefix_store()
     tampered_log = PodCommitLog(tampered_store, DEK, owner_id=OWNER)
     with pytest.raises(PodLogTampered):
         await tampered_log.replay()

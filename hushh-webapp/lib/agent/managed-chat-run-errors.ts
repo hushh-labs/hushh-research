@@ -20,3 +20,15 @@ const MESSAGES: Record<string, string> = {
 export function managedChatRunErrorMessage(code?: string): string | undefined {
   return code && Object.hasOwn(MESSAGES, code) ? MESSAGES[code] : undefined;
 }
+
+/** A turn refused before it started. Nothing was sent to a model, so sending it again is safe. */
+const REFUSED: Record<string, string> = {
+  CHAT_RATE_LIMITED: "Too many messages at once. Try again in a minute.",
+  CHAT_UNAVAILABLE: "One isn't responding. Try again in a moment.",
+};
+
+/** The refusal may arrive as a code, or inside the text of a failed request. */
+export function refusedTurnMessage(message: string, code?: string): string | undefined {
+  const found = Object.keys(REFUSED).find((known) => known === code || message.includes(known));
+  return found && REFUSED[found];
+}

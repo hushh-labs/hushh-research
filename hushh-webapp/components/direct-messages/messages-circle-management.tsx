@@ -175,7 +175,13 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
       if (circleId) announce("location_circle_member_invite_cancelled", circleId);
     },
     generateCode: (id: string, rotate?: boolean) =>
-      mutate(() => OneLocationService.createNamedCircleInviteCode({ vaultOwnerToken: scope.token, circleId: id, rotate })),
+      (rotate ? mutate : read)(() =>
+        OneLocationService.createNamedCircleInviteCode({
+          vaultOwnerToken: scope.token,
+          circleId: id,
+          rotate,
+        }),
+      ),
     copyCode: (code: string) => read(() => actions.copyCode(code)),
     shareCode: (...args: Parameters<typeof actions.shareCode>) => read(() => actions.shareCode(...args)),
     leave: async (id: string) => {

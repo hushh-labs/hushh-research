@@ -179,7 +179,6 @@ class ScheduledTaskRunner:
         lease = None
         try:
             try:
-                await self.journal.require_background_wake_budget()
                 claimed = await self._claim(schedule_id, revision, occurrence, limit)
             except ScheduleRefused as exc:
                 if exc.code not in {LOCKDOWN_PAUSED, WAKE_BUDGET_PAUSED}:
@@ -298,7 +297,7 @@ class ScheduledTaskRunner:
             return row
 
         return await self.journal.change(
-            claim, authorize=self.journal.check_horizon, background=True
+            claim, authorize=self.journal.check_horizon, background=True, charge_wake=True
         )
 
     async def _pause_locked_occurrence(self, schedule_id: str, revision: int) -> dict:

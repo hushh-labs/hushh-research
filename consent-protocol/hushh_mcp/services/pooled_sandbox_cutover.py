@@ -175,6 +175,11 @@ def mint_pooled_hushh_id(user_id: str) -> str:
     return f"ha1_{token}"
 
 
+def _placement_hushh_id(user_id: str, row: Mapping[str, Any] | None) -> str:
+    """Use the actual placement identity for routing and deletion checks."""
+    return str((row or {}).get("hushh_id") or "").strip() or mint_pooled_hushh_id(user_id)
+
+
 def derive_pooled_owner_public_keys(seed: bytes, hushh_id: str) -> dict[str, str]:
     """Derive exact X25519 + Ed25519 public descriptors matching Edge Gateway's private key."""
     priv_b64, pub_b64, pod_key_id = derive_owner_pod_identity(seed, hushh_id)
@@ -241,6 +246,17 @@ def _should_preserve_existing_row(
     return False
 
 
+def _active_pooled_identity(row: Mapping[str, Any], keys: Mapping[str, str]) -> bool:
+    return (
+        str(row.get("status") or "") == "provisioned"
+        and (row.get("backend_metadata") or {}).get("ready") is True
+        and bool(keys.get("pod_pubkey") and keys.get("pod_signing_pubkey"))
+        and row.get("pod_pubkey") == keys["pod_pubkey"]
+        and row.get("pod_signing_pubkey") == keys["pod_signing_pubkey"]
+        and not _should_preserve_existing_row(row, allow_non_ace_hosted_cutover=True)
+    )
+
+
 def _is_on_replaced_dark_edge(
     row: Mapping[str, Any], *, pod_url: str, keys: Mapping[str, str]
 ) -> bool:
@@ -253,14 +269,9 @@ def _is_on_replaced_dark_edge(
     placement = retained_hosted_ace_placement(row)
     if placement is None or placement.url == pod_url or not _DARK_EDGE_TAG.match(placement.url):
         return False
-    return (
-        _DARK_EDGE_TAG.sub("https://", placement.url) == _DARK_EDGE_TAG.sub("https://", pod_url)
-        and str(row.get("status") or "") == "provisioned"
-        and (row.get("backend_metadata") or {}).get("ready") is True
-        and str(row.get("pod_pubkey") or "") == keys["pod_pubkey"]
-        and str(row.get("pod_signing_pubkey") or "") == keys["pod_signing_pubkey"]
-        and not _should_preserve_existing_row(row, allow_non_ace_hosted_cutover=True)
-    )
+    return _DARK_EDGE_TAG.sub("https://", placement.url) == _DARK_EDGE_TAG.sub(
+        "https://", pod_url
+    ) and _active_pooled_identity(row, keys)
 
 
 class PooledSandboxGrantRefused(PermissionError):
@@ -321,13 +332,12 @@ async def ensure_pooled_sandbox_placement(
     repo = registry or PersonalAgentRegistryRepo()
     row = existing_row if existing_row is not None else await repo.get(user_id)
 
+    hushh_id = _placement_hushh_id(user_id, row)
     tombstone_check = getattr(repo, "tombstone_exists", None)
-    if callable(tombstone_check) and await tombstone_check(user_id):
+    if callable(tombstone_check) and await tombstone_check(hushh_id):
         return row
     edge_base = _edge_public_base_url()
     seed = _identity_master_seed()
-    existing_hushh_id = str((row or {}).get("hushh_id") or "").strip()
-    hushh_id = existing_hushh_id or mint_pooled_hushh_id(user_id)
     pod_url = f"{edge_base}/u/{urllib.parse.quote(hushh_id, safe='')}"
     keys = derive_pooled_owner_public_keys(seed, hushh_id)
     if row is not None and _is_on_replaced_dark_edge(row, pod_url=pod_url, keys=keys):
@@ -340,11 +350,24 @@ async def ensure_pooled_sandbox_placement(
             new_url=pod_url,
         )
         row = await repo.get(user_id)
+        # The conditional update may have lost to another request. Only a
+        # verified move of this same home is success. A disappeared or replaced
+        # home must never fall through to first placement with the old keys.
+        placement = retained_hosted_ace_placement(row)
+        if (
+            row is not None
+            and placement is not None
+            and placement.url == pod_url
+            and placement.owner_id == user_id
+            and _active_pooled_identity(row, keys)
+        ):
+            await _ensure_cloud_marker()
+        return row
 
     if _should_preserve_existing_row(
         row, allow_non_ace_hosted_cutover=allow_non_ace_hosted_cutover
     ):
-        if has_hosted_ace_evidence(row) and str((row or {}).get("status") or "") == "provisioned":
+        if row and retained_hosted_ace_placement(row) and _active_pooled_identity(row, keys):
             await _ensure_cloud_marker()
         return row
     if not force_reenter_sandbox and isinstance(row, Mapping):
@@ -481,7 +504,7 @@ async def ensure_pooled_sandbox_placement(
         **({"sourcePodRetirements": merged_retirements} if merged_retirements else {}),
     }
 
-    # This path also serves polling. Only explicit owner approval reopens a revoked grant.
+    # Only explicit owner approval reopens a revoked grant.
     await _require_standing_read(user_id, grant_service)
 
     await repo.upsert(
@@ -853,14 +876,21 @@ async def adopt_pooled_sandbox_for_owner(
     )
 
     repo = registry or PersonalAgentRegistryRepo()
-    tombstone_check = getattr(repo, "tombstone_exists", None)
-    if callable(tombstone_check) and await tombstone_check(user_id):
-        raise ValueError("Account deletion is in progress.")
-
     jobs = job_repo or ByocSetupJobRepo()
     setup_job = await jobs._current(user_id)
     if isinstance(setup_job, Mapping) and str(setup_job.get("status") or "").strip() == "running":
         raise ValueError("A cloud setup job is currently running. Wait for it to finish first.")
+
+    mig_repo = migration_job_repo or PodMigrationJobRepo()
+    mig_job = await mig_repo.get(user_id)
+    if isinstance(mig_job, Mapping) and str(mig_job.get("status") or "").strip() == "running":
+        raise ValueError("A pod migration is currently running. Wait for it to finish first.")
+
+    row = await repo.get(user_id)
+    tombstone_check = getattr(repo, "tombstone_exists", None)
+    if callable(tombstone_check) and await tombstone_check(_placement_hushh_id(user_id, row)):
+        raise ValueError("Account deletion is in progress.")
+
     if isinstance(setup_job, Mapping):
         from hushh_mcp.services import byoc_setup_intent  # noqa: PLC0415
 
@@ -870,12 +900,6 @@ async def adopt_pooled_sandbox_for_owner(
             except Exception:  # noqa: BLE001 - best-effort intent cleanup when returning to ACE
                 logger.info("pooled_sandbox_cutover.clear_intent_skipped user=%s", user_id)
 
-    mig_repo = migration_job_repo or PodMigrationJobRepo()
-    mig_job = await mig_repo.get(user_id)
-    if isinstance(mig_job, Mapping) and str(mig_job.get("status") or "").strip() == "running":
-        raise ValueError("A pod migration is currently running. Wait for it to finish first.")
-
-    row = await repo.get(user_id)
     if isinstance(row, Mapping):
         raw_row_meta = row.get("backend_metadata")
         meta: Mapping[str, Any] = raw_row_meta if isinstance(raw_row_meta, Mapping) else {}
@@ -902,7 +926,16 @@ async def adopt_pooled_sandbox_for_owner(
                 grant_service=grant_service,
                 bypass_byoc_job_fence=True,
             )
-            if not isinstance(ensured, Mapping):
+            # A refresh may observe the winner of a concurrent handoff or
+            # erasure. Only the same, still active placement can report ready.
+            placement = retained_hosted_ace_placement(ensured)
+            if (
+                not ensured
+                or placement is None
+                or placement.owner_id != user_id
+                or placement.hushh_id != row.get("hushh_id")
+                or not _active_pooled_identity(ensured, row)
+            ):
                 raise ValueError("Could not refresh Personal Sandbox placement.")
             return {
                 "status": "ready",
@@ -950,8 +983,7 @@ async def adopt_pooled_sandbox_for_owner(
         else:
             edge_base = _edge_public_base_url()
             seed = _identity_master_seed()
-            existing_hushh_id = str(row.get("hushh_id") or "").strip()
-            dest_hushh_id = existing_hushh_id or mint_pooled_hushh_id(user_id)
+            dest_hushh_id = _placement_hushh_id(user_id, row)
             dest_pod_url = f"{edge_base}/u/{urllib.parse.quote(dest_hushh_id, safe='')}"
             dest_keys = derive_pooled_owner_public_keys(seed, dest_hushh_id)
             migration_mode, synced_record_count = await _sync_prior_pod_to_personal_sandbox(

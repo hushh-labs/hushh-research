@@ -30,29 +30,41 @@ RETURNING used, bucket = :owner AS is_owner
 """
 
 
-def admit(db: Any, owner: str, chat: str, operation: Literal["read", "write"]) -> None:
-    from hushh_mcp.services.connections_service import ConnectionsError
+def charge(db: Any, owner: str, chat: str, operation: str) -> tuple[int, int | None]:
+    """Count one request for the owner, and for this chat if there is one, for every server.
+
+    Returns how many each has used this minute. Raises when the count can't be kept, so a
+    caller can never mistake "not counted" for "allowed".
+    """
 
     def key(scope: str, value: str) -> str:
         return hashlib.sha256(f"{operation}\0{scope}\0{owner}\0{value}".encode()).hexdigest()
 
+    rows = db.execute_raw(
+        _CHARGE,
+        {
+            "user_id": owner,
+            "owner": key("owner", ""),
+            "chat": key("chat", chat) if chat else None,
+        },
+    ).data
+    used = {bool(row["is_owner"]): int(row["used"]) for row in rows}
+    if set(used) != ({True, False} if chat else {True}):
+        raise ValueError("Missing budget.")
+    return used[True], used.get(False)
+
+
+def admit(db: Any, owner: str, chat: str, operation: Literal["read", "write"]) -> None:
+    from hushh_mcp.services.connections_service import ConnectionsError
+
     try:
-        rows = db.execute_raw(
-            _CHARGE,
-            {
-                "user_id": owner,
-                "owner": key("owner", ""),
-                "chat": key("chat", chat) if chat else None,
-            },
-        ).data
-        if len(rows) != (2 if chat else 1):
-            raise ValueError("Missing budget.")
+        by_owner, in_chat = charge(db, owner, chat, operation)
     except Exception:
         raise ConnectionsError(
             "CONNECTION_BUSY", "Try again in a moment.", status_code=503
         ) from None
     per_owner, per_chat = (120, 60) if operation == "read" else (30, 10)
-    if any(row["used"] > (per_owner if row["is_owner"] else per_chat) for row in rows):
+    if by_owner > per_owner or (in_chat or 0) > per_chat:
         raise ConnectionsError(
             "CONNECTION_LIMIT", "Please wait a minute and try again.", status_code=429
         )

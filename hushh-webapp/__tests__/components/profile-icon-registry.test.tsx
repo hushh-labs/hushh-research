@@ -63,6 +63,15 @@ it("keeps every deletion glyph Apple red despite caller text and inline colors",
   }
 });
 
+it("omits data-trash-icon and inherits foreground color when inheritColor is set", () => {
+  const { container } = render(<Trash2 inheritColor className="h-4 w-4" />);
+  const svg = container.querySelector("svg");
+  expect(svg).not.toBeNull();
+  expect(svg).not.toHaveAttribute("data-trash-icon");
+  expect(svg?.getAttribute("fill")).toBe("currentColor");
+  expect(svg?.style.color).toBe("");
+});
+
 it("uses the supplied filled keyhole for Privacy Policy without replacing Wallet's lock", () => {
   const Icon = PROFILE_ICONS.privacy;
   const { container } = render(<><Icon /><ProfilePanePrivacyIcon /></>);

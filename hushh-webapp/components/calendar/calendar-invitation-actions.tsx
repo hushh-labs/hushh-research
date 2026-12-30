@@ -9,6 +9,7 @@ import presentationStyles from "./calendar-presentation.module.css";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
 import { isFinalInvitationResponse } from "@/lib/calendar/calendar-event-status";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { MAX_CALENDAR_DECLINE_REASON_LENGTH, sameCalendarInvitationOccurrence } from "@/lib/calendar/calendar-recipient-copy";
@@ -86,7 +87,13 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
         setFailure(failure);
         if (failure.reasonCode === "calendar_review_expired") { setReview(null); setReviewRequired(true); }
         // A row action uses the shared transient feedback owner.
-        morphyToast.error(failure.message, { className: presentationStyles.toast });
+        morphyToast.error(
+          userSafeToastErrorMessage(
+            failure,
+            "Calendar could not complete this request. Please try again.",
+          ),
+          { className: presentationStyles.toast },
+        );
       }
     } finally { flight.current = false; if (current() && !handedOff.current) { setBusy(false); busyCallback.current?.(false); } }
   };
@@ -150,7 +157,7 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
       const outcome = confirmation.then(result => {
         if (isVaultSessionEpochCurrent(epoch) && ["accepted", "declined", "tentative"].includes(result.calendar)) notifyCalendarChanged(userId);
         return { result };
-      }).catch(error => ({ error: error instanceof Error ? error.message : "The response could not be confirmed. Check Calendar and Sent Mail before retrying." }));
+      }).catch(error => ({ error: userSafeToastErrorMessage(error, "The response could not be confirmed. Check Calendar and Sent Mail before retrying.") }));
       handedOff.current = true;
       onSend({ ownerId: userId, epoch, title: review.title, recipient: review.recipient, outcome });
       return;
@@ -160,7 +167,7 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
       if (["failed", "unknown"].includes(response.calendar) || ["failed", "unknown"].includes(response.email)) throw new Error(attendanceResultMessage(response));
       return response;
     });
-    morphyToast.promise(feedback, { className: presentationStyles.toast, loading: "Updating your invitation…", success: response => attendanceResultMessage(response), error: error => error instanceof Error ? error.message : "Your response could not be confirmed." });
+    morphyToast.promise(feedback, { className: presentationStyles.toast, loading: "Updating your invitation…", success: response => attendanceResultMessage(response), error: error => userSafeToastErrorMessage(error, "Your response could not be confirmed.") });
     const response = await confirmation;
     if (!current()) return;
     if (!["accepted", "declined", "tentative", "failed", "unknown"].includes(response.calendar) || !["sent", "not_sent", "failed", "unknown"].includes(response.email)) throw new GoogleCalendarError("Calendar did not confirm the outcome. Check the invitation before retrying.", null, 502);
@@ -178,7 +185,7 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
       const released = await GoogleCalendarService.releaseHold({ firebaseIdToken: await getIdToken(), holdId: held.hold_id, accountId });
       setResult(previous => previous ? { ...previous, hold: released } : previous);
     } catch (error) {
-      morphyToast.error(error instanceof Error ? error.message : "The hold could not be released. Check your calendar.", { className: presentationStyles.toast });
+      morphyToast.error(userSafeToastErrorMessage(error, "The hold could not be released. Check your calendar."), { className: presentationStyles.toast });
     } finally { setReleasing(false); }
   };
   const edit = () => { reviewTransport.current = "rsvp"; setReview(null); setResult(null); };

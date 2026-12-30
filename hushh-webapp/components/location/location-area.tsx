@@ -172,6 +172,7 @@ function JoinCircleScreen() {
         busy={busy}
         onResolve={resolve}
         onJoin={join}
+        onCancel={() => router.replace(hrefForLocationView("circles"), { scroll: false })}
         initialCode={initialCode}
       />
     </section>

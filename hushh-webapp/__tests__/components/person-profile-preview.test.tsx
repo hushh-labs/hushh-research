@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   user: { uid: "viewer", getIdToken: vi.fn(async () => "token") } as { uid: string; getIdToken: () => Promise<string> } | null,
   pathname: "/one/location", search: "action=share&step=people", generation: 1,
-  resolve: vi.fn(), api: vi.fn(),
+  resolve: vi.fn(), api: vi.fn(), push: vi.fn(),
 }));
-vi.mock("next/navigation", () => ({ usePathname: () => state.pathname, useSearchParams: () => new URLSearchParams(state.search) }));
+vi.mock("next/navigation", () => ({ usePathname: () => state.pathname, useSearchParams: () => new URLSearchParams(state.search), useRouter: () => ({ push: state.push }) }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: state.user }) }));
 vi.mock("@/lib/auth/session-owner", () => ({ getAuthSessionGeneration: () => state.generation, subscribeAuthSessionGeneration: () => () => {} }));
 vi.mock("@/lib/services/connections-service", () => ({ ConnectionsService: { getPersonContext: state.resolve } }));
@@ -49,45 +49,40 @@ describe("person profile return memory @feature_connected_profiles @trace_loop",
   beforeEach(() => {
     state.user = { uid: "viewer", getIdToken: vi.fn(async () => "token") };
     state.pathname = "/one/location"; state.search = "action=share&step=people"; state.generation = 1;
-    state.resolve.mockReset().mockResolvedValue({ person: { publicPersonRef: "public-peer" } });
+    state.resolve.mockReset().mockResolvedValue({ person: { userId: "peer-uid", publicPersonRef: "public-peer" } });
+    state.push.mockReset();
   });
   afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
 
-  it.each(["peer-uid", "different-person"])("resolves UID-only portraits through the real transport contract (%s)", async responseUid => {
+  it.each(["peer-uid", "different-person"])("resolves UID-only portraits and redirects directly to the profile page (%s)", async responseUid => {
     const { ConnectionsService } = await vi.importActual<typeof import("@/lib/services/connections-service")>("@/lib/services/connections-service");
     state.api.mockResolvedValue(new Response(JSON.stringify({ person: { userId: responseUid, publicPersonRef: "public-peer", displayName: "Aarav", photoUrl: null, email: null, relationship: "connected" }, request: null })));
     state.resolve.mockImplementation(ConnectionsService.getPersonContext);
     render(<Source />);
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Aar" } });
     fireEvent.click(screen.getByRole("button", { name: "View Aarav's profile" }));
     if (responseUid === "peer-uid") {
-      await screen.findByRole("heading", { name: "Profile public-peer" });
-      fireEvent.click(screen.getByRole("button", { name: "Back to previous screen" }));
-      await waitFor(() => expect(screen.queryByRole("heading", { name: "Profile public-peer" })).toBeNull());
-      expect(screen.getByRole("textbox")).toHaveValue("Aar");
+      await waitFor(() => expect(state.push).toHaveBeenCalledWith("/people/public-peer?from=%2Fone%2Flocation%3Faction%3Dshare%26step%3Dpeople"));
     } else {
-      await screen.findByText("This profile is unavailable.");
-      expect(screen.queryByRole("heading", { name: "Profile public-peer" })).toBeNull();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      expect(state.push).not.toHaveBeenCalled();
     }
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(state.api).toHaveBeenCalledWith("/api/one/connections/peer-uid/context", expect.objectContaining({ cache: "no-store", headers: expect.objectContaining({ Authorization: "Bearer token" }) }));
   });
 
-  it("preserves Connect presentation in the global preview and nested request portal", async () => {
+  it("redirects direct profile clicks without opening a dialog", () => {
     render(<><ConnectTypeScale><button onClick={event => openPersonProfilePreview({ personRef: "public-peer" }, event.currentTarget)}>Open scoped profile</button></ConnectTypeScale><PersonProfilePreview /></>);
     fireEvent.click(screen.getByRole("button", { name: "Open scoped profile" }));
-    await screen.findByRole("heading", { name: "Profile public-peer" });
-    expect(screen.getByRole("dialog")).toHaveAttribute("data-typography-scope");
-    fireEvent.click(screen.getByRole("button", { name: "Request information" }));
-    const title = await screen.findByRole("heading", { name: "Review request" });
-    expect(title.closest('[role="dialog"]')).toHaveAttribute("data-typography-scope");
+    expect(state.push).toHaveBeenCalledWith("/people/public-peer?from=%2Fone%2Flocation%3Faction%3Dshare%26step%3Dpeople");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it.each([true, false])("scopes the portal only for a Calendar-origin preview (%s)", async calendar => {
+  it.each([true, false])("scopes the network list portal only for a Calendar-origin preview (%s)", async calendar => {
     render(<PersonProfilePreview />);
     act(() => {
-      openPersonProfilePreview({ personRef: "public-peer", ...(calendar && { presentation: "calendar" }) });
+      openPersonProfilePreview({ personRef: "public-peer", networkList: "connections", ...(calendar && { presentation: "calendar" }) });
     });
-    await screen.findByRole("heading", { name: "Profile public-peer" });
+    await screen.findByRole("heading", { name: "Network connections" });
     const dialog = screen.getByRole("dialog");
     if (calendar) expect(dialog).toHaveAttribute("data-connect-type-scale", "page");
     else expect(dialog).not.toHaveAttribute("data-connect-type-scale");
@@ -104,33 +99,25 @@ describe("person profile return memory @feature_connected_profiles @trace_loop",
     expect(intercepted).toBe(false);
   });
 
-  it.each([false, true])("keeps selections, search, source DOM and focus through avatar and Back (settings %s)", async settings => {
+  it.each([false, true])("redirects avatar clicks directly without nesting buttons (settings %s)", async settings => {
     const { container } = render(<Source settings={settings} />);
     const select = screen.getByRole("button", { name: "Select Aarav" });
     fireEvent.click(select);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search connections" }), { target: { value: "Aar" } });
     const avatar = screen.getByRole("button", { name: "View Aarav's profile" });
-    avatar.focus(); fireEvent.click(avatar);
-    await screen.findByRole("heading", { name: "Profile public-peer" });
-    expect(state.resolve).toHaveBeenCalledWith({ idToken: "token", counterpartUserId: "peer-uid" });
-    expect(select).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(avatar);
+    await waitFor(() => expect(state.resolve).toHaveBeenCalledWith({ idToken: "token", counterpartUserId: "peer-uid" }));
+    await waitFor(() => expect(state.push).toHaveBeenCalledWith("/people/public-peer?from=%2Fone%2Flocation%3Faction%3Dshare%26step%3Dpeople"));
     expect(container.querySelector("button button, a button")).toBeNull();
-    act(() => { expect(dismissTopmostOverlay()).toBe(true); });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByRole("button", { name: "Select Aarav" })).toBe(select);
-    expect(select).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("textbox", { name: "Search connections" })).toHaveValue("Aar");
-    expect(avatar).toHaveFocus();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("coalesces rapid profile Back taps into one owned traversal", async () => {
+  it("coalesces rapid network list Back taps into one owned traversal", async () => {
     const originState = window.history.state;
     const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
     try {
       render(<Source />);
-      fireEvent.click(screen.getByRole("button", { name: "Select Aarav" }));
-      fireEvent.click(screen.getByRole("button", { name: "View Aarav's profile" }));
-      await screen.findByRole("heading", { name: "Profile public-peer" });
+      act(() => { openPersonProfilePreview({ personRef: "public-peer", networkList: "connections" }); });
+      await screen.findByRole("heading", { name: "Network connections" });
       const close = screen.getByRole("button", { name: "Back to previous screen" });
       fireEvent.click(close); fireEvent.click(close);
       expect(back).toHaveBeenCalledOnce();
@@ -139,39 +126,31 @@ describe("person profile return memory @feature_connected_profiles @trace_loop",
         window.dispatchEvent(new PopStateEvent("popstate", { state: originState }));
       });
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(screen.getByRole("button", { name: "Select Aarav" })).toHaveAttribute("aria-pressed", "true");
     } finally { back.mockRestore(); }
   });
 
-  it("unwinds repeated profile/list visits in one dialog and restores known Forward visits without growing the URL", async () => {
+  it("unwinds repeated network list visits in one dialog without growing the URL", async () => {
     render(<Source />);
-    const avatar = screen.getByRole("button", { name: "View Aarav's profile" });
-    avatar.focus(); fireEvent.click(avatar);
-    await screen.findByRole("heading", { name: "Profile public-peer" });
     const originalUrl = window.location.href;
-    for (const identity of [{ personRef: "public-peer", networkList: "connections" as const }, { personRef: "second" }, { personRef: "second", networkList: "mutuals" as const }, { personRef: "public-peer" }]) {
+    for (const identity of [
+      { personRef: "public-peer", networkList: "connections" as const },
+      { personRef: "second", networkList: "mutuals" as const },
+    ]) {
       act(() => { expect(openPersonProfilePreview(identity)).toBe(true); });
       expect(screen.getAllByRole("dialog")).toHaveLength(1);
       expect(window.location.href).toBe(originalUrl);
     }
-    await screen.findByRole("heading", { name: "Profile public-peer" });
-    act(() => { dismissTopmostOverlay(); });
     await screen.findByRole("heading", { name: "Network mutuals" });
-    act(() => { window.history.forward(); });
-    await screen.findByRole("heading", { name: "Profile public-peer" });
-    for (const title of ["Network mutuals", "Profile second", "Network connections", "Profile public-peer"]) {
-      fireEvent.click(screen.getByRole("button", { name: "Back to previous screen" }));
-      await screen.findByRole("heading", { name: title });
-    }
+    act(() => { dismissTopmostOverlay(); });
+    await screen.findByRole("heading", { name: "Network connections" });
     fireEvent.click(screen.getByRole("button", { name: "Back to previous screen" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(avatar).toHaveFocus();
   });
 
   it("retires known Forward visits across same-account reauthentication", async () => {
     const { rerender } = render(<Source />);
-    fireEvent.click(screen.getByRole("button", { name: "View Aarav's profile" }));
-    await screen.findByRole("heading", { name: "Profile public-peer" });
+    act(() => { openPersonProfilePreview({ personRef: "public-peer", networkList: "connections" }); });
+    await screen.findByRole("heading", { name: "Network connections" });
     fireEvent.click(screen.getByRole("button", { name: "Back to previous screen" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     state.generation++;
@@ -181,44 +160,19 @@ describe("person profile return memory @feature_connected_profiles @trace_loop",
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("resets a new visit and restores profile scroll and the authored network control on Back", async () => {
-    render(<Source />);
-    fireEvent.click(screen.getByRole("button", { name: "View Aarav's profile" }));
-    await screen.findByRole("heading", { name: "Profile public-peer" });
-    const scroller = document.querySelector<HTMLElement>("[data-network-scroll-owner]")!;
-    scroller.scrollTop = 240;
-    const control = screen.getByRole("button", { name: "View connections" });
-    control.focus(); fireEvent.click(control);
-    await screen.findByRole("heading", { name: "Network connections" });
-    expect(scroller.scrollTop).toBe(0);
-    fireEvent.click(screen.getByRole("button", { name: "Back to previous screen" }));
-    await screen.findByRole("heading", { name: "Profile public-peer" });
-    expect(scroller.scrollTop).toBe(240);
-    expect(screen.getByRole("button", { name: "View connections" })).toHaveFocus();
-  });
-
-  it("dismisses the deepest request overlay before unwinding a route-origin network visit", async () => {
+  it("keeps the network list dialog intact when Back unwinds a route-origin visit", async () => {
     state.pathname = "/people/route-origin"; state.search = "";
     render(<Source />);
     const source = screen.getByRole("button", { name: "View Aarav's profile" });
     source.focus();
     act(() => { openPersonProfilePreview({ personRef: "route-origin", networkList: "connections" }, source); });
     await screen.findByRole("heading", { name: "Network connections" });
-    act(() => { openPersonProfilePreview({ personRef: "second" }); });
-    await screen.findByRole("heading", { name: "Profile second" });
-    fireEvent.click(screen.getByRole("button", { name: "Request information" }));
-    await screen.findByRole("heading", { name: "Review request" });
-    act(() => { dismissTopmostOverlay(); });
-    await waitFor(() => expect(screen.queryByRole("heading", { name: "Review request" })).toBeNull());
-    expect(screen.getByRole("heading", { name: "Profile second" })).toBeVisible();
-    act(() => { dismissTopmostOverlay(); });
-    await screen.findByRole("heading", { name: "Network connections" });
     act(() => { dismissTopmostOverlay(); });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(source).toHaveFocus();
   });
 
-  it("ignores a late identity response after closing or changing the account", async () => {
+  it("ignores a late identity response after changing the account", async () => {
     let finish!: (value: unknown) => void;
     state.resolve.mockReturnValue(new Promise(resolve => { finish = resolve; }));
     const { rerender } = render(<Source />);
@@ -228,16 +182,16 @@ describe("person profile return memory @feature_connected_profiles @trace_loop",
     rerender(<Source />);
     await act(async () => finish({ person: { publicPersonRef: "old-owner-peer" } }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByText("Profile old-owner-peer")).toBeNull();
+    expect(state.push).not.toHaveBeenCalled();
   });
 
-  it("keeps the source available after a failed lookup and does not reopen on route return", async () => {
+  it("keeps the source available after a failed lookup and does not open a dialog on route return", async () => {
     state.resolve.mockRejectedValue(new Error("Unavailable"));
     const { rerender } = render(<Source />);
     fireEvent.click(screen.getByRole("button", { name: "View Aarav's profile" }));
-    await screen.findByRole("alert");
-    fireEvent.click(screen.getByRole("button", { name: "Back to previous screen" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(state.resolve).toHaveBeenCalled());
+    expect(state.push).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
     state.pathname = "/connect"; rerender(<Source />);
     state.pathname = "/one/location"; rerender(<Source />);
     expect(screen.queryByRole("dialog")).toBeNull();
