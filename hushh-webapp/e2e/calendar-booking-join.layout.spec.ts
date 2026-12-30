@@ -13,7 +13,12 @@ async function chooseAccount(page: Page, email: string) {
 async function openFirstSlot(page: Page) {
   const toggle = page.getByRole("button", { name: "Find free time" });
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-  await page.getByRole("region", { name: "Free time" }).locator("button[data-opening]").first().click();
+  const free = page.getByRole("region", { name: "Free time" });
+  const slot = free.locator("button[data-opening]").first();
+  await slot.click();
+  const confirm = free.getByRole("button", { name: "Schedule meeting", exact: true });
+  await expect(confirm).toHaveAttribute("data-book-start", (await slot.getAttribute("data-opening"))!);
+  await confirm.click();
 }
 
 async function chooseBookingOption(page: Page, dialog: Locator, label: string, option: string | RegExp) {
@@ -74,7 +79,7 @@ test("booking dropdown arrows have a consistent responsive inset", async ({ page
   expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
 });
 
-test("Schedule books account B in one click and refreshes its event and free time", async ({ page }) => {
+test("Schedule confirms the selected time for account B and refreshes its event and free time", async ({ page }) => {
   const { errors, unexpectedRequests } = await openFixture(page, 393, false, "busy", false, true);
   await page.getByTestId("calendar-fixture-authorize").dispatchEvent("click");
 
@@ -250,7 +255,7 @@ for (const [width, height, dark] of [[390, 844, false], [1280, 900, true], [390,
     const slot = page.getByRole("region", { name: "Free time" }).locator("button[data-opening]").first();
     await slot.scrollIntoViewIfNeeded();
     await shot("openings");
-    await slot.click();
+    await openFirstSlot(page);
     await expect(page.getByRole("dialog", { name: "Schedule meeting" })).toBeVisible();
     await shot("booking");
     expect(errors).toEqual([]);
