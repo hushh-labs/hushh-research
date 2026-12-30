@@ -934,6 +934,12 @@ article[data-message-role="user"] .messageActionError {
 form.composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px auto; }
 .composer > :is(.composerReplyPreview, .attachmentPreview, .readOnlyNotice, .composerError),
 .composerActions:has(.recordingControls) { grid-column: 1 / -1; }
+form.composer:has(.recordingControls) > :not(.composerActions):not(.composerReplyPreview):not(.attachmentPreview):not(.readOnlyNotice):not(.composerError) {
+  display: none;
+}
+form.composer:has(.recordingControls) {
+  padding-inline: 10px;
+}
 
 .composerReplyPreview {
   display: flex;
@@ -2504,26 +2510,42 @@ article[data-message-role] .messageActions .messageActionButton {
 .fileMessageCard span { display: block; font-size: 12px; line-height: 18px; color: var(--chat-muted); }
 .fileMessageCard button { flex: none; display: grid; place-items: center; width: var(--messages-control-size); min-height: var(--messages-control-size); color: var(--chat-accent); text-decoration: none !important; }
 .fileMessageCard span { overflow-wrap: anywhere; }
+.attachButton[data-open="true"] {
+  background: var(--chat-blue-tint);
+  color: var(--chat-accent-ink);
+}
+.attachButton[data-open="true"] > svg {
+  transform: rotate(45deg);
+}
 .recordingControls {
   display: flex;
   width: 100%;
   min-width: 0;
+  min-height: 40px;
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 2px 4px;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 4px;
+}
+.recordingMeter {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
 }
 .recordingStatus {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-inline-end: auto;
-  font-size: var(--one-type-body-size);
+  flex-shrink: 0;
+  font-size: 14px;
+  font-weight: 500;
   white-space: nowrap;
 }
 .recordingDot {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   flex-shrink: 0;
   border-radius: 999px;
   background: var(--app-destructive, #ff3b30);
@@ -2531,7 +2553,7 @@ article[data-message-role] .messageActions .messageActionButton {
 }
 .recordingDot[data-paused="true"] {
   animation: none;
-  opacity: 0.45;
+  opacity: 0.4;
 }
 @keyframes dmRecordingPulse {
   0%, 100% { opacity: 1; }
@@ -2539,49 +2561,111 @@ article[data-message-role] .messageActions .messageActionButton {
 }
 @media (prefers-reduced-motion: reduce) {
   .recordingDot { animation: none; }
+  .recordingWaveBar { transition: none; }
 }
 .recordingStatusLabel {
   color: var(--chat-text);
-  font-weight: 600;
+  font-weight: 500;
 }
 .recordingTimer {
-  color: var(--chat-muted);
+  color: var(--chat-text);
   font-variant-numeric: tabular-nums;
+}
+.recordingWaveform {
+  display: flex;
+  flex: 1;
+  min-width: 48px;
+  height: 26px;
+  align-items: center;
+  gap: 3px;
+  overflow: hidden;
+}
+.recordingWaveBar {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--chat-accent, #007aff) 70%, transparent);
+  transition: height 150ms ease;
 }
 .recordingDiscardButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: var(--messages-control-size);
-  min-height: var(--messages-control-size);
-  padding: 0 10px;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  flex-shrink: 0;
+  padding: 0;
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: var(--chat-muted);
-  font-size: var(--one-type-body-size);
-  font-weight: 500;
+  color: var(--app-destructive, #ff3b30);
+  cursor: pointer;
+  transition: background-color 120ms ease;
 }
 .recordingDiscardButton:hover,
 .recordingDiscardButton:focus-visible {
-  color: var(--chat-text);
   background: var(--chat-surface-2);
 }
-.recordingSendPill {
-  width: auto !important;
-  min-width: auto !important;
-  height: 36px !important;
-  min-height: 36px !important;
-  padding: 0 14px;
+.recordingActionGroup {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  border-radius: 999px;
-  font-size: var(--one-type-body-size);
-  font-weight: 600;
+  flex-shrink: 0;
 }
-.recordingDiscardIcon { width: 14px; height: 14px; }
-.recordingPauseButton:hover:not(:focus-visible) { outline: none; }
-.recordingStopIcon { width: 14px; height: 14px; }
-.recordingSendIcon { width: 20px; height: 20px; transform: rotate(180deg); }
+.recordingPauseButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  flex-shrink: 0;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--chat-line);
+  background: transparent;
+  color: var(--app-destructive, #ff3b30);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.recordingPauseButton:hover:not(:disabled),
+.recordingPauseButton:focus-visible {
+  background: var(--chat-surface-2);
+}
+.recordingPauseButton:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.recordingSendPill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chat-outgoing, linear-gradient(180deg, #1a88ff, #007aff 58%, #006ee8));
+  color: #ffffff;
+  cursor: pointer;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+.recordingSendPill:hover:not(:disabled) {
+  opacity: 0.92;
+}
+.recordingSendPill:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.recordingSendPill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .voiceMessage { display: flex; align-items: center; gap: 8px; min-width: 0; width: 260px; max-width: 100%; }
 .voicePlayButton { display: grid; place-items: center; width: var(--messages-control-size); height: var(--messages-control-size); flex: none; border-radius: 50%; background: var(--chat-accent); color: #fff; }
 .voiceWaveform { flex: 1; min-width: 0; color: var(--chat-muted); }

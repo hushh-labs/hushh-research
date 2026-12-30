@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, Mic, Play, StopSquare } from "@/components/icons";
+import { Mic, Pause, SendHorizontal, Trash2 } from "@/components/icons";
 import { base64ToBytes } from "@/lib/vault/base64";
 import { CommandCapture } from "@/lib/voice/command-capture";
 import { appInteractionCoordinator, type VoiceSessionLease } from "@/lib/interaction/interaction-intent-coordinator";
@@ -10,6 +10,10 @@ import { morphyToast } from "@hushh/morphy/ui/morphy";
 import styles from "./direct-messages-page.module.css";
 
 const STARTUP_TIMEOUT_MS = 8_000;
+const INITIAL_WAVEFORM_BARS = [
+  0.25, 0.45, 0.7, 0.35, 0.6, 0.85, 0.5, 0.3, 0.65, 0.4, 0.75, 0.55,
+  0.3, 0.6, 0.45, 0.8, 0.4, 0.5, 0.35, 0.65, 0.5, 0.3, 0.4, 0.55,
+] as const;
 
 export type VoicePermissionNotice = {
   message: string;
@@ -35,6 +39,7 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
 }) {
   const [phase, setPhase] = useState<"idle" | "starting" | "recording" | "pausing" | "paused" | "finishing">("idle");
   const [elapsed, setElapsed] = useState(0);
+  const [liveBars, setLiveBars] = useState<number[]>(() => [...INITIAL_WAVEFORM_BARS]);
   const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
   const onPermissionNoticeRef = useRef(onPermissionNotice);
   onPermissionNoticeRef.current = onPermissionNotice;
@@ -109,10 +114,23 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     }
   }, [disabled, cancel, clearPermissionNotice]);
   useEffect(() => {
+    if (phase === "idle") {
+      setLiveBars([...INITIAL_WAVEFORM_BARS]);
+      return;
+    }
     if (phase !== "recording") return;
     const timer = setInterval(() => setElapsed(Math.min(MAX_VOICE_MESSAGE_MS,
       recordedDuration.current + Date.now() - startedAt.current)), 1000);
-    return () => clearInterval(timer);
+    const waveTimer = setInterval(() => {
+      setLiveBars((prev) => [
+        ...prev.slice(1),
+        Number((0.22 + Math.random() * 0.75).toFixed(2)),
+      ]);
+    }, 180);
+    return () => {
+      clearInterval(timer);
+      clearInterval(waveTimer);
+    };
   }, [phase]);
 
   const remember = (audioBase64: string) => {
@@ -289,37 +307,46 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
         </button>
       </span>
     ) : null}
-    <span className={styles.recordingStatus} role="status">
-      <span className={styles.recordingDot} data-paused={phase === "paused" || undefined} aria-hidden="true" />
-      {phase === "paused" ? (
-        <>
-          <span className={styles.recordingTimer}>{formatVoiceDuration(elapsed)}</span>
-          {" · "}
-          <span className={styles.recordingStatusLabel}>Paused</span>
-        </>
-      ) : phase === "recording" ? (
-        <>
-          <span className={styles.recordingStatusLabel}>Recording</span>
-          {" "}
-          <span className={styles.recordingTimer}>{formatVoiceDuration(elapsed)}</span>
-        </>
-      ) : (
-        <span className={styles.recordingStatusLabel}>
-          {phase === "starting" ? "Starting" : phase === "finishing" ? "Finishing" : "Pausing"}
-        </span>
-      )}
-    </span>
     <button type="button" className={styles.recordingDiscardButton} aria-label="Cancel recording" title={phase === "starting" ? "Cancel recording" : "Discard recording"} onClick={cancel}>
-      <span>Cancel</span>
+      <Trash2 className="h-5 w-5" aria-hidden="true" />
     </button>
-    <button type="button" className={`${styles.voiceButton} ${styles.recordingPauseButton}`} aria-label={phase === "paused" ? "Resume recording" : "Pause recording"}
-      disabled={phase !== "recording" && phase !== "paused" || phase === "paused" && elapsed >= MAX_VOICE_MESSAGE_MS}
-      onClick={() => { if (phase === "paused") void start(true); else void pause(); }}>
-      {phase === "paused" ? <Play className="h-5 w-5" aria-hidden="true" /> : <StopSquare className={styles.recordingStopIcon} aria-hidden="true" />}
-    </button>
-    <button type="button" className={`${styles.sendButton} ${styles.recordingSendPill}`} aria-label="Send voice message" disabled={phase !== "recording" && phase !== "paused"} onClick={() => void finish()}>
-      <ArrowDown className={styles.recordingSendIcon} aria-hidden="true" />
-      <span>Send</span>
-    </button>
+    <div className={styles.recordingMeter}>
+      <span className={styles.recordingStatus} role="status">
+        <span className={styles.recordingDot} data-paused={phase === "paused" || undefined} aria-hidden="true" />
+        {phase === "paused" ? (
+          <>
+            <span className={styles.recordingTimer}>{formatVoiceDuration(elapsed)}</span>
+            {" · "}
+            <span className={styles.recordingStatusLabel}>Paused</span>
+          </>
+        ) : phase === "recording" ? (
+          <span className={styles.recordingTimer}>{formatVoiceDuration(elapsed)}</span>
+        ) : (
+          <span className={styles.recordingStatusLabel}>
+            {phase === "starting" ? "Starting" : phase === "finishing" ? "Finishing" : "Pausing"}
+          </span>
+        )}
+      </span>
+      <div className={styles.recordingWaveform} data-testid="voice-recording-waveform" aria-hidden="true">
+        {liveBars.map((bar, idx) => (
+          <span
+            key={idx}
+            className={styles.recordingWaveBar}
+            style={{ height: `${Math.max(4, Math.round(bar * 24))}px` }}
+          />
+        ))}
+      </div>
+    </div>
+    <div className={styles.recordingActionGroup}>
+      <button type="button" className={styles.recordingPauseButton} aria-label={phase === "paused" ? "Resume recording" : "Pause recording"}
+        title={phase === "paused" ? "Resume" : "Pause"}
+        disabled={phase !== "recording" && phase !== "paused" || phase === "paused" && elapsed >= MAX_VOICE_MESSAGE_MS}
+        onClick={() => { if (phase === "paused") void start(true); else void pause(); }}>
+        {phase === "paused" ? <Mic className="h-[19px] w-[19px]" aria-hidden="true" /> : <Pause className="h-[18px] w-[18px]" aria-hidden="true" />}
+      </button>
+      <button type="button" className={styles.recordingSendPill} aria-label="Send voice message" title="Send voice message" disabled={phase !== "recording" && phase !== "paused"} onClick={() => void finish()}>
+        <SendHorizontal className="h-[19px] w-[19px]" aria-hidden="true" />
+      </button>
+    </div>
   </div>;
 }
