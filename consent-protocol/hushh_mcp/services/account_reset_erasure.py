@@ -1,0 +1,236 @@
+"""What an account reset removes beyond the shared wipe, and what it keeps.
+
+A reset ends where a deletion ends, except that the person keeps their sign-in
+and their phone number. It cannot delete and recreate the account rows: deleting
+``actor_profiles`` or ``vault_keys`` records a permanent deletion tombstone. The
+rows a deletion removes through ``ON DELETE CASCADE`` are therefore read from the
+live schema and removed directly, so a table added later is reset by default.
+Keeping one needs an entry in ``RESET_RETAINED_TABLES`` with its reason.
+"""
+
+from __future__ import annotations
+
+import base64
+import secrets
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+_SIGN_IN = "Sign-in identity. A reset keeps the person signed in with the same number."
+_PHONE_PROOF = "Single-use phone proof. Clearing it could let a spent SMS proof run again."
+_REFERRAL = (
+    "Referral ledger shared with the other person. Completed credit is immutable, and "
+    "clearing it would let one account earn the same referral again."
+)
+_ABUSE_LIMIT = "Abuse limit. A reset must not refill it."
+_EMAIL_CHOICE = "Email opt-out for an address the person keeps."
+
+RESET_RETAINED_TABLES: Mapping[str, str] = MappingProxyType(
+    {
+        "actor_profiles": "Account row. Returned to its defaults by the reset.",
+        "vault_keys": "Account row. Returned to an account that has no vault yet.",
+        "runtime_persona_state": "Returned to its default by the reset.",
+        "one_product_activity_epochs": "Given a new generation by the shared wipe.",
+        "actor_identity_cache": _SIGN_IN,
+        "actor_verified_email_aliases": _SIGN_IN,
+        "email_auth_enrollments": _SIGN_IN,
+        "email_auth_challenges": _SIGN_IN,
+        "hushh_tech_account_links": _SIGN_IN,
+        "hushh_tech_launch_authorizations": _SIGN_IN,
+        "account_legal_acceptances": "Record of the terms the same person accepted.",
+        "account_device_actions": _PHONE_PROOF,
+        "account_phone_linked_deletions": _PHONE_PROOF,
+        "account_phone_recovery_continuations": _PHONE_PROOF,
+        "account_phone_transfers": _PHONE_PROOF,
+        "connection_request_budgets": _ABUSE_LIMIT,
+        "contact_sync_lookup_budgets": _ABUSE_LIMIT,
+        "one_area_discovery_search_budgets": _ABUSE_LIMIT,
+        "one_lifecycle_email_preferences": _EMAIL_CHOICE,
+        "one_marketing_preferences": _EMAIL_CHOICE,
+        "one_signup_campaign_attributions": "Records the original sign-up, which a reset is not.",
+        "one_referral_activity_days": _REFERRAL,
+        "one_referral_activity_receipts": _REFERRAL,
+        "one_referral_attributions": _REFERRAL,
+        "one_referral_circle_contributions": _REFERRAL,
+        "one_referral_circle_selections": _REFERRAL,
+        "one_referral_codes": _REFERRAL,
+        "one_referral_completions": _REFERRAL,
+        "one_referral_display_handles": _REFERRAL,
+        "one_referral_events": _REFERRAL,
+        "one_referral_leaderboard_snapshot_entries": _REFERRAL,
+        "one_referral_milestone_entitlements": _REFERRAL,
+        "one_referral_network_circles": _REFERRAL,
+        "one_referral_network_members": _REFERRAL,
+        "one_referral_presence_progress": _REFERRAL,
+        "one_referral_relationships": _REFERRAL,
+        "one_referral_risk_reviews": _REFERRAL,
+        "one_referral_score_events": _REFERRAL,
+        "one_referral_scoring_jobs": _REFERRAL,
+        "one_referral_streak_state": _REFERRAL,
+        "one_referral_weekly_awards": _REFERRAL,
+        "hashcoin_wallets": "Money owed to the same person.",
+    }
+)
+
+# Owner rows a deletion removes by name because no foreign key reaches them.
+RESET_UNATTACHED_TABLES: tuple[str, ...] = (
+    "connected_system_intent_approval_challenges",
+    "developer_oauth_tokens",
+    "developer_oauth_authorizations",
+    "developer_oauth_audit_events",
+    "developer_applications",
+    "developer_apps",
+    "google_service_grants",
+    "one_agent_message_feedback",
+    "one_profile_discovery_jobs",
+    "pkm_embeddings",
+    "ria_claim_dossiers",
+    "ria_pick_legacy_retirements",
+    "webauthn_challenges",
+    "webauthn_credentials",
+    "world_model_embeddings",
+)
+
+# PostgreSQL quotes every identifier (%I) and only the owner id is bound. Rows a
+# deletion merely detaches (ON DELETE SET NULL) stay: they are shared history,
+# and the database keeps a live account's reference in them immutable.
+_ATTACHED_ROWS_SQL = text(
+    r"""
+    SELECT child.relname AS table_name,
+           format('DELETE FROM %I.%I WHERE ', ns.nspname, child.relname)
+           || string_agg(DISTINCT format('%I = \:user_id', col.attname), ' OR ') AS statement
+    FROM pg_constraint fk
+    JOIN pg_class child ON child.oid = fk.conrelid
+    JOIN pg_namespace ns ON ns.oid = child.relnamespace
+    JOIN pg_attribute col ON col.attrelid = fk.conrelid AND col.attnum = fk.conkey[1]
+    WHERE fk.contype = 'f' AND fk.confdeltype = 'c' AND cardinality(fk.conkey) = 1
+      AND fk.confrelid IN (to_regclass('public.actor_profiles'), to_regclass('public.vault_keys'))
+    GROUP BY child.relname, ns.nspname
+    ORDER BY child.relname
+    """
+)
+
+_BLANK_VAULT_SQL = text(
+    """
+    UPDATE vault_keys
+    SET vault_status = 'placeholder',
+        vault_key_hash = NULL,
+        recovery_encrypted_vault_key = NULL,
+        recovery_salt = NULL,
+        recovery_iv = NULL,
+        primary_method = 'passphrase',
+        primary_wrapper_id = 'default'
+    WHERE user_id = :user_id
+    """
+)
+
+# Column name -> statement clearing state added to vault_keys by later migrations.
+_OPTIONAL_VAULT_COLUMNS: tuple[tuple[str, Any], ...] = (
+    (
+        "onboarding_callback_attempt_id",
+        text("UPDATE vault_keys SET onboarding_callback_attempt_id = NULL WHERE user_id=:user_id"),
+    ),
+    (
+        "initial_contacts_source",
+        text("UPDATE vault_keys SET initial_contacts_source = NULL WHERE user_id=:user_id"),
+    ),
+    (
+        "initial_contacts_welcome_acknowledged",
+        text(
+            "UPDATE vault_keys SET initial_contacts_welcome_acknowledged = NULL "
+            "WHERE user_id=:user_id"
+        ),
+    ),
+    (
+        "initial_contacts_circle_id",
+        text("UPDATE vault_keys SET initial_contacts_circle_id = NULL WHERE user_id=:user_id"),
+    ),
+    (
+        "one_business_profile_saved",
+        text("UPDATE vault_keys SET one_business_profile_saved = FALSE WHERE user_id=:user_id"),
+    ),
+    (
+        "one_magic_intelligence_saved",
+        text("UPDATE vault_keys SET one_magic_intelligence_saved = FALSE WHERE user_id=:user_id"),
+    ),
+    # The two hosting columns are checked as a pair, so they clear together.
+    (
+        "one_hosting_choice",
+        text(
+            "UPDATE vault_keys SET one_hosting_choice = NULL, one_hosting_choice_at = NULL "
+            "WHERE user_id=:user_id"
+        ),
+    ),
+    # Set only by a real unlock or a reset, so a row with no vault and this stamp
+    # is an account that was reset, never a new one. Phone admission relies on it.
+    (
+        "environment_enrolled_at",
+        text(
+            "UPDATE vault_keys SET environment_enrolled_at = COALESCE(environment_enrolled_at, NOW()) "
+            "WHERE user_id=:user_id"
+        ),
+    ),
+)
+
+
+def clear_attached_account_rows(conn: Any, user_id: str, results: dict[str, Any]) -> None:
+    """Remove every row a deletion would cascade away, in dependency order."""
+    params = {"user_id": user_id}
+    pending = [
+        (str(row["table_name"]), str(row["statement"]))
+        for row in conn.execute(_ATTACHED_ROWS_SQL).mappings().all()
+        if row["table_name"] not in RESET_RETAINED_TABLES
+    ]
+    while pending:
+        blocked: list[tuple[str, str]] = []
+        refusal: IntegrityError | None = None
+        for table_name, statement in pending:
+            try:
+                with conn.begin_nested():
+                    conn.execute(text(statement), params)
+            except IntegrityError as exc:
+                # A sibling still points here; it goes first on the next pass.
+                blocked.append((table_name, statement))
+                refusal = exc
+            else:
+                results[table_name] = True
+        if refusal is not None and len(blocked) == len(pending):
+            raise refusal
+        pending = blocked
+
+
+def blank_vault_row(
+    conn: Any,
+    user_id: str,
+    *,
+    table_exists: Callable[[Any, str], bool],
+    column_exists: Callable[[Any, str, str], bool],
+) -> None:
+    """Forget the old vault, leaving the row a person has before creating one."""
+    params = {"user_id": user_id}
+    if table_exists(conn, "vault_key_wrappers"):
+        conn.execute(text("DELETE FROM vault_key_wrappers WHERE user_id = :user_id"), params)
+    conn.execute(_BLANK_VAULT_SQL, params)
+    for column, statement in _OPTIONAL_VAULT_COLUMNS:
+        if column_exists(conn, "vault_keys", column):
+            conn.execute(statement, params)
+
+
+def assign_new_private_agent_identity(conn: Any, user_id: str) -> None:
+    """Give a reset owner an agent address that has never held data.
+
+    The default address is derived from the account id, which a reset keeps. The
+    old address is erased after commit, but a running agent or a failed purge
+    could still answer there, so the next agent never starts at it.
+    """
+    token = base64.b32encode(secrets.token_bytes(20)).decode("ascii").lower()
+    conn.execute(
+        text(
+            "INSERT INTO personal_agent_registry (user_id, hushh_id, status) "
+            "VALUES (:user_id, :hushh_id, 'unprovisioned')"
+        ),
+        {"user_id": user_id, "hushh_id": f"ha1_{token}"},
+    )
