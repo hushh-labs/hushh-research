@@ -47,7 +47,8 @@ export function VaultSharedLoginsSection() {
           <h3 className="px-1 text-[13px] font-semibold text-muted-foreground">Shared with you</h3>
           {received.map((share) => (
             <SharedLoginCard key={share.share_id} shareId={share.share_id} label={share.label_hint || "Shared login"}
-              expiresAt={share.expires_at ?? ""} senderIsViewer={false} fromName={names[share.owner_user_id] ?? null} />
+              expiresAt={share.expires_at ?? ""} senderIsViewer={false} fromName={names[share.owner_user_id] ?? null}
+              initialShare={share} />
           ))}
         </div>
       ) : null}
@@ -56,7 +57,7 @@ export function VaultSharedLoginsSection() {
           <h3 className="px-1 text-[13px] font-semibold text-muted-foreground">Sent by you</h3>
           {sent.map((share) => (
             <SharedLoginCard key={share.share_id} shareId={share.share_id} label={share.label_hint || "Shared login"}
-              expiresAt={share.expires_at ?? ""} senderIsViewer />
+              expiresAt={share.expires_at ?? ""} senderIsViewer initialShare={share} />
           ))}
         </div>
       ) : null}

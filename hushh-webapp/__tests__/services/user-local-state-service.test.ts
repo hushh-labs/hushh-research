@@ -148,14 +148,15 @@ describe("UserLocalStateService", () => {
   it("leaves no login chat card data in browser storage after sign-out", async () => {
     const { cardMemory } = await import("@/lib/secrets/login-card-memory");
     cardMemory("uid-1", "offer-save").write({ state: "saved", secretId: "sec_00000000000000a1", revision: 3 });
-    cardMemory("uid-1", "offer-send").write({ state: "sent", shareId: "lsh_1", recipientName: "Ana", loginId: "sec_00000000000000a1", expiresAt: "", notified: true });
+    cardMemory("uid-1", "offer-send").write({ state: "sent", shareId: "lsh_1", recipientId: "uid-ana", loginId: "sec_00000000000000a1", expiresAt: "", notified: true });
+    window.localStorage.setItem("hussh:vault-login-card:uid-1:legacy-offer", JSON.stringify({ state: "saved" }));
     cardMemory("uid-2", "offer-save").write({ state: "saved", secretId: "sec_00000000000000a2", revision: 1 });
 
     await UserLocalStateService.clearForUser("uid-1");
 
-    const left = Object.keys(window.localStorage).filter((key) => key.startsWith("hussh:vault-login-card:"));
-    expect(left).toEqual(["hussh:vault-login-card:uid-2:offer-save"]);
-    window.localStorage.removeItem("hussh:vault-login-card:uid-2:offer-save");
+    const left = Object.keys(window.localStorage).filter((key) => key.startsWith("hussh:vault-login-card"));
+    expect(left).toEqual(["hussh:vault-login-cards:uid-2"]);
+    window.localStorage.removeItem("hussh:vault-login-cards:uid-2");
   });
 
   it("forgets the remembered location grant and the sealed last-known fix", async () => {

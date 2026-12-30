@@ -27,6 +27,7 @@ import {
   UserRound,
 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { LOGIN_SHARE_TIMERS, LOGIN_SHARE_VISIBLE_SECONDS, timeLeftLabel } from "@/lib/secrets/login-share";
 
@@ -195,8 +196,8 @@ export function VaultLoginSaveView({
         <div className={cn(INSET, "flex min-h-14 items-center gap-3 px-3 py-2")}>
           <KeyRound aria-hidden className="size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-medium" data-testid="vault-login-saved-name">{state.name}</p>
-            <p className="truncate text-[13px] text-muted-foreground">{state.username === null ? "Password saved" : `${state.username || "No username"} · Password saved`}</p>
+            <p className="break-words text-[15px] font-medium" data-testid="vault-login-saved-name">{state.name}</p>
+            <p className="break-words text-[13px] text-muted-foreground">{state.username === null ? "Password saved" : `${state.username || "No username"} · Password saved`}</p>
           </div>
         </div>
         <ErrorLine message={state.error} />
@@ -273,8 +274,8 @@ export type VaultLoginShareViewState =
   | { kind: "loading" }
   | { kind: "no_logins" }
   | { kind: "compose"; busy: boolean; error: string | null }
-  | { kind: "sent"; recipientName: string; loginName: string; expiresAt: string; notified: boolean; busy: boolean; error: string | null }
-  | { kind: "revoked"; recipientName: string; loginName: string }
+  | { kind: "sent"; recipientName: string | null; loginName: string; expiresAt: string; notified: boolean; busy: boolean; error: string | null }
+  | { kind: "revoked"; recipientName: string | null; loginName: string }
   | { kind: "expired" };
 
 function untilLabel(expiresAt: string): string {
@@ -339,7 +340,7 @@ export function VaultLoginShareView({
   if (state.kind === "loading") {
     return (
       <CardShell testId="vault-login-share-card" icon={<Send className="size-5" />} title="Send a login"
-        subtitle="Getting your logins and connections ready…" />
+        subtitle="Getting your logins and connections ready" />
     );
   }
   if (state.kind === "no_logins") {
@@ -355,20 +356,20 @@ export function VaultLoginShareView({
     const expired = left === "Expired";
     return (
       <CardShell testId="vault-login-share-card" tone="success" icon={<Check className="size-5" />}
-        title={`Sent to ${state.recipientName}`}
+        title={state.recipientName ? `Sent to ${state.recipientName}` : "Login sent"}
         subtitle={expired ? "The time is up. It can no longer be opened." : "They can open it once, on their device only. Once open, it stays on screen for up to 60 seconds."}>
         <div className={cn(INSET, "flex min-h-14 items-center gap-3 px-3 py-2")}>
           <KeyRound aria-hidden className="size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-medium">{state.loginName}</p>
-            <p className="truncate text-[13px] text-muted-foreground" data-testid="vault-login-share-deadline">
+            <p className="break-words text-[15px] font-medium">{state.loginName}</p>
+            <p className="break-words text-[13px] text-muted-foreground" data-testid="vault-login-share-deadline">
               {expired ? "Expired" : `Can open until ${untilLabel(state.expiresAt)} · ${left}`}
             </p>
           </div>
         </div>
         {!state.notified ? (
           <p className="text-[13px] leading-[18px] text-muted-foreground">
-            The chat message to {state.recipientName} wasn&apos;t confirmed. They can still open it from Vault, under Shared with you.
+            {state.recipientName ? `The chat message to ${state.recipientName} wasn't confirmed.` : "The chat message wasn't confirmed."} They can still open it from Vault, under Shared with you.
           </p>
         ) : null}
         <ErrorLine message={state.error} />
@@ -385,7 +386,7 @@ export function VaultLoginShareView({
   if (state.kind === "revoked") {
     return (
       <CardShell testId="vault-login-share-card" icon={<Undo2 className="size-5" />} title="Taken back"
-        subtitle={`${state.recipientName} can no longer open ${state.loginName}.`} />
+        subtitle={state.recipientName ? `${state.recipientName} can no longer open ${state.loginName}.` : `${state.loginName} can no longer be opened.`} />
     );
   }
 
@@ -424,7 +425,7 @@ export function VaultLoginShareView({
                 <span className="min-w-0 flex-1">
                   <span className="block break-words text-[15px]">{item.name}</span>
                   {!item.ready ? (
-                    <span className="block truncate text-[12px] text-muted-foreground">Needs to unlock their vault once</span>
+                    <span className="block break-words text-[12px] text-muted-foreground">Needs to unlock their vault once</span>
                   ) : null}
                 </span>
                 {selected ? <Check aria-hidden className="size-5 shrink-0 text-[color:var(--app-accent)]" /> : null}
@@ -439,16 +440,30 @@ export function VaultLoginShareView({
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor={`${id}-login`} className={LABEL}>Login</label>
-        <select id={`${id}-login`} className={cn(FIELD, "appearance-none bg-[length:16px] pr-9")} value={selectedLoginId ?? ""}
-          disabled={state.busy} onChange={(event) => onSelectLogin(event.target.value)}
-          style={{ backgroundImage: "linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%)",
-            backgroundPosition: "calc(100% - 18px) 50%, calc(100% - 13px) 50%", backgroundSize: "5px 5px, 5px 5px", backgroundRepeat: "no-repeat" }}>
-          {!selectedLoginId ? <option value="" disabled>Choose a login</option> : null}
-          {logins.map((login) => (
-            <option key={login.id} value={login.id}>{login.username ? `${login.name} · ${login.username}` : login.name}</option>
-          ))}
-        </select>
+        <label id={`${id}-login-label`} htmlFor={`${id}-login`} className={LABEL}>Login</label>
+        <Select
+          value={selectedLoginId ?? ""}
+          disabled={state.busy}
+          onValueChange={onSelectLogin}
+        >
+          <SelectTrigger
+            id={`${id}-login`}
+            aria-labelledby={`${id}-login-label`}
+            className={cn(FIELD, "data-[size=default]:h-11 data-[size=default]:min-h-11 justify-between text-left")}
+          >
+            <SelectValue placeholder="Choose a login" />
+          </SelectTrigger>
+          <SelectContent searchable="auto" searchPlaceholder="Search logins">
+            {logins.map((login) => {
+              const label = login.username ? `${login.name} · ${login.username}` : login.name;
+              return (
+                <SelectItem key={login.id} value={login.id} textValue={label}>
+                  {label}
+                </SelectItem>
+              );
+            })}
+          </SelectContent>
+        </Select>
       </div>
 
       <fieldset className="space-y-1.5">

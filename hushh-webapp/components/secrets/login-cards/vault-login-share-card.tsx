@@ -18,11 +18,11 @@ import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { VaultLoginShareView, type VaultLoginShareViewState } from "./login-card-views";
 import { cardMemory, useLoginShareContext, useNow, useLatest } from "./use-login-share-context";
 
-/** What this device keeps: the outcome, the share and the login's record id. The login's name is read from Vault. */
+/** What this device keeps: the outcome, the share and opaque record ids — never names or credentials. */
 type Remembered = {
   state: "sent" | "revoked";
   shareId: string;
-  recipientName: string;
+  recipientId?: string;
   loginId: string;
   expiresAt: string;
   notified: boolean;
@@ -48,8 +48,10 @@ export function VaultLoginShareCard({ offerId, person, website, minutes: suggest
 }) {
   const { context, user } = useLoginShareContext();
   const logins = useWebsiteLogins();
-  const memory = useMemo(() => cardMemory<Remembered>(context?.userId, offerId), [context?.userId, offerId]);
+  const ownerUserId = context?.userId ?? user?.uid ?? null;
+  const memory = useMemo(() => cardMemory<Remembered>(ownerUserId, offerId), [ownerUserId, offerId]);
   const [remembered, setRemembered] = useState<Remembered | null>(null);
+  const [resolvedRecipientName, setResolvedRecipientName] = useState<string | null>(null);
   const [query, setQuery] = useState(person);
   const [people, setPeople] = useState<LoginShareRecipient[]>([]);
   const [waiting, setWaiting] = useState<LoginShareRecipient[]>([]);
@@ -70,8 +72,31 @@ export function VaultLoginShareCard({ offerId, person, website, minutes: suggest
     return () => { mounted.current = false; };
   }, [memory]);
 
-  // Search connections as the owner types; the first exact, ready match is picked for them.
   const hasContext = !!context;
+  const unlocked = hasContext && !logins.locked;
+
+  // Clear in-memory recipient display name as soon as Vault locks.
+  useEffect(() => {
+    if (!unlocked) setResolvedRecipientName(null);
+  }, [unlocked]);
+
+  // Resolve recipient display name from live unlocked connections when a sent/revoked card reloads.
+  const rememberedRecipientId = remembered?.recipientId ?? null;
+  useEffect(() => {
+    const current = contextRef.current;
+    if (!unlocked || !current || !rememberedRecipientId || resolvedRecipientName) return;
+    let cancelled = false;
+    findLoginShareRecipients(current, "")
+      .then((result) => {
+        if (cancelled || !mounted.current) return;
+        const match = [...result.ready, ...result.waiting].find((item) => item.userId === rememberedRecipientId);
+        if (match?.displayName) setResolvedRecipientName(match.displayName);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [unlocked, rememberedRecipientId, resolvedRecipientName, contextRef]);
+
+  // Search connections as the owner types; the first exact, ready match is picked for them.
   useEffect(() => {
     const current = contextRef.current;
     if (!hasContext || !current || remembered || !live) return;
@@ -117,10 +142,11 @@ export function VaultLoginShareCard({ offerId, person, website, minutes: suggest
     try {
       const result = await sendLoginShare(current, { login, recipient, minutes });
       if (!mounted.current) return;
+      setResolvedRecipientName(result.recipientName || recipient.displayName || null);
       remember({
         state: "sent",
         shareId: result.share.share_id,
-        recipientName: result.recipientName,
+        recipientId: recipient.userId,
         loginId: login.id,
         expiresAt: result.share.expires_at ?? "",
         notified: result.notified,
@@ -148,14 +174,15 @@ export function VaultLoginShareCard({ offerId, person, website, minutes: suggest
     }
   };
 
-  const sentLogin = remembered ? logins.items.find((item) => item.id === remembered.loginId) : undefined;
+  const sentLogin = unlocked && remembered ? logins.items.find((item) => item.id === remembered.loginId) : undefined;
   const loginName = sentLogin?.label ?? website;
+  const displayRecipientName = unlocked ? resolvedRecipientName : null;
   let state: VaultLoginShareViewState;
   if (remembered?.state === "sent") {
-    state = { kind: "sent", recipientName: remembered.recipientName, loginName,
+    state = { kind: "sent", recipientName: displayRecipientName, loginName,
       expiresAt: remembered.expiresAt, notified: remembered.notified, busy, error };
   } else if (remembered?.state === "revoked") {
-    state = { kind: "revoked", recipientName: remembered.recipientName, loginName };
+    state = { kind: "revoked", recipientName: displayRecipientName, loginName };
   } else if (!live) {
     state = { kind: "expired" };
   } else if (!context || logins.locked) {

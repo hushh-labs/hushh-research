@@ -103,4 +103,27 @@ describe("VaultLoginSaveCard", () => {
     expect(await screen.findByText(/changed in Vault after it was saved here/)).toBeTruthy();
     expect(fixture.remove).not.toHaveBeenCalled();
   });
+
+  it("clears username, password and editingInput from memory when Vault locks mid-edit", async () => {
+    rememberSaved(2);
+    const { rerender } = render(<VaultLoginSaveCard offerId="offer-1" website="netflix.com" live />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /edit/i }));
+    const userField = (await screen.findByLabelText("Username or email")) as HTMLInputElement;
+    const passField = screen.getByLabelText("Password") as HTMLInputElement;
+    expect(userField.value).toBe("manish@example.com");
+    expect(passField.value).toBe("old-pass");
+
+    fixture.locked = true;
+    rerender(<VaultLoginSaveCard offerId="offer-1" website="netflix.com" live />);
+    expect(screen.queryByLabelText("Username or email")).toBeNull();
+    expect(screen.getByText("Password saved")).toBeTruthy();
+
+    fixture.locked = false;
+    rerender(<VaultLoginSaveCard offerId="offer-1" website="netflix.com" live />);
+    // Must stay out of edit mode after lock/unlock rather than retaining editingInput in state.
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+    expect(screen.getByTestId("vault-login-saved-name").className).toContain("break-words");
+    expect(screen.getByTestId("vault-login-saved-name").className).not.toContain("truncate");
+  });
 });

@@ -53,8 +53,25 @@ export function VaultLoginSaveCard({ offerId, website: suggested, live }: {
   }, [memory]);
   // Nothing typed survives a lock, a hidden app or leaving the card.
   useEffect(() => {
-    if (model.locked) { setPassword(""); setShown(false); setDetails(null); }
+    if (model.locked) {
+      setUsername("");
+      setPassword("");
+      setShown(false);
+      setEditing(null);
+      setEditingInput(null);
+      setDetails(null);
+    }
   }, [model.locked]);
+  useEffect(() => {
+    return () => {
+      setUsername("");
+      setPassword("");
+      setShown(false);
+      setEditing(null);
+      setEditingInput(null);
+      setDetails(null);
+    };
+  }, []);
 
   // Name and username are read from the unlocked Vault, never from device storage.
   const savedId = remembered?.state === "saved" ? remembered.secretId : "";

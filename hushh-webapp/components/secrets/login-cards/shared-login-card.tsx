@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { LOGIN_SHARE_VISIBLE_SECONDS, type SharedLoginFields } from "@/lib/secrets/login-share";
+import type { SecretShareRecord } from "@/lib/services/information-exchange-service";
 import {
   listReceivedLoginShares,
   listSentLoginShares,
@@ -17,18 +18,31 @@ import { cardMemory, useLoginShareContext, useNow, useLatest } from "./use-login
 
 type SenderStatus = "active" | "opened" | "revoked" | "expired";
 
+function deriveSenderStatus(share: SecretShareRecord): SenderStatus {
+  const opened = (share.views_left ?? Math.max(0, share.max_views - share.view_count)) <= 0;
+  return share.status === "revoked" || share.status === "wiped"
+    ? "revoked"
+    : share.status === "expired"
+      ? "expired"
+      : opened
+        ? "opened"
+        : "active";
+}
+
 /**
  * A login someone sent, as the recipient sees it (open once, then 60 seconds)
  * or as the sender sees their own message (status and Take it back). The
  * opened login lives only in this component's memory and is dropped on hide,
  * timeout, leaving the screen or locking the vault.
  */
-export function SharedLoginCard({ shareId, label, expiresAt, senderIsViewer, fromName }: {
+export function SharedLoginCard({ shareId, label, expiresAt, senderIsViewer, fromName, initialShare }: {
   shareId: string;
   label: string;
   expiresAt: string;
   senderIsViewer: boolean;
   fromName?: string | null;
+  /** Supplied by parent lists that already fetched the share record, avoiding N+1 list calls. */
+  initialShare?: SecretShareRecord;
 }) {
   const { context, user } = useLoginShareContext();
   const now = useNow(senderIsViewer ? 30_000 : 15_000);
@@ -38,9 +52,17 @@ export function SharedLoginCard({ shareId, label, expiresAt, senderIsViewer, fro
   const [passwordShown, setPasswordShown] = useState(false);
   const [copied, setCopied] = useState<"username" | "password" | null>(null);
   const [opening, setOpening] = useState(false);
-  const [closed, setClosed] = useState(false);
-  const [gone, setGone] = useState<string | null>(null);
-  const [senderStatus, setSenderStatus] = useState<SenderStatus>("active");
+  const [closed, setClosed] = useState(() => {
+    if (!initialShare || senderIsViewer) return false;
+    return (initialShare.views_left ?? Math.max(0, initialShare.max_views - initialShare.view_count)) <= 0;
+  });
+  const [gone, setGone] = useState<string | null>(() => {
+    if (!initialShare || senderIsViewer) return null;
+    return initialShare.status === "revoked" || initialShare.status === "wiped" ? "They took this login back." : null;
+  });
+  const [senderStatus, setSenderStatus] = useState<SenderStatus>(() =>
+    initialShare && senderIsViewer ? deriveSenderStatus(initialShare) : "active",
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
@@ -58,6 +80,13 @@ export function SharedLoginCard({ shareId, label, expiresAt, senderIsViewer, fro
     const current = contextRef.current;
     if (!hasContext || !current) return;
     if (!senderIsViewer && memory.read()?.closed) { setClosed(true); return; }
+    if (initialShare) {
+      const opened = (initialShare.views_left ?? Math.max(0, initialShare.max_views - initialShare.view_count)) <= 0;
+      if (senderIsViewer) setSenderStatus(deriveSenderStatus(initialShare));
+      else if (initialShare.status === "revoked" || initialShare.status === "wiped") setGone("They took this login back.");
+      else if (opened) setClosed(true);
+      return;
+    }
     let cancelled = false;
     const load = senderIsViewer ? listSentLoginShares(current) : listReceivedLoginShares(current);
     load.then((shares) => {
@@ -66,8 +95,7 @@ export function SharedLoginCard({ shareId, label, expiresAt, senderIsViewer, fro
       if (!share) return;
       const opened = (share.views_left ?? Math.max(0, share.max_views - share.view_count)) <= 0;
       if (senderIsViewer) {
-        setSenderStatus(share.status === "revoked" || share.status === "wiped" ? "revoked"
-          : share.status === "expired" ? "expired" : opened ? "opened" : "active");
+        setSenderStatus(deriveSenderStatus(share));
       } else if (share.status === "revoked" || share.status === "wiped") {
         setGone("They took this login back.");
       } else if (opened) {
@@ -75,7 +103,7 @@ export function SharedLoginCard({ shareId, label, expiresAt, senderIsViewer, fro
       }
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [hasContext, senderIsViewer, shareId, memory, contextRef]);
+  }, [hasContext, senderIsViewer, shareId, memory, contextRef, initialShare]);
 
   const hide = () => {
     setFields(null);
