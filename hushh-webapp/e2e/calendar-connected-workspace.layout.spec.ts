@@ -642,6 +642,58 @@ test("Booking link durations stay in one row and page without changing the selec
   }
 });
 
+test("Booking link durations glide on paging and scroll independently of the Calendar tab", async ({ page, browserName }) => {
+  const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true);
+  const tab = page.getByRole("tab", { name: "Invitations", exact: true });
+  await tab.click();
+  await page.getByRole("button", { name: "Booking links", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New booking link" });
+  const group = dialog.getByRole("group", { name: "Duration" });
+  const rail = group.locator("div[data-swipe-views-horizontal-scroll] > div[data-swipe-views-horizontal-scroll]");
+  const shorter = group.getByRole("button", { name: "Shorter durations" });
+  const longer = group.getByRole("button", { name: "Longer durations" });
+  await expect(rail).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  // Sample the browser's scroll position without driving its motion.
+  await rail.evaluate(row => {
+    row.addEventListener("scroll", () => {
+      if (row.scrollLeft > 1 && row.scrollLeft < row.clientWidth - 1) row.dataset.glided = "true";
+    }, { passive: true });
+  });
+  await longer.click();
+  await expect(rail).toHaveAttribute("data-glided", "true");
+  await expect.poll(() => rail.evaluate(row => Math.abs(row.clientWidth - row.scrollLeft))).toBeLessThan(2);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await shorter.click();
+  await expect(shorter).toBeDisabled();
+  if (browserName === "chromium") {
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      const rect = (await rail.boundingBox())!;
+      const point = (progress: number) => [{ x: rect.x + rect.width * (.9 - .8 * progress), y: rect.y + rect.height / 2 }];
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(0) });
+      for (let step = 1; step <= 8; step++) {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(step / 8) });
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } finally {
+      await cdp.detach();
+    }
+  } else {
+    await rail.hover();
+    await page.mouse.wheel(185, 0);
+  }
+  await expect(shorter).toBeEnabled();
+  await expect(group.getByRole("radio", { name: "30 min" })).toBeChecked();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  expect(errors).toEqual([]);
+  expect(unexpectedRequests).toEqual([]);
+});
+
 test("invitation titles retain source spacing and wrap within the card", async ({ page }) => {
   const { errors, unexpectedRequests } = await openFixture(page, 390, false, "long", false, true);
   await page.getByRole("tab", { name: "Invitations", exact: true }).click();
