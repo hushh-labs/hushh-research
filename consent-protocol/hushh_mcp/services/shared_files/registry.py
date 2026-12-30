@@ -196,12 +196,14 @@ async def settle_write(
         )
 
 
-async def fence(owner: str) -> dict[str, Any] | None:
+async def fence(owner: str, *, library_id: str | None = None) -> dict[str, Any] | None:
     pool = await get_pool()
     row = await pool.fetchrow(
         """UPDATE shared_files_storage SET state=CASE WHEN state='erased' THEN state ELSE 'erasing' END,
-             updated_at=now() WHERE user_id=$1 RETURNING *""",
+             updated_at=now()
+           WHERE user_id=$1 AND ($2::uuid IS NULL OR library_id=$2::uuid) RETURNING *""",
         owner,
+        library_id,
     )
     if not row:
         return None

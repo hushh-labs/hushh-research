@@ -37,7 +37,7 @@ from hushh_mcp.services.calendar_attendance_confirmation import (
 )
 from hushh_mcp.services.calendar_decline_comment import clean_decline_reason, patch_with_comment
 from hushh_mcp.services.calendar_holds import CalendarHoldService, hold_hours, holds_enabled
-from hushh_mcp.services.calendar_invitations import own_attendee
+from hushh_mcp.services.calendar_invitations import can_reply, own_attendee
 from hushh_mcp.services.gmail_delivery_service import get_gmail_delivery_service
 from hushh_mcp.services.google_calendar_service import (
     GoogleCalendarService,
@@ -60,14 +60,15 @@ def _error(message: str, status: int = 422, reason: str = "calendar_invalid_requ
     return GoogleConnectionError(message, status_code=status, reason_code=reason)
 
 
-def _require_unanswered_invitation(
-    response_status: str | None, review_kind: AttendanceReviewKind, mail_only_retry: bool
-) -> None:
-    if (
-        review_kind != "legacy_owner"
-        and not mail_only_retry
-        and response_status in {"accepted", "declined"}
-    ):
+def _require_reply(current: str | None, requested: str, *, mail_only_retry: bool = False) -> None:
+    if mail_only_retry:
+        if current != "declined" or requested != "declined":
+            raise _error(
+                "This invitation is no longer declined. Review it again before sending Mail.",
+                409,
+            )
+        return
+    if not can_reply(current, requested):
         raise _error(
             "You already responded to this invitation.",
             409,
@@ -1451,10 +1452,9 @@ class CalendarScheduleService:
     ):
         """Answer one invitation on the owner's own calendar: no email, no hold, no stored review.
 
-        The Calendar write is the whole of it. The invitation is read again, one already answered
-        is refused, an accept is checked on every connected calendar and a clash is refused until
-        the owner has said they accept it, and the change is sent with the event's etag so an
-        invitation that moved is refused. The answer is read back before it is reported.
+        The provider's current answer determines what can be sent. Older clients may still
+        pass allow_change, which never grants an override. A conditional write protects the
+        checked invitation while the owner reviews conflicts.
         """
         if response_status not in {"accepted", "declined", "tentative"}:
             raise _error("Choose a valid invitation response.")
@@ -1464,9 +1464,7 @@ class CalendarScheduleService:
         )
         require_review_account_email(expected_account_email, email)
         own = own_attendee(event, email, raw=True) or {}
-        # A meeting the owner opens can have its answer changed; an invitation queue cannot.
-        if not allow_change:
-            _require_unanswered_invitation(own.get("responseStatus"), "rsvp", False)
+        _require_reply(own.get("responseStatus"), response_status)
         if response_status == "accepted" and not accept_conflicts:
             checked = await self._invitation_availability(
                 user_id=user_id,
@@ -1489,12 +1487,6 @@ class CalendarScheduleService:
             "calendar_error": None,
             "email_error": None,
         }
-        if own.get("responseStatus") == response_status and (
-            not comment or own.get("comment") == comment
-        ):
-            # Already the owner's answer. Sending it again would email the organizer a second time.
-            result["calendar"] = response_status
-            return result
         try:
             response = await self.calendar._request(
                 user_id=user_id,
@@ -1511,14 +1503,7 @@ class CalendarScheduleService:
             result["calendar"] = "unknown" if exc.status_code in (409, 502, 503, 504) else "failed"
             result["calendar_error"] = str(exc)
             return result
-        mine = next(
-            (
-                item
-                for item in response.get("attendees", [])
-                if str(item.get("email") or "").casefold() == email.casefold()
-            ),
-            {},
-        )
+        mine = own_attendee(response, email, raw=True) or {}
         if mine.get("responseStatus") != response_status or (
             comment and mine.get("comment") != comment
         ):
@@ -1587,8 +1572,7 @@ class CalendarScheduleService:
         signature: str = "",
         allow_change: bool = False,
     ):
-        # Changing an earlier answer is for a calendar-only reply on a meeting the owner opened.
-        allow_change = allow_change and review_kind == "rsvp"
+        # Older clients still send allow_change. Only the live invitation grants a reply.
         if hold and not (
             offer_times and exact_time and response_status == "declined" and not mail_only_retry
         ):
@@ -1619,13 +1603,7 @@ class CalendarScheduleService:
         )
         require_review_account_email(expected_account_email, email)
         current_status = (own_attendee(event, email, raw=True) or {}).get("responseStatus")
-        if not allow_change:
-            _require_unanswered_invitation(current_status, review_kind, mail_only_retry)
-        if mail_only_retry and current_status != "declined":
-            raise _error(
-                "This invitation is no longer declined. Review it again before sending Mail.",
-                409,
-            )
+        _require_reply(current_status, response_status, mail_only_retry=mail_only_retry)
         conflicts, unchecked, availability = [], [], None
         if response_status == "accepted":
             checked = await self._invitation_availability(
@@ -1645,7 +1623,6 @@ class CalendarScheduleService:
             "account_id": getattr(self.calendar.connections, "account_id", "default"),
             "review_id": review_id,
             "review_kind": review_kind,
-            "allow_change": allow_change,
             "expires": (datetime.now(UTC) + timedelta(minutes=10)).timestamp(),
             "event_id": event_id,
             "calendar_id": calendar_id,
@@ -1902,17 +1879,15 @@ class CalendarScheduleService:
                 tuple(plan["binding"]),
                 plan.get("response_status", "declined"),
             )
-            attendee_email = patch["attendees"][0]["email"].casefold()
             attendee = own_attendee(current, email, raw=True) or {}
             mail_only_retry = bool(plan.get("mail_only_retry"))
-            if not plan.get("allow_change"):
-                _require_unanswered_invitation(
-                    attendee.get("responseStatus"), review_kind, mail_only_retry
-                )
+            target_status = plan.get("response_status", "declined")
+            _require_reply(
+                attendee.get("responseStatus"), target_status, mail_only_retry=mail_only_retry
+            )
             if current["etag"] != plan["etag"] or patch != plan["patch"]:
                 raise _error("The invitation changed. Review it again before confirming.", 409)
             await self.calendar._check_read_binding(user_id, tuple(plan["binding"]))
-            target_status = plan.get("response_status", "declined")
             if target_status == "accepted":
                 await recheck_accepted_invitation(self, user_id=user_id, plan=plan, event=current)
             if plan.get("proposed_time"):
@@ -1921,11 +1896,6 @@ class CalendarScheduleService:
                     raise _error("Included calendars changed. Review the proposed time again.", 409)
                 self.calendar._reject_new_conflicts(
                     planned=plan.get("conflicts", []), current=proposed["conflicts"]
-                )
-            if mail_only_retry and attendee.get("responseStatus") != "declined":
-                raise _error(
-                    "This invitation is no longer declined. Review it again before sending Mail.",
-                    409,
                 )
             if plan.get("hold") and not mail_only_retry:
                 # Reserve the time first: it is private and reversible. If it cannot be
@@ -1957,13 +1927,7 @@ class CalendarScheduleService:
                         409,
                         "calendar_hold_unavailable",
                     )
-            comment_changed = (
-                bool(plan.get("decline_reason"))
-                and attendee.get("comment", "") != plan["decline_reason"]
-            )
-            if not mail_only_retry and (
-                attendee.get("responseStatus") != target_status or comment_changed
-            ):
+            if not mail_only_retry:
                 patch_attempted = True
                 response = await self.calendar._request(
                     user_id=user_id,
@@ -1975,14 +1939,7 @@ class CalendarScheduleService:
                     payload=patch_with_comment(patch, plan.get("decline_reason")),
                     expected_binding=tuple(plan["binding"]),
                 )
-                own = next(
-                    (
-                        item
-                        for item in response.get("attendees", [])
-                        if str(item.get("email") or "").casefold() == attendee_email
-                    ),
-                    {},
-                )
+                own = own_attendee(response, email, raw=True) or {}
                 if own.get("responseStatus") != target_status:
                     result["calendar"] = "unknown"
                     raise _error(

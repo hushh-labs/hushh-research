@@ -34,6 +34,7 @@ async def _schema(pool):
             ADD COLUMN last_active_persona text DEFAULT 'investor',
             ADD COLUMN investor_marketplace_opt_in boolean DEFAULT false,
             ADD COLUMN created_at timestamptz, ADD COLUMN updated_at timestamptz;
+          ALTER TABLE vault_keys ADD COLUMN environment_enrolled_at timestamptz;
           ALTER TABLE vault_keys ADD COLUMN vault_key_hash text, ADD COLUMN primary_wrapper_id text,
             ADD COLUMN recovery_encrypted_vault_key text, ADD COLUMN recovery_salt text,
             ADD COLUMN recovery_iv text, ADD COLUMN first_login_at bigint,

@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hushh_mcp.services.calendar_invitation_review import digest, review_ref, sign_review
-from hushh_mcp.services.calendar_invitations import own_attendee
+from hushh_mcp.services.calendar_invitations import can_reply, own_attendee
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.pod_commit_log import PodLogConflict
 from hushh_mcp.services.pod_log_fold import fold_kinds
@@ -22,9 +22,6 @@ KIND = "calendar_invitation_response_v1"
 _HEX = r"^[a-f0-9]{64}$"
 _MAX_WINDOW = timedelta(days=93)
 _ACCOUNT = r"^(default|[a-f0-9]{32}|[A-Za-z0-9_-]{24})$"
-_ANSWERS = frozenset({"accepted", "declined", "tentative"})
-# Google's word for an invitation nobody has answered. As a request it is Undo.
-UNANSWERED = "needsAction"
 _CARD_SECONDS = 1800
 
 
@@ -153,35 +150,26 @@ def verify(batch, owner, binding, email):
             raise ReviewRefused(403)
 
 
-def _undoes(previous, item):
-    """The answer this request takes back, or None. Only one this same row really gave."""
-    if not previous or item.response != UNANSWERED or item.scope != previous["scope"]:
-        return None
-    if previous["status"] in _ANSWERS:
-        return previous["status"]
-    # An Undo that never reached Google can be tried again.
-    return previous.get("undoes") if previous["status"] == "failed" else None
+def _may_retry(previous, item):
+    return (
+        previous["status"] == "failed"
+        and not previous.get("undoes")
+        and previous["attempt"] + 1 == item.attempt
+    )
 
 
-def _may_follow(previous, item):
-    if previous["attempt"] + 1 != item.attempt:
-        return False
-    if item.response == UNANSWERED:
-        return bool(_undoes(previous, item))
-    return previous["status"] == "failed" and not previous.get("undoes")
-
-
-def _outcome(row, card):
-    """What the owner's app may know about one reply, and until when it can be taken back."""
+def _outcome(row):
+    """Preserve historical receipts without offering to withdraw a sent reply."""
     shown = {k: row[k] for k in ("status", "attempt", "response", "scope")}
     if row.get("undoes"):
         shown["undoes"] = row["undoes"]
-    if row["status"] in _ANSWERS or (row["status"] == "failed" and row.get("undoes")):
-        shown["undo_until"] = int(card.split(".")[0]) + _CARD_SECONDS
     return shown
 
 
 async def claim(log, owner, batch):
+    # An older card may still offer Undo. Reject the whole request before reserving any writes.
+    if any(item.response == "needsAction" for item in batch.items):
+        raise ReviewRefused()
     chat = digest(owner, batch.chat)
     for _ in range(4):
         (recent, results), seq = await ledger(log, owner)
@@ -192,12 +180,11 @@ async def claim(log, owner, batch):
             key = row_key(owner, batch, item.ref)
             previous = results.get(key, (None, None))[1]
             request = digest(key, item.response, item.scope)
-            if previous and not _may_follow(previous, item):
+            if previous and not _may_retry(previous, item):
                 known[item.ref] = previous
                 continue
-            if not previous and (item.attempt or item.response == UNANSWERED):
+            if not previous and item.attempt:
                 raise ReviewRefused()
-            undoes = _undoes(previous, item)
             pending[key] = {
                 "review": digest(owner, batch.chat, batch.card, batch.account_id),
                 "ref": item.ref,
@@ -206,7 +193,6 @@ async def claim(log, owner, batch):
                 "scope": item.scope,
                 "status": "unknown",
                 "response": item.response,
-                **({"undoes": undoes} if undoes else {}),
             }
         if not pending:
             return {}, known
@@ -230,19 +216,13 @@ async def claim(log, owner, batch):
     raise ReviewRefused(503)
 
 
-async def write_one(schedule, owner, binding, email, event, item, before_write, undoes=None):
-    """Re-read the exact subject. A master can only come from this occurrence.
-
-    ``undoes`` is the answer an Undo takes back. The reply itself changed the event, so an Undo
-    is held to that answer still being there instead of to the copy the owner reviewed.
-    """
+async def write_one(schedule, owner, binding, email, event, item, before_write):
+    """Check the reviewed answer on this occurrence and, only for a series, its master."""
     cal = schedule.calendar
-    expected = undoes or UNANSWERED
     if not event or not event.get("can_respond"):
         return "changed"
-    if not undoes and (
-        event["response_status"] != UNANSWERED or event.get("review_revision") != item.revision
-    ):
+    expected = event.get("response_status")
+    if not can_reply(expected, item.response) or event.get("review_revision") != item.revision:
         return "changed"
     if item.response == "accepted" and event.get("conflicts") and not item.acknowledge_conflicts:
         return "changed"
@@ -269,29 +249,26 @@ async def write_one(schedule, owner, binding, email, event, item, before_write, 
     live = await read(target)
     if (
         live.get("recurrence")
-        or (not undoes and live["etag"] != event.get("etag"))
+        or live["etag"] != event.get("etag")
         or live.get("recurringEventId") != event.get("recurring_event_id")
     ):
         return "changed"
     if item.scope == "series":
         target = live.get("recurringEventId")
-        if not target or not (undoes or event.get("series_available")):
+        if not target or not event.get("series_available"):
             return "changed"
         live = await read(target)
         if (
             not live.get("recurrence")
             or live.get("recurringEventId")
-            or (not undoes and digest(live["etag"]) != event.get("master_revision"))
+            or digest(live["etag"]) != event.get("master_revision")
         ):
             return "changed"
     patch = schedule.attendance_patch(
-        live, undoes or item.response, email, verified_series=item.scope == "series"
+        live, item.response, email, verified_series=item.scope == "series"
     )
-    note = "" if undoes else item.note.strip()
-    if undoes:
-        # The note went with the answer, so it goes when the answer does.
-        patch["attendees"][0] |= {"responseStatus": UNANSWERED, "comment": ""}
-    elif note:
+    note = item.note.strip()
+    if note:
         patch["attendees"][0]["comment"] = note
     try:
         async with asyncio.timeout(5):
@@ -316,7 +293,7 @@ async def write_one(schedule, owner, binding, email, event, item, before_write, 
             if exc.status_code not in (503, 504):
                 return "unknown"
         # The write may have landed. Read the exact target without the display cache.
-        # Only an unchanged, unanswered copy can offer an explicit conditional retry.
+        # Only an unchanged, answerable copy can offer an explicit conditional retry.
         async with asyncio.timeout(2):
             response = await cal._request(
                 user_id=owner,
@@ -366,8 +343,7 @@ async def execute(
                 or await schedule._read_binding(owner) != binding
             ):
                 raise ReviewRefused()
-            # An answered invitation carries no reference any more. Undo still has to find it.
-            current = {e.get("review_ref") or review_ref(e): e for e in snapshot["events"]}
+            current = {e["review_ref"]: e for e in snapshot["events"] if e.get("review_ref")}
         except (GoogleConnectionError, TimeoutError, ReviewRefused):
             current = None
 
@@ -398,7 +374,6 @@ async def execute(
                             current.get(item.ref),
                             item,
                             check,
-                            row.get("undoes"),
                         )
             except asyncio.CancelledError:
                 # The overall deadline can expire while waiting for a worker.
@@ -436,7 +411,7 @@ async def execute(
                 if i.ref not in known
             }
         )
-    return {"results": [{"ref": ref, **_outcome(row, batch.card)} for ref, row in known.items()]}
+    return {"results": [{"ref": ref, **_outcome(row)} for ref, row in known.items()]}
 
 
 async def restore_receipts(log, owner, window, events):
@@ -456,7 +431,7 @@ async def restore_receipts(log, owner, window, events):
                 and row["scope"] == "instance"
             ):
                 status = row["response"]
-            receipts.append({"ref": ref, **_outcome({**row, "status": status}, window.review_card)})
+            receipts.append({"ref": ref, **_outcome({**row, "status": status})})
     return receipts
 
 

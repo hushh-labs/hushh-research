@@ -42,6 +42,7 @@ from hushh_mcp.services.wiki_memory.contracts import (
     validate_iso_date,
     validate_page_id,
 )
+from hushh_mcp.services.wiki_memory.writer import strip_secret_spans
 
 logger = logging.getLogger(__name__)
 
@@ -290,7 +291,16 @@ async def execute_pod_wiki_tool(
                 limit=request["limit"],
                 folder=request.get("folder"),
             )
-            filtered = [dict(hit) for hit in hits if hit["page_id"] not in dead_pages]
+            filtered = []
+            for hit in hits:
+                if hit["page_id"] in dead_pages:
+                    continue
+                clean_hit = dict(hit)
+                if isinstance(clean_hit.get("title"), str):
+                    clean_hit["title"] = strip_secret_spans(clean_hit["title"])[0]
+                if isinstance(clean_hit.get("snippet"), str):
+                    clean_hit["snippet"] = strip_secret_spans(clean_hit["snippet"])[0]
+                filtered.append(clean_hit)
             if not filtered:
                 return _envelope("absent", query=request["query"], results=[])
             # Attach bounded non-tombstoned claims_preview for the top 2 hits so
@@ -304,7 +314,7 @@ async def execute_pod_wiki_tool(
                 live_claims = [
                     {
                         "claim_id": c["claim_id"],
-                        "statement": str(c.get("statement") or "")[:240],
+                        "statement": strip_secret_spans(str(c.get("statement") or ""))[0][:240],
                         "status": c["status"],
                         "observed_at": c.get("observed_at"),
                     }
@@ -328,11 +338,29 @@ async def execute_pod_wiki_tool(
                 ),
                 None,
             )
-            page = await library.read_page(
-                page_id,
-                revision=request.get("revision"),
-                require_settled=True,
-            )
+            try:
+                page = await library.read_page(
+                    page_id,
+                    revision=request.get("revision"),
+                    require_settled=True,
+                )
+            except WikiRefused as exc:
+                if exc.code == "WIKI_KEY_ERASED":
+                    return _envelope(
+                        "stale",
+                        page_id=page_id,
+                        revision=0,
+                        title="",
+                        folder="",
+                        status_as_of="",
+                        tldr="",
+                        body="[page removed by owner request]",
+                        claims=[],
+                        links=[],
+                        source_ids=[],
+                        **({"tombstone_id": page_tb["tombstone_id"]} if page_tb else {}),
+                    )
+                raise
             dead_claims = {tb["target_id"] for tb in tombstones if tb["target_kind"] == "claim"}
             claims = page.get("claims", [])
             live_claims = [
@@ -351,11 +379,13 @@ async def execute_pod_wiki_tool(
             else:
                 status = "ok"
 
-            # Privacy fence: never send tombstoned claim text or tombstoned page
-            # prose back to the model after an owner Forget request.
-            visible_tldr = "" if page_tb is not None else page["tldr"]
+            # Privacy fence: never send tombstoned claim text, tombstoned page
+            # prose, or raw secret spans back to the model.
+            visible_tldr = "" if page_tb is not None else strip_secret_spans(str(page["tldr"]))[0]
             visible_body = (
-                "[page removed by owner request]" if page_tb is not None else page["body"]
+                "[page removed by owner request]"
+                if page_tb is not None
+                else strip_secret_spans(str(page["body"]))[0]
             )
             visible_claims: list[dict[str, Any]] = []
             for claim in claims:
@@ -381,12 +411,15 @@ async def execute_pod_wiki_tool(
                         }
                     )
                 else:
-                    visible_claims.append(claim)
+                    clean_claim = dict(claim)
+                    if isinstance(clean_claim.get("statement"), str):
+                        clean_claim["statement"] = strip_secret_spans(clean_claim["statement"])[0]
+                    visible_claims.append(clean_claim)
             return _envelope(
                 status,
                 page_id=page["page_id"],
                 revision=page["revision"],
-                title=page["title"],
+                title=strip_secret_spans(str(page["title"]))[0],
                 folder=page["folder"],
                 status_as_of=page["status_as_of"],
                 tldr=visible_tldr,
@@ -402,6 +435,11 @@ async def execute_pod_wiki_tool(
         )
         trace_status = str(traced.get("status") or "unavailable")
         rest = {k: v for k, v in traced.items() if k != "status"}
+        if isinstance(rest.get("claim"), dict):
+            claim_copy = dict(rest["claim"])
+            if isinstance(claim_copy.get("statement"), str):
+                claim_copy["statement"] = strip_secret_spans(claim_copy["statement"])[0]
+            rest["claim"] = claim_copy
         return _envelope(trace_status, **rest)
     except WikiRefused as exc:
         if exc.code == "WIKI_NOT_FOUND":
@@ -431,6 +469,7 @@ def wrap_wiki_hot_digest_text(
         return ""
     existing_match = _HOT_DIGEST_ENVELOPE_RE.match(stripped)
     inner = existing_match.group(1).strip() if existing_match else stripped
+    inner = strip_secret_spans(inner)[0]
     # Prevent embedded content from terminating the XML reference block early.
     inner = re.sub(
         r"</\s*personal_wiki_hot_digest",

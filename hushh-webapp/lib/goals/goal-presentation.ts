@@ -108,13 +108,13 @@ export const GOAL_VISUAL_TYPE_META: Record<GoalVisualType, GoalVisualTypeMeta> =
     defaultUnit: "",
     zoneId: null,
     goalKind: "general",
-    badgeClass: "bg-slate-500/15 text-slate-700 dark:bg-slate-400/20 dark:text-slate-300",
-    textClass: "text-slate-700 dark:text-slate-300",
-    barClass: "bg-slate-600 dark:bg-slate-400",
+    badgeClass: "bg-blue-700/12 text-blue-800 dark:bg-blue-400/20 dark:text-blue-200",
+    textClass: "text-blue-800 dark:text-blue-300",
+    barClass: "bg-blue-700 dark:bg-blue-400",
     tileActiveClass:
-      "border-slate-500/70 bg-slate-500/10 text-slate-800 dark:border-slate-400/70 dark:bg-slate-400/15 dark:text-slate-200",
+      "border-blue-700/70 bg-blue-500/10 text-foreground dark:border-blue-400/70 dark:bg-blue-400/15 dark:text-foreground",
     panelClass:
-      "border-slate-500/25 bg-slate-100/70 dark:border-slate-400/25 dark:bg-slate-500/10",
+      "border-blue-700/20 bg-blue-50/60 dark:border-blue-400/25 dark:bg-blue-500/10",
   },
 };
 
@@ -252,22 +252,35 @@ export function resolveGoalMetrics(
   const rawTarget = typeof goal.targetValue === "number" && Number.isFinite(goal.targetValue) && goal.targetValue > 0
     ? goal.targetValue
     : null;
-  const unit = (truth.latestProgressUnit ?? goal.measureUnit ?? "").trim();
+  const goalUnit = (goal.measureUnit ?? "").trim();
+  const entryUnit = (truth.latestProgressUnit ?? "").trim();
+  const entryUnitMatchesGoal =
+    !goalUnit || !entryUnit || goalUnit.toLowerCase() === entryUnit.toLowerCase();
+  const unit = goalUnit || entryUnit;
 
   if (rawTarget !== null) {
     const currency = isSupportedCurrency(unit)
       ? (unit.toUpperCase() as SupportedCurrency)
       : null;
     const isCurrency = currency !== null;
-    const current = Math.max(0, truth.latestProgressValue ?? goal.baselineValue ?? 0);
+    const latestCompatibleValue = entryUnitMatchesGoal ? truth.latestProgressValue : null;
+    const current = Math.max(0, latestCompatibleValue ?? goal.baselineValue ?? 0);
     const remaining = Math.max(0, rawTarget - current);
     const ratio = goal.status === "completed" ? 1 : Math.max(0, Math.min(1, current / rawTarget));
     const pct = Math.round(ratio * 100);
-    const metricLabel = currency
-      ? `${formatGoalCurrency(current, currency)} of ${formatGoalCurrency(rawTarget, currency)}`
+    const targetLabel = currency
+      ? formatGoalCurrency(rawTarget, currency)
       : unit
-        ? `${formatGoalValue(current)} of ${formatGoalValue(rawTarget, unit)}`
-        : `${formatGoalValue(current)} of ${formatGoalValue(rawTarget)}`;
+        ? formatGoalValue(rawTarget, unit)
+        : formatGoalValue(rawTarget);
+    const metricLabel =
+      goal.status === "completed"
+        ? `Goal completed · Target ${targetLabel}`
+        : currency
+          ? `${formatGoalCurrency(current, currency)} of ${targetLabel}`
+          : unit
+            ? `${formatGoalValue(current)} of ${targetLabel}`
+            : `${formatGoalValue(current)} of ${targetLabel}`;
     const remainingLabel = currency
       ? formatGoalCurrency(remaining, currency)
       : formatGoalValue(remaining, unit);

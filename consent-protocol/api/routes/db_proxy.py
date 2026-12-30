@@ -110,6 +110,13 @@ def _check_client_version_or_raise(http_request: Request) -> None:
         )
 
 
+def _account_reset_since_read() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={"error": "Your account was reset.", "code": "ACCOUNT_RESET_SINCE_READ"},
+    )
+
+
 def _raise_database_http_exception(exc: Exception) -> None:
     if exc.__class__.__name__ == "DatabaseUnavailableError":
         status_code = getattr(exc, "status_code", 503)
@@ -255,6 +262,9 @@ class VaultBootstrapStateResponse(BaseModel):
     # mandate. None means "unknown" (e.g. shadow lookup failed); the client then
     # falls back to its own identity read rather than treating it as unverified.
     phoneVerified: bool | None = None
+    # True once this account has opened a vault here. A reset keeps it, so a
+    # person starting over creates a new vault without verifying a phone again.
+    phoneMandateExempt: bool = False
 
 
 class VaultPreStateUpdateRequest(BaseModel):
@@ -284,6 +294,8 @@ class VaultPreStateUpdateRequest(BaseModel):
     # Callback settlement must match the durable external attempt as well as
     # the observed revision, so an old callback cannot settle a replacement.
     expectedOnboardingCallbackAttemptId: str | None = Field(default=None, max_length=96)
+    # The setup revision this device last read. Refused only after a newer reset.
+    expectedSetupStateUpdatedAt: int | None = None
 
 
 class VaultGetRequest(BaseModel):
@@ -535,6 +547,7 @@ async def vault_bootstrap_state(
             onboardingCallbackState=state.get("onboardingCallbackState"),
             onboardingCallbackAttemptId=state.get("onboardingCallbackAttemptId"),
             onboardingJourneyUpdatedAt=state.get("onboardingJourneyUpdatedAt"),
+            phoneMandateExempt=state.get("phoneMandateExempt") is True,
             phoneVerified=phone_verified,
         )
     except ValueError as exc:
@@ -597,6 +610,7 @@ async def vault_pre_vault_state(
             expected_onboarding_callback_attempt_id=request.expectedOnboardingCallbackAttemptId,
             initial_contacts_source=request.initialContactsSource,
             initial_contacts_welcome_acknowledged=request.initialContactsWelcomeAcknowledged,
+            expected_setup_state_updated_at=request.expectedSetupStateUpdatedAt,
         )
         has_vault = await service.check_vault_exists(user_id, ensure_entry=False)
 
@@ -628,8 +642,11 @@ async def vault_pre_vault_state(
             onboardingCallbackState=state.get("onboardingCallbackState"),
             onboardingCallbackAttemptId=state.get("onboardingCallbackAttemptId"),
             onboardingJourneyUpdatedAt=state.get("onboardingJourneyUpdatedAt"),
+            phoneMandateExempt=state.get("phoneMandateExempt") is True,
         )
     except ValueError as exc:
+        if str(exc) == "account reset since read":
+            raise _account_reset_since_read()
         if str(exc) == "stale onboarding journey":
             raise HTTPException(
                 status_code=409,
@@ -726,6 +743,8 @@ async def vault_setup(
 
     except ValueError as e:
         message = str(e)
+        if message == "account reset since read":
+            raise _account_reset_since_read()
         if "Active vault already exists" in message:
             raise HTTPException(
                 status_code=409,

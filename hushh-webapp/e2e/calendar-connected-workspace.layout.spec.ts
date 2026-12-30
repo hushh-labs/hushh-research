@@ -573,13 +573,13 @@ for (const width of [320, 375, 390, 1440]) {
     const state = accepted.getByText("Accepted", { exact: true });
     await expect(state).toHaveCSS("color", "rgb(8, 115, 77)");
     await expect(page.getByRole("button", { name: "View in Schedule" })).toHaveCount(0);
-    const change = accepted.getByRole("button", { name: "Change", exact: true });
-    await expect(change).toHaveCSS("border-radius", "9px");
-    const changeBox = (await change.boundingBox())!, stateBox = (await state.boundingBox())!;
-    expect(changeBox.x + changeBox.width).toBeLessThanOrEqual(stateBox.x);
-    expect(Math.abs(changeBox.y + changeBox.height / 2 - stateBox.y - stateBox.height / 2)).toBeLessThanOrEqual(1);
-    await change.click();
+    await expect(accepted.getByRole("button", { name: "Change", exact: true })).toHaveCount(0);
+    await accepted.getByRole("button", { name: "QA Product Sync", exact: true }).click();
     await expect(detail).toBeVisible();
+    await expect(detail.locator("[data-meeting-day]")).toHaveAttribute("data-meeting-day", "14");
+    await expect(detail.locator('[role="radio"]:enabled')).toHaveCount(0);
+    await expect(detail.getByRole("button", { name: "Decline invitation" })).toHaveCount(0);
+    expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(1);
     expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
   });
 }
@@ -733,25 +733,28 @@ for (const width of [390, 820, 1200]) {
         await expect(page.locator('[role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"]').first())
           .toHaveCSS("color", dark ? "rgb(145, 201, 255)" : "rgb(7, 85, 168)");
         await expect(banner.locator("h2")).toHaveCSS("font-size", "16px");
-        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(248, 250, 255)" : "rgb(23, 48, 66)");
+        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(248, 248, 251)" : "rgb(28, 35, 47)");
+        await expect(heroBanner.locator(":scope > div")).toHaveCSS("background-color", dark ? "rgb(27, 52, 43)" : "rgb(222, 244, 228)");
         await expect(banner.locator("p")).toHaveCSS("font-size", "14px");
         for (const line of ["h2", "p"]) await expect(banner.locator(line)).toHaveCSS("font-family", /Jakarta|Google Sans|sans-serif/i);
         const canvas = await page.locator("body").evaluate(body => getComputedStyle(body).backgroundColor);
         await expect(page.locator("[data-app-top-bar]")).toHaveCSS("background-color", canvas);
         await expect(page.locator("[data-app-shell-root]")).toHaveCSS("background-color", canvas);
         expect((await heroBanner.boundingBox())!.width).toBeLessThanOrEqual(880);
-        const artwork = heroBanner.locator('svg[viewBox="0 0 300 144"]');
+        const artwork = heroBanner.locator('svg[viewBox="0 0 360 200"]');
         await expect(artwork).toBeVisible();
         await expect(artwork).toHaveCSS("pointer-events", "none");
         await expect(heroBanner.locator("img, image")).toHaveCount(0);
-        // Read both edges in one frame while the tab is sliding into place.
-        const overlap = await heroBanner.evaluate(element => {
-          const art = element.querySelector('svg[viewBox="0 0 300 144"]')!.parentElement!;
-          const text = element.querySelector("[data-calendar-summary]")!;
-          return art.getBoundingClientRect().right - text.getBoundingClientRect().left;
+        // Measure in a single frame while the tab slides into place.
+        const gaps = await artwork.evaluate(svg => {
+          const banner = svg.closest("[data-calendar-hero-banner]")!;
+          const frame = banner.getBoundingClientRect();
+          const art = svg.getBoundingClientRect();
+          const text = banner.querySelector("[data-calendar-summary]")!.getBoundingClientRect();
+          return [art.left - frame.left, art.top - frame.top, frame.bottom - art.bottom, text.left - art.right];
         });
-        expect(overlap).toBeLessThanOrEqual(2);
-        await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`harbor-${tab}-${width}-${dark}.png`) });
+        expect(Math.min(...gaps), "Full drawing fits beside the summary").toBeGreaterThan(0);
+        await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`banner-${tab}-${width}-${dark}.png`) });
         if (tab !== "Schedule") continue;
         const hero = (await heroBanner.boundingBox())!;
         const selected = (await page.locator("button[data-date][aria-pressed=true]").boundingBox())!;
@@ -770,6 +773,15 @@ for (const width of [390, 820, 1200]) {
         await expect(dialog).toHaveCount(1);
         await expect(brief).toHaveAttribute("aria-expanded", "true");
         await expect(dialog.getByLabel("Meeting brief")).toBeVisible();
+        await expect(dialog.locator("[data-meeting-day]")).toHaveAttribute("data-meeting-day", "14");
+        const deeper = dialog.getByRole("button", { name: "Ask One for deeper brief" });
+        await deeper.scrollIntoViewIfNeeded();
+        const offset = await deeper.evaluate(button => {
+          const frame = button.closest('[role="dialog"]')!.getBoundingClientRect();
+          const action = button.getBoundingClientRect();
+          return Math.abs(action.x + action.width / 2 - frame.x - frame.width / 2);
+        });
+        expect(offset).toBeLessThanOrEqual(2);
         await expect(dialog.getByRole("button", { name: /connect|allow access/i })).toHaveCount(0);
         await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath(`brief-${width}-${dark}.png`) });
         await brief.click();
@@ -1010,7 +1022,8 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
     expect(confirmed()).toBe(0);
     await no.click();
     await expect(no).toHaveAttribute("aria-checked", "true");
-    await expect(no).toBeEnabled();
+    await expect(panel.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    await expect(going.locator('[role="radio"]:enabled')).toHaveCount(0);
     expect(confirmed()).toBe(1);
     // The note to the organiser is offered under it and can be put away without sending.
     await expect(panel.getByLabel("Note to the organiser")).toBeVisible();
@@ -1208,6 +1221,43 @@ for (const width of [390, 1280]) {
       await details.getByRole("button", { name: "Close meeting details" }).click();
       await expect(details).toBeHidden();
     }
+    expect(errors).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test(`Team sync keeps a final Yes through a fresh Schedule read at ${width}px`, async ({ page }, testInfo) => {
+    const { errors, unexpectedRequests, calls } = await openFixture(page, width, false, "busy", false, true);
+    const open = () => page.getByRole("button", { name: /^QA Client Call 1,/ }).click();
+    const panel = page.getByRole("dialog");
+    const choice = (name: string) => panel.getByRole("radio", { name, exact: true });
+    await open();
+    await expect(panel.locator("[data-meeting-day]")).toHaveAttribute("data-meeting-day", "14");
+    await choice("Maybe").click();
+    await expect(choice("Maybe")).toBeDisabled();
+    await expect(choice("No")).toBeEnabled();
+    await choice("Yes").click();
+    await expect(panel.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    await expect(choice("Yes")).toBeChecked();
+    await expect(panel.locator('[role="radio"]:enabled')).toHaveCount(0);
+    await panel.getByRole("button", { name: "Not now" }).click();
+    const reads = () => calls.filter(c => c.path.endsWith("/board/day")).length;
+    const before = reads();
+    await panel.getByRole("button", { name: "Close meeting details" }).click();
+    await expect.poll(reads).toBeGreaterThan(before);
+    await open();
+    await expect(choice("Yes")).toBeChecked();
+    await expect(panel.locator('[role="radio"]:enabled')).toHaveCount(0);
+    await expect(panel.getByText(/^(Cancelled|Declined)$/)).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
+    for (const dark of [false, true]) {
+      await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
+      await panel.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `sync-${testInfo.project.name}-${width}-${dark}.png`) });
+    }
+    expect(calls.filter(c => c.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(2);
+    expect(calls.some(c => c.path.includes("/cancel") || c.path.endsWith("/attendance/workspace/confirm"))).toBe(false);
+    await expect(page.locator("select")).toHaveCount(0);
     expect(errors).toEqual([]);
     expect(unexpectedRequests).toEqual([]);
   });

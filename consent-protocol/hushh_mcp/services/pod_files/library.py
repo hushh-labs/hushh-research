@@ -41,6 +41,12 @@ class FilesLibrary:
             salt=None,
             info=b"hussh/pod-files/v1/" + owner.encode(),
         ).derive(key)
+        self._tombstone_key = HKDF(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=None,
+            info=b"hussh/pod-files/tombstones/v1/" + owner.encode(),
+        ).derive(key)
 
     def _seal(self, path: str, value: bytes, key: bytes | None = None) -> bytes:
         nonce = secrets.token_bytes(12)
@@ -77,6 +83,91 @@ class FilesLibrary:
     def _path(file_id: str) -> str:
         return f"entries/{identifier(file_id)}.bin"
 
+    def _tombstone_path(self, file_id: str) -> str:
+        """Opaque master-scoped path for durable erase-wins file tombstones (KGP Q8)."""
+        safe_id = identifier(file_id)
+        opaque = hmac.new(
+            self._tombstone_key,
+            f"file-tombstone:{self.owner}:{safe_id}".encode(),
+            hashlib.sha256,
+        ).hexdigest()[:32]
+        return f"tombstones/files/{opaque}.bin"
+
+    def _seal_tombstone(self, path: str, value: bytes) -> bytes:
+        nonce = secrets.token_bytes(12)
+        return nonce + AESGCM(self._tombstone_key).encrypt(
+            nonce, value, (self.owner + ":tombstone:" + path).encode()
+        )
+
+    def _open_tombstone(self, path: str, value: bytes) -> bytes:
+        try:
+            return AESGCM(self._tombstone_key).decrypt(
+                value[:12], value[12:], (self.owner + ":tombstone:" + path).encode()
+            )
+        except Exception as exc:
+            raise FilesRefused("FILES_INTEGRITY_FAILURE", 409) from exc
+
+    async def read_tombstone(self, file_id: str) -> dict[str, Any] | None:
+        """Return the durable erase-wins tombstone for ``file_id`` if permanently purged."""
+        safe_id = identifier(file_id)
+        path = self._tombstone_path(safe_id)
+        await self.check()
+        sealed = await self.store.get(path)
+        if sealed is None:
+            return None
+        await self.check()
+        try:
+            payload = json.loads(self._open_tombstone(path, sealed).decode("utf-8"))
+        except FilesRefused:
+            raise
+        except Exception as exc:
+            raise FilesRefused("FILES_INTEGRITY_FAILURE", 409) from exc
+        if not isinstance(payload, dict) or payload.get("fileId") != safe_id:
+            raise FilesRefused("FILES_INTEGRITY_FAILURE", 409)
+        return payload
+
+    async def is_tombstoned(self, file_id: str) -> bool:
+        """Return True iff ``file_id`` has a durable erase-wins purge tombstone."""
+        return (await self.read_tombstone(file_id)) is not None
+
+    async def _record_durable_tombstone(
+        self, file_id: str, *, kind: str, revision: int
+    ) -> dict[str, Any]:
+        """Persist a durable, master-scoped encrypted tombstone that survives purge cleanup."""
+        safe_id = identifier(file_id)
+        path = self._tombstone_path(safe_id)
+        await self.check()
+        record = {
+            "format": 1,
+            "fileId": safe_id,
+            "kind": "folder" if kind == "folder" else "file",
+            "purgedRevision": int(revision),
+            "purgedAt": int(time.time() * 1000),
+        }
+        blob = self._seal_tombstone(path, json.dumps(record, separators=(",", ":")).encode())
+        written = await self.store.put_if_generation(path, blob, ABSENT)
+        if written is None:
+            existing = await self.read_tombstone(safe_id)
+            if existing is not None:
+                return existing
+            raise FilesRefused("FILES_INTEGRITY_FAILURE", 409)
+        return record
+
+    async def list_tombstones(self, cursor: str = "") -> dict[str, Any]:
+        """Paginated owner inspection of durable erase-wins file tombstones."""
+        await self.check()
+        keys, next_cursor = await self.store.list_page("tombstones/files", cursor, 100)
+        items: list[dict[str, Any]] = []
+        for path in keys:
+            await self.check()
+            sealed = await self.store.get(path)
+            if sealed is None:
+                continue
+            payload = json.loads(self._open_tombstone(path, sealed).decode("utf-8"))
+            if isinstance(payload, dict):
+                items.append(payload)
+        return {"tombstones": items, "cursor": next_cursor}
+
     @staticmethod
     def public(entry: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -110,6 +201,8 @@ class FilesLibrary:
             if parent in seen:
                 raise FilesRefused("FILES_FOLDER_CYCLE", 400)
             seen.add(parent)
+            if await self.is_tombstoned(parent):
+                raise FilesRefused("FILES_FOLDER_UNAVAILABLE", 409)
             entry, _ = await self._read(self._path(parent))
             if entry["kind"] != "folder" or entry["state"] != "ready":
                 raise FilesRefused("FILES_FOLDER_UNAVAILABLE", 409)
@@ -136,6 +229,8 @@ class FilesLibrary:
         file_id = hmac.new(self.key, ("create:" + request_id).encode(), hashlib.sha256).hexdigest()[
             :32
         ]
+        if await self.is_tombstoned(file_id):
+            raise FilesRefused("FILES_TOMBSTONED", 410)
         path = self._path(file_id)
         await self._parent(parent, file_id)
         await self.check()
@@ -176,6 +271,8 @@ class FilesLibrary:
         return self.public(entry)
 
     async def stat(self, file_id: str) -> dict[str, Any]:
+        if await self.is_tombstoned(file_id):
+            raise FilesRefused("FILES_NOT_FOUND", 404)
         entry, _ = await self._read(self._path(file_id))
         if entry["state"] == purging.PURGING:
             raise FilesRefused("FILES_NOT_FOUND", 404)
@@ -211,6 +308,8 @@ class FilesLibrary:
         parent: str = "",
         confirmed: bool = False,
     ) -> dict[str, Any]:
+        if await self.is_tombstoned(file_id):
+            raise FilesRefused("FILES_TOMBSTONED", 410)
         path = self._path(file_id)
         entry, generation = await self._read(path)
         if entry["state"] == "purging":
@@ -263,17 +362,19 @@ class FilesLibrary:
         return await purging.purge(self, file_id, revision=revision)
 
     async def settings(self) -> dict[str, Any]:
-        return await analysis_policy.settings(self)
+        return dict(await analysis_policy.settings(self))
 
     async def configure(
         self, *, revision: int, analysis: bool, automatic: bool, excluded: list[str]
     ) -> dict[str, Any]:
-        return await analysis_policy.configure(
-            self, revision=revision, analysis=analysis, automatic=automatic, excluded=excluded
+        return dict(
+            await analysis_policy.configure(
+                self, revision=revision, analysis=analysis, automatic=automatic, excluded=excluded
+            )
         )
 
     async def analysis_allowed(self, file_id: str) -> dict[str, Any]:
-        return await analysis_policy.analysis_allowed(self, file_id)
+        return dict(await analysis_policy.analysis_allowed(self, file_id))
 
     async def usage_page(self, cursor: str = "") -> dict[str, Any]:
         return await catalog.usage_page(self, cursor)

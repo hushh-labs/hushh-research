@@ -48,7 +48,17 @@ from .contracts import (
     validate_tombstone_id,
 )
 from .index_and_search import BacklinkGraph, ClaimIndex, LexicalSearchIndex
-from .library import WikiLibrary, open_revision_with_page_key
+from .library import (
+    HOT_DIGEST_PINS_CHECKPOINT,
+    KEYRING_MAGIC,
+    KEYRING_MIGRATION_CHECKPOINT,
+    WIKI_KEYRING_EAGER_MIGRATE_ENV,
+    WIKI_KEYRING_WRITE_V2_ENV,
+    WikiLibrary,
+    open_revision_with_page_key,
+    wiki_keyring_eager_migrate_enabled,
+    wiki_keyring_write_v2_enabled,
+)
 from .migration_and_maintenance import (
     WIKI_ERASURE_OUTCOME_KEYS,
     WIKI_MIGRATION_STATES,
@@ -68,7 +78,17 @@ from .projections import (
     detect_specialist_disagreement,
     resolve_top_level_projection_state,
 )
-from .writer import CaptureEventInput, WikiKnowledgeWriter, strip_secret_spans
+from .writer import (
+    RECALLED_SECRET_REDACTED,
+    CaptureEventInput,
+    DigestRankerPort,
+    RecencyPriorityDigestRanker,
+    WikiKnowledgeWriter,
+    redact_recalled_text,
+    redact_tabular_cell,
+    strip_secret_spans,
+    strip_secrets_for_search,
+)
 
 __all__ = [
     "ARCHIVE_IMPORT_SCHEMA",
@@ -76,6 +96,10 @@ __all__ = [
     "CLAIM_STATUSES",
     "CaptureEventInput",
     "ClaimIndex",
+    "DigestRankerPort",
+    "HOT_DIGEST_PINS_CHECKPOINT",
+    "KEYRING_MAGIC",
+    "KEYRING_MIGRATION_CHECKPOINT",
     "LINK_RELATIONS",
     "LexicalSearchIndex",
     "MAX_ARCHIVE_COMPRESSED_BYTES",
@@ -87,6 +111,8 @@ __all__ = [
     "NON_EXTERNALIZABLE_WIKI_DOMAINS",
     "NON_REQUESTABLE_PROJECTION_STATES",
     "NormalizedArchiveRecord",
+    "RECALLED_SECRET_REDACTED",
+    "RecencyPriorityDigestRanker",
     "SOURCE_KINDS",
     "TOMBSTONE_TARGET_KINDS",
     "WIKI_CLAIM_PROJECTION_MAX_ITEMS",
@@ -95,6 +121,8 @@ __all__ = [
     "WIKI_CLAIM_PROJECTION_PROFILE",
     "WIKI_ERASURE_OUTCOME_KEYS",
     "WIKI_HOT_MAX_CHARS",
+    "WIKI_KEYRING_EAGER_MIGRATE_ENV",
+    "WIKI_KEYRING_WRITE_V2_ENV",
     "WIKI_MIGRATION_STATES",
     "WIKI_PROJECTION_STATES",
     "WIKI_RECALL_STATUSES",
@@ -122,11 +150,14 @@ __all__ = [
     "open_revision_with_page_key",
     "parse_ai_export_documents",
     "parse_v1_markdown_sections",
+    "redact_recalled_text",
+    "redact_tabular_cell",
     "render_wiki_markdown",
     "replace_markdown_section",
     "resolve_owner_protected_grant_scopes",
     "resolve_top_level_projection_state",
     "strip_secret_spans",
+    "strip_secrets_for_search",
     "validate_batch_id",
     "validate_claim_id",
     "validate_folder",
@@ -137,4 +168,6 @@ __all__ = [
     "validate_source_id",
     "validate_title",
     "validate_tombstone_id",
+    "wiki_keyring_eager_migrate_enabled",
+    "wiki_keyring_write_v2_enabled",
 ]

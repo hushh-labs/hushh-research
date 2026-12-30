@@ -1013,6 +1013,30 @@ describe("three-account Calendar board", () => {
     expect(mocks.confirmWorkspaceAttendance.mock.calls[1][0].reviewId).toBe(mocks.confirmWorkspaceAttendance.mock.calls[0][0].reviewId);
   });
 
+  it("keeps Yes final when an earlier provider refresh completes after the reply", async () => {
+    const save = vi.spyOn(replies, "answerMeeting").mockResolvedValue(undefined);
+    const note = vi.spyOn(replies, "noteState").mockResolvedValue(null);
+    try {
+      render(page());
+      const trigger = await screen.findByRole("button", { name: /^Planning review/ });
+      let finish!: (day: typeof board) => void;
+      mocks.boardDay.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      act(() => notifyCalendarChanged("owner"));
+      await waitFor(() => expect(finish).toBeDefined());
+      fireEvent.click(trigger);
+      const yes = await screen.findByRole("radio", { name: "Yes" });
+      await act(async () => { fireEvent.click(yes); });
+      expect(save).toHaveBeenCalledOnce();
+      await act(async () => { finish(board); });
+      expect(screen.getByRole("radio", { name: "Yes" })).toHaveAttribute("aria-checked", "true");
+      fireEvent.click(screen.getByRole("radio", { name: "No" }));
+      expect(save).toHaveBeenCalledOnce();
+    } finally {
+      save.mockRestore();
+      note.mockRestore();
+    }
+  });
+
   it("refreshes when a provider change arrives, keeping the chosen day and calendar", async () => {
     render(page());
     await screen.findByRole("button", { name: /^Planning review/ });
@@ -1079,14 +1103,14 @@ describe("three-account Calendar board", () => {
     const banner = document.querySelector('[data-calendar-hero-banner="schedule"]');
     expect(banner?.querySelector("[data-calendar-summary]")).not.toBeNull();
     // The illustration is already painted before the pending read completes.
-    const artwork = banner?.querySelector('svg[viewBox="0 0 300 144"]');
+    const artwork = banner?.querySelector('svg[viewBox="0 0 360 200"]');
     expect(artwork).toBeInTheDocument();
     expect(banner?.querySelector("img, image")).toBeNull();
     await act(async () => { finish({ ...board, time_zone: calendarTimeZone() }); });
     await screen.findByRole("button", { name: /^Planning review/ });
     expect(banner?.textContent).toMatch(/meeting/);
     expect(banner?.textContent).toMatch(/First at /);
-    expect(document.querySelector('[data-calendar-hero-banner="schedule"] svg[viewBox="0 0 300 144"]')).toBe(artwork);
+    expect(document.querySelector('[data-calendar-hero-banner="schedule"] svg[viewBox="0 0 360 200"]')).toBe(artwork);
     expect(document.querySelector("[data-event] > i")).toBeNull();
     fireEvent.click(within(banner as HTMLElement).getByRole("button", { name: /First at / }));
     expect(await screen.findByRole("dialog")).toHaveTextContent("Planning review");

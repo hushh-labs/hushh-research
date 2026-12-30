@@ -4249,6 +4249,19 @@ describe("restoring chat while the private sandbox wakes", () => {
     expect(history).toHaveBeenLastCalledWith(historyInput);
   });
 
+  it.each([
+    "TRUSTED_DEVICE_REVIEW_SESSION_REFUSED",
+    "AUTH_INDEPENDENT_SIGN_IN_REQUIRED",
+    "TRUSTED_DEVICE_BROWSER_APPROVAL_REQUIRED",
+  ])("wraps a chat restore enrollment refusal (%s) without retrying", async code => {
+    const refusal = new OwnerPodEnrollmentError(code);
+    list.mockRejectedValueOnce(refusal);
+    const pending = listAgentChatConversations(listInput);
+    await expect(pending).rejects.toBeInstanceOf(ChatEnrollmentRefusal);
+    await expect(pending).rejects.toHaveProperty("cause", refusal);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
   it.each([403, 409, 500, 503])("surfaces a non-waking JSON refusal (%s) immediately", async status => {
     list.mockResolvedValueOnce(Response.json({ code: "READ_REFUSED" }, { status }));
     await expect(listAgentChatConversations(listInput)).rejects.toThrow();

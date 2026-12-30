@@ -21,13 +21,14 @@ from . import bucket_admission, registry
 from .erasure_objects import erase_objects
 
 
-async def erase(owner: str) -> dict[str, Any] | None:
+async def erase(owner: str, *, library_id: str | None = None) -> dict[str, Any] | None:
+    """Erase the library. With ``library_id``, only that one: another is left alone."""
     from .reconciliation import reconcile  # noqa: PLC0415
 
     observed = await registry.resource(owner)
-    if observed:
+    if observed and library_id in {None, str(observed["library_id"])}:
         await reconcile(observed)
-    row = await registry.fence(owner)
+    row = await registry.fence(owner, library_id=library_id)
     if row is None:
         return None
     if row["user_id"] != owner or row["prefix"] != registry.owner_prefix(owner):

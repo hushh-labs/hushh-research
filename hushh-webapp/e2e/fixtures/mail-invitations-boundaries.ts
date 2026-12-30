@@ -27,6 +27,5 @@ export async function loadInvitationResource() {
 }
 export async function submitInvitations(_session: unknown, [{ event: { review_ref: ref }, choice }]: { event: { review_ref: string }; choice: { response: string; scope: string } }[]) {
   await wait(60);
-  return [{ ref, scope: choice.scope, response: choice.response, attempt: 0, status: choice.response, undo_until: Date.now() / 1000 + 1800 }];
+  return [{ ref, scope: choice.scope, response: choice.response, attempt: 0, status: choice.response }];
 }
-export const undoReply = async (_session: unknown, result: object) => ({ ...result, status: "needsAction" });

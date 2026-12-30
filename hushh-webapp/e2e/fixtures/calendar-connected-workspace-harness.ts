@@ -232,6 +232,10 @@ export async function openFixture(page: Page, width: number, locked = false, var
         day: String(body.date), zone: String(body.time_zone), durationMinutes: Number(body.duration_minutes),
         now: qaNow, busy: variant === "busy", instant,
       });
+      for (const account of board.accounts) for (const event of account.events) {
+        const saved = invitationResponses.get(event.id);
+        if (saved) event.attendees[0]!.response_status = saved;
+      }
       if (workMeetingTitle) board.accounts.find(account => account.account_id === "work")!.events[0]!.title = workMeetingTitle;
       return route.fulfill({ json: { ...board, people: { "qa-work@example.com": { userId: "qa-work", displayName: "QA Work", photoUrl: workPhotoUrl } } } });
     }
