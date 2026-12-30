@@ -1013,6 +1013,30 @@ describe("three-account Calendar board", () => {
     expect(mocks.confirmWorkspaceAttendance.mock.calls[1][0].reviewId).toBe(mocks.confirmWorkspaceAttendance.mock.calls[0][0].reviewId);
   });
 
+  it("keeps Yes final when an earlier provider refresh completes after the reply", async () => {
+    const save = vi.spyOn(replies, "answerMeeting").mockResolvedValue(undefined);
+    const note = vi.spyOn(replies, "noteState").mockResolvedValue(null);
+    try {
+      render(page());
+      const trigger = await screen.findByRole("button", { name: /^Planning review/ });
+      let finish!: (day: typeof board) => void;
+      mocks.boardDay.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      act(() => notifyCalendarChanged("owner"));
+      await waitFor(() => expect(finish).toBeDefined());
+      fireEvent.click(trigger);
+      const yes = await screen.findByRole("radio", { name: "Yes" });
+      await act(async () => { fireEvent.click(yes); });
+      expect(save).toHaveBeenCalledOnce();
+      await act(async () => { finish(board); });
+      expect(screen.getByRole("radio", { name: "Yes" })).toHaveAttribute("aria-checked", "true");
+      fireEvent.click(screen.getByRole("radio", { name: "No" }));
+      expect(save).toHaveBeenCalledOnce();
+    } finally {
+      save.mockRestore();
+      note.mockRestore();
+    }
+  });
+
   it("refreshes when a provider change arrives, keeping the chosen day and calendar", async () => {
     render(page());
     await screen.findByRole("button", { name: /^Planning review/ });
