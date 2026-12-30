@@ -19,15 +19,18 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import {
-  ChevronDown,
-  ChevronRight,
-  FileText,
-  FolderLock,
-  Pencil,
-  Upload,
-} from "@/components/icons";
+  WIKI_CARD,
+  WIKI_DETAIL,
+  WIKI_NAME,
+  WIKI_ROW,
+  WikiFolderRow,
+  WikiRowIcon,
+  WikiToolbar,
+  wikiDate,
+  wikiDetail,
+} from "./memory-pages-panel";
 import {
   hydrateFilesCacheFromEncryptedCache,
   hydrateFilesWikiPageFromEncryptedCache,
@@ -78,10 +81,10 @@ function formatIsoDate(statusAsOf?: string, updatedAt?: number): string {
     try {
       return new Date(updatedAt).toISOString().slice(0, 10);
     } catch {
-      return "—";
+      return "";
     }
   }
-  return "—";
+  return "";
 }
 
 function stripMarkdownPreviewSyntax(raw: string): string {
@@ -114,7 +117,7 @@ type EnrichedWikiFile = WikiSummaryPage & {
 /** The line that matched a search, with the searched words marked. */
 function MatchedLine({ line, words }: { line: string; words: readonly string[] }) {
   return (
-    <p data-testid="wiki-matched-line" className="line-clamp-2 break-words text-one-caption text-muted-foreground/85">
+    <span data-testid="wiki-matched-line" data-one-type-role="caption" className={WIKI_DETAIL}>
       {highlightWords(line, words).map((segment, index) =>
         segment.hit ? (
           <mark
@@ -127,7 +130,7 @@ function MatchedLine({ line, words }: { line: string; words: readonly string[] }
           segment.text
         ),
       )}
-    </p>
+    </span>
   );
 }
 
@@ -542,9 +545,9 @@ export function PersonalWikiPanel({
         const latestModified =
           sortedFiles
             .map((f) => f.modifiedDate)
-            .filter((d) => d !== "—")
+            .filter(Boolean)
             .sort()
-            .at(-1) ?? "—";
+            .at(-1) ?? "";
         return { folder, files: sortedFiles, latestModified };
       });
   }, [overview?.pages, focusedFolder, matchedLines, searching]);
@@ -554,267 +557,149 @@ export function PersonalWikiPanel({
     return CORE_AGENT_MARKDOWN_IDS.filter((docId) => !searching || matchedLines.has(docId));
   }, [focusedFolder, matchedLines, searching]);
 
+  const rows = [
+    ...groupedFolders.flatMap((group) =>
+      focusedFolder ? group.files
+        : collapsedFolders[group.folder] && !searching ? [group]
+          : [group, ...group.files],
+    ),
+    ...visibleCoreDocs,
+  ];
+  const list = useLongList(rows.length, ownerId);
+  const toolbarDisabled = disabled || Boolean(loadError);
+
   return (
     <div className="space-y-3">
-      {/* Compact 1-row Explorer Control Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/20 px-3 py-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <div className="flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
-            <button
-              type="button"
-              className="font-mono hover:text-foreground hover:underline"
-              onClick={() => setFocusedFolder(null)}
-            >
-              wiki/
-            </button>
-            {focusedFolder ? (
-              <>
-                <ChevronRight className="size-3" aria-hidden="true" />
-                <span className="font-mono text-foreground">
-                  {focusedFolder}/
-                </span>
-              </>
-            ) : null}
-          </div>
-          <Input
-            type="search"
-            aria-label="Search words in all files"
-            placeholder="Search words in all files…"
-            value={filterQuery}
-            onChange={(e) => setFilterQuery(e.target.value)}
-            className="h-8 min-w-[10rem] flex-1 bg-background text-xs sm:max-w-xs"
-          />
-        </div>
-
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
-          <input
-            ref={importInputRef}
-            type="file"
-            accept=".zip,.json,application/zip,application/json"
-            aria-label="Choose ChatGPT or Claude export file"
-            className="hidden"
-            disabled={disabled}
-            onChange={(event) => {
-              const chosen = event.target.files?.[0];
-              event.target.value = "";
-              if (!chosen || disabled) return;
-              const activeSignal = getActiveSignal();
-              void act(
-                async () => {
-                  const uploaded = await FilesService.upload(
-                    chosen,
-                    "root",
-                    () => undefined,
-                    activeSignal,
-                  );
-                  await FilesService.wikiImportArchive(
-                    { fileId: uploaded.id, sourceProvider: "auto" },
-                    activeSignal,
-                  );
-                  await loadOverview(activeSignal);
-                },
-                "History imported into wiki",
-                false,
+      <WikiToolbar
+        searchLabel="Search words in all files"
+        query={filterQuery}
+        onQuery={setFilterQuery}
+        folder={focusedFolder ? formatFolderLabel(focusedFolder) : null}
+        onUp={() => setFocusedFolder(null)}
+        actions={[
+          {
+            id: "update",
+            label: <span data-testid="wiki-edit-memory-button">Update with One</span>,
+            disabled: toolbarDisabled || !ownerId || !vaultKey || !vaultOwnerToken,
+            onSelect: () => {
+              setDocTarget(null);
+              if (ownerId && requestMemoryEdit({ ownerId, returnTo: `${window.location.pathname}${window.location.search}` })) router.push(ROUTES.HOME);
+            },
+          },
+          {
+            id: "import",
+            label: "Import archive",
+            disabled: toolbarDisabled,
+            onSelect: () => importInputRef.current?.click(),
+          },
+        ]}
+      />
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".zip,.json,application/zip,application/json"
+        aria-label="Choose ChatGPT or Claude export file"
+        className="hidden"
+        disabled={disabled}
+        onChange={(event) => {
+          const chosen = event.target.files?.[0];
+          event.target.value = "";
+          if (!chosen || disabled) return;
+          const activeSignal = getActiveSignal();
+          void act(
+            async () => {
+              const uploaded = await FilesService.upload(
+                chosen,
+                "root",
+                () => undefined,
+                activeSignal,
               );
-            }}
-          />
-          {!unavailable && !loadError ? (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="compact"
-                data-testid="wiki-edit-memory-button"
-                disabled={disabled || !ownerId || !vaultKey || !vaultOwnerToken}
-                onClick={() => {
-                  setDocTarget(null);
-                  if (ownerId && requestMemoryEdit({ ownerId, returnTo: `${window.location.pathname}${window.location.search}` })) router.push(ROUTES.HOME);
-                }}
-              >
-                <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
-                Update with One
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="compact"
-                disabled={disabled}
-                onClick={() => importInputRef.current?.click()}
-              >
-                <Upload className="mr-1.5 size-3.5" aria-hidden="true" />
-                Import archive
-              </Button>
-            </>
-          ) : null}
-        </div>
-      </div>
+              await FilesService.wikiImportArchive(
+                { fileId: uploaded.id, sourceProvider: "auto" },
+                activeSignal,
+              );
+              await loadOverview(activeSignal);
+            },
+            "History imported into wiki",
+            false,
+          );
+        }}
+      />
 
       {searching && (searchLoad.busy || searchLoad.failed > 0) ? (
         <p role="status" className="px-1 text-xs text-muted-foreground">
           {searchLoad.busy
-            ? "Searching inside your files…"
+            ? "Searching inside your files"
             : `${searchLoad.failed} ${searchLoad.failed === 1 ? "file" : "files"} couldn't be searched.`}
         </p>
       ) : null}
 
-      {/* Unified Nested Wiki File-System Explorer Table */}
-      <div
-        className="divide-y overflow-hidden rounded-2xl border"
-        aria-label="Personal wiki files"
-      >
-        <div
-          aria-hidden="true"
-          className="hidden sm:flex items-center gap-3 bg-muted/30 px-4 py-2 text-xs font-medium text-muted-foreground"
-        >
-          <span className="min-w-0 flex-1">Name</span>
-          <span className="w-24 shrink-0">Type</span>
-          <span className="w-28 shrink-0">Last modified</span>
-          <span className="w-16 shrink-0 text-right">Size</span>
-        </div>
-
-        {/* Nested Scope / Domain Folders + Distinct .md Files */}
-        {groupedFolders.map(({ folder, files, latestModified }) => {
-          const isCollapsed =
-            Boolean(collapsedFolders[folder]) &&
-            !searching &&
-            !focusedFolder;
-          return (
-            <div key={folder} className="divide-y">
-              <div className="flex min-w-0 items-center gap-2.5 bg-muted/10 px-3 py-2 hover:bg-muted/30 transition-colors sm:gap-3 sm:px-4">
-                <button
-                  type="button"
-                  aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${folder} folder`}
-                  className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-                  onClick={() =>
-                    setCollapsedFolders((prev) => ({
-                      ...prev,
-                      [folder]: !prev[folder],
-                    }))
-                  }
-                >
-                  {isCollapsed ? (
-                    <ChevronRight className="size-3.5" aria-hidden="true" />
+      <div className={WIKI_CARD} aria-label="Personal wiki files">
+        {rows.slice(0, list.count).map((row) => {
+          if (typeof row === "string") {
+            const meta = CORE_AGENT_MARKDOWN_META[row];
+            const warm = ownerId ? peekCoreAgentMarkdownFile(ownerId, row) : null;
+            const matched = matchedLines.get(row);
+            return (
+              <button
+                key={row}
+                type="button"
+                data-testid={`wiki-core-doc-${row}`}
+                disabled={busy || !vaultKey || !vaultOwnerToken}
+                onClick={() => void openCoreDoc(row)}
+                className={`${WIKI_ROW} disabled:opacity-50`}
+              >
+                <WikiRowIcon />
+                <span className="min-w-0 flex-1">
+                  <span data-one-type-role="label" className={WIKI_NAME}>{meta.title}</span>
+                  {matched ? (
+                    <MatchedLine line={matched} words={searched} />
                   ) : (
-                    <ChevronDown className="size-3.5" aria-hidden="true" />
+                    <span data-one-type-role="caption" className={WIKI_DETAIL}>
+                      {wikiDetail(
+                        meta.subtitle,
+                        warm?.markdown ? `${Math.max(1, Math.round(warm.markdown.length / 1024))} KB` : null,
+                        wikiDate(warm?.updatedAt),
+                      )}
+                    </span>
                   )}
-                </button>
-                <FolderLock
-                  className="size-4 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <button
-                  type="button"
-                  data-one-type-role="label"
-                  className="min-w-0 flex-1 truncate text-left text-sm font-medium hover:underline"
-                  onClick={() =>
-                    setFocusedFolder((prev) =>
-                      prev === folder ? null : folder,
-                    )
-                  }
-                >
-                  <span>{formatFolderLabel(folder)}</span>
-                </button>
-                <span className="hidden sm:inline-block w-24 shrink-0 text-xs text-muted-foreground">
-                  Folder
                 </span>
-                <span className="hidden sm:inline-block w-28 shrink-0 font-mono text-xs text-muted-foreground">
-                  {latestModified}
-                </span>
-                <span className="w-16 shrink-0 text-right text-xs text-muted-foreground">
-                  {files.length} {files.length === 1 ? "file" : "files"}
-                </span>
-              </div>
-
-              {!isCollapsed
-                ? files.map((page) => (
-                    <button
-                      key={page.pageId}
-                      type="button"
-                      aria-label={`Open ${page.title}`}
-                      disabled={busy || (unavailable && !overview) || (loading && !overview)}
-                      onClick={() => openPage(page.pageId, page.revision)}
-                      className="flex w-full min-w-0 items-center gap-2.5 py-2 pl-9 pr-3 text-left hover:bg-muted/30 transition-colors disabled:opacity-50 sm:gap-3 sm:pl-11 sm:pr-4"
-                    >
-                      <FileText
-                        className="size-4 shrink-0 text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                          <span className="truncate text-xs font-medium text-foreground">
-                            {page.title || page.filename}
-                          </span>
-                        </div>
-                        {matchedLines.get(page.pageId) ? (
-                          <MatchedLine line={matchedLines.get(page.pageId)!} words={searched} />
-                        ) : page.tldr ? (
-                          <p className="truncate text-one-caption text-muted-foreground/85">
-                            {stripMarkdownPreviewSyntax(page.tldr)}
-                          </p>
-                        ) : null}
-                      </div>
-                      <span className="hidden sm:inline-block w-24 shrink-0 text-xs text-muted-foreground">
-                        Markdown
-                      </span>
-                      <span className="hidden sm:inline-block w-28 shrink-0 font-mono text-xs text-muted-foreground">
-                        {page.modifiedDate}
-                      </span>
-                      <span className="w-20 shrink-0 text-right text-xs text-muted-foreground">
-                        Version {page.revision}
-                      </span>
-                    </button>
-                  ))
-                : null}
-            </div>
-          );
-        })}
-
-        {/* Root Core Agent Markdown Files (memory.md, identity.md, soul.md, style.md) */}
-        {visibleCoreDocs.map((docId) => {
-          const meta = CORE_AGENT_MARKDOWN_META[docId];
-          const warm = ownerId ? peekCoreAgentMarkdownFile(ownerId, docId) : null;
-          const modified = warm?.updatedAt
-            ? formatIsoDate(warm.updatedAt)
-            : warm?.persisted
-              ? "Saved"
-              : "Core";
-          const sizeLabel = warm?.markdown
-            ? `${Math.max(1, Math.round(warm.markdown.length / 1024))} KB`
-            : "Core";
+              </button>
+            );
+          }
+          if ("files" in row) {
+            return (
+              <WikiFolderRow
+                key={`folder:${row.folder}`}
+                folder={row.folder}
+                name={formatFolderLabel(row.folder)}
+                detail={wikiDetail(`${row.files.length} ${row.files.length === 1 ? "file" : "files"}`, wikiDate(row.latestModified))}
+                collapsed={Boolean(collapsedFolders[row.folder]) && !searching}
+                onToggle={() => setCollapsedFolders((prev) => ({ ...prev, [row.folder]: !prev[row.folder] }))}
+                onOpen={() => setFocusedFolder(row.folder)}
+              />
+            );
+          }
+          const matched = matchedLines.get(row.pageId);
           return (
             <button
-              key={docId}
+              key={row.pageId}
               type="button"
-              data-testid={`wiki-core-doc-${docId}`}
-              disabled={busy || !vaultKey || !vaultOwnerToken}
-              onClick={() => void openCoreDoc(docId)}
-              className="flex w-full min-w-0 items-center gap-2.5 px-3 py-2.5 text-left hover:bg-muted/30 transition-colors disabled:opacity-50 sm:gap-3 sm:px-4"
+              aria-label={`Open ${row.title}`}
+              disabled={busy || (unavailable && !overview) || (loading && !overview)}
+              onClick={() => openPage(row.pageId, row.revision)}
+              className={`${WIKI_ROW} disabled:opacity-50 ${focusedFolder ? "" : "pl-8"}`}
             >
-              <FileText
-                className="size-4 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                  <span className="truncate font-mono text-xs font-medium text-foreground">
-                    {meta.title}
+              <WikiRowIcon />
+              <span className="min-w-0 flex-1">
+                <span data-one-type-role="label" className={WIKI_NAME}>{row.title || row.filename}</span>
+                {matched ? (
+                  <MatchedLine line={matched} words={searched} />
+                ) : (
+                  <span data-one-type-role="caption" className={WIKI_DETAIL}>
+                    {wikiDetail(stripMarkdownPreviewSyntax(row.tldr ?? ""), wikiDate(row.modifiedDate))}
                   </span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {meta.subtitle}
-                  </span>
-                </div>
-                {matchedLines.get(docId) ? (
-                  <MatchedLine line={matchedLines.get(docId)!} words={searched} />
-                ) : null}
-              </div>
-              <span className="hidden sm:inline-block w-24 shrink-0 text-xs text-muted-foreground">
-                Markdown
-              </span>
-              <span className="hidden sm:inline-block w-28 shrink-0 font-mono text-xs text-muted-foreground">
-                {modified}
-              </span>
-              <span className="w-16 shrink-0 text-right font-mono text-xs text-muted-foreground">
-                {sizeLabel}
+                )}
               </span>
             </button>
           );
@@ -827,40 +712,34 @@ export function PersonalWikiPanel({
         !(searching && searchLoad.busy) &&
         groupedFolders.length === 0 &&
         visibleCoreDocs.length === 0 ? (
-          <p className="p-5 text-sm text-muted-foreground">
+          <p className="px-4 py-5 text-one-label text-muted-foreground">
             {searching
               ? "No file contains that. Search looks for whole words."
               : "No saved notes in this folder yet."}
           </p>
         ) : null}
       </div>
+      <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
 
       {/* Inline Status / Error Feedback */}
       {unavailable && !overview && !hydratingWiki ? (
         <p role="status" className="px-1 text-xs text-muted-foreground">
-          Checking your Personal wiki connection…
+          Checking your Personal wiki connection
         </p>
       ) : loading && !overview && !hydratingWiki ? (
         <div
           role="status"
           aria-label="Loading personal wiki"
           data-testid="personal-wiki-cold-skeleton"
-          className="overflow-hidden rounded-xl border border-border/60"
+          className={WIKI_CARD}
         >
-          <span className="sr-only">Opening personal wiki…</span>
-          <div className="divide-y divide-border/50">
-            {[0, 1, 2].map((row) => (
-              <div
-                key={row}
-                className="grid h-10 grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-3 px-3.5 sm:grid-cols-[minmax(0,1fr)_6.5rem_7.5rem_4.5rem]"
-              >
-                <div className="h-3.5 w-44 animate-pulse rounded bg-muted/70 motion-reduce:animate-none" />
-                <div className="hidden h-3 w-14 animate-pulse rounded bg-muted/60 motion-reduce:animate-none sm:block" />
-                <div className="hidden h-3 w-20 animate-pulse rounded bg-muted/60 motion-reduce:animate-none sm:block" />
-                <div className="ml-auto h-3 w-10 animate-pulse rounded bg-muted/60 motion-reduce:animate-none" />
-              </div>
-            ))}
-          </div>
+          <span className="sr-only">Opening personal wiki</span>
+          {[0, 1, 2].map((row) => (
+            <div key={row} className="flex h-[60px] items-center gap-3 px-4">
+              <div className="size-9 shrink-0 rounded-xl bg-foreground/[0.045]" />
+              <div className="h-3.5 w-40 animate-pulse rounded bg-muted/70 motion-reduce:animate-none" />
+            </div>
+          ))}
         </div>
       ) : loadError ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2">
@@ -887,13 +766,13 @@ export function PersonalWikiPanel({
 
       {/* Un-imported Archives Found in Root Blobstorage */}
       {savedArchives.length > 0 ? (
-        <div className="divide-y rounded-xl border">
+        <div className={WIKI_CARD}>
           {savedArchives.map((archive) => (
             <div
               key={archive.id}
-              className="flex min-w-0 items-center justify-between gap-2 px-3 py-2 text-xs"
+              className="flex min-h-[60px] min-w-0 items-center justify-between gap-2 px-4 py-2"
             >
-              <span className="min-w-0 truncate font-mono">{archive.name}</span>
+              <span data-one-type-role="label" className={`${WIKI_NAME} min-w-0`}>{archive.name}</span>
               <Button
                 type="button"
                 variant="ghost"
@@ -924,8 +803,8 @@ export function PersonalWikiPanel({
 
       {/* Compact Pending Memory Candidate Confirmations (Only When Non-Empty) */}
       {overview && overview.candidateReceipts.length > 0 ? (
-        <div className="divide-y overflow-hidden rounded-xl border">
-          <div className="flex items-center justify-between bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground">
+        <div className={WIKI_CARD}>
+          <div className="flex items-center justify-between bg-muted/20 px-4 py-1.5 text-xs font-medium text-muted-foreground">
             <span>
               Pending memory updates ({overview.candidateReceipts.length})
             </span>
@@ -934,7 +813,7 @@ export function PersonalWikiPanel({
           {overview.candidateReceipts.map((item) => (
             <div
               key={item.receiptId}
-              className="flex min-w-0 items-center justify-between gap-3 px-3 py-2"
+              className="flex min-h-[60px] min-w-0 items-center justify-between gap-3 px-4 py-2"
             >
               <button
                 type="button"
@@ -942,10 +821,10 @@ export function PersonalWikiPanel({
                 aria-label={`Review update: ${item.statement || memoryAreaLabel(item.domain)}`}
                 onClick={() => setReviewing(item)}
               >
-                <p className="truncate text-xs font-medium">
+                <p data-one-type-role="label" className={WIKI_NAME}>
                   {item.statement || `Pending update in ${memoryAreaLabel(item.domain)}`}
                 </p>
-                <p className="truncate text-one-caption text-muted-foreground">
+                <p data-one-type-role="caption" className={WIKI_DETAIL}>
                   {item.state === "private_candidate"
                     ? (item.activeRecipientCount ?? 0) > 0
                       ? `${memoryAreaLabel(item.domain)} · shared with ${item.activeRecipientCount} ${item.activeRecipientCount === 1 ? "person" : "people"}`

@@ -299,8 +299,10 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
   it("sends Update with One to the main Chat", async () => {
     render(<FilesWorkspace />);
     fireEvent.click(await screen.findByRole("tab", { name: /Personal wiki/i }));
+    await screen.findByText("Travel Preferences");
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Personal wiki options" }), { key: "Enter" });
     const button = await screen.findByTestId("wiki-edit-memory-button");
-    await waitFor(() => expect(button).toBeEnabled());
+    await waitFor(() => expect(button.closest('[role="menuitem"]')).not.toHaveAttribute("data-disabled"));
     fireEvent.click(button);
     expect(handoff.request).toHaveBeenCalled();
     expect(handoff.push).toHaveBeenCalledWith("/");
