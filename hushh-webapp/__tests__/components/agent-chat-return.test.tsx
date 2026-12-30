@@ -422,3 +422,119 @@ it("keeps a loaded conversation scrolled with zero skeletons across real pathnam
   expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
   expect(screen.getByRole("region", { name: "Agent conversation history" })).toBe(transcript);
 }, 20_000);
+
+it("retries silently with zero skeletons and keeps scroll intact on Chat -> Connect -> Chat and Chat -> Finance -> Chat after a failed initial load, while Retry conversation and recovery still work", async () => {
+  const path = vi.spyOn(navigation, "usePathname").mockReturnValue("/");
+  let listCalls = 0;
+  let shouldSucceed = false;
+  let releaseRetry: (() => void) | null = null;
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => {
+    listCalls += 1;
+    if (listCalls >= 2 && releaseRetry === null && !shouldSucceed) {
+      await new Promise<void>((resolve) => { releaseRetry = resolve; });
+    }
+    if (!shouldSucceed) {
+      return Response.json({ error: "POD_DIRECT_NOT_READY" }, { status: 409 });
+    }
+    return Response.json({
+      conversations: [{ id: "main", title: "One", is_main_chat: true, status: "active", message_count: 2 }],
+    });
+  });
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () =>
+    Response.json({ conversation_id: "main", messages: history(2) }),
+  );
+
+  const view = render(tree(true));
+  const retryButton = await screen.findByRole("button", { name: "Retry conversation" });
+  expect(retryButton).toBeInTheDocument();
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  expect(listCalls).toBe(1);
+
+  const transcript = screen.getByRole("region", { name: "Agent conversation history" });
+  const layout = { top: 0, height: 883 };
+  Object.defineProperty(transcript, "clientHeight", { configurable: true, get: () => 560 });
+  Object.defineProperty(transcript, "scrollHeight", { configurable: true, get: () => layout.height });
+  Object.defineProperty(transcript, "scrollTop", { configurable: true, get: () => layout.top, set: (v) => { layout.top = v; } });
+  transcript.scrollTo = ((options: ScrollToOptions) => { layout.top = options.top ?? layout.top; }) as typeof transcript.scrollTo;
+
+  // Scroll the failed-slot Chat view (e.g. with open-ended arrival cards) to 129px.
+  layout.top = 129;
+  fireEvent.scroll(transcript);
+  await pause(50);
+
+  // Leave Chat -> Connect -> Chat: silent background retry runs with ZERO skeletons,
+  // existing alert/cards stay mounted, and scroll stays pinned at 129px while in flight and after settling.
+  path.mockReturnValue("/one/connect");
+  view.rerender(tree(false));
+  layout.top = 0;
+  path.mockReturnValue("/");
+  view.rerender(tree(true));
+
+  expect(layout.top).toBe(129);
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry conversation" })).toBeInTheDocument();
+  await waitFor(() => expect(listCalls).toBe(2));
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry conversation" })).toBeInTheDocument();
+  expect(layout.top).toBe(129);
+  act(() => { releaseRetry?.(); releaseRetry = null; });
+  await pause(120);
+  expect(layout.top).toBe(129);
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry conversation" })).toBeInTheDocument();
+
+  // Leave Chat -> Finance -> Chat: same invariant while pod still fails.
+  path.mockReturnValue("/one/finance");
+  view.rerender(tree(false));
+  layout.top = 0;
+  path.mockReturnValue("/");
+  view.rerender(tree(true));
+
+  expect(layout.top).toBe(129);
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  await waitFor(() => expect(listCalls).toBe(3));
+  act(() => { releaseRetry?.(); releaseRetry = null; });
+  await pause(120);
+  expect(layout.top).toBe(129);
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry conversation" })).toBeInTheDocument();
+
+  // Explicit Retry conversation tap clears the failed banner immediately and restores the thread.
+  shouldSucceed = true;
+  fireEvent.click(screen.getByRole("button", { name: "Retry conversation" }));
+  await screen.findByText("text 2");
+  expect(screen.queryByRole("button", { name: "Retry conversation" })).toBeNull();
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+}, 20_000);
+
+it("silently recovers a failed Chat slot on return when the pod wakes up while away without flashing skeletons", async () => {
+  const path = vi.spyOn(navigation, "usePathname").mockReturnValue("/");
+  let shouldSucceed = false;
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => {
+    if (!shouldSucceed) {
+      return Response.json({ error: "POD_DIRECT_NOT_READY" }, { status: 409 });
+    }
+    return Response.json({
+      conversations: [{ id: "main", title: "One", is_main_chat: true, status: "active", message_count: 2 }],
+    });
+  });
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () =>
+    Response.json({ conversation_id: "main", messages: history(2) }),
+  );
+
+  const view = render(tree(true));
+  await screen.findByRole("button", { name: "Retry conversation" });
+
+  // Leave to Connect; pod finishes waking while away.
+  path.mockReturnValue("/one/connect");
+  view.rerender(tree(false));
+  shouldSucceed = true;
+
+  // Return to Chat: zero skeleton flash on frame 1, and quiet background retry restores messages.
+  path.mockReturnValue("/");
+  view.rerender(tree(true));
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+  await screen.findByText("text 2");
+  expect(screen.queryByRole("button", { name: "Retry conversation" })).toBeNull();
+  expect(screen.queryByTestId("agent-chat-opening")).toBeNull();
+}, 20_000);

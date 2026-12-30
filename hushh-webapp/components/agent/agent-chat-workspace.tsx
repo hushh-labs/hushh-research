@@ -2693,7 +2693,9 @@ export function AgentChatWorkspace({
   const [historyReadyForSlot, setHistoryReadyForSlot] = useState(() => historyListOwner.current !== null);
   const historyReadyForSlotRef = useRef(historyListOwner.current !== null);
   const [slotHistoryFailed, setSlotHistoryFailed] = useState(false);
+  const slotHistoryFailedRef = useRef(false);
   const [slotHistoryRetry, setSlotHistoryRetry] = useState(0);
+  const lastSlotHistoryRetryRef = useRef(0);
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
   const [nativeAttachRequest, setNativeAttachRequest] = useState<NativeAttachRequest | null>(null);
   const [isOneProfileOpen, setIsOneProfileOpen] = useState(false);
@@ -5053,7 +5055,11 @@ export function AgentChatWorkspace({
       const nextHistoryReady = !transcriptPending || alreadyReadyForOwner;
       historyReadyForSlotRef.current = nextHistoryReady;
       setHistoryReadyForSlot(nextHistoryReady);
-      if (!alreadyReadyForOwner) {
+      if (!transcriptPending) {
+        slotHistoryFailedRef.current = false;
+        setSlotHistoryFailed(false);
+      }
+      if (!alreadyReadyForOwner && !slotHistoryFailedRef.current) {
         setIsLoadingHistory(transcriptPending);
       }
       return true;
@@ -5193,6 +5199,7 @@ export function AgentChatWorkspace({
     setHistoryReadyForSlot(false);
     setRefreshingHistoryList(false);
     setRestoringHistoryList(false);
+    slotHistoryFailedRef.current = false;
     setSlotHistoryFailed(false);
     historyRestoreEpochRef.current += 1;
     const shouldSkipInitialHistoryLoad = skipInitialHistoryLoadRef.current;
@@ -5277,6 +5284,7 @@ export function AgentChatWorkspace({
     setIsOneStreamDraft(keepOneStreamDraft);
     updateConversationId(preservedConversationId);
     setMessages([createGreetingMessage()]);
+    slotHistoryFailedRef.current = false;
     setSlotHistoryFailed(false);
     setIsChatLoading(false);
     setIsStreaming(false);
@@ -7294,15 +7302,22 @@ export function AgentChatWorkspace({
       recoveryInspectionPending
     ) return;
     const loadKey = `${applicationOwnerId}:${vaultKeyRef.current ? "unlocked" : "locked"}`;
+    const manualRetry = slotHistoryRetry !== lastSlotHistoryRetryRef.current;
+    if (manualRetry) {
+      lastSlotHistoryRetryRef.current = slotHistoryRetry;
+    }
+    const silentFailedRetry = !manualRetry && slotHistoryFailedRef.current;
     if (skipInitialHistoryLoadRef.current) {
       skipInitialHistoryLoadRef.current = false;
       historyLoadKeyRef.current = loadKey;
       setRestoringHistoryList(false);
       historyReadyForSlotRef.current = true;
       setHistoryReadyForSlot(true);
+      slotHistoryFailedRef.current = false;
+      setSlotHistoryFailed(false);
       return;
     }
-    if (historyLoadKeyRef.current === loadKey) return;
+    if (historyLoadKeyRef.current === loadKey && !manualRetry) return;
     const restoreEpoch = historyRestoreEpochRef.current;
     const historyOwner = snapshotValidatedAuthSessionOwner();
     const historyVaultEpoch = snapshotVaultSessionEpoch();
@@ -7375,6 +7390,7 @@ export function AgentChatWorkspace({
         snapshot.conversations.find((item) => item.id === targetConversationId)?.message_count === 0;
       if (
         !historyReadyForSlotRef.current &&
+        !silentFailedRetry &&
         !knownEmptyMain &&
         targetConversationId === snapshotMainId &&
         conversationIdRef.current === null
@@ -7463,12 +7479,17 @@ export function AgentChatWorkspace({
         historyLoadKeyRef.current = loadKey;
         historyReadyForSlotRef.current = true;
         setHistoryReadyForSlot(true);
+        slotHistoryFailedRef.current = false;
+        setSlotHistoryFailed(false);
         return;
       }
       historyLoadKeyRef.current = loadKey;
       if (!restoreCurrent()) return;
-      if (!cached && !historyReadyForSlotRef.current) setIsLoadingHistory(true);
-      setSlotHistoryFailed(false);
+      if (!silentFailedRetry) {
+        if (!cached && !historyReadyForSlotRef.current) setIsLoadingHistory(true);
+        slotHistoryFailedRef.current = false;
+        setSlotHistoryFailed(false);
+      }
       let retainedCache = false;
       try {
         const effectiveCached =
@@ -7496,6 +7517,8 @@ export function AgentChatWorkspace({
             retainedCache = true;
             historyReadyForSlotRef.current = true;
             setHistoryReadyForSlot(true);
+            slotHistoryFailedRef.current = false;
+            setSlotHistoryFailed(false);
             setIsLoadingHistory(false);
             // A fresh settled thread needs no network request. Watched turns
             // remain visibly pending while their existing recovery reads settle.
@@ -7519,6 +7542,8 @@ export function AgentChatWorkspace({
             if (!isAgentChatHistorySnapshotCurrent(applicationOwnerId, next)) throw new AgentChatHistoryInvalidatedError();
             historyReadyForSlotRef.current = true;
             setHistoryReadyForSlot(true);
+            slotHistoryFailedRef.current = false;
+            setSlotHistoryFailed(false);
             break;
           } catch (error) {
             if (!(error instanceof AgentChatHistoryInvalidatedError) || attempt === 3 || !restoreCurrent()) throw error;
@@ -7527,6 +7552,7 @@ export function AgentChatWorkspace({
       } catch {
         if (restoreCurrent() && !retainedCache && !historyReadyForSlotRef.current) {
           historyLoadKeyRef.current = null;
+          slotHistoryFailedRef.current = true;
           setSlotHistoryFailed(true);
         }
       } finally {
