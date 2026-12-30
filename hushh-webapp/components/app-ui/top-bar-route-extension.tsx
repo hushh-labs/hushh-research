@@ -123,9 +123,7 @@ export function useActiveTopBarRouteExtensionWidth(): TopBarRouteExtensionWidth 
 function registerHost(element: HTMLDivElement | null) {
   if (hostElement === element) return;
   hostElement = element;
-  if (!element && typeof document !== "undefined") {
-    publishExtensionHeight(0);
-  }
+  if (!element) publishNoHeader();
   notify();
 }
 
@@ -155,7 +153,32 @@ function releaseOwner(ownerId: string) {
   notify();
 }
 
-function publishExtensionHeight(heightPx: number) {
+/**
+ * Gives the open tab the height of its header once a commit is done, which is
+ * still before paint. Inside the commit that swaps tabs the answer is not known:
+ * the tab that leaves is not marked hidden yet, and the one that opens has not
+ * claimed its header. A 0 written to either restyles and lays out all of it,
+ * and once more when the real height follows.
+ */
+export function settleOpenTabHeight() {
+  if (typeof document === "undefined") return;
+  queueMicrotask(() => {
+    if (!holdOpenTabHeight()) holdExtensionHeight(document.documentElement);
+  });
+}
+
+function publishNoHeader() {
+  publishExtensionHeight(0, false);
+  settleOpenTabHeight();
+}
+
+function holdOpenTabHeight() {
+  const pane = document.querySelector<HTMLElement>("[data-retained-tab-pane]:not([hidden])");
+  if (pane) holdExtensionHeight(pane);
+  return pane;
+}
+
+function publishExtensionHeight(heightPx: number, toOpenTab = true) {
   if (typeof document === "undefined") return;
   const rounded = Math.max(0, Math.ceil(heightPx));
   const root = document.documentElement;
@@ -164,10 +187,9 @@ function publishExtensionHeight(heightPx: number) {
   const owner = getActiveOwnerEntry();
   if (owner && rounded > 0) owner.measured.current = rounded;
   const shell = hostElement?.closest<HTMLElement>('[data-testid="app-top-shell-layout"]');
-  const pane = document.querySelector<HTMLElement>("[data-retained-tab-pane]:not([hidden])");
   if (shell) holdExtensionHeight(shell);
-  if (pane) holdExtensionHeight(pane);
-  if (!pane || !tabsOpen) holdExtensionHeight(root);
+  const pane = toOpenTab ? holdOpenTabHeight() : null;
+  if ((toOpenTab && !pane) || !tabsOpen) holdExtensionHeight(root);
   // Notices sit outside both, so they read the height themselves.
   if (changed) notify();
   if (rounded > 0) {
@@ -183,7 +205,7 @@ function publishExtensionHeight(heightPx: number) {
  * the header and that tab hold it. Everything else is a page outside the tabs,
  * which reads `<html>`.
  */
-export function holdExtensionHeight(element: HTMLElement) {
+function holdExtensionHeight(element: HTMLElement) {
   const value = String(publishedHeightPx) + "px";
   if (element.style.getPropertyValue(EXTENSION_HEIGHT_VAR) !== value) {
     element.style.setProperty(EXTENSION_HEIGHT_VAR, value);
@@ -208,7 +230,7 @@ export function TopBarExtensionScope({ children }: { children: ReactNode }) {
 
 function remeasureHost(observedHeightPx?: number) {
   if (!hostElement || hostElement.childElementCount === 0) {
-    publishExtensionHeight(0);
+    publishNoHeader();
     return;
   }
   if (typeof observedHeightPx === "number" && Number.isFinite(observedHeightPx)) {
@@ -240,7 +262,7 @@ export function TopBarRouteExtensionHost() {
 
     const measure = (entries?: ResizeObserverEntry[]) => {
       if (node.childElementCount === 0) {
-        publishExtensionHeight(0);
+        publishNoHeader();
         return;
       }
       const observedHeight = entries?.[0]?.borderBoxSize?.[0]?.blockSize
@@ -259,7 +281,6 @@ export function TopBarRouteExtensionHost() {
     return () => {
       observer?.disconnect();
       observerRef.current = null;
-      publishExtensionHeight(0);
       registerHost(null);
     };
   }, []);
@@ -267,7 +288,7 @@ export function TopBarRouteExtensionHost() {
   useLayoutEffect(() => {
     const node = hostRef.current;
     if (!node || !activeOwner || node.childElementCount === 0) {
-      publishExtensionHeight(0);
+      publishNoHeader();
       return;
     }
     // Observing again reports the real size after layout, without a forced read,

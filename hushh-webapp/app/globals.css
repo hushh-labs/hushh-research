@@ -1503,8 +1503,15 @@ html.native-keyboard-inset.kb-open
    shell, the top mask, registered sticky headers), not on <html>; the derived
    heights re-resolve here so those elements follow the live value while the
    root only receives the settled one. Notices re-resolve for the same reason:
-   while a tab is open the root does not carry the height of its header. */
+   while a tab is open the root does not carry the height of its header. The
+   tabs do too, from a height of their own: a page outside them may then change
+   the root without every kept tab being styled again when it opens. */
+[data-retained-tab-deck] {
+  --top-shell-extension-h: 0px;
+}
+
 .toaster,
+[data-retained-tab-deck],
 [data-testid="app-top-shell-layout"],
 .ambient-chrome-mask--top,
 [data-top-chrome-collapse-consumer] {

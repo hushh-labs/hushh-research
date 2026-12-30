@@ -895,4 +895,24 @@ describe("OnboardingJourneyGuard", () => {
       expect(screen.getByLabelText("on the page")).toBe(field);
     }
   });
+
+  // Guards Chat: it follows the live address, and used to be built again on every tab change.
+  it("keeps Chat and its draft when the address moves to another tab and back", async () => {
+    pathnameValue = "/";
+    window.history.replaceState(null, "", "/");
+    isOnboardingAdmissionExemptRouteMock.mockImplementation((path: string) => path === "/");
+    isPersistentSetupResolvedMock.mockReturnValue(true);
+    const tree = () => (
+      <OnboardingJourneyGuard>
+        <input aria-label="message" />
+      </OnboardingJourneyGuard>
+    );
+    const { rerender } = render(tree());
+    const field = await screen.findByLabelText("message");
+    for (const path of ["/one/feed", "/", "/one"]) {
+      pathnameValue = path;
+      rerender(tree());
+      expect(screen.getByLabelText("message")).toBe(field);
+    }
+  });
 });
