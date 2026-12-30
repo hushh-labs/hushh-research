@@ -80,8 +80,8 @@ struct NativeWalletCollection: Decodable {
         guard let source = imageSource(value), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         return UIImage(cgImage: image)
     }
-    func permits(_ row: String) -> Bool {
-        if row == closeId { return selectedId != nil && !detailBusy }
+    func permits(_ row: String, dismissed: Bool = false) -> Bool {
+        if row == closeId { return selectedId != nil && (dismissed || !detailBusy) }
         if row == accessId { return selectedId == nil }
         if row == addId { return addEnabled && selectedId == nil }
         return selectedId == nil && cards.contains { $0.id == row }

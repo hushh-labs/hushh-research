@@ -6517,6 +6517,105 @@ final class NativeSupportTests: XCTestCase {
             )
         )
     }
+
+    @MainActor
+    func testWalletDetailDismissalPermitsCloseIdEvenWhileDetailBusy() throws {
+        let object: [String: Any] = [
+            "documentId": "public-document", "ownerEpoch": "public-owner", "ownerGeneration": 1,
+            "revision": 1, "workspace": "wallet", "updateSequence": 1, "privacyGeneration": 0,
+            "isolationGeneration": 0, "appearance": "light", "accentHex": "#007aff",
+            "foregroundHex": "#111111", "canvasHex": "#f2f2f7",
+            "frame": ["x": 0, "y": 100, "width": 390, "height": 500, "viewportWidth": 390, "viewportHeight": 844, "layoutRevision": 1],
+            "page": "overview", "title": "Wallet", "enabled": true, "backEnabled": false, "sections": [],
+            "wallet": [
+                "cards": [[
+                    "id": "public-card", "kind": "payment", "title": "Visa", "subtitle": "Visa · •••• 4242",
+                    "network": "Visa", "last4": "4242", "holder": "Owner", "expiry": "12/30"
+                ]],
+                "addId": "add", "addEnabled": true, "selectedId": "public-card",
+                "detailVisitId": "visit-busy", "closeId": "close", "detailTitle": "Visa", "detailBusy": true
+            ]
+        ]
+        let state = try JSONDecoder().decode(NativeWorkspaceProjection.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertTrue(state.valid)
+        let model = NativeWorkspaceModel(state)
+        model.canInteractDetail = { visit, dismissed in visit == "visit-busy" && dismissed }
+        // Non-dismissed Done button remains blocked while detailBusy == true.
+        XCTAssertFalse(model.choice("row", row: "close", detailVisitId: "visit-busy", dismissed: false))
+        // Real UIKit swipe-dismiss (dismissed == true) must be emitted and confirmed regardless of detailBusy.
+        XCTAssertTrue(model.choice("row", row: "close", detailVisitId: "visit-busy", dismissed: true))
+        let pending = try XCTUnwrap(model.pending)
+        XCTAssertTrue(model.confirm(pending))
+        XCTAssertTrue(model.settle(pending))
+    }
+
+    @MainActor
+    func testWalletPanelPresentationBackToBackHydrationDoesNotRejectNotReady() async throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Native wallet panel requires iOS 26") }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene), parent = UIViewController()
+        window.rootViewController = parent; window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
+
+        let privacyGen = HushhSessionPrivacyShield.shared.snapshot().generation
+        func makeState(sequence: Int, detailBusy: Bool) throws -> NativeWorkspaceProjection {
+            let object: [String: Any] = [
+                "documentId": "public-document", "ownerEpoch": "public-owner", "ownerGeneration": 1,
+                "revision": 1, "workspace": "wallet", "updateSequence": sequence, "privacyGeneration": privacyGen,
+                "isolationGeneration": 0, "appearance": "light", "accentHex": "#007aff",
+                "foregroundHex": "#111111", "canvasHex": "#f2f2f7",
+                "frame": ["x": 0, "y": 100, "width": 390, "height": 500, "viewportWidth": 390, "viewportHeight": 844, "layoutRevision": 1],
+                "page": "overview", "title": "Wallet", "enabled": true, "backEnabled": false,
+                "sections": [[
+                    "id": "details",
+                    "rows": [["id": "copy-\(sequence)", "label": "Copy number", "enabled": !detailBusy]]
+                ]],
+                "wallet": [
+                    "cards": [[
+                        "id": "public-card", "kind": "payment", "title": "Visa", "subtitle": "Visa · •••• 4242",
+                        "network": "Visa", "last4": "4242", "holder": "Owner", "expiry": "12/30"
+                    ]],
+                    "addId": "add", "addEnabled": true, "selectedId": "public-card",
+                    "detailVisitId": "visit-hydrate", "closeId": "close", "detailTitle": "Visa", "detailBusy": detailBusy
+                ]
+            ]
+            let decoded = try JSONDecoder().decode(NativeWorkspaceProjection.self, from: JSONSerialization.data(withJSONObject: object))
+            XCTAssertTrue(decoded.valid)
+            return decoded
+        }
+
+        let workspace = NativeWorkspaceModel(try makeState(sequence: 1, detailBusy: true))
+        let panel = NativeWalletPanelPresentation(model: workspace, parent: parent)
+
+        let initialReady = expectation(description: "Initial sheet presentation settles")
+        panel.prepare { settled in
+            XCTAssertTrue(settled)
+            initialReady.fulfill()
+        }
+        await fulfillment(of: [initialReady], timeout: 30)
+
+        // Back-to-back hydration updates while the sheet is presented must BOTH resolve settled == true.
+        var results = [Bool]()
+        let firstHydrate = expectation(description: "First hydration prepare settles")
+        let secondHydrate = expectation(description: "Second hydration prepare settles")
+        XCTAssertTrue(workspace.update(try makeState(sequence: 2, detailBusy: true)))
+        panel.prepare { settled in
+            results.append(settled)
+            firstHydrate.fulfill()
+        }
+        XCTAssertTrue(workspace.update(try makeState(sequence: 3, detailBusy: false)))
+        panel.prepare { settled in
+            results.append(settled)
+            secondHydrate.fulfill()
+        }
+        await fulfillment(of: [firstHydrate, secondHydrate], timeout: 30)
+        XCTAssertEqual(results, [true, true], "Back-to-back sheet refreshes must not return NATIVE_WORKSPACE_NOT_READY")
+
+        let retired = expectation(description: "Panel retired")
+        panel.retire { retired.fulfill() }
+        await fulfillment(of: [retired], timeout: 10)
+    }
 }
 
 @MainActor private final class OwnedMenuTestAnimator: NSObject, UIContextMenuInteractionAnimating {

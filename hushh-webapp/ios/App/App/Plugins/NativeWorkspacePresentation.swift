@@ -426,7 +426,11 @@ struct NativeWorkspaceProjection: Decodable {
     func receipt(_ phase: String, settled: Bool) -> [String: Any] {
         identity.event.merging(["updateSequence": updateSequence, "privacyGeneration": privacyGeneration, "layoutRevision": frame.layoutRevision, "phase": phase, "settled": settled]) { _, new in new }
     }
-    func permits(_ action: String, row: String?, text: String? = nil, actionToken: String? = nil) -> Bool {
+    func permits(_ action: String, row: String?, text: String? = nil, actionToken: String? = nil, dismissed: Bool = false) -> Bool {
+        if dismissed {
+            guard action == "row", let row, let wallet, row == wallet.closeId, text == nil, actionToken == nil else { return false }
+            return wallet.permits(row, dismissed: true)
+        }
         guard enabled else { return false }
         if wallet != nil && wallet?.selectedId != nil, let row, tabs?.options.contains(where: { $0.id == row }) == true { return false }
         if action == "feedback-dismiss" { return feedback?.id == row && feedback?.dismissible == true && text == nil && actionToken == nil }
@@ -441,7 +445,7 @@ struct NativeWorkspaceProjection: Decodable {
         if action == "memory-review" { return memoryEditor?.busy == false && memoryEditor?.canSave == true && row == nil && text == nil }
         if action == "back" { return backEnabled && row == nil }
         guard action == "row", let row else { return false }
-        if let wallet, wallet.permits(row) { return text == nil }
+        if let wallet, wallet.permits(row, dismissed: false) { return text == nil }
         if launcher?.agents.contains(where: { $0.id == row }) == true { return text == nil }
         if let date = calendarDate, date.id == row { return date.enabled && text.map { date.accepts($0) } == true }
         if search?.id == row { return text != nil && (text?.utf16.count ?? 257) <= 256 }
@@ -998,7 +1002,7 @@ struct NativeWorkspaceAction: Equatable {
                                    detailVisitId: String? = nil, dismissed: Bool = false, actionToken: String? = nil) -> Bool {
         let admitted = detailVisitId.map { canInteractDetail?($0, dismissed) == true } ?? (canInteract?() == true && state.wallet?.selectedId == nil)
         guard !dismissed || row == state.wallet?.closeId, active, pending == nil, admitted,
-              state.permits(action, row: row, text: text, actionToken: actionToken),
+              state.permits(action, row: row, text: text, actionToken: actionToken, dismissed: dismissed),
               sequence < HushhSessionPrivacyState.maximumJavaScriptSafeGeneration else { return false }
         sequence += 1
         let choice = NativeWorkspaceAction(sequence: sequence, updateSequence: state.updateSequence, action: action, row: row,
@@ -1014,7 +1018,7 @@ struct NativeWorkspaceAction: Equatable {
         let admitted = action.detailVisitId.map { action.domain == "wallet-detail" && canInteractDetail?($0, action.dismissed == true) == true } ?? (action.domain == nil && canInteract?() == true && state.wallet?.selectedId == nil)
         guard active, admitted, pending == action, action.sequence > confirmed,
               (action.dismissed == true || action.action == "text-cancel" ? action.updateSequence <= state.updateSequence : action.updateSequence == state.updateSequence),
-              state.permits(action.action, row: action.row, text: action.text, actionToken: action.actionToken) else { return false }
+              state.permits(action.action, row: action.row, text: action.text, actionToken: action.actionToken, dismissed: action.dismissed == true) else { return false }
         if action.action.hasPrefix("circle-") {
             guard let editorAction, editorAction.editRevision == action.editRevision, editor?.confirm(editorAction) == true else { return false }
         }

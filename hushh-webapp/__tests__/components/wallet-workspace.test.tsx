@@ -708,4 +708,31 @@ describe("WalletWorkspace at scale", () => {
     expect(screen.queryByTestId("secure-card-reveal")).toBeNull();
     expect(screen.getByRole("region", { name: "Saved card details" })).toHaveTextContent("4242 4242 4242 1000");
   });
+
+  it("renders saved cards on frame 0 without flashing WalletCollectionSkeleton on a warm revisit", async () => {
+    const { WalletPresentationResource } = await import("@/lib/services/wallet-presentation-resource");
+    const { publishValidatedAuthSessionOwner } = await import("@/lib/auth/session-owner");
+    publishValidatedAuthSessionOwner("user_1");
+    await WalletPresentationResource.load({
+      userId: "user_1",
+      vaultKey: "vault_key",
+      vaultOwnerToken: vaultMock.token,
+    });
+    // Keep hasSeenWalletIntroduction pending on frame 0 to verify synchronous seeding.
+    let finishIntro!: (seen: boolean) => void;
+    vi.mocked(OnboardingLocalService.hasSeenWalletIntroduction).mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => { finishIntro = resolve; }),
+    );
+    const view = render(<WalletWorkspace />);
+    try {
+      // Frame 0: saved cards must render immediately with zero skeleton flash.
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.getByTestId("wallet-card-browser")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Open Card 0, ending 1000", hidden: true })).toBeInTheDocument();
+      await act(async () => { finishIntro(true); });
+      expect(screen.getByTestId("wallet-card-browser")).toBeVisible();
+    } finally {
+      view.unmount();
+    }
+  });
 });
