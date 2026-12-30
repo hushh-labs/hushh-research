@@ -97,7 +97,15 @@ CLUSTER_NAME="${HUSSH_GKE_CLUSTER:-${DEFAULT_CLUSTER}}"
 EDGE_SA="${HUSSH_SANDBOX_EDGE_SA:-${DEFAULT_EDGE_SA}}"
 POD_REPO="${HUSSH_POD_REPO:-us-central1-docker.pkg.dev/${PROJECT_ID}/one-pod-release/consent-protocol-pod}"
 WARM_REPLICAS="${HUSSH_SANDBOX_WARM_REPLICAS:-${DEFAULT_WARM_REPLICAS}}"
-SENTINEL_REPLICAS="${HUSSH_SENTINEL_REPLICAS:-2}"
+SENTINEL_MIN_REPLICAS="${HUSSH_SENTINEL_REPLICAS:-3}"
+if [[ ! "${SENTINEL_MIN_REPLICAS}" =~ ^([3-9]|1[0-2])$ ]]; then
+  echo "HUSSH_SENTINEL_REPLICAS must be between 3 and 12." >&2
+  exit 1
+fi
+if [[ -n "${SENTINEL_AUDIT_BUCKET:-}" && ! "${SENTINEL_AUDIT_BUCKET}" =~ ^[a-z0-9][a-z0-9._-]+[a-z0-9]$ ]]; then
+  echo "SENTINEL_AUDIT_BUCKET must be a bucket name." >&2
+  exit 1
+fi
 
 for secret_name in sandbox-edge-admin-token sandbox-edge-identity-master-key sentinel-control-token; do
   if ! gcloud secrets describe "${secret_name}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
@@ -436,6 +444,12 @@ if [[ -s "${WEB_CID_FILE}" ]]; then
 fi
 
 SENTINEL_VERTEX_GSA="hussh-sentinel-vertex@${PROJECT_ID}.iam.gserviceaccount.com"
+# A normal reconcile must not shrink an active HPA scale-out.
+SENTINEL_REPLICAS="$(kctl -n hussh-sandbox-system get deployment sentinel-egress-proxy \
+  --ignore-not-found -o jsonpath='{.spec.replicas}')"
+if (( ${SENTINEL_REPLICAS:-0} < SENTINEL_MIN_REPLICAS )); then
+  SENTINEL_REPLICAS="${SENTINEL_MIN_REPLICAS}"
+fi
 SENTINEL_MANIFEST="${WORK_DIR}/sentinel.yaml"
 cat > "${SENTINEL_MANIFEST}" <<EOF
 apiVersion: v1
@@ -470,6 +484,7 @@ spec:
         app: sentinel-egress-proxy
     spec:
       serviceAccountName: sentinel-vertex-sa
+      terminationGracePeriodSeconds: 60
       automountServiceAccountToken: true
       affinity:
         podAntiAffinity:
@@ -517,6 +532,10 @@ spec:
               value: "${ALLOW_HOSTS}"
             - name: SENTINEL_AUDIT_LOG_PATH
               value: /var/run/hussh-audit/sentinel-audit.jsonl
+            - name: SENTINEL_AUDIT_VOLUME_BYTES
+              value: "268435456"
+            - name: SENTINEL_AUDIT_BUCKET
+              value: "${SENTINEL_AUDIT_BUCKET:-}"
             - name: SENTINEL_VERTEX_PROJECT
               value: "${PROJECT_ID}"
             - name: SENTINEL_VERTEX_LOCATION
@@ -539,11 +558,11 @@ spec:
             periodSeconds: 5
           resources:
             requests:
-              cpu: 250m
-              memory: 512Mi
+              cpu: 500m
+              memory: 1Gi
               ephemeral-storage: 1Gi
             limits:
-              cpu: 500m
+              cpu: "1"
               memory: 1Gi
               ephemeral-storage: 1Gi
           securityContext:
@@ -567,6 +586,37 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 64Mi
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: sentinel-egress-proxy
+  namespace: hussh-sandbox-system
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: sentinel-egress-proxy
+  minReplicas: ${SENTINEL_MIN_REPLICAS}
+  maxReplicas: 12
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: sentinel-egress-proxy
+  namespace: hussh-sandbox-system
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: sentinel-egress-proxy
 ---
 apiVersion: v1
 kind: Service
@@ -842,6 +892,8 @@ spec:
               protocol: TCP
           env:
             - name: HUSSH_POD_MODE
+              value: "1"
+            - name: SENTINEL_CONTEXT_CACHE_ENABLED
               value: "1"
             - name: ONE_CHAT_TASKS_ENABLED
               value: "${CHAT_TASKS_ENABLED}"
