@@ -407,7 +407,7 @@ import { SecureCardReveal } from "@/components/wallet/secure-card-reveal";
 import walletPresentationStyles from "@/components/wallet/wallet-connect-presentation.module.css";
 import { SecretCaptureCard } from "@/components/secrets/secret-capture-card";
 import { VaultLoginSaveCard } from "@/components/secrets/login-cards/vault-login-save-card";
-import { loginOfferFromTypedText, stageLoginCardPrefill } from "@/lib/secrets/login-chat-offer";
+import { forgetLoginCardPrefills, loginOfferFromTypedText, stageLoginCardPrefill } from "@/lib/secrets/login-chat-offer";
 import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
 import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
 import { isTranscriptLayoutShift, type ScrollSample } from "@/lib/agent/transcript-layout-shift";
@@ -2411,6 +2411,8 @@ export function AgentChatWorkspace({
     setQueuedDeliveryUnconfirmed(false);
     // Another chat, a new chat, another owner or a lock: no card crosses over.
     dropPendingAppActions();
+    // Nor does a password typed for a login card in the chat that just closed.
+    forgetLoginCardPrefills();
   }));
   const pendingChatKeyRetryRef = useRef<{
     text: string;

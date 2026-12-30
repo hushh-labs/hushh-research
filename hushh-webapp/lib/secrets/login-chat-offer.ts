@@ -46,10 +46,14 @@ function usernameFrom(text: string): string {
   return named && !SITE_STOPWORDS.has(named.toLowerCase()) ? named : "";
 }
 
-/** The login card offer for a typed message, or null when it holds no typed password (or holds other secrets too). */
+/**
+ * The login card offer for a typed message, or null when it holds no typed
+ * password, more than one, or other secrets too: those keep the existing guard,
+ * which omits every secret, so none is dropped silently.
+ */
 export function loginOfferFromTypedText(text: string): LoginChatOffer | null {
   const plan = planSecretCaptures([text]);
-  if (!plan.captures.length || !plan.captures.every((capture) => PASSWORD_PATTERNS.has(capture.patternId))) return null;
+  if (plan.captures.length !== 1 || !PASSWORD_PATTERNS.has(plan.captures[0]!.patternId)) return null;
   const password = plan.captures[0]!.value;
   if (!password) return null;
   const rest = text.split(password).join(" ");
@@ -65,9 +69,16 @@ type StagedPrefill = { ownerUserId: string; username: string; password: string; 
 const PREFILL_TTL_MS = 10 * 60 * 1_000;
 const staged = new Map<string, StagedPrefill>();
 
-/** Hand a typed username and password to one save card, in memory only. A reload or a lock drops it. */
+/**
+ * Hand a typed username and password to one save card, in memory only. A reload,
+ * a lock, a hidden app, a new chat, sign-out or the card leaving drops it.
+ */
 export function stageLoginCardPrefill(offerId: string, input: { ownerUserId: string; username: string; password: string }): void {
-  staged.set(offerId, { ...input, expiresAt: Date.now() + PREFILL_TTL_MS });
+  const now = Date.now();
+  for (const [id, value] of staged) {
+    if (value.expiresAt < now) staged.delete(id);
+  }
+  staged.set(offerId, { ...input, expiresAt: now + PREFILL_TTL_MS });
 }
 
 /** Take the prefill once; it is gone after this read. */
@@ -78,7 +89,12 @@ export function takeLoginCardPrefill(offerId: string, ownerUserId: string | null
   return { username: value.username, password: value.password };
 }
 
-/** Drop every staged prefill: sign-out, lock or a new chat. */
+/** Drop one card's staged prefill, when that card leaves. */
+export function forgetLoginCardPrefill(offerId: string): void {
+  staged.delete(offerId);
+}
+
+/** Drop every staged prefill: sign-out, lock, a hidden app or a new chat. */
 export function forgetLoginCardPrefills(): void {
   staged.clear();
 }
