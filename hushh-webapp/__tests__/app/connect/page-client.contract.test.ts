@@ -173,7 +173,7 @@ describe("leaving a surface does not keep you inside a Circle", () => {
     expect(start).toBeGreaterThan(-1);
     const body = source.slice(
       start,
-      source.indexOf("const closeFlow", start) + 1 || start + 2000,
+      source.indexOf("const closeFlow", start) + 1 || start + 2400,
     );
 
     expect(body).toContain('params.delete("action")');

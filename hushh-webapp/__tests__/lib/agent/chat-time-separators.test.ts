@@ -84,7 +84,7 @@ describe("computeChatTimeSeparators", () => {
     expect(separators.has("today-3")).toBe(false);
   });
 
-  it("bounds formatter construction on populated tab returns without retaining locale between batches", () => {
+  it("builds each formatter once however often the transcript is drawn, and again after a minute", () => {
     const items = Array.from({ length: 32 }, (_, index) => ({
       id: `message-${index}`,
       atMs: at(2026 - Math.floor(index / 24), 9, 29 - Math.floor((index % 24) / 8), index % 8, 0),
@@ -93,6 +93,8 @@ describe("computeChatTimeSeparators", () => {
     const expectedOther = formatChatTimeSeparator(items[0].atMs, NOW, "en-GB");
     const DateFormat = Intl.DateTimeFormat;
     const RelativeFormat = Intl.RelativeTimeFormat;
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2041-01-01T00:00:00Z"));
     const dates = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (locale, options) {
       return new DateFormat(locale, options);
     });
@@ -105,13 +107,18 @@ describe("computeChatTimeSeparators", () => {
       expect(dates).not.toHaveBeenCalled();
       expect(relative).not.toHaveBeenCalled();
       expect([...computeChatTimeSeparators(items, NOW, "en-US")]).toEqual(expected);
+      for (let word = 0; word < 40; word += 1) computeChatTimeSeparators(items, NOW, "en-US");
       expect(dates).toHaveBeenCalledTimes(4);
       expect(relative).toHaveBeenCalledTimes(1);
       const other = computeChatTimeSeparators([items[0]], NOW, "en-GB");
       expect(other.get(items[0].id)).toEqual(expectedOther);
       expect(dates).toHaveBeenCalledTimes(6);
       expect(relative).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(61_000);
+      computeChatTimeSeparators([items[0]], NOW, "en-GB");
+      expect(relative).toHaveBeenCalledTimes(3);
     } finally {
+      vi.useRealTimers();
       dates.mockRestore();
       relative.mockRestore();
     }

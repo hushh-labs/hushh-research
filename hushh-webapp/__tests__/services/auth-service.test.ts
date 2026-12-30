@@ -1184,6 +1184,8 @@ describe("AuthService native Google provider parity", () => {
     expect(FirebaseAuthentication.signInWithGoogle).not.toHaveBeenCalled();
     expect(result.user.uid).toBe("android-user");
     expect(result.idToken).toBeTruthy();
+    // The JS SDK takes the Google token, never the Firebase one beside it.
+    expect(GoogleAuthProvider.credential).toHaveBeenCalledWith("google-provider-token", null);
   });
 
   it("uses native sign-in metadata for Apple recovery even when JS holds a linked Google session", async () => {
@@ -1230,10 +1232,9 @@ describe("AuthService native Google provider parity", () => {
 
     await AuthService.signInWithGoogle();
 
-    expect(toast.loading).toHaveBeenCalledWith("Signing in with Google...");
-    expect(toast.success).toHaveBeenCalledWith("Signed in successfully", {
-      id: "toast-id",
-    });
+    expect(toast.loading).toHaveBeenCalledWith("Signing in with Google");
+    expect(toast.dismiss).toHaveBeenCalledWith("toast-id");
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("recognizes the iOS Google SDK cancellation and preserves provider failures", async () => {
@@ -1305,7 +1306,7 @@ describe("AuthService native Google provider parity", () => {
     },
   );
 
-  it("never leaves 'Signing in with Google...' up when the bridge never answers", async () => {
+  it("never leaves 'Signing in with Google' up when the bridge never answers", async () => {
     const { toast } = await import("sonner");
     vi.useFakeTimers();
     try {

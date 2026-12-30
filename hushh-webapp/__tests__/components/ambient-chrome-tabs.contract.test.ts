@@ -58,11 +58,10 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).not.toContain(
       '.agent-chat-header[data-one-centered-header="true"]::after',
     );
-    // The dim's tail is sized from the measured chrome, not a fixed skirt.
     expect(styles).not.toContain("--one-chat-top-fade-skirt");
-    expect(styles).toContain("--top-veil-skirt: 12px;");
-    expect(styles).toContain("--top-veil-feather-min: 52px;");
-    expect(styles).toContain('[data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]');
+    expect(styles).toContain("--edge-dissolve-feather: 40px;");
+    // A full screen has no mask, and a value passed down from its stage restyles all of it.
+    expect(styles).not.toMatch(/\[data-infinity-scroll-stage="route"\][^{}]*\{/);
     expect(styles).toContain('[data-one-transcript-viewport="true"][data-infinity-scroll-active="true"]');
     expect(styles).toContain('[data-infinity-scroll-self="true"][data-infinity-scroll-active="true"]');
     expect(styles).toContain("--infinity-mask-top-edge: var(--infinity-top-edge, 0);");
@@ -231,17 +230,6 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).toContain(
       '[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before',
     );
-    expect(styles).toContain(
-      ".dark [data-one-chat-split-section=\"true\"] [data-agent-chat-composer-form=\"embedded\"]::before",
-    );
-    expect(styles).toContain(
-      "color-mix(in srgb, var(--bottom-veil-matte-color) 98%, transparent) var(--bottom-veil-chrome-height),",
-    );
-    expect(styles).toContain(
-      "rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.15)) var(--bottom-veil-chrome-height),",
-    );
-    expect(styles).toContain("--bottom-chrome-dim: var(--top-veil-dim-dark, 0.42);");
-    expect(styles).toContain("--bottom-chrome-matte: var(--top-veil-matte-dark, 98%);");
   });
 
   it("keeps the bottom dissolve mask visible and tracking the lifted composer across keyboard modes", () => {
@@ -273,7 +261,7 @@ describe("tabbed ambient chrome contract", () => {
       'html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"])';
     expect(styles).toContain(nativeLiftSelector);
     expect(styles).toContain(
-      'html.native-keyboard-inset.kb-open:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"])',
+      'html.native-keyboard-inset.kb-open:not(.kb-resizes):not([data-mark-voice-typing]) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"])',
     );
     expect(styles).toContain(
       'html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"])',

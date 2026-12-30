@@ -300,7 +300,7 @@ describe("supported connector catalog", () => {
       await waitFor(() => expect(screen.getByTestId("private-connector-row-gmail"))
         .toHaveTextContent("can make changes you approve"));
       expect(row).not.toHaveTextContent("can make changes");
-      expect(nativeSummary()).toBe("Checking accounts…");
+      expect(nativeSummary()).toBe("Checking accounts");
       await act(async () => finish(mode === "failed" ? Response.json({}, { status: 503 })
         : Response.json({ accounts: mode === "missing" ? [other] : [primary, other] })));
       const summary = mode === "verified" ? "can make changes you approve"
@@ -430,7 +430,7 @@ describe("supported connector catalog", () => {
     render(<ConnectorsPanel open surface="profile" activeConnector="calendar" {...callbacks}
       render={model => { presentation = model; return model.webBody; }} />);
     const detail = within(await screen.findByTestId("private-connector-detail-calendar"));
-    expect(detail.getByText("Checking connection…")).toBeVisible();
+    expect(detail.getByText("Checking connection")).toBeVisible();
     expect(detail.queryByRole("button", { name: /^(Connect|Disconnect)$/ })).toBeNull();
     expect(actions()).toEqual(["Refresh"]);
     await act(async () => { failCheck(Response.json({}, { status: 503 })); });
@@ -1096,7 +1096,7 @@ describe("supported connector catalog", () => {
       }))
         .mockResolvedValueOnce(withFlag([hubspot]));
       render(panel());
-      const loadingStatus = await screen.findByText("Loading connector catalog…");
+      const loadingStatus = await screen.findByText("Loading connector catalog");
       expect(loadingStatus).toHaveAttribute("role", "status");
 
       await act(async () => rejectOverview(new Error("synthetic unavailable")));
@@ -1232,10 +1232,10 @@ describe("supported connector catalog", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Disconnect HubSpot" }));
       const dialog = await screen.findByRole("alertdialog", { name: "Disconnect this connector?" });
       fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
-      expect(await screen.findByText("Disconnecting…")).toBeInTheDocument();
+      expect(await screen.findByText("Disconnecting")).toBeInTheDocument();
       state.token = "renewed-owner-token";
       view.rerender(panel());
-      await waitFor(() => expect(screen.queryByText("Disconnecting…")).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.queryByText("Disconnecting")).not.toBeInTheDocument());
       expect(screen.getByRole("button", { name: "Disconnect HubSpot" })).toBeEnabled();
       await act(async () => settle({ status: "revoked", connectorId: "hubspot" }));
       expect(screen.getByRole("button", { name: "Disconnect HubSpot" })).toBeEnabled();
@@ -2032,10 +2032,10 @@ describe("supported connector catalog", () => {
       fireEvent.click(confirm);
       await waitFor(() => expect(state.calendarDisconnect).toHaveBeenCalledOnce());
       const connected = within(screen.getByRole("region", { name: "Connected" }));
-      expect(connected.getByText("Disconnecting…")).toBeInTheDocument();
+      expect(connected.getByText("Disconnecting")).toBeInTheDocument();
       expect(connected.getByRole("button", { name: "Disconnect Google Calendar" })).toBeDisabled();
       await act(async () => settle({ connected: false, status: "disconnected" }));
-      await waitFor(() => expect(connected.queryByText("Disconnecting…")).not.toBeInTheDocument());
+      await waitFor(() => expect(connected.queryByText("Disconnecting")).not.toBeInTheDocument());
       expect(state.calendarDisconnect).toHaveBeenCalledOnce();
     });
 
@@ -2526,13 +2526,13 @@ describe("supported connector catalog", () => {
       const toggle = await screen.findByRole("switch", { name: "Background Drive access" });
       await waitFor(() => expect(toggle).toBeEnabled());
       fireEvent.click(toggle);
-      await waitFor(() => expect(backgroundCaption()).toBe("Saving…"));
+      await waitFor(() => expect(backgroundCaption()).toBe("Saving"));
       expect(toggle).toHaveAttribute("aria-checked", String(!rebind));
       if (rebind) {
         if (mode === "reopen") view.rerender(<ConnectorsPanel open={false} initialConnector="google_drive" {...callbacks} />);
         else { advanceVaultSessionEpoch(); state.token = "renewed-owner-token"; }
         view.rerender(<ConnectorsPanel open initialConnector="google_drive" {...callbacks} />);
-        await waitFor(() => expect(backgroundCaption()).toBe("Saving…"));
+        await waitFor(() => expect(backgroundCaption()).toBe("Saving"));
         expect(screen.queryByRole("switch", { name: "Background Drive access" })).not.toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Disconnect Google Drive" })).toBeDisabled();
       }

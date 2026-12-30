@@ -399,6 +399,7 @@ export function SettingsGroup({
     >
       {eyebrow || title || titleControl || description || titleAction ? (
         <div
+          data-settings-group-header=""
           className={cn(
             "flex items-start justify-between gap-3 px-1",
             resolvedDensity === "compact" ? "mb-1.5 mt-4" : "mb-2 mt-7",
@@ -594,7 +595,6 @@ export function SettingsRow({
   iconTone = "gray",
   density,
   layout = "settings",
-  textOverflow = "wrap",
   stackTrailingOnMobile = false,
   className,
   voiceControlId,
@@ -623,15 +623,10 @@ export function SettingsRow({
   tone?: "default" | "destructive";
   /** Semantic leading-icon treatment; independent from destructive action tone. */
   iconTone?: SettingsIconTone;
-  /** Compact, single-line settings rows for dense grouped menus. */
+  /** Compact settings rows for dense grouped menus. */
   density?: "compact" | "comfortable";
   /** Person lists use a 40px face and a stable 68px text/separator start. */
   layout?: "settings" | "person";
-  /**
-   * Keeps compact navigation rows to one title and one supporting line while
-   * leaving the complete accessible text in the DOM. Content-heavy settings
-   * rows continue to wrap by default.
-   */
   textOverflow?: "wrap" | "truncate";
   stackTrailingOnMobile?: boolean;
   className?: string;
@@ -733,7 +728,7 @@ export function SettingsRow({
       aria-hidden={hideSplitContent || undefined}
       className={cn(
         "relative z-0 flex min-w-0 gap-[var(--settings-row-gap)]",
-        shouldStackTrailing ? "items-start sm:items-center" : "items-center",
+        shouldStackTrailing ? "items-start sm:items-center" : "grow basis-[42%] items-center",
       )}
     >
       {leading ? (
@@ -795,9 +790,7 @@ export function SettingsRow({
           compact={resolvedDensity === "compact"}
           data-slot="settings-row-title"
           className={cn(
-            textOverflow === "truncate"
-              ? "truncate whitespace-nowrap"
-              : "[overflow-wrap:anywhere]",
+            "break-words",
             tone === "destructive" && "text-destructive",
           )}
         >
@@ -809,11 +802,7 @@ export function SettingsRow({
             compact={resolvedDensity === "compact"}
             data-slot="settings-row-description"
             id={descriptionId}
-            className={
-              textOverflow === "truncate"
-                ? "truncate whitespace-nowrap"
-                : "[overflow-wrap:anywhere]"
-            }
+            className="break-words"
           >
             {description}
           </RowDescription>
@@ -832,7 +821,7 @@ export function SettingsRow({
       <div
         data-slot="settings-row-trailing"
         className={cn(
-          "relative z-0 flex max-w-full shrink-0 items-center justify-end self-center gap-2.5 pr-0.5 sm:pr-1",
+          "relative z-0 flex max-w-full shrink-0 items-center justify-end whitespace-nowrap self-center gap-2.5 pr-0.5 sm:pr-1",
           splitPrimaryAction &&
             trailingInteractive &&
             OWNED_TRAILING_POINTER_CLASSNAME,
@@ -844,7 +833,8 @@ export function SettingsRow({
           // from this very box: every value was cut to 58% of itself ("Equi…",
           // "+..") and each chevron landed at a different x. A stacked
           // trailing owns its own line and is not bounded.
-          !shouldStackTrailing && "min-w-0 shrink justify-self-end [&>*]:min-w-0 [&>*]:truncate sm:shrink-0",
+          // On small screens the title reserves 42% so a wider value wraps as a unit.
+          !shouldStackTrailing && "ml-auto justify-self-end",
           shouldStackTrailing &&
             "w-full min-w-0 justify-between pl-[var(--settings-row-stack-indent,2.65rem)] pt-1 sm:w-auto sm:justify-end sm:pl-0 sm:pt-0",
         )}
@@ -873,7 +863,7 @@ export function SettingsRow({
     layout === "person" && "min-h-[72px]",
     shouldStackTrailing
       ? "grid-cols-1 gap-y-[var(--settings-row-stack-gap)] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-x-[var(--settings-row-gap)] sm:gap-y-0"
-      : "grid-cols-[minmax(0,1fr)_fit-content(58%)] items-center gap-x-[var(--settings-row-gap)] sm:grid-cols-[minmax(0,1fr)_auto]",
+      : "max-sm:flex max-sm:flex-wrap grid-cols-[minmax(0,1fr)_fit-content(58%)] items-center gap-x-[var(--settings-row-gap)] gap-y-[var(--settings-row-stack-gap)]",
   );
   // The row's focus ring. Inset, at the row's own corners: an outset ring
   // (the old `ring-offset-2`) is drawn outside the row, where the row's and
@@ -1133,7 +1123,6 @@ export function AdaptiveDetailSurface({
   desktopMaxWidthClassName,
   desktopMaxWidth,
   taskSize,
-  headerTextOverflow = "truncate",
 }: AdaptiveDetailSurfaceProps) {
   const isMobileViewport = useIsMobile();
   // Wait for the media-query decision: switching Dialog to Drawer mid-open
@@ -1164,14 +1153,7 @@ export function AdaptiveDetailSurface({
     return null;
   }
 
-  const titleOverflowClassName =
-    headerTextOverflow === "wrap"
-      ? "whitespace-normal break-words [overflow-wrap:anywhere]"
-      : "truncate";
-  const descriptionOverflowClassName =
-    headerTextOverflow === "wrap"
-      ? "whitespace-normal break-words [overflow-wrap:anywhere]"
-      : "line-clamp-2";
+  const headerTextClassName = "break-words";
 
   const closeButton = (
     <button data-slot="task-close"
@@ -1220,7 +1202,7 @@ export function AdaptiveDetailSurface({
                   <SheetTitle
                     className={cn(
                       "ui-text-navigation-title",
-                      titleOverflowClassName,
+                      headerTextClassName,
                     )}
                   >
                     {title}
@@ -1228,7 +1210,7 @@ export function AdaptiveDetailSurface({
                   <SheetDescription
                     className={cn(
                       "ui-text-row-description",
-                      descriptionOverflowClassName,
+                      headerTextClassName,
                       !description && "sr-only",
                     )}
                   >
@@ -1274,7 +1256,7 @@ export function AdaptiveDetailSurface({
                 <DrawerTitle
                   className={cn(
                     "ui-text-navigation-title",
-                    titleOverflowClassName,
+                    headerTextClassName,
                   )}
                 >
                   {title}
@@ -1282,7 +1264,7 @@ export function AdaptiveDetailSurface({
                 <DrawerDescription
                   className={cn(
                     "ui-text-row-description",
-                    descriptionOverflowClassName,
+                    headerTextClassName,
                     !description && "sr-only",
                   )}
                 >
@@ -1341,7 +1323,7 @@ export function AdaptiveDetailSurface({
               <DialogTitle
                 className={cn(
                   "ui-text-navigation-title",
-                  titleOverflowClassName,
+                  headerTextClassName,
                 )}
               >
                 {title}
@@ -1349,7 +1331,7 @@ export function AdaptiveDetailSurface({
               <DialogDescription
                 className={cn(
                   "ui-text-row-description",
-                  descriptionOverflowClassName,
+                  headerTextClassName,
                   !description && "sr-only",
                 )}
               >

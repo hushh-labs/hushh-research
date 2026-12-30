@@ -117,7 +117,6 @@ export type NativeAdkTurnOutput = {
   followUps?: NextAction[];
   /** The person asked for a file, so this answer offers one. */
   fileOffered?: true;
-  shoppingChecked?: true;
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
   plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
   /** Every read this turn asked for: reads asked for together can share one update. */
@@ -180,7 +179,6 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   let emailDraftEvents = output.emailDraftEvents;
   let followUps = output.followUps;
   let fileOffered = output.fileOffered;
-  let shoppingChecked = output.shoppingChecked;
   const rawEventId = typeof event.id === "string" && /^[A-Za-z0-9_.:-]{1,160}$/.test(event.id)
     ? event.id : "native";
   let partIdx = 0;
@@ -189,10 +187,6 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     partIdx += 1;
     if (response?.name === FOLLOW_UP_TOOL_NAME) {
       followUps = parseFollowUpSuggestions(response.response) ?? followUps;
-      continue;
-    }
-    if (response?.name === "compare_hd600_offers") {
-      if (object(response.response)?.status === "checked") shoppingChecked = true;
       continue;
     }
     if (response?.name === FILE_OFFER_TOOL_NAME) {
@@ -300,7 +294,6 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
       structuredToolResponses === output.structuredToolResponses &&
       emailDraftEvents === output.emailDraftEvents &&
       fileOffered === output.fileOffered &&
-      shoppingChecked === output.shoppingChecked &&
       followUps === output.followUps) return output;
   const next = {
     ...output,
@@ -317,7 +310,6 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     emailDraftEvents,
     followUps,
     ...(fileOffered ? { fileOffered } : {}),
-    ...(shoppingChecked ? { shoppingChecked } : {}),
   };
   if (!text) return next;
   // ADK's settled text is the aggregate from the model call. Replace its

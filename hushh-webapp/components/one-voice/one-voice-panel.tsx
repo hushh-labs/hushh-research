@@ -422,7 +422,6 @@ export function OneVoicePanel({
                   setAskingClear(false);
                   setFocusTarget("conversation");
                   controller.clearView();
-                  morphyToast.success("Chat view cleared");
                 }}
                 className={CLEAR_ACTION_BUTTON}
               >
@@ -504,7 +503,7 @@ export function OneVoicePanel({
                   aria-hidden
                 />
                 <span className="text-[13px] font-medium text-[color:var(--app-label)]">
-                  Sending your position…
+                  Sending your position
                 </span>
               </div>
             ) : null}
@@ -524,7 +523,7 @@ export function OneVoicePanel({
                     )}
                     aria-hidden
                   />
-                  Still working…
+                  Still working
                 </span>
                 {onMoveToChat ? (
                   <button

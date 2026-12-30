@@ -1,3 +1,5 @@
+import { localDateTimeFormatter, localDayWordFormatter } from "@/lib/utils/local-date-time";
+
 /**
  * Centered time separators for the One transcript.
  *
@@ -108,36 +110,24 @@ export function formatChatTimeSeparator(
   return createChatTimeSeparatorFormatter(nowMs, locale)(ms);
 }
 
-// Intl construction is expensive on mobile. Reuse within a synchronous batch,
-// keeping later calls responsive to changes in the system locale or timezone.
-function createChatTimeSeparatorFormatter(nowMs: number, locale?: string) {
-  let clock: Intl.DateTimeFormat | undefined;
-  let relative: Intl.RelativeTimeFormat | undefined;
-  let shortDate: Intl.DateTimeFormat | undefined;
-  let yearDate: Intl.DateTimeFormat | undefined;
-  let fullDate: Intl.DateTimeFormat | undefined;
+const CLOCK: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const LOCAL_CLOCK: Intl.DateTimeFormatOptions = { ...CLOCK, hour12: true };
+const SHORT_DATE: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" };
+const YEAR_DATE: Intl.DateTimeFormatOptions = { ...SHORT_DATE, year: "numeric" };
+const FULL_DATE: Intl.DateTimeFormatOptions = { dateStyle: "full", timeStyle: "short" };
 
+// The transcript is drawn again for every streamed word, so the slow
+// formatters are shared across draws, not only within one.
+function createChatTimeSeparatorFormatter(nowMs: number, locale?: string) {
   return (ms: number): ChatTimeSeparator => {
     const date = new Date(ms);
-    const time = (clock ??= new Intl.DateTimeFormat(locale, {
-      hour: "numeric",
-      minute: "2-digit",
-      ...(locale ? {} : { hour12: true }),
-    })).format(date);
+    const time = localDateTimeFormatter(locale ? CLOCK : LOCAL_CLOCK, locale).format(date);
     const delta = calendarDayDelta(ms, nowMs);
-    let day: string;
-    if (delta === 0 || delta === 1) {
-      day = capitalize(
-        (relative ??= new Intl.RelativeTimeFormat(locale, { numeric: "auto" })).format(-delta, "day"),
-      );
-    } else {
-      const sameYear = date.getFullYear() === new Date(nowMs).getFullYear();
-      const format = sameYear
-        ? (shortDate ??= new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }))
-        : (yearDate ??= new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric" }));
-      day = format.format(date);
-    }
-    const full = (fullDate ??= new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" })).format(date);
+    const sameYear = date.getFullYear() === new Date(nowMs).getFullYear();
+    const day = delta === 0 || delta === 1
+      ? capitalize(localDayWordFormatter(locale).format(-delta, "day"))
+      : localDateTimeFormatter(sameYear ? SHORT_DATE : YEAR_DATE, locale).format(date);
+    const full = localDateTimeFormatter(FULL_DATE, locale).format(date);
     return {
       text: `${day}, ${time}`,
       accessibleLabel: `Messages from ${full}`,

@@ -1,4 +1,5 @@
 import { webcrypto } from "node:crypto";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DirectMessageForwardDialog } from "@/components/direct-messages/direct-message-forward-dialog";
@@ -247,5 +248,128 @@ describe("forward a People message", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(props.onClose).not.toHaveBeenCalled();
     await act(async () => finish(result));
+  });
+});
+
+describe("forward review dismissal", () => {
+  const originalAnimate = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+  afterEach(() => {
+    if (originalAnimate) Object.defineProperty(HTMLElement.prototype, "animate", originalAnimate);
+    else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+  });
+
+  function animateReview() {
+    const animations: Array<{ onfinish?: () => void }> = [];
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      value() {
+        const animation = { onfinish: undefined, currentTime: 48, cancel: vi.fn() };
+        animations.push(animation);
+        return animation;
+      },
+    });
+    const finish = () => act(() => {
+      for (const animation of animations.splice(0)) animation.onfinish?.();
+    });
+    const onRestoreFocus = vi.fn();
+    const onExited = vi.fn();
+    const view = show({ onRestoreFocus, onExited });
+    finish();
+    const layer = screen.getByRole("heading", { name: "Forward message" }).closest("section")!.parentElement!;
+    const close = () => view.rerender(<DirectMessageForwardDialog {...view.props} open={false} />);
+    return { ...view, close, layer, finish, onRestoreFocus, onExited };
+  }
+
+  it("retains the selected recipient without accepting actions or reloading connections, then restores focus", async () => {
+    const { close, layer, finish, onRestoreFocus, onExited, props } = animateReview();
+    await choose();
+    const send = screen.getByRole("button", { name: "Send" });
+    fireEvent.click(screen.getByRole("button", { name: "Back to chat" }));
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    close();
+    expect(layer).toHaveAttribute("inert");
+    expect(layer).toHaveAttribute("aria-hidden", "true");
+    expect(layer.style.pointerEvents).toBe("none");
+    expect(layer).toHaveTextContent("Alex");
+    expect(onRestoreFocus).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(send);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(DirectMessagesService.sendMessage).not.toHaveBeenCalled();
+    expect(SecureDurableResourceService.read).not.toHaveBeenCalled();
+    finish();
+    expect(layer).not.toBeInTheDocument();
+    expect(onRestoreFocus).toHaveBeenCalledTimes(1);
+    expect(onExited).toHaveBeenCalledTimes(1);
+    expect(ConnectionsService.listConnectionsPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a late recipient list and leaves focus where a tap through the exit put it", async () => {
+    let finishList!: (value: Awaited<ReturnType<typeof ConnectionsService.listConnectionsPage>>) => void;
+    vi.mocked(ConnectionsService.listConnectionsPage).mockReturnValueOnce(new Promise(resolve => { finishList = resolve; }));
+    const { close, layer, finish, onRestoreFocus } = animateReview();
+    await waitFor(() => expect(ConnectionsService.listConnectionsPage).toHaveBeenCalledTimes(1));
+    close();
+    await act(async () => finishList({ audience: "all", items: [person], page: 1, hasMore: false, totalCount: 1 }));
+    expect(layer).not.toHaveTextContent("Alex");
+    const next = document.body.appendChild(document.createElement("button"));
+    try {
+      next.focus();
+      finish();
+      expect(onRestoreFocus).not.toHaveBeenCalled();
+      expect(next).toHaveFocus();
+    } finally { next.remove(); }
+  });
+
+  it.each(["owner", "auth", "lock", "vault key", "message removal"])("drops the exit immediately on %s change", async change => {
+    const { close, layer, finish, rerender, props, onRestoreFocus, onExited } = animateReview();
+    await choose();
+    act(() => advanceVaultSessionEpoch({ renewal: true }));
+    close();
+    expect(layer).toHaveAttribute("inert");
+    if (change === "lock") act(() => advanceVaultSessionEpoch());
+    else {
+      if (change === "auth") auth.current = false;
+      rerender(<DirectMessageForwardDialog {...props} open={false}
+        ownerId={change === "owner" ? "next-owner" : props.ownerId}
+        vaultKey={change === "vault key" ? "b".repeat(64) : props.vaultKey}
+        isCurrent={change === "message removal" ? () => false : props.isCurrent} />);
+    }
+    expect(layer).not.toBeInTheDocument();
+    finish();
+    expect(onRestoreFocus).not.toHaveBeenCalled();
+    expect(onExited).toHaveBeenCalledTimes(1);
+    expect(DirectMessagesService.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("cancels a closing visit when another forward opens and starts without the old selection", async () => {
+    const { close, layer, finish, rerender, props, onRestoreFocus, onExited } = animateReview();
+    await choose();
+    close();
+    rerender(<DirectMessageForwardDialog key="second" {...props} />);
+    finish();
+    expect(layer).not.toBeInTheDocument();
+    expect(onRestoreFocus).not.toHaveBeenCalled();
+    expect(onExited).not.toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: "Choose Alex" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(ConnectionsService.listConnectionsPage).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips motion for reduced motion even with animation support", () => {
+    const media = window.matchMedia("all");
+    vi.stubGlobal("matchMedia", (query: string) => ({ ...media, media: query, matches: query.includes("reduced-motion") }));
+    const { close, layer, onExited } = animateReview();
+    close();
+    expect(layer).not.toBeInTheDocument();
+    expect(onExited).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases immediately without animation support", () => {
+    const onExited = vi.fn();
+    const { props, rerender } = show({ onExited });
+    rerender(<DirectMessageForwardDialog {...props} open={false} />);
+    expect(screen.queryByText("Forward message")).toBeNull();
+    expect(onExited).toHaveBeenCalledTimes(1);
   });
 });

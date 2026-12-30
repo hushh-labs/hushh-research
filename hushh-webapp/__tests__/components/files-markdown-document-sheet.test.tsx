@@ -7,9 +7,12 @@ vi.mock("@/lib/capacitor/native-presentation-policy", () => ({
   customNativePresentationEnabled: () => false,
 }));
 vi.mock("@/lib/auth/session-owner", () => ({
+  subscribeAuthSessionGeneration: () => () => undefined,
   snapshotValidatedAuthSessionOwner: () => ({ userId: "owner-1", generation: 1 }),
 }));
 vi.mock("@/lib/vault/session-epoch", () => ({
+  subscribeVaultSessionEpoch: () => () => undefined,
+  snapshotVaultUnlockGeneration: () => 1,
   snapshotVaultSessionEpoch: () => 1,
 }));
 vi.mock("@/lib/navigation/back-layers", () => ({

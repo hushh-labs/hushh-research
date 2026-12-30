@@ -322,6 +322,8 @@ _LOCATION_MY_KEY_KEEP = (
 #: A named circle the owner shares with. Only the display summary is kept; a
 #: future ``members`` list (get_circle already returns member keys and verified
 #: flags) is dropped by omission rather than riding through a passthrough.
+#: Keep this tuple wire-stable with published owner pods: ``open_feed`` checks
+#: ``project_feed_projection("location", projection) == projection`` on the pod.
 _LOCATION_CIRCLE_KEEP = (
     "id",
     "name",

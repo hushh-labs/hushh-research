@@ -15,7 +15,7 @@ import { PkmSectionPreview } from "@/components/profile/pkm-section-preview";
 import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
 import { SegmentedTabs } from "@/components/profile/settings-ui";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
-import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { SWIPE_PANEL_GAP, SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import {
   buildPkmSectionPreviewPresentation,
   type PkmSectionPreviewPresentation,
@@ -759,12 +759,6 @@ function OneMarketplacePageImpl() {
           : null;
         const authoritative = fresh ?? manifest;
         replaceManifest(section.domainKey, authoritative);
-
-        toast.success(
-          nextPosture === "private"
-            ? "This section is private."
-            : "One will ask before sharing this section."
-        );
       } catch (err) {
         if (err instanceof PkmScopeExposureError && err.status === 409 && userId && token) {
           // Client manifest was stale (a prior change bumped the version). Re-sync
@@ -1021,7 +1015,11 @@ function OneMarketplacePageImpl() {
         public summary; buyer delivery still needs your approval. Prices are suggestions only.
       </div>
 
-      {shoppingComparisonEnabled() && <Link href="/one/shopping" className="mb-5 inline-block text-sm underline">Compare headphone prices and payment rewards</Link>}
+      {shoppingComparisonEnabled() && (
+        <Link href="/one/shopping" className="mb-5 inline-block text-sm underline">
+          Open shopping
+        </Link>
+      )}
 
       {/* Personal Information Agent — the marketplace chatbot. Ask what you've
           published and what it's worth; read-only and consent-scoped. */}
@@ -1051,6 +1049,7 @@ function OneMarketplacePageImpl() {
         </div>
       ) : (
         <SwipeViews
+          panelGap={SWIPE_PANEL_GAP}
           tabSetId="one-marketplace"
           activeValue={view}
           options={marketplaceTabOptions}

@@ -1,15 +1,16 @@
 "use client";
 
 import React, {
+  startTransition,
   useCallback,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import type { EmblaCarouselType } from "embla-carousel";
-import useEmblaCarousel from "embla-carousel-react";
+import EmblaCarousel, { type EmblaCarouselType } from "embla-carousel";
 
 import {
   registerTopShellTabPager,
@@ -17,7 +18,28 @@ import {
   subscribeTopShellTabSelection,
 } from "@/lib/navigation/top-shell-tab-swipe-progress";
 import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
+import { createPointerVelocityTracker } from "../physics/closed-form-spring";
+import { afterMotion, isMotionActive } from "../physics/motion-activity";
+
+// afterMotion can wake during a long gesture. Check again in the frame
+// that will read layout, including after a second gesture has started.
+function scheduleLayoutRead(read: () => void) {
+  let cancelWait: (() => void) | undefined;
+  let frame: number;
+  const schedule = () => {
+    frame = window.requestAnimationFrame(() => {
+      if (isMotionActive()) cancelWait = afterMotion(schedule);
+      else read();
+    });
+  };
+  schedule();
+  return () => {
+    cancelWait?.();
+    window.cancelAnimationFrame(frame);
+  };
+}
 
 /**
  * Read at call time rather than cached at module load: Reduce Motion can be
@@ -59,6 +81,8 @@ const SWIPE_VIEWPORT_MIN_HEIGHT =
  * root's top, minus the root's bottom clearance for the fixed chrome.
  */
 export const SWIPE_VIEWPORT_FILL = "fill";
+/** Between pages that sit inside a card or a sheet. A page of the screen gets the same from its two gutters. */
+export const SWIPE_PANEL_GAP = 32;
 const APP_SCROLL_ROOT_SELECTOR = '[data-app-scroll-root="true"]';
 
 function cssPx(value: string): number {
@@ -78,6 +102,16 @@ function cssPx(value: string): number {
 export function measureFillViewportMinHeight(
   viewport: HTMLElement,
 ): number | null {
+  return measureFill(viewport)?.minHeight ?? null;
+}
+
+/**
+ * `below` is the room the page keeps under the pager for the bars and its own
+ * spacing. The pager reaches over it, so a finger that lands in the empty
+ * space there moves the pages too. It is 0 when the page puts something else
+ * under the pager, which must stay reachable.
+ */
+function measureFill(viewport: HTMLElement): { minHeight: number; below: number } | null {
   const root = viewport.closest<HTMLElement>(APP_SCROLL_ROOT_SELECTOR);
   if (!root) return null;
   let offsetTop = 0;
@@ -91,7 +125,16 @@ export function measureFillViewportMinHeight(
     node = parent;
   }
   const view = window.getComputedStyle;
-  let reserved = cssPx(view(root).paddingBottom) + cssPx(view(viewport).marginBottom);
+  // Once the pager reaches over that room, its own margin is what gives it back.
+  let reserved = cssPx(view(root).paddingBottom) +
+    (viewport.style.marginBottom ? 0 : cssPx(view(viewport).marginBottom));
+  let followed = false;
+  for (let node: Element | null = viewport; node && node !== root; node = node.parentElement) {
+    for (let next = node.nextElementSibling; next && !followed; next = next.nextElementSibling) {
+      followed = next instanceof HTMLElement && next.offsetHeight > 1 &&
+        !["absolute", "fixed"].includes(view(next).position);
+    }
+  }
   for (
     let ancestor = viewport.parentElement;
     ancestor && ancestor !== root;
@@ -103,7 +146,10 @@ export function measureFillViewportMinHeight(
       cssPx(style.borderBottomWidth) +
       cssPx(style.marginBottom);
   }
-  return Math.max(0, Math.round(root.clientHeight - offsetTop - reserved));
+  return {
+    minHeight: Math.max(0, Math.round(root.clientHeight - offsetTop - reserved)),
+    below: followed ? 0 : Math.max(0, Math.floor(reserved)),
+  };
 }
 
 /**
@@ -127,6 +173,15 @@ export function clampSwipePosition(
   const upperBound = Math.max(0, optionCount - 1);
   if (!Number.isFinite(position)) return 0;
   return Math.min(Math.max(position, 0), upperBound);
+}
+
+const DRAG_THRESHOLD = 6;
+const FLICK_PX_PER_SECOND = 450;
+
+function releasePage(start: number, position: number, velocity: number, count: number) {
+  const page = Math.abs(velocity) < FLICK_PX_PER_SECOND ? Math.round(position)
+    : velocity > 0 ? Math.ceil(position) : Math.floor(position);
+  return clampSwipePosition(Math.max(start - 1, Math.min(start + 1, page)), count);
 }
 
 /**
@@ -189,6 +244,7 @@ function isNestedHorizontalScrollTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   const marked = target.closest<HTMLElement>(`[${SWIPE_VIEWS_HORIZONTAL_SCROLL_ATTR}]`);
   if (marked) {
+    if (isMotionActive()) return true;
     // When a horizontal sub-rail does not actually overflow, let the root
     // workspace pager own horizontal gestures across the body.
     if (marked.scrollWidth > 0 && marked.clientWidth > 0 && marked.scrollWidth <= marked.clientWidth + 4) {
@@ -203,7 +259,7 @@ function findEdgePinnedHorizontalRail(
   target: EventTarget | null,
   rootNode: HTMLElement | null,
 ): HTMLElement | null {
-  if (!(target instanceof Element)) return null;
+  if (!(target instanceof Element) || isMotionActive()) return null;
   // Fast attribute path first: avoid walking ancestors or calling
   // getComputedStyle on every touchstart when a horizontal rail is marked.
   const marked = target.closest<HTMLElement>(
@@ -443,7 +499,12 @@ interface SwipeViewsProps {
    * the pointer/scroll hot path.
    */
   onSelectionCommit?: (value: string) => void;
-  /** Keeps route content and surface shadows inside the canonical page gutter. */
+  /**
+   * `"page"` is the standard for the tabs of a screen. The pager reaches the
+   * screen's edges, so the gutters take a swipe too, and every page brings its
+   * own gutter back: content rests where it was, and two pages keep both
+   * gutters between them while they move.
+   */
   panelInset?: "none" | "page";
   /** Space between panels while preserving the content width of a settled panel. */
   panelGap?: number;
@@ -485,8 +546,8 @@ export function SwipeViews({
   holdHeightDuringTransition = true,
   className,
 }: SwipeViewsProps) {
-  // Embla compares callback source text when resolving option changes, so a
-  // new closure alone cannot refresh a loading/locked gesture guard.
+  const mobile = useIsMobile();
+  const keepControlActivation = mobile || preserveControlActivationAfterSwipe;
   const disabledRef = useRef(disabled);
   const dragClickPending = useRef(false);
   const suppressDraggedControlClickUntilRef = useRef(0);
@@ -505,6 +566,8 @@ export function SwipeViews({
   useLayoutEffect(() => {
     disabledRef.current = disabled;
   }, [disabled]);
+  const velocityTracker = useMemo(() => createPointerVelocityTracker(), []);
+  const mouseDrag = useRef(false);
   const watchDrag = useCallback(
     (emblaApi: EmblaCarouselType, event: Event) => {
       if (
@@ -515,57 +578,79 @@ export function SwipeViews({
       ) {
         return false;
       }
+      mouseDrag.current = event.type === "mousedown";
+      const point = mouseDrag.current ? event as MouseEvent : (event as TouchEvent).touches?.[0];
+      if (point) velocityTracker.reset(point.clientX, event.timeStamp);
       return true;
     },
-    [],
+    [velocityTracker],
   );
-  const [emblaRef, emblaApi] = useEmblaCarousel({
-    loop: false,
-    dragFree: false,
-    // Every pane rests with its own left edge on the viewport's. Embla's
-    // defaults centre a pane and pull the last one back to the end of the
-    // content, which is the same place only while a pane is exactly as wide as
-    // the viewport. `panelGap` makes it wider, and moved those stops.
-    align: "start",
-    containScroll: false,
-    // Query-backed panes must feel like a direct workspace selection rather
-    // than a second route transition. Embla's duration is its spring-like
-    // snap parameter (not milliseconds); 16 is deliberately quicker than
-    // the default while retaining enough motion for the live tab underline.
-    duration: 16,
-    dragThreshold: 6,
-    skipSnaps: false,
-    // Pane content streams, charts, and cached resources change height often.
-    // Embla's default ResizeObserver reacts to every observed target -- the
-    // container AND each individual slide -- so that frequent per-slide
-    // height churn re-triggered the horizontal engine and produced a visible
-    // hitch on Finance. But disabling it outright (the previous fix) meant
-    // Embla's cached container width goes stale the moment it drifts from
-    // its value at mount (font load, sidebar/app-shell chrome settling, a
-    // scrollbar appearing) and never self-corrects, since the window-resize
-    // fallback below only fires on actual browser-window resizes. A stale
-    // width makes every later scrollTo() land at a fraction of a real slide
-    // width instead of a clean multiple of it -- the two panes then render
-    // partially overlapped rather than one fully off-screen. Scoping the
-    // watcher to entries whose target is the container itself keeps it
-    // width-accurate against ANY resize cause while still ignoring the
-    // per-slide entries that caused the original hitch.
-    // One shared width reconciler below owns resize admission and defers it
-    // during a drag. Embla's independent observer must not race that owner.
-    watchResize: false,
-    watchDrag,
-  });
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const retained = useRef<EmblaCarouselType | null>(null);
+  const slides = JSON.stringify([panelGap, ...options.map(option => option.value)]);
+  const [pager, setPager] = useState<{ slides: string; api: EmblaCarouselType }>();
+  const emblaApi = pager?.slides === slides ? pager.api : undefined;
   const panels = useMemo(() => React.Children.toArray(children), [children]);
-  const activeIndex = Math.max(
-    0,
-    options.findIndex((option) => option.value === activeValue),
-  );
+  const selectedIndex = options.findIndex((option) => option.value === activeValue);
+  const activeIndex = Math.max(0, selectedIndex);
   const activeIndexRef = useRef(activeIndex);
-  useLayoutEffect(() => { activeIndexRef.current = activeIndex; }, [activeIndex]);
-  const panelNodesRef = useRef<Record<string, HTMLDivElement | null>>({});
-  const [activePanelHeight, setActivePanelHeight] = useState<number | null>(
-    null,
-  );
+  useLayoutEffect(() => {
+    activeIndexRef.current = activeIndex;
+    if (!mobile) return;
+    const track = viewportRef.current?.firstElementChild;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && track?.contains(focused) &&
+        !track.children[activeIndex]?.contains(focused)) focused.blur();
+  }, [activeIndex, mobile, slides]);
+
+  // Activity disconnects layout and passive effects, but leaves insertion
+  // effects installed until the slides change or this owner is deleted.
+  useInsertionEffect(() => () => {
+    retained.current?.destroy();
+    retained.current = null;
+  }, [slides]);
+
+  useLayoutEffect(() => {
+    const root = viewportRef.current;
+    const track = root?.firstElementChild;
+    if (!root || !(track instanceof HTMLElement)) return;
+    const index = activeIndexRef.current;
+    const api = retained.current;
+    if (api && !isSelectionTargeted(api, index, options.length)) {
+      scrollToIndexSafely(api, index, true);
+    }
+    // Fractional placement also covers rotation while hidden, before the
+    // width observer can safely reconcile Embla's pixel stops.
+    const page = root.closest<HTMLElement>("[dir]")?.dir === "rtl" ? index : -index;
+    track.style.transform = `translate3d(calc(${page * 100}% + ${page * panelGap}px),0,0)`;
+  }, [slides, panelGap, options.length]);
+
+  useEffect(() => {
+    const root = viewportRef.current;
+    if (!root || retained.current) return;
+    const attach = () => {
+      const api = EmblaCarousel(root, {
+        direction: root.closest<HTMLElement>("[dir]")?.dir === "rtl" ? "rtl" : "ltr",
+        startIndex: activeIndexRef.current,
+        align: "start",
+        containScroll: false,
+        duration: 16,
+        dragThreshold: DRAG_THRESHOLD,
+        watchDrag,
+        // A Tab focus must not let Embla jump to an offscreen panel.
+        watchFocus: false,
+        // React owns the slide list, and the guarded width observer below
+        // is the only resize path allowed to measure the engine.
+        watchSlides: false,
+        watchResize: false,
+      });
+      retained.current = api;
+      setPager({ slides, api });
+    };
+    if (isMotionActive()) return scheduleLayoutRead(attach);
+    return attach();
+  }, [slides, watchDrag]);
+
   const isDraggingRef = useRef(false);
   const programmaticSelectionRef = useRef(false);
   // True from the moment a tapped pane starts moving until Embla settles on it.
@@ -585,15 +670,21 @@ export function SwipeViews({
   useLayoutEffect(() => {
     selectionValueRef.current = activeValue;
   }, [activeValue]);
-  const resizeFrameRef = useRef<number | null>(null);
   // The height the viewport is currently rendering. Read when a transition
   // begins so the outgoing pane is never clipped on its way out; see the
   // measurement effect below.
   const renderedHeightRef = useRef<number | null>(null);
   const heightFloorRef = useRef<number | null>(null);
   const measuredValueRef = useRef<string | null>(null);
-  // Bumped on settle so the measurement effect re-runs and releases the floor.
-  const [heightSettleTick, setHeightSettleTick] = useState(0);
+  const measuredHeightRef = useRef<number | null>(null);
+  const applyHeight = useCallback((height: number | null) => {
+    if (renderedHeightRef.current === height) return;
+    renderedHeightRef.current = height;
+    // Height is a single viewport write at arrival. Sending it through state
+    // reconciles every panel and its refs again after selection.
+    const viewport = viewportRef.current;
+    if (viewport) viewport.style.height = height === null ? "" : `${height}px`;
+  }, []);
 
   // One pager per tab set, declared for the whole time it is mounted. The strip
   // asks before doing its own optimistic write on a tap -- see
@@ -630,18 +721,17 @@ export function SwipeViews({
   useEffect(() => {
     if (heightMode !== "active") {
       heightFloorRef.current = null;
-      renderedHeightRef.current = null;
-      setActivePanelHeight(null);
+      measuredHeightRef.current = null;
+      applyHeight(null);
       return;
     }
 
-    const activeNode = panelNodesRef.current[activeValue];
+    const activeNode = viewportRef.current?.firstElementChild?.children[selectedIndex];
     if (!activeNode) return;
 
     // Raise the floor to whatever is already on screen BEFORE the incoming
     // panel is measured, in the same pass, so the two can never be ordered the
-    // wrong way round. Skipped on a settle tick, which re-runs this effect
-    // precisely in order to release the floor.
+    // wrong way round.
     if (measuredValueRef.current !== activeValue) {
       measuredValueRef.current = activeValue;
       if (holdHeightDuringTransition && renderedHeightRef.current !== null) {
@@ -654,64 +744,63 @@ export function SwipeViews({
       }
     }
 
-    let frame = 0;
+    measuredHeightRef.current = null;
+    let cancel: (() => void) | undefined;
+    const publishHeight = () => {
+      const measured = measuredHeightRef.current;
+      // A stream can resize the same pane many times under a finger.
+      // Publish only its latest size at arrival, or on a tap with no settle.
+      if (measured === null || isDraggingRef.current || isAnimatingRef.current) return;
+      applyHeight(Math.max(measured, heightFloorRef.current ?? 0));
+    };
     const measure = () => {
-      if (frame) window.cancelAnimationFrame(frame);
-      frame = window.requestAnimationFrame(() => {
-        frame = 0;
-        const measured = Math.ceil(activeNode.scrollHeight);
-        const floor = heightFloorRef.current;
-        const nextHeight =
-          floor === null ? measured : Math.max(measured, floor);
-        renderedHeightRef.current = nextHeight;
-        setActivePanelHeight((current) =>
-          current === nextHeight ? current : nextHeight,
-        );
+      cancel?.();
+      cancel = scheduleLayoutRead(() => {
+        measuredHeightRef.current = activeNode.scrollHeight;
+        publishHeight();
       });
     };
-    const onResize = () => {
-      if (isDraggingRef.current || isAnimatingRef.current) return;
-      measure();
-    };
-
-    measure();
-
     if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", onResize, { passive: true });
+      measure();
+      window.addEventListener("resize", measure, { passive: true });
       return () => {
-        if (frame) window.cancelAnimationFrame(frame);
-        window.removeEventListener("resize", onResize);
+        cancel?.();
+        window.removeEventListener("resize", measure);
       };
     }
 
-    const observer = new ResizeObserver(onResize);
+    // Active panes are auto-height and unclamped. Use their delivered size
+    // for both growth and floor release, without forcing layout on selection.
+    if (typeof ResizeObserverEntry === "undefined") measure();
+    let writeFrame: number | undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const height = entry?.borderBoxSize?.[0]?.blockSize;
+      if (height === undefined) return measure();
+      // Swipe arrival needs the current measurement immediately. The viewport
+      // is itself observed, so resizing it during delivery causes a resize loop.
+      measuredHeightRef.current = Math.ceil(height);
+      if (writeFrame !== undefined || isDraggingRef.current || isAnimatingRef.current) return;
+      writeFrame = window.requestAnimationFrame(() => {
+        writeFrame = undefined;
+        publishHeight();
+      });
+    });
     observer.observe(activeNode);
     return () => {
-      if (frame) window.cancelAnimationFrame(frame);
+      if (writeFrame !== undefined) window.cancelAnimationFrame(writeFrame);
+      cancel?.();
       observer.disconnect();
     };
-  }, [activeValue, heightMode, heightSettleTick, holdHeightDuringTransition]);
+  }, [activeValue, selectedIndex, applyHeight, heightMode, holdHeightDuringTransition]);
 
-  // Embla measures the container and slides synchronously at init, but only
-  // attaches its own ResizeObserver a frame later. A width change inside that
-  // gap is never observed -- the observer takes the NEW width as its baseline
-  // while the engine keeps the stale one -- so its snap points stay wrong
-  // permanently, and nothing further fires to repair them.
-  //
-  // The visible result is a pane resting at a fraction of a slide width rather
-  // than a clean multiple of it, leaving two panes overlapped on screen.
-  //
-  // Checking only whether the measured width looks stale is not enough: the
-  // engine can re-measure correctly and still leave the rendered transform
-  // parked in the wrong place, in which case a width-only check sees nothing
-  // wrong and skips the repair. So assert the symptom itself -- is the pane
-  // that is supposed to be showing actually the one in view -- and reconcile
-  // whenever it is not. That is self-healing regardless of when, or why, the
-  // position drifted.
+  // On return the observer supplies the viewport size after layout. Reuse
+  // the old stops until then, including for a drag during the tab slide.
+  const checkedWidth = useRef(false);
   useEffect(() => {
     if (!emblaApi) return;
     const api = emblaApi;
     const root = api.rootNode();
+    let cancelRead: (() => void) | undefined;
     let lastWidth = -1;
     let pendingObservedWidth: number | undefined;
     let pendingAfterGesture = false;
@@ -751,23 +840,15 @@ export function SwipeViews({
 
       const engine = api.internalEngine?.();
       const engineWidth = engine?.containerRect?.width;
+      const direction = root.closest<HTMLElement>("[dir]")?.dir === "rtl" ? "rtl" : "ltr";
+      const directionChanged = engine?.options && engine.options.direction !== direction;
       const widthChanged =
         lastWidth !== -1 && Math.abs(width - lastWidth) > 0.5;
       const engineIsStale =
         typeof engineWidth === "number" && Math.abs(engineWidth - width) > 1;
       lastWidth = width;
 
-      // Embla registers its slide list from the container's DOM children at
-      // init time and re-syncs it via its own MutationObserver (`watchSlides`).
-      // That sync can race a panel that mounts a beat after Embla's own init
-      // (for example a tab that only appears once a computed flag settles):
-      // slideRects gets remeasured, but scrollSnaps -- the actual snap-point
-      // list scrollTo() targets -- can be left stuck at the stale, smaller
-      // count. Embla then keeps scrolling and reporting a perfectly
-      // self-consistent position, just against snap points computed for a
-      // carousel with fewer slides than are actually in the DOM. A width or
-      // slideRects check can't see this -- neither changed, only scrollSnaps
-      // failed to grow with the container's real children.
+      // A late panel can leave fewer snap points than actual slides.
       const containerChildCount = api.containerNode?.().children.length;
       const engineSnapCount = engine?.scrollSnaps?.length;
       const slideCountStale =
@@ -790,19 +871,19 @@ export function SwipeViews({
         typeof belongsAt === "number" &&
         Math.abs(targetAt - belongsAt) > 1;
 
-      if (!widthChanged && !engineIsStale && !slideCountStale && !misaligned)
-        return;
+      const remeasure = widthChanged || engineIsStale || slideCountStale || directionChanged;
+      if (!remeasure && !misaligned) return;
       // A tab press starts travel before the route reports its new value.
       // Position-only repair against that old value would snap the pager back
       // mid-animation. Real geometry changes still require immediate repair.
-      if (isAnimatingRef.current && !widthChanged && !engineIsStale && !slideCountStale)
+      if (isAnimatingRef.current && !remeasure)
         return;
 
       // Re-measure only when the measurement is the thing at fault; reInit()
       // preserves whatever index the engine believes it is on, which may
       // itself have drifted, so re-assert the app's selection either way --
       // jumping rather than animating, so the repair is never itself visible.
-      if (widthChanged || engineIsStale || slideCountStale) api.reInit();
+      if (remeasure) api.reInit({ direction });
       if (targetIdx !== -1) {
         scrollToIndexSafely(api, targetIdx, true);
         // A geometry repair jumps without scroll/settle events. Publish its
@@ -816,13 +897,17 @@ export function SwipeViews({
       if (typeof observedWidth === "number" && observedWidth > 0) {
         pendingObservedWidth = observedWidth;
       }
-      if (resizeFrameRef.current !== null) cancelAnimationFrame(resizeFrameRef.current);
-      resizeFrameRef.current = requestAnimationFrame(() => {
-        resizeFrameRef.current = null;
+      cancelRead?.();
+      const read = () => {
+        if (isMotionActive()) {
+          cancelRead = afterMotion(read);
+          return;
+        }
         const nextWidth = pendingObservedWidth;
         pendingObservedWidth = undefined;
         reconcile(nextWidth);
-      });
+      };
+      cancelRead = isMotionActive() ? afterMotion(read) : scheduleLayoutRead(read);
     };
     const onResizeEntries = (entries: ResizeObserverEntry[]) => {
       const entry = entries[0];
@@ -836,9 +921,13 @@ export function SwipeViews({
       }
     };
     const onSettleReconcile = () => {
-      schedule();
+      // Check snap count and position against the last observed width. A
+      // resize during a drag takes precedence over the pre-gesture width.
+      schedule(pendingObservedWidth ?? (observer ? lastWidth : undefined));
     };
-    reconcile();
+    if (!checkedWidth.current && !isMotionActive()) reconcile();
+    else if (typeof ResizeObserver === "undefined" || typeof ResizeObserverEntry === "undefined") schedule();
+    checkedWidth.current = true;
     const observer =
       typeof ResizeObserver === "undefined"
         ? null
@@ -855,8 +944,7 @@ export function SwipeViews({
       api.off("pointerUp", onPointerUpReconcile);
       api.off("settle", onSettleReconcile);
       window.removeEventListener("resize", onWindowResize);
-      if (resizeFrameRef.current !== null) cancelAnimationFrame(resizeFrameRef.current);
-      resizeFrameRef.current = null;
+      cancelRead?.();
     };
   }, [emblaApi, tabSetId]);
 
@@ -869,10 +957,10 @@ export function SwipeViews({
    * it left a tall empty area under a short tab for most of half a second.
    */
   const releaseHeightFloor = useCallback(() => {
-    if (heightFloorRef.current === null) return;
+    if (isDraggingRef.current && emblaApi?.internalEngine?.().dragHandler?.pointerDown?.()) return;
     heightFloorRef.current = null;
-    setHeightSettleTick((tick) => tick + 1);
-  }, []);
+    if (measuredHeightRef.current !== null) applyHeight(measuredHeightRef.current);
+  }, [applyHeight, emblaApi]);
 
   const syncTabIndicator = useCallback(
     (pagerOwned?: boolean) => {
@@ -954,7 +1042,7 @@ export function SwipeViews({
   // upward, and shell tab clicks update that same route-backed prop.
   useEffect(() => {
     if (!emblaApi) return;
-    const targetIdx = options.findIndex((opt) => opt.value === activeValue);
+    const targetIdx = selectedIndex;
     const engine = emblaApi.internalEngine?.();
     const width = engine?.slideRects?.[0]?.width;
     if (targetIdx !== -1 && !isSelectionTargeted(emblaApi, targetIdx, options.length)) {
@@ -979,7 +1067,8 @@ export function SwipeViews({
   }, [
     emblaApi,
     activeValue,
-    options,
+    selectedIndex,
+    options.length,
     releaseHeightFloor,
     scrollToSelection,
     syncTabIndicator,
@@ -988,6 +1077,7 @@ export function SwipeViews({
 
   // Publish selection at Embla's `select` point. Waiting for `settle` made
   // query-backed tabs look stale on iOS and delayed the visible panel state.
+  // As a transition, so the page drawing its new state never holds up a frame.
   const onSelect = useCallback(() => {
     if (!emblaApi || programmaticSelectionRef.current || !isDraggingRef.current) return;
     const currentIdx = resolveSelectedIndex(emblaApi, options.length);
@@ -1000,7 +1090,7 @@ export function SwipeViews({
     }
     if (newValue && newValue !== activeValueRef.current) {
       lastReportedValueRef.current = newValue;
-      onSelectionChange?.(newValue);
+      startTransition(() => onSelectionChange?.(newValue));
     }
   }, [emblaApi, onSelectionChange, options]);
 
@@ -1011,11 +1101,13 @@ export function SwipeViews({
     arrivedValueRef.current = newValue;
     if (newValue !== lastReportedValueRef.current) {
       lastReportedValueRef.current = newValue;
-      onSelectionChange?.(newValue);
+      startTransition(() => onSelectionChange?.(newValue));
     }
+    selectionValueRef.current = newValue;
+    // Also a transition: an urgent update here would finish a page that is still
+    // being drawn in one piece, and hold the last frames of the slide.
     if (newValue !== gestureStartValueRef.current) {
-      selectionValueRef.current = newValue;
-      onSelectionCommit?.(newValue);
+      startTransition(() => onSelectionCommit?.(newValue));
     }
   }, [onSelectionChange, onSelectionCommit, options]);
   // The scroll listener below clears the live gesture when it re-subscribes, so
@@ -1051,7 +1143,7 @@ export function SwipeViews({
   ]);
 
   const fillMode = viewportMinHeight === SWIPE_VIEWPORT_FILL;
-  const [fillMinHeight, setFillMinHeight] = useState<number | null>(null);
+  const [fill, setFill] = useState<ReturnType<typeof measureFill>>(null);
 
   useEffect(() => {
     if (!emblaApi || !fillMode) return;
@@ -1060,7 +1152,7 @@ export function SwipeViews({
     const scrollRoot = viewport.closest<HTMLElement>(APP_SCROLL_ROOT_SELECTOR);
     if (!scrollRoot) return;
 
-    let frame: number | null = null;
+    let cancelRead: (() => void) | undefined;
     let pendingAfterGesture = false;
     // What decides where the pager starts: the root (keyboard, orientation,
     // chrome), every ancestor between it and the pager, and whatever sits above
@@ -1099,23 +1191,22 @@ export function SwipeViews({
       }
     };
     const measure = () => {
-      watchLayout();
       if (isDraggingRef.current || isAnimatingRef.current) {
         pendingAfterGesture = true;
         return;
       }
-      if (frame !== null) return;
-      // Apply on the next frame so the observers below never see their own
-      // write in the same delivery (the loop-limit warning).
-      frame = window.requestAnimationFrame(() => {
-        frame = null;
+      if (cancelRead) return;
+      cancelRead = scheduleLayoutRead(() => {
+        cancelRead = undefined;
         if (isDraggingRef.current || isAnimatingRef.current) {
           pendingAfterGesture = true;
           return;
         }
         pendingAfterGesture = false;
-        const next = measureFillViewportMinHeight(viewport);
-        setFillMinHeight((current) => (current === next ? current : next));
+        watchLayout();
+        const next = measureFill(viewport);
+        setFill((current) =>
+          current?.minHeight === next?.minHeight && current?.below === next?.below ? current : next);
       });
     };
     const onSettleFill = () => {
@@ -1133,13 +1224,13 @@ export function SwipeViews({
       window.addEventListener("resize", measure, { passive: true });
       return () => {
         emblaApi.off("settle", onSettleFill);
-        if (frame !== null) window.cancelAnimationFrame(frame);
+        cancelRead?.();
         window.removeEventListener("resize", measure);
       };
     }
     return () => {
       emblaApi.off("settle", onSettleFill);
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      cancelRead?.();
       observer.disconnect();
     };
   }, [emblaApi, fillMode]);
@@ -1180,8 +1271,8 @@ export function SwipeViews({
       clampRenderedSwipeBounds(emblaApi, options.length);
       const position = syncTabIndicator();
       if (typeof position !== "number") return;
-      const selectedIndex = activeIndexRef.current;
-      if (Math.abs(position - selectedIndex) > 0.001) {
+      const active = activeIndexRef.current;
+      if (Math.abs(position - active) > 0.001) {
         hasMovedSincePointerDownRef.current = true;
       }
       // Release the height floor the moment the outgoing pane's trailing edge
@@ -1196,7 +1287,7 @@ export function SwipeViews({
       const slideWidth =
         emblaApi.internalEngine?.().slideRects?.[0]?.width ?? 0;
       const offsetPx =
-        Math.abs(position - selectedIndex) * (slideWidth > 0 ? slideWidth : 0);
+        Math.abs(position - active) * (slideWidth > 0 ? slideWidth : 0);
       if (slideWidth > 0 && offsetPx <= ARRIVED_TOLERANCE_PX) {
         releaseHeightFloor();
       }
@@ -1214,7 +1305,49 @@ export function SwipeViews({
         reportArrivalRef.current(arrivedIndex);
       }
     };
+    let restoreTarget: (() => void) | undefined;
+    const clearRelease = () => {
+      restoreTarget?.();
+      restoreTarget = undefined;
+    };
     const onPointerDown = () => {
+      clearRelease();
+      const engine = emblaApi.internalEngine?.();
+      const width = engine?.slideRects?.[0]?.width;
+      if (engine?.scrollTo && typeof width === "number" && width > 0) {
+        const start = resolveVisualIndex(emblaApi, options.length);
+        const mouse = mouseDrag.current;
+        const node = mouse ? engine.ownerDocument : emblaApi.rootNode();
+        let velocity = 0;
+        const move = (event: Event) => {
+          const point = mouse ? event as MouseEvent : (event as TouchEvent).touches[0];
+          if (point) velocityTracker.push(point.clientX, event.timeStamp);
+        };
+        const release = (event: Event) => {
+          velocity = -engine.axis.direction(velocityTracker.velocityPxPerSec(event.timeStamp));
+        };
+        node.addEventListener(mouse ? "mousemove" : "touchmove", move, { capture: true, passive: true });
+        node.addEventListener(mouse ? "mouseup" : "touchend", release, true);
+
+        // Embla 8 releases through distance before pointerUp. Replace its
+        // selected-index step here so no offscreen selection reaches the route.
+        const { distance } = engine.scrollTo;
+        engine.scrollTo.distance = (force, snap) => {
+          if (!snap) return distance(force, false);
+          const rendered = engine.offsetLocation.get();
+          const target = engine.target.get();
+          // A flick can finish before the first drag frame is drawn.
+          const offset = Math.abs(rendered + start * width) <= ARRIVED_TOLERANCE_PX ? target : rendered;
+          const speed = Math.abs(target + start * width) > DRAG_THRESHOLD ? velocity : 0;
+          const index = releasePage(start, -offset / width, speed, options.length);
+          distance(-index * width - target, true);
+        };
+        restoreTarget = () => {
+          node.removeEventListener(mouse ? "mousemove" : "touchmove", move, true);
+          node.removeEventListener(mouse ? "mouseup" : "touchend", release, true);
+          engine.scrollTo.distance = distance;
+        };
+      }
       arrivedValueRef.current = null;
       dragClickPending.current = false;
       suppressDraggedControlClickUntilRef.current = 0;
@@ -1227,17 +1360,19 @@ export function SwipeViews({
       syncTabIndicator(true);
     };
     const onPointerUp = () => {
+      clearRelease();
       // Preserve the progress-driven indicator until Embla settles after a
       // real horizontal move. A tap or vertical intent has no settle motion,
       // so it can return to route-driven state immediately.
       if (hasMovedSincePointerDownRef.current) {
-        dragClickPending.current = preserveControlActivationAfterSwipe;
+        dragClickPending.current = keepControlActivation;
         suppressDraggedControlClickUntilRef.current =
           (typeof performance !== "undefined" ? performance.now() : Date.now()) + 420;
         syncTabIndicator(true);
         return;
       }
       isDraggingRef.current = false;
+      releaseHeightFloor();
       syncTabIndicator(false);
     };
 
@@ -1245,8 +1380,11 @@ export function SwipeViews({
     emblaApi.on("scroll", onScroll);
     emblaApi.on("pointerDown", onPointerDown);
     emblaApi.on("pointerUp", onPointerUp);
+    emblaApi.on("reInit", clearRelease);
 
     return () => {
+      clearRelease();
+      emblaApi.off("reInit", clearRelease);
       emblaApi.off("scroll", onScroll);
       emblaApi.off("pointerDown", onPointerDown);
       emblaApi.off("pointerUp", onPointerUp);
@@ -1257,7 +1395,8 @@ export function SwipeViews({
   }, [
     emblaApi,
     options.length,
-    preserveControlActivationAfterSwipe,
+    keepControlActivation,
+    velocityTracker,
     releaseHeightFloor,
     syncTabIndicator,
   ]);
@@ -1270,19 +1409,20 @@ export function SwipeViews({
     if (!emblaApi) return;
     const root = emblaApi.rootNode();
     if (!root) return;
+    const direction = root.closest<HTMLElement>("[dir]")?.dir;
+    const sign = direction === "rtl" ? -1 : 1;
     let handoff: {
-      rail: HTMLElement;
       startX: number;
       startY: number;
-      startTime: number;
+      velocity: ReturnType<typeof createPointerVelocityTracker>;
       rootWidth: number;
-      atLeftEdge: boolean;
-      atRightEdge: boolean;
+      atStart: boolean;
+      atEnd: boolean;
       locked: "undecided" | "handoff" | "rail";
     } | null = null;
 
     const onTouchStart = (event: TouchEvent) => {
-      if (disabledRef.current || event.touches.length !== 1) {
+      if (disabledRef.current || event.touches.length !== 1 || emblaApi.internalEngine?.().dragHandler?.pointerDown?.()) {
         handoff = null;
         return;
       }
@@ -1296,22 +1436,26 @@ export function SwipeViews({
         handoff = null;
         return;
       }
-      const atLeftEdge = rail.scrollLeft <= 1;
-      const atRightEdge = rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 2;
-      if (!atLeftEdge && !atRightEdge) {
+      const max = rail.scrollWidth - rail.clientWidth;
+      const left = rail.closest<HTMLElement>("[dir]")?.dir === "rtl" ? max + rail.scrollLeft : rail.scrollLeft;
+      const offset = direction === "rtl" ? max - left : left;
+      const atStart = offset <= 1;
+      const atEnd = offset >= max - 2;
+      if (!atStart && !atEnd) {
         handoff = null;
         return;
       }
       const cachedWidth =
         emblaApi.internalEngine?.().containerRect?.width ?? root.clientWidth;
+      const velocity = createPointerVelocityTracker();
+      velocity.reset(touch.clientX, event.timeStamp);
       handoff = {
-        rail,
         startX: touch.clientX,
         startY: touch.clientY,
-        startTime: event.timeStamp || performance.now(),
+        velocity,
         rootWidth: Math.max(1, cachedWidth || 1),
-        atLeftEdge,
-        atRightEdge,
+        atStart,
+        atEnd,
         locked: "undecided",
       };
     };
@@ -1320,15 +1464,16 @@ export function SwipeViews({
       if (!handoff || event.touches.length !== 1) return;
       const touch = event.touches[0];
       if (!touch) return;
-      const dx = touch.clientX - handoff.startX;
+      handoff.velocity.push(touch.clientX, event.timeStamp);
+      const dx = (touch.clientX - handoff.startX) * sign;
       const dy = touch.clientY - handoff.startY;
       const absX = Math.abs(dx);
       const absY = Math.abs(dy);
       if (handoff.locked === "undecided") {
         if (absX < 10 && absY < 10) return;
-        const pullsPastLeft = dx > 0 && handoff.atLeftEdge && activeIndexRef.current > 0;
-        const pullsPastRight = dx < 0 && handoff.atRightEdge && activeIndexRef.current < options.length - 1;
-        if (absX > absY * 1.4 && (pullsPastLeft || pullsPastRight)) {
+        const pullsPastStart = dx > 0 && handoff.atStart && activeIndexRef.current > 0;
+        const pullsPastEnd = dx < 0 && handoff.atEnd && activeIndexRef.current < options.length - 1;
+        if (absX > absY * 1.4 && (pullsPastStart || pullsPastEnd)) {
           handoff.locked = "handoff";
         } else {
           handoff.locked = "rail";
@@ -1351,27 +1496,24 @@ export function SwipeViews({
       if (current.locked !== "handoff" || event.changedTouches.length !== 1) return;
       const touch = event.changedTouches[0];
       if (!touch) return;
-      const dx = touch.clientX - current.startX;
+      const dx = (touch.clientX - current.startX) * sign;
       const dy = touch.clientY - current.startY;
       const absX = Math.abs(dx);
       const absY = Math.abs(dy);
-      const elapsed = Math.max(1, (event.timeStamp || performance.now()) - current.startTime);
-      const velocity = absX / elapsed;
-      const targetIndex = activeIndexRef.current + (dx < 0 ? 1 : -1);
-      if (
-        targetIndex >= 0 &&
-        targetIndex < options.length &&
-        absX > absY * 1.35 &&
-        (absX >= 52 || (absX >= 24 && velocity >= 0.45))
-      ) {
+      const start = activeIndexRef.current;
+      const speed = -sign * current.velocity.velocityPxPerSec(event.timeStamp);
+      const targetIndex = releasePage(start, start - dx / current.rootWidth, speed, options.length);
+      if (targetIndex !== start && absX > absY * 1.35 && absX >= 24) {
         suppressDraggedControlClickUntilRef.current =
           (typeof performance !== "undefined" ? performance.now() : Date.now()) + 420;
         const nextValue = options[targetIndex]?.value;
         scrollToSelection(emblaApi, targetIndex);
         if (nextValue && nextValue !== activeValueRef.current) {
           lastReportedValueRef.current = nextValue;
-          onSelectionChange?.(nextValue);
-          onSelectionCommit?.(nextValue);
+          startTransition(() => {
+            onSelectionChange?.(nextValue);
+            onSelectionCommit?.(nextValue);
+          });
         }
       } else {
         setTopShellTabSwipeState(tabSetId, activeIndexRef.current, false);
@@ -1397,6 +1539,19 @@ export function SwipeViews({
     };
   }, [emblaApi, onSelectionChange, onSelectionCommit, options, scrollToSelection, tabSetId]);
 
+  useEffect(() => () => {
+    if (!emblaApi || retained.current !== emblaApi) return;
+    // Retire an interrupted gesture after the selection listeners detach.
+    const engine = emblaApi.internalEngine?.();
+    if (engine?.dragHandler?.pointerDown()) {
+      emblaApi.rootNode().dispatchEvent(new Event("touchcancel"));
+    }
+    engine?.animation?.stop?.();
+    const index = activeIndexRef.current;
+    if (emblaApi.selectedScrollSnap() !== index) emblaApi.scrollTo(index, true);
+    alignSettledSwipePosition(emblaApi, index);
+  }, [emblaApi]);
+
   return (
     <div
       data-swipe-views-root="true"
@@ -1415,10 +1570,10 @@ export function SwipeViews({
       onPointerDownCapture={(event) => {
         if (event.isPrimary && event.button === 0) {
           suppressDraggedControlClickUntilRef.current = 0;
-          if (preserveControlActivationAfterSwipe) releaseDragClick(event);
+          if (keepControlActivation) releaseDragClick(event);
         }
       }}
-      onKeyDownCapture={preserveControlActivationAfterSwipe ? (event) => {
+      onKeyDownCapture={keepControlActivation ? (event) => {
         if (event.key === "Enter" || event.key === " ") releaseDragClick(event);
       } : undefined}
       data-swipe-views-height-mode={heightMode}
@@ -1433,17 +1588,18 @@ export function SwipeViews({
         // Hidden overflow still scrolls when a field gains focus mid-flight,
         // creating a second horizontal offset outside Embla's ownership.
         "relative w-full min-h-0 overflow-hidden supports-[overflow:clip]:overflow-clip",
+        panelInset === "page" && "-mx-[var(--page-inline-gutter-standard)] w-auto",
         className,
       )}
-      ref={emblaRef}
+      ref={viewportRef}
       style={{
         minHeight: fillMode
-          ? fillMinHeight !== null
-            ? `${fillMinHeight}px`
+          ? fill
+            ? `${fill.minHeight}px`
             : undefined
           : viewportMinHeight,
-        ...(heightMode === "active" && activePanelHeight !== null
-          ? { height: activePanelHeight }
+        ...(fillMode && fill?.below
+          ? { boxSizing: "content-box", paddingBottom: fill.below, marginBottom: -fill.below }
           : null),
       }}
     >
@@ -1452,7 +1608,10 @@ export function SwipeViews({
           "flex w-full min-h-0 touch-pan-y transform-gpu will-change-transform",
           heightMode === "active" && "items-start",
         )}
-        style={{ minHeight: "inherit" }}
+        style={{
+          minHeight: "inherit",
+          height: heightMode === "active" && !holdHeightDuringTransition ? "100%" : undefined,
+        }}
       >
         {options.map((option, index) => {
           const isActive = index === activeIndex;
@@ -1460,29 +1619,27 @@ export function SwipeViews({
           const inactiveHeightClamp =
             heightMode === "active" &&
             !holdHeightDuringTransition &&
-            !isActive &&
-            activePanelHeight !== null
-              ? { maxHeight: activePanelHeight, overflow: "hidden" }
+            !isActive
+              ? { maxHeight: "100%", overflow: "hidden" }
               : null;
           return (
             <div
               key={option.value}
-              ref={(node) => {
-                panelNodesRef.current[option.value] = node;
-              }}
               id={`top-shell-${tabSetId}-panel-${safeValue}`}
               role="tabpanel"
               aria-labelledby={`top-shell-${tabSetId}-tab-${safeValue}`}
               aria-hidden={!isActive}
-              // `aria-hidden` alone hid these panes from a screen reader while
-              // leaving every button and link inside them in the tab order.
-              // Measured: tabbing off the Location strip walked into the People
-              // and Links buttons while both panes sat off-screen. That is both
-              // the WCAG "no focusable content inside aria-hidden" rule and the
-              // reason a pane the person cannot see could still take a press.
-              // `inert` is what makes the DOM agree with what was already
-              // being announced.
-              inert={!isActive}
+              inert={!mobile && !isActive}
+              onFocusCapture={mobile ? (event) => {
+                if (option.value === selectionValueRef.current || !event.currentTarget.contains(event.target)) return;
+                event.stopPropagation();
+                event.target.blur();
+              } : undefined}
+              onClickCapture={mobile ? (event) => {
+                if (option.value === selectionValueRef.current || !event.currentTarget.contains(event.target as Node)) return;
+                event.preventDefault();
+                event.stopPropagation();
+              } : undefined}
               tabIndex={isActive ? 0 : -1}
               data-swipe-panel-inset={panelInset}
               className={cn(

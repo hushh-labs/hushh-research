@@ -957,7 +957,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "a2750f81876d24f33fa2c23b689436ec47e9a9209b7dec8bb70fe3a40895015b",
+      "system_instruction_sha256": "425c6fa7bd540498a31281248643a4af1592534d34698048d2cffc68d71db659",
       "telemetry_namespace": "agent.chat_memory",
       "tools": [],
       "ui_type": "chat",
@@ -6214,19 +6214,13 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "3f80e044ad31fccd3bb5d8a93e578a66b1c38a1e7dd59325ed84bdf641b27d08",
+      "system_instruction_sha256": "a3c10cf7702b7413cc8336a25d9744681c28ea2b6a6a2721f60971af74d1de63",
       "telemetry_namespace": "agent.one",
       "tools": [
         {
-          "description": "Find current available product variants at a selected US catalog on an authorized shopping turn.",
+          "description": "Read available public product variants inside an authenticated owner Pod chat.",
           "name": "search_product_offers",
           "py_func": "hushh_mcp.one_adk.shopping_tool.search_product_offers",
-          "required_scope": "vault.owner"
-        },
-        {
-          "description": "Read verified US retailer prices and dated issuer terms for a new HD 600 on an owner-authorized chat turn.",
-          "name": "compare_hd600_offers",
-          "py_func": "hushh_mcp.one_adk.shopping_tool.compare_hd600_offers",
           "required_scope": "vault.owner"
         },
         {

@@ -4,6 +4,9 @@ import { FeedRow } from "../../components/feed/feed-row";
 import { presentFeedItem } from "../../lib/feed/feed-item-renderers";
 import { appendFeedPage, createFeedPaginationState, reconcileFeedFirstPage } from "../../lib/feed/feed-pagination";
 import type { FeedItem } from "../../lib/services/feed-service";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ROUTES } from "../../lib/navigation/routes";
+import { OneLocationService } from "@/lib/one-location/service";
 import { createRoot } from "react-dom/client";
 import { Fragment, useRef, useState } from "react";
 import { AgentDockProvider, AgentDockVoiceBoundary, useAgentDockSurface } from "../../components/agent/agent-dock";
@@ -24,7 +27,8 @@ const initial: OneLocationCircleDetail = {
     connectionStatus: "connected", phoneVerified: true, secureLocationReady: true })),
 };
 function Workspace() {
-  const params = new URLSearchParams(location.search);
+  const router = useRouter();
+  const params = useSearchParams();
   const creation = params.has("create");
   const circle = useRef(creation
     ? { ...initial, memberCount: 1, members: initial.members.slice(0, 1) }
@@ -35,6 +39,7 @@ function Workspace() {
       : initial);
   const [creating, setCreating] = useState(creation);
   const [memberSetup, setMemberSetup] = useState(creation);
+  if (params.get("lane") === "circles") return <AgentDockProvider><AgentDockVoiceBoundary><Lane /></AgentDockVoiceBoundary></AgentDockProvider>;
   if (creating) return <Dialog modal open>
     <DialogContent>
       <DialogHeader><DialogTitle>Create a Circle</DialogTitle></DialogHeader>
@@ -58,7 +63,10 @@ function Workspace() {
       onBack={() => {}} onLoad={async () => circle.current}
       onRename={async (_id, name) => { circle.current = { ...circle.current, name }; return circle.current; }}
       onPhotoUpdate={async (_id, photoUrl) => { circle.current = { ...circle.current, photoUrl }; return circle.current; }}
-      onGenerateCode={async () => { throw new Error("Unused fixture action"); }} onCopyCode={async () => {}} onShareCode={async () => {}}
+      onGenerateCode={(circleId, rotate) => OneLocationService.createNamedCircleInviteCode({ circleId, rotate, vaultOwnerToken: session.vaultOwnerToken })}
+      onCopyCode={async () => {}} onShareCode={async (target, code) => {
+        window.dispatchEvent(new CustomEvent("fixture-share", { detail: { circleId: target.id, code } }));
+      }}
       onShareWithMember={() => {}} onRemoveMember={async () => {}} onConnectMember={async () => {}}
       onLoadEligibleConnections={async () => ({ eligibleConnections: creation && circle.current.memberCount === 1
         ? [{ connectionId: "connection-bob", userId: "bob", displayName: names[1], photoUrl: "/fixture-person-1.webp" }] : [],
@@ -68,7 +76,7 @@ function Workspace() {
           members: [...circle.current.members, ...initial.members.filter((member) => userIds.includes(member.userId))] };
         return userIds;
       }} onCancelMemberInvite={async () => {}} onLeave={async () => {}} onDelete={async () => {}}
-      renderChat={(loaded, { active, readingBlocked }) => <CircleChat session={session} circleName={loaded.name} initialOpen active={active} readingBlocked={readingBlocked} collapsible={false} />}
+      onStartChat={target => router.push(`${ROUTES.ONE_MESSAGES}?lane=circles&circleId=${encodeURIComponent(target.id)}`)}
     />
   </AppPageShell>;
 }
@@ -78,7 +86,7 @@ function Lane() {
   const switching = new URLSearchParams(location.search).has("switch");
   return <><AppPageShell className={peopleStyles.shell}><div className={peopleStyles.page} data-direct-message-page style={{ display: "block" }} data-theme={dark ? "dark" : "light"}>
     <div className={`flex ${switching ? "h-full" : "h-dvh"} min-h-0 flex-col`}>
-      <div className="min-h-0 flex-1"><CircleMessagesPane initialCircleId={new URLSearchParams(location.search).has("list") ? null : "circle"} theme={dark ? "dark" : "light"}
+      <div className="min-h-0 flex-1"><CircleMessagesPane initialCircleId={new URLSearchParams(location.search).has("list") ? null : new URLSearchParams(location.search).get("circleId") ?? "circle"} theme={dark ? "dark" : "light"}
         headerActions={<button type="button" className={peopleStyles.refreshButton} aria-label="Switch theme"><MoonIcon className="size-5" aria-hidden="true" /></button>} /></div>
       {!switching && <div ref={dock?.setHost} className="shrink-0 rounded-full bg-background" />}
     </div>
@@ -107,10 +115,11 @@ function GroupedFeed() {
     <output className="sr-only" data-testid="opened-chat">{opened}</output>
   </AppPageShell>;
 }
-const Scope = new URLSearchParams(location.search).has("v14") ? ConnectTypeScale : Fragment;
+const params = new URLSearchParams(location.search);
+const Scope = params.has("v14") ? ConnectTypeScale : Fragment;
 createRoot(document.getElementById("root")!).render(<Scope><div data-app-scroll-root="true" className="h-dvh overflow-y-auto overscroll-contain">
-  {new URLSearchParams(location.search).has("lane") ? <AgentDockProvider><AgentDockVoiceBoundary><Lane /></AgentDockVoiceBoundary></AgentDockProvider> : new URLSearchParams(location.search).has("feed") ? <GroupedFeed /> : new URLSearchParams(location.search).has("workspace") ? <Workspace /> : <main className="mx-auto max-w-2xl space-y-4 px-4 py-6">
+  {new URLSearchParams(location.search).has("lane") ? <AgentDockProvider><AgentDockVoiceBoundary><Lane /></AgentDockVoiceBoundary></AgentDockProvider> : new URLSearchParams(location.search).has("feed") ? <GroupedFeed /> : params.has("workspace") ? <Workspace /> : <main className="mx-auto max-w-2xl space-y-4 px-4 py-6">
   <h1 className="text-xl font-semibold">Weekend friends</h1>
-  <CircleChat initialOpen circleName="Weekend friends" session={{ userId: "alice", circleId: "circle", vaultKey: "fixture", vaultOwnerToken: "fixture" }} />
+  <CircleChat initialOpen circleName="Weekend friends" session={session} collapsible={!params.has("thread")} />
 </main>}
 </div></Scope>);

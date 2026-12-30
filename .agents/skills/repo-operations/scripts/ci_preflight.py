@@ -78,6 +78,16 @@ def preflight(
     required = set(status.get("contexts") or ()) | {
         item["context"] for item in status.get("checks", [])
     }
+    # The same check may be held by a ruleset instead of classic protection.
+    rules = gh_json(
+        ["api", f"repos/hushh-labs/hushh-research/rules/branches/{pr['baseRefName']}"]
+    )
+    required |= {
+        item["context"]
+        for rule in rules or ()
+        if rule.get("type") == "required_status_checks"
+        for item in rule["parameters"]["required_status_checks"]
+    }
     checks = [
         c
         for c in pr.get("statusCheckRollup", [])

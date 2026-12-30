@@ -6,6 +6,8 @@ import { forgetKeptReminderChoices } from "@/lib/calendar/calendar-reminders";
 import { forgetSends } from "@/lib/mail/mail-send-attempts";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { forgetFeedDeviceState } from "@/lib/feed/feed-clear-watermark";
+import { forgetFeedPageBackfillState } from "@/lib/feed/feed-page-backfill";
+import { forgetVaultLoginCards } from "@/lib/secrets/login-card-memory";
 import { forgetLocationMemory } from "@/lib/one-location/location-grant-memory";
 import { KaiNavTourLocalService } from "@/lib/services/finance-nav-tour-local-service";
 import { CapabilityTourService } from "@/lib/services/capability-tour-service";
@@ -66,6 +68,9 @@ export class UserLocalStateService {
     if (!userId) return;
     // The encrypted chat keeps the record, so the next sign-in still knows.
     forgetChatCardLedger(userId);
+    forgetFeedPageBackfillState(userId);
+    // Login chat cards keep outcomes only, and even those leave with the account.
+    forgetVaultLoginCards(userId);
     forgetSends(userId, { deleted: options.deleteDurableReceipts });
     const messageDraftCleanup = MessagesDraftService.clearForUser(userId);
     void messageDraftCleanup.catch(() => undefined);
@@ -78,7 +83,7 @@ export class UserLocalStateService {
     const { clearAgentActionLog } = await import("@/lib/agent/agent-action-log-store");
     const { clearAgentChatHistoryCache } = await import("@/lib/agent/agent-chat-history-cache");
     const { clearFilesCache } = await import("@/lib/files/files-cache");
-    const { deleteEncryptedOwnerUiRecords } = await import("@/lib/storage/encrypted-owner-ui-cache");
+    const { purgeEncryptedOwnerUiRecords } = await import("@/lib/storage/encrypted-owner-ui-cache");
     clearMarkdownMemory(userId);
     clearCachedGmailReceipts(userId);
     clearLiveActivity(userId);
@@ -113,7 +118,7 @@ export class UserLocalStateService {
 
     const tasks: [Promise<unknown>, ...Promise<unknown>[]] = [
       messageDraftCleanup,
-      deleteEncryptedOwnerUiRecords(userId),
+      purgeEncryptedOwnerUiRecords(userId),
       DeviceResourceCacheService.invalidateResourcePrefix(userId, ""),
       deleteOwnerPodRecords(userId),
       PreVaultOnboardingService.clear(userId),

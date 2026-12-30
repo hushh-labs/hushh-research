@@ -21,6 +21,7 @@ import {
   UsersRound,
 } from "@/components/icons";
 
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { hrefForLocationAction } from "@/lib/location/screen-ids";
@@ -257,7 +258,6 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
             vaultOwnerToken,
             inviteId: invite.id,
           });
-          morphyToast.success("Invitation declined.");
         }
         await load();
       } catch (caught) {
@@ -281,6 +281,8 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
       }),
     [circles],
   );
+  const invitesList = useLongList(invites.length, `${userId ?? ""}:invites`);
+  const list = useLongList(sorted.length, `${userId ?? ""}:circles`);
 
   return (
     <section className="space-y-5" data-testid="one-location-circles">
@@ -312,7 +314,7 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
         >
           <p className="ui-text-section-title">Invitations</p>
           <ul className="space-y-2">
-            {invites.map((invite) => (
+            {invites.slice(0, invitesList.count).map((invite) => (
               <li
                 key={invite.id}
                 className={cn(
@@ -324,7 +326,7 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
                   initials={initialsFor(invite.inviterDisplayName)}
                   imageUrl={invite.inviterPhotoUrl}
                 />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-[1_1_8rem] break-words">
                   <p className="ui-text-row-label-emphasized">
                     {invite.circleName}
                   </p>
@@ -352,6 +354,7 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
               </li>
             ))}
           </ul>
+          <LongListEnd shown={invitesList.count} hasMore={invitesList.hasMore} onMore={invitesList.showMore} />
         </div>
       ) : null}
 
@@ -361,7 +364,7 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
             className="h-4 w-4 animate-spin motion-reduce:animate-none"
             aria-hidden
           />
-          <span className={MUTED_TEXT}>Loading your circles…</span>
+          <span className={MUTED_TEXT}>Loading your circles</span>
         </div>
       ) : null}
 
@@ -386,48 +389,51 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
       ) : null}
 
       {sorted.length ? (
-        <ul className="space-y-2" data-testid="circle-list">
-          {sorted.map((circle) => {
-            const focused = circleId != null && circle.id === circleId;
-            return (
-              <li key={circle.id}>
-                <Link
-                  href={hrefForLocationAction("circle-detail", {
-                    circleId: circle.id,
-                  })}
-                  data-testid="circle-row"
-                  aria-current={focused ? "true" : undefined}
-                  className={cn(
-                    SUBCARD_SURFACE,
-                    "flex min-h-11 w-full items-center gap-3 p-3.5 text-left transition-colors",
-                    "hover:border-[color:var(--app-accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]",
-                    focused && "ring-2 ring-[color:var(--app-accent)]",
-                  )}
-                >
-                  <AvatarBubble initials={initialsFor(circle.name)} />
-                  <span className="min-w-0 flex-1">
-                    <span className="ui-text-row-label-emphasized block truncate">
-                      {circle.name}
+        <>
+          <ul className="space-y-2" data-testid="circle-list">
+            {sorted.slice(0, list.count).map((circle) => {
+              const focused = circleId != null && circle.id === circleId;
+              return (
+                <li key={circle.id}>
+                  <Link
+                    href={hrefForLocationAction("circle-detail", {
+                      circleId: circle.id,
+                    })}
+                    data-testid="circle-row"
+                    aria-current={focused ? "true" : undefined}
+                    className={cn(
+                      SUBCARD_SURFACE,
+                      "flex min-h-11 w-full items-center gap-3 p-3.5 text-left transition-colors",
+                      "hover:border-[color:var(--app-accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]",
+                      focused && "ring-2 ring-[color:var(--app-accent)]",
+                    )}
+                  >
+                    <AvatarBubble initials={initialsFor(circle.name)} />
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+                      <span className="ui-text-row-label-emphasized block w-full min-w-0 break-words">
+                        {circle.name}
+                      </span>
+                      <span className={cn(MUTED_TEXT, "min-w-0 flex-[1_1_8rem]")}>
+                        {circleKindLabel(circle.kind)} ·{" "}
+                        {circleMemberCountLabel(circle.memberCount).replace(" ", "\u00a0")}
+                      </span>
+                      {circle.role === "owner" ? (
+                        <StatusPill tone="neutral" className="shrink-0 whitespace-nowrap">
+                          Yours
+                        </StatusPill>
+                      ) : null}
                     </span>
-                    <span className={cn(MUTED_TEXT, "block")}>
-                      {circleKindLabel(circle.kind)} ·{" "}
-                      {circleMemberCountLabel(circle.memberCount)}
-                    </span>
-                  </span>
-                  {circle.role === "owner" ? (
-                    <StatusPill tone="neutral" className="shrink-0">
-                      Yours
-                    </StatusPill>
-                  ) : null}
-                  <ChevronRight
-                    className="h-4 w-4 shrink-0 text-muted-foreground"
-                    aria-hidden
-                  />
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+                    <ChevronRight
+                      className="h-4 w-4 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+          <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
+        </>
       ) : null}
     </section>
   );

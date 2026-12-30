@@ -130,7 +130,7 @@ describe("the Microsoft sign-in return", () => {
     complete.mockResolvedValue({ status: "continue", authorizationUrl: next });
     render(<AzureCloudReturnPage />);
     await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith(next));
-    expect(screen.getByText("Finding your Azure subscriptions…")).toBeTruthy();
+    expect(screen.getByText("Finding your Azure subscriptions")).toBeTruthy();
     expect(mocks.replace).not.toHaveBeenCalled();
   });
 
@@ -225,7 +225,7 @@ describe("the Microsoft sign-in return", () => {
     expect(await screen.findByRole("heading", { name: "Updating your agent" })).toBeTruthy();
     const progress = await screen.findByTestId("byoc-setup-progress");
     expect(progress).toHaveTextContent("Copying your agent into your subscription");
-    expect(progress).toHaveTextContent("Starting your private agent…");
+    expect(progress).toHaveTextContent("Starting your private agent");
     expect(progress).toHaveTextContent("Checking your private agent");
     expect(progress).not.toHaveTextContent("Creating your resource group");
   });

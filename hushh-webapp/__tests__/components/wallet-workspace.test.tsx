@@ -568,6 +568,7 @@ describe("WalletWorkspace at scale", () => {
     const art = (await screen.findByTestId("one-wallet-empty-art")).querySelector("img");
     expect(art).toHaveAttribute("loading", "eager");
     expect(art).toHaveAttribute("fetchpriority", "high");
+    expect(art).toHaveAttribute("decoding", "async");
     expect(screen.queryByRole("heading", { name: "Wallet" })).toBeNull();
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
     await waitFor(() => expect(serviceMock.listCardSummaries).toHaveBeenCalled());
@@ -656,9 +657,10 @@ describe("WalletWorkspace at scale", () => {
     );
   });
 
-  it("offers Unlock on a locked vault and never decrypts a card", async () => {
+  it("keeps private card fields hidden through Continue and Unlock until the vault opens and a card is selected", async () => {
     vaultMock.locked = true;
-    render(<WalletWorkspace />);
+    serviceMock.getCardNumber.mockResolvedValue("4242424242421000");
+    const workspace = render(<WalletWorkspace />);
     const continueButton = await screen.findByRole("button", { name: "Continue" });
     await act(async () => { fireEvent.click(continueButton); });
     const unlock = await screen.findByTestId("one-wallet-unlock");
@@ -667,7 +669,21 @@ describe("WalletWorkspace at scale", () => {
     fireEvent.click(unlock);
     expect(screen.getByTestId("vault-unlock-dialog")).toBeTruthy();
     expect(serviceMock.getCard).not.toHaveBeenCalled();
+    expect(serviceMock.getCardNumber).not.toHaveBeenCalled();
     expect(screen.queryByTestId("secure-card-reveal")).toBeNull();
+    expect(document.body).not.toHaveTextContent(/Card 0|Travel Amex|4242 ?4242 ?4242 ?1000/);
+
+    vaultMock.locked = false;
+    workspace.rerender(<WalletWorkspace />);
+    const card = await screen.findByRole("button", { name: "Open Card 0, ending 1000", hidden: true });
+    expect(serviceMock.getCardNumber).not.toHaveBeenCalled();
+    expect(document.body).not.toHaveTextContent(/4242 ?4242 ?4242 ?1000/);
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Saved card details" })).toHaveTextContent("4242 4242 4242 1000"));
+    vaultMock.locked = true;
+    workspace.rerender(<WalletWorkspace />);
+    await screen.findByTestId("one-wallet-locked");
+    expect(document.body).not.toHaveTextContent(/Card 0|Travel Amex|4242 ?4242 ?4242 ?1000/);
   });
 
   it("shows the selected owner number while keeping copying explicit", async () => {
@@ -691,5 +707,32 @@ describe("WalletWorkspace at scale", () => {
     expect(screen.getByTestId("wallet-selected-card")).toHaveTextContent("Card number 4242 4242 4242 1000");
     expect(screen.queryByTestId("secure-card-reveal")).toBeNull();
     expect(screen.getByRole("region", { name: "Saved card details" })).toHaveTextContent("4242 4242 4242 1000");
+  });
+
+  it("renders saved cards on frame 0 without flashing WalletCollectionSkeleton on a warm revisit", async () => {
+    const { WalletPresentationResource } = await import("@/lib/services/wallet-presentation-resource");
+    const { publishValidatedAuthSessionOwner } = await import("@/lib/auth/session-owner");
+    publishValidatedAuthSessionOwner("user_1");
+    await WalletPresentationResource.load({
+      userId: "user_1",
+      vaultKey: "vault_key",
+      vaultOwnerToken: vaultMock.token,
+    });
+    // Keep hasSeenWalletIntroduction pending on frame 0 to verify synchronous seeding.
+    let finishIntro!: (seen: boolean) => void;
+    vi.mocked(OnboardingLocalService.hasSeenWalletIntroduction).mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => { finishIntro = resolve; }),
+    );
+    const view = render(<WalletWorkspace />);
+    try {
+      // Frame 0: saved cards must render immediately with zero skeleton flash.
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.getByTestId("wallet-card-browser")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Open Card 0, ending 1000", hidden: true })).toBeInTheDocument();
+      await act(async () => { finishIntro(true); });
+      expect(screen.getByTestId("wallet-card-browser")).toBeVisible();
+    } finally {
+      view.unmount();
+    }
   });
 });

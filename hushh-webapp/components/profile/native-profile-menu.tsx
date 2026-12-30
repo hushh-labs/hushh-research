@@ -29,7 +29,7 @@ export function projectNativeProfileMenu(name: string, email: string | null, rea
 
 /** Explicit authored port. Identity information is private presentation only;
  * native receives no URL, credential, permission or executable operation. */
-export function NativeProfileMenu({ owner, ready, open, surfaceOpen, enabled, navigationLocked, name, email, portrait, groups, actions, onClose, onPresented, onHidden, fallbackOwned, stack, preparation, scoreCard }: {
+export function NativeProfileMenu({ owner, ready, open, surfaceOpen, enabled, navigationLocked, name, email, portrait, groups, actions, onClose, onPresented, onHidden, fallbackOwned, stack, preparation, scoreCard, profileDiscovery }: {
   owner: string; ready: boolean; open: boolean; name: string; email: string | null;
   surfaceOpen?: boolean;
   enabled?: boolean;
@@ -38,6 +38,10 @@ export function NativeProfileMenu({ owner, ready, open, surfaceOpen, enabled, na
   scoreCard?: {
     amount: string; status: string | null;
     primary?: NwsCardAction; secondary?: NwsCardAction; onOpen: () => void;
+  };
+  profileDiscovery?: {
+    label: string;
+    onOpen: () => void;
   };
   groups: ReturnType<typeof profileMenuGroups>; actions: ProfileMenuActions; onClose: NativeDrawerActions["close"];
   onPresented?: (destinationId: string | undefined, privacyGeneration: number) => void;
@@ -77,6 +81,20 @@ export function NativeProfileMenu({ owner, ready, open, surfaceOpen, enabled, na
           projected.actions.rows.set("nws-primary", scoreCard.primary.run);
         }
         sections = [sections[0]!, { id: "net-worth-score-card", title: "Net Worth Score", rows }, ...sections.slice(1)];
+      }
+      if (profileDiscovery) {
+        const discoverySection: NativeDrawerSection = {
+          id: "profile-discovery",
+          rows: [{
+            id: "profile-discovery-entry",
+            label: profileDiscovery.label,
+            chevron: true,
+            enabled: ready,
+          }],
+        };
+        projected.actions.rows.set("profile-discovery-entry", profileDiscovery.onOpen);
+        const insertAfter = scoreCard ? 2 : 1;
+        sections = [...sections.slice(0, insertAfter), discoverySection, ...sections.slice(insertAfter)];
       }
       if (!stack) return { ...projected, sections };
       // Additive capability: old wrappers keep their established ordinary row.

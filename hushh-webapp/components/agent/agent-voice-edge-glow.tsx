@@ -31,6 +31,7 @@ import {
   type TransitionEvent,
 } from "react";
 
+import { AMBIENT_CHROME_IGNORE_ATTR } from "@hushh/morphy/ui/ambient-chrome";
 import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
 import { followShare } from "@/lib/perf/frame-follow";
 import { useAgentRuntimeStateOptional } from "@/lib/agent/agent-runtime-context";
@@ -212,6 +213,7 @@ export function AgentVoiceEdgeGlow() {
     <div
       ref={containerRef}
       aria-hidden
+      {...{ [AMBIENT_CHROME_IGNORE_ATTR]: "" }}
       data-voice-status={status}
       data-morphy-ax-presentation={runtime?.morphyAxPresentation ?? "idle"}
       data-testid="one-voice-edge-glow"

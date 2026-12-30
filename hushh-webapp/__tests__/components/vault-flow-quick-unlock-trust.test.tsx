@@ -264,7 +264,7 @@ describe("VaultFlow quick-unlock trust (native: automatic only after a success o
     expect(screen.getByTestId("vault-delete-and-start-fresh")).toBeEnabled();
     fireEvent.change(field, { target: { value: "a-passphrase" } });
     fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
-    expect(await screen.findByText(/Unlocking\.\.\./)).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Unlocking" })).toBeDisabled();
     const link = screen.getByTestId("vault-delete-and-start-fresh");
     expect(link).toBeDisabled();
     expect(link.closest("[data-vault-destructive-escape]")).toHaveAttribute("aria-hidden", "true");

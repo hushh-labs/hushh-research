@@ -72,7 +72,7 @@ export function OnboardingFooter({
           aria-busy={busy || undefined}
           data-voice-control-id={last ? "onboarding_claim_one" : undefined}
         >
-          <span data-location-type-role="primary-action">{busy ? "Continuing…" : last ? finalActionLabel : "Next"}</span>
+          <span data-location-type-role="primary-action">{busy ? "Continuing" : last ? finalActionLabel : "Next"}</span>
           <Icon name="arrow" size={19} />
           <MaterialRipple variant="none" effect="fill" disabled={busy || (last && completionDisabled)} />
         </button>

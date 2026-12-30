@@ -209,3 +209,90 @@ def test_rollback_drops_the_table_and_the_migration_applies_again(subscription_d
     assert gone is None
     _apply(subscription_db, MIGRATION)
     assert len(_shape(subscription_db)[0]) == 17
+
+
+@pytest.mark.asyncio
+async def test_shopping_transparency_pages_bound_owner_scope_and_event_history(subscription_db):
+    """Filtering, cursor boundaries and preview limits are applied by the production queries."""
+    import json
+
+    import asyncpg
+
+    from hushh_mcp.services.information_subscription_service import (
+        InformationSubscriptionService,
+        PostgresSubscriptionStore,
+    )
+
+    pages = ROOT / "db/migrations/509_shopping_subscription_pages.sql"
+    _apply(subscription_db, MIGRATION)
+    with subscription_db.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE consent_audit (id bigserial PRIMARY KEY, user_id text, action text, "
+            "agent_id text, scope text, issued_at bigint, metadata jsonb)"
+        )
+        for number in range(3):
+            _insert(
+                conn, "shopper", f"merchant-{number}", scope="attr.shopping.preferences.product"
+            )
+        _insert(conn, "shopper", "other-scope")
+        _insert(conn, "other-shopper", "merchant", scope="attr.shopping.preferences.product")
+        ids = (
+            conn.exec_driver_sql(
+                "SELECT subscription_id FROM information_subscriptions WHERE owner_user_id='shopper' "
+                "AND scope = 'attr.shopping.preferences.product' ORDER BY subscription_id"
+            )
+            .scalars()
+            .all()
+        )
+        for user, count in [("shopper", 7), ("other-shopper", 2)]:
+            for i in range(count):
+                conn.execute(
+                    text(
+                        "INSERT INTO consent_audit(user_id,action,agent_id,scope,issued_at,metadata) "
+                        "VALUES (:user,'SUBSCRIPTION_FLOW','merchant','attr.shopping.preferences.product',"
+                        ":clock,CAST(:metadata AS jsonb))"
+                    ),
+                    {
+                        "user": user,
+                        "clock": 2_000_000 + i,
+                        "metadata": json.dumps(
+                            {
+                                "subscription_id": str(ids[0]),
+                                "consent_request_id": "consent",
+                                "piece_ref": "pkm:shopping/preferences.product",
+                            }
+                        ),
+                    },
+                )
+    _apply(subscription_db, pages)
+    _apply(subscription_db, pages)
+    dsn = subscription_db.url.set(drivername="postgresql").render_as_string(hide_password=False)
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=1)
+
+    class IsolatedStore(PostgresSubscriptionStore):
+        async def _pool(self):
+            return pool
+
+    service = InformationSubscriptionService(store=IsolatedStore())
+    try:
+        first = await service.shopping_report_page("shopper", None, 2)
+        assert [r["subscription"]["subscription_id"] for r in first["report"]] == list(
+            map(str, ids[:2])
+        )
+        assert first["next_cursor"] == str(ids[1])
+        tail = await service.shopping_report_page("shopper", ids[1], 2)
+        assert [r["subscription"]["subscription_id"] for r in tail["report"]] == [str(ids[2])]
+        assert tail["next_cursor"] is None
+        row = first["report"][0]
+        assert [event["event_id"] for event in row["flows"]] == [7, 6, 5]
+        assert row["next_flow_cursor"] == 5
+        history = await service.shopping_flow_page("shopper", ids[0], 5, 2)
+        assert [event["event_id"] for event in history["flows"]] == [4, 3]
+        assert history["next_cursor"] == 3
+        assert first["report"][1]["flows"] == []
+    finally:
+        await pool.close()
+    _apply(
+        subscription_db,
+        ROOT / "db/migrations/rollback/509_shopping_subscription_pages.rollback.sql",
+    )

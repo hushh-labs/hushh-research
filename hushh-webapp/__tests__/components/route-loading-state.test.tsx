@@ -1,6 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import { HushhLoader } from "@/components/app-ui/hushh-loader";
+import { InlineLoadingState } from "@/components/app-ui/inline-loading-state";
 import { RouteLoadingState } from "@/components/app-ui/route-loading-state";
 
 describe("RouteLoadingState", () => {
@@ -38,5 +40,19 @@ describe("RouteLoadingState", () => {
       container.querySelector("[data-route-loading-surface='ambient']"),
     ).not.toBeNull();
     expect(screen.getByRole("status", { name: "Loading page…" })).toBeTruthy();
+  });
+
+  it("omits trailing ellipsis from default shell loading labels and compact loader", () => {
+    const { rerender } = render(<RouteLoadingState />);
+    expect(screen.getByRole("status", { name: "Loading page" })).toBeTruthy();
+    expect(screen.getByText("Loading page")).toBeTruthy();
+
+    rerender(<InlineLoadingState />);
+    expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy();
+
+    rerender(<HushhLoader variant="compact" />);
+    const compact = screen.getByRole("status", { name: "Loading" });
+    expect(compact.textContent).not.toContain("…");
+    expect(compact.textContent).not.toContain("...");
   });
 });

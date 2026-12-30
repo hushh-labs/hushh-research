@@ -118,7 +118,7 @@ describe("Personal World Model page", () => {
       refresh: vi.fn(),
     };
     render(<PersonalWorldModelPage embedded />);
-    expect(screen.getByTestId("pwm-status-row")).toHaveTextContent("Checking your model…");
+    expect(screen.getByTestId("pwm-status-row")).toHaveTextContent("Checking your model");
     expect(screen.queryByText("Open Personal World Model")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
     expect(mock.push).not.toHaveBeenCalled();
@@ -145,7 +145,7 @@ describe("Personal World Model page", () => {
         topic: "career",
       }),
     );
-    expect(await screen.findByText("Saving…")).toBeInTheDocument();
+    expect(await screen.findByText("Saving")).toBeInTheDocument();
     expect(screen.queryByText("Confirmed by you")).not.toBeInTheDocument();
 
     finish(memoryOf([saved]));
@@ -216,7 +216,7 @@ describe("Personal World Model page", () => {
       "research just started",
       pending,
       "Preparing your model",
-      "Starting…",
+      "Starting",
     ],
   ])("says what is happening for %s", async (_case, result, title, body) => {
     research(result);
@@ -326,7 +326,7 @@ describe("Personal World Model page", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t refresh.");
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     fireEvent.click(screen.getByText("Research and email"));
-    expect(await screen.findByText("Checking your settings…")).toBeInTheDocument();
+    expect(await screen.findByText("Checking your settings")).toBeInTheDocument();
   });
 
   it("shows Bing's privacy boundary before Azure research opt-in, while Vertex keeps Google copy", async () => {
@@ -440,7 +440,7 @@ describe("Personal World Model page", () => {
     expect(screen.getByText("To review")).toBeInTheDocument();
     expect(screen.getByText("Possible match")).toBeInTheDocument();
     fireEvent.click(yes);
-    expect(await screen.findByText("Saving…")).toBeInTheDocument();
+    expect(await screen.findByText("Saving")).toBeInTheDocument();
     expect(screen.queryByText("Confirmed by you")).not.toBeInTheDocument();
     await act(async () => { finish(memoryOf([saved])); });
     expect(screen.getAllByText("Confirmed by you").length).toBeGreaterThan(0);
@@ -495,7 +495,7 @@ describe("Personal World Model page", () => {
       live: false,
     });
     render(<PersonalWorldModelPage embedded />);
-    expect(await screen.findByText("Retrying research…")).toBeInTheDocument();
+    expect(await screen.findByText("Retrying research")).toBeInTheDocument();
     expect(screen.getByTestId("pwm-status-row")).toHaveTextContent("Checking the last research checkpoint.");
     expect(screen.getByTestId("pwm-progress-row")).toHaveTextContent("Last research checkpoint · 9 of 32 searches");
     expect(screen.queryByTestId("pwm-progress-bar")).toBeNull();
@@ -639,7 +639,7 @@ describe("Personal World Model page", () => {
     expect(screen.getByTestId("pwm-progress-row")).toHaveTextContent("Continuing, part 2");
     expect(screen.getByTestId("pwm-status-row")).toHaveTextContent("Picking up again · Step 2 of 3");
     expect(screen.getByTestId("pwm-freshness")).toHaveTextContent(
-      "Paused. Picking up where it left off…",
+      "Paused. Picking up where it left off",
     );
   });
 
@@ -730,9 +730,9 @@ describe("Personal World Model page", () => {
     );
     render(<PersonalWorldModelPage embedded />);
     const status = await screen.findByTestId("pwm-status-row");
-    expect(within(status).getByRole("status")).toHaveTextContent("Starting shortly…");
+    expect(within(status).getByRole("status")).toHaveTextContent("Starting shortly");
     expect(screen.getByTestId("pwm-freshness")).toHaveTextContent(
-      "Waiting for a turn. Starting shortly…",
+      "Waiting for a turn. Starting shortly",
     );
     expect(screen.queryByText(/Picking up/)).toBeNull();
   });
@@ -830,9 +830,9 @@ describe("Personal World Model page", () => {
     research(pending, undefined, { progress: null, live: false, lastActivityAt: Date.now() });
     render(<PersonalWorldModelPage embedded />);
     const status = await screen.findByTestId("pwm-status-row");
-    expect(within(status).getByRole("status")).toHaveTextContent("Reconnecting…");
+    expect(within(status).getByRole("status")).toHaveTextContent("Reconnecting");
     expect(screen.getByTestId("pwm-freshness")).toHaveTextContent(
-      "Couldn’t get an update. Retrying…",
+      "Couldn’t get an update. Retrying",
     );
     // No progress yet: the bar is indeterminate, the row still says what it counts.
     expect(screen.getByTestId("pwm-progress-bar")).not.toHaveAttribute("aria-valuenow");

@@ -41,7 +41,7 @@ export function CalendarRequestSection({ request, offered, statusText, copyText,
       <SegmentedTabs variant="filter" ariaLabel="What would you like to request?" value={selected ?? ""}
         onValueChange={value => request.choose(value as RequestChoice)} options={options} disabled={busy} />
     </>}
-    <Button disabled={!selected || busy} onClick={() => void request.ask(offered)}>{busy ? "Asking…" : "Ask organizer"}</Button>
+    <Button disabled={!selected || busy} onClick={() => void request.ask(offered)}>{busy ? "Asking" : "Ask organizer"}</Button>
     {notConnected ? <p className={styles.muted}>
       <Link href={ROUTES.CONNECT} className="underline" onClick={onConnect}>{NOT_CONNECTED_HINT}</Link></p> : null}
   </div> : null;

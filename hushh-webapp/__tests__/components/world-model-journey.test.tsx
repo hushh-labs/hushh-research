@@ -359,7 +359,7 @@ describe("Personal World Model owner journey", () => {
     // Research started on its own; before the first frame the owner is told so.
     const title = await screen.findByText("Preparing your model");
     expect(activeScreen()).toContainElement(title);
-    expect(statusLine()).toHaveTextContent("Starting…");
+    expect(statusLine()).toHaveTextContent("Starting");
     expect(screen.getByTestId("pwm-progress-row")).toHaveTextContent("Searching public pages");
     // What research looks for is visible, with contacts masked.
     expect(screen.getByTestId("pwm-identity-name")).toHaveTextContent("Alice Example");
@@ -512,9 +512,9 @@ describe("Personal World Model owner journey", () => {
 
     await screen.findByText("Preparing your model");
     // A dropped feed says so instead of going quiet.
-    await waitFor(() => expect(statusLine()).toHaveTextContent("Reconnecting…"));
+    await waitFor(() => expect(statusLine()).toHaveTextContent("Reconnecting"));
     expect(screen.getByTestId("pwm-freshness")).toHaveTextContent(
-      "Couldn’t get an update. Retrying…",
+      "Couldn’t get an update. Retrying",
     );
     // The plain read that follows a failed stream carries progress.
     await waitFor(

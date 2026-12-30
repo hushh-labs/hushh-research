@@ -434,7 +434,8 @@
     "505_connection_request_budgets.sql",
     "506_one_owner_preference_budget.sql",
     "507_information_subscriptions.sql",
-    "508_mixed_writer_erasure_hooks.sql"
+    "508_mixed_writer_erasure_hooks.sql",
+    "509_shopping_subscription_pages.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -662,7 +663,8 @@
       "476_open_ended_answer_revocation_and_disposal.sql",
       "477_unified_shared_ciphertext_envelopes.sql",
       "478_live_file_grants.sql",
-      "507_information_subscriptions.sql"
+      "507_information_subscriptions.sql",
+      "509_shopping_subscription_pages.sql"
     ],
     "developer": [
       "070_developer_registry.sql",
@@ -942,6 +944,7 @@
     "505_connection_request_budgets.sql": "rollback/505_connection_request_budgets.rollback.sql",
     "506_one_owner_preference_budget.sql": "rollback/506_one_owner_preference_budget.rollback.sql",
     "507_information_subscriptions.sql": "rollback/507_information_subscriptions.rollback.sql",
-    "508_mixed_writer_erasure_hooks.sql": "rollback/508_mixed_writer_erasure_hooks.rollback.sql"
+    "508_mixed_writer_erasure_hooks.sql": "rollback/508_mixed_writer_erasure_hooks.rollback.sql",
+    "509_shopping_subscription_pages.sql": "rollback/509_shopping_subscription_pages.rollback.sql"
   }
 }

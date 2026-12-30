@@ -14,8 +14,9 @@
  * - Reduced motion: opacity-only flat press layer with zero scale/growth
  */
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback } from "react";
 import { cn } from "@/lib/utils";
+import { isMotionActive, springLinearEasing, SPRING_PRESETS } from "../physics/closed-form-spring";
 import { type ColorVariant, type ComponentEffect } from "./types";
 
 interface MdRipple extends HTMLElement {
@@ -23,6 +24,8 @@ interface MdRipple extends HTMLElement {
   attachedTo?: HTMLElement | null;
   attach?: (control: HTMLElement) => void;
   detach?: () => void;
+  suspend?: () => void;
+  resume?: () => void;
 }
 
 const INTERACTIVE_CONTROL_SELECTOR = [
@@ -43,6 +46,7 @@ const INTERACTIVE_CONTROL_SELECTOR = [
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const FLAT_PRESS_FADE_MS = 100;
 const SCROLL_CANCEL_DISTANCE_PX = 8;
+const CENTER_PRESS = springLinearEasing(SPRING_PRESETS.press);
 const RIPPLE_EXPAND_MS = 220;
 const RIPPLE_FADE_OUT_MS = 140;
 const RIPPLE_CANCEL_FADE_MS = 90;
@@ -108,6 +112,7 @@ function ensureLightweightRippleElement(): void {
   class MorphyGpuRippleElement extends HTMLElement implements MdRipple {
     attachedTo: HTMLElement | null = null;
     private isDisabled = false;
+    private suspended = true;
     private surfaceEl: HTMLDivElement;
     private waveEl: HTMLSpanElement;
     private activePointerId: number | null = null;
@@ -141,9 +146,12 @@ function ensureLightweightRippleElement(): void {
       const next = Boolean(value);
       if (this.isDisabled === next) return;
       this.isDisabled = next;
-      if (next) {
-        this.surfaceEl.classList.remove("hovered");
-        this.cancelPress();
+      if (next) this.resetFeedback();
+    }
+
+    connectedCallback(): void {
+      if (!this.suspended && this.parentElement instanceof HTMLDivElement) {
+        this.attach(resolveRippleControl(this.parentElement));
       }
     }
 
@@ -161,7 +169,21 @@ function ensureLightweightRippleElement(): void {
       control.addEventListener("touchcancel", this.onTouchCancel, { passive: true });
     }
 
-    detach(): void {
+    // Activity disconnects refs without removing the DOM. Keep the local
+    // listeners and shadow tree, but never a gesture or global listener.
+    suspend(): void {
+      this.suspended = true;
+      this.resetFeedback();
+    }
+
+    resume(): void {
+      this.suspended = false;
+    }
+
+    private resetFeedback(): void {
+      if (this.surfaceEl.classList.contains("hovered")) this.surfaceEl.classList.remove("hovered");
+      if (this.activePointerId === null && !this.expandAnim && !this.fadeAnim && this.fadeTimer === null && !this.waveEl.style.opacity) return;
+      this.activePointerId = null;
       this.removeActivePointerListeners();
       if (this.fadeTimer !== null && typeof window !== "undefined") {
         window.clearTimeout(this.fadeTimer);
@@ -171,8 +193,14 @@ function ensureLightweightRippleElement(): void {
       this.fadeAnim?.cancel();
       this.expandAnim = null;
       this.fadeAnim = null;
-      this.surfaceEl.classList.remove("pressed", "hovered");
+      this.surfaceEl.classList.remove("pressed");
       this.removeAttribute("data-pressed");
+      this.waveEl.style.transition = "none";
+      this.waveEl.style.removeProperty("opacity");
+    }
+
+    detach(): void {
+      this.resetFeedback();
       if (this.attachedTo) {
         this.attachedTo.removeEventListener("pointerdown", this.onPointerDown);
         this.attachedTo.removeEventListener("pointerenter", this.onPointerEnter);
@@ -183,20 +211,21 @@ function ensureLightweightRippleElement(): void {
     }
 
     private onPointerEnter = (event: PointerEvent): void => {
-      if (this.isDisabled) return;
+      if (this.suspended || this.isDisabled) return;
       if (event.pointerType === "mouse" || event.pointerType === "pen") {
         this.surfaceEl.classList.add("hovered");
       }
     };
 
     private onPointerLeave = (event: PointerEvent): void => {
+      if (this.suspended) return;
       if (event.pointerType === "mouse" || event.pointerType === "pen") {
         this.surfaceEl.classList.remove("hovered");
       }
     };
 
     private onPointerDown = (event: PointerEvent): void => {
-      if (this.isDisabled) return;
+      if (this.suspended || this.isDisabled) return;
       if (event.isPrimary === false) return;
       if (event.pointerType === "mouse" && event.button > 0) return;
 
@@ -215,31 +244,39 @@ function ensureLightweightRippleElement(): void {
       this.startX = clientX;
       this.startY = clientY;
 
-      const rect = this.getBoundingClientRect();
-      const width = rect.width > 0 ? rect.width : 64;
-      const height = rect.height > 0 ? rect.height : 36;
-      const originX =
-        rect.width > 0 && Number.isFinite(event.clientX)
-          ? Math.max(0, Math.min(width, clientX - rect.left))
-          : width * 0.5;
-      const originY =
-        rect.height > 0 && Number.isFinite(event.clientY)
-          ? Math.max(0, Math.min(height, clientY - rect.top))
-          : height * 0.5;
-      const maxCorner = Math.hypot(
-        Math.max(originX, width - originX),
-        Math.max(originY, height - originY),
-      );
-      const diameter = Math.max(24, Math.ceil(maxCorner * 2.15));
-      const tx = Math.round(originX - diameter * 0.5);
-      const ty = Math.round(originY - diameter * 0.5);
+      const centered = this.attachedTo?.dataset.rippleCentered === "true" || isMotionActive();
+      // A wave twice the host size stays centered at -25% of its own size.
+      let size = "200%";
+      let tx = "-25%";
+      let ty = "-25%";
+      if (!centered) {
+        const rect = this.getBoundingClientRect();
+        const width = rect.width > 0 ? rect.width : 64;
+        const height = rect.height > 0 ? rect.height : 36;
+        const originX =
+          rect.width > 0 && Number.isFinite(event.clientX)
+            ? Math.max(0, Math.min(width, clientX - rect.left))
+            : width * 0.5;
+        const originY =
+          rect.height > 0 && Number.isFinite(event.clientY)
+            ? Math.max(0, Math.min(height, clientY - rect.top))
+            : height * 0.5;
+        const maxCorner = Math.hypot(
+          Math.max(originX, width - originX),
+          Math.max(originY, height - originY),
+        );
+        const diameter = Math.max(24, Math.ceil(maxCorner * 2.15));
+        size = `${diameter}px`;
+        tx = `${Math.round(originX - diameter * 0.5)}px`;
+        ty = `${Math.round(originY - diameter * 0.5)}px`;
+      }
 
-      this.waveEl.style.setProperty("--ripple-size", `${diameter}px`);
-      this.waveEl.style.setProperty("--ripple-x", `${tx}px`);
-      this.waveEl.style.setProperty("--ripple-y", `${ty}px`);
+      this.waveEl.style.setProperty("--ripple-size", size);
+      this.waveEl.style.setProperty("--ripple-x", tx);
+      this.waveEl.style.setProperty("--ripple-y", ty);
       this.waveEl.style.transition = "none";
       this.waveEl.style.opacity = "var(--md-ripple-pressed-opacity, 0.1)";
-      this.waveEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale3d(1, 1, 1)`;
+      this.waveEl.style.transform = `translate3d(${tx}, ${ty}, 0) scale3d(1, 1, 1)`;
 
       this.surfaceEl.classList.add("pressed");
       this.setAttribute("data-pressed", "true");
@@ -248,12 +285,12 @@ function ensureLightweightRippleElement(): void {
         try {
           this.expandAnim = this.waveEl.animate(
             [
-              { transform: `translate3d(${tx}px, ${ty}px, 0) scale3d(0.22, 0.22, 1)` },
-              { transform: `translate3d(${tx}px, ${ty}px, 0) scale3d(1, 1, 1)` },
+              { transform: `translate3d(${tx}, ${ty}, 0) scale3d(0.22, 0.22, 1)` },
+              { transform: `translate3d(${tx}, ${ty}, 0) scale3d(1, 1, 1)` },
             ],
             {
-              duration: RIPPLE_EXPAND_MS,
-              easing: "cubic-bezier(0.2, 0, 0, 1)",
+              duration: centered ? CENTER_PRESS.durationMs : RIPPLE_EXPAND_MS,
+              easing: centered ? CENTER_PRESS.easing : "cubic-bezier(0.2, 0, 0, 1)",
               fill: "forwards",
             },
           );
@@ -306,7 +343,7 @@ function ensureLightweightRippleElement(): void {
     };
 
     private onTouchCancel = (): void => {
-      this.cancelPress();
+      if (this.activePointerId !== null) this.cancelPress();
     };
 
     private onWindowBlur = (): void => {
@@ -333,7 +370,7 @@ function ensureLightweightRippleElement(): void {
         try {
           this.fadeAnim?.cancel();
           this.fadeAnim = this.waveEl.animate(
-            [{ opacity: getComputedStyle(this.waveEl).opacity || "0.1" }, { opacity: "0" }],
+            [{ opacity: "0", offset: 1 }],
             { duration: fadeDurationMs, easing: "linear", fill: "forwards" },
           );
           this.fadeTimer = window.setTimeout(() => {
@@ -364,26 +401,28 @@ function ensureLightweightRippleElement(): void {
   customElements.define("md-ripple", MorphyGpuRippleElement);
 }
 
-const useIsomorphicLayoutEffect =
-  typeof window !== "undefined" ? useLayoutEffect : useEffect;
-
-function reducedMotionQuery(): MediaQueryList | null {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return null;
-  }
-  return window.matchMedia(REDUCED_MOTION_QUERY) ?? null;
+// A single live media query serves all visible controls. No React store
+// subscriptions or update effects need to reconnect for a retained transcript.
+let motionQuery: MediaQueryList | null = null;
+const motionListeners = new Set<(flat: boolean) => void>();
+function notifyMotionChange() {
+  for (const update of motionListeners) update(Boolean(motionQuery?.matches));
 }
 
-function usePrefersReducedMotion(): boolean {
-  const query = useMemo(() => reducedMotionQuery(), []);
-  const subscribe = useCallback((notify: () => void) => {
-    query?.addEventListener?.("change", notify);
-    return () => query?.removeEventListener?.("change", notify);
-  }, [query]);
-
-  // Keep the server button intact during hydration. Client-only mounts
-  // and later preference changes read the current media query directly.
-  return useSyncExternalStore(subscribe, () => Boolean(query?.matches), () => false);
+function subscribeMotion(update: (flat: boolean) => void) {
+  if (motionListeners.size === 0) {
+    motionQuery = window.matchMedia?.(REDUCED_MOTION_QUERY) ?? null;
+    motionQuery?.addEventListener?.("change", notifyMotionChange);
+  }
+  motionListeners.add(update);
+  update(Boolean(motionQuery?.matches));
+  return () => {
+    motionListeners.delete(update);
+    if (motionListeners.size === 0) {
+      motionQuery?.removeEventListener?.("change", notifyMotionChange);
+      motionQuery = null;
+    }
+  };
 }
 
 function resolveRippleControl(container: HTMLDivElement): HTMLElement {
@@ -513,6 +552,41 @@ interface MaterialRippleProps {
   disableHover?: boolean;
 }
 
+function bindFlatPress(container: HTMLDivElement, disabled: boolean) {
+  const layer = document.createElement("span");
+  layer.setAttribute("aria-hidden", "true");
+  layer.dataset.rippleFlat = "";
+  Object.assign(layer.style, {
+    position: "absolute", inset: "0", borderRadius: "inherit", pointerEvents: "none",
+    backgroundColor: "var(--morphy-ripple-pressed-ink, var(--md-ripple-pressed-color, currentColor))",
+    opacity: "0", transition: `opacity ${FLAT_PRESS_FADE_MS}ms linear`,
+  });
+  container.appendChild(layer);
+  if (disabled) return () => layer.remove();
+
+  const control = resolveRippleControl(container);
+  const release = () => {
+    layer.removeAttribute("data-pressed");
+    layer.style.opacity = "0";
+    window.removeEventListener("blur", release);
+  };
+  const press = (event: PointerEvent) => {
+    if (event.isPrimary === false || (event.pointerType === "mouse" && event.button > 0)) return;
+    layer.dataset.pressed = "true";
+    layer.style.opacity = "var(--md-ripple-pressed-opacity, 0.12)";
+    window.addEventListener("blur", release);
+  };
+  const releases = ["pointerup", "pointercancel", "pointerleave", "touchcancel", "dragstart"] as const;
+  control.addEventListener("pointerdown", press, { passive: true });
+  for (const type of releases) control.addEventListener(type, release, { passive: true });
+  return () => {
+    control.removeEventListener("pointerdown", press);
+    for (const type of releases) control.removeEventListener(type, release);
+    release();
+    layer.remove();
+  };
+}
+
 export const MaterialRipple = ({
   variant = "gradient",
   effect = "fill",
@@ -520,99 +594,48 @@ export const MaterialRipple = ({
   className = "",
   disableHover = false,
 }: MaterialRippleProps) => {
-  const rippleRef = useRef<MdRipple | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const reducedMotion = usePrefersReducedMotion();
-  const [flatPressed, setFlatPressed] = useState(false);
-
-  useIsomorphicLayoutEffect(() => {
-    const container = containerRef.current;
-    if (reducedMotion || !container || typeof window === "undefined") {
-      return;
-    }
-
-    ensureLightweightRippleElement();
-    const rippleElement = document.createElement("md-ripple") as MdRipple;
-    rippleElement.className = "morphy-md-ripple";
-    rippleElement.disabled = disabled;
-    container.appendChild(rippleElement);
-    rippleElement.attach?.(resolveRippleControl(container));
-    rippleRef.current = rippleElement;
-
-    return () => {
-      rippleElement.detach?.();
-      if (rippleRef.current === rippleElement) {
-        rippleRef.current = null;
+  const bind = useCallback((container: HTMLDivElement | null) => {
+    if (!container) return;
+    let material = container.firstElementChild as MdRipple | null;
+    let clearFlat: (() => void) | undefined;
+    const unsubscribe = subscribeMotion(flat => {
+      const mode = flat ? "flat" : "material";
+      if (container.dataset.rippleMode !== mode) container.dataset.rippleMode = mode;
+      if (flat) {
+        if (!material?.suspend) material?.detach?.();
+        material?.remove();
+        material = null;
+        clearFlat ??= bindFlatPress(container, disabled);
+        return;
       }
-      rippleElement.remove();
+      clearFlat?.();
+      clearFlat = undefined;
+      if (!material) {
+        ensureLightweightRippleElement();
+        material = document.createElement("md-ripple") as MdRipple;
+        material.className = "morphy-md-ripple";
+        container.appendChild(material);
+      }
+      material.disabled = disabled;
+      // Moving a host between controls disconnects the element and clears
+      // attachedTo. An Activity show leaves both nodes exactly where they were.
+      if (!material.attachedTo) material.attach?.(resolveRippleControl(container));
+      material.resume?.();
+    });
+    return () => {
+      unsubscribe();
+      clearFlat?.();
+      if (material?.suspend) material.suspend();
+      else material?.detach?.();
     };
-  }, [reducedMotion]);
-
-  useEffect(() => {
-    if (rippleRef.current) {
-      rippleRef.current.disabled = disabled;
-    }
   }, [disabled]);
 
-  // Reduced motion: a flat state layer that fades in on pointerdown and out on
-  // release. No transform, no growth, no origin point.
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!reducedMotion || disabled || !container) {
-      setFlatPressed(false);
-      return;
-    }
-    const control = resolveRippleControl(container);
-    const press = (event: PointerEvent) => {
-      if (event.isPrimary === false) return;
-      if (event.pointerType === "mouse" && event.button > 0) return;
-      setFlatPressed(true);
-    };
-    const release = () => setFlatPressed(false);
-    const releaseEvents = [
-      "pointerup",
-      "pointercancel",
-      "pointerleave",
-      "touchcancel",
-      "dragstart",
-    ] as const;
-
-    control.addEventListener("pointerdown", press, { passive: true });
-    for (const type of releaseEvents) {
-      control.addEventListener(type, release, { passive: true });
-    }
-    window.addEventListener("blur", release);
-
-    return () => {
-      control.removeEventListener("pointerdown", press);
-      for (const type of releaseEvents) {
-        control.removeEventListener(type, release);
-      }
-      window.removeEventListener("blur", release);
-    };
-  }, [disabled, reducedMotion]);
-
-  useIsomorphicLayoutEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const isDarkMode = document.documentElement.classList.contains("dark");
-    const colors = getMaterialRippleColors(variant, effect, isDarkMode);
-    container.style.setProperty("--md-ripple-hover-color", colors.hoverColor);
-    container.style.setProperty("--md-ripple-pressed-color", colors.pressedColor);
-    container.style.setProperty(
-      "--md-ripple-hover-opacity",
-      String(disableHover ? 0 : colors.hoverOpacity),
-    );
-    container.style.setProperty(
-      "--md-ripple-pressed-opacity",
-      String(colors.pressedOpacity),
-    );
-  }, [disableHover, effect, variant]);
-
+  // Dark glass and fade ink are inherited from the shared .dark rules.
+  const colors = getMaterialRippleColors(variant, effect);
   return (
     <div
-      ref={containerRef}
-      data-ripple-mode={reducedMotion ? "flat" : "material"}
+      ref={bind}
+      data-ripple-mode="material"
       data-ripple-effect={effect}
       className={cn(
         "morphy-ripple-host pointer-events-none absolute inset-0 isolate overflow-hidden",
@@ -622,28 +645,12 @@ export const MaterialRipple = ({
         borderRadius: "inherit",
         contain: "paint",
         pointerEvents: "none",
-      }}
-    >
-      {reducedMotion ? (
-        <span
-          aria-hidden="true"
-          data-ripple-flat=""
-          data-pressed={flatPressed ? "true" : undefined}
-          style={{
-            position: "absolute",
-            inset: 0,
-            borderRadius: "inherit",
-            pointerEvents: "none",
-            backgroundColor:
-              "var(--morphy-ripple-pressed-ink, var(--md-ripple-pressed-color, currentColor))",
-            opacity: flatPressed
-              ? "var(--md-ripple-pressed-opacity, 0.12)"
-              : 0,
-            transition: `opacity ${FLAT_PRESS_FADE_MS}ms linear`,
-          }}
-        />
-      ) : null}
-    </div>
+        "--md-ripple-hover-color": colors.hoverColor,
+        "--md-ripple-pressed-color": colors.pressedColor,
+        "--md-ripple-hover-opacity": String(disableHover ? 0 : colors.hoverOpacity),
+        "--md-ripple-pressed-opacity": String(colors.pressedOpacity),
+      } as React.CSSProperties}
+    />
   );
 };
 

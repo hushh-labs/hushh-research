@@ -32,5 +32,5 @@ export function OneOnboardingCapabilityClient({
     router.replace(target);
   }, [router, target]);
 
-  return <RouteLoadingState label="Opening setup…" />;
+  return <RouteLoadingState label="Opening setup" />;
 }

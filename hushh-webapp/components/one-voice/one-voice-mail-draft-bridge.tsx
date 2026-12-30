@@ -817,7 +817,7 @@ export function OneVoiceMailDraftBridge() {
               className="pointer-events-auto flex h-fit w-full max-w-2xl items-center gap-3 rounded-2xl bg-card px-4 py-3 text-sm shadow-2xl"
             >
               <span className="min-w-0 flex-1">
-                {visibleDelivery.status === "sending" ? (deliveryIsReply ? "Sending reply…" : "Sending mail…") :
+                {visibleDelivery.status === "sending" ? (deliveryIsReply ? "Sending reply" : "Sending mail") :
                   visibleDelivery.status === "sent" ? (deliveryIsReply ? "Reply sent in the original thread." : "Mail sent.") :
                     visibleDelivery.status === "cancelled" ? "Mail cancelled." :
                     visibleDelivery.status === "outcome_unknown" ? "Delivery could not be confirmed. Check Sent Mail before trying again." :
@@ -836,7 +836,7 @@ export function OneVoiceMailDraftBridge() {
                     disabled={checkingCurrentDelivery}
                     onClick={() => void checkCurrentDelivery()}
                   >
-                    {checkingCurrentDelivery ? "Checking…" : "Check status"}
+                    {checkingCurrentDelivery ? <span role="status">Checking</span> : "Check status"}
                   </button>
                 ) : null}
               <button type="button" aria-label="Dismiss mail status" onClick={() => setMailDelivery(null)}>
@@ -863,7 +863,7 @@ export function OneVoiceMailDraftBridge() {
                   disabled={entry.checking}
                   onClick={() => void checkRecoveredVoiceSend(entry.actionId)}
                 >
-                  {entry.checking ? "Checking…" : "Check status"}
+                  {entry.checking ? <span role="status">Checking</span> : "Check status"}
                 </button>
               ) : null}
               <button

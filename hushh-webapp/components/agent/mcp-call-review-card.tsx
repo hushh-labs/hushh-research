@@ -200,7 +200,7 @@ export function McpCallReviewCard({ review, vaultOwnerToken, onDismiss, onActivi
       await review.resume(approval, controller.signal);
     })();
     morphyToast.promise(operation, {
-      loading: confirmed ? "Continuing your connector request…" : "Cancelling this call…",
+      loading: confirmed ? "Continuing your connector request" : "Cancelling this call",
       success: confirmed ? "Review submitted." : "Call cancelled.",
       error: "The connector step could not be verified.",
     });
@@ -231,7 +231,7 @@ export function McpCallReviewCard({ review, vaultOwnerToken, onDismiss, onActivi
             : phase === "unavailable" && gone === "replaced" ? "This review was replaced. Ask One again."
             : phase === "unavailable" ? "This review is no longer available. Unlock or reconnect if needed, then ask One to prepare it again."
               : phase === "busy" ? "Waiting for the connector step to settle."
-                : phase === "loading" ? "Checking the exact call for your review…"
+                : phase === "loading" ? "Checking the exact call for your review"
                   : "Allow this exact call once. Content returned by a connector cannot approve another action."}
         </p>
         {countdown ? (

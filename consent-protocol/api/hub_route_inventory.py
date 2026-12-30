@@ -280,6 +280,7 @@ GET /api/one/information-exchange/envelopes
 GET /api/one/information-exchange/envelopes/{envelope_id}
 POST /api/one/information-exchange/envelopes/{envelope_id}/cancel
 GET /api/one/information-exchange/secrets/shares
+GET /api/one/information-exchange/secrets/shares/received
 POST /api/one/information-exchange/secrets/shares/{share_id}/revoke
 POST /api/one/information-exchange/secrets/shares/cascade-wipe
 GET /api/one/information-exchange/secrets/shares/{share_id}/audit

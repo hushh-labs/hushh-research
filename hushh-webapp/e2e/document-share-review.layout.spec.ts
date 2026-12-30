@@ -1,5 +1,5 @@
 import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import { registerConsentPresentationCases } from "./fixtures/consent-presentation-cases";
 import type { DriveRequestQuote } from "../lib/services/drive-request-pricing-service";
 import fs from "node:fs";
@@ -979,7 +979,7 @@ for (const colorScheme of ["light", "dark"] as const)
     await expect(
       panel.getByText("verified-recipient@synthetic.invalid"),
     ).toBeVisible();
-    await expect(panel.getByRole("status")).toContainText("Finding files…");
+    await expect(panel.getByRole("status")).toContainText("Finding files");
     const decline = panel.getByRole("button", { name: "Decline", exact: true });
     await expect(decline).toBeEnabled();
     const bounds = (await decline.boundingBox())!;

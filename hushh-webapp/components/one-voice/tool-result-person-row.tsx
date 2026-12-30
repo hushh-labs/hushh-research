@@ -23,7 +23,7 @@ export function PersonRow({
         size={28}
         imageUrl={photoUrl}
       />
-      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[color:var(--app-label)]">
+      <span className="min-w-0 flex-1 break-words text-[13px] font-medium text-[color:var(--app-label)]">
         {name}
       </span>
       {detail ? (

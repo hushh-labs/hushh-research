@@ -363,7 +363,7 @@ function TextAttachmentViewerBody({
 
   const copyAll = async () => {
     const copied = await copyToClipboard(text);
-    if (copied) toast.success("Copied the whole text.");
+    if (copied) toast.success("Copied.");
     else toast.error("Could not copy the text.");
   };
 
@@ -385,7 +385,7 @@ function TextAttachmentViewerBody({
       <div className={leadingControl ? "flex shrink-0 items-center gap-2 px-4 pt-2" : "shrink-0 px-4 pt-4 pr-14 sm:pt-5"}>
         {leadingControl}
         <div className="min-w-0">
-        <SheetTitle className="truncate text-[17px] leading-6">{name}</SheetTitle>
+        <SheetTitle className="break-words text-[17px] leading-6">{name}</SheetTitle>
         <SheetDescription
           data-testid="text-attachment-viewer-summary"
           className="mt-0.5 text-[13px] leading-5 tabular-nums"

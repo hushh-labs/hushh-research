@@ -119,6 +119,7 @@ const briefState = (over: { attention?: unknown[]; updates?: unknown[]; complete
   }),
   completed: briefPart({ account: "google-sub-1", items: over.completed ?? [] }),
   refresh: vi.fn(),
+  live: true,
 });
 
 let gmailView: ReturnType<typeof buildGmailView>;
@@ -845,7 +846,7 @@ describe("ProfileReceiptsPage", () => {
       presentation: {
         state: "loading",
         badgeLabel: "Checking",
-        description: "Checking your Gmail connection…",
+        description: "Checking your Gmail connection",
         latestSyncText: "Loading the latest connection details.",
         latestSyncBadge: null,
         isConnected: false,
@@ -1884,7 +1885,7 @@ describe("ProfileReceiptsPage", () => {
     fireEvent.click(screen.getByTestId("mail-disconnect-confirm-action"));
     await waitFor(() => expect(gmailView.disconnectGmail).toHaveBeenCalledTimes(1));
     const [disconnected, toastOptions] = mocks.toast.promise.mock.calls.at(-1)!;
-    expect(toastOptions).toMatchObject({ loading: "Disconnecting Gmail..." });
+    expect(toastOptions).toMatchObject({ loading: "Disconnecting Gmail" });
     expect(toastOptions.success(await disconnected)).toBe("Gmail disconnected.");
     expect(activityAttempts).toHaveLength(1);
     expect(activityAttempts[0]).toMatchObject({ actionId: "profile.gmail.disconnect", ownerId: "user-123" });

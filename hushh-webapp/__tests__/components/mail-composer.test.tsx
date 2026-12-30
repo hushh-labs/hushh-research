@@ -116,6 +116,21 @@ describe("a reply", () => {
     expect(screen.getByLabelText("From")).toHaveTextContent(work.address);
   });
 
+  it("keeps Calendar proposal text on the source thread and sends only on confirmation", async () => {
+    const initialBody = "Could we meet on Tue 29 Dec, 11:00–11:30 PM IST instead?";
+    show({ ...reply, to: null, initialBody });
+    await ready();
+    expect(field("Message")).toHaveValue(initialBody);
+    expect(mail.sendReply).not.toHaveBeenCalled();
+    expect(mail.draft).not.toHaveBeenCalled();
+    const send = button("Confirm and send");
+    expect(button("Cancel").compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(send);
+    fireEvent.click(send);
+    await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+    expect(mail.sendReply.mock.calls[0]![1]).toMatchObject({ source, draft: { body: initialBody, to: "ada@example.test", subject: "Re: Venue" } });
+  });
+
   it("opens with its recipient and subject, an empty message ready to type in, and asks no model", async () => {
     show();
     // The person is a chip as in Cc, without a way to take them off.
@@ -161,7 +176,7 @@ describe("a reply", () => {
   it("goes to whom the email itself says, also when the owner wrote the last message", async () => {
     mail.blankReply.mockResolvedValue({ to: "desk@example.test", subject: "Re: Venue", replyAllCc: [] });
     show({ ...reply, to: "work@example.test" });
-    expect(field("To")).toHaveTextContent("Reading the email…");
+    expect(field("To")).toHaveTextContent("Reading the email");
     await waitFor(() => expect(goesTo()).toEqual(["desk@example.test"]));
   });
 
@@ -222,7 +237,7 @@ describe("a reply", () => {
     const send = button("Confirm and send");
     fireEvent.click(send);
     fireEvent.click(send);
-    fireEvent.click(await screen.findByRole("button", { name: "Sending…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sending" }));
     await act(async () => finish(savedAs));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
     expect(mail.sendReply).toHaveBeenCalledTimes(1);

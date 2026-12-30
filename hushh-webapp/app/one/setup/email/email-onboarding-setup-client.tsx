@@ -198,7 +198,7 @@ export function EmailOnboardingSetupClient() {
   );
 
   if (!user || !userId || checkingIdentity) {
-    return <SetupCapabilityLoading label="One moment…" />;
+    return <SetupCapabilityLoading label="One moment" />;
   }
 
   if (!identityPrefaceComplete) {
@@ -215,7 +215,7 @@ export function EmailOnboardingSetupClient() {
     );
   }
 
-  if (!coordinator.isReady) return <SetupCapabilityLoading label="One moment…" />;
+  if (!coordinator.isReady) return <SetupCapabilityLoading label="One moment" />;
 
   const content = (
     <AppPageShell ref={nativeFrame}

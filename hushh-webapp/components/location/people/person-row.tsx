@@ -106,9 +106,9 @@ export function PersonRow({
           fromContacts={fromContacts}
         />
         <div className="min-w-0 flex-1">
-          <p className="ui-text-row-label truncate">{name}</p>
+          <p className="ui-text-row-label break-words">{name}</p>
           {detail ? (
-            <p className={cn(MUTED_TEXT, "truncate")}>{detail}</p>
+            <p className={cn(MUTED_TEXT, "break-words")}>{detail}</p>
           ) : null}
         </div>
         {status ? (

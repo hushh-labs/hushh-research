@@ -54,7 +54,7 @@ export function BackgroundDocumentFilesBody({ session, requestId }: { session: D
   };
   return <section className="min-w-0 space-y-3" aria-label="One copies" aria-busy={actions.busy || revoking}>
     {error ? <HelperText role="alert">One copy unavailable. Drive access is separate.</HelperText> : null}
-    {!copy && !error ? <HelperText role="status">Checking One copy…</HelperText> : null}
+    {!copy && !error ? <HelperText role="status">Checking One copy</HelperText> : null}
     {copy && ["pending", "preparing"].includes(copy.status) ? <HelperText role="status">Preparing files. You can leave this screen.</HelperText> : null}
     {copy?.status === "partial" ? <HelperText>Some One copies aren’t available. Drive access is separate.</HelperText> : null}
     {revokeError ? <HelperText role="alert">Couldn’t stop One access. Try again.</HelperText> : null}
@@ -63,14 +63,14 @@ export function BackgroundDocumentFilesBody({ session, requestId }: { session: D
     {copy?.files.map(file => <div key={file.fileRef} className="space-y-2 border-b border-border py-3">
       <BodyText className="break-words">{file.name}</BodyText>
       {file.rendition === "google_export" ? <HelperText>Google export{file.exportFormat ? ` · ${file.exportFormat}` : ""}{file.exportedAt ? ` · ${new Date(file.exportedAt).toLocaleString()}` : ""}</HelperText> : null}
-      {file.status === "preparing" ? <HelperText>Preparing One copy…</HelperText> : file.status !== "ready" ? <HelperText>{file.status === "revoked" ? "Access stopped." : file.reason === "download_restricted" ? "Drive restricts downloads for this file." : file.reason === "native_export_unavailable" ? "This Google file needs an export. Open Drive." : file.reason === "source_changed" ? "The source changed before it could be copied." : "One copy unavailable."}</HelperText> : !file.previewAvailable || file.mimeType !== "application/pdf" ? <HelperText>Preview unavailable. {file.rendition === "google_export" ? "Download the export." : "Download the original."}</HelperText> : null}
+      {file.status === "preparing" ? <HelperText>Preparing One copy</HelperText> : file.status !== "ready" ? <HelperText>{file.status === "revoked" ? "Access stopped." : file.reason === "download_restricted" ? "Drive restricts downloads for this file." : file.reason === "native_export_unavailable" ? "This Google file needs an export. Open Drive." : file.reason === "source_changed" ? "The source changed before it could be copied." : "One copy unavailable."}</HelperText> : !file.previewAvailable || file.mimeType !== "application/pdf" ? <HelperText>Preview unavailable. {file.rendition === "google_export" ? "Download the export." : "Download the original."}</HelperText> : null}
       <div className="flex flex-wrap gap-2">
         {file.status === "ready" && file.previewAvailable && file.mimeType === "application/pdf" ? <Button data-voice-control-id="document-copy-preview" size="compact" variant="none" disabled={actions.busy} loading={actions.pending?.fileRef === file.fileRef && !actions.pending.download} onClick={event => void actions.open(file, false, event.currentTarget)}>Preview</Button> : null}
         {file.status === "ready" ? <Button data-voice-control-id="document-copy-download" size="compact" disabled={actions.busy} loading={actions.pending?.fileRef === file.fileRef && actions.pending.download} onClick={() => void actions.open(file, true)}>Download</Button> : null}
         {file.openUrl ? <DocumentOriginalLink url={file.openUrl} googleEmail={null} /> : null}
       </div>
     </div>)}
-    <HelperText role={actions.busy || actions.notice ? "status" : undefined} aria-hidden={!actions.busy && !actions.notice}>{actions.busy ? "Opening file…" : actions.notice || " "}</HelperText>
+    <HelperText role={actions.busy || actions.notice ? "status" : undefined} aria-hidden={!actions.busy && !actions.notice}>{actions.busy ? "Opening file" : actions.notice || " "}</HelperText>
     {actions.preview ? <div role="region" aria-label="Document preview" className="space-y-2">
       <Button data-voice-control-id="document-copy-close-preview" size="compact" variant="none" onClick={() => {
         const attempt = captureProductAttempt("document.copy.close_preview", session.userId); attempt.started();
@@ -90,7 +90,7 @@ export function BackgroundDocumentFilesBody({ session, requestId }: { session: D
     {canManage ? <section aria-label="Document access" className="space-y-3 border-t border-border pt-4">
       <SectionTitle>Access</SectionTitle>
       <BackgroundDocumentActivity session={session} requestId={requestId} />
-      {copy?.status !== "revoked" ? <Button data-voice-control-id="document-copy-revoke" size="compact" variant="none" disabled={revoking} onClick={() => setConfirmRevoke(true)}>{revoking ? "Stopping…" : "Stop One access"}</Button> : null}
+      {copy?.status !== "revoked" ? <Button data-voice-control-id="document-copy-revoke" size="compact" variant="none" disabled={revoking} onClick={() => setConfirmRevoke(true)}>{revoking ? "Stopping" : "Stop One access"}</Button> : null}
     </section> : null}
     <BackgroundDocumentRevokeDialog open={confirmRevoke} onOpenChange={setConfirmRevoke} busy={revoking} onConfirm={() => void revoke()} />
   </section>;

@@ -284,9 +284,9 @@ describe("private Puppy relay", () => {
       }));
       render(<PrivatePuppyInferencePanel />);
       await act(async () => { await ask(); });
-      expect(screen.getByText("Connecting…")).toBeInTheDocument();
+      expect(screen.getByText("Connecting")).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(172_000); });
-      expect(screen.getByText("Reading your message…")).toBeInTheDocument();
+      expect(screen.getByText("Reading your message")).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
       expect(screen.getByText("Puppy answered")).toBeInTheDocument();
       expect(screen.queryByText(/did not answer in time/)).not.toBeInTheDocument();
@@ -327,12 +327,12 @@ describe("private Puppy relay", () => {
         }));
       render(<PrivatePuppyInferencePanel />);
       await act(async () => { await ask(); });
-      expect(screen.getByText("Connecting…")).toBeInTheDocument();
+      expect(screen.getByText("Connecting")).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
-      expect(screen.getByText("Waking your agent and your Mac…")).toBeInTheDocument();
+      expect(screen.getByText("Waking your agent and your Mac")).toBeInTheDocument();
 
       await act(async () => { control.dispatch?.(); });
-      expect(screen.getByText("Reading your message…")).toBeInTheDocument();
+      expect(screen.getByText("Reading your message")).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
       expect(screen.getByText("5s")).toBeInTheDocument();
 
@@ -366,7 +366,7 @@ describe("private Puppy relay", () => {
       await act(async () => { control.thinking?.("The user wants a sum."); await vi.advanceTimersByTimeAsync(3_000); });
       const trail = screen.getByTestId("puppy-thinking-trail");
       expect(trail).toHaveAttribute("data-live", "true");
-      expect(screen.getByRole("button", { name: /Thinking…/ })).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("button", { name: /Thinking/ })).toHaveAttribute("aria-expanded", "true");
       expect(screen.getByText("The user wants a sum.")).toBeInTheDocument();
 
       await act(async () => { control.token?.("It is 391."); await vi.advanceTimersByTimeAsync(20); });
@@ -527,7 +527,7 @@ describe("private Puppy relay", () => {
     top = 100;
     fireEvent.scroll(transcript);
     await act(async () => { control.token?.("Hello"); await new Promise((resolve) => setTimeout(resolve, 40)); });
-    expect(screen.getByText("Hello")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Hello")).toBeInTheDocument());
     expect(top).toBe(100);
 
     fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));

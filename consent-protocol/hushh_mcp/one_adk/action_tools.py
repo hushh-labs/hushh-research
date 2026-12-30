@@ -1996,11 +1996,15 @@ async def list_my_location_circles(
     tool_context: ToolContext,
     query: str | None = None,
 ) -> dict[str, Any]:
-    """List the person's own Location circles: name, kind, and role in each.
+    """List the person's own Location circles: name, kind, role, and memberSummary.
 
     Reads live from the backend, not from whatever the current screen has
     published -- safe to call from anywhere, any time. Pass an optional
     ``query`` to filter circles by script-normalized name.
+
+    Each circle carries ``memberSummary`` (for example "No emergency contacts yet",
+    "1 emergency contact", "Only you", or "2 people") and ``otherMemberCount``.
+    Always present ``memberSummary`` to the user rather than raw owner-inclusive counts.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -2049,11 +2053,46 @@ async def list_my_location_circles(
                 "query": query_text,
             }
 
+        def _circle_member_summary(row: dict[str, Any]) -> tuple[int, str]:
+            total = max(0, int(row.get("memberCount") or 0))
+            other_count = max(0, total - 1)
+            system_kind = str(row.get("systemKind") or "").strip().lower()
+            is_sms_circle = (
+                system_kind == "sms"
+                or (bool(row.get("isSystem")) and system_kind != "trusted")
+                or str(row.get("name") or "").strip().lower() == "sms circle"
+            )
+            if is_sms_circle:
+                if other_count == 0:
+                    return 0, "No emergency contacts yet"
+                noun = "emergency contact" if other_count == 1 else "emergency contacts"
+                return other_count, f"{other_count} {noun}"
+            if total <= 1:
+                return 0, "Only you"
+            return other_count, f"{total} people"
+
+        enriched_circles: list[dict[str, Any]] = []
+        for row in result.get("circles") or []:
+            if isinstance(row, dict) and "memberCount" in row:
+                other_count, summary = _circle_member_summary(row)
+                clean_row = {k: v for k, v in row.items() if k != "memberCount"}
+                enriched_circles.append(
+                    {
+                        **clean_row,
+                        "otherMemberCount": other_count,
+                        "memberSummary": summary,
+                    }
+                )
+            else:
+                enriched_circles.append(row)
+        result = {**result, "circles": enriched_circles}
+
         def _circle_detail(row: dict[str, Any]) -> str:
-            count = int(row.get("memberCount") or 0)
-            noun = "member" if count == 1 else "members"
+            summary = str(row.get("memberSummary") or "").strip()
+            if not summary:
+                _, summary = _circle_member_summary(row)
             role = str(row.get("role") or "member").capitalize()
-            return f"{count} {noun} · {role}"
+            return f"{summary} · {role}"
 
         items = _trace_list_rows(
             result.get("circles") or [], id_key="id", name_key="name", detail_fn=_circle_detail

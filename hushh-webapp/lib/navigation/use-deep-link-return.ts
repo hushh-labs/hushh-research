@@ -31,6 +31,7 @@ import { markDriveChatRecoveryReturned } from "@/lib/agent/drive-oauth-chat-reco
 import { buildOneInviteLandingPath } from "@/lib/one-location/circle-join-url";
 import { IDENTITY_VERIFICATION_RETURN_EVENT } from "@/lib/services/identity-verification-service";
 
+export const NATIVE_DEEP_LINK_NAVIGATION_EVENT = "hushh:native-deep-link-navigation";
 export const NATIVE_CONNECTOR_RETURN_EVENT = "hushh:native-connector-return";
 export const NATIVE_DRIVE_PICKER_RETURN_EVENT =
   "hushh:native-drive-picker-return";
@@ -48,6 +49,7 @@ export type NativeConnectorReturn = {
 export type NativeDrivePickerReturn = NativeConnectorReturn;
 
 function followDeepLink(path: string, router: { replace: (path: string) => void }): void {
+  window.dispatchEvent(new Event(NATIVE_DEEP_LINK_NAVIGATION_EVENT));
   announceCommerceReturn(path);
   if (path === `${ROUTES.ONE_IDENTITY_VERIFICATION}?stripe_return=1`) {
     void import("@capacitor/browser").then(({ Browser }) => Browser.close()).catch(() => undefined);

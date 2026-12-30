@@ -12,6 +12,8 @@ import type { GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services
 import styles from "@/components/gmail/mail-brief.module.css";
 import mailStyles from "@/components/gmail/mail-workspace.module.css";
 import own from "./calendar-account-switcher.module.css";
+import { EmailIdentityMark } from "@/components/app-ui/email-identity-mark";
+import { resolveEmailDomainBrand } from "@/lib/profile/email-domain-brands";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import { verifiedCalendarAccountPhoto, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import { ACCOUNT_DOTS, accountSlot } from "@/lib/calendar/calendar-timeline-model";
@@ -47,7 +49,7 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
   const lapsed = accounts.filter(account => !account.connected);
   const all = includeAll && accounts.length > 1 && value === ALL;
   const chosen = accounts.find(account => account.account_id === value) ?? (all ? null : usable[0] ?? null);
-  const label = all ? "All calendars" : chosen?.google_email || (accounts.length === 1 ? accounts[0]!.google_email || "Google account" : accounts.length ? "Choose an account" : "Calendar");
+  const label = all ? "All calendars" : chosen?.google_email || (accounts.length === 1 ? accounts[0]!.google_email || "Google account" : accounts.length ? "Choose account" : "Calendar");
   const limit = calendarMenuAccountLimit(status);
   const canAdd = accounts.length < limit;
   // Said only for the real ceiling, never for an agent that has not listed its accounts.
@@ -67,27 +69,28 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
   return <>
     {accessory(single ? <button type="button" className={`${SHELL_PILL_TRIGGER_CLASSNAME} ${own.pill}`} disabled={disabled} aria-haspopup="dialog" aria-label={`Your calendar, ${label}`} data-testid="calendar-account-chip" onClick={() => setManaging(true)}>
       <i className={own.pillDot} style={dotOf(accounts[0]!.account_id)} aria-hidden="true" />
-      <span className="truncate">{label}</span>
+      <span className={own.pillLabel} title={label}>{label}</span>
     </button> : <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" className={`${SHELL_PILL_TRIGGER_CLASSNAME} ${own.pill}`} disabled={disabled} aria-label={`${includeAll ? "Show schedule for" : "Manage accounts,"} ${label}`} data-testid="calendar-account-chip">
           {chosen ? <i className={own.pillDot} style={dotOf(chosen.account_id)} aria-hidden="true" /> : null}
-          <span className="truncate">{label}</span>
+          <span className={own.pillLabel} title={label}>{label}</span>
           <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={10} collisionPadding={16} className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu} ${own.menu}`} data-one-type-scale="16-14-12">
         <DropdownMenuLabel className={own.menuLabel}>{includeAll ? "Show schedule for" : "Calendar account"}</DropdownMenuLabel>
         <DropdownMenuRadioGroup aria-label="Calendars" value={all ? ALL : chosen?.account_id ?? ""} onValueChange={onSelect}>
-          {includeAll && accounts.length > 1 ? <DropdownMenuRadioItem value={ALL} disabled={busy} className={RADIO}>
+          {includeAll && accounts.length > 1 ? <DropdownMenuRadioItem value={ALL} disabled={disabled} className={RADIO}>
             <span className={own.slot} data-tone="all" aria-hidden="true"><Users size={16} strokeWidth={1.75} /></span>
             <span className={own.stack}><strong>All calendars</strong><small>{usable.length} accounts</small></span>
             {all ? <span className={`${styles.accountMeta} ${own.accessory}`}>{checked}</span> : null}
           </DropdownMenuRadioItem> : null}
-          {usable.map(account => <DropdownMenuRadioItem key={account.account_id} value={account.account_id} disabled={busy} className={RADIO}>
+          {usable.map(account => <DropdownMenuRadioItem key={account.account_id} value={account.account_id} disabled={disabled} className={RADIO}>
             <span className={own.slot} style={dotOf(account.account_id)}>
-              <CalendarPersonAvatar name={account.google_email || "Google account"} size="sm" source="hussh"
-                photoUrl={people ? verifiedCalendarAccountPhoto(account, account.google_email || "", people) : null} />
+              {resolveEmailDomainBrand(account.google_email) ? <EmailIdentityMark email={account.google_email} size={22} /> :
+                <CalendarPersonAvatar name={account.google_email || "Google account"} size="sm" source="hussh"
+                photoUrl={people ? verifiedCalendarAccountPhoto(account, account.google_email || "", people) : null} />}
               <i className={own.status} aria-hidden="true" />
             </span>
             <span className={own.stack}><strong>{account.google_email || "Google account"}</strong><small>{calendarAccountKind(account.google_email)}</small></span>
@@ -96,7 +99,7 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
         </DropdownMenuRadioGroup>
         {/* An account whose permission lapsed still counts toward the limit. Choosing it opens Google sign-in directly. */}
         {lapsed.map(account => <DropdownMenuItem key={account.account_id} disabled={busy} className={ROW} onSelect={() => manage.onReconnect(account.account_id)}>
-          <span className={own.slot} style={dotOf(account.account_id)} data-lapsed="true" aria-hidden="true">{(account.google_email || "G").charAt(0).toUpperCase()}<i className={own.status} /></span>
+          <span className={own.slot} style={dotOf(account.account_id)} data-lapsed="true" aria-hidden="true">{resolveEmailDomainBrand(account.google_email) ? <EmailIdentityMark email={account.google_email} size={22} /> : (account.google_email || "G").charAt(0).toUpperCase()}<i className={own.status} /></span>
           <span className={own.stack}><strong>{account.google_email || "Google account"}</strong><small>Reconnect needed</small></span>
           <span className={`${styles.accountMeta} ${own.accessory}`}><span className={styles.lapsedDot} aria-hidden="true" /><span className="sr-only">Reconnect needed</span></span>
         </DropdownMenuItem>)}

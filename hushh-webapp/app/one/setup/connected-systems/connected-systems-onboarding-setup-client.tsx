@@ -51,7 +51,7 @@ export function ConnectedSystemsOnboardingSetupClient() {
   }, [completedSetup, router, systemId]);
 
   if (!coordinator.isReady || completedSetup) {
-    return <SetupCapabilityLoading label="Preparing external systems…" />;
+    return <SetupCapabilityLoading label="Preparing external systems" />;
   }
 
   return (

@@ -545,7 +545,7 @@ function SurfaceNode({
     case "CommandSurface":
       return (
         <Command className="rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)]">
-          <CommandInput placeholder={node.placeholder ?? "Search actions..."} />
+          <CommandInput placeholder={node.placeholder ?? "Search actions"} />
           <CommandList>
             <CommandEmpty>{node.emptyLabel ?? "No matching actions."}</CommandEmpty>
             <CommandGroup>

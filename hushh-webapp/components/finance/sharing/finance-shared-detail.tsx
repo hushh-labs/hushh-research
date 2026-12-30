@@ -10,7 +10,7 @@ import { FinanceSharingService } from "@/lib/services/finance-sharing-service";
 import type { FinanceGrant, FinanceProjection } from "@/lib/finance-sharing/contract";
 import { FinanceSharingPreview } from "./finance-sharing-preview";
 import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
-import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { SWIPE_PANEL_GAP, SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import finance from "@/components/finance/shared/finance-workspace.module.css";
 import styles from "./finance-sharing.module.css";
 
@@ -85,7 +85,9 @@ export function FinanceSharedDetail({ grantId, onClose }: { grantId: string | nu
     {visible ? <div className={styles.sharedLayout}>
       <SegmentedTabs value={activePage} options={visiblePages} tabSetId={tabSetId} ariaLabel="Shared Finance sections"
         onValueChange={setPage} />
-      <SwipeViews activeValue={activePage} options={visiblePages} tabSetId={tabSetId}
+      <SwipeViews
+        panelGap={SWIPE_PANEL_GAP}
+        activeValue={activePage} options={visiblePages} tabSetId={tabSetId}
         onSelectionChange={setPage} viewportMinHeight="0px" className={styles.sharedPager}
         preserveControlActivationAfterSwipe>
       <div className={styles.section}>
@@ -94,6 +96,6 @@ export function FinanceSharedDetail({ grantId, onClose }: { grantId: string | nu
       <FinanceSharingPreview projection={visible.projection} section="allocation" />
       {hasSharedStocks ? <FinanceSharingPreview projection={visible.projection} section="stocks" /> : null}
       </SwipeViews>
-    </div> : <div className="py-6"><p role={error ? "alert" : "status"} className="text-sm text-muted-foreground">{!ready ? "Unlock your vault to open shared Finance." : error || "Opening…"}</p>{error && !permanentlyEnded ? <ShellActionSurface variant="pill" className="mt-4" onClick={() => setRetry(n => n + 1)}>Try again</ShellActionSurface> : null}</div>}
+    </div> : <div className="py-6"><p role={error ? "alert" : "status"} className="text-sm text-muted-foreground">{!ready ? "Unlock your vault to open shared Finance." : error || "Opening"}</p>{error && !permanentlyEnded ? <ShellActionSurface variant="pill" className="mt-4" onClick={() => setRetry(n => n + 1)}>Try again</ShellActionSurface> : null}</div>}
   </KaiControlSurface>;
 }

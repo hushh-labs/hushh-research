@@ -839,7 +839,16 @@ def test_operator_preflight_binds_gate_to_current_canonical_attempt(monkeypatch,
             }
         path = args[1]
         if path.endswith("/protection"):
-            return {"required_status_checks": {"contexts": ["CI Status Gate"]}}
+            return {"required_status_checks": {"contexts": [], "checks": []}}
+        if "/rules/branches/" in path:
+            # The emergency override keeps this check in a ruleset only.
+            return [
+                {"type": "merge_queue", "parameters": {}},
+                {
+                    "type": "required_status_checks",
+                    "parameters": {"required_status_checks": [{"context": "CI Status Gate"}]},
+                },
+            ]
         if path == prefix:
             return source["repository"]
         if path.endswith("/workflows/ci.yml"):

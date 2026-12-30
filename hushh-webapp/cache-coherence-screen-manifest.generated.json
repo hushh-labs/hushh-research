@@ -2178,7 +2178,7 @@
       "surface_map_present": true,
       "route_contract_present": true,
       "evidence": {
-        "cache_service": false,
+        "cache_service": true,
         "use_stale_resource": false,
         "device_cache": false,
         "secure_cache": false,
@@ -2191,7 +2191,6 @@
         "native_beacon": false
       },
       "findings": [
-        "no local cache primitive detected in page/contract source",
         "loader detected; verify warm cache path avoids blocking loader"
       ]
     },
@@ -6291,7 +6290,7 @@
       "route_contract_present": true,
       "evidence": {
         "cache_service": false,
-        "use_stale_resource": false,
+        "use_stale_resource": true,
         "device_cache": false,
         "secure_cache": false,
         "cache_sync": false,
@@ -6302,9 +6301,7 @@
         "sse_or_streaming": false,
         "native_beacon": false
       },
-      "findings": [
-        "no local cache primitive detected in page/contract source"
-      ]
+      "findings": []
     },
     {
       "route": "/one/setup/cloud",
@@ -8279,5 +8276,5 @@
       ]
     }
   ],
-  "content_sha256": "93c0a40cee0ed8aa5bf11f02052e370ce293fbb88bdbed714d6f1efd3bb5e994"
+  "content_sha256": "c35b9a3c22e0267a6df4ad3ffc1bab270b30b185f99acb1901c419ac9fb94f66"
 }

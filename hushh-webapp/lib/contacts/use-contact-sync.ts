@@ -580,7 +580,7 @@ export function useContactSync(options: UseContactSyncOptions): UseContactSync {
       const delivery = await shareLink(share, () => !signal?.aborted);
       if (signal?.aborted) return;
       if (delivery === "copied") {
-        toast.success("Invite link copied.");
+        toast.success("Link copied.");
       }
     } catch (error) {
       if (signal?.aborted || isShareCancellationError(error)) return;
@@ -770,10 +770,6 @@ export function useContactSync(options: UseContactSyncOptions): UseContactSync {
       })();
       const outcomeOptions = {
         description: toastOutcome.description,
-        classNames: {
-          title: "line-clamp-1",
-          description: "line-clamp-1",
-        },
         ...(remedyAction ? { action: remedyAction } : {}),
       };
       if (syncResult.matchedUserIds.length > 0) {
@@ -875,9 +871,8 @@ export function useContactSync(options: UseContactSyncOptions): UseContactSync {
     // Resume the work, not just the permission. The trip was never about the
     // switch -- it was about syncing contacts, and finishing that is what the
     // person actually came back for.
-    toast.success("Contact access is on. Syncing…");
     void syncRef.current?.();
-  }, [markAwaitingContactSettings, toast]);
+  }, [markAwaitingContactSettings]);
 
   useEffect(() => {
     openContactSettingsRef.current = openContactSettingsAndWatch;

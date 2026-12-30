@@ -38,9 +38,9 @@ function NudgeCard({ nudge }: { nudge: GmailNudge }) {
             aria-hidden
             className="inline-block h-2 w-2 shrink-0 rounded-full bg-amber-500"
           />
-          <p className="truncate text-sm font-semibold text-foreground">{nudge.title}</p>
+          <p className="min-w-0 break-words text-sm font-semibold text-foreground">{nudge.title}</p>
         </div>
-        <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+        <p className="break-words text-xs text-muted-foreground">{subtitle}</p>
       </div>
       {/* Draft-reply flow isn't built yet — surface it as coming soon, disabled. */}
       <div className="flex shrink-0 items-center gap-2">
@@ -107,7 +107,7 @@ function NudgeGroup({
           {nudges.length > 0 ? <Badge variant="secondary">{nudges.length}</Badge> : null}
           {onRefresh ? (
             <Button variant="none" size="sm" onClick={onRefresh} disabled={loading}>
-              {loading ? "Refreshing…" : "Refresh"}
+              {loading ? "Refreshing" : "Refresh"}
             </Button>
           ) : null}
         </div>

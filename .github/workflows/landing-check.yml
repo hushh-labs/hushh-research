@@ -1,0 +1,34 @@
+name: Landing Check
+
+# An organization admin can pass a failed or stuck check in an emergency, also
+# with the GitHub button. This finds every such landing, starts full checks and
+# opens one issue. It blocks nothing and deploys nothing.
+on:
+  push:
+    branches: [dev, uat, main]
+
+permissions:
+  contents: read
+  checks: read
+  pull-requests: read
+  actions: write
+  issues: write
+
+concurrency:
+  group: landing-check-${{ github.sha }}
+
+jobs:
+  landing:
+    if: github.repository == 'hushh-labs/hushh-research'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Main's reviewed copy, so a landed change cannot edit its own check.
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/emergency_merge.py audit

@@ -12,7 +12,7 @@ import {
   type SpringDriverHandle,
 } from "@hushh/morphy/physics/closed-form-spring";
 import { afterNextPaint, createFrameWriter, softCeiling, trackedDistance } from "@hushh/morphy/physics/gesture-frame";
-import { renderedDrawerOffset } from "./drawer-motion";
+import { landSidePaneClosed, renderedDrawerOffset } from "./drawer-motion";
 
 const EDGE_BACK_LANE = 28;
 const AXIS_LOCK_OPEN = 16;
@@ -165,6 +165,9 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       isolateNativeShell();
     };
     const clear = (current: Gesture) => {
+      if (current.panel.dataset.agentHistoryPreview && current.panel.dataset.state !== "open") {
+        landSidePaneClosed(current.panel, current.scrim);
+      }
       delete current.panel.dataset.agentHistoryPreview;
       delete current.panel.dataset.agentHistorySettle;
       delete current.scrim.dataset.agentHistoryPreview;

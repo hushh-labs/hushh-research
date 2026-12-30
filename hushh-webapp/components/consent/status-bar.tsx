@@ -139,9 +139,9 @@ export function ConsentStatusBar({ className = "" }: ConsentStatusBarProps) {
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-muted-foreground">Token:</span>
-              <span className="font-mono truncate max-w-[100px]">
-                {session.token?.slice(0, 12)}...
+              <span className="text-muted-foreground">Token prefix:</span>
+              <span className="font-mono break-words max-w-[100px]">
+                {session.token?.slice(0, 12)}
               </span>
             </div>
           </div>

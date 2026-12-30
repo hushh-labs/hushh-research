@@ -37,10 +37,12 @@ import { AzureReturnBootRecovery } from "@/components/connections/azure-return-b
 import { InitialContactsBridge } from "@/components/onboarding/initial-contacts-bridge";
 import { ReceiptDeviceSyncBridge } from "@/lib/mail/receipt-device-sync-bridge";
 import { MailFollowupsVaultBridge } from "@/lib/mail/mail-followups-vault-bridge";
+import { FeedForYouWarmup } from "@/components/feed/feed-for-you-warmup";
 import { VaultProvider, useVault } from "@/lib/vault/vault-context";
 import { PrivateMailSessionProvider } from "@/lib/mail/private-mail-session";
 import { DirectCallingProvider } from "@/components/direct-messages/direct-calling-provider";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
+import { installNativeCalloutGuard } from "@/lib/capacitor/native-callout-guard";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import {
   RetainedPrimaryTabDeck,
@@ -55,11 +57,11 @@ import {
   createRootShellMirror,
   type RootShellMirror,
 } from "@/lib/navigation/root-shell-mirror";
-import { useDeepLinkReturn } from "@/lib/navigation/use-deep-link-return";
+import { NATIVE_DEEP_LINK_NAVIGATION_EVENT, useDeepLinkReturn } from "@/lib/navigation/use-deep-link-return";
 import { useAndroidBack } from "@/lib/navigation/android-back";
 import { ConsentNotificationProvider } from "@/components/consent/notification-provider";
 import { AuthenticatedFeedStream } from "@/components/feed/authenticated-feed-stream";
-import { OneAppNotificationBanner } from "@/components/feed/feed-push-prompt";
+import { OneNotificationPermissionDialog } from "@/components/feed/feed-push-prompt";
 import { GlobalVoiceActionHandlers } from "@/components/agent/global-voice-action-handlers";
 import { ProfileIdentityVoiceRefresh } from "@/components/profile/profile-identity-voice-refresh";
 import { GlobalConsentActionHandlers } from "@/components/agent/global-consent-action-handlers";
@@ -72,6 +74,7 @@ import { resolveAppRouteLayout } from "@/lib/navigation/app-route-layout";
 import { AppTopShell } from "@/components/app-ui/top-app-bar";
 import { NativeWorkspaceSeat } from "@/components/app-ui/native-workspace-seat";
 import { AppEdgeBackGesture } from "@/components/app-ui/app-edge-back-gesture";
+import { PreviousPageKeeper } from "@/components/app-ui/previous-page-keeper";
 import { AppProfileEdgeGesture } from "@/components/app-ui/app-profile-edge-gesture";
 import { ProfilePane } from "@/components/app-ui/profile-pane";
 import { PersonProfilePreview } from "@/components/connections/person-profile-preview";
@@ -95,6 +98,7 @@ import {
 import { AgentDockProvider } from "@/components/agent/agent-dock";
 import { AmbientChromeController } from "@/components/app-ui/ambient-chrome-mask";
 import { resolveRiaRouteTabSet } from "@/lib/navigation/top-shell-tabs";
+import { TopBarExtensionScope } from "@/components/app-ui/top-bar-route-extension";
 import { Toaster } from "@/components/ui/sonner";
 import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
 import { StatusBarManager } from "@/components/status-bar-manager";
@@ -239,6 +243,8 @@ const AppDomainProviders = memo(function AppDomainProviders({
                     <InitialContactsBridge />
                     <ReceiptDeviceSyncBridge />
                     <MailFollowupsVaultBridge />
+                    {/* Feed page of memory.md and today's For you cards, once per unlock. */}
+                    <FeedForYouWarmup />
                     <WalletProfileBootstrap />
                     <LocationBusAccountBridge />
                     {children}
@@ -327,9 +333,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
   retainedDeckAdmittedOwnerRef.current = retainedDeckAdmission.admittedOwner;
   const retainedDeckEnabled = retainedDeckAdmission.enabled;
 
-  // Frame-0 optimistic slot for peer switches inside the retained primary tab
-  // deck so the active <Activity> pane and bottom bar update immediately before
-  // Next.js processes the deferred History pushState/replaceState write.
+  // The dock follows the pending navigation immediately. Keep the pane
+  // optimistic until Next catches up with the matching History write.
   const [optimisticRetainedTab, setOptimisticRetainedTab] = useState<{
     slot: PrimaryRetainedTabSlot;
     pathname: string;
@@ -367,13 +372,15 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const handlePopState = () => {
+    const cancelPendingTab = () => {
       cancelDeferredRetainedHistory();
       setOptimisticRetainedTab(null);
     };
-    window.addEventListener("popstate", handlePopState);
+    window.addEventListener("popstate", cancelPendingTab);
+    window.addEventListener(NATIVE_DEEP_LINK_NAVIGATION_EVENT, cancelPendingTab);
     return () => {
-      window.removeEventListener("popstate", handlePopState);
+      window.removeEventListener("popstate", cancelPendingTab);
+      window.removeEventListener(NATIVE_DEEP_LINK_NAVIGATION_EVENT, cancelPendingTab);
       cancelDeferredRetainedHistory();
     };
   }, [cancelDeferredRetainedHistory]);
@@ -562,12 +569,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       isOneInvitation: isRootOneInvitation,
     },
   );
-  const isChatSurfaceRoute =
-    isCanonicalChatRoute ||
-    normalizedShellPathname === ROUTES.HOME ||
-    normalizedShellPathname === ROUTES.AGENT ||
-    normalizedShellPathname.startsWith(`${ROUTES.AGENT}/`);
-  const isOneHomeSurfaceRoute = normalizedShellPathname === ROUTES.ONE_HOME;
   const isConsentSurfaceRoute =
     normalizedShellPathname === ROUTES.CONSENTS ||
     normalizedShellPathname.startsWith(`${ROUTES.CONSENTS}/`) ||
@@ -575,11 +576,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     normalizedShellPathname.startsWith("/one/consents/") ||
     normalizedShellPathname === ROUTES.LEGACY_CONSENTS ||
     normalizedShellPathname.startsWith(`${ROUTES.LEGACY_CONSENTS}/`);
-  const isConnectSurfaceRoute =
-    normalizedShellPathname === ROUTES.CONNECT ||
-    normalizedShellPathname.startsWith(`${ROUTES.CONNECT}/`) ||
-    normalizedShellPathname === "/connect" ||
-    normalizedShellPathname.startsWith("/connect/");
   const isProfileSurfaceRoute =
     normalizedShellPathname === ROUTES.PROFILE ||
     normalizedShellPathname.startsWith(`${ROUTES.PROFILE}/`) ||
@@ -597,24 +593,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     !isPublicRoute(normalizedShellPathname) &&
     !isOneSetupSurfaceRoute(normalizedShellPathname) &&
     !isConsentSurfaceRoute &&
-    !isProfileSurfaceRoute &&
-    !focusedLocationMap &&
-    !focusedLocationChromeFlow &&
-    !focusedConnectCircleChromeFlow &&
-    !profilePaneOpen;
-  const showShellNotificationBanner =
-    isAuthenticated &&
-    !authLoading &&
-    !sessionVerificationRequired &&
-    !hideGlobalChrome &&
-    !shouldLockFullscreenRoot &&
-    !isChatSurfaceRoute &&
-    !isOneHomeSurfaceRoute &&
-    !isConsentSurfaceRoute &&
-    !isConnectSurfaceRoute &&
-    !chromeState.useOnboardingChrome &&
-    !isPublicRoute(normalizedShellPathname) &&
-    !isOneSetupSurfaceRoute(normalizedShellPathname) &&
     !isProfileSurfaceRoute &&
     !focusedLocationMap &&
     !focusedLocationChromeFlow &&
@@ -778,7 +756,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       !pinnedBottomChrome &&
       !bottomChromeHidden,
   );
-  // Add root platform classes for native iOS and Android CSS hooks.
+  // Add root platform classes and native shell browser-callout suppression for iOS/Android.
   useEffect(() => {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
@@ -786,7 +764,9 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     const platform = isNative ? Capacitor.getPlatform() : "web";
     root.classList.toggle("native-ios", isNative && platform === "ios");
     root.classList.toggle("native-android", isNative && platform === "android");
+    const removeCalloutGuard = isNative ? installNativeCalloutGuard(document) : undefined;
     return () => {
+      removeCalloutGuard?.();
       root.classList.remove("native-ios");
       root.classList.remove("native-android");
     };
@@ -802,6 +782,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
   // query entry all reset the one shared app scroll root consistently.
   useScrollReset(topShellScrollResetKey, {
     enabled: activeRetainedSlot === null,
+    afterLayout: retainedDeckEnabled,
     behavior: "auto",
   });
 
@@ -993,11 +974,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       }
       const replace = Boolean(customEvent.detail?.replace);
       const scroll = customEvent.detail?.scroll ?? false;
-      // Route programmatic navigations through the shared exit -> enter envelope
-      // so they crossfade exactly like /one -> /one/* link clicks instead of
-      // hard-cutting on exit. Peer switches between the 4 retained primary tabs
-      // commit synchronously via History pushState/replaceState on Frame 0 with
-      // zero server RSC round-trips while keeping drill-in router trees intact.
+      // Peer tabs keep the route tree. Let the pressed pill paint before
+      // revealing the next Activity and notifying History subscribers.
       beginRouteTransition(
         href,
         (markRetainedSwap) => {
@@ -1034,15 +1012,17 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
               );
               if (targetSlot !== null) {
                 cancelDeferredRetainedHistory();
-                setOptimisticRetainedTab({
-                  slot: targetSlot,
-                  pathname: normalizedTargetPath,
-                });
                 const alreadyAtTarget =
                   normalizeStaticExportPathname(window.location.pathname || "/") ===
                     normalizedTargetPath &&
                   window.location.search === targetUrl.search;
-                if (!alreadyAtTarget) {
+                if (alreadyAtTarget) {
+                  setOptimisticRetainedTab(null);
+                } else {
+                  const reveal = () => setOptimisticRetainedTab({
+                    slot: targetSlot,
+                    pathname: normalizedTargetPath,
+                  });
                   const cancelSwap = markRetainedSwap?.();
                   const commitHistory = () => {
                     deferredHistoryFrameRef.current = null;
@@ -1057,9 +1037,22 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                   };
                   if (typeof window.requestAnimationFrame === "function") {
                     cancelRetainedIntentRef.current = cancelSwap;
-                    deferredHistoryFrameRef.current =
-                      window.requestAnimationFrame(commitHistory);
+                    if (customEvent.detail?.source === "tap") {
+                      // rAF runs *before* paint. Keep this callback empty of
+                      // route work so a press can paint first, even on a slow
+                      // panel. Either frame remains cancellable on back/lock.
+                      deferredHistoryFrameRef.current = window.requestAnimationFrame(() => {
+                        deferredHistoryFrameRef.current = window.requestAnimationFrame(() => {
+                          reveal();
+                          commitHistory();
+                        });
+                      });
+                    } else {
+                      reveal();
+                      deferredHistoryFrameRef.current = window.requestAnimationFrame(commitHistory);
+                    }
                   } else {
+                    reveal();
                     commitHistory();
                   }
                 }
@@ -1162,6 +1155,11 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
           overlays, so position is unaffected. */}
       {!hidesPersistentChrome ? <AgentVoiceEdgeGlow /> : null}
       {!hidesPersistentChrome ? <AppEdgeBackGesture /> : null}
+      <PreviousPageKeeper
+        pathname={normalizedShellPathname}
+        search={searchParams?.toString() ?? ""}
+        owner={retainedDeckEnabled ? (userId ?? null) : null}
+      />
       <AppProfileEdgeGesture enabled={profilePaneEnabled} />
       <ConsentNotificationProvider>
       <Fragment key={interfaceRevision}>
@@ -1187,6 +1185,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
             style={topShellRouteStyle}
             data-top-shell-profile={topShellRouteProfile.id}
             data-app-shell-root="true"
+            data-app-inline-container={shellPlatform === "web" || undefined}
             data-app-inline-measure={shellPlatform === "web" ? routeLayout.inlineMeasure : undefined}
             data-app-chat-active={isCanonicalChatRoute || undefined}
             data-app-shell-offset-mode={signedInShellContentOffset.mode}
@@ -1196,13 +1195,17 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                 role="status"
                 className="fixed inset-0 z-[9999] grid place-items-center bg-background"
               >
-                Applying interface…
+                Applying interface
               </div>
             )}
             <NativeWorkspaceSeat />
-            {!hidesPersistentChrome && !isCanonicalChatRoute ? (
-              <AppTopShell key={interfaceRevision} model={topShellModel} />
-            ) : null}
+            {/* Chat has no top bar. WebKit restyles all that follows a removed
+                element, here every kept tab, so the bar leaves from its own box. */}
+            <div className="contents">
+              {!hidesPersistentChrome && !isCanonicalChatRoute ? (
+                <AppTopShell key={interfaceRevision} model={topShellModel} />
+              ) : null}
+            </div>
             <Suspense
               fallback={
                 <>
@@ -1276,7 +1279,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                         ? (searchParams?.get("return_to") ?? null)
                         : null
                     }
-                    showFeedNotificationBanner={showShellNotificationBanner}
                     showNotificationPermissionDialog={showNotificationPermissionDialog}
                   />
                   {activeRetainedSlot === null ? (
@@ -1284,6 +1286,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     /* infinity-scroll-edge stamps active/edge attributes imperatively
                        from AmbientChromeController before suspended routes finish hydrating. */
                     <div
+                      data-app-route-stage=""
                       className="flex flex-col flex-1 min-h-0"
                       suppressHydrationWarning
                       data-infinity-scroll-stage={
@@ -1333,9 +1336,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                         >
                           <RiaAwareTopShellRouteSwipe tabSet={routeSwipeTabSet}>
                             <OnboardingJourneyGuard>
-                              <OneAppNotificationBanner
-                                enabled={showShellNotificationBanner}
-                                dialogEnabled={showNotificationPermissionDialog}
+                              <OneNotificationPermissionDialog
+                                enabled={showNotificationPermissionDialog}
                                 pathname={normalizedShellPathname}
                               />
                               <MemoizedRouteContent>{children}</MemoizedRouteContent>
@@ -1347,6 +1349,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                   ) : null}
                 </ConsentSheetProvider>
             </Suspense>
+            <div data-top-bar-travel="" className="contents" />
           </div>
         </ContactInvitationSessionProvider>
       </WorldModelProvider>
@@ -1404,7 +1407,9 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
             </PersonaProvider>
           </CacheProvider>
         </AuthProvider>
-        <Toaster visibleToasts={2} closeButton />
+        <TopBarExtensionScope>
+          <Toaster visibleToasts={1} closeButton />
+        </TopBarExtensionScope>
       </StepProgressProvider>
     </>
   );

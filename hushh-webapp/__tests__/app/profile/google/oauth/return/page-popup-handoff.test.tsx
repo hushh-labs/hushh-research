@@ -129,7 +129,7 @@ describe("GoogleOAuthReturnPage when the popup cannot close", () => {
     await waitFor(() => expect(mocks.settle).toHaveBeenCalled());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 800)); });
     expect(screen.queryByTestId("google-oauth-popup-done")).toBeNull();
-    expect(screen.getByText("Finishing Google connection…")).toBeTruthy();
+    expect(screen.getByText("Finishing Google connection")).toBeTruthy();
   });
 
   it("says One was updated only after the original page acknowledges this exact attempt", async () => {

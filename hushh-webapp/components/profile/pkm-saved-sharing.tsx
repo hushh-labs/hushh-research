@@ -1,33 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 
 import { SpinnerGapIcon as Loader2 } from "@/components/icons";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
-import { PkmDomainSharing } from "./pkm-domain-sharing";
-import { buildPkmShareBundles } from "@/lib/profile/pkm-memory-tree";
 import type { DomainManifest } from "@/lib/personal-knowledge-model/manifest";
-
-type Props = {
-  userId: string;
-  active: boolean;
-  /** Optional parent-owned accordion state, retained across renderer handoffs. */
-  owner?: PkmSharingExpansion;
-  domains: ReadonlyArray<{ key: string; displayName: string }>;
-  sharingManifests: Record<string, DomainManifest | null>;
-  onOpenSection?: (domain: string, section: string) => void;
-  sharingManifestsLoading: boolean;
-  retrySharing: () => void;
-  sharingActionKey: string | null;
-  isVaultUnlocked: boolean;
-  exportBusy: boolean;
-  exportStatus: string | null;
-  exportError: string | null;
-  handleExportMemory: () => Promise<void>;
-  updateSharingBundles: (params: { domain: string; manifest: DomainManifest; scopeHandles: string[]; enabled: boolean }) => Promise<void>;
-};
 
 export type PkmSharingExpansion = { section: string; setSection: (value: string) => void };
 
@@ -50,88 +29,71 @@ export function usePkmSharingExpansion(userId: string, active: boolean, session:
   return { section, setSection };
 }
 
-/** Saved section controls reuse the existing exact-scope owner mutations. */
-export function PkmSavedSharing(props: Props) {
-  return props.owner ? <PkmSavedSharingBody {...props} owner={props.owner} /> : <LocalPkmSavedSharing {...props} />;
-}
-
-function LocalPkmSavedSharing(props: Props) {
-  const owner = usePkmSharingExpansion(props.userId, props.active);
-  return <PkmSavedSharingBody {...props} owner={owner} />;
-}
-
-function PkmSavedSharingBody({
-  userId, active, sharingManifests, sharingManifestsLoading, retrySharing, domains,
+/**
+ * The end of the Sharing list: Earnings and Export, then one place for every
+ * sharing status. Sharing choices live with each category's own details.
+ */
+export function PkmSavedSharing({
+  earnings, domains, sharingManifests, sharingManifestsLoading, sharingAccessFailed, retrySharing,
   isVaultUnlocked, exportBusy, exportStatus, exportError, handleExportMemory,
-  sharingActionKey, updateSharingBundles, onOpenSection,
-}: Props & { owner: PkmSharingExpansion }) {
-  const shareable = active && isVaultUnlocked && !sharingManifestsLoading
-    ? domains.flatMap(({ key, displayName }) => {
-        const manifest = sharingManifests[key];
-        if (!manifest || manifest.domain !== key || (manifest.user_id && manifest.user_id !== userId)
-          || !buildPkmShareBundles(manifest).length) return [];
-        return [{ key, displayName, manifest }];
-      })
-    : [];
-  const sharingUnavailable = domains.some(domain => !sharingManifests[domain.key]);
+}: {
+  earnings?: ReactNode;
+  domains: ReadonlyArray<{ key: string }>;
+  sharingManifests: Record<string, DomainManifest | null>;
+  sharingManifestsLoading: boolean;
+  /** Who can read each category could not be checked, so the rows show no state. */
+  sharingAccessFailed?: boolean;
+  retrySharing: () => void;
+  isVaultUnlocked: boolean;
+  exportBusy: boolean;
+  exportStatus: string | null;
+  exportError: string | null;
+  handleExportMemory: () => Promise<void>;
+}) {
+  const unavailable = sharingAccessFailed || domains.some((domain) => !sharingManifests[domain.key]);
+  // Settings already on screen stay there while newer ones are read.
+  const checking = sharingManifestsLoading && !Object.values(sharingManifests).some(Boolean);
   return (
-          <div className="space-y-4 pb-1 pr-px" data-pkm-memory-sharing="true">
-            {sharingManifestsLoading ? (
-              <p className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                Checking sharing settings…
-              </p>
-            ) : null}
+    <div className="space-y-4">
+      <SettingsGroup separatorInset testId="memory-export-group">
+        {earnings}
+        <SettingsRow
+          title="Export my memory"
+          description={exportBusy
+            ? "Preparing your file"
+            : isVaultUnlocked
+              ? "Readable file. Keep it private."
+              : "Unlock to download."}
+          onClick={() => void handleExportMemory()}
+          disabled={!isVaultUnlocked || exportBusy}
+          trailing={exportBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : undefined}
+          chevron={!exportBusy}
+          testId="memory-export-button"
+        />
+      </SettingsGroup>
 
-            {shareable.length ? (
-              <p data-pkm-body="true" className="px-1 text-sm text-muted-foreground">
-                Choose what people can request. Every recipient still needs your approval.
-              </p>
-            ) : null}
-            {shareable.map(({ key, displayName, manifest }) => (
-              <PkmDomainSharing
-                key={`${userId}:${key}`}
-                userId={userId}
-                title={displayName}
-                heading={displayName}
-                manifest={manifest}
-                pendingKey={sharingActionKey}
-                onChange={updateSharingBundles}
-                onOpenSection={onOpenSection ? section => onOpenSection(key, section) : undefined}
-              />
-            ))}
+      {exportStatus ? (
+        <p className="px-1 text-sm text-muted-foreground" role="status">
+          {exportStatus}
+        </p>
+      ) : null}
+      {exportError ? (
+        <p className="px-1 text-sm text-[color:var(--app-destructive)]" role="alert">
+          {exportError}
+        </p>
+      ) : null}
 
-            <SettingsGroup separatorInset testId="memory-export-group">
-              <SettingsRow
-                title={exportBusy ? "Preparing…" : "Download Memory"}
-                description={isVaultUnlocked
-                  ? "Readable file. Keep it private."
-                  : "Unlock to download."}
-                onClick={() => void handleExportMemory()}
-                disabled={!isVaultUnlocked || exportBusy}
-                trailing={exportBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : undefined}
-                ariaLabel="Download Memory"
-                testId="memory-export-button"
-              />
-            </SettingsGroup>
-
-            {exportStatus ? (
-              <p className="px-1 text-sm text-muted-foreground" role="status">
-                {exportStatus}
-              </p>
-            ) : null}
-            {exportError ? (
-              <p className="px-1 text-sm text-[color:var(--app-destructive)]" role="alert">
-                {exportError}
-              </p>
-            ) : null}
-
-            {!sharingManifestsLoading && sharingUnavailable ? (
-              <div className="px-1 text-sm text-muted-foreground" role="status">
-                <p>Some sharing settings could not be checked. Try again before changing access.</p>
-                <button type="button" data-pkm-utility="true" className="min-h-11 underline" onClick={retrySharing}>Retry sharing settings</button>
-              </div>
-            ) : null}
-          </div>
+      {checking ? (
+        <p className="flex items-center gap-2 px-1 text-sm text-muted-foreground" role="status">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+          Checking sharing settings
+        </p>
+      ) : !sharingManifestsLoading && unavailable ? (
+        <div className="px-1 text-sm text-muted-foreground" role="status">
+          <p>Some sharing settings could not be checked. Try again before changing access.</p>
+          <button type="button" data-pkm-utility="true" className="min-h-11 underline" onClick={retrySharing}>Retry sharing settings</button>
+        </div>
+      ) : null}
+    </div>
   );
 }

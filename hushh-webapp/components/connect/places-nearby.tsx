@@ -515,7 +515,7 @@ export function PlacesNearby({
           role="status"
           data-testid="places-streaming"
         >
-          Finding more nearby…
+          Finding more nearby
         </p>
       ) : null}
 

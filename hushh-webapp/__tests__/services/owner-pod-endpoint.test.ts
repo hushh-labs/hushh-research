@@ -48,6 +48,25 @@ describe("owner pod endpoint", () => {
     expect(await ownerPod.readCurrentBrowserSubjectId(USER)).toBeNull();
   });
 
+  it("asks a refused sign-in once a minute, and at once after the sign-in changes", async () => {
+    let now = 1_000_000;
+    const hub = vi.fn(async () => json({ detail: { code: "AUTH_INDEPENDENT_SIGN_IN_REQUIRED" } }, 403));
+    const ask = () => ownerPod.ensureAppEnrollment(USER, { ...world.transport(), hub, now: () => now })
+      .catch((error: { refusal?: string }) => error.refusal);
+    for (let read = 0; read < 5; read += 1) expect(await ask()).toBe("AUTH_INDEPENDENT_SIGN_IN_REQUIRED");
+    expect(hub).toHaveBeenCalledTimes(1);
+    now += 60_000;
+    await ask();
+    expect(hub).toHaveBeenCalledTimes(2);
+    try {
+      publishValidatedAuthSessionPrincipal({ firebaseUid: USER, ownerId: USER, accountGeneration: 0 });
+      await ask();
+      expect(hub).toHaveBeenCalledTimes(3);
+    } finally {
+      publishValidatedAuthSessionPrincipal(null);
+    }
+  });
+
   it("ignores enrollment refusal codes at other statuses", async () => {
     const hub = vi.fn(async () => json({ detail: { code: "AUTH_INDEPENDENT_SIGN_IN_REQUIRED" } }, 503));
     await expect(ownerPod.ensureAppEnrollment(USER, { ...world.transport(), hub }))

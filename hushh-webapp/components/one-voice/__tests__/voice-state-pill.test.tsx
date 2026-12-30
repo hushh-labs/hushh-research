@@ -49,12 +49,12 @@ describe("VoiceStatePill", () => {
   it("labels every phase", () => {
     const expected: Record<VoicePhase, string> = {
       idle: "Talk to One",
-      connecting: "Connecting…",
+      connecting: "Connecting",
       listening: "Listening",
       understanding: "Understanding",
       asking: "One is asking",
       confirming: "Confirm to continue",
-      executing: "Working…",
+      executing: "Working",
       complete: "Done",
       error: "Something went wrong",
       paused: "Paused",

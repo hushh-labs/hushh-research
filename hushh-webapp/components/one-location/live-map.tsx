@@ -1,10 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 
 import {
-  easeInOutQuad,
+  runClosedFormSpring,
+  SPRING_PRESETS,
+  type SpringDriverHandle,
+} from "@hushh/morphy/physics/closed-form-spring";
+import {
   haversineMeters,
   lerpLatLng,
   shouldSnap,
@@ -23,8 +27,9 @@ import { resolvedAccentHex } from "@/lib/theme/accent";
 import { cn } from "@/lib/utils";
 import styles from "./live-map.module.css";
 
-// One glide should finish before the next ~5s poll lands.
-const MARKER_ANIMATION_MS = 1200;
+// A person moving on a map is not a control. The glide lands in about 1.2 s,
+// well before the next 5 s poll, so the marker travels instead of jumping.
+const MARKER_GLIDE = { ...SPRING_PRESETS.default, visualDuration: 0.74, restDelta: 0.002, restSpeed: 0.04 };
 const DEFAULT_PREVIEW_ZOOM = 16;
 
 // In iframe-fallback mode (Maps JS unavailable — e.g. the iOS App:// WebView)
@@ -136,7 +141,7 @@ export function LiveMap({
   const mapRef = useRef<google.maps.Map | null>(null);
   const markerRef = useRef<google.maps.Marker | null>(null);
   const accuracyCircleRef = useRef<google.maps.Circle | null>(null);
-  const frameRef = useRef<number | null>(null);
+  const glideRef = useRef<SpringDriverHandle | null>(null);
   const resetPointRef = useRef(point);
   const lastViewportResetKeyRef = useRef(viewportResetKey);
   const userPannedRef = useRef(false);
@@ -257,10 +262,8 @@ export function LiveMap({
         clearTimeout(tilesFallbackTimer);
         tilesFallbackTimer = null;
       }
-      if (frameRef.current !== null) {
-        cancelAnimationFrame(frameRef.current);
-        frameRef.current = null;
-      }
+      glideRef.current?.cancel();
+      glideRef.current = null;
       // Dropping the refs is not disposal. A Maps instance keeps its own
       // listeners, tile requests and resize handlers alive, so an orphaned map
       // goes on doing work — and on a theme flip the container div is re-keyed,
@@ -369,31 +372,45 @@ export function LiveMap({
       ? { lat: current.lat(), lng: current.lng() }
       : target;
 
-    if (shouldSnap(from, target)) {
+    if (current && from.lat === target.lat && from.lng === target.lng) return;
+    const follow = () => {
+      if (!userPannedRef.current) map.panTo(target);
+    };
+    if (!current || shouldSnap(from, target)) {
       marker.setPosition(target);
-      if (!userPannedRef.current) {
-        map.panTo(target);
-      }
+      follow();
       return;
     }
 
-    const start = performance.now();
-    const step = (now: number) => {
-      const t = Math.min(1, (now - start) / MARKER_ANIMATION_MS);
-      marker.setPosition(lerpLatLng(from, target, easeInOutQuad(t)));
-      if (t < 1) {
-        frameRef.current = requestAnimationFrame(step);
-      } else if (!userPannedRef.current) {
-        map.panTo(target);
-      }
-    };
-    frameRef.current = requestAnimationFrame(step);
-
+    // The map owns projection. Both coordinates follow one unit-progress spring.
+    const glide = runClosedFormSpring({
+      from: 0,
+      to: 1,
+      options: MARKER_GLIDE,
+      onUpdate: (progress) => marker.setPosition(lerpLatLng(from, target, progress)),
+      onComplete: follow,
+    });
+    glideRef.current = glide;
     return () => {
-      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      glide.cancel();
+      glideRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target.lat, target.lng, status]);
+
+  const handleRecenter = useCallback(() => {
+    const map = mapRef.current;
+    const marker = markerRef.current;
+    if (!map || !marker) return;
+    glideRef.current?.cancel();
+    glideRef.current = null;
+    userPannedRef.current = false;
+    setUserPanned(false);
+    const currentTarget = locationLatLng(resetPointRef.current);
+    marker.setPosition(currentTarget);
+    if (typeof map.setZoom === "function") map.setZoom(DEFAULT_PREVIEW_ZOOM);
+    map.panTo(currentTarget);
+  }, []);
 
   // A fresh reading can have the same coordinates as the previous one. Treat
   // the explicit reset key—not coordinate movement—as the signal to restore
@@ -402,36 +419,10 @@ export function LiveMap({
     if (status !== "ready") return;
     if (Object.is(lastViewportResetKeyRef.current, viewportResetKey)) return;
 
-    const map = mapRef.current;
-    const marker = markerRef.current;
-    if (!map || !marker) return;
-
+    if (!mapRef.current || !markerRef.current) return;
     lastViewportResetKeyRef.current = viewportResetKey;
-    userPannedRef.current = false;
-    setUserPanned(false);
-    const resetTarget = locationLatLng(resetPointRef.current);
-    if (frameRef.current !== null) {
-      cancelAnimationFrame(frameRef.current);
-      frameRef.current = null;
-    }
-    marker.setPosition(resetTarget);
-    map.setZoom(DEFAULT_PREVIEW_ZOOM);
-    map.panTo(resetTarget);
-  }, [status, viewportResetKey]);
-
-  const handleRecenter = () => {
-    const map = mapRef.current;
-    const marker = markerRef.current;
-    userPannedRef.current = false;
-    setUserPanned(false);
-    if (!map || !marker) return;
-    const currentTarget = locationLatLng(resetPointRef.current);
-    marker.setPosition(currentTarget);
-    if (typeof map.setZoom === "function") {
-      map.setZoom(DEFAULT_PREVIEW_ZOOM);
-    }
-    map.panTo(currentTarget);
-  };
+    handleRecenter();
+  }, [status, viewportResetKey, handleRecenter]);
 
   // While Maps JS initializes, hold a calm native placeholder instead of
   // mounting Google's retired keyless `output=embed` iframe (which browsers
@@ -449,7 +440,7 @@ export function LiveMap({
       >
         <div className="flex items-center gap-2 rounded-full border border-border/60 bg-background/85 px-3 py-1.5 shadow-xs">
           <MapPin className="size-3.5 text-[color:var(--app-accent)]" aria-hidden="true" />
-          <span>Loading map...</span>
+          <span>Loading map</span>
         </div>
       </div>
     );
@@ -528,7 +519,7 @@ export function LiveMap({
         >
           <div className="flex items-center gap-2 rounded-full border border-border/60 bg-background/85 px-3 py-1.5 shadow-xs">
             <MapPin className="size-3.5 text-[color:var(--app-accent)]" aria-hidden="true" />
-            <span>Loading map...</span>
+            <span>Loading map</span>
           </div>
         </div>
       ) : null}

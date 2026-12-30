@@ -346,4 +346,16 @@ describe("clearing the verified Main chat via POST /conversations/{id}/clear", (
       "This chat is protected and cannot be cleared.",
     );
   });
+
+  it("says what to do when a turn was refused before it started", async () => {
+    const { formatAgentChatErrorMessage } = await import("@/lib/services/agent-chat-client");
+    const refused = (code: string) => `HTTP 429: {"detail":{"code":"${code}","message":"server text"}}`;
+
+    expect(formatAgentChatErrorMessage(refused("CHAT_RATE_LIMITED"))).toBe(
+      "Too many messages at once. Try again in a minute.",
+    );
+    expect(formatAgentChatErrorMessage("server text", "CHAT_UNAVAILABLE")).toBe(
+      "One isn't responding. Try again in a moment.",
+    );
+  });
 });

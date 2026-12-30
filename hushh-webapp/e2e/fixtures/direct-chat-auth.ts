@@ -12,6 +12,8 @@ export function useAuth() { return useSyncExternalStore((listener) => { listener
 
 export const auth = { get currentUser() { return browserUserAvailable ? snapshot.user : null; } };
 export const app = { name: "direct-chat-fixture", options: {} };
+export function prepareRecaptchaVerifier() { return null; }
+export function resetRecaptcha() {}
 
 // Synthetic auth port; production AuthService's native fallback and bounded
 // retry are separately exercised by __tests__/services/auth-service.test.ts.

@@ -137,7 +137,7 @@ export function ChatAgentScheduleReview({
     {timeMissing && <p>{!firstLabel ? "When should it start?" : "When should the repeating run end?"}</p>}
     {goal && <p className="text-muted-foreground">Linked goal · {goal.title}</p>}
     {goalMissing && <div className="space-y-2">
-      <p role="status">{!matchingGoals && goalCredentials ? "Checking your saved goals…"
+      <p role="status">{!matchingGoals && goalCredentials ? "Checking your saved goals"
         : matchingGoals?.length ? "Which saved goal should this run use?"
         : "I couldn’t find that active goal. Check its name or ask to schedule this without a goal."}</p>
       <div className="flex flex-wrap gap-2">
@@ -148,7 +148,7 @@ export function ChatAgentScheduleReview({
     {notice && <p role="status">{notice}</p>}
     <div className="flex flex-wrap gap-x-2 sm:gap-2">
       {!timeMissing && !goalMissing && <Button className="min-h-11 w-full sm:w-auto" type="button" disabled={disabled || acting} onClick={() => void confirm()}>
-        {acting ? "Scheduling…" : approved.current ? "Retry scheduling" : "Confirm schedule"}
+        {acting ? "Scheduling" : approved.current ? "Retry scheduling" : "Confirm schedule"}
       </Button>}
       {!timeMissing && !approved.current && <Button className="min-h-11 flex-1 sm:flex-none" type="button" variant="plain" disabled={disabled || acting}
         onClick={() => onReply("I'd like to change when this run starts. Ask me for the new time.")}>Change time</Button>}

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -63,8 +64,7 @@ vi.mock("@/lib/capacitor", () => ({
 
 import {
   FeedPushPrompt,
-  isOneNotificationBannerSuppressedRoute,
-  OneAppNotificationBanner,
+  OneNotificationPermissionDialog,
   resetOneAppNotificationBannerDismissal,
 } from "@/components/feed/feed-push-prompt";
 
@@ -116,7 +116,8 @@ describe("FeedPushPrompt", () => {
     setPermission("denied");
     render(<FeedPushPrompt />);
     expect(await screen.findByText(/blocked for One/)).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Turn on|Open settings/ })).toBeNull();
+    expect(screen.getByTestId("notification-permission-recovery-steps")).toBeVisible();
   });
 
   it("stays out of the way once push works", () => {
@@ -139,7 +140,7 @@ describe("FeedPushPrompt", () => {
 
   it("offers registration retry after permission is granted but delivery failed", async () => {
     const requestPermission = setPermission("granted");
-    render(<FeedPushPrompt context="chat" />);
+    render(<FeedPushPrompt />);
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
     expect(state.retry).toHaveBeenCalledOnce();
     expect(requestPermission).not.toHaveBeenCalled();
@@ -190,7 +191,7 @@ describe("FeedPushPrompt", () => {
     state.native = true;
     state.deliveryMode = "push_active";
     state.deliveryDetail = "native_sound_disabled";
-    render(<FeedPushPrompt context="location" />);
+    render(<FeedPushPrompt />);
     expect(await screen.findByText(/Device alerts or sounds are off/)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Open settings" }));
     await waitFor(() => expect(state.openSettings).toHaveBeenCalled());
@@ -201,7 +202,7 @@ describe("FeedPushPrompt", () => {
     state.native = true;
     state.deliveryMode = "push_active";
     state.deliveryDetail = "native_emergency_alarm_not_authorized";
-    render(<FeedPushPrompt context="location" />);
+    render(<FeedPushPrompt />);
     expect(state.requestAlarm).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Allow alarms" }));
     await waitFor(() => expect(state.requestAlarm).toHaveBeenCalledOnce());
@@ -209,37 +210,76 @@ describe("FeedPushPrompt", () => {
   });
 
   it.each(["native_chat_alerts_disabled", "native_chat_sound_disabled"])(
-    "scopes %s recovery to chat while other channels remain enabled",
+    "keeps %s recovery in the Feed card when ordinary push works",
     async (detail) => {
       state.native = true;
       state.deliveryMode = "push_active";
       state.deliveryDetail = detail;
-      const { rerender } = render(<FeedPushPrompt />);
-      expect(screen.queryByRole("status")).toBeNull();
-      rerender(<FeedPushPrompt context="location" />);
-      expect(screen.queryByRole("status")).toBeNull();
-
-      rerender(<FeedPushPrompt context="chat" />);
+      render(<FeedPushPrompt />);
       fireEvent.click(await screen.findByRole("button", { name: "Open settings" }));
       await waitFor(() => expect(state.openSettings).toHaveBeenCalledOnce());
       expect(state.retry).not.toHaveBeenCalled();
     },
   );
 
-  it("allows dismissing chat push prompts and persists dismissal for the user", async () => {
-    setPermission("granted");
-    const { rerender } = render(<FeedPushPrompt context="chat" dismissible />);
-    expect(await screen.findByText("Notifications need to reconnect.")).toBeTruthy();
+  it("fades a dismissed card without retaining input or crossing owners", () => {
+    setPermission("default");
+    const view = render(<FeedPushPrompt />);
+    const root = () => screen.getByTestId("feed-push-prompt");
+    for (const end of ["finish", "lock", "owner"]) {
+      const current = root();
+      const exit = { cancel: vi.fn(), currentTime: 20, onfinish: () => {} };
+      const animate = vi.fn(() => exit);
+      Object.defineProperty(current, "animate", { value: animate });
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss notification prompt" }));
+      expect(animate).toHaveBeenCalledOnce();
+      expect(current).toHaveAttribute("inert");
+      expect(screen.getByTestId("feed-push-prompt")).toHaveClass("pointer-events-none");
+      if (end !== "finish") {
+        if (end === "lock") {
+          state.isVaultUnlocked = false;
+          act(() => advanceVaultSessionEpoch());
+        } else state.userId = "other-owner";
+        view.rerender(<FeedPushPrompt />);
+        expect(current).not.toBeInTheDocument();
+        expect(exit.cancel).toHaveBeenCalledOnce();
+      }
+      act(() => exit.onfinish());
+      expect(current).not.toBeInTheDocument();
+      if (end === "owner") expect(root()).not.toHaveAttribute("inert");
+      else {
+        state.isVaultUnlocked = true;
+        state.userId = "next-" + end;
+        view.rerender(<FeedPushPrompt />);
+      }
+    }
+    expect(state.retry).not.toHaveBeenCalled();
+  });
 
+  it("keeps the card in flow and persists dismissal across remounts and permission changes per owner", () => {
+    setPermission("default");
+    const view = render(<FeedPushPrompt />);
+    const card = screen.getByTestId("feed-push-prompt");
+    expect(view.container).toContainElement(card);
+    expect(card).toHaveAttribute("data-notification-prompt-variant", "inline");
+    expect(card).not.toHaveClass("fixed");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss notification prompt" }));
-    expect(screen.queryByText("Notifications need to reconnect.")).toBeNull();
-
-    rerender(<FeedPushPrompt context="chat" dismissible />);
-    expect(screen.queryByText("Notifications need to reconnect.")).toBeNull();
+    expect(window.localStorage.getItem("hushh:one-notification-banner-dismissed:v1:user-1")).toBe("1");
+    view.unmount();
+    setPermission("denied");
+    const next = render(<FeedPushPrompt />);
+    expect(screen.queryByTestId("feed-push-prompt")).toBeNull();
+    state.userId = "user-2";
+    next.rerender(<FeedPushPrompt />);
+    expect(screen.getByText(/blocked for One/)).toBeVisible();
+    state.userId = "user-1";
+    next.rerender(<FeedPushPrompt />);
+    expect(screen.queryByTestId("feed-push-prompt")).toBeNull();
+    expect(state.retry).not.toHaveBeenCalled();
   });
 });
 
-describe("OneAppNotificationBanner", () => {
+describe("OneNotificationPermissionDialog", () => {
   beforeEach(() => {
     state.native = false;
     state.deliveryMode = "inbox_only";
@@ -261,67 +301,32 @@ describe("OneAppNotificationBanner", () => {
     resetOneAppNotificationBannerDismissal();
   });
 
-  it("sits in the same column as the page under it", async () => {
-    setPermission("granted");
-    const { rerender } = render(<OneAppNotificationBanner pathname="/one/gmail" />);
-    const column = async (pathname: string) => {
-      rerender(<OneAppNotificationBanner pathname={pathname} />);
-      return (await screen.findByTestId("one-app-notification-banner")).className;
-    };
-    // Agent-column pages: Mail, Calendar, Wallet, Files and Feed (Location suppresses the banner).
-    for (const pathname of ["/one/gmail", "/one/calendar", "/one/wallet", "/one/files", "/one/feed"]) {
-      const className = await column(pathname);
-      expect(className, pathname).toContain("max-w-[var(--app-shell-agent)]");
-      expect(className, pathname).not.toContain("max-w-[var(--app-shell-reading)]");
+  it("never mounts a recovery prompt in the shell", () => {
+    for (const permission of ["default", "granted", "denied"] as const) {
+      setPermission(permission);
+      const view = render(<OneNotificationPermissionDialog pathname="/" />);
+      for (const pathname of ["/one", "/one/feed", "/one/gmail", "/one/calendar", "/one/location", "/one/connect", "/people/person-123"]) {
+        view.rerender(<OneNotificationPermissionDialog pathname={pathname} />);
+        expect(screen.queryByTestId("feed-push-prompt")).toBeNull();
+        expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+      }
+      view.unmount();
     }
   });
 
-  it("renders compactly on eligible One routes, stays suppressed on /one/location, and persists dismissal", async () => {
+  it("honors prior persisted dismissals for both the card and the initial permission dialog", async () => {
+    vi.useFakeTimers();
     setPermission("default");
-    const { rerender } = render(<OneAppNotificationBanner pathname="/one/feed" />);
-    expect(await screen.findByTestId("one-app-notification-banner")).toBeTruthy();
-    expect(screen.getByText("Notifications are off.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Turn on" }).getAttribute("data-voice-control-id")).toBeNull();
-
-    // Location suppresses the global banner from its main card flow (Fix 7 / I1).
-    rerender(<OneAppNotificationBanner pathname="/one/location" />);
-    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
-
-    rerender(<OneAppNotificationBanner pathname="/one/feed" />);
-    const dismissButton = screen.getByRole("button", { name: "Dismiss notification prompt" });
-    fireEvent.click(dismissButton);
-    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
-
-    // Dismissal persists across route navigation and even if permission state shifts to denied.
-    setPermission("denied");
-    rerender(<OneAppNotificationBanner pathname="/one/messages" />);
-    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
-  });
-
-  it("stays hidden on Chat, /one home, Consent Center, Location, and Connect routes", () => {
-    setPermission("default");
-    for (const suppressedPath of [
-      "/",
-      "/agent",
-      "/one",
-      "/one/consent",
-      "/one/consents",
-      "/consents",
-      "/one/location",
-      "/one/location/map",
-      "/one/connect",
-      "/one/connect/settings",
-      "/connect",
-    ]) {
-      expect(isOneNotificationBannerSuppressedRoute(suppressedPath)).toBe(true);
-      const { unmount } = render(<OneAppNotificationBanner pathname={suppressedPath} />);
-      expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
-      unmount();
-    }
-
-    for (const allowedPath of ["/one/feed", "/one/messages", "/one/calendar"]) {
-      expect(isOneNotificationBannerSuppressedRoute(allowedPath)).toBe(false);
-    }
+    state.deliveryDetail = "permission_default";
+    window.localStorage.setItem("hushh:one-notification-banner-dismissed:v1:user-1", "1");
+    const view = render(<><OneNotificationPermissionDialog pathname="/one/feed" /><FeedPushPrompt /></>);
+    await act(async () => { vi.advanceTimersByTime(400); });
+    expect(screen.queryByTestId("feed-push-prompt")).toBeNull();
+    expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
+    state.userId = "user-2";
+    view.rerender(<><OneNotificationPermissionDialog pathname="/one/feed" /><FeedPushPrompt /></>);
+    await act(async () => { vi.advanceTimersByTime(400); });
+    expect(screen.getByTestId("one-notification-permission-dialog")).toBeVisible();
   });
 
   it("shows the one-time Apple-style permission dialog on confirmed undecided state, triggers OS prompt on Allow, and never reopens", async () => {
@@ -330,7 +335,7 @@ describe("OneAppNotificationBanner", () => {
     state.deliveryDetail = "permission_default";
 
     const { rerender } = render(
-      <OneAppNotificationBanner enabled={false} dialogEnabled pathname="/" />,
+      <OneNotificationPermissionDialog pathname="/" />,
     );
 
     // Compact banner stays suppressed on Chat, and dialog waits for settle delay.
@@ -358,43 +363,43 @@ describe("OneAppNotificationBanner", () => {
     expect(state.retry).toHaveBeenCalledTimes(1);
 
     // Re-mounting after Allow does not re-open the one-time dialog.
-    rerender(<OneAppNotificationBanner enabled={false} dialogEnabled pathname="/one" />);
+    rerender(<OneNotificationPermissionDialog pathname="/one" />);
     await act(async () => {
       vi.advanceTimersByTime(500);
     });
     expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
   });
 
-  it("persists Not now dismissal and keeps the compact recovery strip available on eligible pages without duplicating while open", async () => {
+  it("persists Not now dismissal and keeps the inline recovery card available in Feed without duplicating while open", async () => {
     vi.useFakeTimers();
     state.native = true;
     state.deliveryMode = "inbox_only";
     state.deliveryDetail = "native_permission_prompt";
 
     const { unmount } = render(
-      <OneAppNotificationBanner enabled dialogEnabled pathname="/one/feed" />,
+      <><OneNotificationPermissionDialog pathname="/one/feed" /><FeedPushPrompt /></>,
     );
 
-    // Compact strip stays hidden while the one-time dialog is pending/open.
-    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+    // Inline card stays hidden while the one-time dialog is pending/open.
+    expect(screen.queryByTestId("feed-push-prompt")).toBeNull();
 
     await act(async () => {
       vi.advanceTimersByTime(400);
     });
 
     expect(screen.getByTestId("one-notification-permission-dialog")).toBeTruthy();
-    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+    expect(screen.queryByTestId("feed-push-prompt")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
 
     expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
     expect(state.retry).not.toHaveBeenCalled();
-    // On an eligible page like /one/feed, the quiet compact strip is available after Not now.
-    expect(screen.getByTestId("one-app-notification-banner")).toBeTruthy();
+    // The inline card is available after Not now.
+    expect(screen.getByTestId("feed-push-prompt")).toBeTruthy();
 
     // Even after remounting (e.g. next app launch), the dialog stays dismissed in localStorage.
     unmount();
-    render(<OneAppNotificationBanner enabled={false} dialogEnabled pathname="/" />);
+    render(<OneNotificationPermissionDialog pathname="/" />);
     await act(async () => {
       vi.advanceTimersByTime(500);
     });
@@ -407,7 +412,7 @@ describe("OneAppNotificationBanner", () => {
     state.deliveryMode = "inbox_only";
     state.deliveryDetail = null;
 
-    render(<OneAppNotificationBanner enabled={false} dialogEnabled pathname="/one" />);
+    render(<OneNotificationPermissionDialog pathname="/one" />);
 
     await act(async () => {
       vi.advanceTimersByTime(1000);
@@ -415,38 +420,46 @@ describe("OneAppNotificationBanner", () => {
     expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
   });
 
-  it("stays hidden while the vault is locked or when explicitly disabled", () => {
+  it("hides recovery while locked, signed out, loading or awaiting verification", () => {
     setPermission("default");
     state.isVaultUnlocked = false;
-    const { rerender } = render(<OneAppNotificationBanner pathname="/one/feed" />);
-    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
-
+    const { rerender } = render(<FeedPushPrompt />);
+    expect(screen.queryByTestId("feed-push-prompt")).toBeNull();
     state.isVaultUnlocked = true;
-    rerender(<OneAppNotificationBanner enabled={false} pathname="/one/feed" />);
-    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+    state.isAuthenticated = false;
+    rerender(<FeedPushPrompt />);
+    expect(screen.queryByTestId("feed-push-prompt")).toBeNull();
+    state.isAuthenticated = true;
+    state.authLoading = true;
+    rerender(<FeedPushPrompt />);
+    expect(screen.queryByTestId("feed-push-prompt")).toBeNull();
+    state.authLoading = false;
+    state.sessionVerificationRequired = true;
+    rerender(<FeedPushPrompt />);
+    expect(screen.queryByTestId("feed-push-prompt")).toBeNull();
   });
 
-  it("keeps the compact banner mounted in place during retries so layout never bounces", async () => {
+  it("keeps the inline card mounted in place during retries so layout never bounces", async () => {
     setPermission("granted");
-    const { rerender } = render(<OneAppNotificationBanner pathname="/one/files" />);
-    expect(await screen.findByTestId("one-app-notification-banner")).toBeTruthy();
+    const { rerender } = render(<FeedPushPrompt />);
+    expect(await screen.findByTestId("feed-push-prompt")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 
     state.isRetryingPushRegistration = true;
-    rerender(<OneAppNotificationBanner pathname="/one/files" />);
-    expect(screen.getByTestId("one-app-notification-banner")).toBeTruthy();
-    expect(screen.getByText("Reconnecting notifications…")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+    rerender(<FeedPushPrompt />);
+    expect(screen.getByTestId("feed-push-prompt")).toBeTruthy();
+    expect(screen.getByText("Reconnecting notifications")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retrying" })).toBeDisabled();
 
     state.isRetryingPushRegistration = false;
-    rerender(<OneAppNotificationBanner pathname="/one/files" />);
-    expect(screen.getByTestId("one-app-notification-banner")).toBeTruthy();
+    rerender(<FeedPushPrompt />);
+    expect(screen.getByTestId("feed-push-prompt")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
-  it("enforces 12px banner typography, 44px tap targets, and ignores duplicate clicks while busy", async () => {
+  it("enforces 12px card typography, 44px tap targets, and ignores duplicate clicks while busy", async () => {
     setPermission("granted");
-    const { rerender } = render(<OneAppNotificationBanner pathname="/one/files" />);
+    const { rerender } = render(<FeedPushPrompt />);
     const retryButton = await screen.findByRole("button", { name: "Retry" });
     expect(retryButton.className).toContain("h-11");
     expect(screen.getByRole("button", { name: "Dismiss notification prompt" }).className).toContain("size-11");
@@ -456,72 +469,10 @@ describe("OneAppNotificationBanner", () => {
     expect(state.retry).toHaveBeenCalledTimes(1);
 
     state.isRetryingPushRegistration = true;
-    rerender(<OneAppNotificationBanner pathname="/one/files" />);
-    const busyButton = screen.getByRole("button", { name: "Retrying…" });
+    rerender(<FeedPushPrompt />);
+    const busyButton = screen.getByRole("button", { name: "Retrying" });
     expect(busyButton).toBeDisabled();
     fireEvent.click(busyButton);
     expect(state.retry).toHaveBeenCalledTimes(1);
-  });
-
-  it("suppresses the reconnect banner on /people/[id] routes", () => {
-    setPermission("granted");
-    render(<OneAppNotificationBanner pathname="/people/person-123" />);
-    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
-  });
-
-  it("portals the compact banner as a fixed top-center frosted glass pill outside page flow", async () => {
-    setPermission("default");
-    const { container } = render(<OneAppNotificationBanner pathname="/one/feed" />);
-    const overlay = await screen.findByTestId("one-app-notification-banner");
-    const pill = screen.getByTestId("feed-push-prompt");
-    expect(container.contains(overlay)).toBe(false);
-    expect(document.body.contains(overlay)).toBe(true);
-    expect(overlay.className).toContain("fixed");
-    expect(overlay.className).toContain("pointer-events-none");
-    expect(pill.className).toContain("pointer-events-auto");
-    expect(pill.className).toContain("rounded-full");
-    expect(pill.className).toContain("h-[42px]");
-  });
-
-  it("floats 8px below the top shell plus Feed route-extension tab strip with zero overlap", async () => {
-    setPermission("default");
-    const topShell = document.createElement("div");
-    topShell.setAttribute("data-testid", "app-top-shell-layout");
-    topShell.getBoundingClientRect = () =>
-      ({
-        top: 0,
-        left: 0,
-        right: 1280,
-        bottom: 60,
-        width: 1280,
-        height: 60,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    const extension = document.createElement("div");
-    extension.setAttribute("data-testid", "top-bar-route-extension");
-    extension.getBoundingClientRect = () =>
-      ({
-        top: 64,
-        left: 240,
-        right: 1040,
-        bottom: 100,
-        width: 800,
-        height: 36,
-        x: 240,
-        y: 64,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    topShell.appendChild(extension);
-    document.body.appendChild(topShell);
-
-    try {
-      render(<OneAppNotificationBanner pathname="/one/feed" />);
-      const overlay = await screen.findByTestId("one-app-notification-banner");
-      expect(overlay.style.top).toBe("108px");
-    } finally {
-      topShell.remove();
-    }
   });
 });

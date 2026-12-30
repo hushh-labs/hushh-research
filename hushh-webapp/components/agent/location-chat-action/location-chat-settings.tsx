@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
-import { FeedPushPromptView, useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { captureChatLocation, chatLocationPermissionIssue, LocationChatPermissionRecovery, type ChatLocationPermissionIssue } from "./location-chat-permission";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
@@ -82,7 +81,6 @@ export function LocationChatSettings({ sendHost, token, ownerId, onChanged, auto
   const { busy, error, notice, run } = useLocationChatMutation();
   const { paused } = useOneLocationControlState(ownerId);
   const nearbyAvailable = isOneLocationNearbyCheckInAvailable();
-  const pushPrompt = useFeedPushPrompt("app");
   const [permissionIssue, setPermissionIssue] = useState<ChatLocationPermissionIssue>(null);
 
   useEffect(() => {
@@ -338,8 +336,7 @@ export function LocationChatSettings({ sendHost, token, ownerId, onChanged, auto
   return <div className="space-y-4" aria-busy={busy || undefined}>
     {!autoApprovalIntent && <section aria-label="Device notifications" className="space-y-2">
       <h4 className="text-sm font-medium">Device notifications</h4>
-      {pushPrompt ? <FeedPushPromptView model={pushPrompt} /> :
-        <p className="text-sm text-muted-foreground">Notifications follow your One device notification settings.</p>}
+      <p className="text-sm text-muted-foreground">Notifications follow your One device notification settings.</p>
     </section>}
     {notice ? <p role="status" className="text-sm">{notice}</p> : null}
     {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
@@ -347,7 +344,7 @@ export function LocationChatSettings({ sendHost, token, ownerId, onChanged, auto
       <p role="alert" className="text-sm">{loadError}</p>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => setReload((value) => value + 1)}>Retry</Button>
     </div> : null}
-    {!view && !loadError ? <p role="status" className="text-sm">Getting Location settings…</p> : null}
+    {!view && !loadError ? <p role="status" className="text-sm">Getting Location settings</p> : null}
     {visibleReview ? <div className="space-y-3 rounded-lg border p-3">
       <p className="text-sm">{visibleReview.description}</p>
       <div className="flex flex-wrap gap-2">
@@ -464,8 +461,8 @@ function AutomaticApprovalConversation({
     : [intro,
       ...choices.map((choice, index) => `${index + 1}. ${choice.label}`)].join("\n");
   const text = cancelled ? "Cancelled. Your automatic approval settings are unchanged." : notice ||
-    (error ? `${error} Ask me to review the setting again.` : busy ? "Updating automatic approval…" :
-      !loaded ? "Checking your automatic approval settings…" : alreadyOff ? "Automatic approval is already off." : question);
+    (error ? `${error} Ask me to review the setting again.` : busy ? "Updating automatic approval" :
+      !loaded ? "Checking your automatic approval settings" : alreadyOff ? "Automatic approval is already off." : question);
   useLocationConversationTurn({ onConversationReply, onConversationText }, text, (reply) => {
     if (cancelled || notice || error || alreadyOff || busy) return false;
     const decision = locationReviewDecision(reply);

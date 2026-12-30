@@ -168,7 +168,7 @@ export function AskForMoreTime({
                   disabled={busy}
                   isLoading={requestingMoreTimeKey === key}
                 >
-                  {requestingMoreTimeKey === key ? "Requesting…" : label}
+                  {requestingMoreTimeKey === key ? "Requesting" : label}
                 </Button>
               );
             })}

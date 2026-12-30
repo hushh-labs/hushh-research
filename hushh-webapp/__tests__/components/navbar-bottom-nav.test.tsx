@@ -1,6 +1,8 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as bottomBar from "@/components/app-ui/bottom-navigation-surface";
+import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { Navbar } from "@/components/navbar";
 import { ROUTES } from "@/lib/navigation/routes";
 import { INTERNAL_APP_NAVIGATION_REQUEST_EVENT } from "@/lib/utils/browser-navigation";
@@ -122,6 +124,14 @@ describe("Navbar bottom utilities", () => {
     unmount();
   });
 
+  it("retains the SVG component when the selected glyph has the same weight", () => {
+    for (const key of Object.keys(definitions) as Array<keyof typeof definitions>) {
+      if (definitions[key].weight !== definitions[key].selectedWeight) continue;
+      const { icon, activeIcon } = BOTTOM_NAVIGATION_ICONS[key];
+      expect(activeIcon).toBe(icon);
+    }
+  });
+
   it("marks no tab in Mail, which has none", () => {
     navigationMock.pathname = ROUTES.GMAIL;
     const { container } = render(<Navbar />);
@@ -177,6 +187,41 @@ describe("Navbar bottom utilities", () => {
     render(<Navbar />);
     expect(screen.getByRole("radio", { name: activeLabel })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: activeLabel === "Dashboard" ? "One" : "Dashboard" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("selects on touch and does not redraw the pill when the same route commits and settles", () => {
+    const draws = vi.spyOn(bottomBar, "BottomNavigationSurface");
+    let intentId = "";
+    const begin = (event: Event) => {
+      const { href } = (event as CustomEvent).detail;
+      intentId = appInteractionCoordinator.requestNavigation({
+        target: href, source: "tap", start: () => () => {},
+      }).id;
+      appInteractionCoordinator.markNavigationCommitting(intentId);
+    };
+    window.addEventListener(INTERNAL_APP_NAVIGATION_REQUEST_EVENT, begin);
+    try {
+      const view = render(<Navbar layout="slot" />);
+      const chat = screen.getByRole("radio", { name: "One" });
+      draws.mockClear();
+      fireEvent.pointerDown(chat, { pointerType: "touch", pointerId: 1, isPrimary: true });
+      expect(chat).toHaveAttribute("aria-checked", "true");
+      expect(draws).toHaveBeenCalledTimes(1);
+
+      navigationMock.pathname = ROUTES.HOME;
+      view.rerender(<Navbar layout="slot" />);
+      const afterRoute = draws.mock.calls.length;
+      act(() => appInteractionCoordinator.settleNavigation(intentId));
+      expect([afterRoute, draws.mock.calls.length]).toEqual([1, 1]);
+
+      notificationMock.feedUnreadCount = 3;
+      view.rerender(<Navbar layout="slot" />);
+      expect(screen.getByRole("radio", { name: "Feed, 3 unread" })).toBeInTheDocument();
+    } finally {
+      window.removeEventListener(INTERNAL_APP_NAVIGATION_REQUEST_EVENT, begin);
+      if (intentId) act(() => appInteractionCoordinator.settleNavigation(intentId));
+      draws.mockRestore();
+    }
   });
 
   it("opens the root One workspace from the Dashboard", () => {

@@ -87,7 +87,7 @@ export function SoulMemoryPanelBody({
       <div className="min-w-0 space-y-[var(--app-form-section-gap)]">
         {livePreview}
         <p role="status" className="py-4 text-sm text-muted-foreground">
-          Opening memory.md…
+          Opening memory.md
         </p>
       </div>
     );
@@ -123,7 +123,7 @@ export function SoulMemoryPanelBody({
                 }
                 onClick={() => void save()}
               >
-                {saving ? "Saving…" : "Save changes"}
+                {saving ? "Saving" : "Save changes"}
               </Button>
             </div>
           ) : (
@@ -142,7 +142,7 @@ export function SoulMemoryPanelBody({
         </div>
         {sync === "saving" ? (
           <p role="status" className="text-xs text-muted-foreground">
-            Syncing your latest memories…
+            Syncing your latest memories
           </p>
         ) : null}
         {sync === "retryable" ? (

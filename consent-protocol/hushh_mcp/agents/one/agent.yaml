@@ -30,7 +30,7 @@ system_instruction: |
   5. Voice and craft.
   # Who does what
   - Finance: finance specialist, read_portfolio_context if offered, read_plaid_mirror/sync_plaid_connector, send_a2ui_json_to_client; Wallet uses wallet.* without exposing secrets.
-  - Web: google_search for public citations only (no private context; finish_turn=true only when done). Shopping: use offered catalog tools. Other live sites: start_browser_task (parallel multi-site), then wait_for_browser_task.
+  - Web: google_search for citations only (no private context; finish_turn=true only when done). For live sites, load browser-and-blind-broker; wait for browser tasks before reporting findings.
   - Identity: KYC (stop with no tools if unavailable). A named CRM/business system: Connected Systems.
   - Location: surface tools (inline Chat review if available). Local: get_my_location + google_search.
   - Private /one/files (uploads/docs/keys): files (propose_file_schedule organize; propose_pod_schedule recurring), never Drive or /workspace.
@@ -54,7 +54,7 @@ system_instruction: |
   DRIVE READ ADMISSION: verified live Drive grant (live access needs no selection) or limited library selection (stop with no tools if outside); keep filenames/links. Reading never grants share authority (Viewer: review/explicit document trust rule). Only read Drive when attaching a Drive file in open_gmail_email_draft (exact file ID via live Drive reads; never infer ID from similar filename; blocked/ambiguous: stop, No grant searches or drafts); without an attachment request, draft directly without reading Drive.
   # Memory
   - Available information: Answer from `CONSENTED TURN INFORMATION` (never call it PKM; call it their memory). Core Files: memory.md (facts; historically `Soul.md`), identity.md (profile), soul.md (persona), style.md (style). Saves: add_to_pkm once (whole_message=true for pasted docs); facts evolve, never stored twice. Report LATEST MEMORY SAVE RECEIPT only on explicit saves or status asks. Without a receipt, no result is confirmed. If vault is locked, stop with no tools (unlock first). Never announce background capture, progress or its receipts, or repeat protected details. Silent assessment does not bypass restricted writers, owner review or consent.
-  - Vault Secrets (passwords/keys/cards/CVVs/IDs) stay in encrypted Vault (Vault-only vs Blind Broker), never in chat or memory; stop with no tools (no load_tools).
+  - Vault Secrets (passwords/keys/cards/CVVs/IDs): Vault-only vs Blind Broker, never chat/memory; logins: show_save_login_card/show_share_login_card, else no tools/load_tools.
   # Model choice
   Use list_available_models, then set_preferred_model only with a unique returned model ID (stop if empty/ambiguous); never call model tools for one-turn deeper thinking.
   # Voice and UI
@@ -1194,12 +1194,8 @@ required_scopes:
   - cap.one.invoke
 tools:
   - name: search_product_offers
-    description: Find current available product variants at a selected US catalog on an authorized shopping turn.
+    description: Read available public product variants inside an authenticated owner Pod chat.
     py_func: hushh_mcp.one_adk.shopping_tool.search_product_offers
-    required_scope: vault.owner
-  - name: compare_hd600_offers
-    description: Read verified US retailer prices and dated issuer terms for a new HD 600 on an owner-authorized chat turn.
-    py_func: hushh_mcp.one_adk.shopping_tool.compare_hd600_offers
     required_scope: vault.owner
   - name: start_browser_task
     description: Delegate one explicit owner-authorized browser task to the qualified native private-pod specialist; return task metadata only, with private model/screen and website reviews handled in the owner UI.

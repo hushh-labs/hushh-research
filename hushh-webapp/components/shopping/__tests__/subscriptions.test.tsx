@@ -1,78 +1,43 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { SubscriptionProposal } from "../subscription-proposal";
 import { SubscriptionRecords } from "../subscription-records";
 import { apiJson } from "@/lib/services/api-client";
 
+const session = vi.hoisted(() => ({ capture: () => () => true }));
+vi.mock("@/components/consent/use-commerce-session", () => ({ useCommerceSession: () => session }));
+vi.mock("@/lib/cache/use-sealed-display", () => ({ useUnlockedDisplay: (_owner: string, _key: string, live: unknown) => live }));
 vi.mock("@/lib/services/api-client", () => ({ apiJson: vi.fn() }));
-afterEach(() => {
-  cleanup();
-  vi.resetAllMocks();
+afterEach(() => { cleanup(); vi.resetAllMocks(); });
+const api = vi.mocked(apiJson);
+const sub = { subscription_id: "s1", consent_request_id: "r1", subscriber_id: "Buyer One", piece_ref: "Budget", scope: "shopping", cadence: "monthly", price_amount_cents: 100, price_currency: "USD", term_ends_at: "2027-03-01", status: "active" };
+const row = { subscription: sub, flows: [], next_flow_cursor: null };
+const props = { ownerId: "owner", token: "grant" };
+it("loads on entry, paginates and preserves verified records on a failed refresh", async () => {
+  api.mockResolvedValueOnce({ report: [row], next_cursor: "s1" });
+  const { rerender } = render(<SubscriptionRecords {...props} active={false} />);
+  expect(api).not.toHaveBeenCalled();
+  rerender(<SubscriptionRecords {...props} active />);
+  const first = await screen.findByText("Buyer One · active");
+  expect(api.mock.calls[0][0]).toBe("/api/one/shopping/subscriptions?limit=20");
+  api.mockResolvedValueOnce({ report: [{...row, subscription:{...sub, subscription_id:"s2", subscriber_id:"Buyer Two"}}], next_cursor:null });
+  fireEvent.click(screen.getByRole("button", {name:"Show more"}));
+  expect(await screen.findByText("Buyer Two · active")).toBeInTheDocument();
+  expect(api.mock.calls[1][0]).toBe("/api/one/shopping/subscriptions?limit=20&cursor=s1");
+  api.mockRejectedValueOnce(new Error("offline"));
+  fireEvent.click(screen.getByRole("button", {name:"Refresh records"}));
+  expect(await screen.findByText(/Showing the last check/)).toBeVisible();
+  fireEvent.click(first);
+  expect(screen.getAllByText("Stop subscription")[0].closest("button")).toBeDisabled();
 });
-
-it("keeps proposed terms local and invalidates the preview when the owner edits them", () => {
-  render(<SubscriptionProposal expanded />);
-  const submit = screen.getByRole("button", { name: "Preview my terms" });
-  fireEvent.change(screen.getByLabelText("Preference to offer"), {
-    target: { value: "Repairable audio gear" },
-  });
-  fireEvent.change(screen.getByLabelText("Buyer you would consider"), {
-    target: { value: "A buyer I choose" },
-  });
-  const price = screen.getByLabelText("Monthly asking price (USD)");
-  fireEvent.change(price, { target: { value: "-1" } });
-  expect(submit).toBeDisabled();
-  fireEvent.change(price, { target: { value: "2.50" } });
-  fireEvent.click(submit);
-  expect(screen.getByText(/Private proposal.*\$2.50 per month/)).toBeVisible();
-  expect(
-    screen.getByText("Recommend offers matching this preference"),
-  ).toBeVisible();
-  fireEvent.change(price, { target: { value: "7" } });
-  expect(screen.queryByText(/Private proposal/)).toBeNull();
-  expect(apiJson).not.toHaveBeenCalled();
-});
-
-it("loads actual records on demand and requires confirmation before stopping access", async () => {
-  const subscription = {
-    subscription_id: "123",
-    consent_request_id: "grant",
-    subscriber_id: "named-buyer",
-    piece_ref: "preference:product",
-    scope: "attr.shopping.preferences.product",
-    cadence: "monthly",
-    price_amount_cents: 250,
-    price_currency: "USD",
-    term_ends_at: "2027-01-28T12:00:00Z",
-    status: "active",
-  };
-  vi.mocked(apiJson)
-    .mockResolvedValueOnce({ report: [{ subscription, flows: [] }] })
-    .mockResolvedValueOnce({
-      subscription: { ...subscription, status: "revoked" },
-      backing_grant: { message: "Original consent remains active." },
-    });
-  render(<SubscriptionRecords token="owner" />);
-  expect(apiJson).not.toHaveBeenCalled();
-  fireEvent.click(
-    screen.getByRole("button", { name: "View my subscriptions" }),
-  );
-  fireEvent.click(await screen.findByText("named-buyer · active"));
-  fireEvent.click(screen.getByRole("button", { name: "Stop subscription" }));
-  fireEvent.click(screen.getByRole("button", { name: "Keep subscription" }));
-  expect(apiJson).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole("button", { name: "Stop subscription" }));
-  fireEvent.click(screen.getByRole("button", { name: "Confirm stop" }));
-  expect(await screen.findByText("named-buyer · revoked")).toBeVisible();
-  expect(screen.getByRole("status")).toHaveTextContent(
-    "Original consent remains active.",
-  );
-  expect(apiJson).toHaveBeenLastCalledWith(
-    "/api/one/shopping/subscriptions/123/stop",
-    {
-      headers: { Authorization: "Bearer owner" },
-      cache: "no-store",
-      method: "POST",
-    },
-  );
+it("requires explicit confirmation and displays an authoritative stop", async () => {
+  api.mockResolvedValueOnce({ report: [row], next_cursor: null });
+  render(<SubscriptionRecords {...props} active />);
+  fireEvent.click(await screen.findByText("Buyer One · active"));
+  fireEvent.click(screen.getByText("Stop subscription"));
+  expect(api).toHaveBeenCalledTimes(1);
+  api.mockResolvedValueOnce({ subscription: {...sub,status:"revoked"}, backing_grant: {message:"Access removed."} });
+  fireEvent.click(screen.getByRole("button", {name:"Confirm stop"}));
+  expect(await screen.findByText("Buyer One · revoked")).toBeVisible();
+  expect(api.mock.calls[1][0]).toBe("/api/one/shopping/subscriptions/s1/stop");
+  expect(api.mock.calls[1][1]).toMatchObject({method:"POST", headers:{Authorization:"Bearer grant"}});
 });

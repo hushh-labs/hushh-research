@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 import fs from "node:fs";
 import { measureTabSelection } from "./fixtures/tab-motion";
 import { openWalletSharingReview } from "./fixtures/wallet-sharing-review";
@@ -154,7 +154,7 @@ async function open(
 }
 
 async function mount(page: Page, enter = true) {
-  await page.addScriptTag({ content: script });
+  await page.addScriptTag({ type: "module", content: script });
   await expect(page.locator("#root")).not.toBeEmpty();
   const next = page.getByRole("button", { name: "Continue", exact: true });
   if (enter) { await expect(next).toBeVisible(); await next.click(); }
@@ -218,7 +218,7 @@ for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     expect(geometry.tablist.y).toBeGreaterThanOrEqual(geometry.spacer.bottom - 1);
     expect(geometry.tabStyles).toEqual(Array(3).fill({ size: "14px", line: "21px" }));
     expect(geometry.pageOverflow).toBeLessThanOrEqual(1);
-    await expect(page.getByTestId("wallet-card-browser")).toHaveCSS("padding-top", "0px");
+    await expect(page.getByTestId("wallet-card-browser")).toHaveCSS("padding-top", width >= 640 ? "32px" : "20px");
     await page.screenshot({ path: testInfo.outputPath(`wallet-${width}.png`) });
   });
 }
@@ -240,9 +240,10 @@ for (const width of [393, 1440]) {
         height: rect.height,
       };
     });
-    expect(measured.gap).toBeCloseTo(24, 1);
+    expect(measured.gap).toBeCloseTo(16, 1);
     expect(Math.abs(measured.centerOffset)).toBeLessThanOrEqual(0.5);
-    expect(measured.height).toBeGreaterThanOrEqual(44);
+    const coarse = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+    expect(measured.height).toBeGreaterThanOrEqual(coarse ? 44 : 40);
   });
 }
 
@@ -447,7 +448,7 @@ for (const width of [320, 390, 1024]) {
     await expect(selected).toHaveCount(0);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("tab", { name: "Add", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Scan card", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Take photo", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Choose from photos", exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
@@ -463,7 +464,7 @@ for (const width of [320, 393, 1440]) {
     await save.scrollIntoViewIfNeeded();
     await expect(save).toBeInViewport();
     expect(await save.getAttribute("form")).toBe(await form.getAttribute("id"));
-    await expect(form.getByLabel("Card number", { exact: true })).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
+    await expect(form.getByLabel("Card number", { exact: true })).toHaveCSS("font-size", width < 768 ? "16px" : "14px");
     for (const input of await form.locator('input:not([type="file"]), [role="combobox"]').all()) {
       const box = (await input.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
@@ -518,7 +519,7 @@ test("typing groups card numbers and inserts expiry separators while allowing mi
 test("Back cancels Add and restores the previously selected masked card", async ({ page }) => {
   const errors = await open(page, 393, "light", {}, { shell: true }); await mount(page);
   await page.getByRole("button", { name: "Everyday", exact: true }).click();
-  await page.getByTestId("wallet-selected-card").getByRole("button", { name: "Add a card", exact: true }).click();
+  await page.getByRole("tab", { name: "Add", exact: true }).click();
   await page.getByLabel("Name on card", { exact: true }).fill("Draft Owner");
   expect(await page.evaluate(() => window.__walletBack!())).toBe(true);
   await expect(page.getByTestId("wallet-selected-card")).toBeVisible();
@@ -715,7 +716,7 @@ for (const width of [390, 1440]) {
     const dialog = page.getByRole("dialog", { name: "Manage access" });
     await expect(dialog).toContainText("Card numbers and cardholder names. Saved security codes are not shared.");
     await expect(dialog.getByText("What is included", { exact: true })).toHaveCSS("font-size", "12px");
-    await expect(dialog.getByRole("button", { name: "Revoke access" })).toHaveCSS("font-size", "13px");
+    await expect(dialog.getByRole("button", { name: "Revoke access" })).toHaveCSS("font-size", "12px");
     await expect(dialog.getByRole("button", { name: "Revoke access" })).toHaveCSS("min-height", "44px");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
@@ -753,7 +754,7 @@ for (const width of [390, 1440]) {
 for (const width of [320, 390, 1440]) {
   test(`Anonymous encrypted file reader opens a synthetic card locally at ${width}px`, async ({ page }) => {
     const errors = await open(page, width, "light", {}, { secure: true, reader: true });
-    await page.addScriptTag({ content: script });
+    await page.addScriptTag({ type: "module", content: script });
     const file = await createEncryptedCardFile({ pan: "6200000000000001234", cardholderName: "SYNTHETIC RECIPIENT WITH A LONG NAME ".repeat(3).slice(0, 100), brand: "unionpay", expiryMonth: 4, expiryYear: 2030, issuingRegion: "US" }, "synthetic-long-password");
     await page.getByLabel("Encrypted card file").setInputFiles({ name: file.name, mimeType: file.type, buffer: Buffer.from(await file.arrayBuffer()) });
     await page.getByLabel("Password", { exact: true }).fill("wrong-password");
@@ -969,8 +970,8 @@ for (const width of [320, 1440]) {
         await expect(form.getByLabel("Name", { exact: true })).toBeVisible();
         const name = form.getByLabel("Name", { exact: true });
         await expect(name).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
-        expect(await name.evaluate(node => getComputedStyle((node as HTMLInputElement).labels![0]).fontSize)).toBe("15px");
-        await expect(form.getByRole("button", { name: "Save changes", exact: true })).toHaveCSS("font-size", "17px");
+        expect(await name.evaluate(node => getComputedStyle((node as HTMLInputElement).labels![0]).fontSize)).toBe("14px");
+        await expect(form.getByRole("button", { name: "Save changes", exact: true })).toHaveCSS("font-size", "12px");
         await form.getByRole("button", { name: "Cancel", exact: true }).click();
       }
       const revoke = page.getByRole("button", { name: "Revoke access", exact: true });
@@ -1070,7 +1071,7 @@ for (const width of [380, 440, 460, 480, 620, 639, 640, 767]) {
     await mount(page);
     await page.getByRole("tab", { name: "Add", exact: true }).click();
     const form = page.getByTestId("secure-card-add-form");
-    await expect(form.getByLabel("Card number", { exact: true })).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
+    await expect(form.getByLabel("Card number", { exact: true })).toHaveCSS("font-size", width < 768 ? "16px" : "14px");
     const save = page.getByTestId("secure-card-save");
     await save.scrollIntoViewIfNeeded();
     await expect(save).toBeInViewport();
@@ -1090,7 +1091,7 @@ for (const width of [380, 440, 460, 480, 620, 639, 640, 767]) {
 }
 
 for (const theme of ["light", "dark"]) {
-  test(`Wallet quiet command honors the user accent and interaction states in ${theme}`, async ({ page }) => {
+  test(`Wallet quiet command honors the user accent and interaction states in ${theme}`, async ({ page }, testInfo) => {
     const errors = await open(page, 390, theme, { cards: 0 }, { height: 844, shell: true });
     await mount(page, false);
     await page.evaluate(() => document.documentElement.style.setProperty("--app-accent", "#a52a7b"));
@@ -1102,7 +1103,12 @@ for (const theme of ["light", "dark"]) {
     await action.hover();
     const hovered = await action.evaluate(element => getComputedStyle(element).backgroundColor);
     expect(hovered).not.toBe(rest);
-    await page.keyboard.press("Tab");
+    // Desktop WebKit skips <button> on Tab unless full keyboard navigation is enabled.
+    if (testInfo.project.name === "webkit") {
+      await action.focus();
+    } else {
+      await page.keyboard.press("Tab");
+    }
     await expect(action).toBeFocused();
     await action.click();
     await expect(page.getByRole("tab", { name: "Cards", exact: true })).toBeVisible();

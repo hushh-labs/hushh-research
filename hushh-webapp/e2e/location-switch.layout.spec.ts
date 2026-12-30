@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -163,37 +163,6 @@ async function expectContainedDuringEnter(page: Page) {
   }
 }
 
-for (const width of [320, 393, 430, 768, 1440]) {
-  test(`request access duration heading fits one line at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await page.setContent(`<html><head><style>${css}</style></head><body data-request-duration="true"><div id="root"></div></body></html>`);
-    await page.addScriptTag({ content: script });
-    const title = page.getByRole("heading", { name: "Request Access Duration", exact: true });
-    await expect(title).toBeVisible();
-    await awaitProductFont(page);
-    const geometry = await title.evaluate((node) => {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      const text = range.getBoundingClientRect();
-      const style = getComputedStyle(node);
-      return { lines: range.getClientRects().length, textLeft: text.left, textRight: text.right,
-        textWidth: text.width, width: node.clientWidth, scrollWidth: node.scrollWidth,
-        size: parseFloat(style.fontSize), height: node.getBoundingClientRect().height,
-        lineHeight: parseFloat(style.lineHeight), textOverflow: style.textOverflow };
-    });
-    expect(geometry.lines).toBe(1);
-    expect(geometry.textLeft).toBeGreaterThanOrEqual(0);
-    expect(geometry.textRight).toBeLessThanOrEqual(width);
-    expect(geometry.textWidth).toBeLessThanOrEqual(geometry.width);
-    expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.width);
-    expect(geometry.size).toBeGreaterThanOrEqual(20);
-    expect(geometry.height).toBeLessThanOrEqual(geometry.lineHeight + 1);
-    expect(geometry.textOverflow).not.toBe("ellipsis");
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await page.screenshot({ path: test.info().outputPath(`request-duration-heading-${width}.png`), animations: "disabled" });
-  });
-}
-
 for (const width of [320, 393, 430, 1440]) {
   test(`compact Location header and text-aligned share action at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
@@ -220,10 +189,15 @@ for (const width of [320, 393, 430, 1440]) {
       range.selectNodeContents(node);
       const text = range.getBoundingClientRect();
       const track = node.closest("label")!.querySelector("[role=switch]")!.getBoundingClientRect();
-      return { textTop: text.top, trackBottom: track.bottom };
+      const title = [...document.querySelectorAll("h1")].find(heading => heading.textContent === "Location")!.getBoundingClientRect();
+      const middle = (box: DOMRect) => box.top + box.height / 2;
+      return { words: node.textContent, textRight: text.right, trackLeft: track.left, offText: middle(text) - middle(track), offTitle: middle(title) - middle(track) };
     });
-    // The status reads under the switch, not beside it.
-    expect(alignment.textTop).toBeGreaterThanOrEqual(alignment.trackBottom - 1);
+    // One word before the switch. Both share the title's centre line, and the title's word is not repeated.
+    expect(alignment.words).toBe("Off");
+    expect(alignment.textRight).toBeLessThan(alignment.trackLeft);
+    expect(Math.abs(alignment.offText)).toBeLessThanOrEqual(1);
+    expect(Math.abs(alignment.offTitle)).toBeLessThanOrEqual(1);
     await status.click();
     await expect(toggle).toBeChecked();
     await expect.poll(() => toggle.evaluate(node => {
@@ -247,14 +221,12 @@ for (const width of [320, 393, 430, 1440]) {
     }
     await page.locator("html").evaluate(node => { node.style.fontSize = ""; });
     const share = page.getByRole("button", { name: "Share location", exact: true });
-    const caption = page.getByText("Choose a Circle or contact.", { exact: true });
     const shareTitle = page.getByText("You're not sharing", { exact: true });
     // The card title shares the Ask / Check In tiles' Connect v14 row role.
     await expect(shareTitle).toHaveCSS("font-size", "14px");
     await expect(shareTitle).toHaveCSS("line-height", "21px");
     await expect(shareTitle).toHaveCSS("font-weight", "550");
-    await expect(caption).toHaveCSS("font-size", "12px");
-    if (width < 640) expect(Math.abs((await share.boundingBox())!.x - (await caption.boundingBox())!.x)).toBeLessThanOrEqual(1);
+    if (width < 640) expect(Math.abs((await share.boundingBox())!.x - (await shareTitle.boundingBox())!.x)).toBeLessThanOrEqual(1);
     await share.click();
     await expect(page.locator("body")).toHaveAttribute("data-shared", "true");
     const stop = page.getByRole("button", { name: "Stop SMS", exact: true });

@@ -9,19 +9,21 @@
   overflow-anchor: none;
 }
 .thread p { margin: 0; }
-.title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 6px; }
+.title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; padding-bottom: 6px; }
 /* The app's foundation heading sizes are important in this same layer. */
 @layer base {
   .thread.thread h2 {
     margin: 0;
     min-width: 0;
+    flex: 1 1 9rem;
+    overflow-wrap: break-word;
     font-size: var(--one-type-title-size) !important;
     font-weight: 600 !important;
     line-height: 22px !important;
   }
 }
 .count, .date, .quiet, .preview { color: var(--app-secondary-label); }
-.count, .date { flex: none; font-variant-numeric: tabular-nums; }
+.count, .date { flex: none; margin-inline-start: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rail, .only { margin: 0; padding: 0; list-style: none; }
 .rail { margin-left: 3px; padding-left: 12px; border-left: 2px solid var(--app-card-border-standard); }
 .row {
@@ -39,9 +41,9 @@
 }
 button.row { cursor: pointer; }
 .head { display: block; flex: 1; min-width: 0; }
-.byline { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 12px; }
-.sender { min-width: 0; font-size: var(--one-type-label-size); font-weight: 600; }
-.preview { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.byline { display: flex; flex-wrap: wrap; width: 100%; align-items: baseline; gap: 2px 12px; }
+.sender { flex: 1 1 8rem; min-width: 0; overflow-wrap: break-word; font-size: var(--one-type-label-size); font-weight: 600; }
+.preview { display: block; overflow-wrap: break-word; }
 .marked { display: block; font-weight: 550; }
 .row svg { flex: none; margin-top: 2px; color: var(--app-secondary-label); }
 .row[aria-expanded="true"] svg { transform: rotate(180deg); }

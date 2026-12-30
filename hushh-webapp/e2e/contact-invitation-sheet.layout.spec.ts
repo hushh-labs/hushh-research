@@ -1,5 +1,5 @@
 import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +10,7 @@ import { productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
  * real browser with the real sheet primitive and the real app stylesheet.
  *
  * JSDOM performs no layout, so the defect this guards is invisible to a class
- * assertion: the list under "Search contacts…" collapsed to a sliver. The
+ * assertion: the list under "Search contacts" collapsed to a sliver. The
  * sheet capped itself at `88dvh - keyboard` while the primitive already lifts
  * it above the keyboard, so the keyboard was subtracted twice, and the search
  * field scrolled away inside the same box as the rows it filters. With the

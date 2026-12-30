@@ -1,4 +1,4 @@
-import { expect, type Locator, test } from "@playwright/test";
+import { expect, type Locator, test } from "./helpers/test";
 
 import { buildMailWorkspaceFixture } from "./fixtures/build-mail-workspace";
 import { awaitProductFont } from "./fixtures/product-font";
@@ -78,7 +78,7 @@ async function openDraft(choice: Locator, source: keyof typeof reviewDrafts) {
   });
   await choice.click();
   const editor = page.getByRole("dialog", { name: "Reply" });
-  await expect(editor.getByText("Preparing your draft…")).toBeVisible();
+  await expect(editor.getByText("Preparing your draft")).toBeVisible();
   // Who it goes to and the subject arrive later, and long ones never move the message.
   const messageTop = () => editor.getByLabel("Message", { exact: true }).evaluate(element => element.offsetTop);
   const top = await messageTop();

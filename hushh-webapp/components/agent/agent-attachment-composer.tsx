@@ -86,6 +86,7 @@ import {
   pickNativeIosFiles,
 } from "@/lib/services/native-attachment-picker";
 import { cn } from "@/lib/utils";
+import styles from "./agent-attachment-composer.module.css";
 
 export type NativeAttachRequest = {
   seq: number;
@@ -215,7 +216,7 @@ export function AgentAttachmentLeadingControls({
   const oneFilesAbortRef = useRef<AbortController | null>(null);
   const wikiAbortRef = useRef<AbortController | null>(null);
   const closeResetTimerRef = useRef<number | null>(null);
-  const triggerPointerActivatedAtRef = useRef(0);
+  const triggerPointerDown = useRef(false);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const photosInputRef = useRef<HTMLInputElement | null>(null);
@@ -696,18 +697,17 @@ export function AgentAttachmentLeadingControls({
       }
       return;
     }
-    oneFilesAbortRef.current?.abort();
-    oneFilesAbortRef.current = null;
-    wikiAbortRef.current?.abort();
-    wikiAbortRef.current = null;
-    setWikiAttachingId(null);
     if (closeResetTimerRef.current !== null) {
       window.clearTimeout(closeResetTimerRef.current);
     }
-    // Retain the active sub-view across the 110ms Popover / 190ms Sheet exit
-    // animation so closing from One Files or Personal Wiki never snaps height mid-exit.
+    // Reversing the exit keeps the submenu and its pending request together.
     closeResetTimerRef.current = window.setTimeout(() => {
       closeResetTimerRef.current = null;
+      oneFilesAbortRef.current?.abort();
+      oneFilesAbortRef.current = null;
+      wikiAbortRef.current?.abort();
+      wikiAbortRef.current = null;
+      setWikiAttachingId(null);
       setOneFilesView(false);
       setOneFilesError(null);
       setWikiView(false);
@@ -743,63 +743,41 @@ export function AgentAttachmentLeadingControls({
       aria-label="Attach files or media"
       aria-haspopup="dialog"
       aria-expanded={menuOpen}
+      ripple={false}
       disabled={disabled}
       onPointerDown={(event) => {
-        if (disabled) return;
-        if (event.pointerType === "mouse" && event.button !== 0) return;
-        if (event.button > 0) return;
-        // Dismiss any active soft keyboard synchronously BEFORE toggling the
-        // sheet (never inside React's state updater) so tapping + closes the
-        // keyboard cleanly instead of leaving or re-popping it.
-        triggerPointerActivatedAtRef.current = Date.now();
+        if (disabled || event.button > 0 || event.isPrimary === false) return;
+        triggerPointerDown.current = true;
         event.preventDefault();
         event.stopPropagation();
-        const nextOpen = !menuOpen;
-        if (nextOpen) {
-          dismissKeyboardForAttachment();
-          if (wikiOnly) {
-            void loadPersonalWikiPages();
-          }
-        }
-        setMenuOpen(nextOpen);
+        handleMenuOpenChange(!menuOpen);
       }}
+      onPointerCancel={() => { triggerPointerDown.current = false; }}
       onClick={(event) => {
         event.stopPropagation();
-        if (
-          event.detail > 0 &&
-          triggerPointerActivatedAtRef.current > 0 &&
-          Date.now() - triggerPointerActivatedAtRef.current < 450
-        ) {
-          event.preventDefault();
-          return;
-        }
-        if (!menuOpen) dismissKeyboardForAttachment();
+        if (event.detail > 0 && triggerPointerDown.current) event.preventDefault();
+        triggerPointerDown.current = false;
       }}
       className={cn(
-        "group !border-0 !shadow-none !bg-transparent relative size-11 shrink-0 rounded-full text-foreground/80 hover:text-foreground dark:text-white/85 dark:hover:text-white",
+        "group !border-0 !shadow-none !bg-transparent relative size-11 shrink-0 rounded-full text-foreground/80 transition-none hover:text-foreground dark:text-white/85 dark:hover:text-white",
         "disabled:cursor-not-allowed disabled:opacity-45",
       )}
     >
       <span
         aria-hidden="true"
         className={cn(
-          "pointer-events-none flex size-9 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
+          "pointer-events-none flex size-9 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
           menuOpen &&
             "border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)] dark:border-[color:var(--app-accent-bright,var(--app-accent))]/30 dark:bg-[color:var(--app-accent-bright,var(--app-accent))]/18",
         )}
       >
-        <Plus
-          className={cn(
-            "size-4 transition-transform motion-reduce:transition-none",
-            menuOpen && "rotate-45",
-          )}
-          aria-hidden="true"
-        />
+        <Plus className={cn("size-4", styles.plus)} aria-hidden="true" />
       </span>
     </ShellActionSurface>
   );
 
   const inSubmenu = oneFilesView || wikiView || wikiOnly;
+  const limits = `Up to ${MAX_CHAT_ATTACHMENTS} files (50 MB each, 100 MB per message).`;
 
   const normalizedWikiSearch = wikiSearch.trim().toLowerCase();
   const filteredCoreWikiIds = normalizedWikiSearch
@@ -838,10 +816,10 @@ export function AgentAttachmentLeadingControls({
           </button>
         ) : null}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14px] font-semibold leading-5 text-foreground">
+          <div className="min-w-0 whitespace-normal break-words text-[14px] font-semibold leading-5 text-foreground">
             Attach from Personal Wiki
           </div>
-          <div className="truncate text-[12px] leading-4 text-muted-foreground">
+          <div className="min-w-0 whitespace-normal break-words text-[12px] leading-4 text-muted-foreground">
             Memory and wiki notes
           </div>
         </div>
@@ -856,7 +834,7 @@ export function AgentAttachmentLeadingControls({
           type="search"
           data-testid="attach-wiki-search-input"
           aria-label="Search Personal Wiki"
-          placeholder="Search wiki..."
+          placeholder="Search wiki"
           value={wikiSearch}
           onChange={(event) => setWikiSearch(event.target.value)}
           onKeyDown={(event) => {
@@ -903,10 +881,10 @@ export function AgentAttachmentLeadingControls({
                 )}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[14px] font-medium leading-5 text-foreground">
+                <span className="block min-w-0 whitespace-normal break-words text-[14px] font-medium leading-5 text-foreground">
                   {meta.label}
                 </span>
-                <span className="block truncate text-[12px] leading-4 text-muted-foreground">
+                <span className="block min-w-0 whitespace-normal break-words text-[12px] leading-4 text-muted-foreground">
                   {meta.subtitle}
                 </span>
               </span>
@@ -916,13 +894,13 @@ export function AgentAttachmentLeadingControls({
         })}
 
         {wikiLoading && memoryFormat !== "v2" ? (
-          <div className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground">
+          <div role="status" className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-            <span>Loading wiki pages...</span>
+            <span>Loading wiki pages</span>
           </div>
         ) : wikiError && memoryFormat !== "v2" ? (
           <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs text-muted-foreground">
-            <span className="min-w-0 flex-1">{wikiError}</span>
+            <span className="min-w-0 flex-1 break-words">{wikiError}</span>
             <button
               type="button"
               onClick={() => void loadPersonalWikiPages()}
@@ -933,7 +911,7 @@ export function AgentAttachmentLeadingControls({
           </div>
         ) : filteredCoreWikiIds.length === 0 && filteredShownWikiPages.length === 0 ? (
           <div className="flex flex-col items-center gap-2 px-3 py-5 text-center text-xs text-muted-foreground">
-            <span>{`No wiki notes match “${wikiSearch.trim()}”.`}</span>
+            <span className="max-w-full break-words">{`No wiki notes match “${wikiSearch.trim()}”.`}</span>
             <button
               type="button"
               onClick={() => setWikiSearch("")}
@@ -962,10 +940,10 @@ export function AgentAttachmentLeadingControls({
                   )}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[14px] font-medium leading-5 text-foreground">
+                  <span className="block min-w-0 whitespace-normal break-words text-[14px] font-medium leading-5 text-foreground">
                     {page.title}
                   </span>
-                  <span className="block truncate text-[12px] leading-4 text-muted-foreground">
+                  <span className="block min-w-0 whitespace-normal break-words text-[12px] leading-4 text-muted-foreground">
                     {/* Where the page lives, never a line of what it says: a picker can be open in front of others. */}
                     {wikiFolderLabel(page.folder)}
                   </span>
@@ -993,23 +971,23 @@ export function AgentAttachmentLeadingControls({
           <MaterialRipple variant="none" effect="fade" disableHover />
         </button>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14px] font-semibold leading-5 text-foreground">
+          <div className="min-w-0 whitespace-normal break-words text-[14px] font-semibold leading-5 text-foreground">
             Attach from One Files
           </div>
-          <div className="truncate text-[12px] leading-4 text-muted-foreground">
+          <div className="min-w-0 whitespace-normal break-words text-[12px] leading-4 text-muted-foreground">
             Encrypted files attach without re-uploading
           </div>
         </div>
       </div>
 
       {oneFilesLoading ? (
-        <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+        <div role="status" className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-          <span>Loading encrypted files...</span>
+          <span>Loading encrypted files</span>
         </div>
       ) : oneFilesError ? (
         <div className="flex items-center justify-between gap-2 rounded-[14px] border border-destructive/20 bg-destructive/[0.06] px-3 py-3 text-xs text-foreground">
-          <p className="min-w-0 flex-1">{oneFilesError}</p>
+          <p className="min-w-0 flex-1 break-words">{oneFilesError}</p>
           <button
             type="button"
             onClick={() => void loadOneFilesEntries()}
@@ -1028,7 +1006,7 @@ export function AgentAttachmentLeadingControls({
             data-testid="attach-one-files-upload-cta"
             disabled={atLimit}
             onClick={() => void trackOperation(triggerDeviceFiles())}
-            className="h-9 gap-1.5 rounded-full px-3.5 text-xs font-medium text-foreground"
+            className="h-auto min-h-9 gap-1.5 rounded-full px-3.5 whitespace-normal text-xs font-medium text-foreground"
           >
             <FileUp className="size-3.5" aria-hidden="true" />
             <span>Upload from device</span>
@@ -1066,11 +1044,11 @@ export function AgentAttachmentLeadingControls({
                   <FileText className="size-[18px]" aria-hidden="true" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[14px] font-medium leading-5 text-foreground">
+                  <span className="block min-w-0 whitespace-normal break-words text-[14px] font-medium leading-5 text-foreground">
                     {entry.name}
                   </span>
-                  <span className="block truncate text-[12px] leading-4 text-muted-foreground">
-                    {formatAttachmentSize(entry.size)} in One Files
+                  <span className="block min-w-0 whitespace-normal break-words text-[12px] leading-4 text-muted-foreground">
+                    <span className="whitespace-nowrap">{formatAttachmentSize(entry.size)}</span> in One Files
                   </span>
                 </span>
                 <MaterialRipple variant="none" effect="fade" disableHover />
@@ -1156,7 +1134,7 @@ export function AgentAttachmentLeadingControls({
 
   return (
     <div className={hideTrigger ? "contents" : "flex shrink-0 items-center"}>
-      {isMobile ? (
+      {hideTrigger || isMobile ? (
         <Sheet open={menuOpen} onOpenChange={handleMenuOpenChange} modal>
           {hideTrigger ? null : <SheetTrigger asChild>{triggerButton}</SheetTrigger>}
           <SheetContent
@@ -1180,7 +1158,7 @@ export function AgentAttachmentLeadingControls({
                   ? "Core memory files and encrypted wiki notes attach cleanly as Markdown."
                   : oneFilesView
                     ? "Encrypted files attach without re-uploading."
-                    : `Up to ${MAX_CHAT_ATTACHMENTS} files (50 MB each, 100 MB per message).`}
+                    : limits}
               </SheetDescription>
             </SheetHeader>
             <div className="mt-1">{menuBody}</div>
@@ -1188,13 +1166,18 @@ export function AgentAttachmentLeadingControls({
         </Sheet>
       ) : (
         <Popover open={menuOpen} onOpenChange={handleMenuOpenChange}>
-          {hideTrigger ? null : <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>}
+          <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
           <PopoverContent
             data-testid="agent-chat-attach-popover"
+            aria-label="Attach files or media"
             side="top"
             align={popoverAlign}
             sideOffset={10}
-            className="w-80 rounded-[20px] border border-[color:var(--app-glass-border)] bg-popover p-2 shadow-[0_24px_56px_-28px_rgba(15,23,42,0.34)] [contain:layout_style_paint]"
+            swipeToDismiss={false}
+            className={cn(
+              styles.menu,
+              "w-80 max-w-[calc(100vw-1rem)] rounded-[24px] border border-[color:var(--app-glass-border)] bg-popover p-2 shadow-[0_24px_56px_-28px_rgba(15,23,42,0.34)] [contain:layout_style_paint]",
+            )}
           >
             {menuBody}
           </PopoverContent>
@@ -1270,10 +1253,10 @@ function AttachSourceRow({
         {icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[14.5px] font-medium leading-5 text-foreground">
+        <span className="block min-w-0 whitespace-normal break-words text-[14.5px] font-medium leading-5 text-foreground">
           {title}
         </span>
-        <span className="block truncate text-[12px] leading-4 text-muted-foreground">
+        <span className="block min-w-0 whitespace-normal break-words text-[12px] leading-4 text-muted-foreground">
           {subtitle}
         </span>
       </span>
@@ -1362,11 +1345,11 @@ export function ComposerAttachmentChip({
         </span>
       )}
       <div className="min-w-0 flex-1 text-left">
-        <div className="truncate text-[13px] font-medium leading-[17px] text-foreground">
+        <div className="min-w-0 whitespace-normal break-words text-[13px] font-medium leading-[17px] text-foreground">
           {title}
         </div>
         {subtitle ? (
-          <div className="flex items-center gap-1.5 truncate text-[11px] leading-[15px] text-muted-foreground">
+          <div className="flex items-center gap-1.5 min-w-0 whitespace-normal break-words text-[11px] leading-[15px] text-muted-foreground">
             {subtitle}
           </div>
         ) : null}
@@ -1506,24 +1489,24 @@ export function AgentAttachmentDraftTray({
         const subtitle = isBusy ? (
           <>
             <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
-            <span className="truncate">
+            <span role="status" className="min-w-0 whitespace-normal break-words">
               {item.status === "optimizing"
-                ? "Optimizing..."
+                ? "Optimizing"
                 : isWaking
-                  ? "Waking One..."
+                  ? "Waking One"
                   : `Encrypting ${item.progress}%`}
             </span>
           </>
         ) : isError ? (
           <span className="inline-flex min-w-0 items-center gap-1 text-destructive">
             <AlertCircle className="size-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{item.error ?? "Could not attach file"}</span>
+            <span className="min-w-0 whitespace-normal break-words">{item.error ?? "Could not attach file"}</span>
           </span>
         ) : (
           <>
             <Check className="size-3 shrink-0 text-emerald-500" aria-hidden="true" />
-            <span className="truncate">
-              {formatAttachmentSize(item.byteSize)} · {readyLabel}
+            <span className="min-w-0 whitespace-normal break-words">
+              <span className="whitespace-nowrap">{formatAttachmentSize(item.byteSize)}</span> · {readyLabel}
             </span>
           </>
         );
@@ -1547,7 +1530,7 @@ export function AgentAttachmentDraftTray({
             }
             progress={isBusy ? item.progress : null}
             tone={isError ? "error" : "default"}
-            className="shrink-0"
+            className="max-w-full shrink-0"
             href={!isError && referenceHref ? referenceHref : null}
             onClick={
               !referenceHref && onPreview && !isError && (item.file || item.fileId || item.inlineText)
@@ -1561,7 +1544,7 @@ export function AgentAttachmentDraftTray({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-6 px-1.5 text-[11px]"
+                  className="h-auto min-h-6 px-1.5 text-[11px]"
                   onClick={() => onRetry(item.localId)}
                 >
                   Retry
@@ -1575,7 +1558,7 @@ export function AgentAttachmentDraftTray({
                       aria-label={`Import ${item.name} to portfolio`}
                       title="Import statement directly into Finance portfolio"
                       onClick={() => onImportPortfolioFile?.(item.localId, item.file!)}
-                      className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-primary/12 px-2 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/20"
+                      className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded-full bg-primary/12 px-2 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/20"
                     >
                       <FileUp className="size-3" aria-hidden="true" />
                       <span>Portfolio</span>

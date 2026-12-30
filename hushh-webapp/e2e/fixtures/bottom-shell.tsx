@@ -76,7 +76,7 @@ function Page() {
   return (
     <AgentDockProvider>
       {dataset.chatWidthProof === "true" ? (
-        <div data-app-inline-measure="bottom-chrome" data-app-chat-active="true">
+        <div data-app-inline-container data-app-inline-measure="bottom-chrome" data-app-chat-active="true">
           <main data-agent-chat-route="root">
             <section data-one-chat-split-section="true" className="relative h-72">
               <header className="agent-chat-header flex items-center justify-between px-[var(--agent-chat-header-inline-gutter)]">

@@ -4,11 +4,12 @@
  * error just because one model call dropped.
  */
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { PrivateMailSessionProvider, useMailOnScreen, usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import { CacheService } from "@/lib/services/cache-service";
 
 const hoisted = vi.hoisted(() => ({
   brief: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock("@/lib/services/todo-list-pkm-service", () => ({
 }));
 vi.mock("@/lib/pkm/pkm-domain-change-events", () => ({ subscribeToPkmDomainChanges: () => () => undefined }));
 vi.mock("@/lib/storage/encrypted-owner-ui-cache", () => ({
+  settlePendingOwnerUiPurge: async () => true,
   readEncryptedOwnerUiRecord: async () => null,
   writeEncryptedOwnerUiRecord: async () => undefined,
   deleteEncryptedOwnerUiRecords: async () => undefined,
@@ -78,6 +80,7 @@ async function settle(ms = 0) {
 }
 
 beforeEach(() => {
+  CacheService.getInstance().clear();
   vi.useFakeTimers();
   hoisted.brief.mockReset();
   hoisted.banner.mockReset().mockResolvedValue(null);
@@ -238,6 +241,28 @@ describe("several connected mailboxes", () => {
     window.sessionStorage.clear();
   });
   const mountBoth = () => render(<PrivateMailSessionProvider><Switcher /></PrivateMailSessionProvider>);
+
+  it("keeps decisions and healthy mail ready when another mailbox runs out of credit", async () => {
+    hoisted.brief.mockImplementation(async ({ account }) => {
+      if (account === second.accountId) throw new MailOverviewError("no_credit");
+      return briefOf(mailbox, ["open"]);
+    });
+    function Readiness() {
+      const session = usePrivateMailSession();
+      return <button data-testid="readiness" onClick={() => session?.retryMailbox(second.accountId)}>{JSON.stringify([
+        session?.decisionsReady, session?.lanes[0]?.brief?.attention.length, session?.lanes[1]?.error,
+      ])}</button>;
+    }
+    render(<PrivateMailSessionProvider><Readiness /></PrivateMailSessionProvider>);
+    await settle(50);
+    const status = screen.getByTestId("readiness");
+    expect(status.textContent).toBe('[true,1,"no_credit"]');
+    hoisted.brief.mockClear().mockResolvedValueOnce(briefOf(second, []));
+    fireEvent.click(status);
+    await settle(50);
+    expect(hoisted.brief.mock.calls.map(([box]) => box.account)).toEqual([second.accountId]);
+    expect(status.textContent).toBe('[true,1,false]');
+  });
 
   it("discovers verified work in another authorized mailbox while Mail is closed", async () => {
     const rows = Array.from({ length: 30 }, (_, i) => {

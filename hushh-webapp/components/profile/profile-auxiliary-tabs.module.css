@@ -130,11 +130,12 @@
 :global(.profile-pane-scroll-root) .connectors :global([data-slot="settings-row-trailing"] :is(button, a):not([role="switch"]):not([role="checkbox"]):not([role="radio"])) {
   width: auto;
   min-width: 68px;
-  height: 32px;
+  height: auto;
   min-height: 32px;
   padding-block: 5px;
   padding-inline: 13px;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
   border: 0;
   border-radius: 999px;
   background: var(--profile-pane-surface-soft);

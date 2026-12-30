@@ -79,6 +79,10 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "search_wiki",
         "read_wiki_page",
         "files",
+        # Vault logins: the secure save and send cards, so One never asks for a
+        # password in Chat and never says to go to Vault instead.
+        "show_save_login_card",
+        "show_share_login_card",
         # Consent status: what is waiting, who holds what, what can be asked.
         "list_pending_information_requests",
         "list_active_grants",
@@ -453,10 +457,9 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "computer": (
-        "browser tasks, HD 600 retail comparisons and terminal sessions on the person's agent",
+        "public product lookups, browser tasks and terminal sessions on the person's agent",
         frozenset(
             {
-                "compare_hd600_offers",
                 "search_product_offers",
                 "start_browser_task",
                 "wait_for_browser_task",

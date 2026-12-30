@@ -128,9 +128,9 @@ test("a pending stop cannot cross an owner change after its authoritative read",
   expect(onChanged).not.toHaveBeenCalled();
 });
 
-test("shortens public link visually to /view/<name>.. while preserving full href and reload settlement", async () => {
+test("shows the host without the private path while preserving full href and reload settlement", async () => {
   expect(formatPublicInviteDisplayUrl("https://dev.one.hussh.ai/one/location/view/neelesh.vIHDl-secret-token")).toBe(
-    "https://dev.one.hussh.ai/one/location/view/neelesh..",
+    "Live location · dev.one.hussh.ai",
   );
   const settledDuringConversationText: Array<ReturnType<typeof readLocationProposalSettlement>> = [];
   const text = vi.fn(() => {
@@ -166,7 +166,7 @@ test("shortens public link visually to /view/<name>.. while preserving full href
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create public link" })); });
   const anchor = await screen.findByRole("link", { name: "Open your location link" });
   expect(anchor).toHaveAttribute("href", "https://dev.one.hussh.ai/one/location/view/neelesh.vIHDl-secret-token");
-  expect(anchor).toHaveTextContent("https://dev.one.hussh.ai/one/location/view/neelesh..");
+  expect(anchor).toHaveTextContent("Live location · dev.one.hussh.ai");
   const saved = readLocationProposalSettlement("owner", "pub-reload-1");
   expect(saved?.status).toContain("Your public location link is active");
   expect(saved?.status).not.toContain("vIHDl-secret-token");

@@ -54,7 +54,7 @@ export function PhoneConflictRecovery(props: Props) {
     </> : <>
       <p className="text-sm text-muted-foreground">Moving the phone link keeps both accounts, files and vaults. Previous phone access is removed.</p>
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-      <Button type="button" className="w-full" disabled={busy || submissionBlocked} data-voice-control-id="phone-flow-transfer-confirm" onClick={() => void props.handleTransfer()}>{busy ? "Checking transfer…" : transferPending ? "Check transfer progress" : "Confirm phone transfer"}</Button>
+      <Button type="button" className="w-full" disabled={busy || submissionBlocked} data-voice-control-id="phone-flow-transfer-confirm" onClick={() => void props.handleTransfer()}>{busy ? "Checking transfer" : transferPending ? "Check transfer progress" : "Confirm phone transfer"}</Button>
       <Button type="button" variant="none" disabled={busy || transferPending} data-voice-control-id="phone-flow-transfer-cancel" onClick={props.returnToPhoneNumber}>Cancel</Button>
     </>}
   </div>;
@@ -63,7 +63,7 @@ export function PhoneConflictRecovery(props: Props) {
 function ChoiceRow({ destructive, className, children, ...props }: ComponentProps<typeof UiButton> & { destructive?: boolean }) {
   return <UiButton type="button" variant="plain" size="action" {...props}
     className={cn("h-12 w-full justify-between rounded-none", destructive && "text-destructive", className)}>
-    <span className="min-w-0 truncate">{children}</span>
+    <span className="min-w-0 break-words">{children}</span>
     <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
   </UiButton>;
 }
@@ -75,8 +75,8 @@ function LinkedDeletionReview(props: Props) {
   const review = props.deletionReview;
   const needsCode = review?.transport === "configured_test";
   const ready = acknowledged && (!needsCode || /^\d{6}$/.test(code)) && !props.busy && !props.submissionBlocked;
-  return <div className={cn("space-y-4", props.className)} style={props.style}>
-    <h2 className={kaiAppCardTitleClassName}>Delete the account linked to {review?.phone_hint ?? "this number"}?</h2>
+  return <div data-phone-conflict="delete" className={cn("space-y-4", props.className)} style={props.style}>
+    <h2 data-phone-conflict-title className={kaiAppCardTitleClassName}>Delete the account linked to {review?.phone_hint ?? "this number"}?</h2>
     <p className="text-sm text-muted-foreground">That account and its vault are deleted permanently. You can’t undo this.</p>
     {props.operationError ? <p role="alert" className="text-sm text-destructive">{props.operationError}</p> : null}
     {props.deletionNeedsFreshProof ? <Button type="button" className="w-full" disabled={props.busy} data-voice-control-id="phone-flow-delete-verify-again" onClick={props.restartVerification}>Verify this number again</Button> : <>
@@ -89,7 +89,7 @@ function LinkedDeletionReview(props: Props) {
         <input type="checkbox" className="mt-1" checked={acknowledged} disabled={props.busy} onChange={event => setAcknowledged(event.target.checked)} />
         <span>I understand this can’t be undone.</span>
       </label>
-      <Button type="button" variant="destructive" className="w-full" disabled={!ready} data-voice-control-id="phone-flow-delete-confirm" onClick={() => void props.confirmDeletion(needsCode ? code : undefined)}>{props.busy ? "Deleting…" : props.deletionUnconfirmed ? "Check again" : "Delete and continue"}</Button>
+      <Button type="button" variant="destructive" className="w-full" disabled={!ready} data-voice-control-id="phone-flow-delete-confirm" onClick={() => void props.confirmDeletion(needsCode ? code : undefined)}>{props.busy ? "Deleting" : props.deletionUnconfirmed ? "Check again" : "Delete and continue"}</Button>
     </>}
     <Button type="button" variant="none" disabled={props.busy} data-voice-control-id="phone-flow-delete-cancel" onClick={props.returnToPhoneNumber}>Cancel</Button>
   </div>;

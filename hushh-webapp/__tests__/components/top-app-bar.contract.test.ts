@@ -181,7 +181,7 @@ describe("Top app bar responsive contract", () => {
     // In-place closes are exercised in top-shell-back.test.ts. Keep both
     // callers delegated to that owner without copying its branch conditions.
     expect(back).toContain('return action(breadcrumb.backHref, "replace")');
-    expect(back).toContain("params.navigate(action);");
+    expect(back).toContain("params.navigate(gone ?");
     expect(source).toContain('replace: action.mode === "replace"');
     expect(source).toContain('source: "back"');
     // The resolver owns whether back is a screen change or an in-place close.
@@ -444,7 +444,7 @@ describe("Top app bar responsive contract", () => {
     );
     expect(source).toContain("navigateTopShellBack({");
     expect(back).toContain("navigate: (action: TopShellBackAction) => void;");
-    expect(back).toContain("params.navigate(action);");
+    expect(back).toContain("params.navigate(gone ?");
     expect(backGraph).toContain(
       'items: [{ label: "Location" }],',
     );
@@ -619,10 +619,10 @@ describe("Top app bar responsive contract", () => {
     expect(rule).toContain("--top-shell-live-height: calc(");
     expect(rule).toContain("--top-shell-mask-solid-height: calc(");
     expect(rule).toContain("--top-shell-mask-visible-height: calc(");
-    // The Connect sticky headers pin to --top-shell-mask-solid-height and
-    // must register, or they would follow the settled root value only.
+    // The Connect sticky tab header pins to --top-shell-mask-solid-height and
+    // must register, or it would follow the settled root value only.
     const connect = read("app/connect/page-client.tsx");
-    expect(connect.split("data-top-chrome-collapse-consumer").length - 1).toBe(2);
+    expect(connect.split("data-top-chrome-collapse-consumer").length - 1).toBe(1);
   });
 
   it("elevates the active TopShellTabs pill distinctly in dark mode and pins hub tab strips", () => {
@@ -640,5 +640,44 @@ describe("Top app bar responsive contract", () => {
     ]) {
       expect(read(file)).toContain("<TopBarRouteExtension");
     }
+  });
+
+  it("aligns Menu, Back, and Profile header button coordinates across Chat and shared top bar at 390px and 1280px", () => {
+    const topBar = read("components/app-ui/top-app-bar.tsx");
+    const css = read("app/globals.css").replace(/\r\n/g, "\n");
+
+    // TopAppBar right actions rely on .app-top-shell-rail's symmetric safe-area padding (no double right inset).
+    const actionsBlock = topBar.slice(
+      topBar.indexOf('data-testid="top-app-bar-actions"'),
+      topBar.indexOf('data-testid="top-app-bar-actions"') + 320,
+    );
+    expect(actionsBlock).not.toContain("pr-[env(safe-area-inset-right)]");
+
+    // TopAppBar centers 44px controls inside a 56px row below --top-systembar-row-gap (4px + 6px = 10px).
+    // Chat's .agent-chat-header pins its 44px controls to the same 10px vertical offset on both mobile and 1280px.
+    expect(css).toContain("--top-systembar-row-gap: 4px;");
+    expect(css).not.toMatch(/@media \(min-width: 1280px\)\s*\{\s*:root\s*\{\s*--top-systembar-row-gap:\s*0px;/);
+    expect(css).toContain("padding-top: calc(var(--agent-chat-header-control-top, 10px) + var(--agent-chat-header-safe-top));");
+    expect(css).not.toContain("padding-top: calc(15px + var(--agent-chat-header-safe-top));");
+  });
+
+  it("defers initial header measurement off commit and skips no-op rest writes in attach/writeCollapse", () => {
+    const source = read("components/app-ui/top-app-bar.tsx");
+    const attachStart = source.indexOf("const attach = () => {");
+    const attachBody = source.slice(
+      attachStart,
+      source.indexOf("    attach();", attachStart),
+    );
+    expect(attachBody).toContain("scheduleInitialRefresh();");
+    expect(attachBody).not.toContain("refreshHeader();");
+
+    const writeCollapseBody = source.slice(
+      source.indexOf("const writeCollapse ="),
+      source.indexOf("const scheduleRootWrite ="),
+    );
+    expect(writeCollapseBody).toContain('if (progress === "0")');
+    expect(writeCollapseBody).toContain('if (collapsePx === "0px")');
+    expect(writeCollapseBody).toContain('removeProperty("--top-chrome-progress")');
+    expect(writeCollapseBody).toContain('removeProperty("--top-chrome-collapse-px")');
   });
 });

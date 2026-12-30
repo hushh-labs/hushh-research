@@ -237,7 +237,7 @@ export function VaultMethodPrompt({ enabled }: VaultMethodPromptProps) {
             onClick={() => void handleEnable()}
             disabled={busy}
           >
-            {busy ? "Enabling..." : "Enable now"}
+            {busy ? "Enabling" : "Enable now"}
           </Button>
         </DialogFooter>
       </TaskDialogContent>

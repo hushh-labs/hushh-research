@@ -9,7 +9,7 @@ import {
 } from "@/components/consent/consent-history-trails";
 import { formatRequestedAt, joinInformationLabels } from "@/lib/consent/consent-owner-copy";
 
-import { useCallback, useEffect, useMemo, useState, useRef, useId } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useRef, useId, useSyncExternalStore } from "react";
 
 import {
   isPeopleGraphChange,
@@ -39,7 +39,9 @@ import { InformationRequestReviewFields } from "@/components/consent/information
 import { DocumentRequestButton } from "@/components/consent/document-request-button";
 import { usePersonProfilePackets } from "./person-profile-packets";
 import { usePersonConnectorFeatures } from "@/lib/connections/use-person-connector-features";
-import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { personProfileDisplay, personStatusLabel } from "./person-profile-display";
 import { RequestScopeButton } from "@/components/consent/request-scope-button";
 import { RequestCardsButton } from "@/components/wallet/request-cards-button";
 import { usePersonInformationRequest } from "@/lib/consent/use-person-information-request";
@@ -241,8 +243,9 @@ function actionCardContent(label: string, Icon: typeof FileText, tone: "blue" | 
 }
 
 export function PersonProfilePage(props: Props) {
-  const { user } = useAuth();
-  return <PersonProfileSession key={`${user?.uid ?? "signed-out"}:${getAuthSessionGeneration()}`} {...props} />;
+  const { user, userId } = useAuth();
+  const generation = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, () => null);
+  return <PersonProfileSession key={JSON.stringify([userId, user?.uid, generation])} {...props} />;
 }
 
 function PersonProfileSession({ personRef, initialProfile, embedded = false, calendarPresentation = false, onNetworkReady }: Props) {
@@ -259,14 +262,25 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
     if (!isNativeIOS || embedded) return personRef;
     return resolvePersonRefFromProfilePathname(pathname) || personRef;
   }, [pathname, personRef, embedded]);
+  const displayCopy = useMemo(() => userId && user?.uid ? personProfileDisplay(userId, resolvedPersonRef) : null,
+    [userId, user?.uid, resolvedPersonRef]);
+  const unlockedRef = useRef(isVaultUnlocked);
+  unlockedRef.current = isVaultUnlocked;
+  const visibleCopy = !authLoading && isVaultUnlocked ? displayCopy : null;
+  const saved = useSyncExternalStore(
+    visibleCopy?.subscribe ?? (() => () => {}),
+    visibleCopy?.peek ?? (() => undefined),
+    () => undefined,
+  );
   const [profileState, setProfileState] = useState<{
     personRef: string;
     profile: PublicPersonProfile | null;
     missing?: boolean;
-  }>(() => ({ personRef: resolvedPersonRef, profile: initialProfile ?? PersonProfileService.peekPublic?.(resolvedPersonRef) ?? null }));
-  const profile =
-    profileState.personRef === resolvedPersonRef ? profileState.profile
-      : initialProfile?.personRef === resolvedPersonRef ? initialProfile : null;
+  }>(() => ({ personRef: resolvedPersonRef, profile: initialProfile?.personRef === resolvedPersonRef ? initialProfile : PersonProfileService.peekPublic?.(resolvedPersonRef) ?? null }));
+  const profile = profileState.personRef === resolvedPersonRef
+    ? profileState.profile ?? (profileState.missing ? null : saved ?? null)
+    : initialProfile?.personRef === resolvedPersonRef ? initialProfile
+      : PersonProfileService.peekPublic?.(resolvedPersonRef) ?? saved ?? null;
   const profileMissing = profileState.personRef === resolvedPersonRef && profileState.missing === true;
   const [connectConfirmOpen, setConnectConfirmOpen] = useState(false);
   const [connectPrivacyDetailsOpen, setConnectPrivacyDetailsOpen] = useState(false);
@@ -298,10 +312,10 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
     viewerProfileState.personRef === resolvedPersonRef && viewerProfileState.viewerUid === user?.uid
       ? viewerProfileState.profile
       : null;
-  const [displayState, setDisplayState] = useState<typeof viewerProfileState>(viewerProfileState);
-  const displayViewerProfile = viewerProfile ?? (displayState.personRef === resolvedPersonRef && displayState.viewerUid === user?.uid ? displayState.profile : null);
-  const displayRef = useRef(displayViewerProfile);
-  displayRef.current = displayViewerProfile;
+  // Never merge an old display copy into the authority for a fresh page.
+  const liveProfileRef = useRef(viewerProfile);
+  liveProfileRef.current = viewerProfile;
+  const displayViewerProfile = viewerProfile ?? saved;
   const [relationshipState, setRelationshipState] = useState<{ personRef: string; viewerUid: string; value: PersonRelationship } | null>(null);
   const relationshipReadGeneration = useRef(0);
   // The complete response computes relationship last, after its slower reads.
@@ -407,16 +421,16 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
     requestGeneration.current += 1;
     viewerReadGeneration.current += 1;
     relationshipReadGeneration.current += 1;
+    displayCopy?.forget();
     setProfileState({ personRef: resolvedPersonRef, profile: null, missing: true });
     setViewerProfileState((current) => ({ ...current, profile: null }));
-    setDisplayState((current) => ({ ...current, profile: null }));
     setRelationshipState(null);
     setSelectedScopeRefs(new Set());
     catalogInFlight.current = false;
     setCatalogLoading(false);
     setCatalogError(false);
     setReviewOpen(false);
-  }, [resolvedPersonRef]);
+  }, [resolvedPersonRef, displayCopy]);
 
   const revalidatePublicProfile = useCallback(async () => {
     const generation = ++publicReadGeneration.current;
@@ -452,6 +466,34 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
   }, { enabled: !profileMissing });
 
   const [viewerReloadToken, setViewerReloadToken] = useState(0);
+  const unlock = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, () => 0);
+  const priorUnlock = useRef({ unlock, isVaultUnlocked });
+  useLayoutEffect(() => {
+    const changed = priorUnlock.current.unlock !== unlock;
+    const locked = priorUnlock.current.isVaultUnlocked && !isVaultUnlocked;
+    priorUnlock.current = { unlock, isVaultUnlocked };
+    if (!changed && !locked) return;
+    if (locked) displayCopy?.forget();
+    // Recheck the signed-in profile across a lock or key change. Renewal of
+    // credentials alone keeps the same unlock and does not disturb the view.
+    setViewerProfileState((current) => ({ ...current, profile: null }));
+    setRelationshipState(null);
+    setHistoryState(null);
+    if (!isVaultUnlocked) {
+      setSharedSheetOpen(false);
+      setHistorySheetOpen(false);
+      setReviewOpen(false);
+      setSelectedScopeRefs(new Set());
+      setPurpose("");
+      setBundleDetailsState((current) => ({ ...current, details: {} }));
+    }
+    if (changed) {
+      viewerReadGeneration.current += 1;
+      requestGeneration.current += 1;
+      relationshipReadGeneration.current += 1;
+      setViewerReloadToken((value) => value + 1);
+    }
+  }, [unlock, isVaultUnlocked, displayCopy]);
   useEffect(() => {
     if (authLoading || !user) return;
     let current = true;
@@ -487,6 +529,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
     if (authLoading || !user) return;
     requestGeneration.current += 1;
     const generation = ++viewerReadGeneration.current;
+    const save = unlockedRef.current ? displayCopy?.beginRead() : undefined;
     catalogInFlight.current = false;
     setCatalogLoading(false);
     setCatalogError(false);
@@ -497,7 +540,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
       .then((token) => PersonProfileService.getViewer(resolvedPersonRef, token, { page: 1 }))
       .then((value) => {
         if (active && generation === viewerReadGeneration.current) {
-          const previous = displayRef.current;
+          const previous = liveProfileRef.current;
           const sameCatalog = previous?.personRef === value.personRef && previous.scopeCatalog && value.scopeCatalog
             && previous.scopeCatalog.catalogRevision === value.scopeCatalog.catalogRevision && !value.scopeCatalog.paginationReset;
           const retainedTail = sameCatalog ? previous.requestableScopes : [];
@@ -511,7 +554,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
             viewerUid: user.uid,
             profile: next,
           });
-          setDisplayState({ personRef: resolvedPersonRef, viewerUid: user.uid, profile: next });
+          if (unlockedRef.current) save?.(next);
           const availableRefs = new Set(next.requestableScopes.map((scope) => scope.scopeRef));
           setSelectedScopeRefs((selected) => new Set([...selected].filter((ref) => availableRefs.has(ref))));
         }
@@ -530,7 +573,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
     return () => {
       active = false;
     };
-  }, [authLoading, resolvedPersonRef, user, viewerReloadToken, retireProfile]);
+  }, [authLoading, resolvedPersonRef, user, viewerReloadToken, retireProfile, displayCopy]);
 
   // One Voice changed a relationship: re-read this profile's relationship
   // state from the server rather than trusting the spoken outcome. The two
@@ -611,7 +654,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
       setSelectedScopeRefs(new Set());
       setPurpose("");
       setDurationHours(DEFAULT_REQUEST_DURATION_HOURS);
-      setDisplayState({ personRef: resolvedPersonRef, viewerUid: user.uid, profile: null });
+      displayCopy?.forget();
       refresh();
     };
     window.addEventListener(CONSENT_STATE_CHANGED_EVENT, onConsentChanged);
@@ -621,7 +664,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
       window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, onConsentChanged);
       window.removeEventListener(FCM_MESSAGE_EVENT, onPush);
     };
-  }, [resolvedPersonRef, user, userId]);
+  }, [resolvedPersonRef, user, userId, displayCopy]);
 
   useEffect(() => {
     if (!requestIntent || !viewerProfile) return;
@@ -652,6 +695,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
     if (!user || !viewerProfile || !catalog?.nextPage || catalogInFlight.current) return;
     const generation = requestGeneration.current;
     const current = viewerProfile;
+    const save = unlockedRef.current ? displayCopy?.beginRead() : undefined;
     catalogInFlight.current = true;
     setCatalogLoading(true);
     setCatalogError(false);
@@ -667,7 +711,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
         setReviewOpen(false);
       }
       setViewerProfileState({ personRef: resolvedPersonRef, viewerUid: user.uid, profile: merged });
-      setDisplayState({ personRef: resolvedPersonRef, viewerUid: user.uid, profile: merged });
+      if (unlockedRef.current) save?.(merged);
     } catch (error: unknown) {
       if (generation === requestGeneration.current) {
         if (error instanceof PersonProfileNotFoundError) retireProfile();
@@ -892,17 +936,15 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
       if (action === "accept" || action === "decline") {
         setViewerReloadToken((value) => value + 1);
       }
-      toast.success(
-        action === "connect"
-          ? "Connection request sent"
-          : action === "cancel"
-            ? "Connection request cancelled"
+      if (action === "connect" || action === "accept" || action === "remove") {
+        toast.success(
+          action === "connect"
+            ? "Connection request sent"
             : action === "accept"
               ? "Connection accepted"
-              : action === "decline"
-                ? "Connection request declined"
-                : "Connection removed",
-      );
+              : "Connection removed",
+        );
+      }
       return true;
     } catch (reason) {
       toast.error(oneLocationErrorMessage(reason, "Connection could not be updated. Try again."));
@@ -988,6 +1030,9 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
     };
   }), [allGrants, viewerProfile?.requestHistory]);
 
+  const sharedLabels = viewerProfile
+    ? sharedCardItems.map((item) => item.label)
+    : saved?.sharedLabels.map((label) => humanSharedLabel(label) ?? "Shared information");
   const sharedPerson = useMemo(
     () => ({
       personRef: viewerProfile?.personRef ?? resolvedPersonRef,
@@ -1015,7 +1060,6 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
         Object.entries(current.details).filter(([id]) => id !== bundleId),
       ) }));
       setViewerReloadToken((value) => value + 1);
-      toast.success("Information request cancelled");
     } catch (reason) {
       toast.error(oneLocationErrorMessage(reason, "The request could not be cancelled. Try again."));
     } finally {
@@ -1165,7 +1209,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
           data-native-route="native-route-person-profile"
         >
           <p className="text-one-body text-muted-foreground" role={publicProfileUnavailable ? "alert" : "status"}>
-            {publicProfileUnavailable ? "This profile is unavailable." : "Loading profile…"}
+            {publicProfileUnavailable ? "This profile is unavailable." : "Loading profile"}
           </p>
           {publicProfileUnavailable && !profileMissing ? <Button type="button" variant="none" onClick={() => setPublicReloadToken((value) => value + 1)}>Try again</Button> : null}
         </div>
@@ -1211,11 +1255,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
           ) : relationship ? (
             <>
               <StatusPill className={styles.status} tone={relationship.status === "connected" ? "ready" : "neutral"}>
-                {relationship.status === "connected"
-                  ? "Connected"
-                  : relationship.status.startsWith("pending")
-                    ? "Request pending"
-                    : "Not connected"}
+                {personStatusLabel(relationship.status)}
               </StatusPill>
               {user && incomingRequestId ? (
                 <DropdownMenu>
@@ -1235,7 +1275,9 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 </DropdownMenu>
               ) : null}
             </>
-          ) : user ? <span role="status" className="text-sm text-muted-foreground">Checking connection…</span> : null}
+          ) : saved && !viewerProfile ? (
+            <StatusPill className={styles.status} tone="neutral">{saved.statusLabel}</StatusPill>
+          ) : user ? <span role="status" className="text-sm text-muted-foreground">Checking connection</span> : null}
           contacts={<>
             {viewerProfile?.relationship.status === "connected" && viewerProfile.contactEmail ? (
             <a href={`mailto:${viewerProfile.contactEmail}`}>
@@ -1289,7 +1331,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               onClick={() => {
                 void copyToClipboard(new URL(buildPersonProfileRoute(resolvedPersonRef), window.location.origin).href)
                   .then((copied) => {
-                    if (copied) toast.success("Profile link copied");
+                    if (copied) toast.success("Link copied.");
                     else toast.error("Could not copy the profile link. Try again.");
                   });
               }}
@@ -1441,7 +1483,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               ) : null}
               {relationshipBusy ? (
                 <p role="status" className="text-[12px] text-muted-foreground">
-                  Sending your connection request…
+                  Sending your connection request
                 </p>
               ) : null}
             </div>
@@ -1488,7 +1530,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 Cancel
               </Button>
               <Button type="button" variant="destructive" size="compact" disabled={blockingUser || !canBlockPerson} data-testid="person-profile-block-confirm" onClick={() => void handleBlockPerson()}>
-                {blockingUser ? "Blocking…" : "Block"}
+                {blockingUser ? "Blocking" : "Block"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -1529,7 +1571,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 disabled={reportingUser || !incomingRequestId}
                 onClick={() => void handleReportPerson()}
               >
-                {reportingUser ? "Submitting…" : "Submit report"}
+                {reportingUser ? "Submitting" : "Submit report"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -1571,14 +1613,15 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               <h2 id="shared-with-you-heading" className={styles.heading}>Shared with you</h2>
               <p className="sr-only">End-to-end encrypted information shared with your account, opened on this device only.</p>
 
-              {!viewerProfile ? <p role="status" className="text-sm text-muted-foreground">Checking shared information…</p> : sharedCardItems.length ? (
+              {!sharedLabels ? <p role="status" className="text-sm text-muted-foreground">Checking shared information</p> : sharedLabels.length ? (
                 <SettingsGroup density="compact" separatorInset>
                   <SettingsRow
                     density="compact"
                     testId="person-profile-shared-summary-row"
                     ariaLabel="Open shared information"
-                    title={sharedCardItems.length === 1 ? "1 item shared" : `${sharedCardItems.length} items shared`}
-                    description={joinInformationLabels(sharedCardItems.map((item) => item.label), 2)}
+                    title={sharedLabels.length === 1 ? "1 item shared" : `${sharedLabels.length} items shared`}
+                    description={joinInformationLabels(sharedLabels, 2)}
+                    disabled={!viewerProfile}
                     chevron
                     onClick={() => {
                       if (!isVaultUnlocked) {
@@ -1639,9 +1682,9 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               {displayViewerProfile.scopeCatalog?.hasMore ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                   <p className="text-muted-foreground">{allScopes.length} of {displayViewerProfile.scopeCatalog.totalCount} loaded. Search covers loaded items.</p>
-                  <Button type="button" size="compact" variant="none" effect="fade" disabled={catalogLoading}
+                  <Button type="button" size="compact" variant="none" effect="fade" disabled={!viewerProfile || catalogLoading}
                     onClick={() => void loadMoreScopes()}>
-                    {catalogLoading ? "Loading more…" : catalogError ? "Try again" : "Load more"}
+                    {catalogLoading ? "Loading more" : catalogError ? "Try again" : "Load more"}
                   </Button>
                 </div>
               ) : null}
@@ -1702,6 +1745,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                       title={totalRequestsCount === 1 ? "1 request" : `${totalRequestsCount} requests`}
                       description={[`Latest: ${latestTitle}`, latestWhen].filter(Boolean).join(" · ")}
                       chevron
+                      disabled={!viewerProfile}
                       onClick={() => setHistorySheetOpen(true)}
                       trailing={
                         <StatusPill
@@ -1780,7 +1824,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               onClick={() => void submitRequest()}
               data-voice-control-id="person-profile-request-confirm"
             >
-              {requesting ? "Sending…" : "Send request"}
+              {requesting ? "Sending" : "Send request"}
             </Button>
           </DialogFooter>
         </DialogContent>

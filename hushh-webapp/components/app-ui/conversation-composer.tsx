@@ -6,7 +6,7 @@ import { Loader2, Send } from "@/components/icons";
 import { ShellActionSurface } from "./shell-action-surface";
 
 /** Shared text-entry behavior for connection and Circle conversations. */
-export function ConversationComposer({ value, onChange, onSend, maxLength, label = "Message", placeholder = "Message…",
+export function ConversationComposer({ value, onChange, onSend, maxLength, label = "Message", placeholder = "Message",
   busy = false, locked = false, sendDisabled = false, sendLabel = "Send message", visible = true, leadingAction,
   trailingAction, emptyAction, showSend = true, editorRef, onPaste, onBeforeInput, describedBy }: {
   value: string; onChange: (value: string) => void | boolean; onSend: () => void; maxLength: number;

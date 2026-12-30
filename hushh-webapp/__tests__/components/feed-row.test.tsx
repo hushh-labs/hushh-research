@@ -209,6 +209,52 @@ describe("FeedRow", () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
+  it("cancels captured and trackpad swipes when Feed starts leaving before Activity hides it", async () => {
+    const onRemove = vi.fn();
+    const onOpen = vi.fn();
+    const item = feedItem({ metadata: { hrefEnabled: true } });
+    const tab = (leaving: boolean) => (
+      <div data-retained-tab-pane="feed" hidden={leaving} style={{ display: "flex" }}>
+        <Activity mode="visible">
+          <FeedRow item={item} onOpen={onOpen} onRemove={onRemove} />
+        </Activity>
+      </div>
+    );
+    const view = render(tab(false));
+    const button = screen.getByRole("button", { name: /Open Someone shared location/i });
+    const row = screen.getByTestId("feed-row");
+    button.setPointerCapture = vi.fn();
+    pointer(button, "pointerdown", 1, 200, 60);
+    pointer(button, "pointermove", 1, 100, 60);
+    expect(button.setPointerCapture).toHaveBeenCalledWith(1);
+    view.rerender(tab(true));
+    pointer(button, "pointerup", 1, 100, 60);
+    fireEvent.click(button);
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(row.style.getPropertyValue("--feed-swipe-x")).toBe("");
+
+    view.rerender(tab(false));
+    fireEvent.wheel(row, { deltaX: 100 });
+    view.rerender(tab(true));
+    await act(async () => { vi.advanceTimersByTime(140); });
+    expect(onRemove).not.toHaveBeenCalled();
+
+    view.rerender(tab(false));
+    pointer(button, "pointerdown", 3, 200, 60);
+    pointer(button, "pointermove", 3, 100, 60);
+    view.rerender(tab(true));
+    await act(async () => {});
+    view.rerender(tab(false));
+    pointer(button, "pointerup", 3, 100, 60);
+    expect(onRemove).not.toHaveBeenCalled();
+
+    pointer(button, "pointerdown", 2, 200, 60);
+    pointer(button, "pointermove", 2, 100, 60);
+    pointer(button, "pointerup", 2, 100, 60);
+    expect(onRemove).toHaveBeenCalledOnce();
+  });
+
   it("removes through its callback after a committed left swipe", () => {
     const onRemove = vi.fn();
     const onOpen = vi.fn();

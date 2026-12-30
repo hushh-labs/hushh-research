@@ -794,7 +794,7 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
       if (!options?.quiet) {
         toast.promise(promise, {
           id: toastId,
-          loading: "Allowing...",
+          loading: "Allowing",
           success: (data) => ({
             message: data,
             ...(paidPendingPayment.current.has(consent.id)
@@ -874,7 +874,7 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
       if (!options?.quiet) {
         toast.promise(promise, {
           id: toastId,
-          loading: "Declining...",
+          loading: "Declining",
           success: (data) => data,
           error: (err) => ownerFacingConsentError(err, DENY_FAILED),
           duration: 3000,
@@ -931,14 +931,14 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
       const report = (done: number) => {
         setBundleProgress({ key: progressKey, kind, done, total });
         if (!options.quiet && total > 1) {
-          toast.loading(`${verb} ${Math.min(done + 1, total)} of ${total}...`, {
+          toast.loading(`${verb} ${Math.min(done + 1, total)} of ${total}`, {
             id: progressKey,
           });
         }
       };
       report(0);
       if (!options.quiet && total <= 1) {
-        toast.loading(`${verb}...`, { id: progressKey });
+        toast.loading(`${verb}`, { id: progressKey });
       }
       try {
         const indexes = requestIds.map((_, index) => index);
@@ -1196,7 +1196,7 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
       if (!options?.quiet) {
         toast.promise(promise, {
           id: actionKey,
-          loading: "Stopping...",
+          loading: "Stopping",
           success: (result: { alreadyEnded?: boolean } | undefined) =>
             result?.alreadyEnded ? REVOKE_ALREADY_ENDED : "Sharing stopped.",
           error: (err) => ownerFacingConsentError(err, REVOKE_FAILED),

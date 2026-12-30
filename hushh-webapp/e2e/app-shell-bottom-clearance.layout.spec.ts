@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -344,13 +344,12 @@ test.describe("app shell bottom clearance", () => {
       });
 
       expect(maskMetrics.opacity).toBeCloseTo(1, 2);
-      expect(maskMetrics.height).toBeGreaterThan(150);
+      expect(maskMetrics.height).toBeCloseTo(152, 1);
       expect(maskMetrics.bgImage).toContain("linear-gradient(to top");
-      expect(maskMetrics.bgImage.match(/(?<![.\d])0px\b/g)?.length).toBe(2);
-      expect(maskMetrics.bgImage.match(/(?<![.\d])112px\b/g)?.length).toBe(2);
+      expect(maskMetrics.bgImage.match(/linear-gradient\(/g)?.length).toBe(1);
       expect(maskMetrics.backdropFilter).toBe("none");
 
-      // Scroll-hide translates the bottom cover down by --bottom-nav-travel without resizing it.
+      // Scroll-hide closes the bottom dissolve down by --bottom-nav-travel with one transform.
       await page.evaluate(() => {
         document.documentElement.style.setProperty("--bottom-chrome-progress", "1");
         document.documentElement.style.setProperty("--bottom-nav-travel", "56px");
@@ -359,13 +358,12 @@ test.describe("app shell bottom clearance", () => {
         .poll(() =>
           page.evaluate(
             () =>
-              getComputedStyle(
-                document.querySelector<HTMLElement>("[data-bottom-mask]")!,
-                "::after",
-              ).transform,
+              new DOMMatrix(
+                getComputedStyle(document.querySelector<HTMLElement>("[data-bottom-mask]")!, "::after").transform,
+              ).d,
           ),
         )
-        .toBe("matrix(1, 0, 0, 1, 0, 56)");
+        .toBeCloseTo((152 - 56) / 152, 3);
       await page.evaluate(() => {
         document.documentElement.style.setProperty("--bottom-chrome-progress", "0");
         document.documentElement.style.setProperty("--bottom-nav-travel", "0px");
@@ -379,7 +377,7 @@ test.describe("app shell bottom clearance", () => {
         });
       }
 
-      // When scrolled to the bottom (--infinity-shell-bottom-edge: 0), veil fades cleanly to 0.
+      // When scrolled to the bottom (--infinity-shell-bottom-edge: 0), the dissolve fades cleanly to 0.
       await page.evaluate(() => {
         const shell = document.querySelector<HTMLElement>("[data-app-bottom-shell]")!;
         shell.style.setProperty("--infinity-shell-bottom-edge", "0");

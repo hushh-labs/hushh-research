@@ -272,7 +272,6 @@ export function CircleInvitePeopleSheet({
     setCancellingInviteId(inviteId);
     try {
       await onCancelMemberInvite(inviteId);
-      toast.success("Circle invitation cancelled.", { className: connectTypography.toast });
       await load();
     } catch (error) {
       toast.error(growErrorMessage(error, "Could not cancel the invitation."), { className: connectTypography.toast });
@@ -297,9 +296,9 @@ export function CircleInvitePeopleSheet({
     >
       <AdaptiveSheetContent size="lg" data-circle-invite-picker dragDismiss={false} className={taskSurfaceStyles.people}
       >
-        <SheetHeader>
+        <SheetHeader data-circle-invite-header>
           <SheetTitle>Add people to {circleName}</SheetTitle>
-          <SheetDescription>
+          <SheetDescription data-circle-invite-help>
             Choose connections. They join right away.
           </SheetDescription>
         </SheetHeader>
@@ -311,7 +310,7 @@ export function CircleInvitePeopleSheet({
             {loading ? (
               <div data-connect-role="description" className="flex min-h-32 items-center justify-center gap-2 text-[12px] text-muted-foreground">
                 <Loader2 className="h-5 w-5 animate-spin" />
-                Loading connections…
+                Loading connections
               </div>
             ) : loadError ? (
               <div className="space-y-3 rounded-2xl bg-muted/45 p-4">
@@ -359,7 +358,7 @@ export function CircleInvitePeopleSheet({
                           }
                           title={
                             <span className="flex min-w-0 items-center gap-1.5">
-                              <span className="min-w-0 truncate">{connectPersonName(connection)}</span>
+                              <span className="min-w-0 break-words">{connectPersonName(connection)}</span>
                             </span>
                           }
                           description={<CirclePersonSelectionDetail person={connection} />}

@@ -39,7 +39,7 @@ Markdown file.
 
 1. **Orient:** read the root contract, verify the current source and running artifact.
 2. **Route:** select the existing workflow and its owning skill.
-3. **Delegate:** use bounded read-only subagents for independent evidence; the parent owns patches and release decisions.
+3. **Delegate:** split work into independent chunks. Named specialists read, workers patch only their own files, and the parent joins patches and owns release decisions.
 4. **Patch:** fix the owning source and extend its nearest meaningful regression check. Do not create a separate patch tree.
 5. **Evaluate:** use routing evaluations and the changed contract's authoritative checks; broaden verification only for changed dependencies or unresolved risk.
 6. **Release:** require exact-revision CI and governed environment receipts. Record actual outcomes and clean task-owned resources.

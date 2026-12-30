@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { forgetUnlockedDisplay, useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { applyAnswers, type ReceiptAnswers } from "@/lib/mail/mail-receipt-answers";
 import { addMailboxes, monthStart, type MonthReceipt, type ReceiptMonth } from "@/lib/mail/mail-receipt-month";
@@ -7,6 +8,7 @@ import { categoryOf, EMPTY_NOTES, isFiled, withNote, type ReceiptNoteChange, typ
 import { withAdded, type AddedCost } from "@/lib/mail/mail-receipt-added";
 import { findRecurring, RECURRING_MONTHS_BACK, savedNames, type RecurringPayment } from "@/lib/mail/mail-receipt-recurring";
 import { MailInboxService } from "@/lib/services/mail-inbox-service";
+import type { ReceiptDisplay } from "./use-receipt-month";
 
 export type RecurringState = { status: "loading" | "failed" } | { status: "ready"; found: readonly RecurringPayment[]; /** The ones that may repeat, for the owner to say. */ maybe: readonly RecurringPayment[]; /** The ones the owner said are not recurring. */ removed: readonly RecurringPayment[]; reading: boolean; /** Every receipt of the year, so one from a month close by can be matched. */ rows: readonly MonthReceipt[] };
 
@@ -18,7 +20,7 @@ const TRIES = 3;
  * The payments that repeat over the past year. The agent already keeps what it read of each receipt, so this is
  * read once, after the month on screen, and again only while there are receipts it has not read yet.
  */
-export function useReceiptRecurring(boxes: readonly FollowupMailbox[], open: boolean, answers: ReceiptAnswers, hidden: readonly string[], bills: readonly AddedCost[]) {
+export function useReceiptRecurring(boxes: readonly FollowupMailbox[], open: boolean, answers: ReceiptAnswers, hidden: readonly string[], bills: readonly AddedCost[], display?: ReceiptDisplay) {
   const [read, setRead] = useState<{ boxes: typeof boxes; months: { box: FollowupMailbox; month: ReceiptMonth }[] } | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -35,9 +37,10 @@ export function useReceiptRecurring(boxes: readonly FollowupMailbox[], open: boo
         // One at a time: the agent reads one mailbox at once.
         for (const box of boxes) {
           const known = held.current.get(box.connection);
-          if (!known || known.pending) held.current.set(box.connection, await MailInboxService.receiptsSince(box, from, signal));
+          const month = known && !known.pending ? known : await MailInboxService.receiptsSince(box, from, signal);
           if (signal.aborted) return;
-          left += held.current.get(box.connection)!.pending ?? 0;
+          held.current.set(box.connection, month);
+          left += month.pending ?? 0;
         }
         setFailed(false);
         setRead({ boxes, months: boxes.map((box) => ({ box, month: held.current.get(box.connection)! })) });
@@ -61,7 +64,13 @@ export function useReceiptRecurring(boxes: readonly FollowupMailbox[], open: boo
     const on = all.filter((payment) => !off(payment));
     return { status: "ready", found: on.filter(({ maybe }) => !maybe), maybe: on.filter(({ maybe }) => maybe), removed: all.filter(off), reading: Boolean(month.pending), rows: month.rows };
   }, [read, boxes, failed, answers, hidden, bills]);
-  return { state, retry };
+  const key = display ? `receipt-year:${display.key}:${monthStart(new Date()).getTime()}` : null;
+  const copy = useUnlockedDisplay(display?.owner, key, state.status === "ready" ? state : null);
+  useEffect(() => {
+    if (key && state.status === "failed") forgetUnlockedDisplay(display?.owner, key);
+  }, [display?.owner, key, state.status]);
+  const showingSaved = state.status === "loading" && Boolean(copy?.found.length || copy?.maybe.length || copy?.removed.length);
+  return { state: showingSaved && copy ? copy : state, showingSaved, retry };
 }
 
 /** The owner's own choices about their receipts, over every mailbox on screen. Shown at once, and taken back if not saved. */

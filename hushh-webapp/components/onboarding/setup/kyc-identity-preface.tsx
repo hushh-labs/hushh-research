@@ -122,7 +122,7 @@ export function KycIdentityPreface({ onComplete }: { onComplete: () => void }) {
 
   const copyPrompt = () => {
     navigator.clipboard.writeText(EXTERNAL_PROFILE_EXPORT_PROMPT);
-    toast.success("Request copied to clipboard.");
+    toast.success("Copied.");
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };

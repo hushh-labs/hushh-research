@@ -31,6 +31,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -914,9 +915,10 @@ export function ConsentNotificationProvider({
           id: toastKey,
           duration: Infinity,
           dismissible: false,
+          closeButton: false,
           position: "top-center",
           className:
-            "one-location-emergency-toast !border-red-500 !bg-red-600 !text-white !shadow-xl !shadow-red-950/25",
+            "one-location-emergency-toast !border-red-500 !bg-red-600 !text-white !shadow-xl !shadow-red-950/25 [&_[data-close-button]]:!hidden",
         },
       );
       return sounded;
@@ -1367,7 +1369,7 @@ export function ConsentNotificationProvider({
             persisted,
           );
           console.info(
-            "[NotificationProvider] Revalidating FCM delivery state after restore...",
+            "[NotificationProvider] Revalidating FCM delivery state after restore",
           );
         }
       }
@@ -2851,16 +2853,21 @@ export function ConsentNotificationProvider({
     }
   }, [isVaultUnlocked, pathname]);
 
+  // The whole app is under this provider. A new object per render would redraw
+  // every reader, the closed Profile pane included, on each tab switch.
+  const notificationState = useMemo(
+    () => ({
+      deliveryMode,
+      deliveryDetail,
+      pendingCount,
+      retryPushRegistration,
+      isRetryingPushRegistration,
+    }),
+    [deliveryMode, deliveryDetail, pendingCount, retryPushRegistration, isRetryingPushRegistration],
+  );
+
   return (
-    <ConsentNotificationStateContext.Provider
-      value={{
-        deliveryMode,
-        deliveryDetail,
-        pendingCount,
-        retryPushRegistration,
-        isRetryingPushRegistration,
-      }}
-    >
+    <ConsentNotificationStateContext.Provider value={notificationState}>
       <IncomingConsentChatBanner
         item={chatShortcutBanner}
         onReview={(banner) => {

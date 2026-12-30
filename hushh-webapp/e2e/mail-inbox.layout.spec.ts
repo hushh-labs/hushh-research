@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 
 import { buildMailWorkspaceFixture } from "./fixtures/build-mail-workspace";
 import { awaitProductFont } from "./fixtures/product-font";
@@ -433,6 +433,7 @@ for (const [width, theme] of [[320, "light"], [390, "dark"], [768, "light"], [12
 for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"], [1280, "dark"]] as const) {
   test(`choosing moves no name and hides no star at ${width}px in ${theme}`, async ({ page }, testInfo) => {
     await open(page, width, theme);
+    await expect(row(page, /Sam Iyer/)).toBeVisible();
     for (const view of ["Expanded", "Compact"]) {
       if (view === "Compact") await toggleCompact(page);
       const places = () => list(page).getByRole("listitem").evaluateAll((rows) => rows.slice(0, 12).map((item) => {

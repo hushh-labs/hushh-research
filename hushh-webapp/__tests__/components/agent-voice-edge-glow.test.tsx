@@ -70,6 +70,7 @@ describe("AgentVoiceEdgeGlow", () => {
     flushFrames(4);
 
     const glow = view.getByTestId("one-voice-edge-glow");
+    expect(glow).toHaveAttribute("data-ambient-chrome-ignore");
     expect(view.container.querySelectorAll(".one-siri-edge-pool")).toHaveLength(12);
     const level = Number(glow.style.getPropertyValue(ONE_SIRI_LEVEL_VAR));
     expect(level).toBeGreaterThan(0);

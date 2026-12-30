@@ -23,6 +23,9 @@ from hushh_mcp.services.one_email_collection_templates import (
     render_coalesced_lifecycle_reminder_email,
     render_collection_email,
     render_lifecycle_reminder_email,
+    render_transactional_advisor_invite_html,
+    render_transactional_ria_dossier_html,
+    render_transactional_ria_verification_html,
 )
 
 ALL_TEMPLATES: tuple[TemplateKey, ...] = (
@@ -186,10 +189,14 @@ def test_collection_templates_enforce_cid_dark_mode_lowercase_hussh_and_assets(
         label=template_key,
     )
 
-    assert "one-card-outer" in rendered.html_body
-    assert "one-card-inner" in rendered.html_body
-    if template_key not in {"welcome_option_a", "gentle_reminder"}:
-        assert "one-gutter" in rendered.html_body
+    # Unified single-body layout invariants: zero detached inner floating boxes!
+    assert "one-shell" in rendered.html_body
+    assert "one-footer" in rendered.html_body
+    assert "one-gutter" in rendered.html_body
+    assert "one-card-outer" not in rendered.html_body
+    assert "one-card-inner" not in rendered.html_body
+    assert "one-sig-card" not in rendered.html_body
+    assert 'class="one-card"' not in rendered.html_body
     if template_key not in {"welcome_option_a", "gentle_reminder", "product_highlights"}:
         assert "one-stack-col" in rendered.html_body
         assert "one-stack-mascot" in rendered.html_body
@@ -340,11 +347,7 @@ def test_outlook_dark_mode_rules_cover_every_prefers_color_scheme_dark_class() -
 
     # Surfaces that carry light linear-gradients must clear background-image in Outlook dark mode
     assert re.search(
-        r"\[data-ogsc\]\s+\.one-welcome-hero[^{]*\{[^}]*background-image:\s*none\s*!important",
-        css,
-    )
-    assert re.search(
-        r"\[data-ogsc\]\s+\.one-sig-card[^{]*\{[^}]*background-image:\s*none\s*!important",
+        r"\[data-ogsc\]\s+\.one-welcome-wash[^{]*\{[^}]*background-image:\s*none\s*!important",
         css,
     )
 
@@ -355,3 +358,157 @@ def test_outlook_dark_mode_rules_cover_every_prefers_color_scheme_dark_class() -
     assert "color:#5c6370;" in rendered.html_body
     assert "color:#9e7438;" not in rendered.html_body
     assert "color:#858c99;" not in rendered.html_body
+
+
+def test_coalesced_digest_deduplicates_icons_when_items_share_subagent() -> None:
+    origin = "https://one.hussh.ai"
+    manage_url = f"{origin}/one/profile/account#email-updates"
+    unsub_url = f"{origin}/email/unsubscribe/demo"
+    rendered = render_coalesced_lifecycle_reminder_email(
+        items=[
+            CoalescedReminderItem(
+                subagent_key="location",
+                section_label="Location",
+                summary="Share a private rating for your recent visit.",
+                cta_path="/one/location?action=ratings",
+            ),
+            CoalescedReminderItem(
+                subagent_key="location",
+                section_label="Location",
+                summary="Check-in wrapped up on schedule.",
+                cta_path="/one/location/check-in",
+            ),
+        ],
+        one_origin=origin,
+        manage_url=manage_url,
+        unsubscribe_url=unsub_url,
+    )
+    img_srcs = re.findall(r'<img[^>]+src="([^"]+)"', rendered.html_body)
+    non_mark_srcs = [s for s in img_srcs if s != "cid:one-hushh-mark@hussh.ai"]
+    assert len(non_mark_srcs) == len(set(non_mark_srcs))
+
+
+def test_transactional_single_body_templates_enforce_cid_dark_mode_and_lowercase_hussh() -> None:
+    origin = "https://one.hussh.ai"
+    cases = [
+        (
+            "advisor_invite",
+            render_transactional_advisor_invite_html(
+                advisor_name="Elena Vance",
+                firm_name="Pacific Wealth Partners",
+                invite_url=f"{origin}/one/connect?invite=demo",
+                expires_at="Jan 14, 2027",
+                target_display_name="Neelesh",
+                reason="Looking forward to reviewing your Q1 allocation.",
+                one_origin=origin,
+            ),
+        ),
+        (
+            "ria_verification",
+            render_transactional_ria_verification_html(
+                verification_code="482917",
+                firm_name="Pacific Wealth Partners",
+                one_origin=origin,
+            ),
+        ),
+        (
+            "ria_dossier",
+            render_transactional_ria_dossier_html(
+                dossier_url=f"{origin}/one/profile",
+                one_origin=origin,
+            ),
+        ),
+    ]
+    for label, rendered in cases:
+        html_body = rendered.html_body
+        assert "one-shell" in html_body, label
+        assert "one-footer" in html_body, label
+        assert "one-card-outer" not in html_body, label
+        assert "Hussh" not in html_body, label
+        assert re.search(r"\bkai\b", html_body, flags=re.IGNORECASE) is None, label
+        assert '<meta name="color-scheme" content="light dark" />' in html_body, label
+        assert "@media (prefers-color-scheme: dark)" in html_body, label
+        assert "[data-ogsc]" in html_body, label
+        img_srcs = re.findall(r'<img[^>]+src="([^"]+)"', html_body)
+        assert len(img_srcs) >= 2
+        assert all(src.startswith("cid:") for src in img_srcs)
+        referenced_cids = {src.removeprefix("cid:") for src in img_srcs}
+        declared_cids = {a.cid for a in rendered.inline_assets}
+        assert referenced_cids == declared_cids, label
+
+
+def test_advisor_invite_and_ria_claim_services_attach_inline_cid_single_body_html(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.finance_invite_email_service import KaiInviteEmailService
+    from hushh_mcp.services.ria_claim_email_service import RIAClaimEmailService
+    from hushh_mcp.services.support_email_service import SupportEmailConfig
+
+    cfg = SupportEmailConfig(
+        service_account_info={},
+        service_account_email="svc@proj.iam.gserviceaccount.com",
+        private_key="fake-key",
+        project_id="proj",
+        client_id=None,
+        delegated_user="one@hushh.ai",
+        from_email="one@hushh.ai",
+        support_to_email="one@hushh.ai",
+        test_to_email=None,
+        delivery_mode="live",
+        configured=True,
+    )
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.raw_messages: list[bytes] = []
+
+        def post(self, _url: str, json: dict[str, object], timeout: int = 20):
+            _ = timeout
+            self.raw_messages.append(base64.urlsafe_b64decode(str(json["raw"])))
+            return SimpleNamespace(status_code=200, json=lambda: {"id": "gmail-1"})
+
+    invite_svc = KaiInviteEmailService()
+    invite_svc._config = cfg
+    invite_session = _FakeSession()
+    monkeypatch.setattr(invite_svc, "_build_authorized_session", lambda: invite_session)
+    sample_invite_code = "invite-fixture-1"
+    invite_svc.send_ria_invite(
+        target_email="client@example.com",
+        target_display_name="Neelesh",
+        advisor_name="Elena Vance",
+        firm_name="Pacific Wealth Partners",
+        invite_token=sample_invite_code,
+        invite_path=f"/one/connect?invite={sample_invite_code}",
+        expires_at="2027-01-14T00:00:00Z",
+        reason="Looking forward to reviewing your Q1 allocation.",
+    )
+
+    claim_svc = RIAClaimEmailService()
+    claim_svc._config = cfg
+    claim_session = _FakeSession()
+    monkeypatch.setattr(claim_svc, "_build_authorized_session", lambda: claim_session)
+    claim_svc.send_verification_code(
+        target_email="advisor@pacificwealth.com",
+        verification_code="482917",
+        firm_name="Pacific Wealth Partners",
+    )
+
+    for raw in (invite_session.raw_messages[0], claim_session.raw_messages[0]):
+        parsed = message_from_bytes(raw, policy=email_default_policy)
+        assert parsed["From"] == "hussh One <one@hushh.ai>"
+        assert parsed.get_content_type() == "multipart/alternative"
+        subparts = parsed.get_payload()
+        assert subparts[0].get_content_type() == "text/plain"
+        assert subparts[1].get_content_type() == "multipart/related"
+        related = subparts[1].get_payload()
+        html_part = related[0].get_content()
+        assert "one-shell" in html_part
+        assert "one-footer" in html_part
+        assert "Hussh" not in html_part
+        assert len(related) >= 3  # text/html + hushh-mark.png + domain icon PNG
+        for img_part in related[1:]:
+            assert img_part.get_content_type() == "image/png"
+            assert img_part.get_content_disposition() == "inline"

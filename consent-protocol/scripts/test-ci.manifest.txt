@@ -738,6 +738,7 @@ tests/test_pod_text_model.py
 tests/test_chat_memory_manager.py
 tests/test_pod_memory_document.py
 tests/test_pod_memory_document_languages.py
+tests/test_pod_feed_for_you.py
 tests/test_superintelligence_memory_core_compatibility.py
 tests/test_conversation_titles.py
 tests/scripts/test_eval_one_first_tool.py
@@ -794,6 +795,8 @@ tests/test_ci_status_gate_fails_closed.py
 # (request, approve with duration, export, decrypt, deny, revoke, cancel,
 # audit trail), the specialist parity golden, and the audit-record suites.
 tests/test_information_sharing_lifecycle_e2e.py
+tests/test_two_person_exchange_postgres.py
+tests/test_information_exchange_read_queries_pg.py
 tests/test_specialist_turn_parity.py
 tests/test_health_review_mode.py
 tests/test_reviewer_operator_token.py
@@ -2045,6 +2048,7 @@ tests/services/test_calendar_spaced_openings.py
 tests/services/test_gmail_request_monitor_grant_postgres.py
 tests/test_calendar_people_portraits.py
 tests/test_calendar_read_budgets.py
+tests/test_request_budget.py
 tests/test_first_principles_architecture_ratchets.py
 tests/test_message_save_beside_model.py
 tests/test_one_account_status.py
@@ -2066,6 +2070,11 @@ tests/services/test_pkm_preparation_batch_contract.py
 tests/test_information_subscriptions.py
 tests/test_information_subscriptions_postgres.py
 tests/test_mixed_writer_erasure_postgres.py
+
+# Private Pod shopping uses bounded merchant reads, the agent tool and the owner consent ledger.
+tests/test_shopping_search.py
+tests/test_shopping_api.py
+tests/test_shopping_chat_tool.py
 
 # Added or changed since the 26.12.13 cut and missing here, so CI never ran them.
 tests/services/test_chat_agent_telemetry.py

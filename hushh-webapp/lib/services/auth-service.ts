@@ -801,7 +801,7 @@ export class AuthService {
   ): Promise<AuthResult> {
     if (Capacitor.isNativePlatform()) {
       this.debugLog("🍎 [AuthService] Starting native Email/Password Sign-In");
-      const toastId = toast.loading("Signing in as reviewer...");
+      const toastId = toast.loading("Signing in as reviewer");
 
       try {
         const result = await FirebaseAuthentication.signInWithEmailAndPassword({
@@ -829,7 +829,7 @@ export class AuthService {
         const user =
           firebaseUser ||
           this.createUserFromNative(result.user, idToken, "password");
-        toast.success("Signed in successfully", { id: toastId });
+        toast.dismiss(toastId);
 
         return {
           user,
@@ -943,7 +943,7 @@ export class AuthService {
     this.debugLog(
       "🍎 [AuthService] Starting native Google Sign-In via FirebaseAuthentication",
     );
-    const toastId = toast.loading("Signing in with Google...");
+    const toastId = toast.loading("Signing in with Google");
 
     try {
       this.debugLog(
@@ -968,7 +968,9 @@ export class AuthService {
         const result = await this.boundedAndroidGoogleSignIn();
         nativeAuthUser = result.user;
         idToken = result.idToken;
-        googleOAuthIdToken = result.idToken;
+        // HushhAuth answers with the Firebase ID token in `idToken` and the
+        // Google ID token in `accessToken`; only the second can sign in the JS SDK.
+        googleOAuthIdToken = result.accessToken;
         accessToken = result.accessToken;
         isNewUser = result.isNewUser;
       } else {
@@ -1015,7 +1017,7 @@ export class AuthService {
         // never a Firebase ID token from FirebaseAuthentication.getIdToken().
         const credential = GoogleAuthProvider.credential(
           googleOAuthIdToken,
-          accessToken,
+          accessToken === googleOAuthIdToken ? null : accessToken,
         );
 
         try {
@@ -1047,7 +1049,7 @@ export class AuthService {
       const user =
         firebaseUser || this.createUserFromNative(nativeAuthUser, idToken);
 
-      toast.success("Signed in successfully", { id: toastId });
+      toast.dismiss(toastId);
 
       // Contacts authorization is separate from a successful Firebase login.
       // Android's legacy accessToken alias is deliberately never used here.
@@ -1304,7 +1306,7 @@ export class AuthService {
     this.debugLog(
       "🍎 [AuthService] Starting native Apple Sign-In via HushhAuth Plugin",
     );
-    const toastId = toast.loading("Signing in with Apple...");
+    const toastId = toast.loading("Signing in with Apple");
 
     try {
       const result = await HushhAuth.signInWithApple();
@@ -1387,7 +1389,7 @@ export class AuthService {
         matchingFirebaseUser ||
         this.createUserFromNativeApple(nativeAuthUser, idToken);
 
-      toast.success("Signed in successfully", { id: toastId });
+      toast.dismiss(toastId);
 
       return {
         user,

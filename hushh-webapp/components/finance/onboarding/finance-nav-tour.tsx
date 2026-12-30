@@ -431,7 +431,7 @@ export function KaiNavTour() {
             <div className="flex items-center justify-between">
               <div className="inline-flex min-w-0 items-center gap-2">
                 <Icon icon={activeStep.icon} size="sm" className="text-[var(--brand-600)]" />
-                <p className="truncate text-sm font-semibold">Quick tour</p>
+                <p className="text-sm font-semibold">Quick tour</p>
               </div>
               <p className="ml-2 shrink-0 text-xs text-muted-foreground tabular-nums">
                 {stepIndex + 1}/{TOUR_STEPS.length} · {progress}%

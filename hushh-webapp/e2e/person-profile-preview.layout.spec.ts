@@ -1,5 +1,5 @@
 import { mountBrowserFixtureModule } from "./fixtures/browser-fixture-module";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import { buildPersonProfileBrowserFixture, type PersonProfileBrowserFixture } from "./fixtures/person-profile-browser";
 let fixture: PersonProfileBrowserFixture;
 let css: string;

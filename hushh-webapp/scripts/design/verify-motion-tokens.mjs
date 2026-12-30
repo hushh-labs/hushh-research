@@ -38,6 +38,8 @@ const allowlistPath = path.join(root, "scripts/design/motion-token-allowlist.jso
 const SCAN_DIRS = ["app", "components", "lib", "hooks", "packages"];
 /** The package owns motion; everything under it is the source of truth. */
 const OWNER_PREFIX = "packages/morphy/";
+/** Agent One Ink & Gold standalone screens carry their own authored motion curves. */
+const ONE_UI_PREFIX = "components/one-ui/";
 const SKIP_DIRS = new Set(["node_modules", ".next", ".next-native-uat", "out", "public", "__tests__", "e2e"]);
 
 function walk(dir, out = []) {
@@ -75,7 +77,7 @@ function suppressed(lines, index, ruleId) {
 function scanFile(file) {
   const rel = path.relative(root, file).split(path.sep).join("/");
   const counts = {};
-  if (rel.startsWith(OWNER_PREFIX)) return { rel, counts };
+  if (rel.startsWith(OWNER_PREFIX) || rel.startsWith(ONE_UI_PREFIX)) return { rel, counts };
   const source = fs.readFileSync(file, "utf8");
   const lines = source.split("\n");
   const isCss = file.endsWith(".css");

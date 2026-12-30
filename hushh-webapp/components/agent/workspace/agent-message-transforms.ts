@@ -52,7 +52,10 @@ import { formatConsentDeclineUndoMessage } from "@/lib/consent/consent-decision-
 import { ConsentCenterService, type PendingConsentLookupItem } from "@/lib/services/consent-center-service";
 import { trackEvent } from "@/lib/observability/client";
 import { getAgentThoughtSummary } from "@/lib/agent/agent-thought-summary-store";
-import { OwnerPodError } from "@/lib/services/owner-pod-crypto";
+import {
+  isOwnerPodConnectionError,
+  OWNER_POD_CONNECTION_ERROR_MESSAGE,
+} from "@/lib/services/owner-pod-crypto";
 import {
   AGENT_CHAT_STREAM_LOST_ERROR,
   AgentChatStreamLostError,
@@ -88,7 +91,6 @@ export type AgentMessage = {
   actionCards?: ChatActionCard[];
   /** The person asked for a file, so a list in this answer can be downloaded. */
   fileOffered?: true;
-  shoppingChecked?: true;
   locationChatProposal?: MainLocationProposal;
   locationChatProposals?: MainLocationProposal[];
   locationChatText?: string;
@@ -268,13 +270,9 @@ export function settleAssistantMessageError<T extends AgentMessage>(
     ? { conversationId: error.conversationId, startedAtMs: error.startedAtMs }
     : current.lostTurn;
   if (current.status === "error") return lostTurn ? { ...current, lostTurn } : current;
-  const safeReason =
-    error instanceof OwnerPodError ||
-    /^(?:POD_DIRECT_UNAVAILABLE:|SELF_ENROLL_FAILED:|POD_ENROLLMENT_REQUIRES_OWNER_SESSION$|POD_ADMISSION_REFUSED:|BINDING_UNAVAILABLE:|ENDPOINT_UNAVAILABLE:)/.test(
-      reason,
-    )
-      ? "Your private agent could not be reached from this browser session. Check Hosting settings and try again."
-      : reason;
+  const safeReason = isOwnerPodConnectionError(error, reason)
+    ? OWNER_POD_CONNECTION_ERROR_MESSAGE
+    : reason;
   const partial = current.text.trim().length > 0;
   return {
     ...current,
@@ -1435,7 +1433,7 @@ export function mergePendingConsentMessages(
   restored: AgentMessage[],
   current: readonly AgentMessage[],
 ): AgentMessage[] {
-  let merged = [...restored];
+  let merged = restored;
 
   for (const candidate of current) {
     const payload = getPendingConsentRequestPayload(
@@ -1454,6 +1452,8 @@ export function mergePendingConsentMessages(
       });
 
       if (existingIndex >= 0) {
+        if (merged[existingIndex] === candidate) continue;
+        if (merged === restored) merged = [...restored];
         merged[existingIndex] = candidate;
       } else {
         merged = insertMessageChronologically(merged, candidate);
@@ -1472,6 +1472,8 @@ export function mergePendingConsentMessages(
       return existing?.item.id === streamPayload.item.id;
     });
     if (existingStreamIndex >= 0) {
+      if (merged[existingStreamIndex] === candidate) continue;
+      if (merged === restored) merged = [...restored];
       merged[existingStreamIndex] = candidate;
     } else {
       merged = insertMessageChronologically(merged, candidate);
@@ -1791,7 +1793,6 @@ export function storedMessageToAgentMessage(
       : {}),
     ...(message.metadata?.actionCards?.length ? { actionCards: message.metadata.actionCards } : {}),
     ...(message.metadata?.fileOffered ? { fileOffered: true as const } : {}),
-    ...(message.metadata?.shoppingChecked ? { shoppingChecked: true as const } : {}),
     ...(message.metadata?.nextActions?.length ? { followUps: message.metadata.nextActions } : {}),
     ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
     ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),
@@ -1895,6 +1896,24 @@ function toStoredSafeStructuredExperiences(
           id: entry.id,
           activityType: exp.type,
           content: { type: exp.type, historical: true },
+        });
+        break;
+      case "one.vault_login_save.v1":
+        // Labels only: the website name the owner said. Never a username or password.
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: { type: exp.type, offerId: exp.offerId, website: exp.website, historical: true },
+        });
+        break;
+      case "one.vault_login_share.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: {
+            type: exp.type, offerId: exp.offerId, person: exp.person, website: exp.website,
+            minutes: exp.minutes, historical: true,
+          },
         });
         break;
       case "one.finance_portfolio_upload.v1":
@@ -2017,7 +2036,6 @@ export function agentMessagesToStoredMessages(
       Boolean(message.locationChatProposal) ||
       Boolean(message.actionCards?.length) ||
       Boolean(message.fileOffered) ||
-      Boolean(message.shoppingChecked) ||
       Boolean(message.followUps?.length) ||
       Boolean(message.locationChatText || message.locationReplyFor || message.locationSettlement) ||
       Boolean(message.attachments?.length) ||
@@ -2046,7 +2064,6 @@ export function agentMessagesToStoredMessages(
             : {}),
           ...(message.actionCards?.length ? { actionCards: message.actionCards } : {}),
           ...(message.fileOffered ? { fileOffered: true as const } : {}),
-          ...(message.shoppingChecked ? { shoppingChecked: true as const } : {}),
           ...(message.followUps?.length ? { nextActions: message.followUps } : {}),
           ...(message.locationChatText ? { locationConversationText: true } : {}),
           ...(message.locationReplyFor ? { locationReplyFor: message.locationReplyFor } : {}),

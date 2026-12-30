@@ -1,14 +1,18 @@
 """Look up public product terms at one selected retailer. No owner data or URLs accepted."""
 
 import asyncio
+import json
 import re
 from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 import httpx
 
-from .card_offers import issuer_offers
-from .storefront import _json
+from .quote_cache import quote_cache
+
+MAX_PRODUCT_PAGES = 3
+MAX_SUGGESTIONS = 12
+MAX_VARIANTS = 256
 
 STORES = {
     "audio": "apos.audio",
@@ -18,6 +22,25 @@ STORES = {
     "kitchen": "fellowproducts.com",
     "shoes": "www.allbirds.com",
 }
+
+
+async def _json(client: httpx.AsyncClient, url: str) -> dict:
+    target = httpx.URL(url).copy_merge_params({"currency": "USD"})
+    async with client.stream("GET", target) as response:
+        response.raise_for_status()
+        body = bytearray()
+        async for chunk in response.aiter_bytes(chunk_size=16384):
+            if len(body) + len(chunk) > 1_000_000:
+                raise ValueError("Retailer document exceeds lookup budget")
+            body.extend(chunk)
+    result = json.loads(body)
+    if not isinstance(result, dict):
+        raise ValueError("Unexpected retailer document")
+    return result
+
+
+def catalog_options() -> list[dict[str, str]]:
+    return [{"id": key, "label": host.removeprefix("www.")} for key, host in STORES.items()]
 
 
 _PART_NAMES = re.compile(
@@ -36,16 +59,33 @@ def _relevant_listing(product: str, title: str, kind: str) -> bool:
     )
 
 
-async def search_offers(product: str, catalog: str, budget_cents: int | None = None) -> dict:
+async def search_offers(
+    product: str, catalog: str, budget_cents: int | None = None, *, owner_id: str
+) -> dict:
     host = STORES.get(catalog)
     product = " ".join(product.split())
     if (
-        not host
+        not owner_id
+        or not host
         or not 2 <= len(product) <= 100
         or not re.fullmatch(r"[\w '\-./+×]+", product)
-        or (budget_cents is not None and (type(budget_cents) is not int or budget_cents <= 0))
+        or (
+            budget_cents is not None
+            and (type(budget_cents) is not int or not 0 < budget_cents <= 100_000_000)
+        )
     ):
         return {"status": "invalid_request"}
+    result = await quote_cache.read(
+        owner_id, f"{catalog}/{product.casefold()}", lambda: _catalog_quotes(product, host)
+    )
+    if result.get("status") == "found" and budget_cents is not None:
+        result["offers"] = [row for row in result["offers"] if row["cents"] <= budget_cents]
+        if not result["offers"]:
+            result["status"] = "unavailable" if result["partial"] else "no_match"
+    return result
+
+
+async def _catalog_quotes(product: str, host: str) -> dict:
     root = f"https://{host}"
     lookup = (
         root
@@ -54,7 +94,7 @@ async def search_offers(product: str, catalog: str, budget_cents: int | None = N
             {
                 "q": product,
                 "resources[type]": "product",
-                "resources[limit]": 5,
+                "resources[limit]": MAX_PRODUCT_PAGES,
             }
         )
     )
@@ -62,9 +102,13 @@ async def search_offers(product: str, catalog: str, budget_cents: int | None = N
         try:
             async with asyncio.timeout(12):
                 currency, result = await asyncio.gather(
-                    _json(client, root + "/cart.js"), _json(client, lookup)
+                    _json(client, root + "/cart.js"), _json(client, lookup), return_exceptions=True
                 )
-                if currency.get("currency") != "USD":
+                if (
+                    not isinstance(currency, dict)
+                    or currency.get("currency") != "USD"
+                    or not isinstance(result, dict)
+                ):
                     return {"status": "unavailable"}
                 hits = result["resources"]["results"]["products"]
                 if not isinstance(hits, list):
@@ -72,12 +116,15 @@ async def search_offers(product: str, catalog: str, budget_cents: int | None = N
                 handles = list(
                     dict.fromkeys(
                         h["handle"]
-                        for h in hits
+                        for h in hits[:MAX_SUGGESTIONS]
                         if isinstance(h, dict)
                         and isinstance(h.get("handle"), str)
                         and re.fullmatch(r"[a-z0-9-]{1,160}", h["handle"])
+                        and _relevant_listing(
+                            product, str(h.get("title") or ""), str(h.get("type") or "")
+                        )
                     )
-                )[:5]
+                )[:MAX_PRODUCT_PAGES]
                 pages = await asyncio.gather(
                     *(_json(client, root + "/products/" + h + ".js") for h in handles),
                     return_exceptions=True,
@@ -93,25 +140,32 @@ async def search_offers(product: str, catalog: str, budget_cents: int | None = N
             or not page["title"].strip()
             or page.get("handle") != handle
             or not isinstance(page.get("variants"), list)
+            or len(page["variants"]) > MAX_VARIANTS
         ):
             failed += 1
             continue
         if not _relevant_listing(product, page["title"], str(page.get("type") or "")):
             continue
-        variants = [
-            v
-            for v in page["variants"]
-            if isinstance(v, dict)
-            and v.get("available") is True
-            and type(v.get("id")) is int
-            and type(v.get("price")) is int
-            and 0 < v["price"] <= 100_000_000
-        ]
+        # A variant has exactly one id and one price. Ambiguous or malformed documents
+        # cannot become a quote, even if one of their duplicate rows looks cheaper.
+        raw_variants = page["variants"]
+        variant_ids = [v.get("id") for v in raw_variants if isinstance(v, dict)]
+        if (
+            len(variant_ids) != len(raw_variants)
+            or any(type(key) is not int or key <= 0 for key in variant_ids)
+            or len(set(variant_ids)) != len(variant_ids)
+            or any(
+                v.get("available") is True
+                and (type(v.get("price")) is not int or not 0 < v["price"] <= 100_000_000)
+                for v in raw_variants
+            )
+        ):
+            failed += 1
+            continue
+        variants = [v for v in raw_variants if v.get("available") is True]
         if not variants:
             continue
         variant = min(variants, key=lambda v: v["price"])
-        if budget_cents is not None and variant["price"] > budget_cents:
-            continue
         offers.append(
             {
                 "product": str(page.get("title", ""))[:200],
@@ -129,5 +183,4 @@ async def search_offers(product: str, catalog: str, budget_cents: int | None = N
         "checkedAt": checked.isoformat(),
         "offers": sorted(offers, key=lambda row: row["cents"]),
         "partial": bool(failed),
-        "cardOffers": issuer_offers(checked.date()),
     }

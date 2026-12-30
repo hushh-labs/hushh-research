@@ -41,7 +41,7 @@ function FinanceImportPageContent() {
 
 export default function FinanceImportPage() {
   return (
-    <Suspense fallback={<HushhLoader label="Loading import..." variant="fullscreen" />}>
+    <Suspense fallback={<HushhLoader label="Loading import" variant="fullscreen" />}>
       <FinanceImportPageContent />
     </Suspense>
   );

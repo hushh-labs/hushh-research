@@ -168,7 +168,7 @@ describe("History caller authority", () => {
     await Promise.all([list, rename]);
     if (transition === "current") {
       expect(deps.setConversations).toHaveBeenCalled();
-      expect(deps.toast.success).toHaveBeenCalledWith("Agent chat renamed.");
+      expect(deps.toast.success).not.toHaveBeenCalled();
       expect(deps.dispatchAgentChatTitlesChanged).toHaveBeenCalledExactlyOnceWith("history-owner");
       expect(deps.historyListOwner.current).toEqual({ auth: admittedAuth, epoch: admittedEpoch });
     } else {
@@ -360,6 +360,8 @@ describe("Initial history warm return", () => {
         setConversations: vi.fn(), setTotalFocusedConversationsCount: vi.fn(), setMessages: vi.fn(), updateConversationId: vi.fn(),
         conversationIdRef: { current: "selected-chat" as string | null },
         restoreHistoryConversation: vi.fn(),
+        historyReadyForSlotRef: { current: false },
+        slotHistoryRetry: 0, lastSlotHistoryRetryRef: { current: 0 }, slotHistoryFailedRef: { current: false },
         setHistoryReadyForSlot: vi.fn(), setRestoringHistoryList: vi.fn(), setIsLoadingHistory: vi.fn(), setSlotHistoryFailed: vi.fn(),
         restorePendingMcpReviews: vi.fn(async () => undefined),
         isPinnedOneStreamConversation: (item: { is_main_chat?: boolean }) => item.is_main_chat === true,
@@ -408,7 +410,11 @@ describe("Initial history warm return", () => {
         expect(deps.setConversations).toHaveBeenCalledWith(cached.conversations);
         expect(deps.loadAgentChatConversationHistory).not.toHaveBeenCalled();
       }
-      expect(deps.setSlotHistoryFailed).not.toHaveBeenCalled();
+      if (transition === "current" || transition === "watched turn" || transition === "foreground stream") {
+        expect(deps.setSlotHistoryFailed).toHaveBeenCalledExactlyOnceWith(false);
+      } else {
+        expect(deps.setSlotHistoryFailed).not.toHaveBeenCalled();
+      }
       publishValidatedAuthSessionPrincipal(null);
     },
   );

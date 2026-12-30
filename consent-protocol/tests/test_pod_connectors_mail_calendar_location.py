@@ -16,8 +16,6 @@ Covers:
 from __future__ import annotations
 
 # ruff: noqa: S106, S107 -- synthetic test credentials only.
-import asyncio
-import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -295,26 +293,13 @@ async def test_pod_gmail_local_todos_skips_reconcile_and_bounds_doorbell_timeout
 ) -> None:
     acct_cred = _cred("gmail", email="fast@hussh.si")
     creds.set_active_connector_credentials({"gmail": acct_cred})
-    monkeypatch.setattr(pod_gmail_local, "_DOORBELL_PRE_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(pod_gmail_local, "_DOORBELL_POST_TIMEOUT_S", 0.05)
-
-    reconcile_called = False
-
-    class _SlowBell:
-        async def queued_work(self, *, account_id: str) -> Any:
-            await asyncio.sleep(2.0)
-            return SimpleNamespace(history_ids=["h1"])
-
-        async def reconcile_missing(self, *_args: Any, **_kwargs: Any) -> None:
-            nonlocal reconcile_called
-            reconcile_called = True
-
-        async def acknowledge_read(self, *_args: Any, **_kwargs: Any) -> None:
-            await asyncio.sleep(2.0)
-
+    # This operation must bypass the doorbell, even if its calls would return fast.
+    bell = AsyncMock()
+    read_login = AsyncMock()
+    monkeypatch.setattr(pod_gmail_local.store, "read_login", read_login)
     monkeypatch.setattr(
         "hushh_mcp.services.pod_gmail_doorbell.pod_gmail_doorbell",
-        lambda: _SlowBell(),
+        lambda: bell,
     )
 
     async def _fast_super_read(
@@ -354,13 +339,13 @@ async def test_pod_gmail_local_todos_skips_reconcile_and_bounds_doorbell_timeout
         require_access=_allow,
         expose_message_links=True,
     )
-    started = time.monotonic()
     res = await reader.read("list_needs_reply", {"max_results": 5})
-    elapsed = time.monotonic() - started
     assert res["status"] == "ok"
     assert res["count"] == 1
-    assert reconcile_called is False
-    assert elapsed < 1.0, f"Expected bounded doorbell timeout, took {elapsed:.2f}s"
+    read_login.assert_not_called()
+    bell.queued_work.assert_not_called()
+    bell.reconcile_missing.assert_not_called()
+    bell.acknowledge_read.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

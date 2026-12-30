@@ -97,12 +97,11 @@ export function isBareChatLink(text: string, href: string): boolean {
   return label.length > 0 && label === stripScheme(href).toLowerCase();
 }
 
-const MAX_PATH_CHARACTERS = 24;
+const MAX_LABEL_CHARACTERS = 24;
 
 /**
- * A tidy label for a bare URL: the domain without `www.` and a short path.
- * A query string or a long path is summarised with an ellipsis; the full URL
- * stays available on hover and to copy.
+ * Long tracking paths can fill a chat bubble. Show the host alone when the
+ * label would be too long. The full URL stays available on hover and to copy.
  */
 export function formatBareUrlLabel(href: string): { host: string; path: string } {
   let url: URL;
@@ -112,11 +111,8 @@ export function formatBareUrlLabel(href: string): { host: string; path: string }
     return { host: stripScheme(href), path: "" };
   }
   const host = url.hostname.replace(/^www\./i, "");
-  const rawPath = decodeSafely(url.pathname).replace(/\/$/, "");
-  const trimmed =
-    rawPath.length > MAX_PATH_CHARACTERS ? `${rawPath.slice(0, MAX_PATH_CHARACTERS)}…` : rawPath;
-  const path = url.search || url.hash ? (trimmed.endsWith("…") ? trimmed : `${trimmed}…`) : trimmed;
-  return { host, path: path === "…" ? "/…" : path };
+  const path = decodeSafely(url.pathname).replace(/\/$/, "");
+  return { host, path: host.length + path.length <= MAX_LABEL_CHARACTERS ? path : "" };
 }
 
 function decodeSafely(value: string): string {

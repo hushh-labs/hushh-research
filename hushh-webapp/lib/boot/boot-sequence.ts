@@ -34,7 +34,7 @@ export const BOOT_STAGES = [
 export type BootStage = (typeof BOOT_STAGES)[number];
 
 /** App guards run before Chat knows whether an agent needs to start. */
-export const BOOT_TITLE = "Opening Hussh…";
+export const BOOT_TITLE = "Opening Hussh";
 export const BOOT_STUCK_TEXT = "This is taking longer than usual.";
 export const BOOT_RETRY_LABEL = "Try again";
 
@@ -43,29 +43,41 @@ export const BOOT_RETRY_LABEL = "Try again";
  * stays BOOT_TITLE so static HTML and first client hydration always match. */
 export const AGENT_WAKE_MESSAGES = [
   BOOT_TITLE,
-  "Pouring a quiet cup of espresso…",
-  "Teaching the cloud to whisper…",
-  "Closing the curtains on the noise…",
-  "Making sure nobody is peeking…",
-  "Asking the algorithms to step outside…",
-  "Better at secrets than your group chat…",
-  "Putting the internet on silent…",
-  "Opening the private entrance…",
-  "Straightening its collar for you…",
-  "Double checking the velvet rope…",
-  "Clearing the desk before you walk in…",
-  "Straightening the welcome mat…",
-  "Turning down the static…",
-  "Warming up your private concierge…",
-  "Tidying up your corner of the web…",
-  "Your keys, your rules, one moment…",
-  "Your thoughts only, nobody else's…",
-  "On the calm side of the cloud…",
-  "Checking who gets a seat at the table…",
-  "Slipping into something more private…",
-  "Brewing fresh context just for you…",
-  "Keeping it hussh, as promised…",
-  "Ready in a heartbeat…",
+  "Pouring a quiet cup of espresso",
+  "Teaching the cloud to whisper",
+  "Closing the curtains on the noise",
+  "Making sure nobody is peeking",
+  "Asking the algorithms to step outside",
+  "Better at secrets than your group chat",
+  "Putting the internet on silent",
+  "Opening the private entrance",
+  "Straightening its collar for you",
+  "Double checking the velvet rope",
+  "Clearing the desk before you walk in",
+  "Straightening the welcome mat",
+  "Turning down the static",
+  "Warming up your private concierge",
+  "Tidying up your corner of the web",
+  "Your keys, your rules, one moment",
+  "Your thoughts only, nobody else's",
+  "On the calm side of the cloud",
+  "Checking who gets a seat at the table",
+  "Slipping into something more private",
+  "Brewing fresh context just for you",
+  "Keeping it hussh, as promised",
+  "Ready in a heartbeat",
+] as const;
+
+/** Said in the chat header while One is awake and only catching up. */
+export const AGENT_REFRESH_MESSAGES = [
+  "Catching up on what you missed",
+  "Checking the post",
+  "Fluffing the pillows",
+  "Bringing in today's news",
+  "Dusting off the latest",
+  "Topping up the tea",
+  "Putting fresh flowers out",
+  "Reading the room again",
 ] as const;
 
 /**

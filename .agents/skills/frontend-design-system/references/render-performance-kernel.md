@@ -33,7 +33,9 @@ rule set a surface inherits when it is built.
    sheet is a ladder bug, never a reason for a new number.
 9. Uses the `.motion-step-enter` utility or the single route transition; no
    second motion engine, no per-node GSAP on high-churn surfaces.
-10. Paints `0ms` Frame-1 tactile feedback on `pointerdown`. Never use web
+10. Paints `0ms` Frame-1 tactile feedback on `pointerdown`: the next frame the
+    display can draw, measured as `input_to_paint_ms` at two frame budgets or
+    less. Never use web
     components or ripple wrappers that hold touch feedback behind a `100-150ms`
     scroll-disambiguation timer or attach per-button `MutationObserver`s. Use
     lightweight CSS/GPU `pointerdown` ripple + flat opacity press state

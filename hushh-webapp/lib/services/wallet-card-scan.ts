@@ -1,4 +1,5 @@
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
+import { base64ToBytes } from "@/lib/vault/base64";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { registerInspectedWalletPhoto } from "@/lib/wallet/card-artwork";
 import { Capacitor } from "@capacitor/core";
@@ -173,7 +174,7 @@ export async function pickNativeWalletCard(source: "camera" | "photos", signal?:
     if (!photo.dataUrl) throw new Error("No photo selected");
     const [header, content] = photo.dataUrl.split(",");
     if (!content) throw new Error("No photo selected");
-    const bytes = Uint8Array.from(atob(content), character => character.charCodeAt(0));
+    const bytes = base64ToBytes(content);
     return new Blob([bytes], { type: header?.match(/^data:([^;]+)/)?.[1] ?? "image/jpeg" });
   } catch (error) { if (error instanceof DOMException && error.name === "AbortError") throw error; if (isCameraCancellation(error)) return null; throw new Error("Camera unavailable"); }
   finally { clearTimeout(timer); signal?.removeEventListener("abort", abort); if (androidCapture) void nativeCardCapture.cancel({ requestId }).catch(() => {}); }

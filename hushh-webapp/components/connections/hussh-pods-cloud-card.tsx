@@ -242,7 +242,7 @@ export function HusshPodsActiveCard({
         isEffectCurrent,
       });
       toastHandle = morphyToast.promiseText(request, {
-        loading: "Saving confirmation…",
+        loading: "Saving confirmation",
         success: "Confirmed. Prior pod will retire after its 3-day window.",
         error: (err) =>
           err instanceof Error && err.message
@@ -402,7 +402,7 @@ export function HusshPodsActiveCard({
                 className="min-h-11 shrink-0"
                 data-testid="hussh-pods-confirm-retirement-trigger"
               >
-                {confirmBusy ? "Confirming…" : "Confirm new pod"}
+                {confirmBusy ? "Confirming" : "Confirm new pod"}
               </Button>
             ) : null}
           </div>
@@ -434,7 +434,7 @@ export function HusshPodsActiveCard({
                 onClick={() => void confirmNewPod()}
                 data-testid="hussh-pods-confirm-retirement-action"
               >
-                {confirmBusy ? "Saving…" : "Confirm"}
+                {confirmBusy ? "Saving" : "Confirm"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -521,7 +521,7 @@ export function HusshPodsMigrationCard({
     try {
       const request = ApiService.migrateToHostedAzure({ isEffectCurrent });
       toastHandle = morphyToast.promiseText(request, {
-        loading: "Moving your agent to Hussh Pods · Azure…",
+        loading: "Moving your agent to Hussh Pods · Azure",
         success: "Agent moved to Hussh Pods · Microsoft Azure.",
         error: (err) =>
           err instanceof Error && err.message
@@ -588,8 +588,8 @@ export function HusshPodsMigrationCard({
               <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--app-text-secondary)]">
                 Current
               </p>
-              <p className="truncate text-sm font-semibold text-foreground">{source.title}</p>
-              <p className="truncate text-xs text-[var(--app-text-secondary)]">{source.detail}</p>
+              <p className="break-words text-sm font-semibold text-foreground">{source.title}</p>
+              <p className="break-words text-xs text-[var(--app-text-secondary)]">{source.detail}</p>
             </div>
           </div>
 
@@ -619,8 +619,8 @@ export function HusshPodsMigrationCard({
               <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--app-text-secondary)]">
                 Destination
               </p>
-              <p className="truncate text-sm font-semibold text-foreground">Hussh Pods</p>
-              <p className="truncate text-xs text-[var(--app-text-secondary)]">Microsoft Azure</p>
+              <p className="break-words text-sm font-semibold text-foreground">Hussh Pods</p>
+              <p className="break-words text-xs text-[var(--app-text-secondary)]">Microsoft Azure</p>
             </div>
           </div>
         </div>
@@ -687,7 +687,7 @@ export function HusshPodsMigrationCard({
             className="min-h-11"
             data-testid="hussh-pods-migrate-trigger"
           >
-            {isJobRunning ? "Moving to Hussh Pods · Azure…" : "Move to Hussh Pods · Azure"}
+            {isJobRunning ? "Moving to Hussh Pods · Azure" : "Move to Hussh Pods · Azure"}
           </Button>
           {ownerCloudProvider(sourceTarget) === null ? null : (
             <span className="text-xs text-[var(--app-text-secondary)]">
@@ -709,7 +709,7 @@ export function HusshPodsMigrationCard({
           <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--app-border)] bg-background p-3">
             <div className="flex items-center gap-2 text-sm font-medium text-foreground">
               <PodCloudProviderMark provider={source.provider} className="h-4 w-4" />
-              <span className="truncate">{source.title}</span>
+              <span className="break-words">{source.title}</span>
             </div>
             <ArrowRight className="h-4 w-4 shrink-0 text-[var(--app-text-secondary)]" aria-hidden="true" />
             <div className="flex items-center gap-2 text-sm font-medium text-foreground">
@@ -728,7 +728,7 @@ export function HusshPodsMigrationCard({
               onClick={() => void startMigration()}
               data-testid="hussh-pods-migrate-confirm"
             >
-              {busy ? "Moving…" : "Move pod"}
+              {busy ? "Moving" : "Move pod"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -779,10 +779,10 @@ export function PooledSandboxSwitchCard({
     : `Start right away on Google Cloud with built-in AI. ${PRIVATE_SANDBOX_TRUST_NOTE}`;
   const buttonLabel = hasAssignedCloudPod
     ? busy
-      ? "Switching to Private Sandbox…"
+      ? "Switching to Private Sandbox"
       : "Switch to Private Sandbox"
     : busy
-      ? "Starting Private Sandbox…"
+      ? "Starting Private Sandbox"
       : "Start in Private Sandbox";
 
   const performSwitch = async () => {
@@ -817,8 +817,8 @@ export function PooledSandboxSwitchCard({
       });
       toastHandle = morphyToast.promiseText(request, {
         loading: hasAssignedCloudPod
-          ? "Switching to Hussh Private Sandbox…"
-          : "Starting Hussh Private Sandbox…",
+          ? "Switching to Hussh Private Sandbox"
+          : "Starting Hussh Private Sandbox",
         success: "Personal Sandbox is ready",
         error: (err) =>
           err instanceof Error && err.message
@@ -924,7 +924,7 @@ export function PooledSandboxSwitchCard({
           >
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-foreground">
-                {switchSteps[progressStep] ?? switchSteps[0]}…
+                {switchSteps[progressStep] ?? switchSteps[0]}
               </span>
               <span className="tabular-nums text-[var(--app-text-secondary)]">
                 {Math.min(100, (progressStep + 1) * 25)}%
@@ -1043,7 +1043,7 @@ export function PooledSandboxSwitchCard({
                 onClick={() => void performSwitch()}
                 data-testid="pooled-sandbox-switch-confirm"
               >
-                {busy ? "Switching…" : "Confirm switch"}
+                {busy ? "Switching" : "Confirm switch"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

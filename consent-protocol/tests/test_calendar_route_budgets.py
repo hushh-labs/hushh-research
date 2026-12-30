@@ -17,6 +17,7 @@ from api.routes.one import (
     pod_calendar_schedule,
     pod_calendar_sync,
 )
+from tests.helpers.shared_counts import SharedCounts
 
 
 def _budgets(route) -> list:
@@ -86,6 +87,7 @@ def test_every_private_agent_meeting_door_spends_before_it_reads(monkeypatch):
 
 def test_a_budget_is_per_owner_and_a_refused_sign_in_spends_nothing(monkeypatch):
     monkeypatch.setattr(limiter, "enabled", True)
+    counts = SharedCounts(monkeypatch)
     signed_in: dict[str, str | None] = {"owner": "first"}
 
     def identity() -> str:
@@ -112,3 +114,7 @@ def test_a_budget_is_per_owner_and_a_refused_sign_in_spends_nothing(monkeypatch)
     assert "no-store" in refused.headers["cache-control"]
     signed_in["owner"] = "second"
     assert client.get("/read").status_code == 200
+    # Without the count nothing runs, and nobody is told they asked too often.
+    counts.down = True
+    refused = client.get("/read")
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (503, "CALENDAR_UNAVAILABLE")

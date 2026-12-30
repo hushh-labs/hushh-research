@@ -67,7 +67,7 @@ export function SelectedContactsPill({
         className="press-scale flex h-11 max-w-full items-center gap-2 rounded-full bg-[color:var(--app-accent)] px-5 text-[15px] font-semibold text-[color:var(--app-accent-fg)] shadow-[var(--app-card-shadow-standard)] dark:shadow-none"
       >
         <UsersRound className="h-4 w-4 shrink-0" aria-hidden />
-        <span className="truncate">{peoplePillLabel(count)}</span>
+        <span className="whitespace-nowrap">{peoplePillLabel(count)}</span>
       </button>
     </div>
   );
@@ -156,12 +156,12 @@ export function SelectedContactsSheet({
                     />
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-start gap-1.5">
-                        <span data-location-type-role="row-title" className="min-w-0 truncate text-[17px] font-normal leading-[22px] text-foreground">
+                        <span data-location-type-role="row-title" className="min-w-0 break-words text-[17px] font-normal leading-[22px] text-foreground">
                           {label}
                         </span>
                       </span>
                       {subtitle ? (
-                        <span data-location-type-role="row-description" className="mt-0.5 block truncate text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+                        <span data-location-type-role="row-description" className="mt-0.5 block break-words text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
                           {subtitle}
                         </span>
                       ) : null}

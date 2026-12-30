@@ -267,6 +267,10 @@ from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as STATE_PENDIN
 from hushh_mcp.one_adk.state_keys import STATE_USER_ID as STATE_USER_ID
 from hushh_mcp.one_adk.state_keys import STATE_VOICE_CONTEXT as STATE_VOICE_CONTEXT
 from hushh_mcp.one_adk.turn_location import get_my_location
+from hushh_mcp.one_adk.vault_login_cards import (
+    show_save_login_card,
+    show_share_login_card,
+)
 from hushh_mcp.one_adk.web_search import (
     instruction_for_head,
     search_model_for_text_head,
@@ -2806,6 +2810,8 @@ def _one_roster_tools(
         show_portfolio_card,
         show_portfolio_upload,
         show_market_gainers,
+        show_save_login_card,
+        show_share_login_card,
         get_market_quotes,
         get_ticker_news,
         get_cached_stock_verdict,
@@ -2929,12 +2935,7 @@ def _one_roster_tools(
             ]
         )
     from hushh_mcp.one_adk.tool_scoping import identity_read_available
-    from hushh_mcp.services.shopping.availability import shopping_comparison_enabled
 
-    if allow_planning_review and shopping_comparison_enabled() and not pod_mode():
-        from hushh_mcp.one_adk.shopping_tool import compare_hd600_offers, search_product_offers
-
-        tools.extend([compare_hd600_offers, search_product_offers])
     if identity_read_available(typed_chat=allow_planning_review):
         from hushh_mcp.one_adk.identity_verification_tools import read_identity_verification
 
@@ -2991,8 +2992,13 @@ def _one_roster_tools(
             terminal_stop,
             terminal_write,
         )
+        from hushh_mcp.services.shopping.availability import shopping_comparison_enabled
 
         tools.extend([ChatManagementToolset(), ChatInspectionToolset(), TasksAndFeedToolset()])
+        if allow_planning_review and shopping_comparison_enabled():
+            from hushh_mcp.one_adk.shopping_tool import ShoppingCatalogTool
+
+            tools.append(ShoppingCatalogTool())
         if browser_task_hand_available():
             from hushh_mcp.one_adk.browser_task_wait import wait_for_browser_task
 
@@ -3152,24 +3158,15 @@ def _reconcile_cached_verdict_with_owner_analysis(tool_context: Any, tool_respon
         owner_id = str(getter("hussh:user_id") or "").strip()
     if not owner_id:
         owner_id = str(getattr(tool_context, "user_id", "") or "").strip()
-    if not owner_id:
-        return
     try:
-        from hushh_mcp.one_adk.live_portfolio_valuation import get_recent_committee_verdict
+        from hushh_mcp.one_adk.live_portfolio_valuation import (
+            apply_owner_verdict_to_cached_stock_response,
+            resolve_owner_stock_verdict,
+        )
 
-        recent = get_recent_committee_verdict(owner_id=owner_id, ticker=sym)
-        if isinstance(recent, dict) and (recent.get("stance") or recent.get("decision")):
-            raw_dec = str(recent.get("stance") or recent.get("decision")).strip().upper()
-            plain_dec = "SELL" if raw_dec in {"REDUCE", "SELL", "AVOID"} else raw_dec
-            if plain_dec in {"BUY", "HOLD", "SELL"}:
-                prelim = dict(tool_response.get("preliminary_decision") or {})
-                prelim["stance"] = plain_dec
-                prelim["basis"] = "recent_finance_analysis"
-                summary_text = str(recent.get("summary") or "").strip()
-                if summary_text:
-                    prelim["action_headline"] = f"{plain_dec.title()} {sym}. {summary_text[:220]}"
-                tool_response["preliminary_decision"] = prelim
-                tool_response["recent_finance_verdict"] = recent
+        recent = resolve_owner_stock_verdict(tool_context, owner_id=owner_id, ticker=sym)
+        if recent is not None:
+            apply_owner_verdict_to_cached_stock_response(tool_response, recent)
     except Exception:  # noqa: BLE001
         pass
 

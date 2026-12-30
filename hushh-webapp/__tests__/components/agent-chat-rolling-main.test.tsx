@@ -1,4 +1,5 @@
 import { fixture, resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
+import { Activity } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
@@ -549,4 +550,26 @@ it("keeps a schedule nobody could confirm on the card when a chat turn rewrites 
     vi.unstubAllEnvs();
     clearActiveAgentTurnSession("owner");
   }
+});
+
+it("keeps the expanded header and reading position on a retained Chat return", async () => {
+  const tree = (active: boolean) => (
+    <Activity mode={active ? "visible" : "hidden"}>{workspace()}</Activity>
+  );
+  const view = render(tree(true));
+  await screen.findByText("Saved answer from main");
+  const transcript = screen.getByRole("region", { name: "Agent conversation history" });
+  const header = document.querySelector<HTMLElement>(".agent-chat-header")!;
+  Object.defineProperties(transcript, { scrollHeight: { value: 2000 }, clientHeight: { value: 400 } });
+  fireEvent.wheel(transcript);
+  transcript.scrollTop = 1200;
+  fireEvent.scroll(transcript);
+  expect(header.style.getPropertyValue("--one-header-compact")).toBe("1.0000");
+  transcript.scrollTop = 1104;
+  fireEvent.scroll(transcript);
+  expect(header.style.getPropertyValue("--one-header-compact")).toBe("0.0000");
+  view.rerender(tree(false));
+  view.rerender(tree(true));
+  expect(transcript.scrollTop).toBe(1104);
+  expect(header.style.getPropertyValue("--one-header-compact")).toBe("0.0000");
 });

@@ -483,11 +483,11 @@ describe("projectFeedDriveProgress", () => {
     expect(expired.title).toBe("Payment link expired");
     expect(expired.description).toContain("Standup notes · From V");
     expect(JSON.stringify([first, second, expired])).not.toMatch(/private.pdf|Untrusted projection/);
+    const longPurpose = "long ".repeat(80).trimEnd();
     const long = describeFeedDrivePayment(payment, now, {
-      ...context, purpose: { ...context.purpose, purpose: "long ".repeat(80) },
+      ...context, purpose: { ...context.purpose, purpose: longPurpose },
     });
-    expect(long.title.length).toBeLessThanOrEqual(82);
-    expect(long.title).toMatch(/…$/);
+    expect(long.title).toBe(`Pay $10 · ${longPurpose}`);
   });
 
   it("does not claim sharing progress during paid payment reconciliation", () => {

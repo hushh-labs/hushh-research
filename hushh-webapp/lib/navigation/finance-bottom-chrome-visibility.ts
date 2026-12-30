@@ -111,6 +111,9 @@ const markUserScrollInput = (event: Event) => {
   }
   // An immediate drag can beat the queued navigation rebind.
   if (scrollRootRefreshFrame !== null) attachScrollListener();
+  // A restored pane can still change its offset after the listener moves.
+  // Read the baseline once, just before the first real drag can move it.
+  if (!state.initialized && activeScrollTarget) onScroll(readActiveScrollY());
   lastUserScrollInputAt = performance.now();
 };
 
@@ -131,6 +134,11 @@ export function onContentScroll(y: number, maxScrollY?: number): void {
     return;
   }
   onScroll(clampedY, maxScrollY);
+}
+
+/** Rows above changed height: the next gesture measures from here, and nothing moves now. */
+export function followKaiBottomChromeLayoutShift(y: number, maxScrollY?: number): void {
+  if (state.initialized) state.lastY = clampScrollToBounds(y, maxScrollY);
 }
 
 const handleScroll = () => {
@@ -360,7 +368,6 @@ function attachScrollListener() {
   if (scrollRootObserver) observeScrollRoot();
 
   resetKaiBottomChromeVisibility();
-  onScroll(readActiveScrollY());
 }
 
 function scheduleScrollTargetRefresh() {
@@ -466,7 +473,7 @@ export function revealKaiBottomChromeForNavigation(): void {
     return;
   }
   if (scrollListenerAttached && resolveScrollTarget() !== activeScrollTarget) {
-    // Rebinding resets the state and re-seeds it from the new root.
+    // Rebinding reveals the bar. The next input seeds the new root.
     attachScrollListener();
     return;
   }

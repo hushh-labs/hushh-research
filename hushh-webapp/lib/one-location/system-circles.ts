@@ -76,7 +76,17 @@ export function systemCircleDetails(circle: SmsCircleIdentity, memberCount: numb
   const purpose = sms
     ? (owner ? "Save My Soul emergency alerts" : "Save My Soul emergency contacts for the owner")
     : (owner ? "People you choose" : "People the owner chose");
+  const summary = sms
+    ? (owner
+        ? "Add emergency contacts here to alert them with your live location during a Save My Soul emergency."
+        : "You can receive Save My Soul emergency alerts from the owner here.")
+    : `${purpose}. Joining doesn’t share live location.`;
   const roster = sms && owner
     ? `${members} · ${contacts} ${contacts === 1 ? "contact" : "contacts"}` : members;
-  return { purpose, roster, description: `${purpose} · ${roster}. Joining doesn’t share live location.` };
+  return {
+    purpose,
+    roster,
+    summary,
+    description: sms ? `${summary} · ${roster}.` : `${purpose} · ${roster}. Joining doesn’t share live location.`,
+  };
 }

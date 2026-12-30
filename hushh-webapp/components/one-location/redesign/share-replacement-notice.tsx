@@ -114,11 +114,11 @@ export function ShareReplacementNotice({
           {rows.map((row) => (
             <li
               key={row.recipientUserId}
-              className={`${MUTED_TEXT} flex items-baseline justify-between gap-3 text-[13px]`}
+              className={`${MUTED_TEXT} flex flex-wrap items-baseline justify-between gap-x-3 text-[13px]`}
               data-testid="one-location-share-replacement-row"
             >
-              <span className="min-w-0 flex-1 truncate">{row.label}</span>
-              <span className="shrink-0 tabular-nums">{row.remainingLabel}</span>
+              <span className="min-w-0 flex-[1_1_7rem] break-words">{row.label}</span>
+              <span className="ms-auto shrink-0 whitespace-nowrap tabular-nums">{row.remainingLabel}</span>
             </li>
           ))}
         </ul>
@@ -175,15 +175,16 @@ export function ShareReplacementConfirmDialog({
             {rows.map((row) => (
               <li
                 key={row.recipientUserId}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 text-[13px]"
+                className="flex flex-wrap items-baseline gap-x-3 text-[13px]"
               >
-                <span className="min-w-0 text-left font-medium [overflow-wrap:anywhere]">
+                <span className="min-w-0 flex-[1_1_7rem] break-words text-left font-medium">
                   {row.label}
                 </span>
                 <span
-                  className={`${MUTED_TEXT} shrink-0 whitespace-nowrap text-right tabular-nums`}
+                  className={`${MUTED_TEXT} ms-auto flex max-w-full flex-wrap justify-end gap-x-1 text-right tabular-nums`}
                 >
-                  {row.remainingLabel} → {newDurationLabel}
+                  <span className="whitespace-nowrap">{row.remainingLabel}</span>
+                  <span className="whitespace-nowrap">→ {newDurationLabel}</span>
                 </span>
               </li>
             ))}

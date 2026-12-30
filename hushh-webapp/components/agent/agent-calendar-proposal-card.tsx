@@ -371,7 +371,7 @@ export function AgentCalendarProposalCard({
             className="h-auto min-h-9 w-full justify-center px-3.5 py-1.5"
             onClick={onConfirm}
           >
-            {busy ? "Working…" : confirmLabel}
+            {busy ? "Working" : confirmLabel}
           </Button>
         </div>
       </div>

@@ -386,7 +386,7 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
         ))}
       </div>
     ) : null}
-    {busy && !result ? <p data-connect-role="description" role="status" className="py-3 text-[12px] text-muted-foreground">Loading connections…</p> : null}
+    {busy && !result ? <p data-connect-role="description" role="status" className="py-3 text-[12px] text-muted-foreground">Loading connections</p> : null}
     {error ? <div role="alert" className="space-y-2"><p data-connect-role="description">{error}</p><button data-connect-role="action" type="button" className="min-h-11 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-4 text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)]" onClick={() => setRetry(value => value + 1)}>Try again</button></div> : null}
     {people.length ? <ul className="divide-y rounded-xl border bg-card" aria-busy={busy} aria-label={extended ? "Extended network people" : undefined}>
       {people.map(person => <NetworkPersonRow key={person.publicPersonRef} person={person}

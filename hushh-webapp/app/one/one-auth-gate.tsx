@@ -97,11 +97,11 @@ function SignedInGate({ children }: { children: ReactNode }) {
   }, [loading, router, user]);
 
   if (loading) {
-    return <HushhLoader stage="session" label="Checking session..." />;
+    return <HushhLoader stage="session" label="Checking session" />;
   }
   if (!user) {
     return (
-      <HushhLoader stage="redirect" label="Redirecting to login..." holdThroughNavigation />
+      <HushhLoader stage="redirect" label="Redirecting to login" holdThroughNavigation />
     );
   }
   return <>{children}</>;

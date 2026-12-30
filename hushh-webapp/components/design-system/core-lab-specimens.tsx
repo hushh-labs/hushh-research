@@ -326,12 +326,12 @@ export function CoreLabSpecimens({
                   KT
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-one-title text-foreground">
+                  <p className="break-words text-one-title text-foreground">
                     Kushal Trivedi
                   </p>
                   <div className="mt-0.5 flex items-center gap-1.5 text-one-caption text-[color:var(--app-secondary-label)]">
                     <EmailIdentityMark email="kushaltrivedi1711@gmail.com" providerId="google.com" size={14} />
-                    <span className="truncate">kushaltrivedi1711@gmail.com</span>
+                    <span className="break-words">kushaltrivedi1711@gmail.com</span>
                   </div>
                 </div>
               </div>
@@ -448,10 +448,10 @@ export function CoreLabSpecimens({
                         <IconComp className="size-[18px]" aria-hidden="true" />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-one-label text-foreground">
+                        <span className="block break-words text-one-label text-foreground">
                           {item.label}
                         </span>
-                        <span className="block truncate text-one-caption text-[color:var(--app-secondary-label)]">
+                        <span className="block break-words text-one-caption text-[color:var(--app-secondary-label)]">
                           {item.sub}
                         </span>
                       </span>
@@ -616,7 +616,7 @@ export function CoreLabSpecimens({
               <Input
                 value={connectQuery}
                 onChange={(event) => setConnectQuery(event.target.value)}
-                placeholder="Search people by name or handle..."
+                placeholder="Search people by name or handle"
                 className="h-10 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-9 text-one-body shadow-none focus-visible:border-[color:var(--app-accent)]/60"
               />
             </div>
@@ -630,8 +630,8 @@ export function CoreLabSpecimens({
                 className="relative flex w-full items-center justify-between gap-3 overflow-hidden py-3 text-left transition-colors hover:bg-foreground/[0.03] active:duration-0"
               >
                 <div className="min-w-0">
-                  <p className="truncate text-one-label text-foreground">{person.name}</p>
-                  <p className="truncate text-one-caption text-[color:var(--app-secondary-label)]">
+                  <p className="break-words text-one-label text-foreground">{person.name}</p>
+                  <p className="break-words text-one-caption text-[color:var(--app-secondary-label)]">
                     {person.handle} · {person.detail}
                   </p>
                 </div>
@@ -694,7 +694,7 @@ export function CoreLabSpecimens({
               )}
             </span>
             <p className="min-w-0 flex-1 text-one-body text-[color:var(--app-label)]">
-              {ribbonRetrying ? "Reconnecting notifications…" : "Notifications need to reconnect."}
+              {ribbonRetrying ? "Reconnecting notifications" : "Notifications need to reconnect."}
             </p>
             <button
               type="button"
@@ -702,7 +702,7 @@ export function CoreLabSpecimens({
               onClick={() => setRibbonRetrying(true)}
               className="h-7 min-w-[64px] shrink-0 rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3 text-one-action text-[color:var(--app-accent)] disabled:opacity-60"
             >
-              {ribbonRetrying ? "Retrying…" : "Retry"}
+              {ribbonRetrying ? "Retrying" : "Retry"}
             </button>
           </div>
 
@@ -718,7 +718,7 @@ export function CoreLabSpecimens({
                 >
                   <Plus className="size-5" aria-hidden="true" />
                 </ShellActionSurface>
-                <span className="min-w-0 flex-1 truncate text-one-body text-muted-foreground/75">
+                <span className="min-w-0 flex-1 break-words text-one-body text-muted-foreground/75">
                   Message One
                 </span>
                 <ShellActionSurface
@@ -735,7 +735,7 @@ export function CoreLabSpecimens({
                 <span className="flex size-[42px] shrink-0 items-center justify-center rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] text-[color:var(--app-secondary-label)]">
                   <Keyboard className="size-4" aria-hidden="true" />
                 </span>
-                <span className="min-w-0 flex-1 truncate px-1 text-one-body text-[color:var(--app-secondary-label)]">
+                <span className="min-w-0 flex-1 break-words px-1 text-one-body text-[color:var(--app-secondary-label)]">
                   Talk to One
                 </span>
                 <span className="flex size-[42px] shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]">
@@ -871,7 +871,7 @@ export function CoreLabSpecimens({
       >
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5">
-            <OneThinkingIndicator phase="thinking" label="Thinking through your private context…" />
+            <OneThinkingIndicator phase="thinking" label="Thinking through your private context" />
             <div className="flex flex-wrap items-center gap-2">
               <Button size="compact" variant="danger">Deny</Button>
               <Button size="compact" variant="success">Allow</Button>

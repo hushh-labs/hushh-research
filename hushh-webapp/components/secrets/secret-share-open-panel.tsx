@@ -176,7 +176,7 @@ export function SecretShareOpenPanel({ shareId }: { shareId: string }) {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedKey(key);
-      morphyToast.info("Copied to clipboard.");
+      morphyToast.success("Copied.");
       const token = await resolveAuthToken();
       await InformationExchangeService.accessSecretShare(shareId, "copied", token).catch(
         () => undefined,
@@ -270,7 +270,7 @@ export function SecretShareOpenPanel({ shareId }: { shareId: string }) {
             disabled={busy || hasKey !== true}
             onClick={() => void handleReveal()}
           >
-            {busy ? "Decrypting…" : "Reveal shared secret"}
+            {busy ? "Decrypting" : "Reveal shared secret"}
           </Button>
         </div>
       )}

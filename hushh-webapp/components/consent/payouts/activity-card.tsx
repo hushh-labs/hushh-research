@@ -69,7 +69,7 @@ export function PayoutActivityCard({ freshness, limit: requested = 5, onAction }
       <SettingsGroup title="Activity" density="compact" description={freshness}
         titleAction={<PayoutActivityFilterMenu value={filter} onValueChange={setFilter}
           testActivity={testActivity} onTestActivityChange={setTestActivity} />}>
-        {activity.loading ? <HelperText role="status" className="p-4">Loading activity…</HelperText> : null}
+        {activity.loading ? <HelperText role="status" className="p-4">Loading activity</HelperText> : null}
         {!activity.initialized && activity.failed ? (
           <SettingsRow title="Couldn't load activity" description={native ? "Update the app." : undefined}
             onClick={native ? undefined : outdated ? reloadWindow : activity.retry}

@@ -803,7 +803,9 @@ export function KaiMarketPreviewView() {
     loadInsights,
   } = useKaiMarketHome();
   const { userId } = useAuth();
-  const [selectedMover, setSelectedMover] = useState<MarketMoverSelection | null>(null);
+  // Mount on first selection. After dismissal keep the sheet for its exit
+  // animation, but stop its owner-scoped reads while there is no selection.
+  const [selectedMover, setSelectedMover] = useState<MarketMoverSelection | null>();
   const [moverMode, setMoverMode] = useState<MoverViewMode>("directional");
   const [moversExpanded, setMoversExpanded] = useState(false);
   const toggleMoversExpanded = () => setMoversExpanded(value => !value);
@@ -822,8 +824,16 @@ export function KaiMarketPreviewView() {
   const displayLoading = inIndia ? indiaHome.loading : usingLocalPreviewFallback ? false : loading;
   const displayRefreshing = inIndia ? indiaHome.refreshing : usingLocalPreviewFallback ? false : refreshing;
   const displayError = inIndia ? indiaHome.error : usingLocalPreviewFallback ? null : error;
-  const reloadMarket = () =>
-    inIndia ? void indiaHome.refresh({ force: true }) : void loadInsights({ manual: true });
+  // The button spins for the person's own tap. A refresh nobody asked for uses the line at the top.
+  const [asked, setAsked] = useState(false);
+  useEffect(() => { if (!displayRefreshing) setAsked(false); }, [displayRefreshing]);
+  const askedRefresh = asked && displayRefreshing;
+  const reloadMarket = () => {
+    setAsked(true);
+    if (displayRefreshing) return;
+    if (inIndia) void indiaHome.refresh({ force: true });
+    else void loadInsights({ manual: true });
+  };
   const [selectedOverviewMetricId, setSelectedOverviewMetricId] = useState<
     string | null
   >(null);
@@ -1226,8 +1236,8 @@ export function KaiMarketPreviewView() {
                 <SegmentedTabs value={marketRegion} onValueChange={(value) => chooseMarket(value === "IN" ? "IN" : "US")}
                   ariaLabel="Market" variant="filter" className="w-auto"
                   options={[{ value: "US", label: "US" }, { value: "IN", label: "India" }]} />
-                <ShellActionSurface aria-label="Refresh market home" disabled={displayRefreshing} onClick={reloadMarket} className="h-9 w-9">
-                  {displayRefreshing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
+                <ShellActionSurface aria-label="Refresh market home" disabled={askedRefresh} onClick={reloadMarket} className="h-9 w-9">
+                  {askedRefresh ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
                 </ShellActionSurface>
               </div>
             </div>
@@ -1281,8 +1291,8 @@ export function KaiMarketPreviewView() {
               <div className="flex items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] bg-[color:var(--one-card)] p-3 text-left text-[12px] text-[color:var(--one-fg2)] shadow-[var(--app-card-shadow-standard)]">
                 <span className="flex min-w-0 items-center gap-2">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[color:var(--one-down)]" />
-                  <span className="truncate">
-                    Showing saved data. Couldn&apos;t refresh just now.
+                  <span className="break-words">
+                    Refresh failed. Showing saved data.
                   </span>
                 </span>
                 <Button
@@ -1352,33 +1362,35 @@ export function KaiMarketPreviewView() {
           if (!open) setSelectedOverviewMetricId(null);
         }}
       />
-      <MarketMoverDetailSurface
-        selection={selectedMover}
-        historyLoader={selectedMover?.market === marketRegion ? historyLoader : undefined}
-        userId={userId}
-        onClose={() => setSelectedMover(null)}
-        footer={
-          selectedMover?.market === "US" ? (
-            <Button
-              size="standard"
-              onClick={() => {
-                const symbol = selectedMover.row.symbol;
-                setSelectedMover(null);
-                openOneMarketHref(buildKaiMarketRoute("analysis", { ticker: symbol }));
-              }}
-            >
-              Analyze {selectedMover.row.symbol}
-            </Button>
-          ) : undefined
-        }
-      />
+      {selectedMover !== undefined ? (
+        <MarketMoverDetailSurface
+          selection={selectedMover}
+          historyLoader={selectedMover?.market === marketRegion ? historyLoader : undefined}
+          userId={selectedMover ? userId : null}
+          onClose={() => setSelectedMover(null)}
+          footer={
+            selectedMover?.market === "US" ? (
+              <Button
+                size="standard"
+                onClick={() => {
+                  const symbol = selectedMover.row.symbol;
+                  setSelectedMover(null);
+                  openOneMarketHref(buildKaiMarketRoute("analysis", { ticker: symbol }));
+                }}
+              >
+                Analyze {selectedMover.row.symbol}
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : null}
     </div>
   );
   if (!nativeActive) return content;
   const sections: NativeWorkspaceSurfaceSection[] = [{ key: "market-controls", title: inIndia ? "India markets" : "US markets", rows: [
     { key: "market-region", label: "Market region", choiceStyle: "segmented", choices: (["US", "IN"] as const).map(region => ({ key: region, label: region === "US" ? "US" : "India", selected: marketRegion === region, run: () => chooseMarket(region) })) },
     ...(marketStatus ? [{ key: "status", label: marketStatus.label }] : []),
-    { key: "refresh", label: "Refresh market home", enabled: !displayRefreshing, pending: displayRefreshing, run: reloadMarket },
+    { key: "refresh", label: "Refresh market home", enabled: !askedRefresh, pending: askedRefresh, run: reloadMarket },
   ] }];
   for (let index = 0; index < indexStripItems.length; index += 2) sections.push({ key: `indices:${index}`, ...(index === 0 ? { title: "Index levels in points" } : {}), layout: "tiles", rows: indexStripItems.slice(index, index + 2).map(metric => ({
     key: `index:${metric.id || metric.label}`, label: metric.label,

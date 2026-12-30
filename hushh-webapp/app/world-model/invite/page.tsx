@@ -35,7 +35,7 @@ export default function WorldModelInvitePage() {
   const [token, setToken] = useState<string | null>(null);
   const [accountSwitchHandoff, setAccountSwitchHandoff] = useState<string | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [message, setMessage] = useState("Checking your invitation…");
+  const [message, setMessage] = useState("Checking your invitation");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     continuation.current += 1;
@@ -87,7 +87,7 @@ export default function WorldModelInvitePage() {
       );
       return;
     }
-    setMessage("Checking your invitation…");
+    setMessage("Checking your invitation");
     void WorldModelInvitationsService.preview(token)
       .then((value) => {
         if (active) {

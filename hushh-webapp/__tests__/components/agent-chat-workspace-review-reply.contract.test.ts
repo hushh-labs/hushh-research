@@ -67,7 +67,9 @@ describe("typed reply to a connector review card", () => {
 
     const turn = source.slice(source.indexOf("const runAgentTurn = async ("), source.indexOf("runAgentTurnRef.current = runAgentTurn"));
     expect(turn).toContain("interceptBareReviewReply(text)");
-    expect(turn.indexOf("interceptBareReviewReply(text)")).toBeLessThan(turn.indexOf("setPendingMcpReviews([])"));
+    const reset = turn.indexOf("setPendingMcpReviews(");
+    expect(turn.slice(reset)).toMatch(/^setPendingMcpReviews\(current => current.length \? \[\] : current\)/);
+    expect(turn.indexOf("interceptBareReviewReply(text)")).toBeLessThan(reset);
   });
 
   it("only points at the card and never approves or declines", () => {
@@ -159,8 +161,8 @@ describe("completion signals", () => {
     expect(unknown).toBeGreaterThan(status.indexOf("if (isChatLoading || isStreaming)"));
     expect(unknown).toBeGreaterThan(status.indexOf("if (activeActionRun)"));
     expect(unknown).toBeGreaterThan(status.indexOf("if (agentFault)"));
-    expect(unknown).toBeLessThan(status.indexOf('return "Ready"'));
-    expect(source).toContain("livePresence: chatWake.livePresence,\n    isStreaming,");
+    expect(unknown).toBeLessThan(status.indexOf('return refreshLine ?? "Ready"'));
+    expect(source).toMatch(/livePresence: chatWake\.livePresence,\n\s+isStreaming,/);
   });
 });
 

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -379,5 +379,86 @@ test.describe("connect sticky header", () => {
         });
       }
     });
+  }
+
+  for (const width of [390, 1280] as const) {
+    for (const dark of [false, true] as const) {
+      test(`Connect tabs sit 10px above page body with no page-wide :has rules at ${width}px ${dark ? "dark" : "light"}`, async ({
+        page,
+      }) => {
+        const css = await buildStylesheet([
+          "flex",
+          "flex-col",
+          "gap-2.5",
+          "pt-1",
+          "w-full",
+        ]);
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "connect-filter-gap-"));
+        fs.writeFileSync(path.join(dir, "fixture.css"), css);
+        fs.writeFileSync(
+          path.join(dir, "fixture.html"),
+          `<!doctype html><html class="${dark ? "dark" : ""}" data-ambient-chrome-primed="true" data-top-shell-has-extension="true"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${productFontStyle()}
+            body { margin: 0; }
+            .pill-hit {
+              box-sizing: border-box;
+              display: inline-flex;
+              align-items: center;
+              min-height: 44px;
+              height: 44px;
+              padding: 0 12px;
+              border-inline-width: 0;
+              border-block: 4px solid transparent;
+              background-clip: padding-box;
+              background-color: #ffffff;
+            }
+          </style><link rel="stylesheet" href="fixture.css"></head><body>
+            <div data-app-shell-root="true" style="--top-inset:0px;--top-systembar-row-gap:4px;--top-bar-h:56px;--top-tabs-total:0px;--top-fade-active:22px;--top-shell-reserved-height:60px;--app-top-content-offset:92px;">
+              <div data-app-top-bar style="position:fixed;inset-inline:0;top:0;z-index:50;height:var(--top-shell-reserved-height);">
+                <div data-testid="top-bar-route-extension" style="position:absolute;inset-inline:0;top:var(--top-shell-reserved-height);">
+                  <div data-top-bar-extension-content="true" class="pt-1 w-full">
+                    <div data-testid="connect-sticky-header" class="flex w-full flex-col gap-2.5">
+                      <div style="height:36px;"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div data-app-scroll-root="true" style="position:fixed;inset:0;overflow-y:auto;">
+                <div data-app-shell-top-spacer="true" aria-hidden></div>
+                <main data-connect-page="" data-route-body>
+                  <button type="button" data-people-trigger class="pill-hit">People</button>
+                </main>
+              </div>
+            </div>
+          </body></html>`,
+        );
+
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto(`file://${path.join(dir, "fixture.html")}`);
+        await awaitProductFont(page);
+
+        await page.evaluate(() => {
+          const ext = document.querySelector<HTMLElement>(
+            '[data-testid="top-bar-route-extension"]',
+          )!;
+          const h = Math.ceil(ext.getBoundingClientRect().height);
+          document.documentElement.style.setProperty(
+            "--top-shell-extension-h",
+            `${h}px`,
+          );
+        });
+
+        const metrics = await page.evaluate(() => {
+          const ext = document
+            .querySelector<HTMLElement>('[data-testid="top-bar-route-extension"]')!
+            .getBoundingClientRect();
+          const body = document
+            .querySelector<HTMLElement>("[data-route-body]")!
+            .getBoundingClientRect();
+          return { spacerGap: body.top - ext.bottom };
+        });
+
+        expect(Math.abs(metrics.spacerGap - 10)).toBeLessThanOrEqual(SLACK_PX);
+      });
+    }
   }
 });

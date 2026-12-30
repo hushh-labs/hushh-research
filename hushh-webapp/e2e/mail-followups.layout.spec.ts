@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 import { buildMailWorkspaceFixture } from "./fixtures/build-mail-workspace";
 
 let fixture: Awaited<ReturnType<typeof buildMailWorkspaceFixture>>;
@@ -201,7 +201,7 @@ for (const width of [360, 390, 768, 1280]) {
   }
 }
 
-// Send is immediate: no scheduled delay, a visible "Sending…", and one send even when clicked twice.
+// Send is immediate: no scheduled delay, a visible "Sending", and one send even when clicked twice.
 for (const width of [393, 1280]) {
   test(`Smart Reply fills an editable draft and Send sends once at ${width}px`, async ({ page }, info) => {
     await open(page, width, "board", 'data-smart="1" data-send-ms="1500"');

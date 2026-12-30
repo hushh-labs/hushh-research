@@ -370,7 +370,6 @@ export function InviteToCircleFlow({
           vaultOwnerToken,
           inviteId: invite.id,
         });
-        morphyToast.success("Invite cancelled.");
         await load();
       } catch (caught) {
         morphyToast.error(
@@ -428,7 +427,7 @@ export function InviteToCircleFlow({
             className="h-4 w-4 animate-spin motion-reduce:animate-none"
             aria-hidden
           />
-          <span className={MUTED_TEXT}>Loading…</span>
+          <span className={MUTED_TEXT}>Loading</span>
         </div>
       ) : null}
 
@@ -504,7 +503,7 @@ export function InviteToCircleFlow({
                           size="compact"
                           className="!size-8"
                         />
-                        <span className="ui-text-row-label-emphasized min-w-0 flex-1 truncate">
+                        <span className="ui-text-row-label-emphasized min-w-0 flex-1 break-words">
                           {connection.displayName}
                         </span>
                       </label>
@@ -524,7 +523,7 @@ export function InviteToCircleFlow({
               <div className="flex flex-wrap gap-x-3 gap-y-1">
                 <dt className={cn(MUTED_TEXT, "w-20 shrink-0")}>Circle</dt>
                 <dd
-                  className="ui-text-row-label-emphasized"
+                  className="ui-text-row-label-emphasized break-words"
                   data-testid="invite-review-circle"
                 >
                   {circleName}
@@ -613,7 +612,7 @@ export function InviteToCircleFlow({
                       imageUrl={invite.inviteePhotoUrl}
                       size={32}
                     />
-                    <span className="ui-text-row-label-emphasized min-w-0 flex-1 truncate">
+                    <span className="ui-text-row-label-emphasized min-w-0 flex-1 break-words">
                       {invite.inviteeDisplayName ?? "Someone"}
                     </span>
                     <StatusPill tone={inviteStatusTone(invite.status)}>
@@ -628,7 +627,7 @@ export function InviteToCircleFlow({
                         disabled={cancellingId === invite.id}
                         onClick={() => void cancelInvite(invite)}
                       >
-                        {cancellingId === invite.id ? "Cancelling…" : "Cancel"}
+                        {cancellingId === invite.id ? "Cancelling" : "Cancel"}
                       </Button>
                     ) : null}
                   </li>

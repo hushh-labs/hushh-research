@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useSyncExternalStore,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -70,9 +71,13 @@ const EXTENSION_HEIGHT_VAR = "--top-shell-extension-h";
 type ExtensionOwnerEntry = {
   id: string;
   width: TopBarRouteExtensionWidth;
+  /** Last measured height, kept by the owner so a return visit lays out once. */
+  measured: { current: number };
 };
 
 let hostElement: HTMLDivElement | null = null;
+let publishedHeightPx = 0;
+let tabsOpen = false;
 const ownerStack: ExtensionOwnerEntry[] = [];
 const listeners = new Set<() => void>();
 
@@ -95,10 +100,6 @@ function getActiveOwnerEntry(): ExtensionOwnerEntry | null {
   return ownerStack.length > 0 ? ownerStack[ownerStack.length - 1] ?? null : null;
 }
 
-function getActiveOwnerSnapshot() {
-  return getActiveOwnerEntry()?.id ?? null;
-}
-
 function getActiveExtensionWidthSnapshot(): TopBarRouteExtensionWidth | null {
   return getActiveOwnerEntry()?.width ?? null;
 }
@@ -118,13 +119,15 @@ export function useActiveTopBarRouteExtensionWidth(): TopBarRouteExtensionWidth 
 function registerHost(element: HTMLDivElement | null) {
   if (hostElement === element) return;
   hostElement = element;
-  if (!element && typeof document !== "undefined") {
-    publishExtensionHeight(0);
-  }
+  if (!element) publishNoHeader();
   notify();
 }
 
-function claimOwner(ownerId: string, width: TopBarRouteExtensionWidth) {
+function claimOwner(
+  ownerId: string,
+  width: TopBarRouteExtensionWidth,
+  measured: { current: number },
+) {
   const existing = ownerStack.findIndex((entry) => entry.id === ownerId);
   if (existing !== -1) {
     const current = ownerStack[existing]!;
@@ -133,7 +136,9 @@ function claimOwner(ownerId: string, width: TopBarRouteExtensionWidth) {
     }
     ownerStack.splice(existing, 1);
   }
-  ownerStack.push({ id: ownerId, width });
+  ownerStack.push({ id: ownerId, width, measured });
+  // Written before anything measures the page, so the reveal lays out once.
+  if (measured.current > 0 && hostElement) publishExtensionHeight(measured.current);
   notify();
 }
 
@@ -144,14 +149,45 @@ function releaseOwner(ownerId: string) {
   notify();
 }
 
-function publishExtensionHeight(heightPx: number) {
+/**
+ * Gives the open tab the height of its header once a commit is done, which is
+ * still before paint. Inside the commit that swaps tabs the answer is not known:
+ * the tab that leaves is not marked hidden yet, and the one that opens has not
+ * claimed its header. A 0 written to either restyles and lays out all of it,
+ * and once more when the real height follows.
+ */
+export function settleOpenTabHeight() {
+  if (typeof document === "undefined") return;
+  queueMicrotask(() => {
+    if (!holdOpenTabHeight()) holdExtensionHeight(document.documentElement);
+  });
+}
+
+function publishNoHeader() {
+  publishExtensionHeight(0, false);
+  settleOpenTabHeight();
+}
+
+function holdOpenTabHeight() {
+  const pane = document.querySelector<HTMLElement>("[data-retained-tab-pane]:not([hidden])");
+  if (pane) holdExtensionHeight(pane);
+  return pane;
+}
+
+function publishExtensionHeight(heightPx: number, toOpenTab = true) {
   if (typeof document === "undefined") return;
   const rounded = Math.max(0, Math.ceil(heightPx));
   const root = document.documentElement;
-  const value = String(rounded) + "px";
-  if (root.style.getPropertyValue(EXTENSION_HEIGHT_VAR) !== value) {
-    root.style.setProperty(EXTENSION_HEIGHT_VAR, value);
-  }
+  const changed = publishedHeightPx !== rounded;
+  publishedHeightPx = rounded;
+  const owner = getActiveOwnerEntry();
+  if (owner && rounded > 0) owner.measured.current = rounded;
+  const shell = hostElement?.closest<HTMLElement>('[data-testid="app-top-shell-layout"]');
+  if (shell) holdExtensionHeight(shell);
+  const pane = toOpenTab ? holdOpenTabHeight() : null;
+  if ((toOpenTab && !pane) || !tabsOpen) holdExtensionHeight(root);
+  // Notices sit outside both, so they read the height themselves.
+  if (changed) notify();
   if (rounded > 0) {
     if (root.dataset.topShellHasExtension !== "true") root.dataset.topShellHasExtension = "true";
   } else if (root.dataset.topShellHasExtension !== undefined) {
@@ -159,9 +195,38 @@ function publishExtensionHeight(heightPx: number) {
   }
 }
 
+/**
+ * Give an element its own copy of the header height. A write on `<html>`
+ * restyles every screen, kept tab and closed pane, so while a tab is open only
+ * the header and that tab hold it. Everything else is a page outside the tabs,
+ * which reads `<html>`.
+ */
+function holdExtensionHeight(element: HTMLElement) {
+  const value = String(publishedHeightPx) + "px";
+  if (element.style.getPropertyValue(EXTENSION_HEIGHT_VAR) !== value) {
+    element.style.setProperty(EXTENSION_HEIGHT_VAR, value);
+  }
+}
+
+/** The tab deck reports whether a tab is open. Leaving the tabs hands `<html>` the current height. */
+export function setTabsOpen(open: boolean) {
+  tabsOpen = open;
+  if (!open) holdExtensionHeight(document.documentElement);
+}
+
+/** Passes the header height to what floats above every screen, such as notices. */
+export function TopBarExtensionScope({ children }: { children: ReactNode }) {
+  const height = useSyncExternalStore(subscribe, () => publishedHeightPx, () => 0);
+  return (
+    <div className="contents" style={{ [EXTENSION_HEIGHT_VAR]: `${height}px` } as CSSProperties}>
+      {children}
+    </div>
+  );
+}
+
 function remeasureHost(observedHeightPx?: number) {
   if (!hostElement || hostElement.childElementCount === 0) {
-    publishExtensionHeight(0);
+    publishNoHeader();
     return;
   }
   if (typeof observedHeightPx === "number" && Number.isFinite(observedHeightPx)) {
@@ -179,9 +244,10 @@ function remeasureHost(observedHeightPx?: number) {
  */
 export function TopBarRouteExtensionHost() {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const observerRef = useRef<ResizeObserver | null>(null);
   const activeOwner = useSyncExternalStore(
     subscribe,
-    getActiveOwnerSnapshot,
+    getActiveOwnerEntry,
     getServerSnapshot,
   );
 
@@ -192,7 +258,7 @@ export function TopBarRouteExtensionHost() {
 
     const measure = (entries?: ResizeObserverEntry[]) => {
       if (node.childElementCount === 0) {
-        publishExtensionHeight(0);
+        publishNoHeader();
         return;
       }
       const observedHeight = entries?.[0]?.borderBoxSize?.[0]?.blockSize
@@ -205,23 +271,34 @@ export function TopBarRouteExtensionHost() {
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver((entries) => measure(entries));
       observer.observe(node);
+      observerRef.current = observer;
     }
 
     return () => {
       observer?.disconnect();
-      publishExtensionHeight(0);
+      observerRef.current = null;
       registerHost(null);
     };
   }, []);
 
   useLayoutEffect(() => {
     const node = hostRef.current;
-    if (!node || !activeOwner || node.childElementCount === 0) {
-      publishExtensionHeight(0);
+    if (!node || !activeOwner) {
+      publishNoHeader();
       return;
     }
-    // The observer owns size changes. Equal-height swaps need no layout read.
-    if (typeof ResizeObserver === "undefined" || !document.documentElement.dataset.topShellHasExtension) {
+    if (node.childElementCount === 0) {
+      // Activity can reclaim the slot before its portal subscribes again. Replay
+      // the owner change without clearing the height the pane already holds.
+      notify();
+      return;
+    }
+    // Observing again reports the real size after layout, without a forced read,
+    // so a first visit is measured, and a remembered height corrected, before paint.
+    if (observerRef.current) {
+      observerRef.current.unobserve(node);
+      observerRef.current.observe(node);
+    } else {
       remeasureHost();
     }
   }, [activeOwner]);
@@ -261,6 +338,7 @@ export function TopBarRouteExtension({
   className,
 }: TopBarRouteExtensionProps) {
   const ownerId = useId();
+  const measuredRef = useRef(0);
   const surfaceActive = useVoiceSurfaceActive();
   const isActive = active && surfaceActive;
   const target = useSyncExternalStore(
@@ -270,7 +348,7 @@ export function TopBarRouteExtension({
   );
   const activeOwner = useSyncExternalStore(
     subscribe,
-    getActiveOwnerSnapshot,
+    getActiveOwnerEntry,
     getServerSnapshot,
   );
 
@@ -279,14 +357,17 @@ export function TopBarRouteExtension({
       releaseOwner(ownerId);
       return;
     }
-    claimOwner(ownerId, width);
+    claimOwner(ownerId, width, measuredRef);
     return () => releaseOwner(ownerId);
   }, [isActive, ownerId, target, width]);
 
+  // First: a tab that slides away to a screen with no top bar must not draw
+  // its controls a second time inside the moving body.
+  if (!isActive) return null;
   if (!target) {
     return <>{children}</>;
   }
-  if (!isActive || activeOwner !== ownerId) {
+  if (activeOwner?.id !== ownerId) {
     return null;
   }
 

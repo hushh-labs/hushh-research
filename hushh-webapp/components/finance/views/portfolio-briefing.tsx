@@ -101,7 +101,7 @@ export function PortfolioBriefing({ review, preferences, model, netDeposits, onO
           </span>
           {preferences ? <FinancePersonaBadge preferences={preferences} model={model} /> : null}
         </header>
-        {reviewing && <p role="status" className={styles.description}>Reviewing your portfolio…</p>}
+        {reviewing && <p role="status" className={styles.description}>Reviewing your portfolio</p>}
         <PortfolioReviewCarousel takeaway={takeaway} model={model} netDeposits={netDeposits} missing={missing} onOpen={onOpen} />
       </section>
     </SurfaceCard>
@@ -241,13 +241,13 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
                     mixTotal,
                   );
                   return mix.map(({ name, value, color }, index) => (
-                    <div key={name} className="flex items-center justify-between gap-2">
+                    <div key={name} className="flex flex-wrap items-center justify-between gap-2">
                       <dt className="flex min-w-0 items-center gap-2 ui-text-row-description">
                         <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: color }} />
-                        <span className="truncate" title={name}>{name}</span>
+                        <span className="min-w-0 break-words" title={name}>{name}</span>
                       </dt>
-                      <dd className="shrink-0 ui-text-row-label-emphasized tabular-nums">
-                        <span className="font-normal text-muted-foreground">
+                      <dd className="ml-auto ui-text-row-label-emphasized tabular-nums">
+                        <span className="whitespace-nowrap font-normal text-muted-foreground">
                           {formatSavedPortfolioMoney(value, portfolioCurrency)} ·{" "}
                         </span>
                         <span>{(mixRounded[index] ?? (value / mixTotal * 100)).toFixed(1)}%</span>
@@ -258,7 +258,7 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
               </dl>
             </div>
           ) : (
-            <p className={styles.description}>{loading ? "Loading allocation…" : "A complete allocation is unavailable."}</p>
+            <p className={styles.description}>{loading ? "Loading allocation" : "A complete allocation is unavailable."}</p>
           )}
         </SurfaceCardContent>
       </SurfaceCard>
@@ -267,7 +267,7 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
           <SurfaceCardContent className="flex h-full flex-col gap-2 p-4">
             <div>
               <h3 className="ui-text-section-label">{scenarioTitle}</h3>
-              <p className="ui-text-row-description truncate" title={scenarioSubject}>
+              <p className="ui-text-row-description break-words" title={scenarioSubject}>
                 {scenarioSubject} · {(weight * 100).toFixed(1)}% of portfolio
               </p>
             </div>
@@ -299,7 +299,7 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
       ) : (
         <SurfaceCard className="h-full"><SurfaceCardContent className="flex h-full flex-col gap-2.5 p-4">
           <h3 className="ui-text-section-label">Portfolio insights</h3>
-          <p className={styles.description}>{loading ? "Loading portfolio insights…"
+          <p className={styles.description}>{loading ? "Loading portfolio insights"
             : hasCompleteBalances && cash >= total && investedValue === 0 ? "This snapshot only shows cash."
             : "There isn’t enough saved information for a scenario or balance history."}</p>
         </SurfaceCardContent></SurfaceCard>

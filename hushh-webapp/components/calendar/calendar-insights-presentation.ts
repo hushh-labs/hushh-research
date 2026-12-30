@@ -156,9 +156,9 @@ export function requestStatusText(outcome: MeetingRequestOutcome | undefined, ha
   const open = Array.from(new Set(requests.filter(item => ["pending", "preparing", "review_ready"].includes(item.status))
     .flatMap(item => item.requestedTypes))).filter(kind => !missing.includes(kind));
   if (open.length) parts.push(missing.length ? `Request sent for the ${kindsText(open)}. Waiting for organizer.` : "Request sent · Waiting for organizer");
-  if (has("approved") && !hasFiles) parts.push("Checking access…");
+  if (has("approved") && !hasFiles) parts.push("Checking access");
   else if (has("completed") && !hasFiles)
-    parts.push(checksExhausted ? "Sharing finished, but this account's access isn't verified yet." : "Checking access…");
+    parts.push(checksExhausted ? "Sharing finished, but this account's access isn't verified yet." : "Checking access");
   if (has("partial"))
     parts.push(hasFiles ? "Some files are available; others could not be shared or verified." :
       "Only part of this request was shared; no file access is verified for this account.");

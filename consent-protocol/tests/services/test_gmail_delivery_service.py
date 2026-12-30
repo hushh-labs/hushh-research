@@ -2251,14 +2251,19 @@ def test_ephemeral_otp_ambiguous_redis_timeout_still_single_consumes(monkeypatch
 @pytest.mark.asyncio
 async def test_gmail_reveal_ephemeral_offloads_blocking_storage_off_event_loop(monkeypatch):
     import asyncio
-    import time
+    import threading
 
     from fastapi import Response
 
     from api.routes.one import gmail_delivery as route_mod
 
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+    release = threading.Event()
+
     def _slow_reveal(*, reveal_ref: str, owner_user_id: str):
-        time.sleep(0.15)
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(timeout=5), "event loop blocked during storage read"
         return {
             "kind": "otp",
             "codes": ["123456"],
@@ -2272,11 +2277,6 @@ async def test_gmail_reveal_ephemeral_offloads_blocking_storage_off_event_loop(m
     payload = route_mod.EmailRevealEphemeralRequest(reveal_ref="otp1.abc1234567890def1234")
     response = Response()
 
-    async def _heartbeat() -> float:
-        t0 = time.perf_counter()
-        await asyncio.sleep(0.01)
-        return time.perf_counter() - t0
-
     reveal_task = asyncio.create_task(
         route_mod.gmail_reveal_ephemeral(
             payload=payload,
@@ -2285,10 +2285,14 @@ async def test_gmail_reveal_ephemeral_offloads_blocking_storage_off_event_loop(m
             token_data={"user_id": "owner-loop-test"},
         )
     )
-    hb_elapsed = await _heartbeat()
+    try:
+        async with asyncio.timeout(5):
+            await entered.wait()
+            assert not reveal_task.done()
+    finally:
+        release.set()
     result = await reveal_task
     assert result["codes"] == ["123456"]
-    assert hb_elapsed < 0.10, f"event loop stalled for {hb_elapsed:.3f}s"
 
 
 def test_owner_html_the_app_delivers_is_returned_unchanged():

@@ -172,16 +172,10 @@ test.describe("Location Agent header responsive contract", () => {
       );
 
       // The status describes the switch, so it must also reach assistive tech.
-      const statusId = await status.getAttribute("id");
-      expect(statusId).toBeTruthy();
-      await expect(
-        page.locator(`[role="switch"][aria-describedby="${statusId}"]`),
-      ).toHaveCount(1);
+      await expect(page.getByRole("switch", { name: /^Turn location/ })).toHaveAccessibleDescription(/^(Location |Finding)/);
 
-      // The same meaningful copy ships on every device; phones do not get a
-      // bare "On", "Off", or "Limited" label.
-      const visibleText = (await status.innerText()).trim();
-      expect(visibleText).toContain("Location ");
+      // The title already says Location, so the word beside the switch does not repeat it.
+      expect(await status.innerText()).not.toContain("Location");
 
       // Product-owned title: one line, never clipped.
       const heading = page.getByRole("heading", { name: "Location" });

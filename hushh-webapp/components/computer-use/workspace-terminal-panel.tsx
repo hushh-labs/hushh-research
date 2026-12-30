@@ -157,9 +157,6 @@ export function WorkspaceTerminalPanel({
         return;
       }
       await loadStatus();
-      morphyToast.info(
-        action === "take_control" ? "You're in control of the terminal." : "Agent resumed.",
-      );
     } catch {
       morphyToast.error("Couldn't update terminal control right now.");
     } finally {
@@ -322,7 +319,7 @@ export function WorkspaceTerminalPanel({
               disabled={status.controlMode !== "owner" || submitting}
               placeholder={
                 status.controlMode === "owner"
-                  ? "Enter command to run in sandbox..."
+                  ? "Enter command to run in sandbox"
                   : "Take control to run a manual command"
               }
               autoComplete="off"

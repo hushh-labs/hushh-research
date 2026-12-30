@@ -29,8 +29,8 @@ const outcome = (status: string, available = false) => ({
   artifacts: available ? [{ kind: "notes", state: "available" }] : [],
 });
 // Request sent -> Checking access -> Available. Available only once this account can open the file.
-const SHARING = "Checking access…";
-const CHECKING = "Checking access…";
+const SHARING = "Checking access";
+const CHECKING = "Checking access";
 const SETTLED_UNVERIFIED = "Sharing finished, but this account's access isn't verified yet.";
 
 async function openLibrary() {

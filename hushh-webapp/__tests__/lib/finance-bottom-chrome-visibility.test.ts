@@ -333,7 +333,7 @@ describe("bottom chrome on navigation", () => {
       rerender("connect");
       expect(read).not.toHaveBeenCalled();
       flushAnimation(2);
-      expect(read).toHaveBeenCalledTimes(1);
+      expect(read).not.toHaveBeenCalled();
       act(() => {
         scrollAsPerson(feed, 200);
         scrollAsPerson(chat, 200);
@@ -344,6 +344,26 @@ describe("bottom chrome on navigation", () => {
     } finally {
       unmount();
     }
+  });
+
+  it("seeds the first drag from the restored destination, even after the rebind", () => {
+    const feed = pane();
+    const chat = pane();
+    feed.dataset.appScrollRoot = "true";
+    const { rerender, unmount } = renderHook((key: string) => {
+      useKaiBottomChromeVisibility(true);
+      useRevealBottomChromeOnNavigation(key, false);
+    }, { initialProps: "feed" });
+    delete feed.dataset.appScrollRoot;
+    chat.dataset.appScrollRoot = "true";
+    rerender("chat");
+    flushAnimation(2);
+    chat.scrollTop = 500;
+    act(() => scrollAsPerson(chat, 300));
+    expect(getKaiBottomChromeProgress()).toBe(0);
+    act(() => scrollAsPerson(chat, 500));
+    expect(getKaiBottomChromeProgress()).toBe(1);
+    unmount();
   });
 
   it("honors a drag on the destination before the deferred listener refresh", () => {

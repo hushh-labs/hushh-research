@@ -1494,3 +1494,73 @@ async def test_rename_and_single_use_undo_bind_current_owner_chat_and_title(pod,
     assert len(capped_payload["conversations"]) == 2
     assert capped_payload["total_count"] == 3
     assert capped_payload["focused_count"] == 2
+
+
+@pytest.mark.parametrize("placement", ["owner-cloud", "private-sandbox"])
+def test_shopping_runs_only_for_this_pods_held_owner_app_session(pod, monkeypatch, placement):
+    from api.routes.one import pod_shopping
+    from hushh_mcp.services import pod_authority_store
+
+    client = pod["client"]
+    client.app.include_router(pod_shopping.router)
+    if placement == "owner-cloud":
+        monkeypatch.setenv("HUSSH_POD_KMS_KEY", "fixture-owner-kms-key")
+    else:
+        monkeypatch.setenv("HUSSH_SANDBOX_PROFILE", "virgin_pool_v1")
+        monkeypatch.setenv("HUSSH_LEASE_ID", "test-lease")
+    monkeypatch.setattr(pod_authority_store, "active_authority_store", lambda: pod["store"])
+    url = "/api/one/pod/shopping/catalogs"
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers={"X-Consent-Token": "hub-token"}).status_code == 403
+    if placement == "owner-cloud":
+        device = _admit(client, Subject("shopping_device", "macos"))
+        assert client.get(url, headers=_auth(device)).status_code == 403
+    app_subject = Subject("shopping_owner", "web")
+    binding = app_subject.binding()
+    if placement == "private-sandbox":
+        binding["deployment_target"] = "ace"
+    owner = _admit(client, app_subject, binding)
+    assert "session" in owner, owner
+    response = client.get(url, headers=_auth(owner))
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    assert any(row["id"] == "kitchen" for row in response.json()["catalogs"])
+    # Only public retailer responses are fixtures. Admission, search, filtering and HTTP run live.
+    from hushh_mcp.services.shopping import search
+    from hushh_mcp.services.shopping.quote_cache import QuoteCache
+
+    calls = []
+
+    async def retailer_document(_client, target):
+        from urllib.parse import parse_qs, urlparse
+
+        uri = urlparse(target)
+        assert uri.netloc == "fellowproducts.com"
+        calls.append(uri.path)
+        if uri.path == "/cart.js":
+            return {"currency": "USD"}
+        if uri.path == "/search/suggest.json":
+            assert parse_qs(uri.query)["q"] == ["espresso press"]
+            return {"resources": {"results": {"products": [{"handle": "press"}]}}}
+        assert uri.path == "/products/press.js"
+        return {
+            "title": "Espresso press",
+            "handle": "press",
+            "variants": [{"id": 4, "title": "Steel", "price": 2900, "available": True}],
+        }
+
+    monkeypatch.setattr(search, "_json", retailer_document)
+    monkeypatch.setattr(search, "quote_cache", QuoteCache())
+    search_url = url.removesuffix("catalogs") + "search"
+    body = {"product": "espresso press", "catalog": "kitchen", "budget_cents": 3000}
+    assert client.post(search_url, json=body).status_code == 401
+    matched = client.post(search_url, headers=_auth(owner), json=body)
+    assert matched.status_code == 200 and matched.json()["offers"][0]["cents"] == 2900
+    assert matched.headers["cache-control"] == "private, no-store"
+    assert sorted(calls) == ["/cart.js", "/products/press.js", "/search/suggest.json"]
+    rejected = client.post(search_url, headers=_auth(owner), json={**body, "budget_cents": 2899})
+    assert rejected.json()["status"] == "no_match" and len(calls) == 3
+    monkeypatch.setattr(pod_shopping, "pod_owner_user_id", lambda: "different-owner")
+    assert client.get(url, headers=_auth(owner)).status_code == 403
+    assert client.post(search_url, headers=_auth(owner), json=body).status_code == 403
+    assert len(calls) == 3

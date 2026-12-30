@@ -10,6 +10,7 @@ import { useSecretsListModel, type SecretsListModel } from "./use-secrets-list-m
 import { useWebsiteLogins } from "./use-website-logins";
 import { WebsiteLoginsList, type WebsiteLoginsHandle } from "./website-logins-workspace";
 import { VaultWalletCardsSection } from "./vault-wallet-cards-section";
+import { VaultSharedLoginsSection } from "./login-cards/vault-shared-logins-section";
 import {
   VaultManualSecretDialog,
   type ManualSecretDraft,
@@ -36,7 +37,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
-import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { SWIPE_PANEL_GAP, SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import {
   buildOneVaultRoute,
   ROUTES,
@@ -288,6 +289,7 @@ function SecretsListBody({
           nonLoginSummaries.length > 0
             ? `Keys & IDs (${nonLoginSummaries.length})`
             : "Keys & IDs",
+        compactLabel: nonLoginSummaries.length > 0 ? `Keys (${nonLoginSummaries.length})` : "Keys",
         href: buildOneVaultRoute("keys"),
       },
     ],
@@ -417,7 +419,6 @@ function SecretsListBody({
         patch,
       );
       if (ok) {
-        morphyToast.info("Access policy updated.");
         await model.refresh();
       } else {
         morphyToast.error("Could not update access policy.");
@@ -442,7 +443,7 @@ function SecretsListBody({
           type="search"
           value={searchQuery}
           onChange={(event) => setSearchQuery(event.target.value)}
-          placeholder="Search Vault…"
+          placeholder="Search Vault"
           aria-label="Search Vault items"
           data-testid="vault-search-input"
           className="h-11 w-full rounded-[14px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
@@ -487,7 +488,7 @@ function SecretsListBody({
   const keysEmptyLabel = model.failed
     ? "Keys, IDs, and notes are not available right now"
     : model.loading
-      ? "Loading keys, IDs, and notes…"
+      ? "Loading keys, IDs, and notes"
       : trimmedQuery
         ? "No matching keys, IDs, or notes"
         : "No keys, IDs, or notes yet";
@@ -547,6 +548,7 @@ function SecretsListBody({
 
   const activeList = (
     <div className={singleList ? "space-y-4" : "space-y-3"} data-testid={`vault-tab-panel-${section}`}>
+      {(section === "all" || section === "logins") && !trimmedQuery && <VaultSharedLoginsSection />}
       {showLogins && (
         <WebsiteLoginsList
           model={loginModel}
@@ -635,7 +637,9 @@ function SecretsListBody({
           tabSetId="vault"
           activeValue={section}
           onSelectionChange={(next) => handleTabChange(next as SecretsSectionTab)}
-          viewportMinHeight="0px"
+          panelInset={useTopBarExtension ? "page" : "none"}
+          panelGap={useTopBarExtension ? 0 : SWIPE_PANEL_GAP}
+          viewportMinHeight={useTopBarExtension ? "fill" : "0px"}
           heightMode="active"
           holdHeightDuringTransition={false}
         >

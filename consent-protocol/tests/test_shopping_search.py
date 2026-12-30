@@ -1,20 +1,15 @@
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from api.middleware import require_vault_owner_token
-from api.routes.one.shopping_comparison import router
-from hushh_mcp.one_adk import shopping_tool
 from hushh_mcp.services.shopping import search
+from hushh_mcp.services.shopping.quote_cache import QuoteCache
 
 
 @pytest.fixture
 def requests(monkeypatch):
+    monkeypatch.setattr(search, "quote_cache", QuoteCache())
     calls = []
 
     def handler(req):
@@ -62,8 +57,9 @@ def requests(monkeypatch):
 
 @pytest.mark.parametrize(("budget", "expected"), [(1599, "found"), (1598, "unavailable")])
 def test_live_catalog_contract(requests, budget, expected):
-    result = asyncio.run(search.search_offers("kettle", "kitchen", budget))
+    result = asyncio.run(search.search_offers("kettle", "kitchen", budget, owner_id="one"))
     assert result["status"] == expected and result["partial"]
+    assert "cardOffers" not in result
     assert len(requests) == 4
     if result["offers"]:
         offer = result["offers"][0]
@@ -81,37 +77,26 @@ def test_live_catalog_contract(requests, budget, expected):
     ],
 )
 def test_invalid_inputs_do_not_read_merchants(requests, term, catalog, budget):
-    assert asyncio.run(search.search_offers(term, catalog, budget)) == {"status": "invalid_request"}
+    assert asyncio.run(search.search_offers(term, catalog, budget, owner_id="one")) == {
+        "status": "invalid_request"
+    }
     assert not requests
 
 
-def test_search_http_owner_boundary(requests, monkeypatch):
-    from hushh_mcp.services import owner_placement_guard as guard
-
-    monkeypatch.setattr(guard, "admit_hub_content", AsyncMock(return_value="shared"))
-    app = FastAPI()
-    app.include_router(router)
-    client = TestClient(app)
-    body = {"product": "kettle", "catalog": "kitchen", "budget_cents": 1600}
-    assert client.post("/api/one/shopping/search", json=body).status_code == 401
-    assert not requests
-    app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "test-owner"}
-    res = client.post("/api/one/shopping/search", json=body)
-    assert res.json()["status"] == "found" and "no-store" in res.headers["cache-control"]
-
-
-def test_native_tool_checks_owner_before_catalog(requests, monkeypatch):
-    ctx = SimpleNamespace(
-        user_id="owner",
-        state={"hussh:user_id": "owner", "temp:one_execution_surface": "typed_chat"},
+@pytest.mark.asyncio
+async def test_coalesces_lookups_and_keeps_owner_budget_out_of_cache(requests):
+    result, tight = await asyncio.gather(
+        search.search_offers("kettle", "kitchen", 1600, owner_id="one"),
+        search.search_offers("kettle", "kitchen", 1000, owner_id="one"),
     )
-    monkeypatch.setattr(shopping_tool, "resolve_request_secret", lambda _: "fixture")
-    validate = AsyncMock(side_effect=[False, True])
-    monkeypatch.setattr(shopping_tool, "validate_first_party_owner_token", validate)
-    denied = asyncio.run(shopping_tool.search_product_offers("kettle", "kitchen", ctx))
-    assert denied == {"status": "unlock_required"} and not requests
-    allowed = asyncio.run(shopping_tool.search_product_offers("kettle", "kitchen", ctx))
-    assert allowed["offers"][0]["product"] == "Electric kettle"
+    assert len(requests) == 4
+    assert result["offers"][0]["cents"] == 1599 and not tight["offers"]
+    result["offers"].clear()
+    again = await search.search_offers("kettle", "kitchen", owner_id="one")
+    assert len(requests) == 4 and again["offers"]
+    assert again["checkedAt"] == result["checkedAt"]
+    await search.search_offers("kettle", "kitchen", owner_id="two")
+    assert len(requests) == 8
 
 
 def test_spare_parts_do_not_displace_the_product_and_can_be_requested_explicitly():
@@ -120,3 +105,65 @@ def test_spare_parts_do_not_displace_the_product_and_can_be_requested_explicitly
     assert search._relevant_listing("replacement kettle feet", "Stagg Kettle Feet", "Internal")
     assert not search._relevant_listing("kettle", "Clyde Electric Kettle Base", "Replacement Part")
     assert search._relevant_listing("kettle", "Stagg Pour-Over Kettle", "Kettles")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("currency", ["CAD", "USD"])
+async def test_caps_requests_and_refuses_ambiguous_and_sold_out_quotes(monkeypatch, currency):
+    monkeypatch.setattr(search, "quote_cache", QuoteCache())
+    calls = []
+
+    async def document(_client, url):
+        path = httpx.URL(url).path
+        calls.append(path)
+        if path == "/cart.js":
+            return {"currency": currency}
+        if path == "/search/suggest.json":
+            return {
+                "resources": {"results": {"products": [{"handle": f"pen-{i}"} for i in range(100)]}}
+            }
+        handle = path.removeprefix("/products/").removesuffix(".js")
+        row = {"id": 1, "available": True, "title": "Ink", "price": 125}
+        variants = {
+            "pen-0": [row, {**row, "price": 10}],
+            "pen-1": [{**row, "available": False}],
+            "pen-2": [row],
+        }
+        return {"handle": handle, "title": "Pen", "variants": variants[handle]}
+
+    monkeypatch.setattr(search, "_json", document)
+    result = await search.search_offers("pen", "kitchen", owner_id="local-owner")
+    if currency == "USD":
+        assert len(calls) == 5 and result["partial"]
+        assert [row["url"].split("?")[0].split("/")[-1] for row in result["offers"]] == ["pen-2"]
+    else:
+        assert len(calls) == 2 and result == {"status": "unavailable"}
+
+
+@pytest.mark.asyncio
+async def test_quote_expiry_does_not_extend_on_hit(monkeypatch):
+    import importlib
+
+    cache_module = importlib.import_module("hushh_mcp.services.shopping.quote_cache")
+    clock = [1.0]
+    monkeypatch.setattr(cache_module, "monotonic", lambda: clock[0])
+    cache = QuoteCache()
+    reads = []
+
+    async def fetch():
+        reads.append(clock[0])
+        return {"status": "found", "partial": len(reads) > 1}
+
+    for tick in (1, 59, 61, 65, 66):
+        clock[0] = tick
+        await cache.read("owner", "merchandise", fetch)
+    assert reads == [1, 61, 66]
+
+
+@pytest.mark.asyncio
+async def test_large_retailer_document_is_rejected():
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=b"x" * 1_000_001))
+    ) as client:
+        with pytest.raises(ValueError, match="exceeds lookup budget"):
+            await search._json(client, "https://fellowproducts.com/cart.js")

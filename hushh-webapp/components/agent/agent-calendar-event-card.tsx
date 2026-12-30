@@ -30,10 +30,10 @@ function timeUntil(event: RedactedCalendarEvent): string {
 
 function EventRow({ event }: { event: RedactedCalendarEvent }) {
   return (
-    <div className="flex items-start justify-between gap-3 rounded-xl border border-[color:var(--app-card-border-standard)] bg-background/60 px-3.5 py-3">
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-[color:var(--app-card-border-standard)] bg-background/60 px-3.5 py-3">
       <div className="min-w-0 space-y-1">
-        <p className="truncate text-sm font-semibold text-foreground">{event.title}</p>
-        <p className="truncate text-xs text-muted-foreground">{timeUntil(event)}</p>
+        <p className="break-words text-sm font-semibold text-foreground">{event.title}</p>
+        <p className="whitespace-nowrap text-xs text-muted-foreground">{timeUntil(event)}</p>
       </div>
     </div>
   );

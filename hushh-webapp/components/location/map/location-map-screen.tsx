@@ -322,11 +322,6 @@ export function LocationMapScreen() {
       if (!mountedRef.current) return;
       if (userId) publishOneLocationMapPreferences(userId, next);
       setPreferences(next);
-      morphyToast.success(
-        next.presenceMode === "ghost"
-          ? "You're hidden from the map."
-          : "You're visible to people you share with.",
-      );
     } catch (caught) {
       morphyToast.error(
         caught instanceof Error && caught.message
@@ -454,11 +449,11 @@ export function LocationMapScreen() {
               </div>
             ) : (
               <EmptyState
-                icon={<MapPin className="h-6 w-6" aria-hidden />}
+                icon={status === "loading" ? <Loader2 className="h-6 w-6 animate-spin" aria-hidden /> : <MapPin className="h-6 w-6" aria-hidden />}
                 title="Nothing to show yet"
                 description={
                   status === "loading"
-                    ? "Loading shares…"
+                    ? "Loading shares"
                     : "Tap Locate me to centre on where you are, or wait for someone to share with you."
                 }
               />
@@ -596,7 +591,7 @@ export function LocationMapScreen() {
                       size={32}
                     />
                     <span className="min-w-0 flex-1">
-                      <span className="ui-text-row-label-emphasized block truncate">
+                      <span className="ui-text-row-label-emphasized block break-words">
                         {ownerName(row.grant)}
                       </span>
                       <span className={cn(MUTED_TEXT, "block")}>

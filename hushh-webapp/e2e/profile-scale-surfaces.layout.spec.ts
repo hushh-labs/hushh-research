@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -205,7 +205,7 @@ for (const width of [320, 393, 430, 768]) {
   test(`Agents roster follows the 16/14/12 header, label and count hierarchy at ${width}px`, async ({ page }) => {
     await open(page, width);
     await assertRosterControls(page);
-    expect(await read(page, '[data-testid="one-agents-section"] [data-profile-role="header"]')).toMatchObject({ size: "16px", weight: "600", line: "18.4px" });
+    expect(await read(page, '[data-testid="one-agents-section"] [data-profile-role="header"]')).toMatchObject({ size: "20px", weight: "600", line: "26px" });
     await expect(page.getByRole("heading", { name: /^Agents \(\d+\)$/ })).toBeVisible();
     expect(await read(page, '[data-testid="one-agent-tile-location"] [data-profile-role="label"]')).toMatchObject({ size: "14px", weight: "600", line: "17.5px" });
     for (const index of [0, 1]) {

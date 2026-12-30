@@ -20,7 +20,6 @@ from hushh_mcp.one_adk.file_offer import offers_file
 from hushh_mcp.one_adk.follow_up_suggestions import split_next_steps, turn_next_steps
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME as LOCATION_CHAT_TOOL_NAME
 from hushh_mcp.one_adk.location_chat_proposal import location_chat_proposal_from_result
-from hushh_mcp.one_adk.shopping_result import checked_shopping_result
 from hushh_mcp.one_adk.text_attachments import history_text_attachments
 
 
@@ -247,6 +246,8 @@ _ACTIVITY_TOOLS = frozenset(
         "show_portfolio_card",
         "show_portfolio_upload",
         "show_stock_preview",
+        "show_save_login_card",
+        "show_share_login_card",
         "get_market_quotes",
         "get_market_movers",
         "get_ticker_news",
@@ -818,14 +819,6 @@ def project_conversation_history(
                     for part in getattr(turn_event.content, "parts", None) or []
                     if part.function_response
                 ]
-                if any(
-                    checked_shopping_result(part.function_response)
-                    for source in turn_events.get(turn, [])
-                    if source.author == "one" and not getattr(source, "partial", True)
-                    for part in getattr(source.content, "parts", None) or []
-                    if part.function_response and not getattr(part, "thought", True)
-                ):
-                    metadata = {**(metadata or {}), "shoppingChecked": True}
                 if any(offers_file(result) for result in results):
                     metadata = {**(metadata or {}), "fileOffered": True}
                 # Only the newest answer still has a choice open, and an answer built

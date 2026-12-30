@@ -337,7 +337,7 @@ async function storedDocumentFields(current: unknown, document: {
 
 const originOf = (reason: string | undefined): MemoryV3SourceKind =>
   reason?.startsWith("chat_") ? "chat" : reason === "owner_import" ? "import"
-    : reason === "older_notes" ? "older_notes" : reason === "pod_background" ? "app" : "owner";
+    : reason === "older_notes" ? "older_notes" : reason === "pod_background" || reason === "app_feed" ? "app" : "owner";
 
 /** What an owner with nothing stored starts from. */
 async function blankDocument(userId: string): Promise<string> {
@@ -1424,7 +1424,10 @@ async function replaceMarkdownMemory(params: {
       deletedFactLabels = stored?.deletedFactLabels ?? deletedFactLabels;
       pwmClaims = stored?.pwmClaims ?? pwmClaims;
       chatMemoryCheckpoint = stored?.chatMemoryCheckpoint ?? chatMemoryCheckpoint;
-      if (params.revisionReason === "pod_background" && asksBeforeSavingMemory(params.userId))
+      if (
+        (params.revisionReason === "pod_background" || params.revisionReason === "app_feed") &&
+        asksBeforeSavingMemory(params.userId)
+      )
         throw new Error("MEMORY_REVIEW_REQUIRED");
       const currentMarkdown = stored?.markdown ?? seed;
       if ((params.expectedPersisted && !stored) || currentMarkdown !== params.expectedMarkdown ||

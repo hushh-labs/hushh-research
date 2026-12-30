@@ -108,6 +108,32 @@ class FakeStore:
     async def list_for_owner(self, owner_user_id: str):
         return [row for row in self.rows.values() if row.owner_user_id == owner_user_id]
 
+    async def shopping_page(self, owner, cursor, limit):
+        return sorted(
+            (
+                sub
+                for sub in self.rows.values()
+                if sub.owner_user_id == owner
+                and sub.grant.scope.startswith("attr.shopping.preferences.")
+                and (cursor is None or sub.subscription_id > str(cursor))
+            ),
+            key=lambda sub: sub.subscription_id,
+        )[:limit]
+
+    async def flow_page(self, owner, ids, cursor, per_subscription):
+        result = []
+        for sub_id in ids:
+            events = [
+                {**event, **event["metadata"]}
+                for event in reversed(self.ledger)
+                if event["user_id"] == owner
+                and event["action"] == SUBSCRIPTION_FLOW
+                and event["metadata"]["subscription_id"] == sub_id
+                and (cursor is None or event["id"] < cursor)
+            ]
+            result.extend(events[:per_subscription])
+        return result
+
     async def list_due_for_expiry(self, now: datetime, limit: int):
         due = [
             row
@@ -766,7 +792,8 @@ async def test_shopping_subscription_workflow(store, clock, monkeypatch):
         service, scope=scope, consent_request_id="product-grant", piece_ref="preference:product"
     )
     unrelated = await _create(service)
-    await service.authorize_flow(shopping_sub.subscription_id, shopping_sub.consent_token)
+    for _ in range(5):
+        await service.authorize_flow(shopping_sub.subscription_id, shopping_sub.consent_token)
 
     url = "/api/one/shopping/subscriptions"
     response = client.get(url)
@@ -774,11 +801,19 @@ async def test_shopping_subscription_workflow(store, clock, monkeypatch):
     (row,) = response.json()["report"]
     assert row["subscription"]["subscription_id"] == shopping_sub.subscription_id
     assert row["flows"][0]["to_whom"] == SUBSCRIBER
+    assert len(row["flows"]) == 3 and row["next_flow_cursor"] == row["flows"][2]["event_id"]
+    flow_path = f"{url}/{shopping_sub.subscription_id}/flows"
+    next_flows = client.get(flow_path, params={"cursor": row["next_flow_cursor"]}).json()
+    assert len(next_flows["flows"]) == 2 and next_flows["next_cursor"] is None
+    assert next_flows["flows"][0]["event_id"] < row["next_flow_cursor"]
+    assert client.get(url, params={"limit": 41}).status_code == 422
+    assert client.get(f"{url}/{unrelated.subscription_id}/flows").status_code == 404
     assert "consent_token" not in response.text and "earnings" not in row
     assert client.post(f"{url}/{unrelated.subscription_id}/stop").status_code == 404
     stop = f"{url}/{shopping_sub.subscription_id}/stop"
     client.app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "other-owner"}
-    assert client.get(url).json() == {"report": []}
+    assert client.get(url).json() == {"report": [], "next_cursor": None}
+    assert client.get(flow_path).status_code == 404
     assert client.post(stop).status_code == 404
     client.app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": OWNER}
     assert client.post(stop).json()["subscription"]["status"] == "revoked"

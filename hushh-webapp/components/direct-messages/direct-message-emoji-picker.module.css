@@ -50,6 +50,7 @@
   flex-direction: column;
   width: min(28.5rem, calc(100vw - 1rem));
   max-height: min(28.5rem, var(--radix-popover-content-available-height, 100dvh));
+  transition-property: none;
   padding: 0.5rem;
   border: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent);
   border-radius: 1.125rem;

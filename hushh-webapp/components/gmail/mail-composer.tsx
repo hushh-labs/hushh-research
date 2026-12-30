@@ -71,6 +71,8 @@ export type MailComposerRequest =
       kind: "reply"; box: FollowupMailbox; source: string; subject: string; to: string | null;
       /** Starts with the others on the email in Cc, as the Reply all box does. */
       replyAll?: boolean;
+      /** Editable local text only. The original message still determines the thread and recipient. */
+      initialBody?: string;
       /** The owner asked for this reply to be written, so writing starts at once. Otherwise it opens empty. */
       ask?: { expectation: string; obligations?: DraftObligation[]; writing?: DraftWriting };
       card?: MailReplyCard;
@@ -185,7 +187,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [words, setWords] = useState<Words>(card?.draft ? { subject: card.draft.subject, body: card.draft.body }
     : prefill ? { subject: prefill.subject, body: prefill.body }
     : held ? { subject: held.kept.subject, body: held.kept.body }
-    : { subject: reply ? replySubject(reply.subject) : saved?.subject ?? "", body: "" });
+    : { subject: reply ? replySubject(reply.subject) : saved?.subject ?? "", body: reply?.initialBody ?? "" });
   const [extra, setExtra] = useState<Pick<Draft, "cc" | "bcc" | "replyAll" | "attachments">>(card?.draft ? pickExtra(card.draft) : held ? { cc: list(held.kept.cc), bcc: list(held.kept.bcc), attachments: held.draft.attachments } : prefill ? { attachments: prefill.attachments } : {});
   /** The email can ask the owner to take over, or to pass it on: the reply is then for that person. */
   const [goes, setGoes] = useState<Pick<Draft, "handOver" | "delegate">>({ handOver: card?.draft?.handOver, delegate: card?.draft?.delegate });
@@ -375,7 +377,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     words.body !== prefill.body || words.subject !== prefill.subject || to !== prefill.to || files.map((file) => file.id).join() !== (prefill.attachments ?? []).map((file) => file.id).join() ||
     extra.cc?.length || extra.bcc?.length || unfinished || wish.trim(),
   ) : Boolean(
-    words.body.trim() || files.length || extra.cc?.length || extra.bcc?.length || unfinished || wish.trim() ||
+    (reply?.initialBody === undefined ? words.body.trim() : words.body !== reply.initialBody) || files.length || extra.cc?.length || extra.bcc?.length || unfinished || wish.trim() ||
     (!bound && (to.trim() || words.subject.trim())),
   );
   useUnsavedWork(open && typed);
@@ -824,7 +826,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const progress = (
     <>
       <button type="button" className={styles.tool} onClick={() => work.current?.abort()}>Stop</button>
-      <span className={styles.note} role="status">{answering && asking !== "change" ? draftStageLine(!writing || writing === true ? undefined : writing, checking) : asking === "change" ? "Changing your message…" : "Writing your email…"}</span>
+      <span className={styles.note} role="status">{answering && asking !== "change" ? draftStageLine(!writing || writing === true ? undefined : writing, checking) : asking === "change" ? "Changing your message" : "Writing your email"}</span>
     </>
   );
   const tools = asking || readOnly ? null : writing ? progress : (
@@ -867,7 +869,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       ) : null}
       {bound || readOnly ? (
         <MailAddressField label="To" locked people={known} text="" addresses={to ? [to] : []}>
-          {readOnly ? "No one yet" : reading || writing ? "Reading the email…" : refused || (
+          {readOnly ? "No one yet" : reading || writing ? "Reading the email" : refused || (
             <>Not found. <button type="button" className={styles.link} onClick={() => { setReading(true); setReadAgain((count) => count + 1); }}>Try again</button></>
           )}
         </MailAddressField>
@@ -885,7 +887,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       className={styles.body}
       aria-label="Message"
       aria-busy={writing !== null}
-      placeholder={saved && reading ? "Opening your draft…" : "Message"}
+      placeholder={saved && reading ? "Opening your draft" : "Message"}
       maxLength={MOST_LETTERS}
       readOnly={still}
       // The words as they arrive. The owner's own stay untouched until the draft is finished.
@@ -894,6 +896,12 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     />
   );
 
+  const proposal = reply?.initialBody !== undefined;
+  const sendButton = (
+    <button type="button" className={proposal ? `${styles.send} ms-auto` : styles.send} disabled={blocked} aria-busy={busy === "send"} onClick={send}>
+      {busy === "send" ? (sendAt ? "Scheduling" : "Sending") : sendAt ? "Schedule send" : prefill && !prefill.title ? "Approve & send" : "Confirm and send"}
+    </button>
+  );
   return (
     <>
     <AdaptiveDetailSurface
@@ -926,7 +934,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
               <p role="alert">Delete this draft? {stops ? `It will not be sent on ${waitsUntil}. ` : ""}You can&#39;t get it back.</p>
               <div className={styles.actions}>
                 <button type="button" className={styles.danger} disabled={busy !== null} aria-busy={busy === "delete"} onClick={() => deleteDraft()}>
-                  {busy === "delete" ? "Deleting…" : "Delete draft"}
+                  {busy === "delete" ? "Deleting" : "Delete draft"}
                 </button>
                 <button type="button" className={styles.link} disabled={busy !== null} autoFocus onClick={stay}>Keep it</button>
               </div>
@@ -941,7 +949,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
               <div className={styles.actions}>
                 {!cannotSave ? (
                   <button type="button" className={styles.send} disabled={still || attaching} aria-busy={busy === "save"} onClick={() => void saveDraft()}>
-                    {busy === "save" ? "Saving…" : "Save draft"}
+                    {busy === "save" ? "Saving" : "Save draft"}
                   </button>
                 ) : null}
                 <button type="button" className={styles.danger} disabled={busy !== null} onClick={discard}>{saved || card?.draft ? "Discard changes" : "Discard"}</button>
@@ -983,12 +991,12 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                   <button type="button" className={styles.link} disabled={blocked} aria-busy={busy === "send"} onClick={send}>Send without file</button>
                 </div>
               ) : <div className={styles.actions}>
-                <button type="button" className={styles.send} disabled={blocked} aria-busy={busy === "send"} onClick={send}>
-                  {busy === "send" ? (sendAt ? "Scheduling…" : "Sending…") : sendAt ? "Schedule send" : prefill && !prefill.title ? "Approve & send" : "Confirm and send"}
-                </button>
+                {proposal ? (
+                  <button type="button" className={styles.link} disabled={still} onClick={askToClose}>Cancel</button>
+                ) : sendButton}
                 {prefill && !sendAt ? (
                   <button type="button" className={styles.link} disabled={still || attaching || !words.body.trim()} aria-busy={busy === "save"} onClick={() => void saveDraft()}>
-                    {busy === "save" ? "Saving…" : "Save draft"}
+                    {busy === "save" ? "Saving" : "Save draft"}
                   </button>
                 ) : null}
                 {sendAt ? (
@@ -997,6 +1005,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                   <button ref={laterButton} type="button" className={styles.link} disabled={still || reading || !hasRecipient} onClick={() => setTiming(new Date())}>Send later</button>
                 ) : null}
                 {bin}
+                {proposal ? sendButton : null}
               </div>}
               {(schedule || canSendLater) && !sendAt && !(card && !bound) && !(draftCanWait && (filesCanWait || !files.length)) ? <p className={styles.note}>Your private agent needs an update to schedule {draftCanWait ? "an email with files" : "a draft"}.</p> : null}
             </>

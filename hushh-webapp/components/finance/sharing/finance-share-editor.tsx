@@ -2,7 +2,7 @@
 import { useId, useMemo } from "react";
 import { OnboardingStepper } from "@/components/app-ui/onboarding-stepper";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
-import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { SWIPE_PANEL_GAP, SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { SectionLabel } from "@/components/app-ui/typography";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -115,6 +115,7 @@ export function FinanceShareEditor({
         ariaLabel="Sharing steps"
       />
       <SwipeViews
+        panelGap={SWIPE_PANEL_GAP}
         options={availableSteps}
         tabSetId={tabSetId}
         activeValue={editStep}

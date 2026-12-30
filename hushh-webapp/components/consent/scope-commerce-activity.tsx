@@ -85,7 +85,7 @@ function ScopeCommerceActivityView({ model }: { model: ReturnType<typeof useScop
       <TabsList className="grid w-full grid-cols-3" aria-label="Payment history">{VIEWS.map(tab => <TabsTrigger key={tab.value} value={tab.value}>{tab.label}</TabsTrigger>)}</TabsList>
     <TabsContent value={view} aria-label={`${VIEWS.find(tab => tab.value === view)?.label} history`} aria-busy={loading || loadingMore}>
       {error || moreError ? <p data-consent-role="status" role="status" className="text-sm">{error || moreError}</p> : null}
-      {!data && loading ? <p data-consent-role="status" role="status" className="text-sm">Checking payment history…</p> : null}
+      {!data && loading ? <p data-consent-role="status" role="status" className="text-sm">Checking payment history</p> : null}
       {data && items.length === 0 ? <p data-consent-role="body" className="text-sm text-muted-foreground">No {view} yet.</p> : null}
       {extra ? <p data-consent-role="helper" className="text-xs text-muted-foreground">Showing older entries. Refresh returns to the latest activity.</p> : null}
       {items.length ? <ul>{items.map(item => <ActivityEntry key={item.id} item={item} />)}</ul> : null}

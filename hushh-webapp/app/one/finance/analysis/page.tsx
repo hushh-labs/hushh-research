@@ -1042,7 +1042,7 @@ export function KaiAnalysisPageContent() {
         headerSnapshot?.currency ?? savedHeaderSnapshot?.currency ?? inferListingCurrency(activeTicker),
       )
     : waitingForHeaderPrice
-      ? "Loading live price..."
+      ? "Loading live price"
       : "Price unavailable";
   const headerChangePct = headerSnapshot?.change_pct ?? null;
   const observedQuoteTime = headerSnapshot?.observed_at ?? null;
@@ -1273,7 +1273,7 @@ export function KaiAnalysisPageContent() {
                       {activeTicker}
                     </div>
                     {activeCompanyName ? (
-                      <p className="truncate text-xs text-muted-foreground">{activeCompanyName}</p>
+                      <p className="break-words text-xs text-muted-foreground">{activeCompanyName}</p>
                     ) : null}
                   </div>
                 </div>
@@ -1340,7 +1340,7 @@ export function KaiAnalysisPageContent() {
                   <div className="space-y-3">
                     {focusedRunTask?.persistenceState === "pending" ? (
                       <div className="rounded-2xl border border-amber-500/25 bg-amber-500/8 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
-                        Saving this analysis to your private history...
+                        Saving this analysis to your private history
                       </div>
                     ) : null}
                     {focusedRunTask?.persistenceState === "failed" ? (
@@ -1532,7 +1532,7 @@ export function KaiAnalysisPageContent() {
           />
           <AppPageContentRegion className="min-w-0 max-w-full">
             <SurfaceStack compact className="min-w-0 max-w-full">
-          {startingPreviewDebate ? <p role="status" className="py-2 text-sm text-muted-foreground">Preparing analysis…</p> : null}
+          {startingPreviewDebate ? <p role="status" className="py-2 text-sm text-muted-foreground">Preparing analysis</p> : null}
           <KaiStocksView savedDecisions={savedStockDecisions} browseStocks={showStockBrowser} historyRequested={showHistoryWhileActive} onHistoryClose={() => { setShowHistoryWhileActive(false); if (searchParams.get("view") === "history") { router.replace(buildKaiMarketRoute("analysis"), { scroll: false }); } }} onAnalyze={handleSelectTicker} onSelectedSymbolChange={setSelectedStockSymbol} history={<AnalysisHistoryDashboard
             userId={userId}
             vaultKey={vaultKey}
@@ -1584,7 +1584,7 @@ export function KaiAnalysisPageContent() {
                   onClick={handleStartDebateFromPreview}
                   disabled={stockPreviewLoading || startingPreviewDebate || !stockPreview}
                 >
-                  {startingPreviewDebate ? "Preparing analysis..." : "Start full analysis"}
+                  {startingPreviewDebate ? "Preparing analysis" : "Start full analysis"}
                 </Button>
               </div>
             }
@@ -1630,7 +1630,7 @@ export function KaiAnalysisPageContent() {
 
       {resolvingEntry ? (
         <div className="flex min-h-64 w-full min-w-0 items-center justify-center">
-          <HushhLoader variant="inline" label="Loading saved analysis..." />
+          <HushhLoader variant="inline" label="Loading saved analysis" />
         </div>
       ) : null}
     </>
@@ -1646,7 +1646,7 @@ export default function KaiAnalysisPage() {
   }
   params.delete("tab");
   return (
-    <Suspense fallback={<HushhLoader label="Loading analysis..." variant="fullscreen" />}>
+    <Suspense fallback={<HushhLoader label="Loading analysis" variant="fullscreen" />}>
       <ClientRedirect to={buildKaiMarketRoute("analysis", Object.fromEntries(params.entries()))} />
     </Suspense>
   );

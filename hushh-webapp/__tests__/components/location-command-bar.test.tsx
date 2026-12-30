@@ -582,7 +582,7 @@ describe("mounted command bar", () => {
     fireEvent.click(screen.getByLabelText("Send recording"));
     await flush();
     expect(mic()).not.toBeDisabled();
-    expect(screen.getByText("Finishing recording…")).toBeInTheDocument();
+    expect(screen.getByText("Finishing recording")).toBeInTheDocument();
     down();
     up();
     await flush();
@@ -596,7 +596,7 @@ describe("mounted command bar", () => {
     render(<App />);
     down();
     up();
-    expect(screen.getByText("Preparing microphone…")).toBeInTheDocument();
+    expect(screen.getByText("Preparing microphone")).toBeInTheDocument();
     down();
     up();
     expect(screen.getByTestId("one-voice-agent-bar")).toHaveAttribute("data-command-capture-state", "idle");
@@ -604,6 +604,18 @@ describe("mounted command bar", () => {
     expect(harness.start).toHaveBeenCalledOnce();
     expect(harness.finish).not.toHaveBeenCalled();
     expect(harness.transcribe).not.toHaveBeenCalled();
+  });
+
+  it("offers sign-in recovery when a location command loses its owner session", async () => {
+    harness.submit.mockRejectedValueOnce(new Error("PRIVATE_AGENT_SIGN_IN_REQUIRED"));
+    render(<App />);
+    down();
+    up();
+    await flush();
+    fireEvent.click(screen.getByLabelText("Send recording"));
+    await flush();
+    expect(screen.queryByText(/PRIVATE_AGENT_SIGN_IN_REQUIRED/)).toBeNull();
+    expect(screen.getByText("Sign in again to use location commands.")).toBeInTheDocument();
   });
 
   it("ignores passive OwnerPodError recovery failures on unlock and sanitizes active command pod errors", async () => {

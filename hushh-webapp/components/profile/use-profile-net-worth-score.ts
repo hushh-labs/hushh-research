@@ -59,7 +59,7 @@ export function useProfileNetWorthScore({
     Object.values(nwsData?.accounts_v1 ?? {}).some(account => account.item_id === itemId &&
       !account.duplicate_of && account.type === "credit" && (account.balances.current ?? 0) > 0));
   const nwsInvestment = nwsConnections.find(([, connection]) => connection.nws_investments_available);
-  const nwsStatus = nwsBusy ? "Connecting…" : nwsFailed ? "Couldn’t update the connection."
+  const nwsStatus = nwsBusy ? "Connecting" : nwsFailed ? "Couldn’t update the connection."
     : nwsReconnect ? "Reconnect needed"
     : !nwsReady && nwsConnections.length > 0 ? "Net worth unavailable" : null;
   const nwsCoverageStatus = nwsReport?.coverageReasons.some(reason =>

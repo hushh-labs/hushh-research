@@ -65,7 +65,7 @@ export function OwnerKeyContent({
     body = (
       <HelperText role="status" className="inline-flex items-center gap-1.5">
         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-        Checking Agent One…
+        Checking Agent One
       </HelperText>
     );
   } else if (readiness.kind === "unknown") {
@@ -179,7 +179,7 @@ export function OwnerKeyContent({
           {busy === "checking" ? (
             <span className="inline-flex items-center gap-1.5">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-              {`Your agent is checking this key with ${providerName}…`}
+              {`Your agent is checking this key with ${providerName}`}
             </span>
           ) : notice ? (
             <span

@@ -88,6 +88,14 @@ class SubscriptionStore(Protocol):
 
     async def list_for_owner(self, owner_user_id: str) -> list[InformationSubscription]: ...
 
+    async def shopping_page(
+        self, owner: str, cursor: uuid.UUID | None, limit: int
+    ) -> list[InformationSubscription]: ...
+
+    async def flow_page(
+        self, owner: str, ids: list[str], cursor: int | None, per_subscription: int
+    ) -> list[dict[str, Any]]: ...
+
     async def list_due_for_expiry(
         self, now: datetime, limit: int
     ) -> list[InformationSubscription]: ...
@@ -390,6 +398,51 @@ class InformationSubscriptionService:
             for subscription in subscriptions
         ]
 
+    async def shopping_report_page(
+        self, owner_user_id: str, cursor: uuid.UUID | None, limit: int
+    ) -> dict[str, Any]:
+        owner = _owner(owner_user_id)
+        limit = max(1, min(limit, 40))
+        rows = await self.store.shopping_page(owner, cursor, limit + 1)
+        page = rows[:limit]
+        # Three visible events per subscription. The fourth is a continuation marker.
+        ids = [sub.subscription_id for sub in page]
+        grouped: dict[str, list[dict[str, Any]]] = {key: [] for key in ids}
+        if ids:
+            for event in await self.store.flow_page(owner, ids, None, 4):
+                grouped[event["subscription_id"]].append(_flow_view(event))
+        now = self._clock()
+        report = []
+        for sub in page:
+            flows = grouped[sub.subscription_id]
+            report.append(
+                {
+                    "subscription": sub.as_of(now).owner_view(),
+                    "flows": flows[:3],
+                    "next_flow_cursor": flows[2]["event_id"] if len(flows) > 3 else None,
+                }
+            )
+        return {
+            "report": report,
+            "next_cursor": page[-1].subscription_id if len(rows) > limit else None,
+        }
+
+    async def shopping_flow_page(
+        self, owner_user_id: str, subscription_id: uuid.UUID, cursor: int | None, limit: int
+    ) -> dict[str, Any]:
+        owner = _owner(owner_user_id)
+        sub = await self._load_owned(owner, str(subscription_id))
+        if not sub.grant.scope.startswith("attr.shopping.preferences."):
+            raise SubscriptionError(
+                "SUBSCRIPTION_NOT_FOUND", "No such subscription.", status_code=404
+            )
+        limit = max(1, min(limit, 40))
+        rows = await self.store.flow_page(owner, [sub.subscription_id], cursor, limit + 1)
+        return {
+            "flows": [_flow_view(row) for row in rows[:limit]],
+            "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None,
+        }
+
     # ---- internals ----------------------------------------------------
 
     async def _load_owned(
@@ -510,6 +563,16 @@ def _refuse_internal_subscriber(subscriber: str, scope: str) -> None:
         raise SubscriptionError(
             "SUBSCRIPTION_SUBSCRIBER_INVALID", "That subscriber cannot hold a subscription."
         )
+
+
+def _flow_view(event: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "event_id": event["id"],
+        "what": {"scope": event["scope"], "piece_ref": event["piece_ref"]},
+        "to_whom": event["agent_id"],
+        "when": datetime.fromtimestamp(int(event["issued_at"]) / 1000, tz=timezone.utc).isoformat(),
+        "under_grant": event["consent_request_id"],
+    }
 
 
 def _ledger_event(
@@ -745,6 +808,54 @@ class PostgresSubscriptionStore:
                 owner_user_id,
             )
         return [_from_row(row) for row in rows]
+
+    async def shopping_page(
+        self, owner: str, cursor: uuid.UUID | None, limit: int
+    ) -> list[InformationSubscription]:
+        pool = await self._pool()
+        cursor_filter = " AND subscription_id > $3" if cursor is not None else ""
+        args: list[Any] = [owner, min(limit, 41)]
+        if cursor is not None:
+            args.append(cursor)
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                _SELECT_SQL
+                + " WHERE owner_user_id = $1 AND scope LIKE 'attr.shopping.preferences.%'"
+                + cursor_filter
+                + " ORDER BY subscription_id LIMIT $2",
+                *args,
+            )
+        return [_from_row(row) for row in rows]
+
+    async def flow_page(
+        self, owner: str, ids: list[str], cursor: int | None, per_subscription: int
+    ) -> list[dict[str, Any]]:
+        pool = await self._pool()
+        # One bounded index scan per member of a bounded subscription page. Never load tokens
+        # or private values into the history projection. Event ids give stable keyset pagination.
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT keys.subscription_id, event.id, event.agent_id, event.scope, event.issued_at,
+                       event.piece_ref, event.consent_request_id
+                  FROM unnest($2::text[]) AS keys(subscription_id)
+                  CROSS JOIN LATERAL (
+                      SELECT id, agent_id, scope, issued_at, metadata->>'piece_ref' AS piece_ref,
+                             metadata->>'consent_request_id' AS consent_request_id
+                        FROM consent_audit
+                       WHERE user_id = $1 AND action = 'SUBSCRIPTION_FLOW'
+                         AND metadata->>'subscription_id' = keys.subscription_id
+                         AND id <= COALESCE($3::bigint - 1, 9223372036854775807)
+                       ORDER BY id DESC LIMIT $4
+                  ) AS event
+                 ORDER BY keys.subscription_id, event.id DESC
+                """,
+                owner,
+                ids[:40],
+                cursor,
+                min(per_subscription, 41),
+            )
+        return [dict(row) for row in rows]
 
     async def list_due_for_expiry(self, now: datetime, limit: int) -> list[InformationSubscription]:
         pool = await self._pool()

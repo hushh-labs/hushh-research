@@ -5,9 +5,9 @@ import {
   CACHE_KEYS,
   CACHE_TTL,
 } from "@/lib/services/cache-service";
-import { DeviceResourceCacheService } from "@/lib/services/device-resource-cache-service";
+import { snapshotAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { currentRiaInvalidationEpoch } from "@/lib/cache/ria-invalidation-epoch";
-import { RiaOnboardingStatusLocalService } from "@/lib/services/ria-onboarding-status-local-service";
 import {
   trackEvent,
   toEventResult,
@@ -1375,10 +1375,42 @@ export type ContactDiscoverabilityResult = {
   iam_schema_ready?: boolean;
 };
 
-export class RiaService {
-  private static inflight = new Map<string, Promise<unknown>>();
-  private static readonly DEVICE_TTL_MS = CACHE_TTL.MEDIUM;
+const inflight = new Map<string, Promise<unknown>>();
+let session = 0;
+let unlock = snapshotVaultUnlockGeneration();
 
+function clearRiaMemory() {
+  session++;
+  inflight.clear();
+  const cache = CacheService.getInstance();
+  cache.invalidatePattern("ria_");
+  cache.invalidatePattern("persona_state_");
+}
+
+subscribeAuthSessionGeneration(clearRiaMemory);
+subscribeVaultSessionEpoch(() => {
+  const next = snapshotVaultUnlockGeneration();
+  if (next === unlock) return;
+  unlock = next;
+  clearRiaMemory();
+});
+
+function guardRiaSession(userId?: string) {
+  const started = session;
+  const epoch = currentRiaInvalidationEpoch(userId);
+  const owner = snapshotAuthSessionGeneration();
+  if (owner?.generation && userId && owner.userId !== userId) {
+    throw new DOMException("Adviser account changed", "AbortError");
+  }
+  return () => {
+    if (started !== session) {
+      throw new DOMException("Adviser session changed", "AbortError");
+    }
+    return currentRiaInvalidationEpoch(userId) === epoch;
+  };
+}
+
+export class RiaService {
   private static logRequest(
     stage: string,
     detail: Record<string, unknown>,
@@ -1400,148 +1432,43 @@ export class RiaService {
     return value;
   }
 
-  private static async runDeduped<T>(
-    key: string,
-    factory: () => Promise<T>,
-  ): Promise<T> {
-    const inflight = this.inflight.get(key) as Promise<T> | undefined;
-    if (inflight) {
-      return inflight;
-    }
-
-    const request = factory().finally(() => {
-      if (this.inflight.get(key) === request) {
-        this.inflight.delete(key);
-      }
-    });
-    this.inflight.set(key, request);
-    return request;
-  }
-
-  private static async refreshCachedResource<T>(params: {
-    cacheKey: string | null;
-    userId?: string;
-    deviceResourceKey?: string;
-    ttl?: number;
-    inflightKey: string;
-    resourceLabel: string;
-    loader: () => Promise<T>;
-    // Optional persistence hook (e.g. native Preferences) run through the SAME
-    // invalidation-epoch guard as the memory/device writes.
-    onPersist?: (value: T) => void;
-  }): Promise<T> {
-    const epochAtStart = currentRiaInvalidationEpoch(params.userId);
-    const payload = await this.runDeduped(params.inflightKey, async () => {
-      this.logRequest("network_fetch", {
-        label: params.resourceLabel,
-        cacheKey: params.cacheKey,
-        resourceKey: params.deviceResourceKey || null,
-        userId: params.userId || null,
-      });
-      return await params.loader();
-    });
-    // Drop the write-back if this user's RIA caches were invalidated (delete /
-    // switch / marketplace) after this fetch was dispatched — otherwise a stale
-    // in-flight response repopulates a just-cleared profile across all tiers.
-    if (
-      params.userId &&
-      currentRiaInvalidationEpoch(params.userId) !== epochAtStart
-    ) {
-      this.logRequest("write_skipped_stale_epoch", {
-        label: params.resourceLabel,
-        cacheKey: params.cacheKey,
-        userId: params.userId,
-      });
-      return payload;
-    }
-    if (params.cacheKey) {
-      this.writeCached(params.cacheKey, payload, params.ttl);
-    }
-    if (params.userId && params.deviceResourceKey) {
-      await DeviceResourceCacheService.write({
-        userId: params.userId,
-        resourceKey: params.deviceResourceKey,
-        value: payload,
-        ttlMs: params.ttl ?? this.DEVICE_TTL_MS,
-      });
-    }
-    params.onPersist?.(payload);
-    return payload;
-  }
-
   private static async readCachedOrFetch<T>(params: {
     cacheKey: string | null;
     userId?: string;
-    deviceResourceKey?: string;
     force?: boolean;
     ttl?: number;
-    inflightKey: string;
     resourceLabel: string;
     loader: () => Promise<T>;
-    onPersist?: (value: T) => void;
   }): Promise<T> {
-    if (params.cacheKey) {
-      const snapshot = params.force
-        ? null
-        : CacheService.getInstance().peek<T>(params.cacheKey);
-      if (snapshot?.isFresh) {
-        this.logRequest("cache_hit", {
-          label: params.resourceLabel,
-          tier: "memory",
-          cacheKey: params.cacheKey,
-          userId: params.userId || null,
-        });
-        return snapshot.data;
+    const guard = guardRiaSession(params.userId);
+    const { cacheKey } = params;
+    const snapshot = cacheKey && !params.force
+      ? CacheService.getInstance().peek<T>(cacheKey)
+      : null;
+    const refresh = async () => {
+      if (!cacheKey) {
+        const result = await params.loader();
+        guard();
+        return result;
       }
-      if (snapshot) {
-        // Stale-but-present memory: serve instantly and revalidate in the
-        // background (SWR), mirroring the device tier below. Avoids a blocking
-        // refetch on warm-but-expired reads (e.g. the regulatory profile once
-        // its TTL lapses) while still refreshing for the next read. `force`
-        // short-circuits `snapshot` to null above, so it still bypasses.
-        this.logRequest("cache_stale", {
-          label: params.resourceLabel,
-          tier: "memory",
-          cacheKey: params.cacheKey,
-          userId: params.userId || null,
-        });
-        void this.refreshCachedResource(params).catch(() => undefined);
-        return snapshot.data;
-      }
-    }
-
-    if (!params.force && params.userId && params.deviceResourceKey) {
-      const stored = await DeviceResourceCacheService.read<T>({
-        userId: params.userId,
-        resourceKey: params.deviceResourceKey,
+      const key = `${currentRiaInvalidationEpoch(params.userId)}:${cacheKey}`;
+      const pending = inflight.get(key) as Promise<T> | undefined;
+      if (pending) return pending;
+      const request = params.loader().then((result) => {
+        return guard() ? this.writeCached(cacheKey, result, params.ttl) : result;
+      }).finally(() => {
+        if (inflight.get(key) === request) inflight.delete(key);
       });
-      if (stored) {
-        if (params.cacheKey) {
-          CacheService.getInstance().set(
-            params.cacheKey,
-            stored,
-            params.ttl ?? CACHE_TTL.SHORT,
-          );
-        }
-        this.logRequest("device_hit", {
-          label: params.resourceLabel,
-          cacheKey: params.cacheKey,
-          resourceKey: params.deviceResourceKey,
-          userId: params.userId,
-        });
-        void this.refreshCachedResource(params).catch(() => undefined);
-        return stored;
-      }
-    }
+      inflight.set(key, request);
+      return request;
+    };
 
-    this.logRequest("cache_miss", {
+    this.logRequest(snapshot ? (snapshot.isFresh ? "cache_hit" : "cache_stale") : "cache_miss", {
       label: params.resourceLabel,
-      cacheKey: params.cacheKey,
-      resourceKey: params.deviceResourceKey || null,
-      userId: params.userId || null,
     });
-
-    return await this.refreshCachedResource(params);
+    if (!snapshot) return refresh();
+    if (snapshot.isStale) void refresh().catch(() => undefined);
+    return snapshot.data;
   }
 
   static async getPersonaState(
@@ -1554,12 +1481,8 @@ export class RiaService {
     return this.readCachedOrFetch({
       cacheKey,
       userId: options?.userId,
-      deviceResourceKey: options?.userId
-        ? `ria:persona_state:${options.userId}`
-        : undefined,
       force: options?.force,
       ttl: CACHE_TTL.SESSION,
-      inflightKey: cacheKey || "ria_persona_state",
       resourceLabel: "persona_state",
       loader: async () => {
         // Forward force to the server so it bypasses its 30s in-process persona
@@ -2017,6 +1940,7 @@ export class RiaService {
     },
     options?: { signal?: AbortSignal; userId?: string; force?: boolean },
   ): Promise<RiaLicenseVerificationResult> {
+    const guard = guardRiaSession(options?.userId);
     const normalizedLicense = payload.license_number.trim().toUpperCase();
     const licenseKey = `${(payload.regulator || "").trim().toUpperCase()}:${normalizedLicense}`;
     const cacheKey =
@@ -2034,8 +1958,6 @@ export class RiaService {
         this.logRequest("cache_hit", {
           label: "license_verify",
           tier: "memory",
-          cacheKey,
-          userId: options?.userId ?? null,
         });
         return snapshot.data;
       }
@@ -2049,6 +1971,7 @@ export class RiaService {
     });
     const result = await toJsonOrThrow<RiaLicenseVerificationResult>(response);
 
+    if (!guard()) return result;
     // Cache successful lookups honoring the server-provided TTL; short-cache
     // not_found/pending (transient); never cache an error.
     if (cacheKey && result.status !== "error") {
@@ -2106,16 +2029,8 @@ export class RiaService {
     return this.readCachedOrFetch({
       cacheKey,
       userId: options?.userId,
-      deviceResourceKey: options?.userId
-        ? `ria:onboarding_status:${options.userId}`
-        : undefined,
       force: options?.force,
-      // SESSION (30m) to match persona-context's write of the same key; the
-      // regulatory profile changes rarely and SWR (readCachedOrFetch) keeps it
-      // fresh in the background. Paired with device/native invalidation in
-      // cache-sync-service so a delete/switch can't serve a stale profile.
       ttl: CACHE_TTL.SESSION,
-      inflightKey: cacheKey || "ria_onboarding_status",
       resourceLabel: "onboarding_status",
       loader: async () => {
         const response = await authFetch("/api/ria/onboarding/status", {
@@ -2124,14 +2039,6 @@ export class RiaService {
         });
         return toJsonOrThrow<RiaOnboardingStatus>(response);
       },
-      // Native persistent write-through for instant cold-start paint (stale hint
-      // only). Runs via refreshCachedResource's epoch guard, so an in-flight
-      // fetch that resolves after a delete/switch can't re-persist exists:true.
-      onPersist: options?.userId
-        ? (status) => {
-            void RiaOnboardingStatusLocalService.save(options.userId!, status);
-          }
-        : undefined,
     });
   }
 
@@ -2222,10 +2129,8 @@ export class RiaService {
     return this.readCachedOrFetch({
       cacheKey,
       userId: options.userId,
-      deviceResourceKey: `ria:home:${options.userId}`,
       force: options.force,
       ttl: CACHE_TTL.SHORT,
-      inflightKey: cacheKey,
       resourceLabel: "ria_home",
       loader: async () => {
         const response = await authFetch("/api/ria/home", {
@@ -2251,7 +2156,6 @@ export class RiaService {
     if (options?.status) query.set("status", options.status);
     query.set("page", String(options?.page || 1));
     query.set("limit", String(options?.limit || 50));
-    const queryKey = `${options?.q || ""}_${options?.status || ""}_${options?.page || 1}_${options?.limit || 50}`;
     const cacheKey = options?.userId
       ? CACHE_KEYS.RIA_CLIENTS(
           options.userId,
@@ -2264,12 +2168,8 @@ export class RiaService {
     return this.readCachedOrFetch({
       cacheKey,
       userId: options?.userId,
-      deviceResourceKey: options?.userId
-        ? `ria:clients:${options.userId}:${queryKey}`
-        : undefined,
       force: options?.force,
       ttl: CACHE_TTL.SHORT,
-      inflightKey: cacheKey || `ria_clients_${queryKey}`,
       resourceLabel: "ria_clients",
       loader: async () => {
         const response = await authFetch(
@@ -2295,12 +2195,8 @@ export class RiaService {
     return this.readCachedOrFetch({
       cacheKey,
       userId: options?.userId,
-      deviceResourceKey: options?.userId
-        ? `ria:client_detail:${options.userId}:${investorUserId}`
-        : undefined,
       force: options?.force,
       ttl: CACHE_TTL.SHORT,
-      inflightKey: cacheKey || `ria_client_detail_${investorUserId}`,
       resourceLabel: "ria_client_detail",
       loader: async () => {
         const response = await authFetch(
@@ -2336,12 +2232,8 @@ export class RiaService {
     return this.readCachedOrFetch({
       cacheKey,
       userId: options?.userId,
-      deviceResourceKey: options?.userId
-        ? `ria:request_bundles:${options.userId}`
-        : undefined,
       force: options?.force,
       ttl: CACHE_TTL.SHORT,
-      inflightKey: cacheKey || "ria_request_bundles",
       resourceLabel: "ria_request_bundles",
       loader: async () => {
         const response = await authFetch("/api/ria/request-bundles", {
@@ -2377,12 +2269,8 @@ export class RiaService {
     return this.readCachedOrFetch({
       cacheKey,
       userId: options?.userId,
-      deviceResourceKey: options?.userId
-        ? `ria:invites:${options.userId}`
-        : undefined,
       force: options?.force,
       ttl: CACHE_TTL.SHORT,
-      inflightKey: cacheKey || "ria_invites",
       resourceLabel: "ria_invites",
       loader: async () => {
         const response = await authFetch("/api/ria/invites", {
@@ -2529,6 +2417,7 @@ export class RiaService {
     investorUserId: string,
     options?: CachedReadOptions,
   ): Promise<RiaClientWorkspace> {
+    const guard = guardRiaSession(options?.userId);
     const cacheKey = options?.userId
       ? CACHE_KEYS.RIA_WORKSPACE(options.userId, investorUserId)
       : null;
@@ -2547,7 +2436,7 @@ export class RiaService {
       },
     );
     const payload = await toJsonOrThrow<RiaClientWorkspace>(response);
-    return cacheKey
+    return guard() && cacheKey
       ? this.writeCached(cacheKey, payload, CACHE_TTL.SHORT)
       : payload;
   }
@@ -2559,8 +2448,11 @@ export class RiaService {
     vaultOwnerToken?: string | null;
     force?: boolean;
   }): Promise<RiaPicksResponse> {
+    const guard = guardRiaSession(params.userId);
     const cacheKey = CACHE_KEYS.RIA_PICKS(params.userId);
-    const cached = this.readCached<RiaPicksResponse>(cacheKey, params.force);
+    const cached = params.vaultKey && params.vaultOwnerToken
+      ? this.readCached<RiaPicksResponse>(cacheKey, params.force)
+      : null;
     if (cached) return cached;
 
     const bootstrapResponse = await authFetch("/api/ria/picks", {
@@ -2568,6 +2460,7 @@ export class RiaService {
       idToken: params.idToken,
     });
     const bootstrap = await toJsonOrThrow<RiaPicksResponse>(bootstrapResponse);
+    guard();
     const bootstrapPackage = normalizePickPackage(bootstrap.package);
     const bootstrapMetadata = buildRiaPickSummary(
       bootstrapPackage,
@@ -2582,7 +2475,7 @@ export class RiaService {
         package: emptyRiaPickPackage(),
         metadata: bootstrapMetadata,
       };
-      return this.writeCached(cacheKey, lockedPayload, CACHE_TTL.SHORT);
+      return lockedPayload;
     }
 
     try {
@@ -2609,21 +2502,15 @@ export class RiaService {
             last_updated: parsed.updatedAt || bootstrapMetadata.last_updated,
           }),
         };
-        return this.writeCached(cacheKey, payload, CACHE_TTL.SHORT);
+        return guard() ? this.writeCached(cacheKey, payload, CACHE_TTL.SHORT) : payload;
       }
     } catch {
       // The PKM read is unavailable. Keep the screen truthful rather than
       // surfacing a legacy or server-provided package as a fallback.
     }
 
-    return this.writeCached(
-      cacheKey,
-      {
-        package: emptyRiaPickPackage(),
-        metadata: bootstrapMetadata,
-      },
-      CACHE_TTL.SHORT,
-    );
+    const empty = { package: emptyRiaPickPackage(), metadata: bootstrapMetadata };
+    return guard() ? this.writeCached(cacheKey, empty, CACHE_TTL.SHORT) : empty;
   }
 
   /**
@@ -2718,6 +2605,7 @@ export class RiaService {
       throw new Error("Unlock the vault before saving advisor picks.");
     }
 
+    const guard = guardRiaSession(params.userId);
     const nextPackage = normalizePickPackage({
       top_picks: params.top_picks || [],
       avoid_rows: params.avoid_rows || [],
@@ -2818,6 +2706,7 @@ export class RiaService {
         last_updated: result.updatedAt || nextUpdatedAt,
       }),
     };
+    if (!guard()) return payload;
     return this.writeCached(
       CACHE_KEYS.RIA_PICKS(params.userId),
       payload,

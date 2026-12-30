@@ -451,6 +451,8 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/resolve",
         "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/sync-hint",
         "/api/one/pod/connectors/gmail/accounts/{account_id}/state/{state}/{operation}",
+        "/api/one/pod/shopping/search",
+        "/api/one/pod/shopping/catalogs",
         "/api/one/pod/calendar/booking/owner-grant",
         "/api/one/pod/calendar/booking/owner-review",
         # Bounded To-do metadata; the routes still require an owner app session,
@@ -590,6 +592,9 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/circle-rules/{rule_id}/toggle",
         "/api/one/pod/goals-plan",
         "/api/one/pod/memory/document",
+        "/api/one/pod/feed/for-you",
+        "/api/one/pod/feed/for-you/refresh",
+        "/api/one/pod/feed/for-you/wake",
         "/api/one/pod/conversation/{conversation_id}/close",
         "/api/one/pod/memory/status",
         "/api/one/pod/memory/rewrite",
@@ -641,6 +646,8 @@ def test_the_owner_reachable_surface_is_exactly_these_paths():
     # and static history seams independently of their ingress regex/shared prefix.
     owner_methods = {
         "/api/one/pod/information-exchange/prepare": {"POST"},
+        "/api/one/pod/shopping/search": {"POST"},
+        "/api/one/pod/shopping/catalogs": {"GET"},
         "/api/one/pod/calendar/booking/owner-grant": {"POST"},
         "/api/one/pod/calendar/insights": {"POST"},
         "/api/one/pod/calendar/booking/owner-review": {"POST"},

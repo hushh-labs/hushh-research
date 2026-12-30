@@ -6,6 +6,7 @@ import {
   resolveCachedAgentMetrics,
   useOneAgentRosterModel,
 } from "@/components/dashboard/one-agent-roster";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import type { OneLocationState } from "@/lib/one-location/types";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { clearMarkdownMemory, loadMarkdownMemory } from "@/lib/pkm/markdown-memory";
@@ -132,13 +133,17 @@ describe("One agent roster live indicators", () => {
     ).toBe(false);
   });
 
-  it("excludes self, expired, and duplicate recipients from the cached Location roster count", () => {
+  it("dates saved Location counts and only shows the validated owner's outbound shares", () => {
+    publishValidatedAuthSessionOwner("u-loc-owner");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
     const futureIso = new Date(Date.now() + 3_600_000).toISOString();
     const pastIso = new Date(Date.now() - 3_600_000).toISOString();
     CacheService.getInstance().set(
       CACHE_KEYS.ONE_LOCATION_STATE("u-loc-owner"),
       locationState({
         ownerGrants: [
+          { ownerUserId: "other", recipientUserId: "third", status: "active" } as any,
+          { ownerUserId: "u-loc-owner", status: "active", revokedAt: pastIso } as any,
           {
             id: "g-self",
             ownerUserId: "u-loc-owner",
@@ -172,10 +177,17 @@ describe("One agent roster live indicators", () => {
       60_000,
     );
 
-    expect(resolveCachedAgentMetrics("u-loc-owner").location).toEqual({
-      value: "1",
-      label: "live",
-    });
+    try {
+      clock.mockReturnValue(Date.now() + 180_000);
+      expect(resolveCachedAgentMetrics("u-loc-owner").location).toEqual({
+        value: "1",
+        label: "share 3m ago",
+      });
+      publishValidatedAuthSessionOwner("other");
+      expect(resolveCachedAgentMetrics("u-loc-owner").location).toBeUndefined();
+    } finally {
+      publishValidatedAuthSessionOwner(null);
+    }
   });
 
   it("updates Access from the live summary, including a resolved zero", () => {

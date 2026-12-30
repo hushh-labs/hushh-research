@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { CustomConnectorsSettings } from "@/components/agent/custom-connectors-settings";
 import { StripeConnectorReadiness } from "@/components/agent/stripe-connector-readiness";
@@ -196,10 +196,14 @@ it.each(["owner", "vault", "configuration"])("discards a Stripe catalog arriving
   await screen.findByText(/Stripe sign-in saved/);
   fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
   await waitFor(() => expect(ExternalConnectorService.refreshMcpCatalog).toHaveBeenCalledOnce());
-  if (boundary === "owner") publishValidatedAuthSessionOwner("other-owner");
-  else if (boundary === "vault") advanceVaultSessionEpoch();
-  else dispatchPkmDomainChanged({ userId: access.userId, domain: "runtime_secrets", dataVersion: null, updatedAt: null, operation: "stored" });
-  complete(stripeTools);
-  await Promise.resolve();
-  expect(screen.getByRole("status")).not.toHaveTextContent("Documentation tools connected");
+  await act(async () => {
+    if (boundary === "owner") publishValidatedAuthSessionOwner("other-owner");
+    else if (boundary === "vault") advanceVaultSessionEpoch();
+    else dispatchPkmDomainChanged({ userId: access.userId, domain: "runtime_secrets", dataVersion: null, updatedAt: null, operation: "stored" });
+    complete(stripeTools);
+  });
+  expect(ExternalConnectorService.verifyStripeAccount).not.toHaveBeenCalled();
+  for (const status of screen.getAllByRole("status")) {
+    expect(status).not.toHaveTextContent("Documentation tools connected");
+  }
 });

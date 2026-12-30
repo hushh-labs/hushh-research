@@ -82,7 +82,7 @@ export function projectNativePayoutReceipt(receipt: PayoutReceipt, prefix: strin
       value(maskedBankLabel(receipt.bank) ?? "Bank not recorded");
       if (receipt.bankReference) reference("Bank reference", receipt.bankReference);
       if (!receipt.contents || receipt.contents.status === "not_applicable") value("Bank payouts may combine earnings from multiple requests.");
-      else if (receipt.contents.status === "pending") value("Matching deposits…");
+      else if (receipt.contents.status === "pending") value("Matching deposits");
       else {
         for (const item of receipt.contents.items) {
           if (item.itemId) link(contentLabel(item), item.itemId, dollars(item.amountCents));

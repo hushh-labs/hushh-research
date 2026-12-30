@@ -152,7 +152,7 @@ export function NativeWalletBrowser(props: WalletCardBrowserProps & { renderFall
   useBackLayer("/one/wallet", phase === "native" && validRoute && props.active !== false && (props.activeTab !== "sharing" && selectedCard || accessSelected) ? 1 : 0, () => { ports.back(); return true; });
   if (phase === "web" && !props.presentationOwner?.getSnapshot().held) return props.renderFallback();
   return <>
-    <AppPageShell as="div" ref={contentFrame} width="standard" aria-busy={phase === "checking"} data-native-wallet-workspace={phase} />
+    <AppPageShell as="div" ref={contentFrame} width="standard" fitContent aria-busy={phase === "checking"} data-native-wallet-workspace={phase} className="pointer-events-none [--app-page-content-bottom-gap:0px]" />
     {accessSelected ? <NativeWalletAccessPanel ownerId={props.ownerId!} getContext={props.nativeHistoryContext!} handle={key => handle(`access-${key}`)} publish={publish} onClose={onClose} /> : selectedCard?.cardId === "agent-one-referral" ? <NativeWalletReferralPanel summary={props.referralSummary ?? null} profile={props.demoProfile} shareToken={props.demoProfile?.shareToken ?? null}
       failed={props.referralError} onRetry={props.onRetryReferral} onRevoke={props.onRevokeReferral} handle={key => handle(`${selectedCard.cardId}-${key}`)} publish={publish} onClose={onClose} /> :
       selectedCard && isAgentWalletCard(selectedCard.cardId) ? <WalletCardWorkspace embedded passVariant={selectedCard.cardId === "agent-one-nws" ? "nws" : "profile"}

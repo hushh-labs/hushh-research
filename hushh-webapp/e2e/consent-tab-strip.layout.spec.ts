@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -92,4 +92,26 @@ for (const width of [320, 350, 360, 390, 400, 430, 768, 1440, 1920])
     await expect(tabs.nth(2)).toBeFocused();
     await expect(page.getByTestId("selected-consent-tab")).toHaveText("history");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  });
+
+// Tab words are ours, so one that is cut, wrapped or runs into its neighbour is a word to shorten.
+for (const width of [320, 360, 390, 768])
+  test(`every screen's tab words fit whole on one line at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.route("http://localhost/consent-tab-strip?every", (route) => route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`,
+    }));
+    await page.goto("http://localhost/consent-tab-strip?every");
+    await page.addScriptTag({ content: script });
+    await awaitProductFont(page);
+    await expect(page.getByRole("tablist")).toHaveCount(16);
+    const wrong = await page.getByRole("tab").evaluateAll((tabs) => tabs.flatMap((tab) => {
+      const label = tab.querySelector('[data-ui-role="agent-tab-label"]')!;
+      const [cell, text, style] = [tab.getBoundingClientRect(), label.getBoundingClientRect(), getComputedStyle(label)];
+      const whole = text.left >= cell.left && text.right <= cell.right && label.scrollWidth <= Math.ceil(text.width)
+        && text.height <= parseFloat(style.lineHeight) + 4 && style.textOverflow !== "ellipsis";
+      return whole ? [] : [`${tab.closest('[role="tablist"]')!.getAttribute("aria-label")}: ${label.textContent} ${Math.round(text.width)} in ${Math.round(cell.width)}`];
+    }));
+    expect(wrong).toEqual([]);
   });

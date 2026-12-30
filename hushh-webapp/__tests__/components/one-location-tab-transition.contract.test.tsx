@@ -26,7 +26,7 @@
  * it, so a future edit cannot quietly restore any of the four.
  */
 
-import { useState } from "react";
+import { Activity, useState } from "react";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -62,14 +62,11 @@ const embla = vi.hoisted(() => ({
   options: null as Record<string, unknown> | null,
 }));
 
-vi.mock("embla-carousel-react", () => ({
-  // The api object is cached, because the real hook returns a STABLE instance.
-  // Handing back a fresh object each render makes every effect keyed on
-  // `emblaApi` re-run on every render, which fires the self-healing
-  // reconciliation pass continuously and drowns the behaviour under test.
-  default: (options: Record<string, unknown>) => {
+vi.mock("embla-carousel", () => ({
+  default: (node: HTMLElement, options: Record<string, unknown>) => {
+    embla.ref(node);
     embla.options = options;
-    if (embla.api) return [embla.ref, embla.api];
+    if (embla.api) return embla.api;
     const engine = {
       slideRects: Array.from({ length: embla.slideCount }, () => ({
         width: SLIDE_WIDTH,
@@ -91,6 +88,7 @@ vi.mock("embla-carousel-react", () => ({
       translate: { to: () => undefined },
     };
     embla.api = {
+        destroy: vi.fn(),
         selectedScrollSnap: () => Math.round(-embla.offset / SLIDE_WIDTH),
         // Derived from position, exactly as Embla derives it. A mock that
         // stored progress separately let the two disagree, which is a state
@@ -109,7 +107,7 @@ vi.mock("embla-carousel-react", () => ({
           embla.listeners.delete(event);
         },
     };
-    return [embla.ref, embla.api];
+    return embla.api;
   },
 }));
 
@@ -175,15 +173,14 @@ function pressTab(value: string) {
 }
 
 /**
- * The shared position variable is written to the tab strip element when one is
- * mounted, and only falls back to <html> when none is -- that scoping is what
- * keeps a drag from invalidating styles for the whole app every frame.
+ * The shared position variable is written to the tab strip element and nowhere
+ * else -- that scoping is what keeps a drag from invalidating styles for the
+ * whole app every frame.
  */
 function swipeVariable(tabSetId: string): string {
-  const owner =
-    document.querySelector<HTMLElement>(
-      `[data-top-shell-tab-set="${tabSetId}"]`,
-    ) ?? document.documentElement;
+  const owner = document.querySelector<HTMLElement>(
+    `[data-top-shell-tab-set="${tabSetId}"]`,
+  )!;
   return owner.style.getPropertyValue(
     `--top-shell-tab-swipe-${tabSetId}-position`,
   );
@@ -272,6 +269,9 @@ function LocationPager({
 }
 
 beforeEach(() => {
+  const strip = document.createElement("div");
+  strip.dataset.topShellTabSet = "location";
+  document.body.append(strip);
   embla.offset = 0;
   embla.target = 0;
   embla.slideCount = 3;
@@ -339,6 +339,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  document.querySelector("body > [data-top-shell-tab-set]")?.remove();
   if (scrollHeightDescriptor) {
     Object.defineProperty(
       HTMLElement.prototype,
@@ -472,7 +473,9 @@ describe("Location tab transition — the viewport never clips a leaving panel",
     });
 
     expect(root.style.height).toBe("520px");
-    expect(panels(view.container)[0]?.style.maxHeight).toBe("520px");
+    // The leaving panel is held to the track, and the track to the viewport.
+    expect((root.firstElementChild as HTMLElement).style.height).toBe("100%");
+    expect(panels(view.container)[0]?.style.maxHeight).toBe("100%");
     expect(panels(view.container)[0]?.style.overflow).toBe("hidden");
   });
 });
@@ -571,6 +574,24 @@ describe("Location tab transition — Reduce Motion", () => {
 });
 
 describe("Location tab strip", () => {
+  it("reveals the same segmented strip without forcing label layout", () => {
+    const strip = (mode: "hidden" | "visible") => (
+      <Activity mode={mode}><TopShellTabs tabSet={LOCATION_TAB_SET} /></Activity>
+    );
+    const view = render(strip("visible"));
+    const now = screen.getByRole("tab", { name: "Now" });
+    view.rerender(strip("hidden"));
+    const measure = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(120);
+    try {
+      view.rerender(strip("visible"));
+      expect(measure).not.toHaveBeenCalled();
+      expect(screen.getByRole("tab", { name: "Now" })).toBe(now);
+      expect(now).toHaveAttribute("aria-selected", "true");
+    } finally {
+      measure.mockRestore();
+    }
+  });
+
   it("hands controlled selection to the pager before changing local tab state", () => {
     function LocalWorkspace() {
       const [value, setValue] = useState("now");

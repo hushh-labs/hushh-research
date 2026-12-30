@@ -10,7 +10,6 @@ a mail fault can never fail the claim endpoint that triggered it.
 from __future__ import annotations
 
 import base64
-import html
 import logging
 from dataclasses import dataclass
 from email.message import EmailMessage
@@ -18,8 +17,14 @@ from email.message import EmailMessage
 from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
 
+from hushh_mcp.runtime_settings import get_app_runtime_settings
 from hushh_mcp.services.email_delivery_queue_service import (
     get_email_delivery_queue_service,
+)
+from hushh_mcp.services.one_email_collection_templates import (
+    HUSSH_SITE_URL,
+    attach_rendered_email_bodies,
+    render_transactional_ria_verification_html,
 )
 from hushh_mcp.services.support_email_service import (
     SupportEmailConfig,
@@ -84,7 +89,7 @@ class RIAClaimEmailService:
 
     def _build_subject(self) -> str:
         prefix = "[TEST] " if self.config.delivery_mode == "test" else ""
-        return f"{prefix}Your Hushh verification code"
+        return f"{prefix}Your hussh verification code"
 
     def _build_plain_text(
         self,
@@ -97,10 +102,13 @@ class RIAClaimEmailService:
         lines = [
             f"Your verification code: {verification_code}",
             "",
-            "Enter it on your Hushh profile to verify your work email"
+            "Enter it on your hussh profile to verify your work email"
             + (f" at {firm_name}." if firm_name else "."),
             "",
             "If you didn't request this, ignore this email.",
+            "",
+            "hussh · one · super intelligence labs",
+            f"{HUSSH_SITE_URL} · Every person owns their information.",
         ]
         if recipient != intended_recipient:
             lines.extend(
@@ -114,43 +122,13 @@ class RIAClaimEmailService:
         return "\n".join(lines)
 
     def _build_html(self, *, verification_code: str, firm_name: str | None) -> str:
-        code = html.escape(verification_code)
-        firm_line = (
-            f'<p style="margin:14px 0 0;font-size:15px;line-height:1.7;color:#475569;">'
-            f"Enter it on your Hushh profile to verify your work email at "
-            f"{html.escape(firm_name)}.</p>"
-            if firm_name
-            else (
-                '<p style="margin:14px 0 0;font-size:15px;line-height:1.7;color:#475569;">'
-                "Enter it on your Hushh profile to verify your work email.</p>"
-            )
-        )
-        return f"""
-<!doctype html>
-<html>
-  <body style="margin:0;padding:0;background:#f4f7fb;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f7fb;padding:32px 16px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:28px;overflow:hidden;border:1px solid rgba(15,23,42,0.06);box-shadow:0 24px 80px rgba(15,23,42,0.08);">
-            <tr>
-              <td style="padding:36px;">
-                <p style="margin:0 0 14px;font-size:12px;letter-spacing:0.24em;text-transform:uppercase;color:#2563eb;font-weight:700;">Hussh</p>
-                <h1 style="margin:0;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:-0.02em;color:#020617;">Your verification code</h1>
-                {firm_line}
-                <div style="margin-top:24px;padding:18px 22px;border-radius:18px;background:#f8fafc;border:1px solid rgba(15,23,42,0.06);">
-                  <p style="margin:0;font-size:32px;letter-spacing:0.35em;font-weight:700;color:#0f172a;">{code}</p>
-                </div>
-                <p style="margin:24px 0 0;font-size:13px;line-height:1.7;color:#64748b;">If you didn't request this, ignore this email.</p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>
-        """.strip()
+        origin = get_app_runtime_settings().app_frontend_origin or "https://one.hussh.ai"
+        return render_transactional_ria_verification_html(
+            verification_code=verification_code,
+            firm_name=firm_name,
+            one_origin=origin,
+            asset_mode="cid",
+        ).html_body
 
     def send_verification_code(
         self,
@@ -167,25 +145,32 @@ class RIAClaimEmailService:
         cfg = self.config
         intended_recipient = target_email.strip().lower()
         recipient = self._effective_recipient(intended_recipient)
+        origin = get_app_runtime_settings().app_frontend_origin or "https://one.hussh.ai"
 
         message = EmailMessage()
         message["To"] = recipient
-        message["From"] = f"Hussh <{cfg.from_email}>"
+        message["From"] = f"hussh One <{cfg.from_email}>"
         message["Subject"] = self._build_subject()
         if cfg.from_email:
             message["Reply-To"] = cfg.from_email
 
-        message.set_content(
-            self._build_plain_text(
-                verification_code=verification_code,
-                firm_name=firm_name,
-                recipient=recipient,
-                intended_recipient=intended_recipient,
-            )
+        plain_text = self._build_plain_text(
+            verification_code=verification_code,
+            firm_name=firm_name,
+            recipient=recipient,
+            intended_recipient=intended_recipient,
         )
-        message.add_alternative(
-            self._build_html(verification_code=verification_code, firm_name=firm_name),
-            subtype="html",
+        rendered_html = render_transactional_ria_verification_html(
+            verification_code=verification_code,
+            firm_name=firm_name,
+            one_origin=origin,
+            asset_mode="cid",
+        )
+        attach_rendered_email_bodies(
+            message,
+            text_body=plain_text,
+            html_body=rendered_html.html_body,
+            inline_assets=rendered_html.inline_assets,
         )
 
         encoded = base64.urlsafe_b64encode(message.as_bytes()).decode("utf-8")

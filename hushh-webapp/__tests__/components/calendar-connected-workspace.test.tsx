@@ -620,7 +620,7 @@ describe("CalendarConnectedWorkspace", () => {
     await act(async () => { window.dispatchEvent(new Event("offline")); });
     expect(old.signal.aborted).toBe(true);
     expect(screen.getByRole("alert")).toHaveTextContent(/offline/);
-    expect(screen.queryByText("Checking availability…")).toBeNull();
+    expect(screen.queryByText("Checking availability")).toBeNull();
     online.mockReturnValue(true);
     await act(async () => { window.dispatchEvent(new Event("online")); window.dispatchEvent(new Event("online")); });
     expect(mocks.availability).toHaveBeenCalledTimes(2);
@@ -653,7 +653,7 @@ describe("CalendarConnectedWorkspace", () => {
       expect(screen.queryByRole("alert")).toBeNull();
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
       expect(screen.getByRole("alert")).toHaveTextContent("The availability check timed out. Try again.");
-      expect(screen.queryByText("Checking availability…")).toBeNull();
+      expect(screen.queryByText("Checking availability")).toBeNull();
       expect(screen.queryByText("No free slots in this window.")).toBeNull();
       expect(screen.getByRole("button", { name: "Retry", exact: true })).toBeInTheDocument();
       if (phase === "token") {

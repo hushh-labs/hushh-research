@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -251,7 +251,7 @@ for (const viewport of [
           : outcome === "deleted"
             ? "start fresh"
             : outcome === "pending"
-              ? "Deleting your account…"
+              ? "Deleting your account"
             : "Account removal still needs attention",
       );
       await expect(page).toHaveURL("https://lost-vault.test/login"); // login consumes its typed notice.

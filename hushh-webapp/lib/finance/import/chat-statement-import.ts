@@ -325,7 +325,7 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
     update({ phase: "failed", message: fileError });
     return false;
   }
-  update({ phase: "processing" }, { fileName: file.name, stageLabel: "Uploading & reading brokerage statement…" });
+  update({ phase: "processing" }, { fileName: file.name, stageLabel: "Uploading & reading brokerage statement" });
   request.onStarted?.();
   const deadline = setTimeout(() => controller.abort(), 6 * 60_000);
   let vaultOwnerToken = request.vaultOwnerToken;
@@ -371,10 +371,10 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
         const stageLabel =
           message ??
           (stage.includes("extract") || stage.includes("parse")
-            ? "Extracting holdings, shares & cost basis…"
+            ? "Extracting holdings, shares & cost basis"
             : stage.includes("valid") || stage.includes("quality") || stage.includes("enrich")
-              ? "Verifying holdings & portfolio totals…"
-              : "Processing your portfolio statement…");
+              ? "Verifying holdings & portfolio totals"
+              : "Processing your portfolio statement");
         update({ phase: "processing" }, { fileName: file.name, stageLabel });
       }
     }, { signal: controller.signal, idleTimeoutMs: KAI_PORTFOLIO_IMPORT_IDLE_TIMEOUT_MS, requireTerminal: true });

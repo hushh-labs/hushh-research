@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connection-status";
 import { useCalendarUpcomingEvents, type RedactedCalendarEvent } from "@/lib/calendar/use-calendar-upcoming-events";
 import { useFeedActionables, type FeedActionable } from "@/lib/feed/use-feed-actionables";
 import { useFeedBriefing, type FeedKycBriefing } from "@/lib/feed/use-feed-briefing";
 import { agentTodoInput, buildTodo, calendarTodoInput, calendarTodoSourceId, isLiveAgentTodo, openTodoItems, type TodoItem } from "@/lib/services/todo-list-pkm-service";
 import { ROUTES } from "@/lib/navigation/routes";
+import { openTaskRows } from "@/lib/goals/planning-display";
 import { taskSort } from "@/lib/todos/todo-list-model";
 import { useTodoCapabilitySources } from "./use-todo-capability-sources";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
@@ -189,8 +190,25 @@ export function useTodoLiveTasks({ userId, vaultOwnerToken, idTokenProvider, ena
     });
   }
   const selectedCoverage = allCoverage.filter(item => selectedCapabilities.includes(item.capability));
+  const wanted = (task: TodoItem) => task.type === "manual" || (task.sourceAgent === "agent" && selectedCapabilities.length > 0) || Boolean(task.sourceAgent && selectedCapabilities.includes(sourceCapabilities[task.sourceAgent]!));
+  const live = enabled ? pending.filter(wanted) : [];
+  // Rows of a source that is still being checked, or could not be, stay as they were. A saved item always wins.
+  const unsettled = (task: TodoItem) => task.sourceAgent === "calendar" ? calendarReadLoading || calendarReadError
+    : task.sourceAgent === "gmail" || task.sourceAgent === "kyc" ? emailReadLoading || emailReadError || kycLoading || kycError
+      : agentLoading || agentLoadError || extra.loading || extra.error;
+  const savedRows = userId ? openTaskRows(userId).peek() : null;
+  const known = new Set([...live, ...tasks].map(task => task.id));
+  const kept = enabled ? (savedRows ?? []).filter(task => task.type !== "manual" && !known.has(task.id) && wanted(task) && unsettled(task)) : [];
+  const shown = kept.length ? [...live, ...kept].sort(taskSort) : live;
+  const checking = extra.loading || agentLoading || calendarReadLoading;
+  const signature = enabled && (shown.length > 0 || !checking) ? JSON.stringify(shown) : null;
+  useEffect(() => {
+    if (signature !== null && userId) openTaskRows(userId).publish(JSON.parse(signature) as TodoItem[]);
+  }, [signature, userId]);
   return {
-    pending: enabled ? pending.filter(task => task.type === "manual" || (task.sourceAgent === "agent" && selectedCapabilities.length > 0) || Boolean(task.sourceAgent && selectedCapabilities.includes(sourceCapabilities[task.sourceAgent]!))) : [], agentFeed, retryKyc, calendar, upcoming,
+    pending: shown,
+    /** Rows from this unlock, painted until the first live answer. Null when there are none yet. */
+    savedRows, agentFeed, retryKyc, calendar, upcoming,
     agentLoadError, agentLoading: enabled && agentLoading, calendarReadLoading, calendarReadError, emailReadError, emailReadLoading,
     evidence: suggestionEvidence.filter(item => selectedCapabilities.includes(item.capability)), coverage: selectedCoverage, sourceLoading: extra.loading || agentLoading || calendarReadLoading,
     sourceError: enabled && (extra.error || selectedCoverage.some(source => source.status === "unavailable" && !(source.capability === "gmail" && emailReadLoading) && !(source.capability === "calendar" && calendarReadLoading))), refreshSources: extra.refresh,

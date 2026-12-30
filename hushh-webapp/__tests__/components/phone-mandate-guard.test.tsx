@@ -230,7 +230,7 @@ describe("PhoneMandateGuard", () => {
     );
 
     expect(screen.getByText("profile content")).toBeTruthy();
-    expect(bootHold("Checking phone requirement...")).toBeNull();
+    expect(bootHold("Checking phone requirement")).toBeNull();
     expect(checkVaultMock).not.toHaveBeenCalled();
     expect(refreshCurrentUserIdentityMock).not.toHaveBeenCalled();
     expect(bootstrapStateMock).not.toHaveBeenCalled();
@@ -283,7 +283,7 @@ describe("PhoneMandateGuard", () => {
       </PhoneMandateGuard>,
     );
 
-    expect(bootHold("Checking phone requirement...")).toHaveAttribute("data-boot-stage", "phone");
+    expect(bootHold("Checking phone requirement")).toHaveAttribute("data-boot-stage", "phone");
 
     getCachedBootstrapStateMock.mockReturnValue({
       hasVault: true,
@@ -480,7 +480,7 @@ describe("PhoneMandateGuard", () => {
     getCachedBootstrapStateMock.mockReturnValue({ hasVault: false, phoneVerified: false });
     render(<PhoneMandateGuard><div>home content</div></PhoneMandateGuard>);
     await waitFor(() =>
-      expect(bootHold("Checking session...")).toHaveAttribute("data-boot-stage", "session"),
+      expect(bootHold("Checking session")).toHaveAttribute("data-boot-stage", "session"),
     );
     expect(replace).not.toHaveBeenCalled();
   });

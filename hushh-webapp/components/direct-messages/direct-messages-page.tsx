@@ -61,6 +61,7 @@ import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
 import { navigateDirectMessage, resolveDirectMessageHref } from "@/lib/direct-messages/navigate-direct-message";
 import { formatAnswerRequestInboxPreview } from "@/lib/direct-messages/shared-content-contract";
 import { MessagesBackButton } from "./messages-back-button";
+import { MessageAttachMenu } from "./message-attach-menu";
 import { OneChatBubble } from "@/components/agent/chat-message-styles";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { ConnectionsService, type ConnectionSummaryEntry } from "@/lib/services/connections-service";
@@ -68,10 +69,12 @@ import { subscribeToConnectionGraphChanges } from "@/lib/connections/connection-
 import { DirectMessageEmojiPicker } from "@/components/direct-messages/direct-message-emoji-picker";
 import { MessageReactionMenu } from "@/components/app-ui/message-reaction-menu";
 import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
-import {
-  SWIPE_REPLY_THRESHOLD_PX,
-  useSwipeToReply,
-} from "@/lib/direct-messages/use-swipe-to-reply";
+import { MessageSendingStatus } from "./message-sending-status";
+import { SwipeReplyBadge } from "./swipe-reply-badge";
+import swipeStyles from "./swipe-reply.module.css";
+import { useLaneSwipe } from "./use-lane-swipe";
+import { useMessageRowSwipe } from "./use-message-row-swipe";
+import { useNewMessageEntrance } from "./use-new-message-entrance";
 import { DirectMessageVoiceRecorder, type VoicePermissionNotice } from "./direct-message-voice-recorder";
 import { DirectMessageVoicePlayer } from "./direct-message-voice-player";
 import { DirectMessageInboxRow } from "./direct-message-inbox-row";
@@ -109,7 +112,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -122,13 +124,14 @@ import {
   ArrowBendUpLeft,
   ArrowLeft,
   BellOff,
+  Check,
+  CheckCheck,
   Info,
   Copy,
   Loader2,
   MessageCircle,
   Mic,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
   MoreVertical,
   Pencil,
@@ -147,10 +150,7 @@ import {
   Download,
   Trash2,
   UsersRound,
-  Wallet,
   X,
-  CreditCard,
-  MapPin,
   Share2,
 } from "@/components/icons";
 import { useAuth } from "@/hooks/use-auth";
@@ -250,8 +250,12 @@ async function decodePhoto(url: string) {
   return { url, width: image.naturalWidth, height: image.naturalHeight };
 }
 
-function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, admitted, onOpenPhoto }: {
+function MessageAttachment({ message, localFile, visit, getIdToken, onPhotoLoad, isCurrentVisit, admitted, onOpenPhoto }: {
   message: DirectMessage;
+  /** The file this device just sent. It is shown as it is, never fetched back. */
+  localFile?: File;
+  /** Changes when access is checked again. Shown media stays; unfinished work starts over. */
+  visit: number;
   getIdToken: () => Promise<string>;
   onPhotoLoad: () => void;
   isCurrentVisit: () => boolean;
@@ -265,8 +269,10 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const allocatedVideo = useRef<string | null>(null);
   const active = useRef(true);
-  const originalAccess = useRef({ isCurrentVisit, getIdToken });
-  const isCurrent = useCallback(() => active.current && originalAccess.current.isCurrentVisit(), []);
+  // Always the latest access, so a result that arrives while access is being checked again is dropped.
+  const access = useRef({ isCurrentVisit, getIdToken, message, localFile });
+  access.current = { isCurrentVisit, getIdToken, message, localFile };
+  const isCurrent = useCallback(() => active.current && access.current.isCurrentVisit(), []);
   useLayoutEffect(() => {
     active.current = true;
     return () => {
@@ -286,10 +292,11 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
   }, [mediaUrl, isCurrent]);
   const attachment = message.attachment;
   const photoRef = useRef<HTMLDivElement>(null);
-  const [photoVisible, setPhotoVisible] = useState(false);
+  const [photoVisible, setPhotoVisible] = useState(Boolean(localFile));
+  const photoShown = useRef(false);
   useEffect(() => {
     const node = photoRef.current;
-    if (!admitted || attachment?.kind !== "photo" || !node || typeof IntersectionObserver === "undefined") return;
+    if (!admitted || photoVisible || attachment?.kind !== "photo" || !node || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(([entry]) => {
       if (!isCurrent() || !entry?.isIntersecting) return;
       setPhotoVisible(true);
@@ -297,31 +304,38 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
     }, { rootMargin: "80px" });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [attachment?.kind, message.conversationId, message.id, isCurrent, admitted]);
+  }, [attachment?.kind, photoVisible, isCurrent, admitted, visit]);
   useEffect(() => {
-    if (!admitted || !isCurrent() || attachment?.kind !== "photo" || !photoVisible) return;
+    if (!admitted || !isCurrent() || attachment?.kind !== "photo" || !photoVisible || photoShown.current) return;
     let current = true;
     const effectIsCurrent = () => current && isCurrent();
     let url: string | null = null;
     setOpening(true);
     void (async () => {
       if (!effectIsCurrent()) return;
-      const idToken = await originalAccess.current.getIdToken();
+      const { message: wanted, localFile: file } = access.current;
+      const idToken = file ? "" : await access.current.getIdToken();
       if (!effectIsCurrent()) return;
-      const blob = await DirectMessagesService.getAttachment({ idToken,
-        conversationId: message.conversationId, messageId: message.id,
+      const blob = file ?? await DirectMessagesService.getAttachment({ idToken,
+        conversationId: wanted.conversationId, messageId: wanted.id,
         isEffectCurrent: effectIsCurrent });
       if (!effectIsCurrent()) return;
       url = URL.createObjectURL(blob);
       const decoded = await decodePhoto(url);
       if (!effectIsCurrent()) return;
+      url = null;
+      photoShown.current = true;
       setPhoto(decoded);
     })().catch(() => {
       if (url) URL.revokeObjectURL(url);
       // Keep the Open control available for an explicit retry.
     }).finally(() => { if (effectIsCurrent()) setOpening(false); });
-    return () => { current = false; if (url) URL.revokeObjectURL(url); };
-  }, [attachment?.kind, message.conversationId, message.id, photoVisible, isCurrent, admitted]);
+    return () => {
+      current = false;
+      if (url) URL.revokeObjectURL(url);
+      setOpening(false);
+    };
+  }, [attachment?.kind, photoVisible, isCurrent, admitted, visit]);
   if (!attachment) return null;
   const typeLabel = ({ "application/pdf": "PDF", "text/plain": "Text file",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word document",
@@ -329,7 +343,8 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
     "video/mp4": "MP4 file", "video/webm": "WebM file" } as Record<string, string>)[attachment.mimeType] || "File";
   const loadAttachment = async () => {
     if (!isCurrent()) throw new DOMException("Attachment request expired.", "AbortError");
-    const idToken = await originalAccess.current.getIdToken();
+    if (localFile) return localFile;
+    const idToken = await access.current.getIdToken();
     if (!isCurrent()) throw new DOMException("Attachment request expired.", "AbortError");
     const blob = await DirectMessagesService.getAttachment({ idToken, conversationId: message.conversationId, messageId: message.id, isEffectCurrent: isCurrent });
     if (!isCurrent()) throw new DOMException("Attachment request expired.", "AbortError");
@@ -355,6 +370,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
         try {
           const decoded = await decodePhoto(url);
           if (!isCurrent()) { URL.revokeObjectURL(url); return; }
+          photoShown.current = true;
           setPhoto(decoded);
         } catch (error) {
           URL.revokeObjectURL(url);
@@ -365,7 +381,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
       }
     } catch (error) {
       if (isCurrent() && !isShareCancellationError(error)) morphyToast.error("This attachment is unavailable. Try again.");
-    } finally { if (isCurrent()) setOpening(false); }
+    } finally { if (active.current) setOpening(false); }
   };
   const FileActionIcon = attachment.kind === "video" ? videoUrl ? RefreshCw : Play : Download;
   return <div className={styles.messageAttachment} ref={photoRef}>
@@ -401,6 +417,20 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
 
 const MESSAGE_LIMIT_FEEDBACK = messageLimitFeedback();
 
+/** The message on its way, in the shape of a sent one, so one row serves both. */
+function outgoingMessage(attempt: { id: string; content: string; createdAt: string; reply?: DirectMessage | null; attachment?: File },
+  conversationId: string): DirectMessage {
+  const { attachment: file, reply } = attempt;
+  return {
+    id: attempt.id, conversationId, senderIsViewer: true, content: attempt.content, createdAt: attempt.createdAt, readAt: null,
+    replyTo: reply ? { id: reply.id, content: reply.content, senderIsViewer: reply.senderIsViewer,
+      deletedForEveryoneAt: reply.deletedForEveryoneAt ?? null } : null,
+    attachment: file ? { name: file.name, mimeType: file.type, size: file.size,
+      kind: file.type.startsWith("image/") ? "photo" : file.type.startsWith("video/") ? "video"
+        : file.type.startsWith("audio/") ? "audio" : "document" } : null,
+  };
+}
+
 function conversationLabel(conversation: DirectMessageConversation): string {
   return conversation.peerDisplayName || "Connection";
 }
@@ -432,11 +462,7 @@ function conversationPreview(conversation: InboxConversation): string {
             ? "Voice message"
             : latest.attachment.name || "Document"
       : "Attachment");
-  const preview = `${prefix}${bodyPreview}`.replace(/\s+/g, " ").trim();
-  const maxLength = 160;
-  return preview.length > maxLength
-    ? `${preview.slice(0, maxLength - 1).trimEnd()}…`
-    : preview;
+  return `${prefix}${bodyPreview}`.replace(/\s+/g, " ").trim();
 }
 
 function directMessageDraftScope(
@@ -545,13 +571,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const cacheSession = useRef<object | null>(null);
   const [storedInbox, setInbox] = useState<{
     ownerId: string;
+    previewOnly?: boolean;
     items: InboxConversation[];
     nextCursor: string | null;
   } | null>(() => {
     if (!userId) return null;
     const cached = DirectMessagesResourceService.readInbox(userId);
     return cached
-      ? { ownerId: userId, items: cached.items, nextCursor: cached.nextCursor }
+      ? { ownerId: userId, items: cached.items, nextCursor: cached.nextCursor, previewOnly: true }
       : null;
   });
   const inboxSnapshot = useRef(storedInbox); inboxSnapshot.current = storedInbox;
@@ -572,10 +599,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [newChatLoading, setNewChatLoading] = useState(false);
   const [newChatError, setNewChatError] = useState(false);
   const [lane, setLane] = useState<"people" | "circles">(restoredSelection?.lane ?? "people");
+  useEffect(() => {
+    if (restoredSelection?.lane === "circles") {
+      setLane("circles");
+    }
+  }, [restoredSelection?.lane]);
   const [filterChoice, setFilterChoice] = useState<{ ownerId: string | null; value: DirectMessageInboxFilter }>({ ownerId: userId, value: "all" });
   const inboxFilter = filterChoice.ownerId === userId ? filterChoice.value : "all";
   const filterBar = useRef<HTMLDivElement | null>(null);
   const isFilteredInbox = lane === "people" && inboxFilter !== "all";
+  // The last saved list paints first. Changing chats waits for the live one.
+  const inboxIsPreview = !isFilteredInbox && Boolean(storedInbox?.previewOnly);
   const [circleThreadOpen, setCircleThreadOpen] = useState(false);
   const circleCountScope = useMemo(() => ({ userId, token: vault?.vaultOwnerToken, key: vault?.vaultKey }),
     [userId, vault?.vaultOwnerToken, vault?.vaultKey]);
@@ -674,7 +708,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null);
   const forwardFeedbackCleanup = useRef<() => void>(() => {});
   useEffect(() => () => forwardFeedbackCleanup.current(), []);
-  const [forwardRequest, setForwardRequest] = useState<{ message: DirectMessage; ownerId: string; selection: string; generation: number; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
+  const forwardVisit = useRef(0);
+  const [forwardRequest, setForwardRequest] = useState<{ visit: number; closing?: boolean; message: DirectMessage; ownerId: string; selection: string; generation: number; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
   const forwardBusy = useRef(false);
   const [editingMessage, setEditingMessage] = useState<DirectMessage | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -754,7 +789,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     ? JSON.stringify([userId, selectedRouteKey]) : null;
   const messageSearchOpen = readScope !== null && messageSearchScope === readScope;
   const setMessageSearchOpen = useCallback((open: boolean) => setMessageSearchScope(open ? readScope : null), [readScope]);
-  const isCurrentRead = readScope !== null && settledReadScopes.includes(readScope);
+  const isCurrentRead = !resolvingSelection && readScope !== null && settledReadScopes.includes(readScope);
   const messageDialogScope = useMemo(() => ({ readScope, userId, lane, admitted: isCurrentRead, loadingThread, resolvingSelection,
     key: vault?.vaultKey, token: vault?.vaultOwnerToken, unlocked: vault?.isVaultUnlocked }),
   [readScope, userId, lane, isCurrentRead, loadingThread, resolvingSelection, vault?.vaultKey, vault?.vaultOwnerToken, vault?.isVaultUnlocked]);
@@ -772,7 +807,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const thread = isCurrentRead ? storedThread : EMPTY_THREAD;
   // Presentation is separate from read admission: a warm snapshot cannot
   // authorize receipts, message actions, attachment reads or sending.
-  const hasPresentation = !resolvingSelection && readScope !== null && presentedScope === readScope;
+  const hasPresentation = (!resolvingSelection || presentedFromCache) && readScope !== null && presentedScope === readScope;
   const displayThread = isCurrentRead || hasPresentation ? storedThread : EMPTY_THREAD;
   const currentThread = useRef(thread); currentThread.current = thread;
   const activeConversationId = thread.conversation?.id ?? null;
@@ -783,6 +818,38 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
   const [mediaGalleryTab, setMediaGalleryTab] = useState<DirectMessageGalleryTab>("media");
   const [mediaGalleryDirectItem, setMediaGalleryDirectItem] = useState<{ messageId: string; previewUrl: string | null } | null>(null);
+  const [contactInfoOpen, setContactInfoOpen] = useState(false);
+  const [sidebarStarredOpen, setSidebarStarredOpen] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedChatIds, setSelectedChatIds] = useState<string[]>([]);
+  const [bulkActionBusy, setBulkActionBusy] = useState(false);
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+  const [contactInfoPresent, setContactInfoPresent] = useState(false);
+  const [contactInfoVisible, setContactInfoVisible] = useState(false);
+  const [contactInfoTab, setContactInfoTab] = useState<"media" | "cards" | "starred">("media");
+  useEffect(() => {
+    setSidebarStarredOpen(false);
+    setSelectMode(false);
+    setSelectedChatIds([]);
+    setBulkDeleteConfirmOpen(false);
+  }, [lane, userId]);
+  useEffect(() => {
+    setContactInfoOpen(false);
+    setContactInfoPresent(false);
+    setContactInfoVisible(false);
+  }, [activeConversationId, lane]);
+  useEffect(() => {
+    if (contactInfoOpen) {
+      setContactInfoPresent(true);
+      const frame = window.requestAnimationFrame(() => setContactInfoVisible(true));
+      return () => window.cancelAnimationFrame(frame);
+    }
+    setContactInfoVisible(false);
+    if (!contactInfoPresent) return;
+    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const timer = window.setTimeout(() => setContactInfoPresent(false), reduced ? 0 : 420);
+    return () => window.clearTimeout(timer);
+  }, [contactInfoOpen, contactInfoPresent]);
   const vaultKey = vault?.vaultKey ?? null;
   const bookmarksScopeRef = useRef<string | null>(null);
 
@@ -904,7 +971,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setInboxError(null);
     if (cached && userId) {
       successfulInboxOwner.current = userId;
-      setInbox({ ownerId: userId, items: cached.items, nextCursor: cached.nextCursor });
+      setInbox({ ownerId: userId, items: cached.items, nextCursor: cached.nextCursor, previewOnly: true });
       setLoadingInbox(false);
     } else {
       successfulInboxOwner.current = null;
@@ -967,7 +1034,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const replyDrafts = useRef(new Map<string, DirectMessage | null>());
   const drafts = useRef(new Map<string, string>());
   const attachmentDrafts = useRef(new Map<string, File>());
-  const sendAttempts = useRef(new Map<string, { id: string; content: string; replyId?: string; attachment?: File; unconfirmed?: boolean }>());
+  const sendAttempts = useRef(new Map<string, { id: string; content: string; replyId?: string; reply?: DirectMessage | null; attachment?: File; unconfirmed?: boolean;
+    createdAt: string; knownIds: ReadonlySet<string> }>());
+  // A sent message keeps the row it had while sending: server id to that row's key, and the file it was sent with.
+  const sentRows = useRef(new Map<string, { key: string; file?: File }>());
   const sendingSelections = useRef(new Map<string, object>());
   const [photoDraftPreview, setPhotoDraftPreview] = useState<{ scope: string; file: File; url: string } | null>(null);
   useEffect(() => {
@@ -979,6 +1049,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setPhotoDraftPreview({ scope: draftScope, file: attachment, url });
     return () => URL.revokeObjectURL(url);
   }, [attachment, draftScope]);
+  // While a message is on its way it stands in the transcript, so the box is empty
+  // from the tap and nothing moves when the message is confirmed. A refusal puts it back.
+  const inTranscript = sending && sendAttempts.current.has(draftScope);
+  const composerText = inTranscript ? "" : draft;
   const selectedPhotoUrl = photoDraftPreview?.scope === draftScope && photoDraftPreview.file === attachment
     ? photoDraftPreview.url : null;
 
@@ -1014,6 +1088,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     return Boolean(latest && !latest.deletedForEveryoneAt && latest.content === request.message.content &&
       latest.editedAt === request.message.editedAt && JSON.stringify(latest.attachment ?? null) === JSON.stringify(request.message.attachment ?? null));
   }, []);
+  const forwardAdmitted = Boolean(forwardRequest && user && userId === forwardRequest.ownerId && forwardIsCurrent());
+  useLayoutEffect(() => {
+    if (forwardRequest && !forwardAdmitted) {
+      forwardBusy.current = false;
+      setForwardRequest(null);
+    }
+  }, [forwardAdmitted, forwardRequest]);
   useEffect(() => subscribeAuthSessionGeneration(() => {
     forwardFeedbackCleanup.current();
     forwardFocus.current = null;
@@ -1038,7 +1119,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     500,
   );
   const cancelMessageLongPress = messageLongPress.cancel;
-  const messageSwipeReply = useSwipeToReply(
+  const messageSwipeReply = useMessageRowSwipe(
     lane !== "people" || !hasRouteSelection || !isCurrentRead || pendingSelection || blockingLayer,
   );
   const foreground = () => document.visibilityState === "visible" && appInteractionCoordinator.getLifecycleSnapshot().state === "active";
@@ -1140,7 +1221,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setMessageActionError(null); setComposerError(null); setOpenMessageMenu(null); reactionPickerTarget.current = null; setOpenReactionPicker(null); setActiveMessageActions(null);
     setShareDialogMode(null);
     cacheSession.current = ownerId ? DirectMessagesResourceService.beginRequest(ownerId) : null;
-    const cached = ownerId && selectedRouteKey ? DirectMessagesResourceService.readThread(ownerId, selectedRouteKey) : null;
+    const cached = ownerId && selectedRouteKey ? DirectMessagesResourceService.peekThread(ownerId, selectedRouteKey) : null;
     const known = inboxRef.current.find((item) => requestedConversationId ? item.id === requestedConversationId : requestedPersonRef && item.peerPersonRef === requestedPersonRef);
     setLoadingOlder(false); setPresentedScope(readScope); setPresentedFromCache(Boolean(cached)); setThreadError(null);
     // An accepted send admits only this owner's exact destination before
@@ -1150,6 +1231,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       && loadedReadScopes.current.includes(observed.readScope)
       && observed.conversationId === observed.requestedConversationId);
     if (!acceptedHandoff) {
+      sentRows.current.clear();
       messagesRef.current = cached?.messages ?? [];
       setMessages(cached?.messages ?? []);
       setThread(cached?.thread ?? (known ? threadFromConversation(known) : EMPTY_THREAD));
@@ -1162,12 +1244,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   useLayoutEffect(() => {
     const input = composerRef.current;
     if (!input) return;
-    if (!draft) {
+    if (!composerText) {
       input.style.height = "";
       return;
     }
     input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`;
-  }, [draft, thread.canSend]);
+  }, [composerText, thread.canSend]);
 
   useEffect(() => {
     return () => {
@@ -1234,12 +1316,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         // exhausted search or discarding the loaded tail's continuation.
         if (!preserveSnapshot) inboxCursors.current = new Set();
         setInbox(current => {
+          // The first live response replaces the cached page, including
+          // removals. Later head refreshes retain pages loaded in this visit.
+          const retainPages = preserveSnapshot && current?.ownerId === userId && !current.previewOnly;
           const next = {
             ownerId: userId,
-            items: preserveSnapshot && current?.ownerId === userId
+            items: retainPages
               ? [...inbox.items, ...current.items.filter(item => !inbox.items.some(fresh => fresh.id === item.id))]
               : inbox.items,
-            nextCursor: preserveSnapshot && current?.ownerId === userId ? current.nextCursor : inbox.nextCursor ?? null,
+            nextCursor: retainPages ? current.nextCursor : inbox.nextCursor ?? null,
           };
           DirectMessagesResourceService.writeInbox(userId, requestSession, {
             items: next.items,
@@ -1270,8 +1355,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             staleRendered: false,
           });
         }
-      } catch {
+      } catch (error) {
         if (generation !== inboxLoadGeneration.current) return;
+        const revoked = error instanceof DirectMessagesServiceRequestError && [401, 403, 404].includes(error.status);
+        if (revoked) CacheSyncService.onDirectMessagesMutated(userId);
         const durationMs = Math.max(0, performance.now() - startedAt);
         if (preserveSnapshot) {
           trackRouteRefreshCompleted({
@@ -1293,7 +1380,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             staleRendered: false,
           });
         }
-        if (!preserveSnapshot) {
+        if (!preserveSnapshot || revoked) {
           successfulInboxOwner.current = null;
           setInbox({ ownerId: userId, items: [], nextCursor: null });
           setInboxError("Conversations could not be loaded. Check your connection and try again.");
@@ -1368,7 +1455,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       try {
         const idToken = await user.getIdToken();
         if (generation !== loadGeneration.current) return;
-        const snapshot = messagesRef.current;
+        // A restored preview can be shorter than a page. Only a live read
+        // may constrain the refreshed window or retain its pagination cursor.
+        const admitted = readAdmission.current;
+        const snapshot = admitted.admitted && admitted.scope === requestScope
+          ? messagesRef.current : [];
         const snapshotIds = new Set(snapshot.map((message) => message.id));
         let refreshedFrom: DirectMessage | undefined;
         let refreshedToStart = false;
@@ -1524,6 +1615,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         if (generation !== loadGeneration.current) return;
         if (error instanceof DirectMessagesServiceRequestError && [401, 403, 404].includes(error.status)) {
           CacheSyncService.onDirectMessagesMutated(userId);
+          setInbox(current => current?.ownerId === userId ? {
+            ...current,
+            items: current.items.filter(item => requestedConversationId
+              ? item.id !== requestedConversationId : item.peerPersonRef !== requestedPersonRef),
+          } : current);
           invalidateOperations(); setPresentedScope(null); setLoadingOlder(false);
           prependPosition.current = null; jumping.current = false; setJumpTarget(null);
           setThread(EMPTY_THREAD); setMessages([]); settleReadScope(null);
@@ -1890,7 +1986,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setSharedCardSearchVersion((version) => version + 1);
   }, [ownerId, selectedRouteKey]);
 
-  const visibleMessages = displayMessages;
+  // The refresh can bring the sent message before its own answer does. Then that copy is the row.
+  const arrivedCopy = pendingOutgoing ? displayMessages.find((message) => message.senderIsViewer &&
+    !pendingOutgoing.knownIds.has(message.id) && message.content === pendingOutgoing.content &&
+    Boolean(message.attachment) === Boolean(pendingOutgoing.attachment)) : undefined;
+  const visibleMessages: DirectMessage[] = pendingOutgoing && !arrivedCopy
+    ? [...displayMessages, outgoingMessage(pendingOutgoing, displayThread.conversation?.id ?? "")] : displayMessages;
+  const sentRow = (message: DirectMessage) => pendingOutgoing && (message === arrivedCopy || message.id === pendingOutgoing.id)
+    ? { key: pendingOutgoing.id, file: pendingOutgoing.attachment } : sentRows.current.get(message.id);
+  const messageRowKeys = visibleMessages.map((message) => sentRow(message)?.key ?? message.id);
+  useNewMessageEntrance(messageListRef, `${userId ?? ""}:${displayThread.peerPersonRef ?? displayThread.conversation?.id ?? ""}`,
+    messageRowKeys, lane === "people" && isCurrentRead && !pendingSelection);
   const messageSearchMatches = useMemo(
     () =>
       normalizedMessageSearch
@@ -2279,9 +2385,31 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setLane(nextLane);
   }, [lane, onClearSelection, onSelect, router, selection, userId]);
 
+  useLaneSwipe(pageRef, { lane, onChange: chooseLane,
+    enabled: !(lane === "people" ? hasRouteSelection || selectMode || sidebarStarredOpen || showArchivedChats : circleThreadOpen) });
+
+  useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && sidebarStarredOpen ? 2 : 0, () => {
+    setSidebarStarredOpen(false);
+    return true;
+  });
+  useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && selectMode ? 2 : 0, () => {
+    if (bulkActionBusy) return true;
+    setSelectMode(false);
+    setSelectedChatIds([]);
+    setBulkDeleteConfirmOpen(false);
+    return true;
+  });
+  useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && showArchivedChats && !selectMode && !sidebarStarredOpen ? 2 : 0, () => {
+    setShowArchivedChats(false);
+    return true;
+  });
   useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection && messageSearchOpen ? 2 : 0, () => {
     setMessageSearchOpen(false);
     setMessageSearchQuery("");
+    return true;
+  });
+  useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection && contactInfoOpen ? 2 : 0, () => {
+    setContactInfoOpen(false);
     return true;
   });
   useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection ? 1 : 0, () => {
@@ -2292,8 +2420,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setNewChatOpen(false);
     return true;
   });
-  useBackLayer(ROUTES.ONE_MESSAGES, forwardRequest ? 3 : 0, () => {
-    if (!forwardBusy.current) setForwardRequest(null);
+  const closeForward = useCallback(() => {
+    setForwardRequest(request => request && !request.closing ? { ...request, closing: true } : request);
+  }, []);
+  useBackLayer(ROUTES.ONE_MESSAGES, forwardRequest && !forwardRequest.closing ? 3 : 0, () => {
+    if (!forwardBusy.current) closeForward();
     return true;
   });
 
@@ -2393,7 +2524,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     const replyId = hasUnconfirmedSend ? sendAttempts.current.get(draftScope)?.replyId : reply?.id;
     let attempt = sendAttempts.current.get(draftScope);
     if (!attempt || attempt.content !== content || attempt.replyId !== replyId || (attempt.attachment ?? null) !== sendAttachment) {
-      attempt = { id: crypto.randomUUID(), content, replyId, attachment: sendAttachment ?? undefined }; sendAttempts.current.set(draftScope, attempt);
+      attempt = { id: crypto.randomUUID(), content, replyId, reply, attachment: sendAttachment ?? undefined,
+        createdAt: new Date().toISOString(), knownIds: new Set(messages.map((message) => message.id)) };
+      sendAttempts.current.set(draftScope, attempt);
     }
     const recipientPersonRef = thread.peerPersonRef || requestedPersonRef;
     if (!recipientPersonRef) {
@@ -2425,6 +2558,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       setDraft(""); setAttachment(null); setAttachmentNoticeState(null); setUnconfirmedDraft(null);
       setReplyingTo(null);
       loadGeneration.current += 1;
+      sentRows.current.set(result.message.id, { key: attempt.id, file: attempt.attachment });
       setMessages((current) => mergeMessages(current, [result.message]));
       setThread((current) =>
         threadFromConversation(result.conversation, {
@@ -2994,7 +3128,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       setChatDeleteRequest(value => value === request ? null : value);
       dispatchDirectMessagesUpdated({ userId, conversationId: request.conversation.id, messageId: null, source: "delete" });
     })();
-    const handle = morphyToast.promise(operation, { isCurrent: current, loading: "Deleting chat…", success: "Chat deleted", error: "Couldn’t delete this chat. Try again." });
+    const handle = morphyToast.promise(operation, { isCurrent: current, loading: "Deleting chat", success: "Chat deleted", error: "Couldn’t delete this chat. Try again." });
     const toastId = typeof handle === "string" || typeof handle === "number" ? handle : null;
     if (toastId !== null) chatDeleteToasts.current.add(toastId);
     void operation.catch(() => {}).finally(() => {
@@ -3013,7 +3147,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const peopleCountLabel = !hasPeopleCount ? "People count unavailable" : nextInboxCursor
     ? `People ${inboxItems.length} loaded, more available` : `People ${inboxItems.length}`;
   const laneSwitcher = useMemo(() => (
-    <div className={styles.inboxLaneSwitcher}>
+    <div className={styles.inboxLaneSwitcher} data-lane-tabs>
       <SegmentedTabs
         variant="compact"
         value={lane}
@@ -3066,6 +3200,261 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setNewChatOpen(true);
   };
 
+  const markAllInboxRead = async () => {
+    if (!user || !userId) return;
+    const unread = inboxItems.filter((item) => item.unreadCount > 0 && item.latestMessage && !item.archivedAt);
+    if (unread.length === 0) {
+      morphyToast.success("All chats are already read.");
+      return;
+    }
+    try {
+      const idToken = await user.getIdToken();
+      const succeeded = new Map<string, string>();
+      let failedCount = 0;
+      const BATCH_SIZE = 3;
+      for (let i = 0; i < unread.length; i += BATCH_SIZE) {
+        const batch = unread.slice(i, i + BATCH_SIZE);
+        const settled = await Promise.allSettled(
+          batch.map((item) =>
+            DirectMessagesService.markConversationRead({
+              idToken,
+              ownerUserId: userId,
+              conversationId: item.id,
+              throughMessageId: item.latestMessage!.id,
+              throughCreatedAt: item.latestMessage!.createdAt,
+            }),
+          ),
+        );
+        settled.forEach((result, idx) => {
+          const item = batch[idx]!;
+          if (result.status === "fulfilled") {
+            succeeded.set(item.id, item.latestMessage!.id);
+          } else {
+            failedCount += 1;
+          }
+        });
+      }
+      if (succeeded.size > 0) {
+        setInbox((current) =>
+          current?.ownerId === userId
+            ? {
+                ...current,
+                items: current.items.map((item) => {
+                  const markedMessageId = succeeded.get(item.id);
+                  if (markedMessageId && item.latestMessage?.id === markedMessageId) {
+                    return { ...item, unreadCount: 0 };
+                  }
+                  return item;
+                }),
+              }
+            : current,
+        );
+        dispatchDirectMessagesUpdated({ userId, conversationId: null, messageId: null, source: "read" });
+      }
+      if (failedCount === 0) {
+        morphyToast.success("Marked all chats as read.");
+      } else {
+        morphyToast.error(
+          failedCount === 1
+            ? "Couldn’t mark 1 chat as read."
+            : `Couldn’t mark ${failedCount} chats as read.`,
+        );
+      }
+    } catch {
+      morphyToast.error("Couldn’t mark all chats as read.");
+    }
+  };
+
+  const toggleSelectChat = (chatId: string) => {
+    if (bulkActionBusy) return;
+    setSelectedChatIds((prev) =>
+      prev.includes(chatId) ? prev.filter((id) => id !== chatId) : [...prev, chatId],
+    );
+  };
+
+  const exitSelectMode = () => {
+    if (bulkActionBusy) return;
+    setSelectMode(false);
+    setSelectedChatIds([]);
+    setBulkDeleteConfirmOpen(false);
+  };
+
+  const archiveSelectedChats = async () => {
+    if (!user || !userId || inboxIsPreview || bulkActionBusy || selectedChatIds.length === 0) return;
+    const ownerSnapshot = userId;
+    const selectedSet = new Set(selectedChatIds);
+    const targets = inboxItems.filter((item) => selectedSet.has(item.id));
+    if (targets.length === 0) {
+      exitSelectMode();
+      return;
+    }
+    const targetArchived = !showArchivedChats;
+    setBulkActionBusy(true);
+    try {
+      const idToken = await user.getIdToken();
+      if (ownerRef.current !== ownerSnapshot) return;
+      const succeeded = new Map<string, { pinnedAt: string | null; archivedAt: string | null }>();
+      const failedIds: string[] = [];
+      const BATCH_SIZE = 3;
+      for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+        const batch = targets.slice(i, i + BATCH_SIZE);
+        const settled = await Promise.allSettled(
+          batch.map((item) =>
+            DirectMessagesService.updateConversationPreferences({
+              idToken,
+              conversationId: item.id,
+              archived: targetArchived,
+            }),
+          ),
+        );
+        if (ownerRef.current !== ownerSnapshot) return;
+        settled.forEach((result, idx) => {
+          const item = batch[idx]!;
+          if (result.status === "fulfilled") {
+            succeeded.set(item.id, {
+              pinnedAt: result.value.pinnedAt,
+              archivedAt: result.value.archivedAt,
+            });
+          } else {
+            failedIds.push(item.id);
+          }
+        });
+      }
+      if (ownerRef.current !== ownerSnapshot) return;
+      if (succeeded.size > 0) {
+        setInbox((current) => {
+          if (!current || current.ownerId !== ownerSnapshot) return current;
+          let items = current.items;
+          for (const [conversationId, patch] of succeeded) {
+            items = applyConversationPreferenceUpdate(items, conversationId, patch);
+          }
+          return { ...current, items };
+        });
+        if (isFilteredInbox) void refreshFilteredInbox();
+        CacheSyncService.onDirectMessagesMutated(ownerSnapshot);
+      }
+      if (failedIds.length === 0) {
+        setSelectMode(false);
+        setSelectedChatIds([]);
+        morphyToast.success(
+          targetArchived
+            ? succeeded.size === 1 ? "Archived 1 chat." : `Archived ${succeeded.size} chats.`
+            : succeeded.size === 1 ? "Unarchived 1 chat." : `Unarchived ${succeeded.size} chats.`,
+        );
+      } else {
+        setSelectedChatIds(failedIds);
+        morphyToast.error(
+          targetArchived
+            ? failedIds.length === 1 ? "Couldn’t archive 1 chat." : `Couldn’t archive ${failedIds.length} chats.`
+            : failedIds.length === 1 ? "Couldn’t unarchive 1 chat." : `Couldn’t unarchive ${failedIds.length} chats.`,
+        );
+      }
+    } catch {
+      if (ownerRef.current === ownerSnapshot) {
+        morphyToast.error(targetArchived ? "Couldn’t archive selected chats." : "Couldn’t unarchive selected chats.");
+      }
+    } finally {
+      if (ownerRef.current === ownerSnapshot) setBulkActionBusy(false);
+    }
+  };
+
+  const confirmDeleteSelectedChats = async () => {
+    if (!user || !userId || inboxIsPreview || bulkActionBusy || selectedChatIds.length === 0) return;
+    const ownerSnapshot = userId;
+    const selectedSet = new Set(selectedChatIds);
+    const targets = inboxItems.filter((item) => selectedSet.has(item.id));
+    if (targets.length === 0) {
+      setBulkDeleteConfirmOpen(false);
+      exitSelectMode();
+      return;
+    }
+    const hasInFlightSend = (conv: DirectMessageConversation) => {
+      const scopes = [
+        JSON.stringify([ownerSnapshot, "conversation", conv.id]),
+        ...(conv.peerPersonRef ? [JSON.stringify([ownerSnapshot, "person", conv.peerPersonRef])] : []),
+      ];
+      return scopes.some((scope) => sendingSelections.current.has(scope));
+    };
+    const blocked = targets.filter(hasInFlightSend);
+    const deletable = targets.filter((conv) => !hasInFlightSend(conv));
+    if (deletable.length === 0) {
+      setBulkDeleteConfirmOpen(false);
+      morphyToast.info("Wait for sending messages to finish before deleting.");
+      return;
+    }
+    const session = chatDeleteSession.current;
+    const isCurrent = () =>
+      chatDeleteLifetime.current &&
+      chatDeleteSession.current === session &&
+      readAdmission.current.ownerId === ownerSnapshot;
+    const keys = deletable.map((conv) => `${ownerSnapshot}:${session.epoch}:${conv.id}`);
+    keys.forEach((key) => pendingChatDeletes.current.add(key));
+    setChatDeleteRevision((v) => v + 1);
+    setBulkActionBusy(true);
+    try {
+      const idToken = await user.getIdToken();
+      if (!isCurrent()) return;
+      const succeeded: DirectMessageConversation[] = [];
+      const failedIds: string[] = [];
+      const BATCH_SIZE = 3;
+      for (let i = 0; i < deletable.length; i += BATCH_SIZE) {
+        const batch = deletable.slice(i, i + BATCH_SIZE);
+        const settled = await Promise.allSettled(
+          batch.map((conv) =>
+            DirectMessagesService.deleteConversation({ idToken, conversationId: conv.id }),
+          ),
+        );
+        if (!isCurrent()) return;
+        settled.forEach((result, idx) => {
+          const conv = batch[idx]!;
+          if (result.status === "fulfilled") succeeded.push(conv);
+          else failedIds.push(conv.id);
+        });
+      }
+      if (!isCurrent()) return;
+      for (const conv of succeeded) {
+        removeDeletedChat(conv.id, conv.peerPersonRef);
+        dispatchDirectMessagesUpdated({
+          userId: ownerSnapshot,
+          conversationId: conv.id,
+          messageId: null,
+          source: "delete",
+        });
+      }
+      const remainingIds = [...blocked.map((c) => c.id), ...failedIds];
+      setBulkDeleteConfirmOpen(false);
+      if (remainingIds.length === 0) {
+        setSelectMode(false);
+        setSelectedChatIds([]);
+        morphyToast.success(
+          succeeded.length === 1 ? "Deleted 1 chat." : `Deleted ${succeeded.length} chats.`,
+        );
+      } else {
+        setSelectedChatIds(remainingIds);
+        if (failedIds.length > 0) {
+          morphyToast.error(
+            failedIds.length === 1
+              ? "Couldn’t delete 1 chat."
+              : `Couldn’t delete ${failedIds.length} chats.`,
+          );
+        } else {
+          morphyToast.info("Some chats were skipped while messages are still sending.");
+        }
+      }
+    } catch {
+      if (isCurrent()) {
+        setBulkDeleteConfirmOpen(false);
+        morphyToast.error("Couldn’t delete selected chats.");
+      }
+    } finally {
+      keys.forEach((key) => pendingChatDeletes.current.delete(key));
+      if (isCurrent()) {
+        setChatDeleteRevision((v) => v + 1);
+        setBulkActionBusy(false);
+      }
+    }
+  };
+
   return (
     <AppPageShell width="expanded" fitContent={false} nativeTest={nativeTest} className={styles.shell}>
       <DirectMessageSharedLedgerProvider>
@@ -3078,21 +3467,137 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         data-theme={isDark ? "dark" : "light"}
         data-chat-lane={lane}
         data-chat-open={(lane === "people" ? hasRouteSelection : circleThreadOpen) ? "true" : "false"}
+        data-contact-info-open={lane === "people" && hasRouteSelection && contactInfoPresent ? "true" : undefined}
 
         data-native-route="native-route-direct-messages"
       >
-        <aside className={styles.inbox} aria-label="Conversations">
+        <aside className={styles.inbox} aria-label="Conversations" data-lane-list="people">
+          {lane === "people" && sidebarStarredOpen ? (
+            <>
+              <header className={styles.inboxHeader}>
+                <div className={styles.inboxHeading}>
+                  <button
+                    type="button"
+                    className={styles.refreshButton}
+                    aria-label="Back to chats"
+                    title="Back to chats"
+                    onClick={() => setSidebarStarredOpen(false)}
+                  >
+                    <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                  <h1>Starred messages</h1>
+                </div>
+              </header>
+              <div className={styles.sidebarStarredList} role="region" aria-label="Starred messages">
+                {(() => {
+                  const starredItems = hasRouteSelection
+                    ? admittedMessages.filter((msg) => !msg.deletedForEveryoneAt && starredMessageSet.has(msg.id))
+                    : [];
+                  if (starredItems.length === 0) {
+                    return (
+                      <div className={styles.sidebarStarredEmpty}>
+                        <Star className="h-7 w-7" aria-hidden="true" />
+                        <p>{hasRouteSelection ? "No starred messages yet" : "Open a chat to view its starred messages"}</p>
+                      </div>
+                    );
+                  }
+                  return starredItems.map((msg) => (
+                    <button
+                      key={msg.id}
+                      type="button"
+                      className={styles.sidebarStarredRow}
+                      onClick={() => {
+                        setSidebarStarredOpen(false);
+                        void jumpToOriginal(msg.id);
+                      }}
+                    >
+                      <div className={styles.sidebarStarredMeta}>
+                        <span>{msg.senderIsViewer ? "You" : selectedLabel} · {selectedLabel}</span>
+                        <time dateTime={msg.createdAt}>{formatMessageTime(msg.createdAt)}</time>
+                      </div>
+                      <p className={styles.sidebarStarredPreview}>
+                        {msg.attachment?.name || directMessagePlainText(msg.content) || "Shared card"}
+                      </p>
+                    </button>
+                  ));
+                })()}
+              </div>
+            </>
+          ) : (
+          <>
           <header className={styles.inboxHeader}>
+            {lane === "people" && selectMode ? (
+              <>
+                <div className={styles.inboxHeading}>
+                  <button
+                    type="button"
+                    className={styles.refreshButton}
+                    aria-label="Cancel selection"
+                    title="Cancel selection"
+                    disabled={bulkActionBusy}
+                    onClick={exitSelectMode}
+                  >
+                    <X className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                  <h1>{selectedChatIds.length} selected</h1>
+                </div>
+                {selectedChatIds.length > 0 ? (
+                  <div className={styles.inboxHeaderActions}>
+                    <button
+                      type="button"
+                      className={styles.refreshButton}
+                      aria-label={showArchivedChats ? "Unarchive selected" : "Archive selected"}
+                      title={showArchivedChats ? "Unarchive selected" : "Archive selected"}
+                      disabled={bulkActionBusy || inboxIsPreview}
+                      onClick={() => void archiveSelectedChats()}
+                    >
+                      <Archive className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className={cn(styles.refreshButton, styles.bulkDeleteTrigger)}
+                      aria-label="Delete selected"
+                      title="Delete selected"
+                      disabled={bulkActionBusy || inboxIsPreview}
+                      onClick={() => setBulkDeleteConfirmOpen(true)}
+                    >
+                      <Trash2 className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+            <>
             <div className={styles.inboxHeading}>
-              <MessagesBackButton owner={userId} active={lane === "people"} />
-              <h1>Messages</h1>
+              {lane === "people" && showArchivedChats ? (
+                <>
+                  <button
+                    type="button"
+                    className={styles.refreshButton}
+                    aria-label="Back to chats"
+                    title="Back to chats"
+                    onClick={() => setShowArchivedChats(false)}
+                  >
+                    <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                  <h1>Archived</h1>
+                </>
+              ) : (
+                <>
+                  <MessagesBackButton owner={userId} active={lane === "people"} />
+                  <h1>Messages</h1>
+                </>
+              )}
             </div>
             <div className={styles.inboxHeaderActions}>
-              <button type="button" className={styles.refreshButton} aria-label="New chat" title="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
+              {!(lane === "people" && showArchivedChats) ? (
+                <button type="button" className={cn(styles.refreshButton, styles.inboxNewChatButton)} aria-label="New chat" title="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
+              ) : null}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button type="button" className={styles.refreshButton} aria-label="More options" title="More options">
+                  <button type="button" className={cn(styles.refreshButton, styles.inboxOverflowTrigger)} aria-label="More options" title="More options">
                     <MoreVertical className="h-5 w-5" aria-hidden="true" />
+                    {inboxFilter !== "all" ? <span className={styles.inboxOverflowDot} aria-hidden="true" /> : null}
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
@@ -3120,6 +3625,31 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     <UsersRound className="h-4 w-4" aria-hidden="true" />
                     <span className="flex-1">Circles</span>
                   </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setShowArchivedChats(false);
+                      setSidebarStarredOpen(true);
+                    }}
+                  >
+                    <Star className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex-1">Starred messages</span>
+                    {bookmarks.starredMessageIds.length > 0 ? (
+                      <span className={styles.inboxOverflowBadge}>{bookmarks.starredMessageIds.length}</span>
+                    ) : null}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setSelectMode(true);
+                      setSelectedChatIds([]);
+                    }}
+                  >
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex-1">Select messages</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void markAllInboxRead()}>
+                    <CheckCheck className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex-1">Mark all as read</span>
+                  </DropdownMenuItem>
                   {archivedChatCount > 0 || showArchivedChats ? (
                     <DropdownMenuItem onSelect={() => { setFilterChoice({ ownerId: userId, value: "all" }); setShowArchivedChats((value) => !value); }}>
                       <Archive className="h-4 w-4" aria-hidden="true" />
@@ -3131,9 +3661,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   ) : null}
                 </DropdownMenuContent>
               </DropdownMenu>
-              <span className="sr-only" role="status">{listRefreshing ? "Refreshing conversations…" : ""}</span>
+              <span className="sr-only" role="status">{listRefreshing ? "Refreshing conversations" : ""}</span>
               {profileAction}
             </div>
+            </>
+            )}
           </header>
           <div className={styles.inboxSearch}>
             <label className={styles.inboxSearchField}>
@@ -3162,43 +3694,92 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               ) : null}
             </label>
           </div>
-          {laneSwitcher}
-          {lane === "people" ? <div ref={filterBar} role="group" aria-label="Filter People chats" className={styles.inboxFilterBar}>
+          {!(lane === "people" && showArchivedChats) ? laneSwitcher : null}
+          {lane === "people" && !showArchivedChats ? <div ref={filterBar} role="group" aria-label="Filter People chats" className={styles.inboxFilterBar}>
             {(["all", "unread", "favorites"] as const).map(value => <button key={value} type="button"
               aria-pressed={inboxFilter === value}
               className={cn(
                 styles.inboxFilterChip,
                 "border transition-colors active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2",
                 inboxFilter === value
-                  ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] text-[color:var(--chat-accent-ink,var(--chat-accent))]"
+                  ? value === "all"
+                    ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] text-[color:var(--chat-accent-ink,var(--chat-accent))]"
+                    : "border-transparent bg-[color:var(--chat-accent)] text-white"
                   : "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
               )}
               onClick={() => setFilterChoice({ ownerId: userId, value })}>
               {value === "all" ? "All" : value === "unread" ? "Unread" : "Favorites"}
             </button>)}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className={styles.inboxFilterMoreButton}
+                  aria-label="More lists"
+                  title="More lists"
+                >
+                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                sideOffset={6}
+                className={styles.inboxOverflowMenu}
+                data-one-type-scale="16-14-12"
+                data-messages-type-scale
+              >
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setFilterChoice({ ownerId: userId, value: "all" });
+                    setShowArchivedChats((value) => !value);
+                  }}
+                >
+                  <Archive className="h-4 w-4" aria-hidden="true" />
+                  <span className="flex-1">{showArchivedChats ? "Active chats" : "Archived"}</span>
+                  <span className={styles.inboxOverflowBadge}>{archivedChatCount}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setShowArchivedChats(false);
+                    setSidebarStarredOpen(true);
+                  }}
+                >
+                  <Star className="h-4 w-4" aria-hidden="true" />
+                  <span className="flex-1">Starred</span>
+                  <span className={styles.inboxOverflowBadge}>{bookmarks.starredMessageIds.length}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {inboxFilter !== "all" ? (
+              <button
+                type="button"
+                className={styles.inboxFilterShowAll}
+                onClick={() => setFilterChoice({ ownerId: userId, value: "all" })}
+              >
+                Show all
+              </button>
+            ) : null}
           </div> : null}
           <nav className={styles.conversationList} aria-label="Conversation list">
-            {!normalizedInboxSearch && !isFilteredInbox && (archivedChatCount > 0 || showArchivedChats) ? (
+            {!normalizedInboxSearch && !isFilteredInbox && !showArchivedChats && archivedChatCount > 0 ? (
               <div className="px-3 pb-1.5 pt-1">
                 <button
                   type="button"
-                  onClick={() => setShowArchivedChats((value) => !value)}
+                  onClick={() => setShowArchivedChats(true)}
                   className="flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-[length:var(--one-type-label-size,14px)] font-medium text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                 >
                   <span className="flex items-center gap-2">
                     <Archive className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                    <span>{showArchivedChats ? "Back to active chats" : "Archived"}</span>
+                    <span>Archived</span>
                   </span>
-                  {!showArchivedChats ? (
-                    <span className="text-[12px] tabular-nums text-muted-foreground">
-                      {archivedChatCount}
-                    </span>
-                  ) : null}
+                  <span className="text-[12px] tabular-nums text-muted-foreground">
+                    {archivedChatCount}
+                  </span>
                 </button>
               </div>
             ) : null}
             {listLoading && !listError && listItems.length === 0 ? (
-              <p className={styles.loading}>Loading conversations…</p>
+              <p role="status" className={styles.loading}>Loading conversations</p>
             ) : null}
             {listError && listItems.length === 0 ? (
               <div className={styles.errorState} role="alert">
@@ -3218,10 +3799,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             {!listLoading && !listError && !listNextCursor && visibleConversations.length === 0 && (!normalizedInboxSearch || isFilteredInbox || !connectedSearch.loading && !connectedSearch.error && !connectedSearch.tooLong && !connectedSearch.hasMore && connectedPeople.length === 0) ? (
               <EmptyState
                 className={styles.inboxEmptyCard}
-                icon={<MessageCircle className="size-5" aria-hidden="true" />}
-                title={inboxSearch ? "No matching chats" : isFilteredInbox ? inboxFilter === "unread" ? "You're all caught up" : "No favorites yet" : "No chats yet"}
-                description={inboxSearch ? "Try another name or message." : isFilteredInbox ? inboxFilter === "unread" ? "No unread messages." : "Conversations you favorite will appear here." : "Choose a connection to start chatting."}
-                action={isFilteredInbox ? (
+                icon={showArchivedChats ? <Archive className="size-5" aria-hidden="true" /> : <MessageCircle className="size-5" aria-hidden="true" />}
+                title={inboxSearch ? "No matching chats" : showArchivedChats ? "No archived chats" : isFilteredInbox ? inboxFilter === "unread" ? "You're all caught up" : "No favorites yet" : "No chats yet"}
+                description={inboxSearch ? "Try another name or message." : showArchivedChats ? "Chats you archive will appear here." : isFilteredInbox ? inboxFilter === "unread" ? "No unread messages." : "Conversations you favorite will appear here." : "Choose a connection to start chatting."}
+                action={showArchivedChats && !inboxSearch ? (
+                  <AppButton size="flow" className={styles.inboxEmptyAction} onClick={() => setShowArchivedChats(false)}>
+                    Back to chats
+                  </AppButton>
+                ) : isFilteredInbox ? (
                   <AppButton size="flow" className={styles.inboxEmptyAction} onClick={() => setFilterChoice({ ownerId: userId, value: "all" })}>
                     Show all chats
                   </AppButton>
@@ -3241,16 +3826,26 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   requestedPersonRef === conversation.peerPersonRef);
               const lastMessageAt =
                 conversation.lastMessageAt || conversation.latestMessage?.createdAt;
+              const rowSelected = selectMode && selectedChatIds.includes(conversation.id);
               return (
                 <DirectMessageInboxRow
                   key={conversation.id}
                   label={`${conversationLabel(conversation)}${email ? `, ${email}` : ""}`}
-                  active={active}
+                  active={selectMode ? rowSelected : active}
+                  previewOnly={inboxIsPreview}
                   pinned={Boolean(conversation.pinnedAt)}
                   archived={Boolean(conversation.archivedAt)}
-                  disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
-                  onOpen={() => openConversation(conversation)}
-                  onPrefetch={() => prefetchConversation(conversation)}
+                  disabled={bulkActionBusy || pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
+                  onOpen={() => {
+                    if (selectMode) {
+                      toggleSelectChat(conversation.id);
+                    } else {
+                      openConversation(conversation);
+                    }
+                  }}
+                  onPrefetch={() => {
+                    if (!selectMode) prefetchConversation(conversation);
+                  }}
                   actions={user && userId ? closeMenu => <MessageMuteMenuItem onSaved={closeMenu} key={`${userId}:${conversation.id}`}
                     ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()}
                     initialMuted={Boolean(conversation.muted)}
@@ -3298,7 +3893,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     setChatDeleteRequest({ ownerId: userId, conversation });
                   }}
                 >
-                  <PeerProfileLink href={snapshotValidatedAuthSessionOwner()?.userId === userId && conversation.peerPersonRef ? buildPersonProfileRoute(conversation.peerPersonRef, { from: ROUTES.ONE_MESSAGES }) : null}
+                  {selectMode ? (
+                    <span
+                      className={styles.selectRowCheckbox}
+                      data-checked={rowSelected ? "true" : undefined}
+                      aria-hidden="true"
+                    >
+                      {rowSelected ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : null}
+                    </span>
+                  ) : null}
+                  <PeerProfileLink href={!selectMode && snapshotValidatedAuthSessionOwner()?.userId === userId && conversation.peerPersonRef ? buildPersonProfileRoute(conversation.peerPersonRef, { from: ROUTES.ONE_MESSAGES }) : null}
                     label={conversationLabel(conversation)}>
                   <ConnectionPersonAvatar personRef={conversation.peerPersonRef}
                     label={conversationLabel(conversation)}
@@ -3377,7 +3981,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             })}
             {normalizedInboxSearch && !isFilteredInbox ? <section aria-label="Connected people" className="px-3 py-2">
               {connectedPeople.length ? <h2 className="mb-2 text-xs text-muted-foreground">Connected people</h2> : null}
-              {connectedSearch.loading ? <p role="status" className="text-sm text-muted-foreground">Searching connections…</p> : null}
+              {connectedSearch.loading ? <p role="status" className="text-sm text-muted-foreground">Searching connections</p> : null}
               {connectedSearch.tooLong ? <p role="status" className="text-sm text-muted-foreground">Use up to 160 characters to find connected people.</p> : null}
               {connectedSearch.error ? <p role="status" className="text-sm text-muted-foreground">Connections could not be searched.</p> : null}
               {connectedPeople.map(person => {
@@ -3394,7 +3998,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 disabled={connectedSearch.loading} onClick={connectedSearch.loadMore}>{connectedSearch.error ? "Retry connection search" : "Load more connections"}</Button> : null}
             </section> : null}
             {listNextCursor ? <div className={styles.emptyInbox}>
-              {(isFilteredInbox ? filterPending : loadingInboxPage) ? <p role="status">{normalizedInboxSearch ? "Searching remaining chats…" : "Loading more chats…"}</p> : null}
+              {(isFilteredInbox ? filterPending : loadingInboxPage) ? <p role="status">{normalizedInboxSearch ? "Searching remaining chats" : "Loading more chats"}</p> : null}
               {!isFilteredInbox && inboxPageError ? <p role="status">{inboxPageError}</p> : null}
               <Button type="button" variant="none" effect="fade" className={cn(styles.newChatAction, quietStyles.action)}
                 disabled={isFilteredInbox ? filterPending : loadingInboxPage || refreshingInbox} onClick={() => { if (isFilteredInbox) void loadMoreFilteredInbox(); else void loadInboxPage(); }}>
@@ -3402,6 +4006,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </Button>
             </div> : null}
           </nav>
+          </>
+          )}
         </aside>
         <section className={styles.thread} aria-label="Conversation" aria-live="polite">
           {!hasRouteSelection ? (
@@ -3618,6 +4224,69 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         <Search className="h-5 w-5" aria-hidden="true" />
                       </button>
                     ) : null}
+                    <button
+                      type="button"
+                      className={cn(styles.headerAction, contactInfoOpen && styles.headerActionActive)}
+                      aria-label="Contact info"
+                      aria-pressed={contactInfoOpen}
+                      title="Contact info"
+                      disabled={pendingSelection}
+                      onClick={() => setContactInfoOpen((value) => !value)}
+                    >
+                      <Info className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className={styles.headerAction}
+                          aria-label="Chat options"
+                          title="Chat options"
+                          disabled={pendingSelection}
+                        >
+                          <MoreVertical className="h-5 w-5" aria-hidden="true" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="end"
+                        sideOffset={6}
+                        className={styles.inboxOverflowMenu}
+                        data-one-type-scale="16-14-12"
+                        data-messages-type-scale
+                      >
+                        <DropdownMenuItem onSelect={() => setContactInfoOpen((value) => !value)}>
+                          <Info className="h-4 w-4" aria-hidden="true" />
+                          <span>{contactInfoOpen ? "Close contact info" : "Contact info"}</span>
+                        </DropdownMenuItem>
+                        {thread.conversation ? (
+                          <>
+                            <DropdownMenuItem onSelect={() => void updateChatPreference(thread.conversation!, { pinned: !thread.conversation!.pinnedAt })}>
+                              {thread.conversation.pinnedAt ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />}
+                              <span>{thread.conversation.pinnedAt ? "Unpin chat" : "Pin chat"}</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => void updateChatPreference(thread.conversation!, { archived: !thread.conversation!.archivedAt })}>
+                              <Archive className="h-4 w-4" aria-hidden="true" />
+                              <span>{thread.conversation.archivedAt ? "Unarchive chat" : "Archive chat"}</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={backToConnections}>
+                              <X className="h-4 w-4" aria-hidden="true" />
+                              <span>Close chat</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onSelect={() => {
+                                if (!userId || !thread.conversation) return;
+                                setChatDeleteRequest({ ownerId: userId, conversation: thread.conversation });
+                              }}
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                              <span>Delete chat</span>
+                            </DropdownMenuItem>
+                          </>
+                        ) : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                     {profileAction ? <span className={styles.threadProfileAction}>{profileAction}</span> : null}
                   </div>
                 </div>
@@ -3710,7 +4379,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     disabled={loadingOlder}
                     onClick={() => void loadOlderMessages()}
                   >
-                    {loadingOlder ? "Loading…" : normalizedMessageSearch ? "Search older messages" : "Load older messages"}
+                    {loadingOlder ? <span role="status">Loading</span> : normalizedMessageSearch ? "Search older messages" : "Load older messages"}
                   </Button>
                 ) : null}
                 {!pendingSelection && messages.length === 0 && thread.disconnectedNotice ? (
@@ -3731,7 +4400,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </div>
                   </div>
                 ) : null}
-                {!pendingSelection && messages.length === 0 && !threadError && !thread.disconnectedNotice ? (
+                {!pendingSelection && visibleMessages.length === 0 && !threadError && !thread.disconnectedNotice ? (
                   <div className={styles.emptyThread}>
                     <MessageCircle className="h-7 w-7" aria-hidden="true" />
                     <p>Start the conversation with {selectedLabel}.</p>
@@ -3777,14 +4446,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     setMessageDialogSelection({ scope: messageDialogScope, opening, action });
                     setOpenMessageMenu(null);
                   };
-                  const isSwipingMessage = messageSwipeReply.state.messageId === message.id;
-                  const swipeOffsetX = isSwipingMessage ? messageSwipeReply.state.offsetX : 0;
-                  const swipeReleasing = isSwipingMessage && messageSwipeReply.state.releasing;
-                  const swipeProgress = Math.min(1, swipeOffsetX / SWIPE_REPLY_THRESHOLD_PX);
-                  const swipeThresholdReached = isSwipingMessage && messageSwipeReply.state.thresholdReached;
-                  const canSwipeReply = !message.deletedForEveryoneAt && canCompose && !sending && !hasUnconfirmedSend;
+                  const pending = message.id === pendingOutgoing?.id;
+                  const rowKey = messageRowKeys[index]!;
+                  const canSwipeReply = !pending && !message.deletedForEveryoneAt && canCompose && !sending && !hasUnconfirmedSend;
                   return (
-                    <div key={message.id} className={styles.messageFeedItem} data-group-start={index === 0 || visibleMessages[index - 1]?.senderIsViewer !== message.senderIsViewer || isNewMessageDay(message, visibleMessages[index - 1])}>
+                    <div key={rowKey} className={styles.messageFeedItem} data-message-row={rowKey} data-pending-message={pending ? message.id : undefined} data-group-start={index === 0 || visibleMessages[index - 1]?.senderIsViewer !== message.senderIsViewer || isNewMessageDay(message, visibleMessages[index - 1])}>
                       {isNewMessageDay(message, visibleMessages[index - 1]) ? (
                         <div className={styles.messageDateMarker}>
                           <time dateTime={message.createdAt}>
@@ -3806,6 +4472,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           }
                         }}
                         className={cn(
+                          swipeStyles.row,
                           "flex w-full items-end gap-2",
                           message.senderIsViewer ? "justify-end" : "justify-start",
                         )}
@@ -3814,12 +4481,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         aria-current={message.id === activeSearchMessageId ? "true" : undefined}
                         data-message-role={message.senderIsViewer ? "user" : "peer"}
                         data-message-sent-at={message.createdAt}
-                        data-swipe-releasing={swipeReleasing || undefined}
-                        style={
-                          swipeOffsetX > 0 || swipeReleasing
-                            ? { transform: `translate3d(${swipeOffsetX}px, 0, 0)` }
-                            : undefined
-                        }
                         onPointerEnter={(event) => {
                           if (event.pointerType === "mouse" && !openMessageMenu &&
                             !window.matchMedia("(max-width: 767px), (hover: none)").matches) {
@@ -3843,11 +4504,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           messageSwipeReply.consumeClick(event);
                         }}
                         onPointerDown={(event) => {
+                          if (pending) return;
                           messageLongPress.start(event, () => openMessageActions(message));
                           if (canSwipeReply) {
                             messageSwipeReply.start(
                               event,
-                              message.id,
                               () => startSwipeReply(message),
                               messageLongPress.cancel,
                             );
@@ -3878,22 +4539,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           event.preventDefault();
                           messageLongPress.cancel();
                           messageSwipeReply.reset();
-                          if (!pendingSelection && !blockingLayer) openMessageActions(message);
+                          if (!pending && !pendingSelection && !blockingLayer) openMessageActions(message);
                         }}
                       >
-                        {isSwipingMessage && swipeOffsetX > 0 ? (
-                          <span
-                            className={styles.swipeReplyBadge}
-                            data-threshold-reached={swipeThresholdReached || undefined}
-                            aria-hidden="true"
-                            style={{
-                              opacity: swipeProgress,
-                              transform: `translateY(-50%) scale(${swipeThresholdReached ? 1.08 : 0.72 + 0.28 * swipeProgress})`,
-                            }}
-                          >
-                            <ArrowBendUpLeft weight="bold" className="h-4 w-4" aria-hidden="true" />
-                          </span>
-                        ) : null}
+                        {canSwipeReply ? <SwipeReplyBadge /> : null}
                         {!message.senderIsViewer ? (
                           <PeerProfileLink href={peerProfileHref} label={selectedLabel} className={styles.messageProfileLink}>
                           <ConnectionPersonAvatar
@@ -3944,7 +4593,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                           className={styles.messageSearchHighlight} />}</p>
                                       </button>
                                     ) : null}
-                                    {lane === "people" ? <MessageAttachment key={`${presentationEpoch}:${message.id}:${isCurrentRead}`} message={message} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
+                                    {lane === "people" ? <MessageAttachment key={`${userId}:${rowKey}`} message={message} localFile={sentRow(message)?.file} visit={presentationEpoch} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
                                       if (!user) throw new Error("Sign in to open this attachment.");
                                       return user.getIdToken();
                                     }} onOpenPhoto={(previewUrl) => {
@@ -3956,7 +4605,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       if (node && atBottomRef.current) node.scrollTop = node.scrollHeight;
                                       if (node) scrollMetrics.current = { top: node.scrollTop, height: node.scrollHeight };
                                     }} /> : null}
-                                    <DirectMessageSharedContent key={`${message.id}:${message.conversationId}`} messageId={message.id} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
+                                    <DirectMessageSharedContent key={rowKey} messageId={message.id} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
                                       requestPresentation={message.requestPresentation}
                                       onRequestAnother={cardActionScope.current.enabled ? () => reviewAnother("question") : undefined}
                                       onShareAgain={cardActionScope.current.enabled ? () => reviewAnother("location") : undefined}
@@ -3982,11 +4631,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       </time>
                                     </span>
                                     {message.senderIsViewer && !message.deletedForEveryoneAt ? (
-                                      <MessageDeliveryStatus message={message} className={styles.messageDeliveryState} />
+                                      pending ? <MessageSendingStatus sending={sending} className={styles.messageDeliveryState} />
+                                        : <MessageDeliveryStatus message={message} className={styles.messageDeliveryState} />
                                     ) : null}
                                   </div>
                               </OneChatBubble>
-                              <div className={styles.messageActions} aria-label="Message actions">
+                              {pending ? null : <div className={styles.messageActions} aria-label="Message actions">
                                 {!message.deletedForEveryoneAt ? (
                                   <DirectMessageEmojiPicker
                                     messagesLane
@@ -4062,7 +4712,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         event.preventDefault();
                                         if (request.ownerId === ownerRef.current && request.selection === selectionRef.current &&
                                             isValidatedAuthSessionOwnerCurrent(request.principal) && opening.generation === operationGeneration.current) {
-                                          setForwardRequest({ message: request.message, ownerId: request.ownerId,
+                                          setForwardRequest({ visit: ++forwardVisit.current, message: request.message, ownerId: request.ownerId,
                                             selection: request.selection, generation: opening.generation, principal: request.principal });
                                         }
                                         return;
@@ -4156,7 +4806,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     ) : null}
                                   </DropdownMenuContent>
                                 </DropdownMenu>
-                              </div>
+                              </div>}
                             </div>
                             {!message.deletedForEveryoneAt && message.reactions?.length ? (
                               <div className={styles.messageReactions} aria-label="Message reactions">
@@ -4190,13 +4840,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </div>
                   );
                 })}
-                {pendingOutgoing ? <div className="flex w-full justify-end" data-pending-message={pendingOutgoing.id}>
-                  <OneChatBubble tone="user" className={styles.messageBubble}>
-                    {pendingOutgoing.content ? <p className={styles.messageText}>{pendingOutgoing.content}</p> : null}
-                    {pendingOutgoing.attachment ? <p className="text-xs">{pendingOutgoing.attachment.name || "Attachment"}</p> : null}
-                    <span role="status" className="block text-xs opacity-75">{sending ? "Sending" : "Not confirmed"}</span>
-                  </OneChatBubble>
-                </div> : null}
                 <div ref={bottomRef} className={styles.bottomMarker} />
               </div>
 
@@ -4234,7 +4877,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         {thread.disconnectedNotice || "Messaging is unavailable for this conversation."}
                       </div>
                     ) : null}
-                    {replyingTo ? (
+                    {replyingTo && !inTranscript ? (
                       <div className={styles.composerReplyPreview}>
                         <div>
                           <strong>Replying to {replyingTo.senderIsViewer ? "yourself" : selectedLabel}</strong>
@@ -4250,140 +4893,29 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         </button>
                       </div>
                     ) : null}
-                    {attachment ? <div className={cn(styles.attachmentPreview, attachment.type.startsWith("image/") && styles.photoDraftPreview)} aria-label="Selected attachment">
+                    {attachment && !inTranscript ? <div className={cn(styles.attachmentPreview, attachment.type.startsWith("image/") && styles.photoDraftPreview)} aria-label="Selected attachment">
                       {selectedPhotoUrl ? (
                         // Selected encrypted media stays local until Send; blob URLs cannot use the image optimizer.
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={selectedPhotoUrl} alt="Photo ready to send" />
-                      ) : attachment.type.startsWith("image/") ? <span>Preparing photo…</span> : <span title={attachment.type === "audio/wav" ? undefined : attachment.name}>{attachment.type === "audio/wav" ? "Voice message" : `${attachment.name}${formatAttachmentBytes(attachment.size) ? ` · ${formatAttachmentBytes(attachment.size)}` : ""}`}</span>}
+                      ) : attachment.type.startsWith("image/") ? <span>Preparing photo</span> : <span title={attachment.type === "audio/wav" ? undefined : attachment.name}>{attachment.type === "audio/wav" ? "Voice message" : `${attachment.name}${formatAttachmentBytes(attachment.size) ? ` · ${formatAttachmentBytes(attachment.size)}` : ""}`}</span>}
                       <button type="button" aria-label="Remove attachment" disabled={sending || hasUnconfirmedSend} onClick={() => {
                         if (sendingSelections.current.has(draftScope) || sendAttempts.current.get(draftScope)?.unconfirmed) return;
                         attachmentDrafts.current.delete(draftScope); setAttachment(null); setAttachmentNoticeState(null);
                       }}><X className="h-4 w-4" aria-hidden="true" /></button>
                     </div> : null}
-                    {attachment && attachmentNoticeState?.scope === draftScope ? (
+                    {attachment && !inTranscript && attachmentNoticeState?.scope === draftScope ? (
                       <p role="status" className="col-span-full m-0 text-xs text-muted-foreground">
                         {attachmentNoticeState.message}
                       </p>
                     ) : null}
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button ref={attachButtonRef} type="button" className={styles.attachButton} aria-label="Add attachment" title="Add attachment"
-                          disabled={sending || recordingVoice || !canCompose || hasUnconfirmedSend || attachmentPickerBusy}
-                          aria-busy={attachmentPickerBusy}>
-                          {attachmentPickerBusy ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Plus className="h-5 w-5" aria-hidden="true" />}
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        align="start"
-                        side="top"
-                        collisionPadding={{ top: 16, right: 12, bottom: 132, left: 12 }}
-                        className={styles.attachmentMenu}
-                        data-one-type-scale="16-14-12"
-                        data-messages-type-scale
-                      >
-                        <div className={styles.attachmentSectionHeader}>
-                          <DropdownMenuLabel className={styles.attachmentSectionTitle}>Upload</DropdownMenuLabel>
-                          <p className={styles.attachmentLimit}>1 file · Up to 5 MB</p>
-                        </div>
-                        <div className={styles.attachmentUploadGrid}>
-                          <DropdownMenuItem className={styles.attachmentUploadTile} onSelect={() => void openAttachmentPicker("photo")}>
-                            <span className={styles.attachmentIconCircle}><ImageIcon className="h-[18px] w-[18px]" aria-hidden="true" /></span>
-                            <span className={styles.attachmentTileLabel}>Photo</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem className={styles.attachmentUploadTile} onSelect={() => void openAttachmentPicker("video")}>
-                            <span className={styles.attachmentIconCircle}><Play className="h-[18px] w-[18px]" aria-hidden="true" /></span>
-                            <span className={styles.attachmentTileLabel}>Video</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem className={styles.attachmentUploadTile} onSelect={() => void openAttachmentPicker("document")}>
-                            <span className={styles.attachmentIconCircle}><FileText className="h-[18px] w-[18px]" aria-hidden="true" /></span>
-                            <span className={styles.attachmentTileLabel}>Document</span>
-                          </DropdownMenuItem>
-                        </div>
-                        {(thread.peerPersonRef ?? requestedPersonRef) ? (
-                          <>
-                            <DropdownMenuSeparator className={styles.attachmentDivider} />
-                            <DropdownMenuLabel className={styles.attachmentSectionTitle}>Request</DropdownMenuLabel>
-                            <div className={styles.attachmentRequestList}>
-                              <DropdownMenuItem
-                                className={styles.attachmentRequestRow}
-                                data-testid="dm-composer-ask-or-request-doc"
-                                aria-label="Request a document"
-                                aria-describedby="dm-composer-hint-doc"
-                                onSelect={() => setShareDialogMode("answer")}
-                              >
-                                <span className={styles.attachmentIconCircle}><Share2 className="h-[18px] w-[18px]" aria-hidden="true" /></span>
-                                <span className={styles.attachmentRowCopy}>
-                                  <span className={styles.attachmentRowTitle}>Request a document</span>
-                                  <span id="dm-composer-hint-doc" className={styles.attachmentRowHint}>Ask for a file or document</span>
-                                </span>
-                                <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                className={styles.attachmentRequestRow}
-                                data-testid="dm-composer-ask-question"
-                                data-voice-control-id="messages-ask-question"
-                                aria-label="Ask a question"
-                                aria-describedby="dm-composer-hint-question"
-                                onSelect={() => setShareDialogMode("question")}
-                              >
-                                <span className={styles.attachmentIconCircle}><MessageCircle className="h-[18px] w-[18px]" aria-hidden="true" /></span>
-                                <span className={styles.attachmentRowCopy}>
-                                  <span className={styles.attachmentRowTitle}>Ask a question</span>
-                                  <span id="dm-composer-hint-question" className={styles.attachmentRowHint}>Send a private question</span>
-                                </span>
-                                <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                className={styles.attachmentRequestRow}
-                                data-testid="dm-composer-request-card"
-                                data-voice-control-id="messages-request-card"
-                                aria-label="Request a card"
-                                aria-describedby="dm-composer-hint-card"
-                                onSelect={() => setShareDialogMode("card-request")}
-                              >
-                                <span className={styles.attachmentIconCircle}><CreditCard className="h-[18px] w-[18px]" aria-hidden="true" /></span>
-                                <span className={styles.attachmentRowCopy}>
-                                  <span className={styles.attachmentRowTitle}>Request a card</span>
-                                  <span id="dm-composer-hint-card" className={styles.attachmentRowHint}>Ask for a Wallet card</span>
-                                </span>
-                                <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
-                              </DropdownMenuItem>
-                            </div>
-                            <DropdownMenuSeparator className={styles.attachmentDivider} />
-                            <DropdownMenuLabel className={styles.attachmentSectionTitle}>Share</DropdownMenuLabel>
-                            <div className={styles.attachmentShareGrid}>
-                              <DropdownMenuItem
-                                className={styles.attachmentShareCard}
-                                data-testid="dm-composer-share-location"
-                                aria-label="Share location"
-                                aria-describedby="dm-composer-hint-location"
-                                onSelect={() => setShareDialogMode("location")}
-                              >
-                                <span className={styles.attachmentShareIcon}><MapPin className="h-[17px] w-[17px]" aria-hidden="true" /></span>
-                                <span className={styles.attachmentRowCopy}>
-                                  <span className={styles.attachmentShareTitle}>Share location</span>
-                                  <span id="dm-composer-hint-location" className={styles.attachmentShareHint}>Live, for a time you choose</span>
-                                </span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                className={styles.attachmentShareCard}
-                                data-testid="dm-composer-share-wallet"
-                                aria-label="Share Wallet card"
-                                aria-describedby="dm-composer-hint-wallet"
-                                onSelect={() => setShareDialogMode("wallet")}
-                              >
-                                <span className={styles.attachmentShareIcon}><Wallet className="h-[17px] w-[17px]" aria-hidden="true" /></span>
-                                <span className={styles.attachmentRowCopy}>
-                                  <span className={styles.attachmentShareTitle}>Share Wallet card</span>
-                                  <span id="dm-composer-hint-wallet" className={styles.attachmentShareHint}>From your Wallet</span>
-                                </span>
-                              </DropdownMenuItem>
-                            </div>
-                          </>
-                        ) : null}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    <MessageAttachMenu
+                      buttonRef={attachButtonRef}
+                      busy={attachmentPickerBusy}
+                      disabled={sending || recordingVoice || !canCompose || hasUnconfirmedSend}
+                      onPick={(kind) => void openAttachmentPicker(kind)}
+                      onRequest={(thread.peerPersonRef ?? requestedPersonRef) ? setShareDialogMode : undefined}
+                    />
                     <label className="sr-only" htmlFor="direct-message-draft">
                       {attachment && attachment.type !== "audio/wav" ? "Add a caption" : hasRouteSelection ? `Message ${selectedLabel}` : "Message"}
                     </label>
@@ -4391,7 +4923,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       id="direct-message-draft"
                       ref={composerRef}
                       title="Press Enter to send, Shift+Enter for new line"
-                      value={draft}
+                      value={composerText}
                       onChange={(event) => {
                         if (event.target.value.length > DIRECT_MESSAGE_MAX_LENGTH) {
                           event.currentTarget.value = drafts.current.get(draftScope) ?? draft;
@@ -4403,7 +4935,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       }}
                       onPaste={(event) => guardMessagePaste(event, setComposerError)}
                       onBeforeInput={(event) => guardMessageTyping(event, setComposerError)}
-                      placeholder={attachment && attachment.type !== "audio/wav" ? "Add a caption" : hasRouteSelection ? `Message ${selectedLabel}...` : "Message"}
+                      placeholder={attachment && attachment.type !== "audio/wav" ? "Add a caption" : hasRouteSelection ? `Message ${selectedLabel}` : "Message"}
                       maxLength={DIRECT_MESSAGE_MAX_LENGTH}
                       disabled={!canCompose || recordingVoice}
                       readOnly={sending || hasUnconfirmedSend}
@@ -4579,7 +5111,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       </p>
                       <div className={styles.messageEditActions}>
                         <Button disabled={savingEdit} onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
-                        <Button variant="blue-gradient" disabled={savingEdit || !trimmedEdit || trimmedEdit === (editingMessage?.content ?? "").trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH || editingDisallowed} onClick={saveEdit}>{savingEdit ? "Saving…" : "Save"}</Button>
+                        <Button variant="blue-gradient" disabled={savingEdit || !trimmedEdit || trimmedEdit === (editingMessage?.content ?? "").trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH || editingDisallowed} onClick={saveEdit}>{savingEdit ? <span role="status">Saving</span> : "Save"}</Button>
                       </div>
                     </>;
                   })()}
@@ -4608,12 +5140,159 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   <AlertDialogFooter>
                     <AlertDialogCancel size="standard" disabled={deletingMessage}>No, keep it</AlertDialogCancel>
                     <AlertDialogAction size="standard" variant="destructive" disabled={deletingMessage} onClick={(event) => { event.preventDefault(); confirmDelete(); }}>
-                      {deletingMessage ? "Deleting…" : "Yes, delete"}
+                      {deletingMessage ? <span role="status">Deleting</span> : "Yes, delete"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </TaskAlertDialogContent>
               </AlertDialog>
         </section>
+        {lane === "people" && hasRouteSelection && contactInfoPresent ? (
+          <aside
+            className={styles.contactInfoDrawer}
+            aria-label="Contact info"
+            aria-hidden={!contactInfoOpen || undefined}
+            data-open={contactInfoVisible ? "true" : "false"}
+            onTransitionEnd={(event) => {
+              if (event.target === event.currentTarget && !contactInfoOpen) {
+                setContactInfoPresent(false);
+              }
+            }}
+          >
+            <header className={styles.contactInfoHeader}>
+              <h2>Contact info</h2>
+              <button
+                type="button"
+                className={styles.contactInfoClose}
+                aria-label="Close contact info"
+                onClick={() => setContactInfoOpen(false)}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </header>
+            <div className={styles.contactInfoBody}>
+              <div className={styles.contactInfoIdentity}>
+                <ConnectionPersonAvatar
+                  personRef={thread.peerPersonRef}
+                  label={selectedLabel}
+                  photoUrl={thread.peerPhotoUrl}
+                  size="comfortable"
+                  className={styles.contactInfoAvatar}
+                />
+                <h3>{selectedLabel}</h3>
+                <p>{thread.canSend ? "Connected" : "Messaging unavailable"}</p>
+              </div>
+              {thread.conversation ? (
+                <div className={styles.contactInfoQuickActions}>
+                  <button
+                    type="button"
+                    className={styles.contactInfoPill}
+                    data-active={Boolean(thread.conversation.pinnedAt) || undefined}
+                    onClick={() => void updateChatPreference(thread.conversation!, { pinned: !thread.conversation!.pinnedAt })}
+                  >
+                    <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{thread.conversation.pinnedAt ? "Pinned" : "Pin"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.contactInfoPill}
+                    data-active={Boolean(thread.conversation.archivedAt) || undefined}
+                    onClick={() => void updateChatPreference(thread.conversation!, { archived: !thread.conversation!.archivedAt })}
+                  >
+                    <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{thread.conversation.archivedAt ? "Archived" : "Archive"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.contactInfoPill}
+                    onClick={() => {
+                      setMediaGalleryDirectItem(null);
+                      setMediaGalleryTab("media");
+                      setMediaGalleryOpen(true);
+                    }}
+                  >
+                    <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Gallery</span>
+                  </button>
+                </div>
+              ) : null}
+              <div className={styles.contactInfoTabs} role="tablist" aria-label="Shared items">
+                {(["media", "cards", "starred"] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={contactInfoTab === tab}
+                    className={styles.contactInfoTab}
+                    data-active={contactInfoTab === tab || undefined}
+                    onClick={() => setContactInfoTab(tab)}
+                  >
+                    {tab === "media" ? "Media" : tab === "cards" ? "Cards" : "Starred"}
+                  </button>
+                ))}
+              </div>
+              <div className={styles.contactInfoList}>
+                {(() => {
+                  const items = admittedMessages.filter((msg) => {
+                    if (msg.deletedForEveryoneAt) return false;
+                    if (contactInfoTab === "media") return Boolean(msg.attachment);
+                    if (contactInfoTab === "cards") return directMessagePlainText(msg.content) === null;
+                    return starredMessageSet.has(msg.id);
+                  });
+                  if (items.length === 0) {
+                    return (
+                      <p className={styles.contactInfoEmpty}>
+                        {contactInfoTab === "media"
+                          ? "No shared media yet."
+                          : contactInfoTab === "cards"
+                            ? "No shared cards yet."
+                            : "No starred messages yet."}
+                      </p>
+                    );
+                  }
+                  return items.slice(0, 12).map((msg) => (
+                    <button
+                      key={msg.id}
+                      type="button"
+                      className={styles.contactInfoItem}
+                      onClick={() => {
+                        if (contactInfoTab === "media" && msg.attachment?.kind === "photo") {
+                          setMediaGalleryDirectItem({ messageId: msg.id, previewUrl: null });
+                          setMediaGalleryTab("media");
+                          setMediaGalleryOpen(true);
+                          return;
+                        }
+                        if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+                          setContactInfoOpen(false);
+                        }
+                        void jumpToOriginal(msg.id);
+                      }}
+                    >
+                      <span className={styles.contactInfoItemLabel}>
+                        {msg.attachment?.name || directMessagePlainText(msg.content) || "Shared card"}
+                      </span>
+                      <time dateTime={msg.createdAt}>{formatMessageTime(msg.createdAt)}</time>
+                    </button>
+                  ));
+                })()}
+              </div>
+              {thread.conversation ? (
+                <div className={styles.contactInfoFooter}>
+                  <button
+                    type="button"
+                    className={styles.contactInfoDelete}
+                    onClick={() => {
+                      if (!userId || !thread.conversation) return;
+                      setChatDeleteRequest({ ownerId: userId, conversation: thread.conversation });
+                    }}
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    <span>Delete chat</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </aside>
+        ) : null}
         <CircleMessagesPane active={lane === "circles"} theme={isDark ? "dark" : "light"}
           onThreadOpenChange={setCircleThreadOpen} onCircleCountChange={setCircleCount}
           initialCircleId={restoredSelection?.lane === "circles" ? restoredSelection.circleId : null}
@@ -4629,7 +5308,40 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           <AlertDialogFooter>
             <AlertDialogCancel size="standard" disabled={Boolean(deletingChat)}>Cancel</AlertDialogCancel>
             <AlertDialogAction size="standard" variant="destructive" disabled={Boolean(deletingChat)} onClick={event => { event.preventDefault(); confirmDeleteChat(); }}>
-              {deletingChat ? "Deleting…" : "Delete chat"}
+              {deletingChat ? <span role="status">Deleting</span> : "Delete chat"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </TaskAlertDialogContent>
+      </AlertDialog>
+      <AlertDialog
+        open={bulkDeleteConfirmOpen && selectMode && selectedChatIds.length > 0}
+        onOpenChange={(open) => {
+          if (!open && !bulkActionBusy) setBulkDeleteConfirmOpen(false);
+        }}
+      >
+        <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" data-messages-type-scale>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {selectedChatIds.length === 1
+                ? "Delete 1 conversation?"
+                : `Delete ${selectedChatIds.length} conversations?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              All messages in the selected chats will be permanently removed from your device.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="standard" disabled={bulkActionBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              size="standard"
+              variant="destructive"
+              disabled={bulkActionBusy}
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmDeleteSelectedChats();
+              }}
+            >
+              {bulkActionBusy ? <span role="status">Deleting</span> : "Delete chats"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </TaskAlertDialogContent>
@@ -4643,7 +5355,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 setNewChatQuery(event.target.value); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false);
               }} />
             <div className={styles.newChatResults}>
-              {(newChatLoading || newChatMembershipLoading) && !visibleNewChatPeople.length ? <p role="status">Loading connections…</p> : null}
+              {(newChatLoading || newChatMembershipLoading) && !visibleNewChatPeople.length ? <p role="status">Loading connections</p> : null}
               {newChatError ? <p role="alert">Connections are unavailable. Try your search again.</p> : null}
               {!newChatError && newChatMembershipError ? (
                 <div className={styles.newChatEmpty}>
@@ -4729,13 +5441,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           if (!latest || latest.deletedForEveryoneAt || latest.content !== message.content || latest.editedAt !== message.editedAt
             || JSON.stringify(latest.attachment ?? null) !== JSON.stringify(message.attachment ?? null)) return;
           setMediaGalleryOpen(false);
-          setForwardRequest({ message: latest, ownerId: userId, selection: routeSelection,
+          setForwardRequest({ visit: ++forwardVisit.current, message: latest, ownerId: userId, selection: routeSelection,
             generation: galleryGeneration, principal: galleryPrincipal });
         }}
       />
-      {forwardRequest && user && userId === forwardRequest.ownerId && forwardIsCurrent() ? (
-        <DirectMessageForwardDialog message={forwardRequest.message} ownerId={forwardRequest.ownerId} user={user} vaultKey={vault?.vaultKey ?? null}
-          isCurrent={forwardIsCurrent} onClose={() => setForwardRequest(null)} onBusyChange={busy => {
+      {forwardRequest && user && forwardAdmitted ? (
+        <DirectMessageForwardDialog key={forwardRequest.visit} open={!forwardRequest.closing}
+          vaultUnlocked={vault?.isVaultUnlocked}
+          onExited={() => {
+            if (forwardRequestRef.current !== forwardRequest) return;
+            forwardBusy.current = false;
+            setForwardRequest(null);
+          }}
+          onRestoreFocus={() => {
+            if (forwardRequestRef.current !== forwardRequest || !forwardIsCurrent()) return;
+            const trigger = messageArticleNodesRef.current.get(forwardRequest.message.id)
+              ?.querySelector<HTMLElement>('button[aria-label="Message options"]')
+              ?? pageRef.current?.querySelector<HTMLElement>('button[aria-label="Media, links, and docs"]');
+            trigger?.focus({ preventScroll: true });
+          }}
+          message={forwardRequest.message} ownerId={forwardRequest.ownerId} user={user} vaultKey={vault?.vaultKey ?? null}
+          isCurrent={forwardIsCurrent} onClose={closeForward} onBusyChange={busy => {
             if (forwardRequestRef.current === forwardRequest) forwardBusy.current = busy;
           }} onSent={result => {
             if (!forwardIsCurrent()) return;

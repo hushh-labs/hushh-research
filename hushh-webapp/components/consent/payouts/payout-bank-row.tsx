@@ -264,7 +264,7 @@ export function DocumentPayoutAccountCard({
           ariaLabel={retryBankCheck ? "Retry bank check" : label} chevron disabled={busy || disabled || resource.loading}
           onClick={retryBankCheck ? resource.retry : () => void bank.start(!bank.expired && canManage)}
           trailing={<span className="profile-account-inline-action" role={resource.loading ? "status" : undefined}>
-            {resource.loading ? "Checking…" : busy ? "Opening…" : retryBankCheck ? "Retry" : label}
+            {resource.loading ? <span role="status">Checking</span> : busy ? "Opening" : retryBankCheck ? "Retry" : label}
           </span>} />
         {canManage && !ready && !bankCheckUnavailable && account?.bankStatus !== "missing" && account?.bankStatus !== "needs_attention" ? (
           <SettingsRow icon={ProfileInnerReviewIcon} iconTone="capability" title="Verify details"
@@ -349,7 +349,7 @@ export function PayoutBankRows({ handleReturn = false, onAccountChange, actionsR
         <Button data-consent-quiet-action="true" data-consent-role="compact-action" type="button" size="compact" variant="none" effect="fade" className="profile-account-inline-action"
           aria-label="Retry bank check" disabled={busy} onClick={resource.retry}>Retry</Button></>
         : <span className="profile-account-inline-action" role={resource.loading ? "status" : undefined}>
-          {alert}{resource.loading ? "Checking…" : bank.busyAction === "bank" ? "Opening…" : retryBankCheck ? "Retry"
+          {alert}{resource.loading ? <span role="status">Checking</span> : bank.busyAction === "bank" ? "Opening" : retryBankCheck ? "Retry"
             : canManage ? "Manage" : label}
         </span>} />
     {verify ? <SettingsRow testId="payout-verify-row" icon={ProfileInnerReviewIcon} iconTone="capability"
@@ -357,6 +357,6 @@ export function PayoutBankRows({ handleReturn = false, onAccountChange, actionsR
       chevron={canVerify} disabled={canVerify && (busy || resource.failed)}
       onClick={canVerify ? openVerify : undefined}
       trailing={bank.busyAction === "verify"
-        ? <span className="profile-account-inline-action">Opening…</span> : undefined} /> : null}
+        ? <span className="profile-account-inline-action">Opening</span> : undefined} /> : null}
   </>;
 }

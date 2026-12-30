@@ -61,9 +61,12 @@ export function isCrossControlSidePaneGhostClick(
   event: Pick<MouseEvent<HTMLElement>, "detail">,
   side: SidePaneSide,
 ): boolean {
+  return event.detail > 0 && recentSidePanePointerToggle(side);
+}
+
+export function recentSidePanePointerToggle(side: SidePaneSide): boolean {
   const lastToggleAt = lastSidePanePointerToggleAt[side];
   return (
-    event.detail > 0 &&
     lastToggleAt > 0 &&
     nowSidePaneTimestamp() - lastToggleAt < POINTER_ACTIVATION_DEDUP_MS
   );

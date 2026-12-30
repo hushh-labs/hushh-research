@@ -1,5 +1,25 @@
 # Dependency Security Hygiene SOP
 
+## Know what is open
+
+`./bin/hushh agents security` compares the lock files in the current checkout
+with GitHub's published advisories. It lists shipped packages first and keeps
+development tools apart. Locally it also counts the open GitHub dependency, code
+and secret alerts this login may read. It always exits 0.
+
+- `./bin/hushh agents pr-inbox` ends with the same result in one line, so an
+  agent sees it before it claims work. That line can be 30 minutes old.
+- Every pull request shows it as a notice inside Preflight Checks. It uses only
+  public advisory data, starts no runner and never decides the gate.
+- A new advisory added by a branch still blocks that branch. See
+  [Preflight findings](#preflight-findings).
+
+When a shipped package is listed, find its open issue. If there is none, open
+one. If it has no owner, tell the main orchestrator in the same turn. A critical
+advisory without a fix still needs a decision: replace the package, limit how it
+is reached, or accept the risk for a stated time. "Not checked" means the lookup
+failed. Never report it as clean.
+
 ## Push-time remediation
 
 Verify `git config --get core.hooksPath` reports `.githooks` after repository

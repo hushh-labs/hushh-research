@@ -257,7 +257,7 @@ export function WorldModelOptions({
           </SettingsGroup>
         ) : (
           <HelperText role="status" className="profile-account-note">
-            Checking your settings…
+            Checking your settings
           </HelperText>
         )}
         {saveFailed ? (

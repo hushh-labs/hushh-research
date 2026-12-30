@@ -142,7 +142,7 @@ describe("Gemini runtime admission", () => {
     render(<GeminiRuntimeSettingsCard userId="fresh-user" vaultKey="fixture-key" vaultOwnerToken="fixture-token"
       needsVaultCreation={false} needsUnlock={false} onRequestVaultUnlock={vi.fn()} onRequestVaultCreation={vi.fn()} />);
     await waitFor(() => expect(getPersonalAgentStatusMock).toHaveBeenCalled());
-    expect(screen.getByText("Loading AI settings…")).toBeInTheDocument();
+    expect(screen.getByText("Loading AI settings")).toBeInTheDocument();
     expect(screen.queryByText("Selected")).toBeNull();
     expect(screen.queryByText("Active")).toBeNull();
     expect(selectManagedGeminiRuntimeMock).not.toHaveBeenCalled();

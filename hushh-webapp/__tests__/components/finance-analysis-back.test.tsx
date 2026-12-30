@@ -214,7 +214,7 @@ describe("Finance shared Back with the mounted analysis page", () => {
     const start = await screen.findByRole("button", { name: "Start full analysis" });
     await waitFor(() => expect(start).toBeEnabled());
     fireEvent.click(start);
-    expect(screen.getByRole("button", { name: "Preparing analysis..." })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Preparing analysis" })).toBeDisabled();
     if (leave === "back") back();
     else act(() => state.navigate("/one/finance?tab=portfolio"));
     const destination = state.getHref();
@@ -290,7 +290,7 @@ describe("Finance shared Back with the mounted analysis page", () => {
     state.navigate("/one/finance?tab=analysis&focus=active&run_id=run-tsla&view=summary");
     render(<KaiAnalysisPageContent />);
     await screen.findByTestId("kai-analysis-active-run");
-    expect(screen.getByText("Loading live price...")).toBeVisible();
+    expect(screen.getByText("Loading live price")).toBeVisible();
     expect(screen.queryByText(/Price unavailable/i)).toBeNull();
     expect(screen.queryByText(/Session change unavailable/i)).toBeNull();
   });

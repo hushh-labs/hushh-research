@@ -41,7 +41,7 @@ function usePreviewMotionPreference() {
       document.removeEventListener("visibilitychange", syncVisibility);
     };
   }, []);
-  return !reducedMotion && visible;
+  return { reducedMotion, visible };
 }
 
 /** Presentation only. No account, membership, connector or sharing writes. */
@@ -68,7 +68,8 @@ export function GuestPreview({
   const headingRef = useRef<HTMLDivElement>(null);
   const introHeadingRef = useRef<HTMLHeadingElement>(null);
   const previousStepRef = useRef(step);
-  const motionEnabled = usePreviewMotionPreference();
+  const { reducedMotion, visible } = usePreviewMotionPreference();
+  const motionEnabled = !reducedMotion && visible;
 
   useEffect(() => {
     onReadyChange?.(step === 4);
@@ -107,7 +108,7 @@ export function GuestPreview({
       </strong>
       <span data-location-type-role="status" role="status">
         {invitation.loading
-          ? "Checking your invitation…"
+          ? "Checking your invitation"
           : invitation.error
             ? invitation.error
             : invitation.ownerName
@@ -150,7 +151,8 @@ export function GuestPreview({
           step={step}
           handover={handover}
           headingRef={introHeadingRef}
-          motionEnabled={motionEnabled}
+          motionEnabled={!reducedMotion}
+          motionPaused={!visible}
           onStep={moveTo}
           onFinish={onStart}
         />
@@ -194,7 +196,7 @@ export function GuestPreview({
                   onClick={onStart}
                   disabled={referral.busy}
                 >
-                  {referral.busy ? "Opening One…" : "Sign in"}
+                  {referral.busy ? "Opening One" : "Sign in"}
                 </Button>
               )}
               {publicLinks && (
@@ -212,7 +214,7 @@ export function GuestPreview({
           step={step}
           onStepChange={moveTo}
           onStart={onStart}
-          finalActionLabel={referral?.busy ? "Opening One…" : finalActionLabel}
+          finalActionLabel={referral?.busy ? "Opening One" : finalActionLabel}
           finalActionDisabled={Boolean(invitation?.unavailable || referral?.busy)}
           invitationContent={invitationContent}
         />

@@ -5,7 +5,6 @@ import {
   FolderLock,
   FileText,
   MoreHorizontal,
-  Download,
   Check,
   X,
 } from "@/components/icons";
@@ -101,7 +100,37 @@ export function FilesEntryRow({
       ? { [entry.id]: { id: entry.id, ...entry.organization } }
       : {},
   );
+  const download = () =>
+    void act(
+      async () => {
+        try {
+          await FilesService.download(entry, signal, downloads[entry.id]);
+          setDownloads((previous) => {
+            const next = { ...previous };
+            delete next[entry.id];
+            return next;
+          });
+        } catch (error) {
+          if (error instanceof DownloadPaused && !signal.aborted)
+            setDownloads((previous) => ({
+              ...previous,
+              [entry.id]: error.checkpoint,
+            }));
+          throw error;
+        }
+      },
+      "File saved",
+      false,
+    );
+  const canDownload =
+    entry.kind === "file" && entry.state !== "uploading" && !trash;
   const actions: ActionMenuItem[] = [];
+  if (canDownload)
+    actions.push({
+      id: "download",
+      label: downloads[entry.id] ? "Resume download" : "Download",
+      onSelect: download,
+    });
   if (!trash) {
     if (entry.kind === "file" && entry.state === "ready") {
       actions.push({
@@ -182,7 +211,7 @@ export function FilesEntryRow({
     });
     if (settings.backgroundAvailable && areScheduledTasksAvailable()) actions.push({
       id: "schedule",
-      label: "Schedule organization…",
+      label: "Schedule organization",
       onSelect: () => setScheduleOpen(true),
     });
   }
@@ -208,10 +237,6 @@ export function FilesEntryRow({
       onSelect: () => setConfirmPurge(true),
     });
   }
-  const sizeOrTypeLabel =
-    entry.kind === "folder" ? "Folder" : formatFileSize(entry.size);
-  const updatedLabel =
-    entry.kind === "file" ? formatFileDate(entry.updatedAt) : null;
   const canOpenFile =
     entry.kind === "file" &&
     entry.state === "ready" &&
@@ -221,25 +246,28 @@ export function FilesEntryRow({
           includeTextAndBinary: true,
         }),
       ));
-  const statusSuffix = [
-    entry.state !== "ready" ? entry.state : null,
+  const organizing =
     entry.organization &&
-    ["pending_delivery", "queued", "running"].includes(entry.organization.state)
-      ? "Organizing"
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const mobileMeta = [sizeOrTypeLabel, updatedLabel, statusSuffix]
-    .filter(Boolean)
-    .join(" · ");
-  const desktopSubMeta = [updatedLabel, statusSuffix]
-    .filter(Boolean)
-    .join(" · ");
+    ["pending_delivery", "queued", "running"].includes(entry.organization.state);
+  // One line of meaning. A folder's icon already says what it is.
+  const detail =
+    entry.kind === "folder"
+      ? null
+      : entry.state === "uploading"
+        ? "Upload not finished"
+        : [
+            formatFileSize(entry.size),
+            formatFileDate(entry.updatedAt),
+            organizing ? "Organizing" : null,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+  const paused = entry.state === "uploading" || Boolean(downloads[entry.id]);
+  const canOpen = (entry.kind === "folder" || canOpenFile) && !trash;
 
   return (
     <div
-      className="flex min-w-0 flex-wrap items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-foreground/[0.025] sm:grid sm:grid-cols-[minmax(0,1fr)_6.5rem_5.75rem] sm:px-4"
+      className="relative flex min-h-[60px] min-w-0 flex-wrap items-center gap-x-2 px-4 py-2 transition-colors hover:bg-foreground/[0.025]"
       data-file-row={entry.id}
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -297,11 +325,12 @@ export function FilesEntryRow({
           </form>
         ) : (
           <div className="min-w-0 flex-1">
-            {(entry.kind === "folder" || canOpenFile) && !trash ? (
+            {canOpen ? (
+              // The whole row opens the file; its menu stays above.
               <button
                 type="button"
                 data-one-type-role="label"
-                className="block max-w-full truncate text-left text-one-label font-medium leading-5 text-foreground hover:underline"
+                className="block max-w-full break-words text-left text-one-label font-medium leading-5 text-foreground after:absolute after:inset-0 after:content-['']"
                 disabled={busy}
                 onClick={() => onOpen(entry)}
               >
@@ -310,95 +339,35 @@ export function FilesEntryRow({
             ) : (
               <p
                 data-one-type-role="label"
-                className="truncate text-one-label font-medium leading-5 text-foreground"
+                className="break-words text-one-label font-medium leading-5 text-foreground"
               >
                 {entry.name}
               </p>
             )}
-            <p
-              data-one-type-role="caption"
-              className="mt-0.5 truncate text-one-caption leading-4 text-muted-foreground sm:hidden"
-            >
-              {mobileMeta}
-            </p>
-            {desktopSubMeta ? (
+            {detail ? (
               <p
                 data-one-type-role="caption"
-                className="mt-0.5 hidden truncate text-one-caption leading-4 text-muted-foreground sm:block"
+                className="mt-0.5 text-one-caption leading-4 tabular-nums text-muted-foreground"
               >
-                {desktopSubMeta}
+                {detail}
               </p>
             ) : null}
           </div>
         )}
       </div>
 
-      {!renaming ? (
-        <span
-          data-one-type-role="caption"
-          className="hidden text-right text-one-action font-medium tabular-nums text-muted-foreground sm:block"
-        >
-          {sizeOrTypeLabel}
-        </span>
-      ) : (
-        <span className="hidden sm:block" aria-hidden="true" />
-      )}
-
-      <div className="ms-auto flex shrink-0 items-center justify-end gap-0.5 sm:ms-0">
-        {!renaming &&
-          (entry.state === "uploading" ? (
-            <Button
-              variant="outline"
-              size="compact"
-              disabled={busy}
-              aria-label="Resume upload"
-              onClick={() => {
-                onResume(entry);
-              }}
-            >
-              <span aria-hidden="true">
-                Resume<span className="hidden sm:inline"> upload</span>
-              </span>
-            </Button>
-          ) : entry.kind === "file" && !trash ? (
-            <Button
-              variant="ghost"
-              size="icon-touch"
-              disabled={busy}
-              aria-label={downloads[entry.id] ? "Resume download" : "Download"}
-              className="size-10 rounded-full"
-              onClick={() =>
-                void act(
-                  () =>
-                    (async () => {
-                      try {
-                        await FilesService.download(
-                          entry,
-                          signal,
-                          downloads[entry.id],
-                        );
-                        setDownloads((previous) => {
-                          const next = { ...previous };
-                          delete next[entry.id];
-                          return next;
-                        });
-                      } catch (error) {
-                        if (error instanceof DownloadPaused && !signal.aborted)
-                          setDownloads((previous) => ({
-                            ...previous,
-                            [entry.id]: error.checkpoint,
-                          }));
-                        throw error;
-                      }
-                    })(),
-                  "File saved",
-                  false,
-                )
-              }
-            >
-              <Download className="size-4" aria-hidden="true" />
-            </Button>
-          ) : null)}
+      <div className="relative z-10 ms-auto flex shrink-0 items-center justify-end gap-0.5">
+        {!renaming && !trash && paused ? (
+          <Button
+            variant="outline"
+            size="compact"
+            disabled={busy}
+            aria-label={entry.state === "uploading" ? "Resume upload" : "Resume download"}
+            onClick={() => (entry.state === "uploading" ? onResume(entry) : download())}
+          >
+            Resume
+          </Button>
+        ) : null}
         {!renaming && (
           <ActionMenu
             label={`Actions for ${entry.name}`}
@@ -412,7 +381,7 @@ export function FilesEntryRow({
                 size="icon-touch"
                 disabled={busy}
                 aria-label={`Actions for ${entry.name}`}
-                className="size-10 rounded-full"
+                className="-me-2 size-10 rounded-full text-muted-foreground"
               >
                 <MoreHorizontal className="size-5" aria-hidden="true" />
               </Button>
@@ -476,7 +445,7 @@ export function FilesEntryRow({
         </AlertDialogContent>
       </AlertDialog>
       {jobs[entry.id] ? (
-        <div className="w-full rounded-xl bg-muted/40 p-3 text-sm">
+        <div className="relative z-10 my-1 w-full rounded-xl bg-muted/40 p-3 text-sm">
           <p role="status">Organization: {jobs[entry.id]?.state}</p>
           {jobs[entry.id]?.result ? (
             <p>{jobs[entry.id]?.result?.explanation}</p>

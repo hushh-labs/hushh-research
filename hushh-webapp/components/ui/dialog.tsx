@@ -86,11 +86,12 @@ function DialogContent({
       <DialogPrimitive.Content
         ref={contentRef}
         data-slot="dialog-content"
+        data-keyboard-band=""
         data-typography-scope={typographyScope}
         className={cn(
           typographyScope,
           // Keyboard avoidance for this centered dialog is handled in globals.css
-          // (`html.kb-open [data-slot="dialog-content"]`): max-h shrinks by
+          // (`html.kb-open [data-keyboard-band]`): max-h shrinks by
           // --kb-height and it shifts up by half of it, so it stays in the band
           // above the on-screen keyboard. Inert on desktop (kb-open never set). B21.
           //

@@ -1132,3 +1132,24 @@ it("keeps address review and grant changes on exact owner routes", async () => {
   await ownerPodRequest(review, { method: "POST", body: "{}" }, ports);
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it("sends shopping only to the owner's Pod with app authority and an exact scoped method", async () => {
+  const fetch = vi.fn(async () => Response.json({}));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  const endpoint = { hushhId: "ha1_owner", url: "https://owner.a.run.app" };
+  const session = { session: "test-grant", role: "device", scopes: ["pod.act"] };
+  pod.currentPodConnection.mockResolvedValue({ endpoint, session });
+  for (const [route, method] of [["shopping/search", "POST"], ["shopping/catalogs", "GET"]]) {
+    session.role = "device"; session.scopes = ["pod.act"];
+    await expect(ownerPodRequest(route, {method}, ports)).rejects.toThrow("POD_SHOPPING_REQUEST_REFUSED");
+    session.role = "app"; session.scopes = ["pkm.read"];
+    await expect(ownerPodRequest(route, {method}, ports)).rejects.toThrow("POD_SHOPPING_REQUEST_REFUSED");
+    session.scopes = ["pod.act"];
+    await expect(ownerPodRequest(route, {method:"DELETE"}, ports)).rejects.toThrow("POD_SHOPPING_REQUEST_REFUSED");
+    await expect(ownerPodRequest(route + "?owner=someone", {method}, ports)).rejects.toThrow("POD_SHOPPING_REQUEST_REFUSED");
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  await ownerPodRequest("shopping/catalogs", {method:"GET"}, ports);
+  await ownerPodRequest("shopping/search", {method:"POST"}, ports);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});

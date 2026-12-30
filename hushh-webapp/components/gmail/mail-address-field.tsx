@@ -21,7 +21,7 @@ const MIN_LETTERS = 2;
 export function parseAddresses(text: string): { addresses: string[]; problem: string } {
   const found: string[] = [];
   for (const part of text.split(/[,;\s]+/).filter(Boolean)) {
-    if (!email.safeParse(part).success) return { addresses: [], problem: `“${part.slice(0, 60)}” is not an email address.` };
+    if (!email.safeParse(part).success) return { addresses: [], problem: `“${part}” is not an email address.` };
     const address = part.toLowerCase();
     if (!found.includes(address)) found.push(address);
   }
@@ -146,7 +146,7 @@ export function MailAddressField({ label, inputLabel, addresses, text, people, l
     // A name is never turned into an address without the owner choosing the person.
     setProblem(typed.includes("@") ? parsed.problem
       : people.match(typed).length ? "Choose a person from the list, or type the full email address."
-      : `“${typed.trim().slice(0, 60)}” is not an email address.`);
+      : `“${typed.trim()}” is not an email address.`);
   }
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing) return;

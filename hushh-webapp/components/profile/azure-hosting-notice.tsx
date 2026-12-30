@@ -140,7 +140,7 @@ function AzureHostingNoticeView({ model }: { model: AzureHostingNoticeModel }) {
       ) : null}
       {offerAction ? (
         <Button disabled={signIn.starting} onClick={() => void signIn.start("rebuild")}>
-          {signIn.starting ? "Opening Microsoft sign-in…" : actionLabel(hosting)}
+          {signIn.starting ? "Opening Microsoft sign-in" : actionLabel(hosting)}
         </Button>
       ) : null}
       {signIn.error || signIn.notice ? (

@@ -7,6 +7,8 @@ import type { ProfilePaneLocation, ProfilePaneOpenDetail } from "@/lib/navigatio
 // Execute the real public Providers shell and Profile pane. Background bridges
 // and unrelated chrome have no role in this session-admission regression.
 const auth = { isAuthenticated: true, loading: false, sessionVerificationRequired: false, userId: "synthetic-owner" };
+const vault = { isVaultUnlocked: true };
+const resolveAfterLogin = vi.fn();
 const query = new URLSearchParams("profile_pane=1&profile_panel=account");
 const router = { push: vi.fn(), replace: vi.fn(), back: vi.fn() };
 const passthrough = ({ children }: { children?: ReactNode }) => <>{children}</>;
@@ -21,7 +23,7 @@ const unrelated: Array<[string, string[]]> = [
   ["@/lib/cache/cache-context", ["CacheProvider"]],
   ["@/components/consent/notification-provider", ["ConsentNotificationProvider"]],
   ["@/components/feed/authenticated-feed-stream", ["AuthenticatedFeedStream"]],
-  ["@/components/feed/feed-push-prompt", ["OneAppNotificationBanner"]],
+  ["@/components/feed/feed-push-prompt", ["OneNotificationPermissionDialog"]],
   ["@/components/agent/global-voice-action-handlers", ["GlobalVoiceActionHandlers"]],
   ["@/components/profile/profile-identity-voice-refresh", ["ProfileIdentityVoiceRefresh"]],
   ["@/components/agent/global-consent-action-handlers", ["GlobalConsentActionHandlers"]],
@@ -70,28 +72,44 @@ for (const [module, names] of unrelated) {
   vi.doMock(module, () => Object.fromEntries(names.map(name => [name, passthrough])));
 }
 vi.doMock("@/components/app-ui/app-bottom-shell", () => ({
-  AppBottomShell: () => <div data-testid="bottom-shell" />,
+  AppBottomShell: ({ model }: { model: { navigationHidden: boolean } }) =>
+    <div data-testid="bottom-shell" data-navigation-hidden={String(model.navigationHidden)} />,
 }));
 vi.doMock("@/hooks/use-auth", () => ({ useAuth: () => auth }));
-vi.doMock("@/lib/vault/vault-context", () => ({ VaultProvider: passthrough, useVault: () => ({ isVaultUnlocked: true }) }));
+vi.doMock("@/lib/vault/vault-context", () => ({ VaultProvider: passthrough, useVault: () => vault }));
+vi.doMock("@/lib/firebase/auth-context", async (original) => ({
+  ...await original<typeof import("@/lib/firebase/auth-context")>(),
+  useAuth: () => ({ ...auth, user: { uid: auth.userId }, phoneNumber: null }),
+}));
+vi.doMock("@/lib/services/auth-service", () => ({ AuthService: { getIdTokenWithRetry: async () => "synthetic-token" } }));
+vi.doMock("@/lib/services/post-auth-route-service", () => ({ PostAuthRouteService: { resolveAfterLogin } }));
+vi.doMock("@/components/vault/vault-lock-guard", () => ({
+  VaultLockGuard: ({ children }: { children?: ReactNode }) => vault.isVaultUnlocked ? <>{children}</> : <div>Vault locked</div>,
+}));
+vi.doMock("@/components/auth/phone-mandate-guard", () => ({ PhoneMandateGuard: passthrough }));
+vi.doMock("@/components/onboarding/protected-chat-entry", () => ({ ProtectedChatEntry: passthrough }));
+vi.doMock("@/components/agent/agent-chat-workspace", () => ({ AgentChatWorkspace: () => <div>Private chat</div> }));
+vi.doMock("@/app/connect/page-client", () => ({ default: () => <div>Private connections</div> }));
 function subscribeToHistory(notify: () => void) {
   window.addEventListener("popstate", notify);
   return () => window.removeEventListener("popstate", notify);
 }
 vi.doMock("next/navigation", () => ({
-  usePathname: () => "/",
+  usePathname: () => useSyncExternalStore(subscribeToHistory, () => window.location.pathname),
   useSearchParams: () => {
     const search = useSyncExternalStore(subscribeToHistory, () => window.location.search);
     return useMemo(() => new URLSearchParams(search), [search]);
   },
   useRouter: () => router,
 }));
+vi.doMock("@/hooks/use-identity-verification-status", () => ({ useIdentityVerificationStatus: () => ({ status: null }) }));
 vi.doMock("@/components/profile/profile-workspace-page", () => ({
   ProfilePage: ({ paneLocation }: { paneLocation: ProfilePaneLocation }) => <div>{
     paneLocation.panel === "account" ? "Protected Account pane" : `Profile body: ${paneLocation.panel ?? "root"}`
   }</div>,
 }));
-vi.doMock("@/lib/navigation/use-deep-link-return", () => ({ useDeepLinkReturn: () => {} }));
+const addListener = vi.fn(async (_event: string, _listener: (event: { url: string }) => void) => ({ remove: vi.fn() }));
+vi.doMock("@capacitor/app", () => ({ App: { addListener, getLaunchUrl: async () => undefined } }));
 vi.doMock("@/lib/navigation/android-back", () => ({ useAndroidBack: () => {} }));
 vi.doMock("@/lib/navigation/use-scroll-reset", () => ({ useScrollReset: () => {} }));
 vi.doMock("@/lib/navigation/web-history-back", () => ({ useWebHistoryBack: () => {} }));
@@ -105,14 +123,77 @@ vi.doMock("@/lib/capacitor/native-navigation", async (original) => ({
 // Install mocks before loading the real shell; module transformation is setup,
 // outside the unchanged behavioral deadline for recovery and readmission.
 const { Providers } = await import("@/app/providers");
+const { default: Home } = await import("@/app/page");
 
 beforeEach(() => {
   Object.assign(auth, { isAuthenticated: true, loading: false, sessionVerificationRequired: false, userId: "synthetic-owner" });
+  vault.isVaultUnlocked = true;
   vi.clearAllMocks();
   window.history.replaceState(null, "", "/?" + query);
   vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { callback(0); return 1; });
 });
 afterEach(() => vi.restoreAllMocks());
+
+it("opens Profile on touch without prewarming and still warms on hover or keyboard focus", async () => {
+  const { OpenProfileAction } = await import("@/components/app-ui/open-profile-action");
+  const cache = await import("@/lib/cache/connector-status-cache");
+  const warm = vi.spyOn(cache, "prewarmPrivateGoogleConnectorStatuses").mockResolvedValue(null);
+  window.history.replaceState(null, "", "/one");
+  vi.mocked(window.requestAnimationFrame).mockImplementation(() => 1);
+  const view = render(<Providers><OpenProfileAction /></Providers>);
+  const trigger = screen.getByRole("button", { name: "Open Profile" });
+  const pointer = (type: string, pointerType: string) => fireEvent(trigger, Object.assign(
+    new MouseEvent(type, { bubbles: true, cancelable: true }), { pointerType, isPrimary: true },
+  ));
+  try {
+    pointer("pointerover", "touch");
+    expect(warm).not.toHaveBeenCalled();
+    expect(screen.queryByText("Profile body: root")).toBeNull();
+    pointer("pointerdown", "touch");
+    expect(screen.getByTestId("profile-pane")).toHaveAttribute("data-state", "open");
+    expect(screen.getByTestId("profile-pane-shell")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close Profile" }));
+    pointer("pointerover", "mouse");
+    expect(warm).toHaveBeenCalledTimes(1);
+    fireEvent.focus(trigger);
+    expect(warm).toHaveBeenCalledTimes(2);
+  } finally {
+    view.unmount();
+  }
+});
+
+it("lets a live native link supersede a tab tap between its two frames", async () => {
+  const { Capacitor } = await import("@capacitor/core");
+  const { requestInternalAppNavigation } = await import("@/lib/utils/browser-navigation");
+  vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+  window.history.replaceState(null, "", "/");
+  router.replace.mockImplementationOnce((href: string) => window.history.replaceState(null, "", href));
+  const view = render(<Providers enableRetainedPrimaryTabs><Home /></Providers>);
+  await act(async () => {
+    await vi.waitFor(() => expect(addListener).toHaveBeenCalledWith("appUrlOpen", expect.any(Function)));
+  });
+  const open = addListener.mock.calls.find(([event]) => event === "appUrlOpen")![1];
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.mocked(window.requestAnimationFrame).mockImplementation(callback => {
+    frames.set(++id, callback);
+    return id;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(key => { frames.delete(key); });
+  const advance = () => act(() => {
+    for (const [key, callback] of [...frames]) if (frames.delete(key)) callback(performance.now());
+  });
+  act(() => { requestInternalAppNavigation({ href: "/one/connect", source: "tap", transitionMode: "contextual" }); });
+  advance();
+  expect(window.location.pathname).toBe("/");
+  expect(frames.size).toBeGreaterThan(0);
+  const path = "/one/feed?view=history#recent";
+  act(() => open({ url: "https://one.hussh.si" + path }));
+  expect(router.replace).toHaveBeenCalledWith(path);
+  advance();
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe(path);
+  view.unmount();
+});
 
 it("replaces the covered shell once while retaining the route through an interface change", async () => {
   const view = render(<Providers><div>Retained route</div></Providers>);
@@ -177,3 +258,39 @@ it.each([
     view.unmount();
   },
 );
+
+// Core sign-in hand-off: the packaged app answers a document load at /login/ with the root page,
+// so an admitted person must leave that address or Chat opens without its bottom bar.
+it.each([
+  { exit: "admission before unlock", search: "", destination: "/", slot: "chat", unlockFirst: false },
+  { exit: "admission after unlock", search: "", destination: "/", slot: "chat", unlockFirst: true },
+  { exit: "a return address", search: "?redirect=%2Fone%2Fconnect", destination: "/one/connect", slot: "connect", unlockFirst: false },
+])("agrees on address, tab and bottom bar when sign-in leaves /login/ through $exit", async ({ search, destination, slot, unlockFirst }) => {
+  let admit!: (path: string) => void;
+  resolveAfterLogin.mockReturnValue(new Promise<string>(resolve => { admit = resolve; }));
+  // The router commits its own address, as Next does. A push would leave /login/ behind Back.
+  router.replace.mockImplementation((href: string) => {
+    window.history.replaceState(null, "", href);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  vault.isVaultUnlocked = false;
+  window.history.replaceState(null, "", "/login/" + search);
+  const entries = window.history.length;
+  const shell = () => <Providers enableRetainedPrimaryTabs><Home /></Providers>;
+  const view = render(shell());
+  await vi.waitFor(() => expect(resolveAfterLogin).toHaveBeenCalledOnce());
+  const unlock = () => { vault.isVaultUnlocked = true; view.rerender(shell()); };
+  if (unlockFirst) act(unlock);
+  expect(screen.queryByText(/^Private/)).toBeNull();
+  await act(async () => admit(destination));
+  if (!unlockFirst) {
+    expect(screen.queryByText(/^Private/)).toBeNull();
+    act(unlock);
+  }
+  expect(window.location.pathname).toBe(destination);
+  expect(screen.getByTestId("bottom-shell")).toHaveAttribute("data-navigation-hidden", "false");
+  await vi.waitFor(() => expect(view.container.querySelector(`[data-retained-tab-pane="${slot}"]`)).toBeVisible());
+  expect(router.push).not.toHaveBeenCalled();
+  expect(window.history.length).toBe(entries);
+  view.unmount();
+});

@@ -120,7 +120,7 @@ import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
 import { peekMarkdownMemory, peekMemoryProvenance } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
-import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
+import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE, refusedTurnMessage } from "@/lib/agent/managed-chat-run-errors";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError, sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
 import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
@@ -172,7 +172,6 @@ export type AgentChatMessage = {
     actionCards?: ChatActionCard[];
     /** The person asked for a file with this answer. */
     fileOffered?: true;
-    shoppingChecked?: true;
     /** Next steps the newest answer still offers. */
     nextActions?: NextAction[];
     locationReplyFor?: string;
@@ -972,6 +971,16 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Portfolio upload",
     message: "Opening the portfolio upload card.",
     activity: "Opening portfolio upload",
+  },
+  show_save_login_card: {
+    label: "Save a login",
+    message: "Opening the secure login card.",
+    activity: "Opening secure login card",
+  },
+  show_share_login_card: {
+    label: "Send a login",
+    message: "Opening the secure send card.",
+    activity: "Opening secure send card",
   },
   show_stock_preview: {
     label: "Stock analysis preview",
@@ -2391,7 +2400,7 @@ export function formatAgentChatErrorMessage(message: string, code?: string): str
   }
   // The server's authored terminal errors (hushh_mcp/one_adk/run_errors.py)
   // carry a fixed, content-free message; keyed by code, never by that text.
-  const authored = managedChatRunErrorMessage(code);
+  const authored = managedChatRunErrorMessage(code) ?? refusedTurnMessage(message, code);
   if (authored) return authored;
   // AG-UI may deliver provider failures as an untyped RunErrorEvent when the
   // ADK bridge cannot preserve the backend error code. Recognize only the
@@ -2836,8 +2845,14 @@ async function streamAgentChatAttempt(input: {
               nwsReport: null,
               plaidPosture: "",
               investorPersona: null,
+              savedStockVerdicts: {},
             }))
-          : Promise.resolve({ nwsReport: null, plaidPosture: "", investorPersona: null });
+          : Promise.resolve({
+              nwsReport: null,
+              plaidPosture: "",
+              investorPersona: null,
+              savedStockVerdicts: {},
+            });
       const { userId, vaultKey, vaultOwnerToken } = input;
       const [connectors, turnLocation, nativeFin, mailChoices] = await Promise.all([
         connectorProjection(),
@@ -2901,9 +2916,17 @@ async function streamAgentChatAttempt(input: {
             }),
         forwardedProps: {
           ...connectors, timezone, turnLocation, communicationPreferences,
-          screenContext: nativeFin.investorPersona
-            ? { ...(input.screenContext || {}), investor_persona: nativeFin.investorPersona }
-            : input.screenContext,
+          screenContext:
+            nativeFin.investorPersona ||
+            (nativeFin.savedStockVerdicts && Object.keys(nativeFin.savedStockVerdicts).length > 0)
+              ? {
+                  ...(input.screenContext || {}),
+                  ...(nativeFin.investorPersona ? { investor_persona: nativeFin.investorPersona } : {}),
+                  ...(nativeFin.savedStockVerdicts && Object.keys(nativeFin.savedStockVerdicts).length > 0
+                    ? { saved_stock_verdicts: nativeFin.savedStockVerdicts }
+                    : {}),
+                }
+              : input.screenContext,
           specialistFocus: input.specialistFocus, mainChat: input.mainChat,
           emailDraftContract: 2,
           calendarReviewContract: 1,
@@ -3052,7 +3075,12 @@ async function streamAgentChatAttempt(input: {
     (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance") &&
     !input.consentContinuation && !input.financeShare && !input.feedAttention && !recovered
     ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent)
-    : Promise.resolve({ nwsReport: null, plaidPosture: "", investorPersona: null });
+    : Promise.resolve({
+        nwsReport: null,
+        plaidPosture: "",
+        investorPersona: null,
+        savedStockVerdicts: {},
+      });
   void initialConnectorProjection.catch(() => undefined);
   const availableActionIds = (() => {
     const screen = input.screenContext || {};
@@ -4677,13 +4705,21 @@ async function streamAgentChatAttempt(input: {
   });
   const unsubscribeReceiptReset = subscribeDurableOwnerReset(owner => { if (owner === input.userId) receiptReset = true; });
   try {
-    const [connectors, { nwsReport, plaidPosture, investorPersona }] = await Promise.all([
-      initialConnectorProjection,
-      financialProjection,
-    ]);
-    const effectiveScreenContext = investorPersona
-      ? { ...(input.screenContext || {}), investor_persona: investorPersona }
-      : input.screenContext;
+    const [connectors, { nwsReport, plaidPosture, investorPersona, savedStockVerdicts }] =
+      await Promise.all([
+        initialConnectorProjection,
+        financialProjection,
+      ]);
+    const effectiveScreenContext =
+      investorPersona || (savedStockVerdicts && Object.keys(savedStockVerdicts).length > 0)
+        ? {
+            ...(input.screenContext || {}),
+            ...(investorPersona ? { investor_persona: investorPersona } : {}),
+            ...(savedStockVerdicts && Object.keys(savedStockVerdicts).length > 0
+              ? { saved_stock_verdicts: savedStockVerdicts }
+              : {}),
+          }
+        : input.screenContext;
     assertTurnSessionCurrent();
     await runUntilTerminal({
       tools,
@@ -5243,7 +5279,6 @@ export async function getAgentChatHistory(input: {
         locationChatProposals?: unknown[];
         actionCards?: unknown;
         fileOffered?: unknown;
-        shoppingChecked?: unknown;
         nextActions?: unknown;
         moreActions?: unknown;
         locationConversationText?: boolean;
@@ -5354,8 +5389,6 @@ export async function getAgentChatHistory(input: {
               ...(actionCards.length ? { actionCards } : {}),
               ...(message.role === "assistant" && message.metadata.fileOffered === true
                 ? { fileOffered: true as const } : {}),
-              ...(message.role === "assistant" && message.metadata.shoppingChecked === true
-                ? { shoppingChecked: true as const } : {}),
               ...(nextActions ? { nextActions } : {}),
               ...(message.metadata.locationConversationText === true
                 ? { locationConversationText: true } : {}),

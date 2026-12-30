@@ -48,13 +48,7 @@ function SectionTocRows({
         <SettingsRow
           key={entry.id}
           title={entry.label}
-          description={
-            showSummaries && entry.summary ? (
-              <span className={compact ? "line-clamp-1" : undefined}>
-                {entry.summary}
-              </span>
-            ) : undefined
-          }
+          description={showSummaries ? entry.summary : undefined}
           chevron
           density={compact ? "compact" : "comfortable"}
           className={compact ? "px-3 sm:px-3.5" : undefined}

@@ -10,7 +10,7 @@
 /* About three dates fit; the strip scrolls sideways inside itself, snapping, and never wraps. */
 .strip { position: relative; display: flex; gap: .5rem; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
 .strip::-webkit-scrollbar { display: none; }
-.dateChip { flex: 0 0 max(96px, calc((100% - 1rem) / 3)); min-height: 44px; padding: 0 .5rem; border: 0; border-radius: 13px; background: transparent; color: var(--app-secondary-label); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; scroll-snap-align: center; }
+.dateChip { flex: 0 0 auto; min-width: max(96px, calc((100% - 1rem) / 3)); min-height: 44px; padding: 0 .5rem; border: 0; border-radius: 13px; background: transparent; color: var(--app-secondary-label); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 500; white-space: nowrap; scroll-snap-align: center; }
 .dateChip[aria-pressed="true"] { background: color-mix(in srgb, var(--app-accent) 14%, transparent); color: var(--app-accent); }
 .source { border: 0; }
 .source summary { list-style: none; display: flex; align-items: center; gap: .4rem; min-height: 44px; color: var(--app-accent); font-size: var(--profile-type-label-size, 14px); font-weight: 600; cursor: pointer; }
@@ -41,8 +41,8 @@
 .fileRow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .75rem; width: 100%; min-height: 56px; padding: .45rem .85rem; border: 0; border-radius: 14px; background: color-mix(in srgb, var(--app-accent) 8%, transparent); color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .fileIcon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: color-mix(in srgb, var(--app-accent) 16%, transparent); color: var(--app-accent); }
 .fileIcon svg { width: 1.1rem; height: 1.1rem; }
-.fileName { display: grid; min-width: 0; }
-.fileName strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--profile-type-label-size, 14px); font-weight: 600; }
+.fileName { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.fileName strong { white-space: normal; overflow-wrap: break-word; font-size: var(--profile-type-label-size, 14px); font-weight: 600; }
 .fileName small { color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); }
 .fileAction { width: 1.2rem; height: 1.2rem; color: var(--app-accent); }
 /* The selected occurrence's recording, in Google's own player. */

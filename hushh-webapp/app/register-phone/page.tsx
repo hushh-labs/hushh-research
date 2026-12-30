@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/
 import { SessionVerificationRecovery } from "@/components/auth/session-verification-recovery";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { NativeRouteMarker } from "@/components/app-ui/native-route-marker";
-import { PhoneVerificationFlow } from "@/components/auth/phone-verification-flow";
+import { PhoneVerificationFlow, type VisiblePhoneStep } from "@/components/auth/phone-verification-flow";
 import { usePhoneRecoveryHandoff } from "@/components/auth/use-phone-recovery-handoff";
 import { PhoneVerificationScene } from "@/components/auth/phone-verification-scene";
 import {
@@ -241,19 +241,20 @@ export function PhoneMandatePageContent() {
     }
   }, [continueToNextRoute, ownerId, user]);
 
-  const [formStep, setVerificationStep] = useState<
-    "phone" | "code" | "linked"
-  >("phone");
+  const [formStep, setVerificationStep] = useState<VisiblePhoneStep>("phone");
   const verificationStep = verifiedHandoff ? "linked" : formStep;
+  // The conflict screens replace the code form and own their heading and art.
+  const onConflict = verificationStep === "conflict" || verificationStep === "delete";
+  const pastPhoneForm = verificationStep === "code" || onConflict;
   const codeBackRef = useRef<(() => boolean) | null>(null);
   const setCodeBackHandler = useCallback((handler: (() => boolean) | null) => {
     codeBackRef.current = handler;
   }, []);
   const returnFromCode = useCallback(() => {
-    if (verificationStep !== "code") return false;
+    if (!pastPhoneForm) return false;
     return codeBackRef.current?.() ?? true;
-  }, [verificationStep]);
-  useBackLayer(ROUTES.PHONE_MANDATE, verificationStep === "code" ? 2 : 0, returnFromCode);
+  }, [pastPhoneForm]);
+  useBackLayer(ROUTES.PHONE_MANDATE, pastPhoneForm ? 2 : 0, returnFromCode);
   const [admission, setAdmission] = useState<{
     userId: string;
     status: "ready" | "redirecting" | "error";
@@ -390,7 +391,7 @@ export function PhoneMandatePageContent() {
   // redirect at the top of this component sends them to /login.
   if (!user) {
     return (
-      <HushhLoader stage="phone" label="Loading phone verification..." />
+      <HushhLoader stage="phone" label="Loading phone verification" />
     );
   }
 
@@ -416,7 +417,7 @@ export function PhoneMandatePageContent() {
   }
 
   if (admission?.userId !== user.uid || admission.status !== "ready") {
-    return <HushhLoader stage="phone" label="Checking phone requirement..." />;
+    return <HushhLoader stage="phone" label="Checking phone requirement" />;
   }
   // No vault gate here, whatever comes next. This page opens nothing private,
   // and every page that does has its own gate. A gate around the form also took
@@ -464,14 +465,14 @@ export function PhoneMandatePageContent() {
       </div>
 
       <div className={styles.surface}>
-        <PhoneVerificationScene step={verificationStep === "code" ? "code" : "phone"} />
+        <PhoneVerificationScene step={verificationStep === "linked" ? "phone" : verificationStep} />
         <div className={styles.content}>
-          <h1>
+          {onConflict ? null : <h1>
             {verifiedHandoff ? "Phone verified"
               : verificationStep === "code" ? "Enter your code"
               : verificationStep === "phone" ? "Enter your phone number"
               : "Verify your phone number"}
-          </h1>
+          </h1>}
           <div data-phone-mandate-input-region="true" className={styles.inputRegion}>
             <PhoneVerificationFlow
               key={user.uid}
@@ -520,7 +521,7 @@ export function PhoneMandatePageContent() {
 
 export default function RegisterPhonePage() {
   return (
-    <Suspense fallback={<HushhLoader stage="phone" label="Loading phone verification..." />}>
+    <Suspense fallback={<HushhLoader stage="phone" label="Loading phone verification" />}>
       <PhoneMandatePageContent />
     </Suspense>
   );
