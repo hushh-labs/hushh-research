@@ -10616,20 +10616,30 @@ def test_list_sos_email_recipients_resolves_app_frontend_origin_for_open_in_one_
         assert out["openInOneUrl"] == "https://uat.one.hussh.ai/one/location?section=shared"
         assert len(out["recipients"]) == 1
 
+        # Explicit default HTTPS :443 normalizes cleanly to the configured lane origin.
+        monkeypatch.setenv("APP_FRONTEND_ORIGIN", "https://uat.one.hussh.ai:443")
+        clear_runtime_settings_caches()
+        assert (
+            _one_location_url(section="shared")
+            == "https://uat.one.hussh.ai/one/location?section=shared"
+        )
+
         # Production legacy .ai alias canonicalizes onto https://one.hussh.si.
-        monkeypatch.setenv("APP_FRONTEND_ORIGIN", "https://one.hussh.ai")
+        monkeypatch.setenv("APP_FRONTEND_ORIGIN", "https://one.hussh.ai:443")
         clear_runtime_settings_caches()
         assert (
             _one_location_url(section="shared")
             == "https://one.hussh.si/one/location?section=shared"
         )
 
-        # Untrusted or non-HTTPS origins and unconfigured environments never leak
-        # arbitrary hosts or emit bare relative paths: fall back to https://one.hussh.si.
+        # Untrusted, non-HTTPS, custom-port, or malformed-port origins and unconfigured
+        # environments never raise or leak arbitrary hosts: fall back to https://one.hussh.si.
         for bad_origin in (
             "https://evil.example",
             "http://uat.one.hussh.ai",
             "https://uat.one.hussh.ai:8443",
+            "https://uat.one.hussh.ai:notaport",
+            "https://uat.one.hussh.ai:99999",
             "",
         ):
             if bad_origin:

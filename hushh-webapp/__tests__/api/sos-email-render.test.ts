@@ -249,6 +249,13 @@ describe("Save my Soul email trusted lane-specific origin enforcement", () => {
     expect(resolveOpenInOneUrl("/one/location?section=shared")).toBe(
       "https://uat.one.hussh.ai/one/location?section=shared",
     );
+    // Explicit default HTTPS :443 normalizes cleanly to the configured lane origin.
+    process.env.APP_FRONTEND_ORIGIN = "https://uat.one.hussh.ai:443";
+    expect(resolveOpenInOneUrl("/one/location?section=shared")).toBe(
+      "https://uat.one.hussh.ai/one/location?section=shared",
+    );
+    process.env.APP_FRONTEND_ORIGIN =
+      "https://uat.one.hussh.ai,https://extra.uat.one.hussh.ai";
     // Reject cross-lane (Dev/Prod) and untrusted/path-injected backend URLs when lane origin is configured.
     expect(
       resolveOpenInOneUrl("https://dev.one.hussh.ai/one/location?section=shared"),

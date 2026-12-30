@@ -1285,19 +1285,24 @@ _TRUSTED_ONE_ORIGINS = frozenset(
 def _trusted_one_origin(raw: str) -> str:
     """Return a trusted, lane-specific HTTPS One origin from a value or CSV allowlist.
 
-    Rejects untrusted hosts, non-HTTPS schemes, userinfo, and custom ports.
-    Canonicalizes Production aliases onto https://one.hussh.si while preserving
-    configured Dev/UAT/Stage origins.
+    Rejects untrusted hosts, non-HTTPS schemes, userinfo, and non-default ports.
+    Accepts explicit default HTTPS `:443` (matching WHATWG URL normalization in
+    the web route), catches malformed URL/port syntax safely, canonicalizes
+    Production aliases onto https://one.hussh.si, and preserves Dev/UAT/Stage.
     """
     first = str(raw or "").split(",", 1)[0].strip().rstrip("/")
     if not first:
         return ""
     candidate = first if "://" in first else f"https://{first}"
-    parsed = urlparse(candidate)
+    try:
+        parsed = urlparse(candidate)
+        port = parsed.port
+    except ValueError:
+        return ""
     if (
         parsed.scheme != "https"
         or not parsed.hostname
-        or parsed.port is not None
+        or port not in (None, 443)
         or parsed.username is not None
         or parsed.password is not None
     ):

@@ -558,4 +558,211 @@ describe("UnifiedEmailPreferencesPanel (max 2 switches, strict #10554 opt-in)", 
     );
     expect(screen.queryByText("Email preferences saved.")).toBeNull();
   });
+
+  it("invalidates in-flight GET when a write starts so a slow r1 OFF read cannot erase a newer r2 ON baseline after reversing to OFF", async () => {
+    const ownerId = "owner-stale-read-after-write";
+    publishValidatedAuthSessionOwner(ownerId);
+
+    // 1. Seed warm cache with r1 OFF.
+    mocks.fetch.mockImplementation(async (url: string) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        return jsonResponse({ ...defaultLifecycle, enabled: false, revision: 1 });
+      }
+      return jsonResponse(defaultMarketing);
+    });
+    const seeded = render(<Harness ownerId={ownerId} />);
+    await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    seeded.unmount();
+
+    // 2. Reopen: slow GET r1 OFF is in flight; user turns ON, saves (PATCH r2 ON), then reverses OFF.
+    let resolveSlowGet!: (res: Response) => void;
+    mocks.fetch.mockImplementation((url: string, options?: RequestInit) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        if (options?.method === "PATCH") {
+          return Promise.resolve(
+            jsonResponse({
+              ...defaultLifecycle,
+              enabled: true,
+              actionRemindersEnabled: true,
+              revision: 2,
+            }),
+          );
+        }
+        return new Promise<Response>((resolve) => {
+          resolveSlowGet = resolve;
+        });
+      }
+      return Promise.resolve(jsonResponse(defaultMarketing));
+    });
+
+    const reopened = render(<Harness ownerId={ownerId} />);
+    const masterSwitch = await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    expect(masterSwitch).not.toBeChecked();
+
+    fireEvent.click(masterSwitch);
+    expect(masterSwitch).toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save email preferences" }));
+    await screen.findByText("Email preferences saved.");
+
+    // Reverse back to OFF (server is still at r2 ON).
+    fireEvent.click(screen.getByRole("switch", { name: EMAIL_MASTER_TITLE }));
+    expect(screen.getByRole("switch", { name: EMAIL_MASTER_TITLE })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save email preferences" })).toBeInTheDocument();
+
+    // 3. The older in-flight GET (r1 OFF) finally resolves — MUST NOT clobber r2 baseline or cache!
+    await act(async () => {
+      resolveSlowGet(jsonResponse({ ...defaultLifecycle, enabled: false, revision: 1 }));
+    });
+
+    // Save button must remain visible because server baseline is still r2 ON while draft is OFF.
+    expect(screen.getByRole("switch", { name: EMAIL_MASTER_TITLE })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save email preferences" })).toBeInTheDocument();
+
+    // Unmounting and remounting with a hanging GET confirms warm cache was NOT regressed to r1 OFF.
+    reopened.unmount();
+    mocks.fetch.mockImplementation((url: string) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        return new Promise<Response>(() => undefined);
+      }
+      return Promise.resolve(jsonResponse(defaultMarketing));
+    });
+    render(<Harness ownerId={ownerId} />);
+    expect(screen.getByRole("switch", { name: EMAIL_MASTER_TITLE })).toBeChecked();
+  });
+
+  it("merges only explicitly edited fields on refresh so a cross-device opt-out of nudges is never silently re-enabled (both response orders)", async () => {
+    const ownerId = "owner-cross-device-optout";
+    publishValidatedAuthSessionOwner(ownerId);
+
+    // 1. Seed warm cache at r1 with both Action reminders and Nudges enabled.
+    mocks.fetch.mockImplementation(async (url: string) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        return jsonResponse({
+          ...defaultLifecycle,
+          enabled: true,
+          actionRemindersEnabled: true,
+          nudgesAndGuidesEnabled: true,
+          quietHoursEnabled: false,
+          revision: 1,
+        });
+      }
+      return jsonResponse(defaultMarketing);
+    });
+    const first = render(<Harness ownerId={ownerId} />);
+    await screen.findByRole("switch", { name: QUIET_HOURS_TITLE });
+    first.unmount();
+
+    // 2. Order A: user edits ONLY Quiet hours BEFORE background GET r2 (nudges opted out on another device) resolves.
+    let resolveCrossDeviceGet!: (res: Response) => void;
+    mocks.fetch.mockImplementation((url: string, options?: RequestInit) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        if (options?.method === "PATCH") {
+          return Promise.resolve(
+            jsonResponse({
+              ...defaultLifecycle,
+              enabled: true,
+              actionRemindersEnabled: true,
+              nudgesAndGuidesEnabled: false,
+              quietHoursEnabled: true,
+              timeZone: "Asia/Kolkata",
+              revision: 3,
+            }),
+          );
+        }
+        return new Promise<Response>((resolve) => {
+          resolveCrossDeviceGet = resolve;
+        });
+      }
+      return Promise.resolve(jsonResponse(defaultMarketing));
+    });
+
+    const second = render(<Harness ownerId={ownerId} />);
+    const quietSwitch = await screen.findByRole("switch", { name: QUIET_HOURS_TITLE });
+    fireEvent.click(quietSwitch);
+    expect(quietSwitch).toBeChecked();
+
+    await act(async () => {
+      resolveCrossDeviceGet(
+        jsonResponse({
+          ...defaultLifecycle,
+          enabled: true,
+          actionRemindersEnabled: true,
+          nudgesAndGuidesEnabled: false,
+          quietHoursEnabled: false,
+          revision: 2,
+        }),
+      );
+    });
+
+    // Untouched Nudges chip must adopt server opt-out (false), while explicit Quiet hours edit stays ON.
+    expect(screen.getByRole("button", { name: NUDGES_AND_GUIDES_TITLE })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.getByRole("switch", { name: QUIET_HOURS_TITLE })).toBeChecked();
+
+    // Saving must NOT silently re-enable nudgesAndGuidesEnabled!
+    fireEvent.click(screen.getByRole("button", { name: "Save email preferences" }));
+    await screen.findByText("Email preferences saved.");
+    const patchCall = mocks.fetch.mock.calls.find(
+      ([url, options]) =>
+        url.includes("/api/one/lifecycle-email-preferences") && options?.method === "PATCH",
+    );
+    expect(patchCall).toBeDefined();
+    expect(JSON.parse(String(patchCall![1].body))).toMatchObject({
+      actionRemindersEnabled: true,
+      nudgesAndGuidesEnabled: false,
+      quietHoursEnabled: true,
+      expectedRevision: 2,
+    });
+    second.unmount();
+
+    // 3. Order B: background GET r4 resolves BEFORE edit.
+    let getR4Done = false;
+    mocks.fetch.mockReset().mockImplementation(async (url: string, options?: RequestInit) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        if (options?.method === "PATCH") {
+          return jsonResponse({
+            ...defaultLifecycle,
+            enabled: true,
+            actionRemindersEnabled: true,
+            nudgesAndGuidesEnabled: false,
+            quietHoursEnabled: false,
+            revision: 5,
+          });
+        }
+        getR4Done = true;
+        return jsonResponse({
+          ...defaultLifecycle,
+          enabled: true,
+          actionRemindersEnabled: true,
+          nudgesAndGuidesEnabled: false,
+          quietHoursEnabled: true,
+          timeZone: "Asia/Kolkata",
+          revision: 4,
+        });
+      }
+      return jsonResponse(defaultMarketing);
+    });
+
+    render(<Harness ownerId={ownerId} />);
+    await waitFor(() => {
+      expect(getR4Done).toBe(true);
+      expect(screen.getByRole("switch", { name: QUIET_HOURS_TITLE })).toBeChecked();
+    });
+    fireEvent.click(screen.getByRole("switch", { name: QUIET_HOURS_TITLE }));
+    fireEvent.click(screen.getByRole("button", { name: "Save email preferences" }));
+    await screen.findByText("Email preferences saved.");
+    const orderBPatch = mocks.fetch.mock.calls.find(
+      ([url, options]) =>
+        url.includes("/api/one/lifecycle-email-preferences") && options?.method === "PATCH",
+    );
+    expect(JSON.parse(String(orderBPatch![1].body))).toMatchObject({
+      actionRemindersEnabled: true,
+      nudgesAndGuidesEnabled: false,
+      quietHoursEnabled: false,
+      expectedRevision: 4,
+    });
+  });
 });

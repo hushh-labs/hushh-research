@@ -30,7 +30,10 @@ function publishMarketingPreferenceUpdate(
 export function useMarketingPreference(userId: string | null, surface: "setup" | "account") {
   const generation = getAuthSessionGeneration();
   const scope = useMemo(() => ({ active: false, userId, generation, owner: snapshotValidatedAuthSessionOwner(),
-    sequence: 0, action: 0, draftRevision: 0, saving: false, toast: undefined as ReturnType<typeof morphyToast.promise> | undefined }), [userId, generation]);
+    sequence: 0, action: 0, draftRevision: 0,
+    fieldRevision: { enabled: 0, frequency: 0 },
+    syncedRevision: { enabled: 0, frequency: 0 },
+    saving: false, toast: undefined as ReturnType<typeof morphyToast.promise> | undefined }), [userId, generation]);
   useLayoutEffect(() => {
     scope.active = true;
     const retireToast = () => {
@@ -93,19 +96,30 @@ export function useMarketingPreference(userId: string | null, surface: "setup" |
   const refresh = useCallback(async () => {
     if (!current() || scope.saving) return;
     const attempt = ++scope.sequence;
-    const startDraftRevision = scope.draftRevision;
     scope.action++;
     const isCurrent = () => current() && scope.sequence === attempt;
     setSnapshot(empty());
     try {
       const value = await MarketingPreferenceService.read(userId!, isCurrent);
       if (isCurrent()) {
-        const preserveLocalDraft = scope.draftRevision !== startDraftRevision;
-        setSnapshot((s) =>
-          s.scope === scope && preserveLocalDraft
-            ? { ...s, value, loading: false, error: null }
-            : { ...empty(), value, enabledDraft: value.enabled, frequencyDraft: value.frequency, loading: false },
-        );
+        setSnapshot((s) => {
+          if (s.scope !== scope) {
+            return { ...empty(), value, enabledDraft: value.enabled, frequencyDraft: value.frequency, loading: false };
+          }
+          if (s.value && value.revision < s.value.revision) {
+            return { ...s, loading: false };
+          }
+          const keepEnabled = scope.fieldRevision.enabled > scope.syncedRevision.enabled;
+          const keepFrequency = scope.fieldRevision.frequency > scope.syncedRevision.frequency;
+          return {
+            ...s,
+            value,
+            enabledDraft: keepEnabled ? s.enabledDraft : value.enabled,
+            frequencyDraft: keepFrequency ? s.frequencyDraft : value.frequency,
+            loading: false,
+            error: null,
+          };
+        });
       }
     } catch {
       if (isCurrent()) setSnapshot({ ...empty(), loading: false, error: "Couldn’t load email preferences. Try again later." });
@@ -114,7 +128,8 @@ export function useMarketingPreference(userId: string | null, surface: "setup" |
   useEffect(() => { void refresh(); }, [refresh]);
   const save = async (enabled: boolean, frequency: EmailFrequency): Promise<boolean> => {
     if (!canAct() || action !== scope.action || !visible.value || visible.loading || scope.saving) return false;
-    const attempt = scope.sequence;
+    // Invalidate any earlier in-flight GET so stale reads never overwrite this write.
+    const attempt = ++scope.sequence;
     const saveDraftRevision = scope.draftRevision;
     const isCurrent = () => current() && scope.sequence === attempt;
     const native = Capacitor.isNativePlatform(), privacy = nativePrivacyObservation();
@@ -132,12 +147,22 @@ export function useMarketingPreference(userId: string | null, surface: "setup" |
         error: "Couldn’t confirm the email preference. Review the form before trying again." });
       const value = await operation;
       if (isCurrent()) {
-        const editedDuringSave = scope.draftRevision !== saveDraftRevision;
-        setSnapshot((s) =>
-          editedDuringSave
-            ? { ...s, value, busy: false, saved: false }
-            : { ...s, value, enabledDraft: value.enabled, frequencyDraft: value.frequency, busy: false, saved: true },
-        );
+        const keepEnabled = scope.fieldRevision.enabled > saveDraftRevision;
+        const keepFrequency = scope.fieldRevision.frequency > saveDraftRevision;
+        if (!keepEnabled) scope.syncedRevision.enabled = saveDraftRevision;
+        if (!keepFrequency) scope.syncedRevision.frequency = saveDraftRevision;
+        const editedDuringSave = keepEnabled || keepFrequency;
+        setSnapshot((s) => {
+          if (s.value && value.revision < s.value.revision) return { ...s, busy: false };
+          return {
+            ...s,
+            value,
+            enabledDraft: keepEnabled ? s.enabledDraft : value.enabled,
+            frequencyDraft: keepFrequency ? s.frequencyDraft : value.frequency,
+            busy: false,
+            saved: !editedDuringSave,
+          };
+        });
         if (userId && generation !== null) publishMarketingPreferenceUpdate(scope, userId, generation, value);
       }
       return true;
@@ -163,7 +188,9 @@ export function useMarketingPreference(userId: string | null, surface: "setup" |
     showFrequency, frequencyToSave, hasChanges,
     edit: (enabled: boolean, frequency: EmailFrequency) => {
       if (!canAct() || !visible.value) return;
-      scope.draftRevision++;
+      const rev = ++scope.draftRevision;
+      if (enabled !== visible.enabledDraft) scope.fieldRevision.enabled = rev;
+      if (frequency !== visible.frequencyDraft) scope.fieldRevision.frequency = rev;
       scope.action++;
       setSnapshot((s) => s.scope === scope ? { ...s, enabledDraft: enabled, frequencyDraft: frequency, saved: false } : s);
     },
