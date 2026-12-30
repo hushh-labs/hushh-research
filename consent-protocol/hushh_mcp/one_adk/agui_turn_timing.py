@@ -75,6 +75,9 @@ from hushh_mcp.one_adk.run_errors import (
 )
 from hushh_mcp.one_adk.specialist_focus import scope_email_workspace_tools
 from hushh_mcp.one_adk.text_attachments import render_text_attachments_for_model
+from hushh_mcp.services import (
+    one_usage_allowance_service as _one_usage_allowance_service,  # noqa: F401
+)
 from hushh_mcp.services.chat_key import (
     current_chat_key_markers,
     retain_request_chat_key,

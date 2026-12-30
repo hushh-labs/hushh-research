@@ -251,7 +251,7 @@ async def lookup_active_sos_incident(user_id: str) -> bool:
 
     Never reads client parameters and always fails closed to ``False``.
     """
-    return await one_usage_allowance_service.has_active_server_sos_incident(user_id)
+    return bool(await one_usage_allowance_service.has_active_server_sos_incident(user_id))
 
 
 async def _resolve_server_sos_exempt(user_id: str) -> bool:

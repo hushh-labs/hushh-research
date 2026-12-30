@@ -49,7 +49,9 @@ async def get_one_usage_allowance(
     """Return the caller's unified monthly allowance meter (text + Live Voice)."""
     del request
     owner_byok = await _owner_uses_byok(user_id)
-    return await get_usage_allowance_service().get_allowance_status(user_id, owner_byok=owner_byok)
+    return dict(
+        await get_usage_allowance_service().get_allowance_status(user_id, owner_byok=owner_byok)
+    )
 
 
 @router.get("")
@@ -61,7 +63,9 @@ async def get_one_usage_summary(
     """Alias for ``GET /api/one/usage/allowance``."""
     del request
     owner_byok = await _owner_uses_byok(user_id)
-    return await get_usage_allowance_service().get_allowance_status(user_id, owner_byok=owner_byok)
+    return dict(
+        await get_usage_allowance_service().get_allowance_status(user_id, owner_byok=owner_byok)
+    )
 
 
 @router.get("/reconciliation")
@@ -82,4 +86,4 @@ async def get_one_usage_reconciliation(
             },
         )
     parsed_day = date.fromisoformat(usage_day) if usage_day else None
-    return await get_usage_allowance_service().get_reconciliation_report(usage_day=parsed_day)
+    return dict(await get_usage_allowance_service().get_reconciliation_report(usage_day=parsed_day))
