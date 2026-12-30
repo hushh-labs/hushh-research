@@ -325,8 +325,10 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
         {phase === "paused" ? (
           <>
             <span className={styles.recordingTimer}>{formatVoiceDuration(elapsed)}</span>
-            {" · "}
-            <span className={styles.recordingStatusLabel}>Paused</span>
+            <span className={styles.recordingPausedText}>
+              {" · "}
+              <span className={styles.recordingStatusLabel}>Paused</span>
+            </span>
           </>
         ) : phase === "recording" ? (
           <span className={styles.recordingTimer}>{formatVoiceDuration(elapsed)}</span>

@@ -2650,25 +2650,6 @@ article[data-message-role] .messageActions .messageActionButton {
   transform-origin: center;
   background: color-mix(in srgb, var(--chat-accent, #007aff) 70%, transparent);
 }
-@media (max-width: 420px) {
-  .recordingControls {
-    gap: 4px;
-    padding: 0;
-  }
-  .recordingMeter {
-    gap: 6px;
-  }
-  .recordingStatus {
-    gap: 5px;
-    font-size: 13px;
-  }
-  .recordingActionGroup {
-    gap: 4px;
-  }
-  .recordingWaveform {
-    gap: 1px;
-  }
-}
 @media (prefers-reduced-motion: no-preference) {
   .recordingWaveBar {
     transition: transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
@@ -2750,6 +2731,36 @@ article[data-message-role] .messageActions .messageActionButton {
 .recordingSendPill:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+@media (max-width: 420px) {
+  .recordingControls {
+    gap: 4px;
+    padding: 0;
+  }
+  .recordingMeter {
+    gap: 6px;
+  }
+  .recordingStatus {
+    gap: 5px;
+    font-size: 13px;
+  }
+  .recordingPausedText {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .recordingActionGroup {
+    gap: 4px;
+  }
+  .recordingWaveform {
+    gap: 1px;
+  }
 }
 .voiceMessage { display: flex; align-items: center; gap: 8px; min-width: 0; width: 260px; max-width: 100%; }
 .voicePlayButton { display: grid; place-items: center; width: var(--messages-control-size); height: var(--messages-control-size); flex: none; border-radius: 50%; background: var(--chat-accent); color: #fff; }
