@@ -132,6 +132,19 @@ def require_gmail_request_monitor_available() -> None:
         )
 
 
+# An opt-in counts only while it is bound to the mailbox grant it was given for.
+# Opt-ins saved before that binding existed, or for a replaced grant, never match.
+_CURRENT_GRANT_SQL = """
+    p.monitoring_enabled AND EXISTS (
+      SELECT 1 FROM kai_gmail_connections c
+      WHERE c.user_id = p.user_id
+        AND c.status = 'connected' AND c.revoked IS FALSE
+        AND c.followup_read_generation = p.monitor_mail_generation
+        AND encode(sha256(convert_to(c.google_sub, 'UTF8')), 'hex') = p.monitor_subject_sha256
+    )
+"""
+
+
 @dataclass(frozen=True)
 class _Classification:
     is_information_request: bool
@@ -541,21 +554,23 @@ class PersonalGmailInformationRequestService:
         pool = await get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                """
-                SELECT p.monitoring_enabled, p.monitoring_enabled_at,
+                f"""
+                SELECT ({_CURRENT_GRANT_SQL}) AS monitoring_enabled, p.monitoring_enabled_at,
                        p.last_scan_completed_at, p.updated_at,
-                       NOT p.monitoring_enabled AND EXISTS (
+                       CASE WHEN p.monitoring_enabled THEN NOT ({_CURRENT_GRANT_SQL})
+                       ELSE EXISTS (
                          SELECT 1 FROM gmail_personal_information_requests w
                          WHERE w.user_id = p.user_id AND w.monitor_retired
-                       ) AS needs_restart
+                       ) END AS needs_restart
                 FROM gmail_personal_information_request_preferences p
                 WHERE p.user_id = $1
-                """,
+                """,  # noqa: S608 - fixed module SQL, values stay bound
                 user_id,
             )
         return {
             "user_id": user_id,
             "monitoring_enabled": bool(row and row["monitoring_enabled"]),
+            # An opt-in without the current grant reads nothing, so it shows as off.
             # Retired requests mean a grant reset turned monitoring off. When the
             # owner turns it off, their requests are deleted, so none remain.
             # Someone who never had a request has no such record and gets False.
@@ -606,16 +621,38 @@ class PersonalGmailInformationRequestService:
                     raise self._monitoring_changed_error()
                 row = await conn.fetchrow(
                     """
-                    SELECT monitoring_enabled, monitoring_generation
+                    SELECT monitoring_enabled, monitoring_generation,
+                           monitor_mail_generation::text AS bound_grant, monitor_subject_sha256
                     FROM gmail_personal_information_request_preferences
                     WHERE user_id = $1
                     FOR UPDATE
                     """,
                     user_id,
                 )
-                current_enabled = bool(row and row["monitoring_enabled"])
+                current_enabled = bool(
+                    row
+                    and row["monitoring_enabled"]
+                    and row["bound_grant"] == mailbox_grant_revision
+                    and row["monitor_subject_sha256"]
+                    == hashlib.sha256(subject.encode()).hexdigest()
+                )
                 current_generation = int(row["monitoring_generation"] or 0) if row else 0
                 if enabled and not current_enabled:
+                    if row and row["monitoring_enabled"]:
+                        # Requests found under the earlier grant do not carry over.
+                        await conn.execute(
+                            """
+                            UPDATE gmail_personal_information_requests
+                            SET monitor_retired = TRUE,
+                                status = CASE WHEN status = 'detected' THEN 'blocked' ELSE status END
+                            WHERE user_id = $1 AND NOT monitor_retired
+                            """,
+                            user_id,
+                        )
+                        await conn.execute(
+                            "DELETE FROM gmail_personal_information_request_scan_states WHERE user_id = $1",
+                            user_id,
+                        )
                     if row:
                         await conn.execute(
                             """
@@ -738,27 +775,33 @@ class PersonalGmailInformationRequestService:
         pool = await get_pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
-                """
+                f"""
                 SELECT workflow_id, status, gmail_thread_id, received_at,
                        classification_confidence, requested_field_labels,
                        candidate_scopes, attachment_review_required, created_at, updated_at
-                FROM gmail_personal_information_requests
+                FROM gmail_personal_information_requests w
                 WHERE user_id = $1 AND status = ANY($2::text[]) AND NOT monitor_retired
+                  AND (status <> 'detected' OR EXISTS (
+                    SELECT 1 FROM gmail_personal_information_request_preferences p
+                    WHERE p.user_id = w.user_id AND {_CURRENT_GRANT_SQL}))
                 ORDER BY received_at DESC NULLS LAST, created_at DESC, workflow_id DESC
                 LIMIT $3
                 OFFSET $4
-                """,
+                """,  # noqa: S608 - fixed module SQL, values stay bound
                 user_id,
                 status_filter,
                 page_size,
                 page_offset,
             )
             total_count = await conn.fetchval(
-                """
+                f"""
                 SELECT COUNT(*)
-                FROM gmail_personal_information_requests
+                FROM gmail_personal_information_requests w
                 WHERE user_id = $1 AND status = ANY($2::text[]) AND NOT monitor_retired
-                """,
+                  AND (status <> 'detected' OR EXISTS (
+                    SELECT 1 FROM gmail_personal_information_request_preferences p
+                    WHERE p.user_id = w.user_id AND {_CURRENT_GRANT_SQL}))
+                """,  # noqa: S608 - fixed module SQL, values stay bound
                 user_id,
                 status_filter,
             )
@@ -1339,10 +1382,22 @@ class PersonalGmailInformationRequestService:
             uuid.UUID(str(workflow_id))
         except ValueError:
             return False
-        return (
-            await self._public_workflow_by_id(user_id=user_id, workflow_id=str(workflow_id))
-            is not None
-        )
+        # The owner's opt-in must still be bound to the connected mailbox. An open
+        # request found under an earlier or unbound opt-in authorizes nothing.
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            return bool(
+                await conn.fetchval(
+                    f"""
+                    SELECT TRUE FROM gmail_personal_information_requests w
+                    JOIN gmail_personal_information_request_preferences p USING (user_id)
+                    WHERE w.user_id = $1 AND w.workflow_id = $2 AND w.status = 'detected'
+                      AND NOT w.monitor_retired AND {_CURRENT_GRANT_SQL}
+                    """,  # noqa: S608 - fixed module SQL, values stay bound
+                    user_id,
+                    str(workflow_id),
+                )
+            )
 
     async def scan_enabled_users(self, *, max_users: int = 20) -> dict[str, int]:
         """Maintenance entrypoint for the scheduled personal-Gmail monitor.
@@ -1992,14 +2047,14 @@ class PersonalGmailInformationRequestService:
         pool = await get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                """
+                f"""
                 SELECT w.gmail_message_id, w.gmail_thread_id, w.source_hmac, w.status,
                        p.monitoring_generation
                 FROM gmail_personal_information_requests w
                 JOIN gmail_personal_information_request_preferences p USING (user_id)
-                WHERE w.workflow_id = $1 AND w.user_id = $2 AND p.monitoring_enabled
-                  AND NOT w.monitor_retired
-                """,
+                WHERE w.workflow_id = $1 AND w.user_id = $2 AND NOT w.monitor_retired
+                  AND {_CURRENT_GRANT_SQL}
+                """,  # noqa: S608 - fixed module SQL, values stay bound
                 workflow_id,
                 user_id,
             )
