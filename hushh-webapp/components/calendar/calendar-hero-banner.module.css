@@ -55,7 +55,7 @@
   display: flex;
   align-items: center;
   margin: 0;
-  min-height: 44px;
+  min-height: var(--banner-row, 44px);
   font: 670 var(--one-type-title-size, 16px)/1.28 var(--font-app-body), sans-serif;
   letter-spacing: -.016em;
   text-wrap: balance;
@@ -68,7 +68,7 @@
   font-weight: 480;
 }
 .summary :is(h2, p) button {
-  min-height: 44px;
+  min-height: var(--banner-row, 44px);
   gap: 6px;
   letter-spacing: inherit;
   text-align: start;
@@ -96,7 +96,7 @@
 .trailing h2 { margin: 0; }
 .trailing button, .trailing .link {
   justify-content: center;
-  min-height: 44px;
+  min-height: var(--banner-row, 44px);
   gap: 7px;
   border-radius: 9px;
   color: var(--banner-link);
@@ -116,7 +116,7 @@
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  min-height: 44px;
+  min-height: var(--banner-row, 44px);
   border: 0;
   color: #8a3b12;
   font: 600 12px/18px var(--font-app-body), sans-serif;
@@ -154,6 +154,17 @@
   .art { --banner-stroke: .71px; }
   .trailing button { gap: 4px; }
   .trailing button.today { padding: 0 4px; }
+}
+
+@media (pointer: fine) {
+  @container calendar-banner (max-width: 540px) {
+    .mast { --banner-row: 36px; }
+  }
+}
+
+@container calendar-banner (max-width: 330px) {
+  .summary h2 { font-size: 15px; }
+  .summary p, .trailing button { font-size: 13px; letter-spacing: -.01em; }
 }
 
 @container calendar-banner (max-width: 271px) {
