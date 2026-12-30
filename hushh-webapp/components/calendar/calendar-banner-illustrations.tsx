@@ -22,106 +22,40 @@ function BannerDrawing({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
+// Morning bell
 export const ScheduleBannerIllustration = memo(function ScheduleBannerIllustration() {
   const id = useId();
   return (
     <BannerDrawing id={id}>
-        <svg viewBox="0 0 300 144" width="360" height="200" stroke="none" fill="black" focusable="false">
-          <defs>
-            <linearGradient id={`${id}-sky`} x2="0" y2="1">
-              <stop stopColor="#9bdce9" />
-              <stop offset=".48" stopColor="#feeec8" />
-              <stop offset="1" stopColor="#fff4d6" />
-            </linearGradient>
-            <linearGradient id={`${id}-sound`} x2=".2" y2="1">
-              <stop stopColor="#ade1db" />
-              <stop offset="1" stopColor="#42acbd" />
-            </linearGradient>
-            <linearGradient id={`${id}-sun`} x2="0" y2="1">
-              <stop stopColor="#ffcc5d" />
-              <stop offset="1" stopColor="#fff395" />
-            </linearGradient>
-            <g id={`${id}-fir`}>
-              <path d="M0 0v-12" stroke="#305e58" strokeWidth="1.6" />
-              <path d="M0 -41Q-7 -31 -5 -9Q0 -4 5 -9Q6 -34 0 -41" fill="#257d6a" />
-              <path d="M0 -41Q3 -20 0 -7L5 -9Q6 -34 0 -41" fill="#164f56" />
-            </g>
-            <path id={`${id}-bird`} d="M0 0q4 -1 7 3q1 -5 8 -6" fill="none" stroke="#23435a" strokeWidth="1.45" strokeLinecap="round" />
-            <g id={`${id}-roof`} stroke="#244f60" strokeWidth="1.1" strokeLinejoin="round">
-              <path d="M0 0v-16l11 -10 12 10V0" fill="#fff7dc" />
-              <path d="M23 0v-16h23V0" fill="#f4b88f" />
-              <path d="M11 -26h25l12 10H23z" fill="#e66c4d" />
-              <path d="M-2 -15l13 -11" strokeWidth="2.6" />
-              <path d="M9 -2v-9h5v9m14 -5v-4h3v4zm9 0v-4h3v4z" fill="#39758c" />
-            </g>
-          </defs>
-          <path fill={`url(#${id}-sky)`} d="M0 0h300v144H0z" />
-          <circle cx="155" cy="61" r="40" fill="#fff2ab" opacity=".29" />
-          <circle cx="155" cy="61" r="30" fill={`url(#${id}-sun)`} />
-          <g fill="#fffce7">
-            <path d="M-18 45c9 -9 21 -10 30 -8 6 -14 26 -16 35 -1 7 -4 15 -2 19 3l26 2q-38 5 -110 4Z" />
-            <path d="M102 26q9 -1 13 -6c6 -6 15 -6 22 3 5 0 7 1 10 3l13 1q-47 3 -58 -1Z" opacity=".85" />
-            <path d="M176 61l19 -4c2 -7 10 -9 17 -7 4 -10 20 -11 28 2l50 8Z" />
-          </g>
-          <path d="M0 75Q19 49 39 64T72 68T115 66q14 -2 26 10t33 -2q23 -19 41 -6l28 -14 57 -8v52H0" fill="#8fc8bc" />
-          <path d="M74 86Q93 62 113 75t37 5l28 3q15 -2 31 -12t56 3l35 28H0" fill="#52a09b" />
-          <path d="M0 86H300v58H0" fill={`url(#${id}-sound)`} />
-          <g stroke="#ffefb0" strokeLinecap="round">
-            <path d="M134 89h45m-48 4h19m4 0h11m-30 4h30m-22 4h16m-34 8h24m5 5h12m-38 7h11" strokeWidth="2.5" />
-            <path d="M124 91h4m-5 6h8m25 10h28m-50 8h5m43 -20h8m-10 -5h23" />
-          </g>
-          <path d="M0 78Q43 72 84 85l45 4q5 2 -7 3l-17 3H0" fill="#287f7c" />
-          <g>
-            <use href={`#${id}-fir`} transform="translate(16 91) scale(1.38)" />
-            <use href={`#${id}-fir`} transform="translate(31 90) scale(1.01)" />
-            <use href={`#${id}-fir`} transform="translate(108 88) scale(.64)" />
-            <use href={`#${id}-roof`} transform="translate(94 89) scale(.53)" />
-            <use href={`#${id}-roof`} transform="translate(39 92) scale(.86)" />
-          </g>
-          <g stroke="#1f4963" strokeLinecap="round" strokeLinejoin="round">
-            <path fill="#fff4cf" strokeWidth="1.4" d="M62 100l3 -56h31l3 56z" />
-            <path fill="#e8a57b" stroke="none" d="M87 46h9l3 53H88Z" />
-            <path fill="#3887bc" strokeWidth="1.6" d="M59 45l4 -6h35l5 6z" />
-            <path fill="#2975a9" strokeWidth="1.45" d="M63 39q13 -9 17 -26 3 9 10 17l8 9Z" />
-            <path d="M80 14l1 24H65Q77 27 80 14Z" fill="#71bcce" stroke="none" />
-            <path d="M80 15V5m0 1q7 -3 15 2l-15 4" fill="#fc734a" strokeWidth="1.2" />
-            <path d="M63 71h35M63 74h35" strokeWidth="1.4" />
-            <circle cx="80" cy="57.5" r="10.7" fill="#21537a" strokeWidth="1.4" />
-            <circle cx="80" cy="57.5" r="8.9" fill="#fffef0" stroke="#ffd061" />
-            <path d="M80 51v6.5l5 2.8" fill="none" strokeWidth="1.7" />
-            <circle cx="80" cy="57.5" r="1.6" stroke="none" fill="#e17341" />
-            <path fill="#285878" d="M69 87v-6q2 -6 5 0v6zm10 0v-6q2 -6 5 0v6z" />
-            <path d="M57 101v-8l-5 -3 2 -2h49l3 3 -5 2v8Z" fill="#cf7755" />
-            <path d="M51 104h56v-8H51z" fill="#ffdaa2" />
-          </g>
-          <path d="M0 74q6 -4 10 0 4 -9 12 -3 13 1 12 13l12 4q6 -4 13 4l13 1 17 11 31 4 -30 4 40 32H0Z" fill="#2a806e" />
-          <path d="M0 100q15 -9 33 1l38 6 -21 2 49 6q12 3 18 11l34 18H0" fill="#83b765" />
-          <path d="M0 116q22 -12 46 -3l20 8 29 5 13 10 14 8H0Z" fill="#175c5d" />
-          <g fill="none" strokeLinecap="round">
-            <path d="M0 119l32 -2m37 -5l-23 -4m27 20l-28 -6m-31 9l22 -4m43 11l27 6" stroke="#3b9271" strokeWidth="3" />
-            <path d="M11 130l-2 -9m10 15l6 -13m10 0l3 12m26 4l2 -9" stroke="#afd181" strokeWidth="2" />
-          </g>
-          <g fill="#ffcb54">
-            <circle cx="10" cy="121" r="3" />
-            <circle cx="25" cy="122" r="3.7" />
-            <circle cx="36" cy="122" r="2.7" />
-            <circle cx="66" cy="130" r="2.7" />
-            <circle cx="53" cy="136" r="2" />
-          </g>
-          <g stroke="#22566d" strokeLinejoin="round" strokeWidth="1.1">
-            <path fill="#fffce9" d="M176 106h-19l19 -30z" />
-            <path fill="#f88e54" d="M179 106l11 -1 -11 -22Z" />
-            <path d="M176 73v38" />
-            <path fill="#2a6b83" d="M151 109h42l-7 6h-28Z" />
-          </g>
-          <g strokeLinecap="round">
-            <path d="M147 117h46m-27 4h19m-77 -20h17m-12 8h22m-34 6h8m23 15h33m15 -1h32m-14 -15h21" stroke="#f7fbe1" strokeWidth="1.8" />
-            <path d="M156 119h18m-57 4h16m68 -19h15m-21 19h10m-75 13h19" stroke="#408699" strokeWidth="1.8" />
-          </g>
-          <use href={`#${id}-bird`} transform="translate(107 40) rotate(-11)" />
-          <use href={`#${id}-bird`} transform="translate(131 47) scale(.72)" />
-          <use href={`#${id}-bird`} transform="translate(179 23) scale(1.15) rotate(8)" />
-        </svg>
+      <path d="M9 184h341" />
+      <path d="M23 184a77 77 0 0 1 154 0" fill={`url(#${id})`} />
+      <path d="m26 121-10-4m27-12L31 93m36 2-5-14m32 8V69" />
+      <path d="M26 51c10-20 32-17 31-1 9-18 24-24 38-20" />
+      <g transform="rotate(-10 183 110)">
+        <path d="M126 55 154 78m73-25-15 12M177 47V31h14v16" fill="var(--banner-paper)" />
+        <rect x="171" y="27" width="26" height="7" rx="3.5" fill="#fffa72" />
+        <path d="M121 32c-1-8 12-8 12-2l-4 7Z" fill="var(--banner-paper)" />
+        <path d="M105 72c-11-18 6-46 32-43 11 1 20 7 23 14Z" fill="#ffc3e8" />
+        <path d="M108 64c-4-11 3-22 11-25" />
+        <path d="M210 43c12-22 45-19 55 4 4 9 3 18-1 25Z" fill="#fffa72" />
+        <path d="M234 36c9 0 18 6 20 14" />
+        <path d="m144 151-12 20q0 8 9 5l20-17m47 2 15 29c4 6 11 2 10-4l-9-38" fill="var(--banner-paper)" />
+        <circle cx="184" cy="109" r="65" fill="var(--banner-paper)" />
+        <circle cx="184" cy="109" r="56.5" fill="var(--banner-paper)" />
+        <path d="M184 58v8m51 43h-8m-43 51v-8m-51-43h8" />
+        <path d="m155 89 29 20 30-30" />
+        <circle cx="184" cy="109" r="5.4" fill="#ffda0b" />
+      </g>
+      <path d="M83 184c-6-25-17-36-39-41 3 26 14 37 39 41Z" fill="var(--banner-paper)" />
+      <path d="M82 184c0-20 4-42 21-52 2 16-1 38-21 52Z" fill="#fffa72" />
+      <path d="m83 184-22-25" />
+      <path d="M290 184q0-37 16-77m-15 60c0-27-8-43-31-50 0 25 11 39 31 50Z" fill="var(--banner-paper)" />
+      <path d="M290 184q10-44 51-39c-10 24-23 35-51 39Z" fill="#ffc3e8" />
+      <path d="m291 182 30-25M282 49l11-10m-4 25 17-6" />
+      <g transform="translate(306 101) rotate(12)">
+        <path d="M-8-9c-22-25 20-33 14-3C23-35 39-5 12-3 42 3 22 30 9 10c9 31-28 23-15 0-25 21-33-15-8-13-24-14-1-32 6-6Z" fill="var(--banner-paper)" />
+        <circle r="8.7" fill="#ffda0b" />
+      </g>
     </BannerDrawing>
   );
 });
