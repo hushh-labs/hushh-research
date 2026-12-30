@@ -41,9 +41,28 @@ export function detectTitleNumberCorrection(
     return null;
   }
 
+const CONFIRMED_MEASURE_UNITS = new Set([
+  "%", "percent", "pct",
+  "page", "pages", "chapter", "chapters", "book", "books", "lesson", "lessons",
+  "article", "articles", "video", "videos", "word", "words",
+  "km", "kilometer", "kilometers", "kilometre", "kilometres",
+  "m", "meter", "meters", "metre", "metres", "mi", "mile", "miles",
+  "step", "steps", "lap", "laps", "rep", "reps", "set", "sets",
+  "workout", "workouts", "session", "sessions", "run", "runs",
+  "hr", "hrs", "hour", "hours", "min", "mins", "minute", "minutes",
+  "day", "days", "week", "weeks", "month", "months",
+  "kg", "g", "lb", "lbs", "ml", "l", "liter", "liters", "litre", "litres",
+  "cup", "cups", "glass", "glasses", "cal", "kcal", "calories",
+  "task", "tasks", "milestone", "milestones", "item", "items",
+  "usd", "inr", "eur", "gbp", "nok", "dollar", "dollars", "rupee", "rupees", "euro", "euros",
+]);
+
   const nextWord = prevTokens[diffIndex + 1];
   const unit =
-    nextWord && /^[a-zA-Z%]+$/.test(nextWord) && nextWord === nextTokens[diffIndex + 1]
+    nextWord &&
+    /^[a-zA-Z%]+$/.test(nextWord) &&
+    nextWord === nextTokens[diffIndex + 1] &&
+    CONFIRMED_MEASURE_UNITS.has(nextWord.toLowerCase())
       ? nextWord
       : null;
 
@@ -57,15 +76,10 @@ export function propagateGoalTitleEdit(
 ): string {
   if (!text.trim()) return text;
   const correction = detectTitleNumberCorrection(previousTitle, nextTitle);
-  if (!correction) return text;
+  if (!correction || !correction.unit) return text;
 
   const escapedFrom = escapeRegExp(correction.from);
-  if (correction.unit) {
-    const escapedUnit = escapeRegExp(correction.unit);
-    const withUnitRe = new RegExp(`\\b${escapedFrom}(\\s+${escapedUnit})\\b`, "gi");
-    return text.replace(withUnitRe, `${correction.to}$1`);
-  }
-
-  const bareNumberRe = new RegExp(`\\b${escapedFrom}\\b`, "g");
-  return text.replace(bareNumberRe, correction.to);
+  const escapedUnit = escapeRegExp(correction.unit);
+  const withUnitRe = new RegExp(`\\b${escapedFrom}(\\s+${escapedUnit})\\b`, "gi");
+  return text.replace(withUnitRe, `${correction.to}$1`);
 }

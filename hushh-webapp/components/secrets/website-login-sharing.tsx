@@ -20,9 +20,11 @@ import {
   type CredentialShareReview,
 } from "@/lib/services/credential-sharing-service";
 import { SecretFragmentLinkShare } from "./secret-fragment-link-share";
+import { VaultLoginShareCard } from "./login-cards/vault-login-share-card";
+import { DEFAULT_LOGIN_SHARE_MINUTES } from "@/lib/secrets/login-share";
 import type { WebsiteLoginsModel } from "./use-website-logins";
 
-type ShareMode = "link" | "app";
+type ShareMode = "person" | "link" | "app";
 
 export function WebsiteLoginSharing({
   item,
@@ -37,7 +39,9 @@ export function WebsiteLoginSharing({
 }) {
   const route = normalizeStaticExportPathname(usePathname() ?? ROUTES.PKM);
   const pane = useProfilePanePresentation();
-  const [mode, setMode] = useState<ShareMode>("link");
+  const [mode, setMode] = useState<ShareMode>("person");
+  // One send per opening of this sheet; the card remembers only its outcome.
+  const [personOfferId] = useState(() => `vault-share:${item.id}:${Date.now().toString(36)}`);
   const [appId, setAppId] = useState("");
   const [review, setReview] = useState<CredentialShareReview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -141,7 +145,7 @@ export function WebsiteLoginSharing({
         <div className="space-y-1">
           <SectionTitle>Share {item.label}</SectionTitle>
           <HelperText>
-            Share a private one-time link or grant time-limited access to a verified app.
+            Send it to one of your connections for a set time, share a private one-time link, or grant time-limited access to a verified app.
           </HelperText>
         </div>
 
@@ -151,6 +155,7 @@ export function WebsiteLoginSharing({
           disabled={busy || Boolean(review) || Boolean(receipt)}
           ariaLabel="Sharing method"
           options={[
+            { value: "person", label: "Connection" },
             { value: "link", label: "Share link" },
             { value: "app", label: "Share with app" },
           ]}
@@ -162,7 +167,16 @@ export function WebsiteLoginSharing({
           </p>
         ) : null}
 
-        {mode === "link" && !review && !receipt ? (
+        {mode === "person" && !review && !receipt ? (
+          <VaultLoginShareCard
+            offerId={personOfferId}
+            person=""
+            website={item.label}
+            minutes={DEFAULT_LOGIN_SHARE_MINUTES}
+            loginId={item.id}
+            live
+          />
+        ) : mode === "link" && !review && !receipt ? (
           <SecretFragmentLinkShare item={item} model={model} disabled={busy} />
         ) : receipt ? (
           <SurfaceInset className="space-y-1 p-3.5 text-sm" role="status">

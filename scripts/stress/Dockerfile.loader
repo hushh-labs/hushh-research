@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hussh
+# Use the repository root as the build context.
+FROM python:3.13-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+RUN pip install --no-cache-dir aiohttp==3.14.5 asyncpg==0.31.0 google-auth==2.58.0 google-cloud-storage==3.10.1 requests==2.34.2
+COPY scripts/stress/*.py scripts/stress/
+COPY consent-protocol/db/foundations/sandbox_owner_leases.sql consent-protocol/db/foundations/
+USER 65532:65532
+ENTRYPOINT ["python", "-m", "scripts.stress.run_distributed_10k"]

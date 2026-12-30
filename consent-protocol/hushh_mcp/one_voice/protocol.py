@@ -32,6 +32,7 @@ RELAY_FEATURES: tuple[str, ...] = (
     "name_edit",
     "mail_draft_review",
     "audio_playback",
+    "usage_notice",
 )
 INPUT_MIME = "audio/pcm;rate=16000"
 OUTPUT_MIME = "audio/pcm;rate=24000"
@@ -584,6 +585,22 @@ def error(code: str, message: str) -> dict[str, Any]:
     return {"type": "error", "code": code, "message": message}
 
 
+def usage_notice(
+    *,
+    remaining_pct: float,
+    rapid_voice_drain: bool,
+    message: str,
+    high_demand: bool = False,
+) -> dict[str, Any]:
+    return {
+        "type": "usage.notice",
+        "remaining_pct": round(max(0.0, min(100.0, float(remaining_pct))), 1),
+        "rapid_voice_drain": bool(rapid_voice_drain),
+        "high_demand": bool(high_demand),
+        "message": message,
+    }
+
+
 # Application close codes (4000-4999 are ours).
 CLOSE_DISABLED = 4001
 CLOSE_AUTH = 4003
@@ -594,4 +611,7 @@ CLOSE_MAX_DURATION = 4010
 CLOSE_PROVIDER_UNAVAILABLE = 4013
 CLOSE_CAPACITY = 4029
 CLOSE_REPLACED = 4030
+CLOSE_CONCURRENT_SESSION = 4031
+CLOSE_ALLOWANCE_EXHAUSTED = 4032
+CLOSE_HIGH_DEMAND = 4033
 CLOSE_ENDED = 1000

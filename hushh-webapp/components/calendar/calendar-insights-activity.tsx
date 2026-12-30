@@ -577,7 +577,7 @@ export function CalendarInsightsActivity({
       filter={filter} onFilter={value => { setFilter(value); setVisibleCount(PAST_PREVIEW); }} groups={groups} shown={visible.length} total={filtered.length} query={query} expanded={expanded}
       historyChecking={historyLoading} canLoadEarlier={hasOlder} earlierBusy={historyBusy} paging={paging} onPage={goToPage}
       emptyText={!historyComplete && !historyLoading ? "Some meeting history could not be checked." : query || filter !== "All" ? "No meetings match that search." : "No past meetings in this window."}
-      onQuery={setQuery} onToggleAll={() => { setExpanded(value => { const next = !value; if (next) setVisibleCount(Math.max(visibleCount, PAST_PREVIEW + PAST_PAGE)); else setVisibleCount(PAST_PREVIEW); return next; }); }} onLoadEarlier={() => void loadEarlier()}
+      onQuery={setQuery} onToggleAll={() => { setExpanded(value => { const next = !value; if (next) setVisibleCount(Math.max(visibleCount, PAST_PREVIEW + PAST_PAGE)); else setVisibleCount(PAST_PREVIEW); return next; }); }}
       onLoadMore={handleLoadMore} onClearFilters={clearFilters}
       onViewRequest={viewRequest} onMarkDone={id => void markDone(id)} onOpenFollowups={() => openFollowups("you")}
       onOpenNotes={() => openLibrary("notes")} onOpenRecordings={() => openLibrary("recordings")}

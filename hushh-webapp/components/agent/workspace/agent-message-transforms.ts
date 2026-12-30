@@ -483,6 +483,8 @@ export type AgentWalletWidget =
   | { id: string; anchorMessageId?: string; kind: "add" }
   /** Secrets the device guard kept from an outgoing turn: ids and labels only. */
   | { id: string; anchorMessageId?: string; kind: "secrets"; items: KeptSecretRef[] }
+  /** A password typed into chat: the secure save card. The password itself is handed to the card in memory, never kept here. */
+  | { id: string; anchorMessageId?: string; kind: "login_save"; offerId: string; website: string }
   | { id: string; anchorMessageId?: string; kind: "list"; summaries: WalletCardSummary[]; choose?: boolean }
   | {
       id: string;

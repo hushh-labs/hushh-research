@@ -139,6 +139,33 @@ describe("Calendar Milestone 2 regressions", () => {
     second.unmount();
   });
 
+  it("uses the heading's local meeting date for Team sync, including across a year boundary", () => {
+    const event = {
+      title: "Year-end standup", id: "standup",
+      start: { dateTime: "2030-12-31T21:00:00Z" }, end: { dateTime: "2030-12-31T21:30:00Z" },
+    };
+    const inspect = (zone: string) => (
+      <Dialog open>
+        <DialogContent>
+          <CalendarMeetingInspector event={event} zone={zone} now={Date.parse("2030-12-31T20:00:00Z")}
+            userId="owner-1" account={undefined} board={null} getIdToken={async () => "token"}
+            disabled={false} onClose={vi.fn()} />
+        </DialogContent>
+      </Dialog>
+    );
+    const view = render(inspect("UTC"));
+    const day = () => screen.getByRole("dialog").querySelector("[data-meeting-day]");
+    expect(screen.getByText(/December 31/)).toBeVisible();
+    expect(day()).toHaveAttribute("data-meeting-day", "31");
+    expect(day()?.childElementCount).toBe(2);
+    view.rerender(inspect("Asia/Kolkata"));
+    expect(screen.getByText(/January 1/)).toBeVisible();
+    expect(day()).toHaveAttribute("data-meeting-day", "1");
+    expect(day()?.childElementCount).toBe(1);
+    expect(mocks.readScheduleRange).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
   it("does not trigger redundant schedule/today range fetch purely on opening CalendarMeetingInspector", async () => {
     const recurringEvent = {
       id: "evt-rec-1",

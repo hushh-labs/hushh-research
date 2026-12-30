@@ -1,13 +1,13 @@
 import { ApiService } from "@/lib/services/api-service";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
-import { markCalendarWrite } from "@/lib/services/google-calendar-transport";
-import { invalidateInvitationSnapshots } from "./calendar-invitations-resource";
+import { notifyCalendarChanged } from "./calendar-refresh";
+import { canReplyToInvitation } from "./calendar-event-status";
 
 export const labels = { accepted: "Accept", declined: "Decline", tentative: "Maybe" };
 export type Decision = keyof typeof labels;
 export type Scope = "series" | "instance";
 export type Choice = { response: Decision; scope: Scope; note: string };
-/** `needsAction` is an invitation without an answer. As a response it is an Undo. */
+/** Historical Undo receipts may still report `needsAction`. New requests only send a Decision. */
 export type Result = {
   status: Decision | "needsAction" | "unknown" | "failed" | "changed";
   attempt: number;
@@ -16,8 +16,6 @@ export type Result = {
   ref: string;
   /** The answer an Undo took back, or tried to. */
   undoes?: Decision;
-  /** When Undo ends, in seconds. Absent from an older agent, which cannot undo a reply. */
-  undo_until?: number;
 };
 const isDecision = (value: unknown): value is Decision =>
   typeof value === "string" && Object.hasOwn(labels, value);
@@ -28,8 +26,6 @@ export function answerOf(result?: Result): Decision | null {
   // An Undo that was refused left the answer where it was.
   return result.status === "failed" && result.undoes ? result.undoes : null;
 }
-export const canUndo = (result?: Result) =>
-  Boolean(answerOf(result) && result?.undo_until && result.undo_until * 1000 > Date.now());
 type Row = {
   ref: string;
   revision: string;
@@ -84,14 +80,25 @@ export function readReview(value: unknown, chat?: string): Review | undefined {
   return review;
 }
 
+/** A new review signs the current revision, including the owner's current answer. */
+export function canReviewInvitation(event: CalendarInvitation, row: Row): boolean {
+  return (
+    event.can_respond &&
+    row.ref === event.review_ref &&
+    row.revision === event.review_revision &&
+    hex.test(row.proof) &&
+    canReplyToInvitation(event.response_status, "accepted")
+  );
+}
+
 export async function submitInvitations(ctx: ReviewSession, selected: Selection[]): Promise<Result[]> {
   const items = selected.map(({ event, choice, attempt }) => {
     const row = ctx.review.rows.find((entry) => entry.ref === event.review_ref);
     if (
       !row ||
-      row.revision !== event.review_revision ||
-      !event.can_respond ||
-      event.response_status !== "needsAction" ||
+      !canReviewInvitation(event, row) ||
+      !isDecision(choice.response) ||
+      !canReplyToInvitation(event.response_status, choice.response) ||
       (choice.scope === "series" && !event.series_available)
     )
       throw new Error("Review changed");
@@ -108,27 +115,8 @@ export async function submitInvitations(ctx: ReviewSession, selected: Selection[
   return send(ctx, items);
 }
 
-/** Takes one reply back. The invitation waits for an answer again, as it did before the card. */
-export async function undoReply(ctx: ReviewSession, result: Result): Promise<Result> {
-  const row = ctx.review.rows.find((entry) => entry.ref === result.ref);
-  if (!row || !canUndo(result)) throw new Error("Over");
-  const [undone] = await send(ctx, [
-    {
-      ref: row.ref,
-      revision: row.revision,
-      proof: row.proof,
-      response: "needsAction",
-      scope: result.scope,
-      note: "",
-      attempt: result.attempt + 1,
-      acknowledge_conflicts: false,
-    },
-  ]);
-  return undone!;
-}
-
 type Item = Omit<Row, "decision" | "reason" | "scope" | "note"> & {
-  response: Result["response"];
+  response: Decision;
   scope: Scope;
   note: string;
   attempt: number;
@@ -168,9 +156,6 @@ async function send(ctx: ReviewSession, items: Item[]): Promise<Result[]> {
           ctx.current,
         );
   if (!ctx.current()) throw new Error("Review closed");
-  // These answers are given before anything is sent to Google.
-  if ([403, 409, 422].includes(response.status) && items.every((item) => item.response === "needsAction"))
-    throw new Error("Over");
   if (!response.ok) throw new Error(response.status === 429 ? "Limited" : "Unconfirmed");
   const { results } = (await response.json()) as { results: Result[] };
   if (
@@ -189,7 +174,6 @@ async function send(ctx: ReviewSession, items: Item[]): Promise<Result[]> {
     )
   )
     throw new Error("Unconfirmed");
-  invalidateInvitationSnapshots(ctx.owner);
-  markCalendarWrite();
+  notifyCalendarChanged(ctx.owner);
   return results;
 }

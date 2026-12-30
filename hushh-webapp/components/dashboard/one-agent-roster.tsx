@@ -404,10 +404,21 @@ const rosterIcons = new Map<string, OneCapabilityIcon>(
   ]),
 );
 
+/**
+ * Creating a vault finishes root setup, so for accounts on the chat journey it
+ * says nothing about a feature. A new or reset account meets each one the first
+ * time it is opened. Only a known "not-started" counts: a status still loading
+ * must not send a connected person back to setup. Location introduces itself.
+ */
+function needsFirstSetup(capabilityId: string, status?: CapabilityStatus): boolean {
+  return capabilityId !== "location" && status?.state === "not-started";
+}
+
 function buildModes(
   statusById: Record<string, CapabilityStatus>,
   cachedMetrics: Record<string, AgentMetric>,
   setupDismissed: boolean,
+  startsEachFeature: boolean,
 ): OneAgentMode[] {
   return ONE_CAPABILITIES.filter(
     (capability) =>
@@ -437,8 +448,7 @@ function buildModes(
       "isActionable" in display ? (display as any).isActionable : true;
     const opensSetup = Boolean(
       setupCapability &&
-        isActionable &&
-        !setupDismissed,
+        (startsEachFeature ? needsFirstSetup(capability.id, status) : isActionable && !setupDismissed),
     );
 
     const primaryMetric =
@@ -454,8 +464,9 @@ function buildModes(
       id: capability.id,
       title: capability.title,
       description: capability.description,
-      // Once root setup is dismissed (or a capability's setup was completed or
-      // skipped), every dashboard card opens its live workspace in one tap.
+      // Finished, skipped or already connected features open their workspace in
+      // one tap. Accounts from before the chat journey also do so once their
+      // root setup is dismissed; newer ones start each feature once.
       href: opensSetup
         ? capability.id === "finance"
           ? `${buildOneSetupCapabilityRoute(capability.id)}?from=${encodeURIComponent(ROUTES.ONE_HOME)}`
@@ -898,7 +909,7 @@ export function useOneAgentRosterModel({
   const effectiveStatusById = useMemo(() => {
     if (connectedPrivateMailboxes.length === 0) return capabilityStatusById;
     const currentGmail = capabilityStatusById.gmail;
-    if (currentGmail && currentGmail.state !== "blocked" && currentGmail.state !== "unknown") {
+    if (currentGmail && !["blocked", "unknown", "not-started"].includes(currentGmail.state)) {
       return capabilityStatusById;
     }
     return {
@@ -917,6 +928,10 @@ export function useOneAgentRosterModel({
       (OneSetupCompletionHintService.isResolved(userId) ||
         PreVaultUserStateService.getCachedBootstrapState(userId)
           ?.setupCompleted === true),
+  );
+  const startsEachFeature = Boolean(
+    userId &&
+      PreVaultUserStateService.getCachedBootstrapState(userId)?.oneChatOnboarding?.firstChat,
   );
   const liveGoalsMetric = useMemo<AgentMetric | null>(() => {
     if (
@@ -940,7 +955,7 @@ export function useOneAgentRosterModel({
     messages: messagesUnreadCount === null
       ? { value: "—", label: "actions" }
       : { value: String(messagesUnreadCount), label: messagesUnreadCount === 1 ? "action" : "actions" },
-  }, setupDismissed);
+  }, setupDismissed, startsEachFeature);
   const [view, setView] = useState<AgentRosterView>(readPersistedRosterView);
   const [animateViewChange, setAnimateViewChange] = useState(false);
   const [query, setQuery] = useState("");

@@ -4,6 +4,25 @@ export function isFinalInvitationResponse(status?: string | null): status is "ac
   return status === "accepted" || status === "declined";
 }
 
+/** A private day and its guest detail can arrive in either order. Never regress a saved answer. */
+export function mergeMeetingResponse<T extends string>(day?: T | null, detail?: T | null) {
+  if (isFinalInvitationResponse(day)) return day;
+  if (isFinalInvitationResponse(detail)) return detail;
+  return day === "tentative" ? day : detail ?? day ?? undefined;
+}
+
+/** Only a pending invitation can become Maybe. A final answer cannot be replaced. */
+export function canReplyToInvitation(current: string | null | undefined, next: "accepted" | "declined" | "tentative"): boolean {
+  return !current || current === "needsAction" || (current === "tentative" && isFinalInvitationResponse(next));
+}
+
+/** A shared calendar's self flag can name the calendar rather than the invited account. */
+export function calendarResponse(event: CalendarEventSummary, accountEmail?: string | null) {
+  const email = (accountEmail || event.account_email)?.toLowerCase();
+  const own = event.attendees?.find(guest => email ? guest.email?.toLowerCase() === email : guest.self);
+  return own?.response_status ?? event.self_response ?? (event.decline_view?.kind === "self" ? "declined" : undefined);
+}
+
 function civilDateAt(instant: number, zone: string): string {
   const parts = new Intl.DateTimeFormat("en", {
     timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",

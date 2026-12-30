@@ -41,6 +41,8 @@ from hushh_mcp.services.wiki_memory.contracts import (
     validate_claim_id,
     validate_idempotency_key,
     validate_page_id,
+    validate_projection_domain,
+    validate_projection_json_path,
 )
 from hushh_mcp.services.wiki_memory.library import WikiLibrary
 from hushh_mcp.services.wiki_memory.projections import WikiProjectionEngine
@@ -931,6 +933,255 @@ class WikiOwnerMigrator:
             },
             "scrubbed_v1_markdown": scrubbed_v1,
             "scrubbed_stm_entries": scrubbed_stm,
+        }
+
+    async def reclassify_to_private(
+        self,
+        *,
+        domain: str,
+        json_path: str,
+        idempotency_key: str,
+        page_id: str | None = None,
+        claim_id: str | None = None,
+        active_recipient_count: int = 0,
+        protected_scopes: set[str] | frozenset[str] | None = None,
+        active_grant_checker: Callable[[str], Awaitable[int | bool] | int | bool] | None = None,
+        pkm_downgrade_hook: Callable[..., Awaitable[Any] | Any] | None = None,
+        specialist_authority: str | None = None,
+        check_live_grants: bool = True,
+        reason: str = "reclassified_private",
+    ) -> dict[str, Any]:
+        """Atomically reclassify a misclassified fact to strictly owner-private ``local_only``.
+
+        Enforces all fail-closed preconditions BEFORE any Wiki or PKM mutation:
+        1. Fails closed with ``PKM_GRANT_PINNED`` if any active Data Door / recipient consent
+           grant currently pins ``domain`` (until revoked).
+        2. Preserves typed specialist authority guard (``PKM_SPECIALIST_CONFLICT``).
+        3. Retracts & recompiles ONLY the linked Personal Wiki claim(s) so the fact vanishes
+           from ``hot.md.enc``, ``wiki.search()``, and compiled page Markdown while leaving
+           every sibling ordinary claim on the same page active and intact.
+        4. Downgrades the PKM projection receipt(s) and encrypted owner-private record to
+           ``local_only=True``, ``state="private_candidate"``, ``exposure_eligibility=False``,
+           keeping it discoverable strictly to the verified owner via
+           ``WikiLibrary.recall_owner_private_facts()``.
+        """
+        clean_domain = validate_projection_domain(domain)
+        clean_path = validate_projection_json_path(json_path)
+        idem = validate_idempotency_key(idempotency_key)
+        explicit_page_id = validate_page_id(page_id) if page_id is not None else None
+        explicit_claim_id = validate_claim_id(claim_id) if claim_id is not None else None
+
+        if type(active_recipient_count) is not int or active_recipient_count < 0:
+            raise WikiRefused("WIKI_SCHEMA_INVALID", 400)
+        if active_recipient_count > 0:
+            raise WikiRefused("PKM_GRANT_PINNED", 409)
+
+        if active_grant_checker is not None:
+            checked = active_grant_checker(clean_domain)
+            grant_active = await checked if hasattr(checked, "__await__") else checked
+            if bool(grant_active):
+                raise WikiRefused("PKM_GRANT_PINNED", 409)
+
+        effective_scopes: set[str] = set()
+        if protected_scopes is not None:
+            effective_scopes.update(
+                str(s).strip() for s in protected_scopes if str(s or "").strip()
+            )
+        elif check_live_grants:
+            effective_scopes.update(await resolve_owner_protected_grant_scopes(self.library.owner))
+
+        if any(_scope_matches_domain_token(scope, clean_domain) for scope in effective_scopes):
+            raise WikiRefused("PKM_GRANT_PINNED", 409)
+
+        if str(specialist_authority or "").strip().lower() == "specialist":
+            raise WikiRefused("PKM_SPECIALIST_CONFLICT", 409)
+
+        all_domain_receipts = await self.library.list_projection_receipts(domain=clean_domain)
+        matching_receipts = [
+            rec
+            for rec in all_domain_receipts
+            if rec.get("json_path") == clean_path
+            and (explicit_claim_id is None or rec.get("claim_id") == explicit_claim_id)
+            and (explicit_page_id is None or rec.get("page_id") == explicit_page_id)
+        ]
+
+        # Collect linked (page_id, claim_id) pairs and validate ALL pages/claims before mutating.
+        linked_pairs: dict[tuple[str, str], dict[str, Any] | None] = {}
+        for rec in matching_receipts:
+            linked_pairs[(str(rec["page_id"]), str(rec["claim_id"]))] = rec
+        if explicit_page_id is not None and explicit_claim_id is not None:
+            linked_pairs.setdefault((explicit_page_id, explicit_claim_id), None)
+
+        if not linked_pairs:
+            raise WikiRefused("WIKI_NOT_FOUND", 404)
+
+        pages_by_id: dict[str, dict[str, Any]] = {}
+        claims_by_page: dict[str, list[dict[str, Any]]] = {}
+        for pid, cid in sorted(linked_pairs):
+            if pid not in pages_by_id:
+                pages_by_id[pid] = await self.library.read_page(pid, require_settled=True)
+            live_page = pages_by_id[pid]
+            live_claim = next(
+                (c for c in live_page["claims"] if c["claim_id"] == cid),
+                None,
+            )
+            if live_claim is None:
+                raise WikiRefused("WIKI_NOT_FOUND", 404)
+            claims_by_page.setdefault(pid, []).append(live_claim)
+
+        today = _today_utc()
+        now_ms = int(time.time() * 1000)
+        checkpoint = await self.library.read_capture_checkpoint()
+        tb_gen = checkpoint.edit_generation + 1
+
+        retracted_claim_ids: list[str] = []
+        tombstone_ids: list[str] = []
+        tombstone_by_claim: dict[str, str] = {}
+        updated_page_ids: list[str] = []
+        updated_page_revisions: dict[str, int] = {}
+        all_source_ids: list[str] = []
+        newest_statement = ""
+        newest_origin: tuple[str, str] | None = None
+
+        pms = getattr(self.writer, "pod_memory_service", None)
+        record_tb_fn = getattr(pms, "record_wiki_tombstone", None) if pms is not None else None
+
+        for pid, target_claims in sorted(claims_by_page.items()):
+            page = pages_by_id[pid]
+            target_cids = {str(c["claim_id"]) for c in target_claims}
+            scrub_statements: list[str] = []
+
+            for target_claim in target_claims:
+                cid = str(target_claim["claim_id"])
+                stmt = str(target_claim["statement"])
+                scrub_statements.append(stmt)
+                if not newest_statement:
+                    newest_statement = stmt
+                    newest_origin = (pid, cid)
+                all_source_ids.extend(str(s) for s in (target_claim.get("source_ids") or ()))
+
+                tb_id = self.writer.tombstone_id_for_target("claim", cid, tb_gen)
+                tombstone = WikiTombstone(
+                    tombstone_id=tb_id,
+                    target_kind="claim",
+                    target_id=cid,
+                    reason_code="reclassified_private",
+                    created_at=now_ms,
+                    page_id=pid,
+                )
+                await self.library.put_tombstone(
+                    tombstone, idempotency_key=f"{idem}:reclass_tb:{cid}"[:120]
+                )
+                await self._record_tombstoned_fingerprint(normalize_statement_fingerprint(stmt))
+                if callable(record_tb_fn):
+                    await record_tb_fn(
+                        tombstone_id=tb_id,
+                        target_kind="claim",
+                        target_id=cid,
+                        reason_code="reclassified_private",
+                        revoked_text=stmt,
+                    )
+                retracted_claim_ids.append(cid)
+                tombstone_ids.append(tb_id)
+                tombstone_by_claim[cid] = tb_id
+
+            # Retract ONLY targeted claims; keep every sibling ordinary claim active & intact.
+            updated_claims: list[dict[str, Any]] = []
+            for existing_claim in page["claims"]:
+                if existing_claim["claim_id"] in target_cids:
+                    updated_claims.append(
+                        {
+                            **existing_claim,
+                            "status": "retracted",
+                            "valid_until": today,
+                        }
+                    )
+                else:
+                    updated_claims.append(dict(existing_claim))
+
+            lower_scrubs = [s.strip().lower() for s in scrub_statements if s.strip()]
+            cleaned_body_lines = [
+                line
+                for line in str(page["body"]).splitlines()
+                if not any(needle in line.lower() for needle in lower_scrubs)
+            ]
+            active_remaining = [
+                c["statement"] for c in updated_claims if c.get("status") == "active"
+            ]
+            next_tldr = active_remaining[0][:240] if active_remaining else ""
+            edited_page = await self.library.edit_page(
+                pid,
+                expected_revision=int(page["revision"]),
+                idempotency_key=f"{idem}:reclass_edit:{pid}"[:120],
+                tldr=next_tldr,
+                status_as_of=today,
+                body="\n".join(cleaned_body_lines),
+                claims=updated_claims,
+            )
+            updated_page_ids.append(pid)
+            updated_page_revisions[pid] = int(edited_page["revision"])
+
+        # Downgrade all target PKM projection receipts to local_only=True, exposure_eligibility=False.
+        downgraded_receipts: list[dict[str, Any]] = []
+        for (pid, cid), existing_rec in sorted(linked_pairs.items()):
+            rec_sources = (
+                list(existing_rec.get("source_ids") or ())
+                if existing_rec is not None
+                else list(dict.fromkeys(all_source_ids))
+            )
+            saved_rec = await self.projections.downgrade_projection_to_private(
+                domain=clean_domain,
+                json_path=clean_path,
+                page_id=pid,
+                page_revision=updated_page_revisions[pid],
+                claim_id=cid,
+                source_ids=rec_sources,
+                tombstone_id=tombstone_by_claim[cid],
+                idempotency_key=f"{idem}:reclass_rec:{cid}"[:120],
+            )
+            downgraded_receipts.append(saved_rec)
+
+        private_fact = await self.library.put_owner_private_fact(
+            domain=clean_domain,
+            json_path=clean_path,
+            value=newest_statement,
+            source_ids=list(dict.fromkeys(all_source_ids)),
+            page_id=newest_origin[0] if newest_origin else None,
+            claim_id=newest_origin[1] if newest_origin else None,
+            reason=reason,
+        )
+
+        if pkm_downgrade_hook is not None:
+            hook_res = pkm_downgrade_hook(
+                domain=clean_domain,
+                json_path=clean_path,
+                value=newest_statement,
+                local_only=True,
+                projection_state="private_candidate",
+                exposure_eligibility=False,
+                reason=reason,
+            )
+            if hasattr(hook_res, "__await__"):
+                await hook_res
+
+        await self.library.rebuild_indexes()
+        await self.writer.refresh_hot_digest()
+
+        return {
+            "status": "reclassified_private",
+            "domain": clean_domain,
+            "json_path": clean_path,
+            "retracted_claim_ids": retracted_claim_ids,
+            "tombstone_ids": tombstone_ids,
+            "updated_page_ids": updated_page_ids,
+            "downgraded_receipt_ids": [r["receipt_id"] for r in downgraded_receipts],
+            "downgraded_receipts": downgraded_receipts,
+            "local_only": True,
+            "projection_state": "private_candidate",
+            "exposure_eligibility": False,
+            "owner_recallable": True,
+            "private_fact_revision": int(private_fact["revision"]),
+            "reason": reason,
         }
 
     @staticmethod

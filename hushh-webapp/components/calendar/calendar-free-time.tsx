@@ -6,6 +6,7 @@ import {
   clockLabel, dayBounds, eventInterval, isBusyMeeting, occurrenceKey, openingSlots, rangeLabel, shiftDate, sortByStart,
   timeSensitiveMeetings,
 } from "@/lib/calendar/calendar-schedule-model";
+import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import type { CalendarBoardAccount, CalendarEventSummary, CalendarOpening } from "@/lib/services/google-calendar-service";
 import type { CalendarScheduleViewProps } from "./calendar-schedule-view";
 import { meetingProvider } from "./calendar-schedule-presentation";
@@ -83,8 +84,11 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
   const day = stamp.toLocaleDateString("en-GB", {
     timeZone: "UTC", weekday: "long", day: "numeric", month: "short",
   });
-  const zoneLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "long" })
+  const rawZoneLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "long" })
     .formatToParts(slot?.start ?? stamp).find(part => part.type === "timeZoneName")?.value ?? zone;
+  const zoneLabel = calendarTimeZone(zone) === "Asia/Kolkata" && rawZoneLabel === "India Standard Time"
+    ? "Indian Standard Time"
+    : rawZoneLabel;
   const durationLabel = lengths.find(([minutes]) => minutes === duration)?.[1];
   const checking = !checked && !props.error && (props.live === false || props.loading);
 

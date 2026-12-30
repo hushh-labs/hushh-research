@@ -279,15 +279,17 @@ export function GoalSteps({
       </SurfaceCard>
 
       {goal.status === "active" && editing !== "new" ? (
-        <button
+        <ActionButton
           type="button"
+          size="compact"
+          variant="outline"
           disabled={saving}
           onClick={() => { setEditing("new"); setName(""); }}
-          className="inline-flex min-h-9 items-center gap-1.5 px-1 text-sm font-semibold text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:text-[color:var(--app-accent)]"
+          className="rounded-full border-border/80 bg-background px-3.5 text-xs font-semibold text-foreground hover:bg-muted/60"
         >
-          <Plus className="size-4 shrink-0" aria-hidden="true" />
+          <Plus className="size-3.5 shrink-0" aria-hidden="true" />
           Add step
-        </button>
+        </ActionButton>
       ) : null}
     </section>
   );

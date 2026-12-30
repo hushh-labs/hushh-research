@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { VaultLoginSaveCard } from "@/components/secrets/login-cards/vault-login-save-card";
 import { cardMemory } from "@/lib/secrets/login-card-memory";
+import { stageLoginCardPrefill, takeLoginCardPrefill } from "@/lib/secrets/login-chat-offer";
 import type { WebsiteLoginInput, WebsiteLoginSummary } from "@/lib/pkm/website-credential";
 
 const fixture = vi.hoisted(() => ({
@@ -125,5 +126,43 @@ describe("VaultLoginSaveCard", () => {
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
     expect(screen.getByTestId("vault-login-saved-name").className).toContain("break-words");
     expect(screen.getByTestId("vault-login-saved-name").className).not.toContain("truncate");
+  });
+
+  it("fills in a password typed into chat only once Vault is unlocked", async () => {
+    fixture.locked = true;
+    const typed = ["pass", "word", "-42"].join("");
+    stageLoginCardPrefill("offer-typed", { ownerUserId: "uid-1", username: "manish@example.com", password: typed });
+    const { container, rerender } = render(<VaultLoginSaveCard offerId="offer-typed" website="netflix.com" live />);
+    expect(container.querySelector<HTMLInputElement>('input[type="password"]')?.value ?? "").toBe("");
+
+    fixture.locked = false;
+    rerender(<VaultLoginSaveCard offerId="offer-typed" website="netflix.com" live />);
+    await waitFor(() => expect(container.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe(typed));
+    expect(window.localStorage.getItem("hussh:vault-login-cards:uid-1") ?? "").not.toContain(typed);
+  });
+
+  it("drops a staged password when the locked card leaves, so a later unlock cannot bring it back", () => {
+    fixture.locked = true;
+    stageLoginCardPrefill("offer-gone", { ownerUserId: "uid-1", username: "", password: "pw-gone-1" });
+    const { unmount } = render(<VaultLoginSaveCard offerId="offer-gone" website="netflix.com" live />);
+    unmount();
+    expect(takeLoginCardPrefill("offer-gone", "uid-1")).toBeNull();
+  });
+
+  it("drops staged passwords when Vault locks again or the app is hidden", () => {
+    const { rerender } = render(<VaultLoginSaveCard offerId="offer-a" website="netflix.com" live />);
+    stageLoginCardPrefill("offer-other", { ownerUserId: "uid-1", username: "", password: "pw-other-1" });
+    fixture.locked = true;
+    rerender(<VaultLoginSaveCard offerId="offer-a" website="netflix.com" live />);
+    expect(takeLoginCardPrefill("offer-other", "uid-1")).toBeNull();
+
+    stageLoginCardPrefill("offer-other", { ownerUserId: "uid-1", username: "", password: "pw-other-2" });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+    } finally {
+      visibility.mockRestore();
+    }
+    expect(takeLoginCardPrefill("offer-other", "uid-1")).toBeNull();
   });
 });

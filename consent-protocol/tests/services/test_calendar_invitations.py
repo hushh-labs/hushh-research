@@ -553,7 +553,7 @@ async def test_all_day_exception_before_pending_does_not_lose_series_identity():
     service = SimpleNamespace(calendar=SimpleNamespace(get_event=get))
     await mark_daily_blocks(service, events, "person", ("bound",), "owner@example.test")
     get.assert_awaited_once()
-    assert events[1]["master_revision"] == events[0]["master_revision"]
+    assert events[1]["master_revision"] and "master_revision" not in events[0]
     assert all(e["_daily_block"] for e in events)
     for item in events:
         item.pop("_daily_block")
