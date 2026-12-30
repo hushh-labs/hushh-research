@@ -19,6 +19,18 @@ import { VaultContext } from "@/lib/vault/vault-context";
 import { useMessageDraft } from "@/lib/direct-messages/use-message-draft";
 import { useConnectedPeopleSearch } from "@/lib/direct-messages/use-connected-people-search";
 import { useFilteredMessageInbox, type DirectMessageInboxPreview } from "@/lib/direct-messages/use-filtered-message-inbox";
+import {
+  clearChatPreferenceCallerPending,
+  enqueueChatPreferenceTask,
+  getChatPreferenceVersion,
+  overlayPendingChatPreference,
+  overlayPendingChatPreferences,
+  reconcileChatPreferenceReadList,
+  reconcileThreadConversationRead,
+  snapshotChatPreferenceReadSeq,
+  subscribeChatPreferences,
+  syncConfirmedChatPreferencesFromReadList,
+} from "@/lib/direct-messages/chat-preference-queue";
 import { guardMessagePaste, guardMessageTyping, messageLengthLabel, messageLimitFeedback } from "@/lib/direct-messages/message-length";
 import { MessagesDraftService, MessageDraftSessionExpiredError } from "@/lib/services/messages-draft-service";
 import { writeLastMessagesSelection, type LastMessagesSelection } from "@/lib/direct-messages/last-selection";
@@ -51,6 +63,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import { AgentDockPortal, useAgentDockFrame } from "@/components/agent/agent-dock";
@@ -616,8 +629,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [circleCountState, setCircleCountState] = useState<{ scope: object; value: number | null } | null>(null);
   const setCircleCount = useCallback((value: number | null) => setCircleCountState({ scope: circleCountScope, value }), [circleCountScope]);
   const circleCount = circleCountState?.scope === circleCountScope ? circleCountState.value : null;
+  const preferenceVersion = useSyncExternalStore(
+    subscribeChatPreferences,
+    getChatPreferenceVersion,
+    () => 0,
+  );
   const isCurrentInbox = Boolean(userId && storedInbox?.ownerId === userId);
-  const inboxItems = useMemo(() => isCurrentInbox ? storedInbox!.items : [], [isCurrentInbox, storedInbox]);
+  const confirmedInboxItems = useMemo(() => isCurrentInbox ? storedInbox!.items : [], [isCurrentInbox, storedInbox]);
+  const inboxItems = useMemo(
+    () => overlayPendingChatPreferences(userId, confirmedInboxItems),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [userId, confirmedInboxItems, preferenceVersion],
+  );
   const filteredSeed = useMemo(() => {
     if (!isCurrentInbox || inboxFilter === "all") {
       return { items: undefined, complete: false };
@@ -625,20 +648,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     const allLoaded = storedInbox?.nextCursor === null;
     if (inboxFilter === "unread") {
       return {
-        items: inboxItems.filter((item) => item.unreadCount > 0 && !item.archivedAt),
+        items: confirmedInboxItems.filter((item) => item.unreadCount > 0 && !item.archivedAt),
         complete: allLoaded,
       };
     }
     const allHaveFavoriteFlag =
-      inboxItems.length === 0 || inboxItems.every((item) => typeof item.favorite === "boolean");
+      confirmedInboxItems.length === 0 || confirmedInboxItems.every((item) => typeof item.favorite === "boolean");
     return {
-      items: inboxItems.filter((item) => item.favorite === true && !item.archivedAt),
+      items: confirmedInboxItems.filter((item) => item.favorite === true && !item.archivedAt),
       complete: allLoaded && allHaveFavoriteFlag,
     };
-  }, [isCurrentInbox, inboxFilter, inboxItems, storedInbox?.nextCursor]);
+  }, [isCurrentInbox, inboxFilter, confirmedInboxItems, storedInbox?.nextCursor]);
   const { items: filteredItems, pending: filterPending, hydrated: filterHydrated, nextCursor: filterNextCursor, error: filterError,
     refresh: refreshFilteredInbox, loadMore: loadMoreFilteredInbox, forget: forgetFilteredInbox,
-    invalidateFilter: invalidateFilteredInbox, markRemoved: markFilteredMessageRemoved } = useFilteredMessageInbox({
+    invalidateFilter: invalidateFilteredInbox, markRemoved: markFilteredMessageRemoved,
+    applyConfirmedPreference: applyConfirmedFilteredPreference } = useFilteredMessageInbox({
     ownerId: userId,
     credentialScope: circleCountScope,
     filter: inboxFilter,
@@ -1307,11 +1331,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       if (!preserveSnapshot) setLoadingInbox(true);
       if (!options?.preserveItems) setInboxError(null);
       try {
+        const readSeq = snapshotChatPreferenceReadSeq(userId);
         const idToken = await user.getIdToken();
         if (generation !== inboxLoadGeneration.current) return;
         const inbox = await DirectMessagesService.listConversations({ idToken });
         if (generation !== inboxLoadGeneration.current) return;
         successfulInboxOwner.current = userId;
+        const reconciledItems = reconcileChatPreferenceReadList(userId, readSeq, inbox.items);
+        syncConfirmedChatPreferencesFromReadList(userId, readSeq, reconciledItems);
         // Focus and metadata refresh the head without restarting an already
         // exhausted search or discarding the loaded tail's continuation.
         if (!preserveSnapshot) inboxCursors.current = new Set();
@@ -1322,8 +1349,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           const next = {
             ownerId: userId,
             items: retainPages
-              ? [...inbox.items, ...current.items.filter(item => !inbox.items.some(fresh => fresh.id === item.id))]
-              : inbox.items,
+              ? [...reconciledItems, ...current.items.filter(item => !reconciledItems.some(fresh => fresh.id === item.id))]
+              : reconciledItems,
             nextCursor: retainPages ? current.nextCursor : inbox.nextCursor ?? null,
           };
           DirectMessagesResourceService.writeInbox(userId, requestSession, {
@@ -1407,6 +1434,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setLoadingInboxPage(true);
     setInboxPageError(null);
     try {
+      const readSeq = snapshotChatPreferenceReadSeq(userId);
       const idToken = await user.getIdToken();
       if (!isCurrent()) return;
       const page = await DirectMessagesService.listConversations({ idToken, cursor });
@@ -1415,10 +1443,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         throw new Error("Repeated conversation cursor");
       }
       inboxCursors.current.add(cursor);
+      const reconciledPageItems = reconcileChatPreferenceReadList(userId, readSeq, page.items);
+      syncConfirmedChatPreferencesFromReadList(userId, readSeq, reconciledPageItems);
       setInbox(current => current?.ownerId === userId && current.nextCursor === cursor ? {
         ...current,
         // A newer head/send preview wins over an older page duplicate.
-        items: [...current.items, ...page.items.filter(item => !current.items.some(existing => existing.id === item.id))],
+        items: [...current.items, ...reconciledPageItems.filter(item => !current.items.some(existing => existing.id === item.id))],
         nextCursor: page.nextCursor ?? null,
       } : current);
     } catch {
@@ -1570,22 +1600,37 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             setThreadError(null);
             return;
           }
+          const threadReadSeq = snapshotChatPreferenceReadSeq(userId);
           const history = await fetchHistory(peer.conversation.id);
           if (generation !== loadGeneration.current) return;
-          setThread((current) =>
-            threadFromConversation(history.conversation, {
-              peerPersonRef: peer.peerPersonRef ?? history.conversation.peerPersonRef,
-              peerDisplayName:
-                peer.peerDisplayName ?? history.conversation.peerDisplayName,
-              peerPhotoUrl: peer.peerPhotoUrl ?? history.conversation.peerPhotoUrl,
-              canSend: history.canSend,
-              disconnectedNotice: history.disconnectedNotice,
-              nextBefore: snapshot.length && current.conversation?.id === history.conversation.id ? current.nextBefore : history.nextBefore,
-            }),
-          );
+          const reconciledConversation = reconcileThreadConversationRead(userId, threadReadSeq, history.conversation);
+          setThread((current) => {
+            const preserved =
+              current.conversation?.id === reconciledConversation.id
+                ? {
+                    ...reconciledConversation,
+                    muted: reconciledConversation.muted ?? current.conversation.muted,
+                    favorite: reconciledConversation.favorite ?? current.conversation.favorite,
+                    pinnedAt: reconciledConversation.pinnedAt !== undefined ? reconciledConversation.pinnedAt : current.conversation.pinnedAt,
+                    archivedAt: reconciledConversation.archivedAt !== undefined ? reconciledConversation.archivedAt : current.conversation.archivedAt,
+                  }
+                : reconciledConversation;
+            return threadFromConversation(
+              reconcileThreadConversationRead(userId, threadReadSeq, preserved),
+              {
+                peerPersonRef: peer.peerPersonRef ?? history.conversation.peerPersonRef,
+                peerDisplayName:
+                  peer.peerDisplayName ?? history.conversation.peerDisplayName,
+                peerPhotoUrl: peer.peerPhotoUrl ?? history.conversation.peerPhotoUrl,
+                canSend: history.canSend,
+                disconnectedNotice: history.disconnectedNotice,
+                nextBefore: snapshot.length && current.conversation?.id === history.conversation.id ? current.nextBefore : history.nextBefore,
+              },
+            );
+          });
           reconcileHistoryReplies(history.items);
           setMessages((current) => reconcileHistory(current, history.items));
-          syncInboxFromHistory(peer.conversation.id, history.conversation, history.items, Boolean(history.nextBefore));
+          syncInboxFromHistory(peer.conversation.id, reconciledConversation, history.items, Boolean(history.nextBefore));
           settleReadScope(requestScope);
           setThreadError(null);
           return;
@@ -1597,18 +1642,33 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           setMessages([]);
           return;
         }
+        const threadReadSeq = snapshotChatPreferenceReadSeq(userId);
         const history = await fetchHistory(requestedConversationId);
         if (generation !== loadGeneration.current) return;
-        setThread((current) =>
-          threadFromConversation(history.conversation, {
-            canSend: history.canSend,
-            disconnectedNotice: history.disconnectedNotice,
-            nextBefore: snapshot.length && current.conversation?.id === history.conversation.id ? current.nextBefore : history.nextBefore,
-          }),
-        );
+        const reconciledConversation = reconcileThreadConversationRead(userId, threadReadSeq, history.conversation);
+        setThread((current) => {
+          const preserved =
+            current.conversation?.id === reconciledConversation.id
+              ? {
+                  ...reconciledConversation,
+                  muted: reconciledConversation.muted ?? current.conversation.muted,
+                  favorite: reconciledConversation.favorite ?? current.conversation.favorite,
+                  pinnedAt: reconciledConversation.pinnedAt !== undefined ? reconciledConversation.pinnedAt : current.conversation.pinnedAt,
+                  archivedAt: reconciledConversation.archivedAt !== undefined ? reconciledConversation.archivedAt : current.conversation.archivedAt,
+                }
+              : reconciledConversation;
+          return threadFromConversation(
+            reconcileThreadConversationRead(userId, threadReadSeq, preserved),
+            {
+              canSend: history.canSend,
+              disconnectedNotice: history.disconnectedNotice,
+              nextBefore: snapshot.length && current.conversation?.id === history.conversation.id ? current.nextBefore : history.nextBefore,
+            },
+          );
+        });
         reconcileHistoryReplies(history.items);
         setMessages((current) => reconcileHistory(current, history.items));
-        syncInboxFromHistory(requestedConversationId, history.conversation, history.items, Boolean(history.nextBefore));
+        syncInboxFromHistory(requestedConversationId, reconciledConversation, history.items, Boolean(history.nextBefore));
         settleReadScope(requestScope);
         setThreadError(null);
       } catch (error) {
@@ -2173,76 +2233,131 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       )
     : activeInboxSource;
 
+  const activeInboxConversation = useMemo(
+    () =>
+      activeConversationId
+        ? inboxItems.find((item) => item.id === activeConversationId) ??
+          filteredItems.find((item) => item.id === activeConversationId) ??
+          null
+        : null,
+    [activeConversationId, inboxItems, filteredItems],
+  );
+  const activeThreadConversation = useMemo(() => {
+    if (!thread.conversation) return null;
+    const base = !activeInboxConversation
+      ? thread.conversation
+      : {
+          ...thread.conversation,
+          muted: typeof activeInboxConversation.muted === "boolean"
+            ? activeInboxConversation.muted
+            : thread.conversation.muted,
+          favorite: typeof activeInboxConversation.favorite === "boolean"
+            ? activeInboxConversation.favorite
+            : thread.conversation.favorite,
+          pinnedAt: activeInboxConversation.pinnedAt !== undefined
+            ? activeInboxConversation.pinnedAt
+            : thread.conversation.pinnedAt,
+          archivedAt: activeInboxConversation.archivedAt !== undefined
+            ? activeInboxConversation.archivedAt
+            : thread.conversation.archivedAt,
+        };
+    return overlayPendingChatPreference(
+      userId,
+      reconcileThreadConversationRead(userId, snapshotChatPreferenceReadSeq(userId), base),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thread.conversation, activeInboxConversation, userId, preferenceVersion]);
+
+  const mountedRef = useRef(true);
+  const prefCallerTokenRef = useRef<object>({});
+  useEffect(() => {
+    mountedRef.current = true;
+    const callerToken = {};
+    prefCallerTokenRef.current = callerToken;
+    return () => {
+      mountedRef.current = false;
+      clearChatPreferenceCallerPending(ownerRef.current, callerToken);
+    };
+  }, []);
+
+  const filteredInboxControlsRef = useRef({
+    applyConfirmedPreference: applyConfirmedFilteredPreference,
+    refresh: refreshFilteredInbox,
+    isFiltered: isFilteredInbox,
+    filter: inboxFilter,
+    invalidateFilter: invalidateFilteredInbox,
+  });
+  filteredInboxControlsRef.current = {
+    applyConfirmedPreference: applyConfirmedFilteredPreference,
+    refresh: refreshFilteredInbox,
+    isFiltered: isFilteredInbox,
+    filter: inboxFilter,
+    invalidateFilter: invalidateFilteredInbox,
+  };
+
   const updateChatPreference = useCallback(
-    async (
+    (
       conversation: DirectMessageConversation,
       change: { pinned?: boolean; archived?: boolean },
     ) => {
-      if (!user || !userId || ownerRef.current !== userId) return;
-      const previousPinnedAt = conversation.pinnedAt ?? null;
-      const previousArchivedAt = conversation.archivedAt ?? null;
+      if (!user || !userId || ownerRef.current !== userId) return Promise.resolve();
+      const ownerSnapshot = userId;
+      const conversationId = conversation.id;
+      const callerToken = prefCallerTokenRef.current;
+      const isPinnedChange = typeof change.pinned === "boolean";
+      const isArchivedChange = typeof change.archived === "boolean";
+      if (!isPinnedChange && !isArchivedChange) return Promise.resolve();
       const optimisticNow = new Date().toISOString();
       const optimisticPatch = {
-        ...(typeof change.pinned === "boolean"
-          ? { pinnedAt: change.pinned ? optimisticNow : null }
-          : {}),
-        ...(typeof change.archived === "boolean"
-          ? { archivedAt: change.archived ? optimisticNow : null }
-          : {}),
+        ...(isPinnedChange ? { pinnedAt: change.pinned ? optimisticNow : null } : {}),
+        ...(isArchivedChange ? { archivedAt: change.archived ? optimisticNow : null } : {}),
       };
-      setInbox((current) =>
-        current && current.ownerId === userId
-          ? {
-              ...current,
-              items: applyConversationPreferenceUpdate(
-                current.items,
-                conversation.id,
-                optimisticPatch,
-              ),
-            }
-          : current,
-      );
-      try {
-        const idToken = await user.getIdToken();
-        if (ownerRef.current !== userId) return;
-        const saved = await DirectMessagesService.updateConversationPreferences({
-          idToken,
-          conversationId: conversation.id,
-          ...change,
-        });
-        if (ownerRef.current !== userId) return;
-        setInbox((current) =>
-          current && current.ownerId === userId
-            ? {
-                ...current,
-                items: applyConversationPreferenceUpdate(current.items, conversation.id, {
-                  pinnedAt: saved.pinnedAt,
-                  archivedAt: saved.archivedAt,
-                }),
-              }
-            : current,
-        );
-        if (isFilteredInbox) void refreshFilteredInbox();
-        CacheSyncService.onDirectMessagesMutated(userId);
-      } catch (error) {
-        if (ownerRef.current !== userId) return;
-        setInbox((current) =>
-          current && current.ownerId === userId
-            ? {
-                ...current,
-                items: applyConversationPreferenceUpdate(current.items, conversation.id, {
-                  pinnedAt: previousPinnedAt,
-                  archivedAt: previousArchivedAt,
-                }),
-              }
-            : current,
-        );
-        morphyToast.error(
-          error instanceof Error ? error.message : "Could not update chat setting.",
-        );
-      }
+      return enqueueChatPreferenceTask({
+        ownerId: ownerSnapshot,
+        conversationId,
+        optimisticPatch,
+        callerToken,
+        isCallerActive: () => mountedRef.current && ownerRef.current === ownerSnapshot,
+        run: async ({ isCurrent, commitConfirmed }) => {
+          const idToken = await user.getIdToken();
+          if (!isCurrent()) return;
+          const saved = await DirectMessagesService.updateConversationPreferences({
+            idToken,
+            conversationId,
+            ...change,
+          });
+          if (!isCurrent()) return;
+          const confirmedPatch = {
+            ...(isPinnedChange ? { pinnedAt: saved.pinnedAt } : {}),
+            ...(isArchivedChange ? { archivedAt: saved.archivedAt } : {}),
+          };
+          commitConfirmed(confirmedPatch);
+          setInbox((current) =>
+            current && current.ownerId === ownerSnapshot
+              ? {
+                  ...current,
+                  items: applyConversationPreferenceUpdate(current.items, conversationId, confirmedPatch),
+                }
+              : current,
+          );
+          const latestFilter = filteredInboxControlsRef.current;
+          latestFilter.applyConfirmedPreference(conversationId, confirmedPatch);
+          setThread((current) =>
+            current.conversation?.id === conversationId
+              ? { ...current, conversation: { ...current.conversation, ...confirmedPatch } }
+              : current,
+          );
+          if (latestFilter.isFiltered) void latestFilter.refresh();
+          CacheSyncService.onDirectMessagesMutated(ownerSnapshot);
+        },
+        onError: (error) => {
+          morphyToast.error(
+            error instanceof Error ? error.message : "Could not update chat setting.",
+          );
+        },
+      }).then(() => undefined);
     },
-    [isFilteredInbox, refreshFilteredInbox, user, userId],
+    [user, userId],
   );
   const chatPeople = useMemo(
     () =>
@@ -2774,6 +2889,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     const isCurrentOperation = () => (generation === selectionGeneration.current && ownerRef.current === userId && selectionRef.current === routeSelection) && ownerRef.current === userId && selectionRef.current === routeSelection;
     setLoadingOlder(true);
     try {
+      const readSeq = snapshotChatPreferenceReadSeq(userId);
       const idToken = await user.getIdToken();
       if (!isCurrentOperation()) return;
       const history = await DirectMessagesService.getConversationMessages({
@@ -2785,14 +2901,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       if ((generation !== selectionGeneration.current || ownerRef.current !== userId || selectionRef.current !== routeSelection)) return;
       const node = messageListRef.current;
       if (node) prependPosition.current = { top: node.scrollTop, height: node.scrollHeight };
+      const reconciledConversation = reconcileThreadConversationRead(userId, readSeq, history.conversation);
       setMessages((current) => mergeMessages(history.items, current));
-      setThread(
-        threadFromConversation(history.conversation, {
-          canSend: history.canSend,
-          disconnectedNotice: history.disconnectedNotice,
-          nextBefore: history.nextBefore,
-        }),
-      );
+      setThread((current) => {
+        const preserved =
+          current.conversation?.id === reconciledConversation.id
+            ? {
+                ...reconciledConversation,
+                muted: reconciledConversation.muted ?? current.conversation.muted,
+                favorite: reconciledConversation.favorite ?? current.conversation.favorite,
+                pinnedAt: reconciledConversation.pinnedAt !== undefined ? reconciledConversation.pinnedAt : current.conversation.pinnedAt,
+                archivedAt: reconciledConversation.archivedAt !== undefined ? reconciledConversation.archivedAt : current.conversation.archivedAt,
+              }
+            : reconciledConversation;
+        return threadFromConversation(
+          reconcileThreadConversationRead(userId, readSeq, preserved),
+          {
+            canSend: history.canSend,
+            disconnectedNotice: history.disconnectedNotice,
+            nextBefore: history.nextBefore,
+          },
+        );
+      });
     } catch {
       if ((generation !== selectionGeneration.current || ownerRef.current !== userId || selectionRef.current !== routeSelection)) return;
       morphyToast.error("Older messages could not be loaded. Try again.");
@@ -3289,48 +3419,74 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       return;
     }
     const targetArchived = !showArchivedChats;
+    const callerToken = prefCallerTokenRef.current;
+    const batchOwner = snapshotValidatedAuthSessionOwner();
+    if (!batchOwner || batchOwner.userId !== ownerSnapshot) return;
+    const batchEpoch = snapshotVaultSessionEpoch();
+    const isBulkCurrent = () =>
+      mountedRef.current &&
+      ownerRef.current === ownerSnapshot &&
+      isValidatedAuthSessionOwnerCurrent(batchOwner) &&
+      isVaultSessionEpochCurrent(batchEpoch);
     setBulkActionBusy(true);
     try {
       const idToken = await user.getIdToken();
-      if (ownerRef.current !== ownerSnapshot) return;
-      const succeeded = new Map<string, { pinnedAt: string | null; archivedAt: string | null }>();
+      if (!isBulkCurrent()) return;
+      let succeededCount = 0;
       const failedIds: string[] = [];
       const BATCH_SIZE = 3;
       for (let i = 0; i < targets.length; i += BATCH_SIZE) {
         const batch = targets.slice(i, i + BATCH_SIZE);
-        const settled = await Promise.allSettled(
+        await Promise.all(
           batch.map((item) =>
-            DirectMessagesService.updateConversationPreferences({
-              idToken,
+            enqueueChatPreferenceTask({
+              ownerId: ownerSnapshot,
               conversationId: item.id,
-              archived: targetArchived,
+              callerToken,
+              isCallerActive: isBulkCurrent,
+              run: async ({ isCurrent, commitConfirmed }) => {
+                const saved = await DirectMessagesService.updateConversationPreferences({
+                  idToken,
+                  conversationId: item.id,
+                  archived: targetArchived,
+                });
+                if (!isCurrent()) return;
+                const patch = {
+                  pinnedAt: saved.pinnedAt,
+                  archivedAt: saved.archivedAt,
+                };
+                // Commit store and views inside this row's queued operation so
+                // a later user action on row A is never overwritten when row B settles.
+                commitConfirmed(patch);
+                setInbox((current) =>
+                  current && current.ownerId === ownerSnapshot
+                    ? {
+                        ...current,
+                        items: applyConversationPreferenceUpdate(current.items, item.id, patch),
+                      }
+                    : current,
+                );
+                filteredInboxControlsRef.current.applyConfirmedPreference(item.id, patch);
+                setThread((current) =>
+                  current.conversation?.id === item.id
+                    ? { ...current, conversation: { ...current.conversation, ...patch } }
+                    : current,
+                );
+                succeededCount += 1;
+              },
+              onError: () => {
+                failedIds.push(item.id);
+              },
             }),
           ),
         );
-        if (ownerRef.current !== ownerSnapshot) return;
-        settled.forEach((result, idx) => {
-          const item = batch[idx]!;
-          if (result.status === "fulfilled") {
-            succeeded.set(item.id, {
-              pinnedAt: result.value.pinnedAt,
-              archivedAt: result.value.archivedAt,
-            });
-          } else {
-            failedIds.push(item.id);
-          }
-        });
+        if (!isBulkCurrent()) return;
       }
-      if (ownerRef.current !== ownerSnapshot) return;
-      if (succeeded.size > 0) {
-        setInbox((current) => {
-          if (!current || current.ownerId !== ownerSnapshot) return current;
-          let items = current.items;
-          for (const [conversationId, patch] of succeeded) {
-            items = applyConversationPreferenceUpdate(items, conversationId, patch);
-          }
-          return { ...current, items };
-        });
-        if (isFilteredInbox) void refreshFilteredInbox();
+      if (!isBulkCurrent()) return;
+      if (succeededCount > 0) {
+        if (filteredInboxControlsRef.current.isFiltered) {
+          void filteredInboxControlsRef.current.refresh();
+        }
         CacheSyncService.onDirectMessagesMutated(ownerSnapshot);
       }
       if (failedIds.length === 0) {
@@ -3338,8 +3494,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         setSelectedChatIds([]);
         morphyToast.success(
           targetArchived
-            ? succeeded.size === 1 ? "Archived 1 chat." : `Archived ${succeeded.size} chats.`
-            : succeeded.size === 1 ? "Unarchived 1 chat." : `Unarchived ${succeeded.size} chats.`,
+            ? succeededCount === 1 ? "Archived 1 chat." : `Archived ${succeededCount} chats.`
+            : succeededCount === 1 ? "Unarchived 1 chat." : `Unarchived ${succeededCount} chats.`,
         );
       } else {
         setSelectedChatIds(failedIds);
@@ -4258,15 +4414,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           <Info className="h-4 w-4" aria-hidden="true" />
                           <span>{contactInfoOpen ? "Close contact info" : "Contact info"}</span>
                         </DropdownMenuItem>
-                        {thread.conversation ? (
+                        {activeThreadConversation ? (
                           <>
-                            <DropdownMenuItem onSelect={() => void updateChatPreference(thread.conversation!, { pinned: !thread.conversation!.pinnedAt })}>
-                              {thread.conversation.pinnedAt ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />}
-                              <span>{thread.conversation.pinnedAt ? "Unpin chat" : "Pin chat"}</span>
+                            <DropdownMenuItem onSelect={() => void updateChatPreference(activeThreadConversation, { pinned: !activeThreadConversation.pinnedAt })}>
+                              {activeThreadConversation.pinnedAt ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />}
+                              <span>{activeThreadConversation.pinnedAt ? "Unpin chat" : "Pin chat"}</span>
                             </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => void updateChatPreference(thread.conversation!, { archived: !thread.conversation!.archivedAt })}>
+                            <DropdownMenuItem onSelect={() => void updateChatPreference(activeThreadConversation, { archived: !activeThreadConversation.archivedAt })}>
                               <Archive className="h-4 w-4" aria-hidden="true" />
-                              <span>{thread.conversation.archivedAt ? "Unarchive chat" : "Archive chat"}</span>
+                              <span>{activeThreadConversation.archivedAt ? "Unarchive chat" : "Archive chat"}</span>
                             </DropdownMenuItem>
                             <DropdownMenuItem onSelect={backToConnections}>
                               <X className="h-4 w-4" aria-hidden="true" />
@@ -4276,8 +4432,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                             <DropdownMenuItem
                               variant="destructive"
                               onSelect={() => {
-                                if (!userId || !thread.conversation) return;
-                                setChatDeleteRequest({ ownerId: userId, conversation: thread.conversation });
+                                if (!userId || !activeThreadConversation) return;
+                                setChatDeleteRequest({ ownerId: userId, conversation: activeThreadConversation });
                               }}
                             >
                               <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -5181,25 +5337,25 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 <h3>{selectedLabel}</h3>
                 <p>{thread.canSend ? "Connected" : "Messaging unavailable"}</p>
               </div>
-              {thread.conversation ? (
+              {activeThreadConversation ? (
                 <div className={styles.contactInfoQuickActions}>
                   <button
                     type="button"
                     className={styles.contactInfoPill}
-                    data-active={Boolean(thread.conversation.pinnedAt) || undefined}
-                    onClick={() => void updateChatPreference(thread.conversation!, { pinned: !thread.conversation!.pinnedAt })}
+                    data-active={Boolean(activeThreadConversation.pinnedAt) || undefined}
+                    onClick={() => void updateChatPreference(activeThreadConversation, { pinned: !activeThreadConversation.pinnedAt })}
                   >
                     <Pin className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{thread.conversation.pinnedAt ? "Pinned" : "Pin"}</span>
+                    <span>{activeThreadConversation.pinnedAt ? "Pinned" : "Pin"}</span>
                   </button>
                   <button
                     type="button"
                     className={styles.contactInfoPill}
-                    data-active={Boolean(thread.conversation.archivedAt) || undefined}
-                    onClick={() => void updateChatPreference(thread.conversation!, { archived: !thread.conversation!.archivedAt })}
+                    data-active={Boolean(activeThreadConversation.archivedAt) || undefined}
+                    onClick={() => void updateChatPreference(activeThreadConversation, { archived: !activeThreadConversation.archivedAt })}
                   >
                     <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{thread.conversation.archivedAt ? "Archived" : "Archive"}</span>
+                    <span>{activeThreadConversation.archivedAt ? "Archived" : "Archive"}</span>
                   </button>
                   <button
                     type="button"
