@@ -35,6 +35,7 @@ vi.mock("@/lib/services/account-identity-service", () => ({
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
 import { markAccountReset } from "@/lib/services/account-reset-fence";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { subscribeReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
 
 function deferred<T>() {
@@ -80,11 +81,18 @@ describe("account reset fence", () => {
     apiJsonMock.mockRejectedValueOnce(
       new ApiError("reset", 409, { detail: { code: "ACCOUNT_RESET_SINCE_READ" } }),
     );
+    const locked: unknown[] = [];
+    const onLock = (event: Event) => {
+      // The lock must come before anything this device forgets.
+      locked.push([(event as CustomEvent).detail.userId, !!PreVaultUserStateService.getCachedBootstrapState(userId)]);
+    };
+    window.addEventListener("vault-lock-requested", onLock);
     await expect(
       PreVaultUserStateService.updatePreVaultState(
         userId, { setupCapabilityIds: ["finance"] }, { idToken: "synthetic" },
       ),
     ).rejects.toThrow("reset");
+    expect(locked).toEqual([[userId, true]]);
     expect(JSON.parse(apiJsonMock.mock.calls[2][1].body).expectedSetupStateUpdatedAt).toBe(10);
     expect(PreVaultUserStateService.getCachedBootstrapState(userId)).toBeNull();
     expect(OneSetupCompletionHintService.isResolved(userId)).toBe(false);
@@ -94,6 +102,18 @@ describe("account reset fence", () => {
     early.resolve(state(userId, true, 10));
     await expect(reading).resolves.toMatchObject({ setupCompleted: false });
     expect(OneSetupCompletionHintService.isResolved(userId)).toBe(false);
+
+    // A refusal that arrives after a new vault was opened says nothing about that vault.
+    const late = deferred<ReturnType<typeof state>>();
+    apiJsonMock.mockReturnValueOnce(late.promise);
+    const writing = PreVaultUserStateService.updatePreVaultState(
+      userId, { setupCapabilityIds: ["finance"] }, { idToken: "synthetic" },
+    );
+    advanceVaultSessionEpoch();
+    late.reject(new ApiError("reset", 409, { detail: { code: "ACCOUNT_RESET_SINCE_READ" } }));
+    await expect(writing).rejects.toThrow("reset");
+    expect(locked).toHaveLength(1);
+    window.removeEventListener("vault-lock-requested", onLock);
   });
 });
 

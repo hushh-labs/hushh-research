@@ -3,6 +3,7 @@
 import { Capacitor } from "@capacitor/core";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
 import { accountResetGeneration, markAccountReset } from "@/lib/services/account-reset-fence";
+import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 import { apiErrorCode, apiJson } from "@/lib/services/api-client";
 import { AuthService } from "@/lib/services/auth-service";
 import {
@@ -505,6 +506,7 @@ export class PreVaultUserStateService {
     options?: { idToken?: string },
   ): Promise<PreVaultUserState> {
     const resetGeneration = accountResetGeneration(userId);
+    const vaultSession = snapshotVaultUnlockGeneration();
     // Lets the server refuse a device that last read this account before a reset.
     const seenAt = this.getCachedBootstrapState(userId)?.setupStateUpdatedAt;
     const assertNotReset = () => {
@@ -529,10 +531,23 @@ export class PreVaultUserStateService {
         }),
       },
     ).catch((error: unknown) => {
-      if (apiErrorCode(error) === "ACCOUNT_RESET_SINCE_READ") {
+      // Not when this device already dealt with a reset: what it holds now is newer.
+      if (
+        apiErrorCode(error) === "ACCOUNT_RESET_SINCE_READ" &&
+        accountResetGeneration(userId) === resetGeneration
+      ) {
         // Another device reset the account. What this one remembers is erased too.
+        // The vault that was open for this write goes first. VaultProvider locks at once,
+        // for this owner only. One opened since is a newer vault and stays open.
         // Reads already on their way describe the erased account, so they are retired.
         // The rest clears in the background: a slow store must not hold the caller.
+        if (isVaultUnlockGenerationCurrent(vaultSession)) {
+          window.dispatchEvent(
+            new CustomEvent("vault-lock-requested", {
+              detail: { reason: "Account reset on another device", userId },
+            }),
+          );
+        }
         markAccountReset(userId);
         CacheService.getInstance().invalidate(CACHE_KEYS.PRE_VAULT_BOOTSTRAP(userId));
         OneSetupCompletionHintService.clear(userId);
