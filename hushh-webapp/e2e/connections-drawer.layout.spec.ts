@@ -2472,11 +2472,11 @@ test.describe("One profile artwork and animated presence", () => {
       const expectAlignedProfileContent = async () => {
         const geometry = await panel.evaluate(element => {
           const rail = element.querySelector('[role="tablist"]')!;
-          const group = element.querySelector('[role="tabpanel"][data-state="active"] [data-testid="action-log-run-live-session"]')!.parentElement!;
+          const group = element.querySelector('[data-one-profile-scroll="activity"] [data-testid="action-log-run-live-session"]')!.parentElement!;
           const railBox = rail.getBoundingClientRect();
           const groupBox = group.getBoundingClientRect();
           const frameBox = element.getBoundingClientRect();
-          const scrollBox = element.querySelector('[data-one-profile-scroll]')!.getBoundingClientRect();
+          const scrollBox = element.querySelector('[data-one-profile-scroll="activity"]')!.getBoundingClientRect();
           const surface = rail.closest('[data-slot="tabs"]')!;
           const surfaceBox = surface.getBoundingClientRect();
           const surfaceStyle = getComputedStyle(surface);
@@ -2509,16 +2509,14 @@ test.describe("One profile artwork and animated presence", () => {
       };
       await expectAlignedProfileContent();
       // The rows scroll under stationary tabs, including at a middle position.
-      await panel.locator('[data-one-profile-scroll]').evaluate(element => { element.scrollTop = 137; });
+      await panel.locator('[data-one-profile-scroll="activity"]').evaluate(element => { element.scrollTop = 137; });
       await expectAlignedProfileContent();
       expect((await rail.boundingBox())!.y).toBeCloseTo(initial.y, 1);
       await page.screenshot({ path: test.info().outputPath("one-profile-mid-scroll.png") });
-      const scroll = await panel.getByRole("tabpanel", { name: "Activity" }).evaluate(element => {
-        let node = element.parentElement;
-        while (node && !["auto", "scroll"].includes(getComputedStyle(node).overflowY)) node = node.parentElement;
-        if (!node) throw new Error("Missing active-panel scroller");
-        node.scrollTop = node.scrollHeight;
-        return node.scrollTop;
+      const activityScroll = panel.locator('[data-one-profile-scroll="activity"]');
+      const scroll = await activityScroll.evaluate(element => {
+        element.scrollTop = element.scrollHeight;
+        return element.scrollTop;
       });
       expect(scroll).toBeGreaterThan(80);
       expect((await rail.boundingBox())!.y).toBeCloseTo(initial.y, 1);
@@ -2528,7 +2526,7 @@ test.describe("One profile artwork and animated presence", () => {
         await panel.getByRole("tab", { name: "Tasks", exact: true }).click();
         await expect(panel.getByRole("tabpanel", { name: "Tasks", exact: true })).toBeVisible();
         expect((await rail.boundingBox())!.y).toBeCloseTo(initial.y, 1);
-        expect(await panel.locator('[data-one-profile-scroll]').evaluate(element => element.scrollTop)).toBe(0);
+        expect(await panel.locator('[data-one-profile-scroll="todo"]').evaluate(element => element.scrollTop)).toBe(0);
         await panel.getByRole("tab", { name: "Approvals", exact: true }).click();
         await expect(panel.getByTestId("one-approvals-workspace")).toBeVisible();
         expect((await rail.boundingBox())!.y).toBeCloseTo(initial.y, 1);
@@ -2538,6 +2536,9 @@ test.describe("One profile artwork and animated presence", () => {
         await panel.getByRole("tab", { name: "Activity", exact: true }).click();
         await expect(run).toBeVisible();
         expect((await rail.boundingBox())!.y).toBeCloseTo(initial.y, 1);
+        // Each tab keeps its own place.
+        expect(await activityScroll.evaluate(element => element.scrollTop)).toBeCloseTo(scroll, 0);
+        await expect.poll(async () => Math.round((await activityScroll.boundingBox())!.x - (await panel.boundingBox())!.x)).toBeLessThanOrEqual(1);
         await expectAlignedProfileContent();
       }
       // Full width on a phone, the shared 460px side pane above that; always

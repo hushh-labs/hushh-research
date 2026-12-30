@@ -27,6 +27,7 @@ export function OneTodoPreview({
   vaultKey,
   vaultOwnerToken,
   isVaultUnlocked,
+  active = true,
   onDetailBackChange,
   onDetailModeChange,
 }: {
@@ -36,6 +37,8 @@ export function OneTodoPreview({
   vaultKey: string | null;
   vaultOwnerToken: string | null;
   isVaultUnlocked: boolean;
+  /** False behind another tab: the last list stays drawn and nothing is read. */
+  active?: boolean;
   onDetailBackChange?: (handler: (() => boolean) | null) => void;
   onDetailModeChange?: (open: boolean) => void;
 }) {
@@ -95,17 +98,24 @@ export function OneTodoPreview({
   }, [ready, ownerId, vaultKey, vaultOwnerToken, identity, epoch]);
 
   useEffect(() => {
+    if (!active) return;
     void loadTasks();
     return () => { requestRef.current += 1; };
-  }, [loadTasks]);
+  }, [active, loadTasks]);
 
   const idTokenProvider = useCallback(
     () => user.getIdToken(),
     [user],
   );
-  const live = useTodoLiveTasks({ userId: ownerId, vaultOwnerToken, idTokenProvider, enabled: ready && loaded, tasks, selectedCapabilities: selected });
+  const live = useTodoLiveTasks({ userId: ownerId, vaultOwnerToken, idTokenProvider, enabled: active && ready && loaded, tasks, selectedCapabilities: selected });
   const savedRows = ready ? live.savedRows ?? (saved ? openTodoItems(saved.tasks).filter(task => task.type === "manual") : null) : null;
-  const openTasks = useMemo(() => loaded ? live.pending : savedRows ?? [], [loaded, live.pending, savedRows]);
+  const currentTasks = useMemo(() => loaded ? live.pending : savedRows ?? [], [loaded, live.pending, savedRows]);
+  // The live sources stop with the tab, so what they last gave stays until they run again.
+  const lastShown = useRef<{ identity: symbol; tasks: TodoItem[] } | null>(null);
+  useEffect(() => {
+    if (active && loaded) lastShown.current = { identity, tasks: currentTasks };
+  }, [active, currentTasks, identity, loaded]);
+  const openTasks = !active && loaded && lastShown.current?.identity === identity ? lastShown.current.tasks : currentTasks;
   const completedTasks = (loaded ? tasks : saved?.tasks ?? []).filter(task => task.status === "done");
   useEffect(() => {
     if (loaded && !snapshot.loading && !snapshot.error && !snapshot.savingTaskId) {
