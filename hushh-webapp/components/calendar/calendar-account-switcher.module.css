@@ -75,3 +75,5 @@
 .tick { display: inline-grid; width: 20px; height: 20px; place-items: center; border-radius: 999px; background: var(--app-accent-deep); color: var(--app-accent-fg); }
 .count { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; color: #475569; font-size: var(--one-type-caption-size, 12px); line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 :global(.dark) .count { background: rgb(255 255 255 / 0.1); color: rgb(255 255 255 / 0.76); }
+
+.slot:has(> [role="img"]) { background: #fff; }

@@ -354,3 +354,12 @@
 .clashCount { font-size: 12px; line-height: 18px; font-weight: 600; opacity: .72; }
 .clashCards { display: grid; gap: 10px; padding: 12px; }
 .freeBelow { scroll-margin-bottom: calc(var(--app-bottom-inset, 0px) + 96px); }
+
+.meetingLink {
+  display: inline-flex; align-items: center; gap: 2px; min-height: 36px;
+  border: 0; padding: 0; background: transparent; color: var(--banner-link);
+  font: inherit; font-weight: 600; cursor: pointer; border-radius: 6px;
+}
+.meetingLink:hover { text-decoration: underline; text-underline-offset: 3px; }
+.meetingLink:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.meetingLink:active { opacity: .65; }

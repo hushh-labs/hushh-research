@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
-import { Check, Copy, Linkedin, Mail, MoreHorizontal, Share2, WhatsappLogo, XLogo } from "@/components/icons";
+import { Check, ChevronLeft, ChevronRight, Copy, Linkedin, Mail, MoreHorizontal, Share2, WhatsappLogo, XLogo } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -127,6 +127,51 @@ function LinkReady({ link, startSharing, onClose, manage, manageCount }: {
   </div>;
 }
 
+function DurationRow({ value, onChange }: { value: LinkDuration; onChange: (minutes: LinkDuration) => void }) {
+  const name = useId();
+  const rail = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ start: true, end: false });
+  const updateEdges = () => {
+    const row = rail.current;
+    if (!row?.clientWidth) return;
+    const start = row.scrollLeft <= 1;
+    const end = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
+    setEdges(previous => previous.start === start && previous.end === end ? previous : { start, end });
+  };
+
+  useLayoutEffect(() => {
+    const row = rail.current;
+    if (!row || typeof ResizeObserver === "undefined") return;
+    // Keep the selection in view after returning from Manage links or rotating a phone.
+    const observer = new ResizeObserver(() => {
+      const selected = row.querySelector<HTMLInputElement>("input:checked")?.parentElement;
+      if (selected && selected.offsetLeft < row.scrollLeft) row.scrollLeft = selected.offsetLeft;
+      else if (selected && selected.offsetLeft + selected.offsetWidth > row.scrollLeft + row.clientWidth) {
+        row.scrollLeft = selected.offsetLeft + selected.offsetWidth - row.clientWidth;
+      }
+      updateEdges();
+    });
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, []);
+
+  const page = (direction: -1 | 1) => {
+    const row = rail.current;
+    if (row) row.scrollLeft += direction * row.clientWidth;
+  };
+  return <div className={styles.durations} data-swipe-views-horizontal-scroll>
+    <button type="button" className={styles.page} aria-label="Shorter durations" disabled={edges.start} onClick={() => page(-1)}><ChevronLeft aria-hidden size={18} /></button>
+    <div ref={rail} className={styles.scrolling} onScroll={updateEdges} data-swipe-views-horizontal-scroll>
+      {LINK_DURATIONS.map(minutes => <label key={minutes} className={styles.choice}>
+        <input type="radio" name={name} value={minutes} checked={value === minutes} onChange={() => onChange(minutes)}
+          onFocus={event => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })} />
+        <span>{durationLabel(minutes)}</span>
+      </label>)}
+    </div>
+    <button type="button" className={styles.page} aria-label="Longer durations" disabled={edges.end} onClick={() => page(1)}><ChevronRight aria-hidden size={18} /></button>
+  </div>;
+}
+
 export function BookingLinkDialog({
   busy, error, canCreate, unavailableMessage, link, startSharing, onSubmit, onClose, onRestoreFocus, manage, manageCount = 0,
 }: BookingLinkDialogProps) {
@@ -167,11 +212,7 @@ export function BookingLinkDialog({
           <Input id={`${ids}-title`} autoFocus maxLength={120} value={title} disabled={busy} onChange={event => setTyped(event.target.value)} />
         </label>
         <fieldset className={styles.field} disabled={busy}><legend>Duration</legend>
-          <div className={`${styles.choices} ${styles.scrolling}`} data-swipe-views-horizontal-scroll>
-            {LINK_DURATIONS.map(minutes => <label key={minutes} className={styles.choice}>
-              <input type="radio" name={`${ids}-duration`} value={minutes} checked={duration === minutes} onChange={() => setDuration(minutes)} /><span>{durationLabel(minutes)}</span>
-            </label>)}
-          </div>
+          <DurationRow value={duration} onChange={setDuration} />
         </fieldset>
         <fieldset className={styles.field} disabled={busy}><legend>Location</legend>
           <div className={styles.choices} data-count={LINK_PLACES.length}>
