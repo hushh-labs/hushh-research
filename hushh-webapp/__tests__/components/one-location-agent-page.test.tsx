@@ -2629,14 +2629,15 @@ describe("OneLocationAgentPage", () => {
     expect(headerRowForStatus, "the status escaped the toggle group").toBe(
       headerActions.closest('[data-slot="page-header-row"]'),
     );
-    expect(status).toHaveClass("block", "whitespace-normal", "text-center");
-    expect(status.textContent).toBe("Location off");
+    expect(status.textContent).toBe("Off");
+    const described = document.getElementById("one-location-header-status")!;
+    expect(described.textContent).toBe("Location off");
     // Still the switch's description wherever it renders.
     expect(
       screen
         .getByRole("switch", { name: "Turn location on" })
         .getAttribute("aria-describedby"),
-    ).toBe(status.id);
+    ).toBe(described.id);
     expect(
       screen.queryByRole("button", { name: "Refresh location" }),
     ).toBeNull();
@@ -2668,16 +2669,15 @@ describe("OneLocationAgentPage", () => {
     // This used to be two breakpoint spans: the full string from `sm` up and a
     // one-word form on phones, because the full string in the actions column
     // wrapped the 28px title at 320-390px. That fit, and it cost iOS the
-    // meaning — the device showed a bare green switch over the word "Location on". The
-    // status now stays directly under the switch as one compact caption, so it
-    // keeps meaning visible without wrapping the title.
+    // meaning. The title beside the switch says Location, so the status is one
+    // word on the same line, and assistive tech still hears the full state.
     expect(locationStatus.querySelector(".sm\\:hidden")).toBeNull();
     expect(locationStatus.querySelector(".hidden.sm\\:inline")).toBeNull();
-    expect(locationStatus.textContent).toBe("Location off");
-    expect(locationStatus).not.toHaveAttribute("aria-hidden");
+    expect(locationStatus.textContent).toBe("Off");
+    expect(described).not.toHaveAttribute("aria-hidden");
     expect(
       screen.getByRole("switch", { name: "Turn location on" }),
-    ).toHaveAttribute("aria-describedby", locationStatus.id);
+    ).toHaveAttribute("aria-describedby", described.id);
     expect(headerActions.innerHTML).not.toContain("--app-neutral-fill");
 
     mockCaptureCurrentPosition.mockClear();

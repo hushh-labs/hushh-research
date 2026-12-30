@@ -16,7 +16,7 @@ type LocationHeaderViewModel = Pick<LocationHubViewModel,
 
 /**
  * The id the header switch points `aria-describedby` at. A constant, not
- * `useId`: the status text renders under the switch in the shell,
+ * `useId`: the status text renders beside the switch in the shell,
  * and `aria-describedby` resolves by id anywhere in the document. There is
  * exactly one Location header on screen.
  */
@@ -65,16 +65,22 @@ export function locationHeaderStatusText(vm: LocationHeaderViewModel): string {
   return status;
 }
 
-/** The status sits under the switch and may wrap rather than clip on a narrow phone. */
+/** The same state in one word. The title beside it already says Location. */
+function locationHeaderStatusWord(vm: LocationHeaderViewModel): string {
+  if (vm.locationAcquiring) return "Finding";
+  const word = locationHeaderStatusText(vm).replace(/^Location /, "");
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+/** One word beside the switch, on its centre line. The full state is said to assistive tech. */
 function LocationHeaderStatus({ vm }: { vm: LocationHeaderViewModel }) {
   return (
-    <span
-      id={LOCATION_HEADER_STATUS_ID}
-      data-testid="one-location-header-status"
-      className={LOCATION_HEADER_STATUS_CLASSNAME}
-    >
-      {locationHeaderStatusText(vm)}
-    </span>
+    <>
+      <span aria-hidden="true" data-testid="one-location-header-status" className={LOCATION_HEADER_STATUS_CLASSNAME}>
+        {locationHeaderStatusWord(vm)}
+      </span>
+      <span id={LOCATION_HEADER_STATUS_ID} className="sr-only">{locationHeaderStatusText(vm)}</span>
+    </>
   );
 }
 
@@ -99,6 +105,7 @@ export function LocationHeaderActions({ vm }: { vm: LocationHeaderViewModel }) {
       data-testid="one-location-header-actions"
     >
       <label htmlFor="one-location-header-toggle" className={LOCATION_HEADER_TOGGLE_LABEL_CLASSNAME}>
+      <LocationHeaderStatus vm={vm} />
       <Switch
         id="one-location-header-toggle"
         size="default"
@@ -122,7 +129,6 @@ export function LocationHeaderActions({ vm }: { vm: LocationHeaderViewModel }) {
         // system green, so this toggle reads the same as every other one.
         className={cn(LOCATION_HEADER_SWITCH_CLASSNAME, acquiring && "animate-pulse")}
       />
-      <LocationHeaderStatus vm={vm} />
       </label>
     </div>
   );

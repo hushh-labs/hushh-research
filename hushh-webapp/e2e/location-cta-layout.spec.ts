@@ -31,9 +31,9 @@ import { cn } from "../lib/utils";
 
 const WIDTHS = [320, 360, 393, 430, 600, 768, 1024] as const;
 const STATUS_LABELS = [
-  "Location on",
-  "Location off",
-  "Location blocked",
+  "On",
+  "Off",
+  "Blocked",
 ] as const;
 
 const COMPACT_CELL_ON_CLASSNAME = cn(
@@ -118,8 +118,8 @@ async function buildFixture(): Promise<string> {
             <div data-slot="page-header-actions" class="flex w-auto shrink-0 flex-wrap items-center justify-end self-start gap-2 sm:w-auto sm:shrink-0 sm:justify-end sm:self-center">
               <div data-header-actions class="${LOCATION_HEADER_ACTIONS_CLASSNAME}">
                 <label class="${LOCATION_HEADER_TOGGLE_LABEL_CLASSNAME}">
-                  <button type="button" data-size="default" data-header-switch class="${LOCATION_HEADER_SWITCH_CLASSNAME} rounded-full"></button>
                   <span data-header-status class="${LOCATION_HEADER_STATUS_CLASSNAME}">${label}</span>
+                  <button type="button" data-size="default" data-header-switch class="${LOCATION_HEADER_SWITCH_CLASSNAME} rounded-full"></button>
                 </label>
               </div>
             </div>
