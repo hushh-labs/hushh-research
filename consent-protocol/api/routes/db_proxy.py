@@ -255,6 +255,9 @@ class VaultBootstrapStateResponse(BaseModel):
     # mandate. None means "unknown" (e.g. shadow lookup failed); the client then
     # falls back to its own identity read rather than treating it as unverified.
     phoneVerified: bool | None = None
+    # True once this account has opened a vault here. A reset keeps it, so a
+    # person starting over creates a new vault without verifying a phone again.
+    phoneMandateExempt: bool = False
 
 
 class VaultPreStateUpdateRequest(BaseModel):
@@ -535,6 +538,7 @@ async def vault_bootstrap_state(
             onboardingCallbackState=state.get("onboardingCallbackState"),
             onboardingCallbackAttemptId=state.get("onboardingCallbackAttemptId"),
             onboardingJourneyUpdatedAt=state.get("onboardingJourneyUpdatedAt"),
+            phoneMandateExempt=state.get("phoneMandateExempt") is True,
             phoneVerified=phone_verified,
         )
     except ValueError as exc:
@@ -628,6 +632,7 @@ async def vault_pre_vault_state(
             onboardingCallbackState=state.get("onboardingCallbackState"),
             onboardingCallbackAttemptId=state.get("onboardingCallbackAttemptId"),
             onboardingJourneyUpdatedAt=state.get("onboardingJourneyUpdatedAt"),
+            phoneMandateExempt=state.get("phoneMandateExempt") is True,
         )
     except ValueError as exc:
         if str(exc) == "stale onboarding journey":

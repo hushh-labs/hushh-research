@@ -45,6 +45,8 @@ INITIAL_CONTACTS_COLUMNS = {
     "initial_contacts_welcome_acknowledged",
     "initial_contacts_circle_id",
 }
+# Read only where the schema has them; an offline copy may predate the migration.
+OFFLINE_OPTIONAL_COLUMNS = INITIAL_CONTACTS_COLUMNS | {"environment_enrolled_at"}
 
 
 # Only insertions can opt into the single-question greeting. The two
@@ -73,6 +75,11 @@ class VaultKeysService:
 
     def _offline_initial_contacts_columns(self) -> Optional[set[str]]:
         """Inspect only the optional signup columns in an offline SQLite DB."""
+        present = self._offline_optional_columns()
+        return None if present is None else present & INITIAL_CONTACTS_COLUMNS
+
+    def _offline_optional_columns(self) -> Optional[set[str]]:
+        """Optional columns an offline SQLite DB has, or None on PostgreSQL."""
         if str(os.getenv("DB_OFFLINE", "0")).strip().lower() not in {"1", "true", "yes", "on"}:
             return None
         db = self._get_db()
@@ -80,7 +87,7 @@ class VaultKeysService:
         if dialect_name != "sqlite":
             return None
         columns = db.execute_raw('PRAGMA table_info("vault_keys")').data
-        return INITIAL_CONTACTS_COLUMNS.intersection(row["name"] for row in columns)
+        return OFFLINE_OPTIONAL_COLUMNS.intersection(row["name"] for row in columns)
 
     def _user_entry_projection(self) -> str:
         columns = (
@@ -91,9 +98,9 @@ class VaultKeysService:
             "onboarding_journey_version,onboarding_phase,onboarding_active_capability,"
             "onboarding_resume_route,onboarding_callback_state,onboarding_callback_attempt_id,onboarding_journey_updated_at,"
             "initial_contacts_source,initial_contacts_welcome_acknowledged,initial_contacts_circle_id,"
-            "created_at,updated_at"
+            "environment_enrolled_at,created_at,updated_at"
         )
-        present = self._offline_initial_contacts_columns()
+        present = self._offline_optional_columns()
         if present is None:
             return columns
         # SQLite can interpret a quoted missing column as a string literal.
@@ -101,7 +108,7 @@ class VaultKeysService:
         return ",".join(
             column
             for column in columns.split(",")
-            if column not in INITIAL_CONTACTS_COLUMNS or column in present
+            if column not in OFFLINE_OPTIONAL_COLUMNS or column in present
         )
 
     def _get_cached_vault_state(self, user_id: str) -> Optional[Dict[str, Any]]:
@@ -314,6 +321,9 @@ class VaultKeysService:
             "onboardingJourneyUpdatedAt": cls._normalize_int_ms_or_none(
                 row.get("onboarding_journey_updated_at")
             ),
+            # Phone admission belongs to a first sign-up. Someone who has already
+            # opened a vault here passed it, and a reset does not undo that.
+            "phoneMandateExempt": row.get("environment_enrolled_at") is not None,
             "createdAt": cls._normalize_int_ms_or_none(row.get("created_at")),
             "updatedAt": cls._normalize_int_ms_or_none(row.get("updated_at")),
         }
@@ -549,6 +559,7 @@ class VaultKeysService:
             "onboardingCallbackState": state["onboardingCallbackState"],
             "onboardingCallbackAttemptId": state["onboardingCallbackAttemptId"],
             "onboardingJourneyUpdatedAt": state["onboardingJourneyUpdatedAt"],
+            "phoneMandateExempt": state["phoneMandateExempt"],
         }
 
     async def update_pre_vault_state(
