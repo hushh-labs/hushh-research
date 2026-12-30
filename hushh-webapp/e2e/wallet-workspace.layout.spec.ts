@@ -1091,7 +1091,7 @@ for (const width of [380, 440, 460, 480, 620, 639, 640, 767]) {
 }
 
 for (const theme of ["light", "dark"]) {
-  test(`Wallet quiet command honors the user accent and interaction states in ${theme}`, async ({ page }) => {
+  test(`Wallet quiet command honors the user accent and interaction states in ${theme}`, async ({ page }, testInfo) => {
     const errors = await open(page, 390, theme, { cards: 0 }, { height: 844, shell: true });
     await mount(page, false);
     await page.evaluate(() => document.documentElement.style.setProperty("--app-accent", "#a52a7b"));
@@ -1103,7 +1103,12 @@ for (const theme of ["light", "dark"]) {
     await action.hover();
     const hovered = await action.evaluate(element => getComputedStyle(element).backgroundColor);
     expect(hovered).not.toBe(rest);
-    await page.keyboard.press("Tab");
+    // Desktop WebKit skips <button> on Tab unless full keyboard navigation is enabled.
+    if (testInfo.project.name === "webkit") {
+      await action.focus();
+    } else {
+      await page.keyboard.press("Tab");
+    }
     await expect(action).toBeFocused();
     await action.click();
     await expect(page.getByRole("tab", { name: "Cards", exact: true })).toBeVisible();

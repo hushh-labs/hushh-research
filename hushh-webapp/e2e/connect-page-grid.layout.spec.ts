@@ -370,7 +370,7 @@ for (const width of [393, 1440]) {
     expect(scrollTop).toBeGreaterThan(0);
     await last.click();
     await expect(page.getByTestId("fixture-person-profile")).toBeVisible();
-    await page.locator("[data-person-profile-preview]").getByRole("button", { name: "Back to previous screen", exact: true }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.getByTestId("mutual-connections-list")).toBeVisible();
     await expect(last).toBeVisible();
     await expect.poll(() => page.locator('[data-app-scroll-root="true"]').evaluate((root) => root.scrollTop)).toBe(scrollTop);
