@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextvars import ContextVar
+from functools import cache
 from pathlib import Path
+import ast
 import os
 import subprocess
 import sys
@@ -40,8 +42,26 @@ def run_stage(
     return operation(*args, **kwargs)
 
 
+@cache
+def mutation_refusals() -> frozenset[str]:
+    messages = set()
+    for source in ("uat-retention-maintenance.py", "retention_publication.py",
+                   "production_phone_lease.py", "production-capacity-bridge.py",
+                   "production_capacity_bridge_contract.py"):
+        try:
+            tree = ast.parse(Path(__file__).with_name(source).read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeError):
+            continue
+        for node in ast.walk(tree):
+            match node:
+                case ast.Raise(exc=ast.Call(func=func, args=[ast.Constant(value=str() as text)], keywords=[])):
+                    if ast.unparse(func) in {"retention.UnsafeState", "owner.retention.UnsafeState"}:
+                        messages.add(text)
+    return frozenset(messages)
+
+
 def safe_failure_diagnostic(stage: object, error: BaseException, retention: Any) -> str:
-    """Expose only fixed stage/type labels and validated numeric status fields."""
+    """Expose only authored reasons, fixed labels and validated numeric status fields."""
     stage_name = (
         stage if isinstance(stage, str) and stage in DIAGNOSTIC_STAGES else "unknown"
     )
@@ -77,7 +97,12 @@ def safe_failure_diagnostic(stage: object, error: BaseException, retention: Any)
             "Drive worker serving state is ambiguous": "worker_serving_ambiguous",
             "release artifact inventory is incomplete": "release_artifact_inventory_incomplete",
         }
-        if reason := reasons.get(str(error)):
+        message = str(error)
+        if stage_name == "pending_mutation_reconcile":
+            reason = message if message in mutation_refusals() else None
+        else:
+            reason = reasons.get(message)
+        if reason:
             fields.append(f"reason={reason}")
     if isinstance(error, subprocess.CalledProcessError):
         code = error.returncode
