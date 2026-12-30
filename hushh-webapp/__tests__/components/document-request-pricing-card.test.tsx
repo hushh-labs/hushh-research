@@ -83,7 +83,7 @@ describe("owner Drive request price", () => {
       state.owner.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
       render(<DocumentRequestPricingCard />);
       expect(screen.getByText("$12 per request")).toBeVisible();
-      expect(screen.queryByText("Loading price…")).toBeNull();
+      expect(screen.queryByText(/^Loading price…?$/)).toBeNull();
       expect(screen.getByLabelText("Default price (USD)")).toBeDisabled();
       expect(screen.getByRole("button", { name: "Ask each time" })).toBeDisabled();
 

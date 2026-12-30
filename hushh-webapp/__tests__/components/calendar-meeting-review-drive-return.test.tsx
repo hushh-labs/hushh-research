@@ -115,7 +115,7 @@ describe("organizer returns from authorizing Drive to the same request", () => {
     expect(mocks.preview).toHaveBeenCalledTimes(2);
     expect(await screen.findByLabelText("Search your Drive for the exact meeting files")).toBeInTheDocument();
     expect(screen.queryByText(connectCopy)).toBeNull();
-    expect(screen.queryByText("Loading this meeting request…")).toBeNull();
+    expect(screen.queryByText(/^Loading this meeting request…?$/)).toBeNull();
     expect(screen.getByRole("heading", { name: "Meeting file request" })).toBe(heading);
     // The request itself was never re-routed or reset.
     expect(mocks.status).toHaveBeenCalledTimes(1);
