@@ -146,7 +146,7 @@ async def test_prepare_refuses_when_the_lifecycle_read_fails():
 
 
 async def test_reset_tap_issues_a_step_bound_to_owner_and_operation_and_is_not_success():
-    ctx = _ctx(prepared={"user_id": USER}, account_lifecycle=LifecycleDouble())
+    ctx = _ctx(prepared={"user_id": USER}, account=AccountDouble({"setup_completed": True}))
     result = await lifecycle.reset_account(ctx, lifecycle.ResetAccountInput())
     assert result.status == "reset_step_issued"
     assert result.needs == "client_step"
@@ -254,18 +254,29 @@ async def test_pending_deletion_uses_server_barrier_evidence_without_sign_in_or_
 # -- verifier: reset -----------------------------------------------------------
 
 
-async def test_reset_is_verified_by_a_fresh_stamp_after_the_step_was_issued():
-    ctx = _ctx(account=AccountDouble({"setup_completed": None, "setup_state_updated_at_ms": 5_000}))
+async def test_reset_is_verified_even_after_setup_has_resumed():
+    account = AccountDouble({"setup_completed": True, "setup_state_updated_at_ms": 1})
+    ctx = _ctx(prepared={"user_id": USER}, account=account)
+    issued = await lifecycle.reset_account(ctx, lifecycle.ResetAccountInput())
+    ctx.setup_was_complete = issued.setup_was_complete
+    started = issued.client_step["issued_at_ms"]
+    account.evidence = {"setup_completed": False, "setup_state_updated_at_ms": started + 10}
+    account.evidence["setup_state_updated_at_ms"] += 10
     result = await lifecycle.report_account_lifecycle(
-        ctx, _report("reset", "reset", issued_at_ms=4_000)
+        ctx, _report("reset", "reset", issued_at_ms=started)
     )
     assert result.status == "account_reset"
+    assert result.spoken_facts == ["Your account has been reset."]
     assert result.ui_refresh == ["profile", "onboarding"]
 
 
-async def test_reset_with_a_stale_stamp_is_unverified_even_if_the_device_says_reset():
+@pytest.mark.parametrize(("completed", "stamped"), [(False, 3_000), (False, 4_000), (None, 5_000)])
+async def test_reset_without_a_fresh_transition_is_unverified(completed, stamped):
     # Graph observation 5, server side: a resolved call is not a reset.
-    ctx = _ctx(account=AccountDouble({"setup_completed": None, "setup_state_updated_at_ms": 3_000}))
+    ctx = _ctx(
+        account=AccountDouble({"setup_completed": completed, "setup_state_updated_at_ms": stamped})
+    )
+    ctx.setup_was_complete = True
     result = await lifecycle.report_account_lifecycle(
         ctx, _report("reset", "reset", issued_at_ms=4_000)
     )
@@ -275,6 +286,7 @@ async def test_reset_with_a_stale_stamp_is_unverified_even_if_the_device_says_re
 
 async def test_reset_with_setup_still_completed_is_not_a_reset():
     ctx = _ctx(account=AccountDouble({"setup_completed": True, "setup_state_updated_at_ms": 9_000}))
+    ctx.setup_was_complete = True
     result = await lifecycle.report_account_lifecycle(
         ctx, _report("reset", "not_reset", issued_at_ms=4_000)
     )

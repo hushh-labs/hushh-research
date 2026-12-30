@@ -56,10 +56,12 @@ export type UseFeedBriefingResult = {
  */
 export function useFeedBriefing({
   enabled = true,
+  paused = false,
   includeCalendar = true,
   includeNudges = true,
 }: {
   enabled?: boolean;
+  paused?: boolean;
   includeCalendar?: boolean;
   includeNudges?: boolean;
 } = {}): UseFeedBriefingResult {
@@ -67,6 +69,7 @@ export function useFeedBriefing({
   const { vaultOwnerToken: ownerToken } = useVault();
   const vaultOwnerToken = enabled ? ownerToken : null;
   const userId = enabled ? ownerId : null;
+  const reading = enabled && !paused;
   const epoch = snapshotVaultSessionEpoch();
   const scope = useMemo(
     () =>
@@ -81,27 +84,28 @@ export function useFeedBriefing({
   );
 
   const calendar = useCalendarConnectionStatus({
-    userId: includeCalendar ? userId : null,
-    idTokenProvider: includeCalendar && userId ? idTokenProvider : null,
+    userId: reading && includeCalendar ? userId : null,
+    idTokenProvider: reading && includeCalendar && userId ? idTokenProvider : null,
   });
   const upcoming = useCalendarUpcomingEvents({
     userId,
     vaultOwnerToken,
-    isConnected: enabled && includeCalendar && calendar.connected,
+    isConnected: reading && includeCalendar && calendar.connected,
     windowHours: 24,
   });
   const gmail = useGmailConnectorStatus({
+    enabled: reading,
     userId,
-    idTokenProvider: userId ? idTokenProvider : null,
+    idTokenProvider: reading && userId ? idTokenProvider : null,
     routeHref: "/one/feed",
   });
   const gmailConnected =
-    gmail.status?.connected === true && gmail.status.needs_reauth !== true;
+    gmail.status?.connected === true && !gmail.status.revoked && gmail.status.needs_reauth !== true;
   const gmailNudges = useGmailNudges({
     userId,
     vaultOwnerToken,
     isConnected: enabled && includeNudges && gmailConnected,
-    idTokenProvider: userId ? idTokenProvider : null,
+    idTokenProvider: reading && userId ? idTokenProvider : null,
     limit: 10,
   });
   const [kyc, setKyc] = useState<{
@@ -131,7 +135,7 @@ export function useFeedBriefing({
   // unread-watermark changes do not. Coalesce bursts and bound provider reads;
   // foreground + a slow visible-page fallback repair missed remote hints.
   useEffect(() => {
-    if (!userId || !vaultOwnerToken) return;
+    if (!reading || !userId || !vaultOwnerToken) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let lastRefreshAt = Number.NEGATIVE_INFINITY;
     const schedule = () => {
@@ -173,6 +177,7 @@ export function useFeedBriefing({
       document.removeEventListener("visibilitychange", schedule);
     };
   }, [
+    reading,
     scope,
     userId,
     vaultOwnerToken,
@@ -183,18 +188,19 @@ export function useFeedBriefing({
     includeNudges,
   ]);
   usePeriodicTask(taskId, 120_000, () => scheduleRefresh.current?.(), {
-    enabled: Boolean(userId && vaultOwnerToken),
+    enabled: reading && Boolean(userId && vaultOwnerToken),
   });
 
   useEffect(() => {
     if (!userId || !vaultOwnerToken || !gmailConnected) {
-      setKyc({ scope, value: [] });
-      setKycStatus({ scope, loading: false, error: false });
+      setKyc(last => last.scope === scope && !last.value.length ? last : { scope, value: [] });
+      setKycStatus(last => last.scope === scope && !last.loading && !last.error ? last : { scope, loading: false, error: false });
       return;
     }
 
+    if (!reading) return;
     let current = true;
-    setKycStatus({ scope, loading: true, error: false });
+    setKycStatus(status => status.scope === scope && status.loading && !status.error ? status : { scope, loading: true, error: false });
     void (async () => {
       try {
         if (await ownerUsesPrivateConnectorCustody(userId)) {
@@ -243,6 +249,7 @@ export function useFeedBriefing({
       current = false;
     };
   }, [
+    reading,
     gmailConnected,
     idTokenProvider,
     userId,
@@ -252,7 +259,7 @@ export function useFeedBriefing({
     refreshKey,
   ]);
 
-  const pendingKycRequests = kyc.scope === scope && vaultOwnerToken ? kyc.value : [];
+  const pendingKycRequests = gmailConnected && kyc.scope === scope && vaultOwnerToken ? kyc.value : [];
   return {
     upcomingEvents: upcoming.events,
     pendingKyc: pendingKycRequests[0] ?? null,
@@ -265,14 +272,14 @@ export function useFeedBriefing({
       (Boolean(gmail.statusError) ||
         (kycStatus.scope === scope && kycStatus.error)),
     retryKyc: async () => {
-      if (!userId || !vaultOwnerToken || !isVaultSessionEpochCurrent(epoch))
+      if (!reading || !userId || !vaultOwnerToken || !isVaultSessionEpochCurrent(epoch))
         return;
       await gmail.refreshStatus({ force: true });
       if (isVaultSessionEpochCurrent(epoch))
         setRefreshKey((value) => value + 1);
     },
-    needsReplyCount: gmailNudges.nudges.filter(
+    needsReplyCount: reading && gmailConnected && vaultOwnerToken ? gmailNudges.nudges.filter(
       (nudge) => nudge.type === "needs_reply",
-    ).length,
+    ).length : 0,
   };
 }

@@ -13,7 +13,6 @@ import hashlib
 import json
 import sqlite3
 import tempfile
-import time
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -57,6 +56,7 @@ from hushh_mcp.services.pod_memory_service import build_pod_memory_service
 from hushh_mcp.services.pod_pkm_store import PodPkmStore
 from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
 from hushh_mcp.services.pod_runtime_writer import LEASE_MS, RuntimeWriter
+from tests.helpers.adk_test_clock import adk_test_clock
 
 KEY = b"H" * 32
 HUSHH_ID = "synthetic-pod"
@@ -862,6 +862,7 @@ async def test_specialist_chat_limit_counts_only_specialist_messages(tmp_path, m
         assert [m.content for m in recent] == ["two", "three"]
 
 
+@adk_test_clock()
 async def test_a_specialist_answers_without_waiting_for_a_long_history(
     tmp_path, monkeypatch, caplog
 ):
@@ -873,9 +874,9 @@ async def test_a_specialist_answers_without_waiting_for_a_long_history(
     await _unrelated(writer, records=40)
     await store.delete(pod_fold_checkpoint.SPECIALIST_CHAT_KEY)
 
+    store.reset()
     store.delay = 0.02  # a full read takes about 0.8 s
     chat = _chat(_open(store))
-    started = time.monotonic()
     turn = await chat.prepare_turn(
         user_id=OWNER, message="second", conversation_id=first.conversation_id
     )
@@ -886,7 +887,8 @@ async def test_a_specialist_answers_without_waiting_for_a_long_history(
         content="reply",
         status="complete",
     )
-    assert time.monotonic() - started < 0.6
+    # At most two 20ms reads within the 50ms budget plus one per append.
+    assert store.record_reads <= 4
     assert turn.history == []  # it answers without earlier context
     assert "context_skipped" in caplog.text and "private" not in caplog.text
 

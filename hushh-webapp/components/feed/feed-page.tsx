@@ -13,8 +13,11 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { User } from "firebase/auth";
@@ -36,7 +39,7 @@ import {
 import { useLocalOnboardingActionHandler, type LocalOnboardingActionHandler, type LocalActionPreparer } from "@/lib/agent/local-onboarding-actions";
 import { ConnectionsService } from "@/lib/services/connections-service";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
-import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { currentFeedInvalidationEpoch, currentFeedPresentationRevision } from "@/lib/cache/feed-invalidation-epoch";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { CACHE_KEYS } from "@/lib/services/cache-service";
@@ -45,6 +48,7 @@ import { consumeFeedSearchReturn, armFeedSearchReturn } from "@/lib/feed/feed-se
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { openFeedResult, feedResultHref } from "@/lib/feed/result-navigation";
 import { feedScopeLabel } from "@/lib/feed/agent-scopes";
+import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { FeedActivitySearch } from "@/components/feed/feed-activity-search";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
 import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activity";
@@ -165,8 +169,11 @@ function notifyItemKept() {
 export function FeedPage({ attentionCaseId, onAttentionCaseClose }: {
   attentionCaseId?: string | null; onAttentionCaseClose?: () => void;
 } = {}) {
-  const { user, userId, loading: authLoading } = useAuth();
+  const { user, userId, loading, sessionVerificationRequired } = useAuth();
+  const authLoading = loading || sessionVerificationRequired;
+  const generation = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, getAuthSessionGeneration);
 
+  const unlock = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, snapshotVaultUnlockGeneration);
   const prepareConnectionRequest = (accept: boolean): LocalActionPreparer => async (slots, chosenResourceId) => {
     if (!user || !userId || authLoading) return { status: "blocked", gate: "permission", summary: "Sign in to review requests." };
     const person = typeof slots.person === "string" ? slots.person.trim() : "";
@@ -231,7 +238,7 @@ export function FeedPage({ attentionCaseId, onAttentionCaseClose }: {
   // together, so no state or late response from one account can reach another.
   return (
     <FeedPageSession
-      key={`${userId ?? "signed-out"}:${getAuthSessionGeneration()}`}
+      key={`${userId ?? "signed-out"}:${generation}:${unlock}`}
       user={user}
       userId={userId}
       authLoading={authLoading}
@@ -254,7 +261,23 @@ function FeedPageSession({
   attentionCaseId?: string | null;
   onAttentionCaseClose?: () => void;
 }) {
-  const surfaceActive = useVoiceSurfaceActive();
+  const visible = useVoiceSurfaceActive() && !authLoading;
+  const [ready, setReady] = useState(visible);
+  // The parent deck starts its spring in a layout effect, after child layout effects.
+  useEffect(() => {
+    if (!visible) return;
+    let cancel: (() => void) | undefined;
+    const resume = () => {
+      if (isMotionActive()) cancel = afterMotion(resume);
+      else setReady(true);
+    };
+    resume();
+    return () => {
+      cancel?.();
+      setReady(false);
+    };
+  }, [visible]);
+  const surfaceActive = visible && ready;
   useDocumentFeedStream(surfaceActive ? user : null);
   useEffect(() => {
     if (userId) removeRetiredFeedSoundPreference(userId);
@@ -427,9 +450,9 @@ function FeedPageSession({
     clearSmsEmergencies,
     consentUnlockPrompt,
     documentPricePrompt = CLOSED_DOCUMENT_PRICE_PROMPT,
-  } = useFeedActionables({ enabled: surfaceActive, navigationOrigin: "/one/feed" });
+  } = useFeedActionables({ paused: !surfaceActive, navigationOrigin: "/one/feed" });
   const { pendingKycRequests, needsReplyCount } = useFeedBriefing({
-    enabled: surfaceActive,
+    paused: !surfaceActive,
     includeCalendar: false,
   });
   const openKycRequest = useCallback((workflowId: string) => {
@@ -532,7 +555,7 @@ function FeedPageSession({
   // Import the old per-device Clear once, then retire it. A failed request
   // leaves the old watermark in place for another attempt on the next visit.
   useEffect(() => {
-    if (!userId || !clearedIdStorageKey || shouldSkipReviewerBackgroundWritesForAutomation()) return;
+    if (!surfaceActive || !userId || !clearedIdStorageKey || shouldSkipReviewerBackgroundWritesForAutomation()) return;
     const oldWatermark = readFeedClearedThroughId(userId);
     if (!oldWatermark) return;
     let active = true;
@@ -557,7 +580,7 @@ function FeedPageSession({
       }
     })();
     return () => { active = false; };
-  }, [userId, clearedIdStorageKey, refresh, getSessionToken, isSessionCurrent]);
+  }, [surfaceActive, userId, clearedIdStorageKey, refresh, getSessionToken, isSessionCurrent]);
 
   // Keep the open list live. A direct authoritative read also detects an Undo
   // from another session after this session removed a row. The service seeds
@@ -601,7 +624,7 @@ function FeedPageSession({
   // the next known deadline so an open Feed stops showing a live instruction
   // without a manual refresh, even when no webhook event is emitted at expiry.
   useEffect(() => {
-    if (!userId) return;
+    if (!surfaceActive || !userId) return;
     const now = Date.now();
     const deadlines = (data?.items ?? [])
       .filter((item) => item.event_type === "document_share_payment_ready")
@@ -617,7 +640,7 @@ function FeedPageSession({
       void refresh({ force: true });
     }, Math.min(next - now + 50, 2_147_483_647));
     return () => window.clearTimeout(timer);
-  }, [data?.items, refresh, userId]);
+  }, [surfaceActive, data?.items, refresh, userId]);
 
   const latestIdRef = useRef<string | null>(null);
   const latestTimeRef = useRef<string | undefined>(undefined);
@@ -634,18 +657,19 @@ function FeedPageSession({
   }, [visiblePage]);
 
   const markSeen = useCallback(() => {
+    if (!surfaceActive || isMotionActive()) return;
     if (shouldSkipReviewerBackgroundWritesForAutomation()) return;
     // An opted-in capped view must never acknowledge its hidden legacy page.
     // Checking the switch first also prevents an initial mount race.
     if (attention.modeRef.current !== "legacy") return;
     if (!notificationsShownRef.current) return;
     const latestId = latestIdRef.current;
-    // Outcomes above the viewport remain unread until seen. Search never acknowledges hidden activity.
-    if ((getAppScrollRoot()?.scrollTop ?? 0) > 100) return;
     const throughTime = latestTimeRef.current;
     const snapshotFingerprint = latestFingerprintRef.current;
     const snapshot = latestSnapshotKeyRef.current;
     if (searchingActivityRef.current || !userId || !latestId || markedReadUpToRef.current === snapshot) return;
+    // Outcomes above the viewport remain unread until seen. Search never acknowledges hidden activity.
+    if ((getAppScrollRoot()?.scrollTop ?? 0) > 100) return;
     markedReadUpToRef.current = snapshot;
     CacheSyncService.onFeedReadStarted(userId, latestId);
     dispatchFeedStateChanged("read");
@@ -675,7 +699,7 @@ function FeedPageSession({
         console.warn("[FeedPage] Failed to mark notifications read:", error);
       }
     })();
-  }, [userId, getSessionToken, isSessionCurrent, attention.modeRef]);
+  }, [surfaceActive, userId, getSessionToken, isSessionCurrent, attention.modeRef]);
 
   // Mark the current watermark when the Feed is visible, and again for a truly
   // newer live row. Keep the hidden/unmount calls as a final settlement path
@@ -1055,8 +1079,8 @@ function FeedPageSession({
   // Settle the opening tab once requests have answered, so it does not flip while the owner reads.
   useEffect(() => {
     // Functional: a tab the owner picked in this same commit must win.
-    if (pickedTab === null && !actionablesLoading) setPickedTab(current => current ?? tab);
-  }, [pickedTab, actionablesLoading, tab]);
+    if (surfaceActive && pickedTab === null && !actionablesLoading) setPickedTab(current => current ?? tab);
+  }, [surfaceActive, pickedTab, actionablesLoading, tab]);
   // A linked case and an activity search always land on Notifications.
   useEffect(() => {
     if (attentionCaseId || searchingActivity) setPickedTab("notifications");
@@ -1090,7 +1114,7 @@ function FeedPageSession({
     const available = typeof IntersectionObserver !== "undefined";
     setAutomaticPaginationAvailable(available);
     const sentinel = loadMoreSentinelRef.current;
-    if (attention.mode !== "legacy" || searchingActivity || !available || !sentinel || !pagination.nextCursor || loadingMore ||
+    if (!surfaceActive || attention.mode !== "legacy" || searchingActivity || !available || !sentinel || !pagination.nextCursor || loadingMore ||
         loadMoreError || !clearWatermarkHydrated || !visiblePage || clearing) return;
     let active = true;
     const observer = new IntersectionObserver((entries) => {
@@ -1103,7 +1127,7 @@ function FeedPageSession({
     // Reobserve after each page: short/grouped pages may leave the end visible.
     // Errors deliberately stop automatic reads until the person chooses Retry.
     return () => { active = false; observer.disconnect(); };
-  }, [attention.mode, searchingActivity, pagination.nextCursor, loadingMore, loadMoreError, clearWatermarkHydrated, visiblePage, clearing, loadMore]);
+  }, [surfaceActive, attention.mode, searchingActivity, pagination.nextCursor, loadingMore, loadMoreError, clearWatermarkHydrated, visiblePage, clearing, loadMore]);
   const hasUsableContent = hasActionables || hasHistory || hasBankPayout;
   const beaconDataState = hasUsableContent ? "loaded" : contentLoading
     ? "loading"
@@ -1142,6 +1166,7 @@ function FeedPageSession({
               waiting={waiting}
               forYou={<FeedForYou active={surfaceActive} />}
               notifications={<>
+            {surfaceActive && tab === "notifications" ? <FeedPushPrompt /> : null}
             <FeedActivitySearch key={`${userId}:${sessionGeneration}`} ownerId={userId || "signed-out"} getToken={getSessionToken} isCurrent={isSessionCurrent} onOpen={openItem} onModeChange={setSearchingActivity} pinnedOperations={liveOperations} initial={restoredSearch} actionables={regularActionables} persona={persona} attentionProof={attention.mode === "attention"} onAttentionDisabled={attention.disable} />
             {hasLiveActionables ? (
               <section aria-label="Live">
@@ -1161,14 +1186,14 @@ function FeedPageSession({
             ) : null}
 
             {!searchingActivity && attention.mode === "attention" && userId ? <FeedAttentionView owner={userId} active={surfaceActive && tab === "notifications"} getToken={getSessionToken} isCurrent={isSessionCurrent} actions={regularActionables} onOpen={openItem} onDisabled={attention.disable} caseId={attentionCaseId} onCaseClose={onAttentionCaseClose} /> : null}
-            {!searchingActivity && attention.mode === "checking" ? <>
+            {!searchingActivity && attention.mode === "checking" && !hasUsableContent ? <>
               {!hasUsableContent && contentLoading && hasRefreshError ? <div role="status" className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
                 <span>Some activity could not load. Other updates are still loading.</span>
                 <Button type="button" variant="none" className="min-h-11 px-4" onClick={() => void retryFeed()}>Retry</Button>
               </div> : null}
               <FeedRowsSkeleton />
             </> : null}
-            {!searchingActivity && attention.mode === "legacy" ? <>
+            {!searchingActivity && (attention.mode === "legacy" || (attention.mode === "checking" && hasUsableContent)) ? <>
             {hasUsableContent ? <>
               <FeedLaneStatus label="Needs you" loading={actionablesLoading && !hasActionables} error={actionablesError} retry={retryActionables} />
               <FeedLaneStatus label="Recent activity" loading={loading && !hasHistory} error={resourceError} retry={() => refresh({ force: true })} />

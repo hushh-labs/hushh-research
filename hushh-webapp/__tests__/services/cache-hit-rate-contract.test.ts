@@ -70,14 +70,14 @@ describe("CacheService hit-rate contract", () => {
     expect(snapshot!.data).toEqual({ value: 42 });
   });
 
-  // ---------- 3. get auto-deletes stale entries ----------
-  it("get returns null after expiry and auto-deletes the stale entry", () => {
+  // ---------- 3. get never answers with an old copy ----------
+  it("get returns null after expiry and keeps the old copy for painting", () => {
     cache.set("test_key", { value: 42 }, CACHE_TTL.MEDIUM);
 
     vi.advanceTimersByTime(CACHE_TTL.MEDIUM + 1);
 
     expect(cache.get("test_key")).toBeNull();
-    expect(cache.getStats().size).toBe(0);
+    expect(cache.peek("test_key")).toMatchObject({ data: { value: 42 }, isStale: true });
   });
 
   // ---------- 4. invalidatePattern removes matching keys and emits ----------

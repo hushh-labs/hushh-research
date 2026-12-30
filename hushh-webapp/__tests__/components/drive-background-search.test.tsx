@@ -15,6 +15,8 @@ vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({
   isVaultUnlocked: state.unlocked, getVaultOwnerToken: state.getToken,
 }) }));
 vi.mock("@/lib/vault/session-epoch", () => ({
+  subscribeVaultSessionEpoch: () => () => undefined,
+  snapshotVaultUnlockGeneration: () => 1,
   snapshotVaultSessionEpoch: () => state.epoch, isVaultSessionEpochCurrent: (epoch: number) => epoch === state.epoch,
 }));
 vi.mock("@/lib/perf/use-periodic-task", () => ({

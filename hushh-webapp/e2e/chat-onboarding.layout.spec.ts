@@ -1,6 +1,6 @@
 import { mountBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { buildChatOnboardingFixture } from "./fixtures/chat-onboarding-build";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 
 import {
   awaitProductFont,

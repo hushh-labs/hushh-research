@@ -6,8 +6,8 @@ This is the canonical authority contract for merging, Admin PR landing, and depl
 
 1. Record and preserve the developer's starting branch. Branch switching, approval, merge, deploy, credentials, rollback, and final release decisions stay in the parent session.
 2. The ordinary path is PR validation followed by the GitHub merge queue.
-3. Admin SOP coordinates an authorized landing. Required CI and combined-result validation always apply. An owner may explicitly approve their own captured PR head through §3C; ordinary Main reviews remain required for other authors; eligible Dev/UAT maintainers follow §3B. Review exception and queue bypass are distinct.
-4. Main source changes require a PR via the queue or §3C; organization-admin credentials never authorize direct pushes, and emergencies never waive source-merge requirements.
+3. Admin SOP coordinates an authorized landing. Required CI and combined-result validation apply to every route except the emergency merge in §3D. An owner may explicitly approve their own captured PR head through §3C; ordinary Main reviews remain required for other authors; eligible Dev/UAT maintainers follow §3B. Review exception and queue bypass are distinct.
+4. Main source changes require a PR via the queue, §3C or, in an emergency, §3D. Organization-admin credentials never authorize direct pushes.
 5. Merge, post-merge smoke, UAT, production, and native release are separate authority transitions. Never infer or dispatch an unrequested later transition.
 6. Hosted Cloud Run UAT and production use their own governed GitHub environments and workload identities. Never copy UAT credentials, secrets, or runtime identity into production. Native builds follow their separate release contract (Cloud Run UAT trains and `ship-ios-testflight.yml` interlock via `scripts/ci/verify-uat-native-release-inputs.py` digest verification against currently deployed UAT revisions, while `release-ios-appstore.yml` cuts strictly from green `main` against `production`).
 
@@ -23,7 +23,7 @@ Review requests identify whom to ask; they grant no merge or deploy authority. P
 | Ordinary Dev/UAT product work | `@hushh-labs/allowed-maintainers-to-approve` (eligible maintainer self-service needs no independent review once required checks pass) |
 | Ordinary Main product work | Governed independent maintainer approval; Main enqueuer must belong to `deploy-production` |
 
-CODEOWNERS is reserved exclusively for protected pipeline paths owned by `@hushh-labs/pipeline-editors` (no `*` catch-all) so mixed protected PRs attach only `@hushh-labs/pipeline-editors`. After creating, updating, or retargeting a ready PR, run:
+CODEOWNERS is reserved exclusively for protected pipeline paths owned by `@hushh-labs/pipeline-editors` (no `*` catch-all) so mixed protected PRs attach only `@hushh-labs/pipeline-editors`. The `PR Review Routing` workflow on `main` requests the group for every ready PR, including forks, and ends red when GitHub refuses. The admin routes refuse a PR whose group is missing. To route one by hand, run:
 
 ```bash
 ./bin/hushh agents review-route --pr <number> --apply
@@ -73,6 +73,53 @@ From reviewed tooling synchronized with Main:
 
 Step 1 is read-only (writing the local receipt). Step 2 records owner authorization for that exact head and requires the authenticated `pipeline-editors` member to be the PR author, live policy parity, resolved conversations, no outstanding/withdrawn review objection, current successful CI, and immutable evidence for the exact combined merge tree, rechecking before mutation and verifying landed parents/tree (reconciling rather than replaying uncertain responses, and requiring `Main Post-Merge Smoke` on `main`). Merging any destination never dispatches deployment. Keep the root checkout and peer work untouched.
 
+### 3D. Emergency merge past a failed or stuck check
+
+Only the live organization admins may do this, on `dev`, `uat` or `main`, always through a PR:
+
+```bash
+./bin/hushh agents emergency-merge --pr <number> --sha <exact-head> --reason "<why it cannot wait>"
+./bin/hushh agents emergency-merge --pr <number> --sha <exact-head> --reason "<why it cannot wait>" --apply
+```
+
+An owner starts this with one line: `Emergency merge PR <number>: <why it cannot wait>`. The agent then does the rest, in order:
+
+- **Verify live:** the signed-in person is an active organization admin, and the base branch ruleset (`<branch> owner validated merge`) lists `OrganizationAdmin` in `bypass_actors`. An empty list means the override is off. Stop and say so.
+- **Name the cause:** say in plain words what holds the PR. All checks green, a change request or an open conversation means this is the wrong door. Stop and use §3E.
+- **Plan:** read the full head SHA, run the first command, and show the plan with the failing checks.
+- **Ask:** "Merge PR <number> past <check>?" The opening line asks for the plan. Only a yes to this question allows `--apply`.
+- **Apply once:** if the head changed, plan again. If the answer from GitHub is unclear, read the PR and never repeat blindly.
+- **Report:** the landed commit, the full checks link and their result. On a real failure, propose a fix or a revert at once.
+
+1. The first command only prints the plan. The second checks the admin role, exact head, review group and reason again, posts the reason on the PR, merges that head, starts full checks and records the result on the PR.
+2. A coding agent may use it only when the owner names that PR in chat. An approved plan, a green check or an earlier approval is not enough.
+3. It never authorizes a deploy or a production release. Production still needs its own checks and request.
+4. Never use the GitHub bypass button or `gh pr merge --admin` instead. Admins can, so `Landing Check` looks at every landed commit, starts full checks and opens one issue when a PR landed without a green `CI Status Gate`.
+5. Fix or revert as soon as the full checks show a real failure, then close the issue.
+
+`authorization.org_admin_emergency_bypass` in `config/ci-governance.json` owns this rule. Preview and apply it from landed `main` with `python3 scripts/ci/apply-governance.py --org-admin-emergency-bypass [--apply]`. Setting it to `false` and applying again removes the override.
+
+### 3E. Owner guide: which door to use
+
+First find what holds the PR: `gh pr checks <number>` and `gh pr view <number> --json reviewDecision,mergeStateStatus`.
+
+| What holds it | Door | Who |
+| --- | --- | --- |
+| Nothing, and it is your own `dev` or `uat` PR | Merge queue | Its author |
+| Your own PR on a protected path or on `main` | `admin-merge` (§3C) | `pipeline-editors` |
+| A change request you disagree with | Reply on the PR, then ask the reviewer to look again or the other pipeline editor to decide. The one who decides approves the current head or dismisses the review with a written reason | `pipeline-editors` |
+| A check that is failed or stuck, and it cannot wait | Emergency merge (§3D) | Organization admins |
+| Only the iPhone check, and GitHub has no Mac | Wait, or the emergency merge with proof that the same content passed on a Mac | Organization admins |
+
+The emergency merge is for checks. Do not use it to settle a review: green checks mean the ordinary door is open once the review is settled.
+
+A review agent does not hold a pipeline editor's PR over look, structure or taste. It comments. It requests changes there only for a proven security hole, lost or exposed data, or a broken main flow.
+
+An owner only needs one line. The agent finds the steps here:
+
+- `What holds PR <number>?`
+- `Emergency merge PR <number>: <why it cannot wait>`
+
 ### 4. Establish deploy authority
 
 1. Resolve the exact application revision from protected history (`dev` uses qualified Dev history; `uat` uses qualified UAT history without requiring a Main merge or prior deploy).
@@ -99,11 +146,11 @@ Production requires an explicit production request and live `deploy-production` 
 
 ### 7. Close out
 
-1. Name the exact path executed (`merge queue`, `Admin PR landing`, or `direct-main emergency push`).
+1. Name the exact path executed (`merge queue`, `Admin PR landing`, or `emergency merge`).
 2. Report PR, workflow, run, and artifact links; exact head and landed/deployed SHAs; environment, scope, revisions, traffic, and residual risk.
 3. Complete [downstream source syncs](maintainer-branch-freshness.md#agent-owned-downstream-completion) (`main -> uat/dev`; `uat -> dev`) without treating syncs as deploy authorization.
 4. Restore the preserved developer branch and remove only completed task-owned temporary resources after preserving work and evidence.
 
 ## Stop conditions
 
-Stop when the exact head changes, required checks are not terminal green, actor authority is absent, environment identity or provenance is ambiguous, or rollback targets are unproven. All explicit release workflows dispatch from `main` while selecting `dev` or `uat` application SHAs from their protected histories ([Dev Fast Lane](../../../../docs/operations/releases/dev-fast-lane.md)); `inspect-routing` verifies Main-origin cloud identity read-only.
+Stop when the exact head changes, required checks are not terminal green (outside §3D), actor authority is absent, environment identity or provenance is ambiguous, or rollback targets are unproven. All explicit release workflows dispatch from `main` while selecting `dev` or `uat` application SHAs from their protected histories ([Dev Fast Lane](../../../../docs/operations/releases/dev-fast-lane.md)); `inspect-routing` verifies Main-origin cloud identity read-only.

@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/",
   useRouter: () => ({ replace: mocks.replace, push: mocks.push }),
   useSearchParams: () => new URLSearchParams(mocks.search),
 }));
@@ -410,4 +411,29 @@ describe("authenticated root entry", () => {
       expect(mocks.replace).toHaveBeenCalledWith("/one/calendar"),
     );
   });
+
+  it.each([
+    ["UUID", "0b1f6c1e-3d4a-4c8b-9a51-6f2e7d8c9b0a"],
+    ["32-hex", "0b1f6c1e3d4a4c8b9a516f2e7d8c9b0a"],
+  ])("preserves a validated %s ?conversation= through the signed-out login redirect", (_shape, targetId) => {
+    mocks.user = null;
+    mocks.search = `conversation=${targetId}`;
+    render(<Home />);
+    screen.getByRole("button", { name: "Welcome" }).click();
+    expect(mocks.push).toHaveBeenCalledWith(
+      `/login?redirect=${encodeURIComponent(`/?conversation=${targetId}`)}`,
+    );
+    expect(mocks.replace).not.toHaveBeenCalled();
+  });
+
+  it.each(["../one/profile", "not-a-valid-id", "g".repeat(32)])(
+    "drops malformed ?conversation=%s from the signed-out login redirect",
+    (invalid) => {
+      mocks.user = null;
+      mocks.search = `conversation=${encodeURIComponent(invalid)}`;
+      render(<Home />);
+      screen.getByRole("button", { name: "Welcome" }).click();
+      expect(mocks.push).toHaveBeenCalledWith("/login");
+    },
+  );
 });

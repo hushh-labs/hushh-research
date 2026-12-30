@@ -114,6 +114,7 @@ vi.mock("@/lib/services/document-payout-service", () => ({
 vi.mock("@/lib/services/cache-service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/services/cache-service")>()),
   CACHE_KEYS: {
+    PKM_METADATA: (userId: string) => `pkm_metadata_${userId}`,
     CONSENT_CENTER_SUMMARY: (userId: string) => `summary:${userId}`,
     CONSENT_CENTER_LIST: (
       userId: string,

@@ -813,6 +813,8 @@ class ToolContext:
     # not heard by the model: it is theirs as written, so no spelled word or
     # earlier name holds it, and it becomes the name later corrections keep.
     typed_name: bool = False
+    # Bound by the relay to a single issued reset, never a tool argument.
+    setup_was_complete: bool = False
 
     def service(self, name: str, factory: Callable[[], Any]) -> Any:
         if name not in self.services:

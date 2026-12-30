@@ -1,4 +1,8 @@
 import { feedPageTestMocks } from "./fixtures/feed-page-setup";
+import { Activity, useLayoutEffect } from "react";
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
+import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
+import * as feedStream from "@/lib/feed/use-document-feed-stream";
 import {
   act,
   fireEvent,
@@ -25,6 +29,35 @@ beforeEach(() => {
   mocks.actionablesError = null;
   mocks.progressLoading = false;
   mocks.progressError = null;
+});
+
+it("resumes the retained Feed stream only after the parent tab slide settles", () => {
+  const stream = vi.spyOn(feedStream, "useDocumentFeedStream").mockImplementation(() => {});
+  let settle: () => void;
+  function Deck({ active, sliding = false }: { active: boolean; sliding?: boolean }) {
+    useLayoutEffect(() => {
+      if (!sliding) return;
+      settle = beginMotion();
+      return settle;
+    }, [sliding]);
+    return (
+      <VoiceSurfaceActivityBoundary active={active}>
+        <Activity mode={active ? "visible" : "hidden"}><div><FeedPage /></div></Activity>
+      </VoiceSurfaceActivityBoundary>
+    );
+  }
+  const view = render(<Deck active />);
+  try {
+    view.rerender(<Deck active={false} />);
+    stream.mockClear();
+    view.rerender(<Deck active sliding />);
+    expect(stream).not.toHaveBeenCalledWith(mocks.user);
+    act(() => settle());
+    expect(stream).toHaveBeenLastCalledWith(mocks.user);
+  } finally {
+    view.unmount();
+    stream.mockRestore();
+  }
 });
 
 it("publishes a received request outcome while reading older Feed history", async () => {
@@ -932,7 +965,7 @@ describe("Feed history interactions", () => {
     expect(mocks.toastSuccess).not.toHaveBeenCalledWith("Feed cleared");
   });
 
-  it("opens on activity without device notices and retires the old sound preference", async () => {
+  it("retires only the current owner’s old sound preference", async () => {
     const legacyKey = "hushh:feed-sound-enabled:feed-user";
     const otherKey = "hushh:feed-sound-enabled:other-owner";
     window.localStorage.setItem(legacyKey, "1");
@@ -941,7 +974,6 @@ describe("Feed history interactions", () => {
     const view = await renderAfterAutomaticRead();
     const contents = within(view.container.querySelector("main")!);
     expect(contents.getByText("row-5")).toBeVisible();
-    expect(contents.queryByText("Reconnect notifications")).not.toBeInTheDocument();
     expect(contents.queryByRole("button", { name: /Feed sound/i })).not.toBeInTheDocument();
     expect(window.localStorage.getItem(legacyKey)).toBeNull();
     expect(window.localStorage.getItem(otherKey)).toBe("1");

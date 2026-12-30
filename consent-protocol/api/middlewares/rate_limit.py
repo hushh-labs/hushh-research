@@ -7,14 +7,17 @@ Implements safe rate limits for the 2-step consent flow:
 2. Step 2 (consent_action): 20/min per user
 3. Token validation: 60/min (higher for polling scenarios)
 
-SCALE SEAM (Agent Architecture Doctrine, AGENTS.md): with no
-RATE_LIMIT_STORAGE_URI configured, slowapi uses in-memory storage, so the
-effective limit multiplies by gunicorn workers x Cloud Run instances
-(2 workers x N instances today). The documented upgrade path is a shared
-backend via RATE_LIMIT_STORAGE_URI (e.g. redis://... on Memorystore); the
-limits library consumes that URI directly, so the swap is config-only.
-Postgres is NOT a supported limits backend, which is why this seam jumps
-straight to Redis when cross-instance precision becomes a requirement.
+Two ways to count:
+
+- Work that spends a model or a person's Google quota (chat turns, Calendar and
+  Drive reads) is counted once for every server by
+  ``hushh_mcp.services.request_budget``, in PostgreSQL. ``person_budget`` below
+  uses it. It never falls back to memory on the shared hub.
+- Every other route uses slowapi. With no RATE_LIMIT_STORAGE_URI configured its
+  storage is in memory, so the effective limit multiplies by gunicorn workers x
+  Cloud Run instances. slowapi counts inside the event loop, so PostgreSQL would
+  be the wrong store there; its shared backend is RATE_LIMIT_STORAGE_URI (e.g.
+  redis://... on Memorystore), a config-only change.
 """
 
 import logging
@@ -45,7 +48,9 @@ _HUSHH_TECH_PRODUCT_PREFIX = "/api/v1/products/hushh-tech/"
 #: for someone who has just pressed "Check more" on their contacts, so these
 #: paths get typed copy instead. Keep this list to routes a human actually
 #: triggers -- everything else is better served by the exact numeric limit.
+_PUBLIC_BOOKING = "/api/one/calendar/booking/public"
 _TYPED_RATE_LIMIT_PATHS = (
+    _PUBLIC_BOOKING,
     _HUSHH_TECH_PRODUCT_PREFIX,
     "/api/marketplace/contacts/match",
     "/api/one/connections/contact-sync",
@@ -57,6 +62,7 @@ _TYPED_RATE_LIMIT_PATHS = (
 )
 
 _TYPED_RATE_LIMIT_MESSAGES = {
+    _PUBLIC_BOOKING: "Please wait a minute before trying this booking link again.",
     "/api/auth/sso/": "Too many sign-in attempts. Give it a minute and try again.",
     "/api/marketplace/contacts/match": (
         "You have checked your contacts a few times just now. Give it a minute and try again."
@@ -97,6 +103,10 @@ def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
             "Pragma": "no-cache",
         },
     )
+    if path == _PUBLIC_BOOKING:
+        # All public Calendar read and write limits have a one-minute window.
+        # SlowAPI can be configured without its optional response headers.
+        response.headers["Retry-After"] = "60"
     return request.app.state.limiter._inject_headers(  # noqa: SLF001
         response,
         request.state.view_rate_limit,
@@ -212,6 +222,11 @@ class RateLimits:
 
     # Agent chat - moderate limit
     AGENT_CHAT = "30/minute"  # noqa: S105
+    # Turns sent to One. One message can take a few: a confirmation or a result from the
+    # device goes on with the same turn. Far above what a person types, and enough to stop a
+    # client stuck in a loop before it spends model quota.
+    CHAT_TURN = "60/minute"  # noqa: S105
+    CHAT_TURN_ONE_CHAT = "30/minute"  # noqa: S105
     IDENTITY_VERIFICATION_SESSION = "10/minute"  # noqa: S105
     IDENTITY_VERIFICATION_RESET = "5/minute"  # noqa: S105
     IDENTITY_VERIFICATION_STATUS = "60/minute"  # noqa: S105
@@ -390,20 +405,35 @@ CALENDAR_RATE_LIMITED = {
 }
 
 
+CALENDAR_NOT_COUNTED = {
+    "code": "CALENDAR_UNAVAILABLE",
+    "reason_code": "calendar_unavailable",
+    "message": "Calendar isn't responding. Try again in a moment.",
+}
+
+
 def person_budget(scope: str, limit_value: str, identify: Callable[..., Any]) -> Callable[..., Any]:
     """A per-person ceiling on a Calendar route, as a route dependency.
 
     ``identify`` is the route's own sign-in dependency (FastAPI resolves it once per
     request), so the count is kept against the verified person (never an unverified
     token or a shared proxy address), a refused sign-in spends nothing, and the
-    handler's signature stays as it is.
+    handler's signature stays as it is. One count covers every server.
     """
 
     async def spend(person: Any = Depends(identify)) -> None:
+        from hushh_mcp.services.request_budget import BudgetUnavailable, within_budget
+
         user_id = person.get("user_id") if isinstance(person, dict) else person
-        if not consume_shared_rate_limit_budget(
-            limit_value=limit_value, scope=scope, key=f"user:{user_id}"
-        ):
+        try:
+            allowed = await within_budget(str(user_id), scope, limit=limit_value)
+        except BudgetUnavailable:
+            raise HTTPException(
+                status_code=503,
+                detail=dict(CALENDAR_NOT_COUNTED),
+                headers={"Retry-After": "5", "Cache-Control": "private, no-store"},
+            ) from None
+        if not allowed:
             raise HTTPException(
                 status_code=429,
                 detail=dict(CALENDAR_RATE_LIMITED),
@@ -411,6 +441,38 @@ def person_budget(scope: str, limit_value: str, identify: Callable[..., Any]) ->
             )
 
     return spend
+
+
+async def admit_chat_turn(owner: str, chat: str) -> None:
+    """Refuse a turn sent far faster than a person can type, before a model is called."""
+    from hushh_mcp.services.request_budget import BudgetUnavailable, within_budget
+
+    try:
+        allowed = await within_budget(
+            owner,
+            "chat_turn",
+            limit=RateLimits.CHAT_TURN,
+            chat=chat,
+            chat_limit=RateLimits.CHAT_TURN_ONE_CHAT,
+        )
+    except BudgetUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "CHAT_UNAVAILABLE",
+                "message": "One isn't responding. Try again in a moment.",
+            },
+            headers={"Retry-After": "5", "Cache-Control": "private, no-store"},
+        ) from None
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "CHAT_RATE_LIMITED",
+                "message": "Too many messages at once. Try again in a minute.",
+            },
+            headers={"Retry-After": "60", "Cache-Control": "private, no-store"},
+        )
 
 
 def log_rate_limit_hit(request: Request, limit: str):

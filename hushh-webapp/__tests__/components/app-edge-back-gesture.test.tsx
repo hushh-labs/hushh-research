@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, createEvent, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppEdgeBackGesture } from "@/components/app-ui/app-edge-back-gesture";
 import { registerBackLayer } from "@/lib/navigation/back-layers";
+import { resetPageSlideForTest } from "@/lib/navigation/page-slide";
 
 const capacitor = vi.hoisted(() => ({ native: true, platform: "ios" }));
 const navigation = vi.hoisted(() => ({ pathname: "/one/kai" }));
@@ -42,14 +43,42 @@ function touch(id: number, x: number, y: number) {
   return { identifier: id, clientX: x, clientY: y } as unknown as Touch;
 }
 
+/** jsdom ignores a given timeStamp and uses the clock, so a slow machine turned a drag into a flick. */
+function fireTouch(type: "touchStart" | "touchMove" | "touchEnd", target: Document | Element, init: { timeStamp?: number }) {
+  const event = createEvent[type](target, init);
+  if (init.timeStamp !== undefined) Object.defineProperty(event, "timeStamp", { value: init.timeStamp });
+  return fireEvent(target, event);
+}
+
+/** The leaving page over the live tab that Back returns to. */
+function LiveBack() {
+  return (
+    <div ref={(node) => { if (node) Object.defineProperty(node, "clientWidth", { configurable: true, value: 390 }); }}>
+      <AppEdgeBackGesture />
+      <main data-retained-tab-deck="" hidden>
+        <div data-retained-tab-pane="dashboard" hidden>
+          <div><div data-retained-tab-content="">
+            <p data-testid="previous" ref={(node) => node?.style.setProperty("display", "none", "important")}>One</p>
+          </div></div>
+        </div>
+      </main>
+      <div data-app-route-stage="" data-testid="page">Finance</div>
+    </div>
+  );
+}
+
 describe("AppEdgeBackGesture", () => {
   beforeEach(() => {
     capacitor.native = true;
     capacitor.platform = "ios";
     backAction.navigate.mockClear();
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("matchMedia", (media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} }));
   });
 
   afterEach(() => {
+    resetPageSlideForTest();
+    vi.unstubAllGlobals();
     document.documentElement.removeAttribute("data-app-edge-back-active");
     document.documentElement.style.removeProperty("--app-edge-back-offset");
   });
@@ -68,9 +97,9 @@ describe("AppEdgeBackGesture", () => {
     let release: () => void = () => {};
     try {
       act(() => { release = registerBackLayer({ pathname: navigation.pathname, depth: 1, back: feature }); });
-      fireEvent.touchStart(document, { touches: [touch(99, 12, 300)], timeStamp: 0 });
-      fireEvent.touchMove(document, { touches: [touch(99, 100, 304)], timeStamp: 100 });
-      fireEvent.touchEnd(document, { changedTouches: [touch(99, 110, 304)], timeStamp: 120 });
+      fireTouch("touchStart", document, { touches: [touch(99, 12, 300)], timeStamp: 0 });
+      fireTouch("touchMove", document, { touches: [touch(99, 100, 304)], timeStamp: 100 });
+      fireTouch("touchEnd", document, { changedTouches: [touch(99, 110, 304)], timeStamp: 120 });
       expect(feature).toHaveBeenCalledOnce();
     } finally {
       act(() => release());
@@ -80,14 +109,9 @@ describe("AppEdgeBackGesture", () => {
     }
   });
 
-  it("tracks [data-app-shell-content] 1:1 with GPU translate3d and commits without cancelling the touch default", () => {
+  it("follows the finger over the live previous page, then goes back once it is away", async () => {
     const registrations = vi.spyOn(window, "addEventListener");
-    const view = render(
-      <>
-        <AppEdgeBackGesture />
-        <main data-testid="shell-surface" data-app-shell-content="true" />
-      </>,
-    );
+    const view = render(<LiveBack />);
     for (const name of ["pointerdown", "pointermove", "pointerup", "touchstart", "touchmove", "touchend"]) {
       const listeners = registrations.mock.calls.filter(([type]) => type === name);
       expect(listeners).toHaveLength(1);
@@ -102,7 +126,7 @@ describe("AppEdgeBackGesture", () => {
     // No detached floating arrow pill is rendered.
     expect(view.queryByTestId("app-edge-back-indicator")).toBeNull();
 
-    fireEvent.touchStart(document, {
+    fireTouch("touchStart", document, {
       touches: [touch(1, 12, 300)],
       timeStamp: 0,
     });
@@ -118,58 +142,31 @@ describe("AppEdgeBackGesture", () => {
     expect(cancellation).not.toHaveBeenCalled();
     expect(move.defaultPrevented).toBe(false);
 
-    const surface = view.getByTestId("shell-surface");
-    expect(surface.dataset.edgeBackTracking).toBe("true");
-    expect(surface.style.transform).toBe("translate3d(40px, 0, 0)");
-    expect(document.documentElement.hasAttribute("data-app-edge-back-active")).toBe(false);
-    expect(document.documentElement.style.getPropertyValue("--app-edge-back-offset")).toBe("");
+    const page = view.getByTestId("page");
+    const previous = view.getByTestId("previous");
+    expect(page.style.transform).toBe("translate3d(40px, 0, 0)");
+    expect(previous.style.display).toBe("");
 
-    fireEvent.touchEnd(document, {
-      changedTouches: [touch(1, 96, 306)],
-      timeStamp: 120,
-    });
+    fireTouch("touchEnd", document, { changedTouches: [touch(1, 300, 306)], timeStamp: 120 });
 
-    expect(backAction.navigate).toHaveBeenCalledTimes(1);
+    // The route waits for the page to leave, so it never shares a frame with it.
+    expect(backAction.navigate).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(backAction.navigate).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    expect(backAction.navigate.mock.calls[0]?.[0]).toMatchObject({ motion: "done" });
     view.unmount();
   });
 
-  it("springs [data-app-shell-content] back to 0px via WAAPI compositor spring when released short of commit", () => {
-    const view = render(
-      <>
-        <AppEdgeBackGesture />
-        <main data-testid="shell-surface" data-app-shell-content="true" />
-      </>,
-    );
-    const surface = view.getByTestId("shell-surface");
-    let finishCallback: (() => void) | null = null;
-    const animateSpy = vi.fn(() => {
-      const animation = {
-        currentTime: 0,
-        cancel: vi.fn(),
-        set onfinish(cb: (() => void) | null) {
-          finishCallback = cb;
-        },
-        get onfinish() {
-          return finishCallback;
-        },
-      } as unknown as Animation;
-      return animation;
-    });
-    surface.animate = animateSpy;
+  it("returns the page and hides the previous one again when let go early", async () => {
+    const view = render(<LiveBack />);
+    const page = view.getByTestId("page");
+    fireTouch("touchStart", document, { touches: [touch(10, 10, 300)], timeStamp: 0 });
+    fireTouch("touchMove", document, { touches: [touch(10, 44, 302)], timeStamp: 200 });
+    expect(page.style.transform).toBe("translate3d(26px, 0, 0)");
 
-    fireEvent.touchStart(document, { touches: [touch(10, 10, 300)], timeStamp: 0 });
-    fireEvent.touchMove(document, { touches: [touch(10, 44, 302)], timeStamp: 200 });
-    expect(surface.style.transform).toBe("translate3d(26px, 0, 0)");
-
-    fireEvent.touchEnd(document, { changedTouches: [touch(10, 44, 302)], timeStamp: 350 });
+    fireTouch("touchEnd", document, { changedTouches: [touch(10, 44, 302)], timeStamp: 350 });
+    await vi.waitFor(() => expect(page.style.transform).toBe(""), { timeout: 2000 });
+    expect(view.getByTestId("previous").style.display).toBe("none");
     expect(backAction.navigate).not.toHaveBeenCalled();
-    expect(animateSpy).toHaveBeenCalledOnce();
-
-    act(() => {
-      finishCallback?.();
-    });
-    expect(surface.dataset.edgeBackTracking).toBeUndefined();
-    expect(surface.style.transform).toBe("");
     view.unmount();
   });
 
@@ -191,9 +188,9 @@ describe("AppEdgeBackGesture", () => {
       </>,
     );
     try {
-      fireEvent.touchStart(document, { touches: [touch(7, 12, 300)], timeStamp: 0 });
-      fireEvent.touchMove(document, { touches: [touch(7, releaseX, 302)], timeStamp: 400 });
-      fireEvent.touchEnd(document, { changedTouches: [touch(7, releaseX, 302)], timeStamp: 900 });
+      fireTouch("touchStart", document, { touches: [touch(7, 12, 300)], timeStamp: 0 });
+      fireTouch("touchMove", document, { touches: [touch(7, releaseX, 302)], timeStamp: 400 });
+      fireTouch("touchEnd", document, { changedTouches: [touch(7, releaseX, 302)], timeStamp: 900 });
       expect(errors).toEqual([]);
       expect(backAction.navigate).toHaveBeenCalledTimes(navigations);
       const surface = view.getByTestId("shell-surface");
@@ -214,15 +211,15 @@ describe("AppEdgeBackGesture", () => {
       </>,
     );
 
-    fireEvent.touchStart(document, {
+    fireTouch("touchStart", document, {
       touches: [touch(2, 120, 300)],
       timeStamp: 0,
     });
-    fireEvent.touchMove(document, {
+    fireTouch("touchMove", document, {
       touches: [touch(2, 240, 300)],
       timeStamp: 80,
     });
-    fireEvent.touchEnd(document, {
+    fireTouch("touchEnd", document, {
       changedTouches: [touch(2, 240, 300)],
       timeStamp: 120,
     });
@@ -241,15 +238,15 @@ describe("AppEdgeBackGesture", () => {
       </>,
     );
 
-    fireEvent.touchStart(document, {
+    fireTouch("touchStart", document, {
       touches: [touch(3, 10, 300)],
       timeStamp: 0,
     });
-    fireEvent.touchMove(document, {
+    fireTouch("touchMove", document, {
       touches: [touch(3, 14, 340)],
       timeStamp: 60,
     });
-    fireEvent.touchEnd(document, {
+    fireTouch("touchEnd", document, {
       changedTouches: [touch(3, 20, 420)],
       timeStamp: 140,
     });
@@ -266,15 +263,15 @@ describe("AppEdgeBackGesture", () => {
       </>,
     );
 
-    fireEvent.touchStart(document, {
+    fireTouch("touchStart", document, {
       touches: [touch(4, 12, 300)],
       timeStamp: 0,
     });
-    fireEvent.touchMove(document, {
+    fireTouch("touchMove", document, {
       touches: [touch(4, 90, 302)],
       timeStamp: 80,
     });
-    fireEvent.touchEnd(document, {
+    fireTouch("touchEnd", document, {
       changedTouches: [touch(4, 110, 302)],
       timeStamp: 120,
     });

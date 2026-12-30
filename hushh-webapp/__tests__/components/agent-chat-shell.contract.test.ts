@@ -151,8 +151,7 @@ describe("private-agent chat shell contract", () => {
     // The transcript's bottom band follows the composer's measured height.
     expect(workspace).toContain("--agent-chat-composer-stack-height");
     expect(workspace).not.toContain("h-[30dvh]");
-    expect(workspace).toContain('transformOrigin: "center bottom"');
-    expect(workspace).toContain("prefers-reduced-motion: reduce");
+    expect(workspace).toContain("useComposerMotion(composerTextareaRef");
     expect(workspace).toContain("composerExpanded ?");
     expect(workspace).not.toContain("Expanded message</span>");
     expect(workspace).not.toContain("Writing in expanded composer");
@@ -230,7 +229,7 @@ describe("private-agent chat shell contract", () => {
     expect(workspace).toContain("<ChatTimeSeparatorRow separator=");
     expect(workspace).not.toContain("<span>{message.timestamp}</span>");
     // Unified presence indicator uses "Ready" (matching /one) instead of stale "Idle".
-    expect(workspace).toContain('return "Ready";');
+    expect(workspace).toContain('return refreshLine ?? "Ready";');
     expect(workspace).not.toContain('return "Idle";');
     // Live status belongs below One, not beside the profile avatar. Idle One
     // has no tagline; active status crossfades without moving the controls.
@@ -366,7 +365,8 @@ describe("private-agent chat shell contract", () => {
     const fill = CHAT_USER_BUBBLE_CLASSNAME.split(/\s+/).find((name) => name.startsWith("bg-"));
 
     expect(fill).toBe("bg-[linear-gradient(145deg,var(--app-accent),var(--app-accent-deep))]");
-    expect(styles).toContain(`[class~="${fill}"]`);
+    // As a class, not `[class~=]`, which makes every class change recheck the page.
+    expect(styles).toContain(`.${fill!.replace(/[^\w-]/g, "\\$&")},`);
     expect(styles).toMatch(/\)\s*::selection\s*\{\s*background-color: var\(--app-accent-selection-bg\);\s*color: var\(--app-accent-selection-fg\);/);
     expect(styles).toContain("--app-accent-selection-bg:");
     expect(styles).toContain("--app-accent-selection-fg:");

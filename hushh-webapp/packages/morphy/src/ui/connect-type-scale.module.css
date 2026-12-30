@@ -255,4 +255,5 @@
 .surface :is(button[aria-label^="Back"], button[aria-label="Go back"]) > svg {
   scale: .9;
 }
-:global(body):has(.root) :global([data-workspace-back]) > svg { scale: .9; }
+/* `:where(:not(.root))` only keeps this a module rule; it adds no strength. */
+:global(body[data-mark-connect-type]):where(:not(.root)) :global([data-workspace-back]) > :global([data-workspace-back-icon]) { scale: .9; }

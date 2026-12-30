@@ -37,6 +37,7 @@ vi.mock("@/lib/auth/session-owner", () => ({
 vi.mock("@/lib/vault/session-epoch", () => ({
   isVaultSessionEpochCurrent: () => true,
   snapshotVaultSessionEpoch: () => 1,
+  snapshotVaultUnlockGeneration: () => 1,
   subscribeVaultSessionEpoch: () => () => {},
 }));
 

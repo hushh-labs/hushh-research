@@ -2,8 +2,9 @@
 
 import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { ROUTES } from "@/lib/navigation/routes";
+import type { VisiblePhoneStep } from "@/components/auth/phone-verification-flow";
 
-export function usePhoneMandateMetadata(active: boolean, verificationStep: "phone" | "code" | "linked") {
+export function usePhoneMandateMetadata(active: boolean, verificationStep: VisiblePhoneStep) {
   usePublishVoiceSurfaceMetadata(
     active
       ? {

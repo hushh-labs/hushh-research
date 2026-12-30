@@ -11,14 +11,17 @@ import hashlib
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
+from typing import get_args
 
 from hushh_mcp.services.pod_sandbox_scheduled_delivery import SandboxScheduledDelivery
 from hushh_mcp.services.pod_scheduled_contracts import (
+    INBOX,
     ExistingSchedule,
     ScheduleAccess,
     ScheduledCapability,
     ScheduledDelivery,
     ScheduleRefused,
+    ScheduleRepeat,
     ScheduleRequest,
     capability_scopes,
     occurrence_id,
@@ -83,6 +86,9 @@ class ScheduledTasks:
         caller_check: Callable[[], Awaitable[None]] | None = None,
         require_background_access: bool = False,
     ) -> dict:
+        # Internal callers can copy a request without revalidating it.
+        if request.repeat not in get_args(ScheduleRepeat):
+            raise ScheduleRefused("SCHEDULE_REQUEST_INVALID")
         self.delivery.require_ready()
         now = int(self.clock())
         capability = self.capabilities.get(request.capability)
@@ -298,6 +304,12 @@ class ScheduledTasks:
             row = rows.get(schedule_id)
             if row is None or row["revision"] != revision:
                 raise ScheduleRefused("SCHEDULE_REVISION_CONFLICT")
+            if (
+                row["capability"] == INBOX
+                and INBOX not in self.capabilities
+                and operation not in {"pause", "cancel"}
+            ):
+                raise ScheduleRefused("SCHEDULE_CAPABILITY_UNAVAILABLE")
             if row["state"] in {"cancelled", "completed"}:
                 raise ScheduleRefused("SCHEDULE_TERMINAL")
             if row["state"] == "cancelling":

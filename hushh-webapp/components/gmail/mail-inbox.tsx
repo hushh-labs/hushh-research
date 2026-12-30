@@ -10,8 +10,19 @@ import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import type { MailForward } from "@/lib/mail/mail-forward";
 import { MailInboxChanges, type ChangeOutcome, type ChangeTarget } from "@/lib/mail/mail-inbox-changes";
 import { changeCopy, changeFailureCopy, rangeCopy, sectionCopy } from "@/lib/mail/mail-inbox-copy";
-import { MailInboxList, type InboxItem, type InboxListState, type KnownMail } from "@/lib/mail/mail-inbox-list";
+import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import {
+  CACHEABLE_MAIL_SECTIONS,
+  snapshotMailRevision,
+  subscribeMailRevision,
+  isCacheableMailSection,
+  MAIL_OVERVIEW_CACHE_PREFIX,
+  useVaultUnlockGeneration,
+  type CacheableMailSection,
+} from "@/lib/mail/mail-cache-lifecycle";
+import { invalidateMailReads, MailInboxList, type InboxItem, type InboxListState, type KnownMail, type MailInboxStream } from "@/lib/mail/mail-inbox-list";
 import { inInbox, mailList, mailSection, placeLabel, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
+import { CacheService } from "@/lib/services/cache-service";
 import type { ReceiptAnswerStore } from "@/lib/mail/mail-receipt-answers";
 import { applyAdded, reminderItem } from "@/lib/mail/mail-receipt-added";
 import type { RecurringPayment } from "@/lib/mail/mail-receipt-recurring";
@@ -25,13 +36,13 @@ import { isPlainSearch, MailPeople, mailSearchQuery, matchesFirst, searchWords, 
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { getAppScrollRoot, restoreAppScroll, scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
-import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { isVaultSessionEpochCurrent, isVaultUnlockGenerationCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { MailInboxNotAvailableError } from "@/lib/services/mail-inbox-service";
 import { whenLabel } from "./mail-brief-menu";
 import { MailBulkBar, MailBulkQuestion, useMailBulk, type BulkAsked } from "./mail-bulk";
 import { MailFilterRow } from "./mail-filter-row";
 import type { MailboxUnread } from "./mail-header";
-import { MailInboxBanner } from "./mail-inbox-frame";
+import { MailFrame, MailInboxBanner, MailInboxLoading } from "./mail-inbox-frame";
 import { MailControl, MailControls, MailTabs } from "./mail-sections";
 import { openGmailInbox } from "./mail-inbox-gmail";
 import { MailReceiptActions } from "./mail-receipt-actions";
@@ -58,10 +69,109 @@ import styles from "./mail-inbox.module.css";
 
 /** How long a list may sit on screen before it is checked for newer mail. */
 const FRESH_MS = 2 * 60_000;
+const INBOX_CACHE_TTL_MS = 10 * 60_000;
 /** Deleting this many at once asks first. Fewer are one Undo away. */
 const ASK_BEFORE_DELETING = 10;
 
+function inboxSectionCacheKey(
+  owner: string,
+  box: Pick<FollowupMailbox, "account" | "connection">,
+  section: CacheableMailSection,
+): string {
+  return `${MAIL_OVERVIEW_CACHE_PREFIX}${owner}_inbox_${box.account}:${box.connection}:${section}`;
+}
+
+type SavedInboxStream = Pick<MailInboxStream, "box" | "at" | "started"> & { rows: Omit<InboxItem, "preview">[] };
+
+function savedStream(stream: SavedInboxStream): SavedInboxStream {
+  const { account, connection, address } = stream.box;
+  const box = { account, connection, address };
+  const rows = stream.rows.slice(0, MAIL_PAGE_SIZE).filter(row => !row.draft).map(row => ({
+    box, source: row.source, thread_ref: row.thread_ref, subject: row.subject, sender: row.sender,
+    received_at: row.received_at, unread: row.unread, starred: row.starred,
+    has_attachment: row.has_attachment, message_count: row.message_count,
+  }));
+  return { box, rows, at: stream.at, started: true };
+}
+
+function displayStream(stream: SavedInboxStream): MailInboxStream {
+  const { box, rows, at } = savedStream(stream);
+  return { box, rows: rows.map(row => ({ ...row, preview: "" })), at, started: true, cursor: null, total: null, unread: null, failed: false };
+}
+
+function isPlainInboxStream(value: unknown, box: FollowupMailbox): value is SavedInboxStream {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<SavedInboxStream>;
+  return (
+    Boolean(candidate.box) &&
+    candidate.box?.account === box.account &&
+    candidate.box?.connection === box.connection &&
+    Array.isArray(candidate.rows) &&
+    typeof candidate.started === "boolean" &&
+    typeof candidate.at === "number"
+  );
+}
+
+function sectionViewFlags(section: MailSection | CacheableMailSection): { keeps: boolean; inTrash: boolean; onlyStarred: boolean } {
+  const kind = (section !== "all" && KINDS[section]) || "mail";
+  const onlyStarred = section === "starred";
+  const keeps = kind !== "mail" || onlyStarred || section === "label" || section === "all";
+  return { keeps, inTrash: kind === "trash", onlyStarred };
+}
+
+function writeSectionStreamsToCache(
+  owner: string,
+  section: CacheableMailSection,
+  known: KnownMail,
+): void {
+  const cache = CacheService.getInstance();
+  for (const stream of known) {
+    if (!stream.started || stream.failed) continue;
+    cache.set(inboxSectionCacheKey(owner, stream.box, section), savedStream(stream), INBOX_CACHE_TTL_MS);
+  }
+}
+
+function reconcileCachedSectionsAfterAction(owner: string, action: MailInboxAction | null, targets: readonly ChangeTarget[]) {
+  const cache = CacheService.getInstance();
+  const boxes = new Map<string, { box: FollowupMailbox; threads: Set<string> }>();
+  for (const item of targets) {
+    const key = JSON.stringify([item.box.account, item.box.connection]);
+    const group = boxes.get(key) ?? { box: item.box, threads: new Set<string>() };
+    group.threads.add(item.thread_ref);
+    boxes.set(key, group);
+  }
+  for (const { box, threads } of boxes.values()) {
+    for (const section of CACHEABLE_MAIL_SECTIONS) {
+      const key = inboxSectionCacheKey(owner, box, section);
+      const stream = cache.peek<SavedInboxStream>(key)?.data;
+      if (!action || !isPlainInboxStream(stream, box)) {
+        // Also exclude any matching entry still being restored from disk.
+        cache.invalidate(key);
+        continue;
+      }
+      const archived = section === "inbox" || section === "receipts";
+      if ((action === "untrash" && section !== "trash") || (action === "unarchive" && archived) ||
+          (action === "star" && section === "starred") || (action === "trash" && section === "trash")) {
+        cache.invalidate(key);
+        continue;
+      }
+      if (!stream.rows.some(row => threads.has(row.thread_ref))) continue;
+      const rows = stream.rows.flatMap(row => {
+        if (!threads.has(row.thread_ref)) return [row];
+        if (action === "trash" || action === "untrash" || (action === "archive" && archived) ||
+            (action === "unstar" && section === "starred")) return [];
+        if (action === "mark_read" || action === "mark_unread") return [{ ...row, unread: action === "mark_unread" }];
+        if (action === "star" || action === "unstar") return [{ ...row, starred: action === "star" }];
+        return [row];
+      });
+      cache.set(key, savedStream({ ...stream, rows }), INBOX_CACHE_TTL_MS);
+    }
+  }
+}
+
 export type MailInboxProps = {
+  /** Validated owner id for sealed/memory cache scoping. */
+  owner?: string | null;
   /** Every mailbox listed here. More than one is All Mail: merged by date, each row naming its own. */
   boxes: readonly FollowupMailbox[];
   /** Every mailbox One can read, switched on or not. */
@@ -114,19 +224,76 @@ const NONE_CHOSEN: Chosen = { sources: new Set(), beyond: [] };
 
 const KINDS: Partial<Record<MailPlace, MailRowKind>> = { sent: "sent", drafts: "draft", spam: "spam", trash: "trash" };
 
+/** During the inventory check there is no authorized mailbox to mount or prefetch. */
+export function MailInboxCopy({ owner, boxes, place, onPlace }: {
+  owner: string | null;
+  boxes: readonly FollowupMailbox[];
+  place: MailPlace;
+  onPlace: (place: MailPlace) => void;
+}) {
+  const [view] = useMailListView("hushh:mail-inbox-view");
+  const [hidden] = useHiddenPreviews("hushh:mail-hide-previews");
+  const [, redraw] = useState(0);
+  const cache = CacheService.getInstance();
+  useLayoutEffect(() => {
+    if (!owner || !isCacheableMailSection(place)) return;
+    const keys = new Set(boxes.map(box => inboxSectionCacheKey(owner, box, place)));
+    return cache.subscribe(event => {
+      if (event.type === "set" ? keys.has(event.key) : event.type !== "invalidate" || event.keys.some(key => keys.has(key))) {
+        redraw(value => value + 1);
+      }
+    });
+  }, [owner, boxes, cache, place]);
+  const rows = owner && snapshotValidatedAuthSessionOwner()?.userId === owner && isCacheableMailSection(place) ? boxes.flatMap(box => {
+    const stream = cache.peek<SavedInboxStream>(inboxSectionCacheKey(owner, box, place))?.data;
+    return isPlainInboxStream(stream, box) ? displayStream(stream).rows : [];
+  }) : [];
+  if (!rows.length) return <MailInboxLoading place={place} onPlace={onPlace} />;
+  rows.sort((a, b) => Date.parse(b.received_at ?? "") - Date.parse(a.received_at ?? ""));
+  return (
+    <MailFrame place={place} onPlace={onPlace}>
+      <MailInboxBanner place={place} />
+      <div className={styles.card}>
+        <MailMessageList items={rows.slice(0, MAIL_PAGE_SIZE)} label="Conversations" view={view} now={new Date()}
+          multiple={boxes.length > 1} kind={KINDS[place]} selected={null} previews={!hidden} on={null} />
+      </div>
+    </MailFrame>
+  );
+}
+
 /** A changed grant or a locked vault drops every email held here, and every change laid over them. */
 export function MailInbox(props: MailInboxProps) {
-  const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
-  return <ScopedInbox key={JSON.stringify([epoch, grantsOf(props.connected ?? props.boxes)])} {...props} />;
+  const unlockGen = useVaultUnlockGeneration();
+  const revision = useSyncExternalStore(subscribeMailRevision, snapshotMailRevision, snapshotMailRevision);
+  const validated = snapshotValidatedAuthSessionOwner()?.userId ?? null;
+  if (props.owner && props.owner !== validated) return null;
+  const owner = props.owner === undefined ? validated : props.owner;
+  return <ScopedInbox key={JSON.stringify([owner, unlockGen, revision, grantsOf(props.connected ?? props.boxes)])} {...props} owner={owner} unlockGen={unlockGen} revision={revision} />;
 }
 
 const grantsOf = (boxes: readonly FollowupMailbox[]) => JSON.stringify(boxes.map((box) => [box.account, box.connection, box.address]));
 type ReadMail = (items: readonly InboxItem[], startedAt: number) => void;
 
 /** Each section's own list, and its filtered one, so going back to it shows it as it was. */
-function listsOf(boxes: readonly FollowupMailbox[], read: ReadMail, known = new Map<string, KnownMail>()) {
+function listsOf(
+  boxes: readonly FollowupMailbox[],
+  read: ReadMail,
+  known = new Map<string, KnownMail>(),
+  owner: string | null = null,
+  changes?: MailInboxChanges,
+  unlockGen = 0,
+) {
+  const revision = snapshotMailRevision();
   const lists = new Map<string, MailInboxList>();
   const keyOf = (name: MailSection, filters: MailFilters, label?: OwnLabel | null) => [name, label && label.name.toLowerCase(), isFiltered(filters) && JSON.stringify(filters)].filter(Boolean).join(" ");
+  const persistSection = (name: CacheableMailSection, list: MailInboxList) => {
+    if (!owner || owner !== snapshotValidatedAuthSessionOwner()?.userId || list.displayOnly || revision !== snapshotMailRevision() || !isVaultUnlockGenerationCurrent(unlockGen)) return;
+    const { keeps, inTrash, onlyStarred } = sectionViewFlags(name);
+    const projected = changes
+      ? list.projectKnown((item) => changes.view(item, keeps, inTrash, onlyStarred))
+      : list.read();
+    writeSectionStreamsToCache(owner, name, projected);
+  };
   return Object.assign((name: MailSection, filters: MailFilters = {}, label?: OwnLabel | null) => {
     const key = keyOf(name, filters, label);
     let list = lists.get(key);
@@ -136,12 +303,59 @@ function listsOf(boxes: readonly FollowupMailbox[], read: ReadMail, known = new 
       list.stop();
       list = undefined;
     }
-    if (!list) lists.set(key, list = new MailInboxList(label ? boxes.filter(({ account }) => label.ids[account]) : boxes, { ...mailSection(name)!.list!, filters, ...(label && { labels: label.ids }) }, read, known.get(key)));
+    if (!list) {
+      const cacheableSection = !label && !isFiltered(filters) && isCacheableMailSection(name) ? name : null;
+      const inMemory = known.get(key) ?? [];
+      let seed: KnownMail = inMemory;
+      let fromCopy = false;
+      if (cacheableSection && owner) {
+        const cache = CacheService.getInstance();
+        const combined = [...inMemory];
+        for (const box of boxes) {
+          if (combined.some((stream) => stream.box.account === box.account && stream.box.connection === box.connection)) continue;
+          const snap = cache.peek<SavedInboxStream>(inboxSectionCacheKey(owner, box, cacheableSection));
+          if (snap && isPlainInboxStream(snap.data, box)) {
+            combined.push(displayStream(snap.data));
+            fromCopy = true;
+          }
+        }
+        if (fromCopy) seed = combined;
+      }
+      list = new MailInboxList(
+        label ? boxes.filter(({ account }) => label.ids[account]) : boxes,
+        { ...mailSection(name)!.list!, filters, ...(label && { labels: label.ids }) },
+        read,
+        seed,
+        cacheableSection && owner
+          ? {
+              fromCopy,
+              onLiveSync: (synced) => persistSection(cacheableSection, synced),
+            }
+          : undefined,
+      );
+      lists.set(key, list);
+    }
     return list;
   }, {
     stop: () => lists.forEach((list) => list.stop()),
     /** What was read, for the same lists over another mix of mailboxes. */
     known: () => new Map([...known, ...[...lists].map(([key, list]) => [key, list.read()] as const)]),
+    /** Paints any open unfiltered section list that is still loading when a late sealed restore arrives. */
+    hydrateFromCacheKey: (cacheKey: string) => {
+      if (!owner) return;
+      const cache = CacheService.getInstance();
+      for (const [key, list] of lists) {
+        if (!isCacheableMailSection(key) || list.input.labels || isFiltered(list.input.filters ?? NO_FILTERS)) continue;
+        const matches = boxes.some((box) => inboxSectionCacheKey(owner, box, key) === cacheKey);
+        if (!matches) continue;
+        const restored: MailInboxStream[] = [];
+        for (const box of boxes) {
+          const snap = cache.peek<SavedInboxStream>(inboxSectionCacheKey(owner, box, key));
+          if (snap && isPlainInboxStream(snap.data, box)) restored.push(displayStream(snap.data));
+        }
+        list.hydrateFromCopy(restored);
+      }
+    },
     /** What was read of this section is out of date, so it is read when it is next opened. */
     forget: (name: MailSection) => {
       for (const key of [...known.keys(), ...lists.keys()]) {
@@ -161,13 +375,14 @@ function listsOf(boxes: readonly FollowupMailbox[], read: ReadMail, known = new 
   });
 }
 
-function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onForward, onAllowChanges, tasks = NO_TASKS, onSnooze, answers, receiptNotes, onRemind }: MailInboxProps) {
+function ScopedInbox({ owner = null, unlockGen, revision, boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onForward, onAllowChanges, tasks = NO_TASKS, onSnooze, answers, receiptNotes, onRemind }: MailInboxProps & { unlockGen: number; revision: number }) {
+  const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
   const { fullOf } = useMailboxNames();
   const [changes] = useState(() => new MailInboxChanges());
   const [people] = useState(() => new MailPeople());
   const [read] = useState(() => (items: readonly InboxItem[], startedAt: number) => { changes.settle(items, startedAt); people.add(items); });
   // Switching a mailbox on or off is another mix of the same mail, so nothing already read is asked for again.
-  const [mix, setMix] = useState(() => ({ boxes: given, listOf: listsOf(given, read), found: null as { search: MailSearch; known: KnownMail } | null }));
+  const [mix, setMix] = useState(() => ({ boxes: given, listOf: listsOf(given, read, new Map(), owner, changes, unlockGen), found: null as { search: MailSearch; known: KnownMail } | null }));
   const { boxes, listOf } = mix;
   const listed = mailList(section) ?? "inbox";
   /** Overview or Follow-ups is on screen, and none of the lists. */
@@ -239,13 +454,33 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     const { start, month } = receipts.state;
     return { ...receipts.state, month: applyAdded(month, notes.bills.filter(({ bill }) => bill.source === "manual"), start, monthStart(start, 1), new Date(), recurring.state.status === "ready" ? recurring.state.rows : []) };
   }, [receipts.state, notes.bills, recurring.state]);
-  const { drafts, sent } = useFolderCounts(boxes, true, draftsChanged);
+  const { drafts, sent } = useFolderCounts(boxes, true, draftsChanged, owner);
   // The menu counts the Inbox, so that is always read. Another section is read when it is first opened.
   useEffect(() => {
     for (const each of new Set([inbox, own])) {
       if (!each.started || each.snapshot().status === "failed") void each.load();
     }
   }, [inbox, own]);
+  const lastEpoch = useRef(epoch);
+  useEffect(() => {
+    if (lastEpoch.current === epoch) return;
+    lastEpoch.current = epoch;
+    listOf.stop();
+    results?.stop();
+    for (const each of new Set([inbox, own, results])) {
+      if (!each) continue;
+      if (each.displayOnly || each.snapshot().status === "loading") void each.load();
+      else if (each.snapshot().status === "ready") void each.reload();
+    }
+  }, [epoch, inbox, own, listOf, results]);
+  useLayoutEffect(() => {
+    if (!owner) return;
+    const prefix = `${MAIL_OVERVIEW_CACHE_PREFIX}${owner}_inbox_`;
+    return CacheService.getInstance().subscribe((event) => {
+      const keys = event.type === "set" ? [event.key] : event.type === "invalidate" ? event.keys : [];
+      for (const key of keys) if (key.startsWith(prefix)) listOf.hydrateFromCacheKey(key);
+    });
+  }, [owner, listOf]);
   const drafted = useRef(draftsChanged);
   useEffect(() => {
     if (drafted.current === draftsChanged) return;
@@ -281,10 +516,17 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   // Mail remembers that a label was open, but only the address says which.
   const lost = section === "label" && !labelAt;
   useEffect(() => { if (lost) onSection?.("inbox"); }, [lost, onSection]);
+  const reconcile = useCallback((action: MailInboxAction, { done, failed, why }: ChangeOutcome) => {
+    if (!owner || owner !== snapshotValidatedAuthSessionOwner()?.userId || !isVaultUnlockGenerationCurrent(unlockGen)) return;
+    if (!done.length && why !== "unknown") return;
+    invalidateMailReads();
+    if (done.length) reconcileCachedSectionsAfterAction(owner, action, done);
+    if (why === "unknown") reconcileCachedSectionsAfterAction(owner, null, failed);
+  }, [owner, unlockGen]);
   const bulk = useMailBulk(changes, ({ why, failed }) => {
     if (why === "permission") setBlocked(failed[0]?.box ?? null);
     void list.reload();
-  });
+  }, reconcile);
   // Gmail's limit is for everything asked of a mailbox, so nothing looks for new mail while many change.
   const { running: changingMany } = bulk;
 
@@ -296,10 +538,10 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
       if (changingMany) return;
       for (const each of new Set([inbox, own])) {
         const { checkedAt } = each.snapshot();
-        if (checkedAt && Date.now() - checkedAt >= FRESH_MS) void each.check();
+        if ((each.displayOnly && !each.started) || (checkedAt && Date.now() - checkedAt >= FRESH_MS)) void each.check();
       }
     };
-    const online = () => { if (list.snapshot().status === "offline") void list.load(); };
+    const online = () => { if (list.displayOnly || list.snapshot().status === "offline") void list.load(); };
     look();
     const timer = window.setInterval(look, 60_000);
     window.addEventListener("focus", look);
@@ -344,7 +586,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const gone = pages.reduce((sum, read) => sum + read.length - visible(read).length, 0);
   const total = state.total === null ? null : Math.max(0, state.total - gone);
   // What was read or archived here counts before Gmail is asked again.
-  const unreadNow = (counted: number | null | undefined, account?: string) => (counted == null ? null : Math.max(0, inboxState.pages.flat().reduce((sum, item) =>
+  const unreadNow = (counted: number | null | undefined, account?: string) => (inbox.displayOnly || counted == null ? null : Math.max(0, inboxState.pages.flat().reduce((sum, item) =>
     (account && item.box.account !== account ? sum : sum + Number(Boolean(changes.view(item)?.unread)) - Number(item.unread)), counted)));
   const unread = unreadNow(inboxState.unreadTotal);
   // Only the mailboxes listed are counted here. The others keep the number they had when they were.
@@ -352,7 +594,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const unreadIn: Record<string, number | null | undefined> = { ...known };
   for (const { account } of boxes) unreadIn[account] = unreadNow(inboxState.unreadIn[account], account) ?? known[account];
   if (grantsOf(given) !== grantsOf(boxes)) {
-    setMix({ boxes: given, listOf: listsOf(given, read, listOf.known()), found: search && results && { search, known: results.read() } });
+    setMix({ boxes: given, listOf: listsOf(given, read, listOf.known(), owner, changes, unlockGen), found: search && results && { search, known: results.read() } });
     setKnown(unreadIn);
     setOpened(null);
     setChosen(null);
@@ -360,14 +602,16 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     setBlocked(null);
   }
   // A group change reaches the whole conversation, so a draft among the results would take its emails along.
-  const pickable = rows.filter((item) => !item.draft);
+  const pickable = list.displayOnly ? [] : rows.filter((item) => !item.draft);
   const pickedHere = chosen ? pickable.filter((item) => chosen.sources.has(item.source)) : [];
   const picked: Choice[] = [...pickedHere, ...chosen?.beyond ?? []];
 
   const change = useCallback((action: MailInboxAction, items: readonly ChangeTarget[], quiet = false) => {
-    if (!items.length) return;
+    if (!items.length || list.displayOnly || !isVaultSessionEpochCurrent(epoch) || revision !== snapshotMailRevision()) return;
     let id: string | undefined;
     const report = (made: MailInboxAction, outcome: ChangeOutcome) => {
+      reconcile(made, outcome);
+      if (!isVaultUnlockGenerationCurrent(unlockGen) || revision !== snapshotMailRevision()) return;
       if (!outcome.why) return;
       if (outcome.why === "permission") {
         // The notice in the list says why and holds the one button that fixes it.
@@ -384,9 +628,10 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     // In Starred the row leaves with its star. Everywhere else the star itself shows what changed.
     const said = quiet ? null : action === "unstar" && starred ? "Star removed" : changeCopy(action, items.length);
     if (said) id = undoNotice(said, () => {
+      if (!isVaultUnlockGenerationCurrent(unlockGen) || revision !== snapshotMailRevision()) return;
       void changes.undo(action, items, run).then((outcome) => report(undoOf[action], outcome));
     });
-  }, [changes, list, starred]);
+  }, [changes, list, reconcile, epoch, unlockGen, revision, starred]);
 
   const snooze = useCallback((row: InboxItem, until: Date | null) => {
     if (!onSnooze) return;
@@ -432,7 +677,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   // A new message ends a snooze early, so its Task must not remind the owner later as well.
   const woken = useRef(new Set<string>());
   useEffect(() => {
-    if (!inside || !onSnooze) return;
+    if (!inside || !onSnooze || list.displayOnly) return;
     for (const item of pages[page] ?? []) {
       const held = saved.get(snoozeKey(item));
       if (!held || held.item.source === inboxSource(item) || held.until <= now || woken.current.has(held.item.source)) continue;
@@ -440,7 +685,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
       setSnoozedHere((old) => (old.get(snoozeKey(item)) ? old : new Map(old).set(snoozeKey(item), null)));
       void onSnooze(held.item, null, sessionGuard()).catch(() => undefined);
     }
-  }, [inside, onSnooze, pages, page, saved, now]);
+  }, [inside, list, onSnooze, pages, page, saved, now]);
 
   // Where the list was, so closing an email returns to the same place and row.
   const place = useRef({ section, top: 0 });
@@ -469,12 +714,13 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     if (document.activeElement === document.body) back()?.focus({ preventScroll: true });
   });
   const open = useCallback((item: InboxItem) => {
+    if (list.displayOnly) return;
     // A search finds drafts too. They open in One like the ones in Drafts.
     if (item.draft || kind === "draft") return write(item);
     place.current = { section, top: getAppScrollRoot()?.scrollTop ?? 0 };
     setOpened(item);
     if (item.unread && !blocked) change("mark_read", [item], true);
-  }, [kind, write, section, blocked, change]);
+  }, [list, kind, write, section, blocked, change]);
   const close = useCallback(() => setOpened(null), []);
   const last = useRef<InboxItem | null>(null);
   useLayoutEffect(() => {
@@ -493,7 +739,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     return undefined;
   }, [opened, section]);
 
-  const { of: invitationOf, act: onInvitation } = useMailInvitations(kind === "mail" && !elsewhere ? rows : NO_ROWS);
+  const { of: invitationOf, act: onInvitation } = useMailInvitations(!list.displayOnly && kind === "mail" && !elsewhere ? rows : NO_ROWS);
   const on = useMemo<MailRowHandlers>(() => ({
     onInvitation: (item, wants) => void onInvitation(item, wants),
     onOpen: open,
@@ -562,12 +808,12 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     setChecking(true);
     if (list !== inbox) void inbox.check();
     if (section === "receipts" && !search) void receipts.read();
-    if (!await list.reload()) toast.error("Couldn’t check for new mail. Try again.");
+    if (!await list.reload() && !list.displayOnly) toast.error("Couldn’t check for new mail. Try again.");
     setNow(new Date());
     setChecking(false);
   };
   const act = (action: MailInboxAction, items: readonly Choice[]) => {
-    if (!chosen) return;
+    if (!chosen || list.displayOnly) return;
     if (chosen?.beyond.length) return setAsking({ action, items, many: true });
     if (action === "trash" && items.length >= ASK_BEFORE_DELETING) return setAsking({ action, items, many: false });
     change(action, items);
@@ -658,7 +904,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         <MailControls value={search ? null : listed} onChange={goTo} counts={{ inbox: unread, drafts, sent, receipts: menu.receipts }}
           labels={{ list: menu.labels, open: label?.name ?? null, onOpen: openLabel }} onMenu={menu.open}
           unreadIn={section === "inbox" && !search ? unreadIn : undefined}
-          snoozed={{ count: snoozed.length, onOpen: () => setShowSnoozed(true) }}
+          snoozed={list.displayOnly ? undefined : { count: snoozed.length, onOpen: () => setShowSnoozed(true) }}
           compact={{ on: view === "compact", onChange: (on) => setView(on ? "compact" : "expanded") }}
           hidden={{ on: hidePreviews, onChange: setHidePreviews }}
           compose={<MailComposeButton boxes={boxes} onCompose={onCompose} className={styles.compose} />}
@@ -712,7 +958,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           </button>
         ) : null}
         <div className={styles.card}>
-          {state.status === "loading" ? <MailMessageListSkeleton message={search ? "Searching your mail" : copy.loading} view={view} previews={!hidePreviews} /> : null}
+          {state.status === "loading" || (state.status === "ready" && list.displayOnly && !rows.length) ? <MailMessageListSkeleton message={search ? "Searching your mail" : copy.loading} view={view} previews={!hidePreviews} /> : null}
           {state.status === "failed" || state.status === "offline" ? (
             <div role="alert" className={styles.empty}>
               <p>{state.status === "offline" ? "You’re offline. Your mail loads when you’re back." : search ? "Couldn’t search your mail." : copy.failed}</p>
@@ -725,9 +971,9 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
               <button type="button" className={styles.link} onClick={() => openGmailInbox(boxes[0]?.address, label ? `label/${encodeURIComponent(label.name)}` : mailSection(listed)!.gmail)}>Open Gmail</button>
             </div>
           ) : null}
-          {state.status === "ready" ? (rows.length ? (
-            <MailMessageList items={rows} label="Conversations" view={view} now={now} multiple={boxes.length > 1} kind={kind} selected={chosen?.sources ?? null} foundBy={foundBy} previews={!hidePreviews} invitationOf={invitationOf} on={on} />
-          ) : (
+          {rows.length && (state.status === "ready" || list.displayOnly) ? (
+            <MailMessageList items={rows} label="Conversations" view={view} now={now} multiple={boxes.length > 1} kind={kind} selected={chosen?.sources ?? null} foundBy={foundBy} previews={!hidePreviews} invitationOf={invitationOf} on={list.displayOnly ? null : on} />
+          ) : state.status === "ready" && !list.displayOnly ? (
             <div role="status" className={styles.empty}>
               <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? state.unread.length ? "No emails match in the mailboxes that loaded." : spelling ? "No emails match. Checking the spelling…" : "No emails match." : unlisted ? "This label isn’t in the mailboxes shown." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
               {search && isPlainSearch(search) && !state.hasNext && !page ? <p>Search looks for whole words, and not in Spam or Trash.</p> : null}
@@ -739,8 +985,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
               ))}
               {isFiltered(narrowing) && !state.hasNext && !page ? <button type="button" className={styles.link} onClick={() => narrow({})}>Clear filters</button> : null}
             </div>
-          )) : null}
-          {state.filling ? (
+          ) : null}
+          {list.displayOnly ? null : state.filling ? (
             <MailMessageListSkeleton message="Loading more emails" view={view} previews={!hidePreviews} rows={Math.max(0, Math.min(MAIL_PAGE_SIZE, state.total ?? MAIL_PAGE_SIZE) - rows.length)} />
           ) : state.status === "ready" ? (
             <PaginatedListFooter page={page + 1} limit={MAIL_PAGE_SIZE} total={total} hasMore={state.hasNext} pending={state.turning}
@@ -777,6 +1023,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
       <MailBulkQuestion asked={asking} onClose={() => setAsking(null)} onYes={({ action, items, many }) => {
         setAsking(null);
         setChosen(null);
+        if (list.displayOnly) return;
         if (many) bulk.start(action, items);
         else change(action, items);
       }} />

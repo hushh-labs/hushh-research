@@ -2054,31 +2054,46 @@ def test_slow_measurement_checkout_cannot_stall_product_or_build_an_unbounded_qu
     from hushh_mcp.services import product_value_receipts as values
 
     release = threading.Event()
+    all_started = threading.Event()
     started = []
     pending = []
+    waits = []
     submit = values._submit
 
     def track(callback):
         future = submit(callback)
         if future:
             pending.append(future)
+            result = future.result
+
+            def record_wait(timeout=None):
+                waits.append(timeout)
+                return result(timeout=timeout)
+
+            monkeypatch.setattr(future, "result", record_wait)
         return future
 
     def slow_admission(uid):
         started.append(uid)
-        release.wait(5)
+        if len(started) == 4:
+            all_started.set()
+        release.wait(10)  # Cleanup guard even if a regression blocks the caller.
         return {"generation": "late-generation"}
 
     monkeypatch.setattr(values.product_activity, "admission", slow_admission)
     monkeypatch.setattr(values, "_submit", track)
     try:
         for _ in range(4):
-            before = time.monotonic()
             assert values.capture_value_epoch_sync("owner") is None
-            assert time.monotonic() - before < 1
-        before = time.monotonic()
+        assert all_started.wait(3)
+        # Observe the real semaphore: saturation must refuse without waiting.
+        acquire = MagicMock(wraps=values._capacity.acquire)
+        monkeypatch.setattr(values._capacity, "acquire", acquire)
         assert values.capture_value_epoch_sync("capacity-exceeded") is None
-        assert time.monotonic() - before < 0.5
+        acquire.assert_called_once_with(blocking=False)
+        # The fifth caller must neither queue work nor wait for a worker.
+        assert len(pending) == 4 and all(not future.done() for future in pending)
+        assert len(waits) == 4 and all(0 < timeout < 1 for timeout in waits)
         assert started == ["owner"] * 4
     finally:
         release.set()

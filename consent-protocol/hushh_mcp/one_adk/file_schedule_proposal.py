@@ -26,6 +26,8 @@ def propose_file_schedule(
     immediate organization or Google Drive. If unavailable, explain that the
     current runtime cannot prepare the schedule.
     """
+    if not isinstance(repeat, str) or (repeat != "once" and repeat not in _FILE_SCHEDULE_REPEAT):
+        return {"status": "invalid_argument"}
     if monthly_rule is not None and (repeat != "monthly" or monthly_rule != "last_day"):
         return {"status": "invalid_argument"}
     instant = None

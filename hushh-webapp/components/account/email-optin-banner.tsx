@@ -1,23 +1,33 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
-import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useRetainedTabActive } from "@/components/app-ui/retained-tab-activity-context";
+import { Mail } from "@/components/icons";
 import {
-  TOP_CHROME_FALLBACK_TOP_CLASS,
-  useTopChromeClearancePx,
-} from "@/components/app-ui/use-top-chrome-clearance";
-import { Mail, X } from "@/components/icons";
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
+import {
+  isValidatedAuthSessionOwnerCurrent,
+  snapshotValidatedAuthSessionOwner,
+} from "@/lib/auth/session-owner";
+import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
+import { tryClaimOnePermissionPrompt } from "@/lib/notifications/one-permission-prompt-gate";
 import { loadLiveShareEntries } from "@/lib/one-location/live-share-session";
-import { cn } from "@/lib/utils";
 import { useLifecycleEmailPreference } from "./use-lifecycle-email-preference";
 import { useMarketingPreference } from "./use-marketing-preference";
 
 const DISMISS_STORAGE_PREFIX = "one.email_optin_banner.dismissed.v1:";
+const COMPETING_DIALOG_POLL_MS = 500;
 
 function readDismissed(ownerId: string | null): boolean {
   if (!ownerId || typeof window === "undefined") return true;
@@ -33,20 +43,29 @@ function writeDismissed(ownerId: string | null): void {
   try {
     window.localStorage.setItem(`${DISMISS_STORAGE_PREFIX}${ownerId}`, "1");
   } catch {
-    // Mounted state dismissal still applies if storage is unavailable.
+    // Server revision persistence still prevents re-prompting across sessions/devices.
   }
 }
 
+/**
+ * One-time Apple/Muse-style centered email alert permission dialog matching
+ * One's `Allow notifications?` modal (`OneNotificationPermissionDialog`).
+ *
+ * Keeps the Dashboard 100% clean (zero persistent top/bottom banner or header
+ * clutter), shares the single-prompt-per-visit gate with `OneNotificationPermissionDialog`
+ * so prompts never stack, and persists both `Allow` and `Not now` on the server
+ * so the dialog never returns after sign-out or on another device.
+ */
 export function EmailOptInBanner() {
   const pathname = usePathname();
   const tabActive = useRetainedTabActive();
   const { user, userId, loading: authLoading, sessionVerificationRequired } = useAuth();
 
   const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
-  // Offered on the Dashboard only as a true top-center floating overlay outside
-  // the Dashboard page flow (portaled to document.body so it never shifts cards
-  // or gets trapped by retained-tab `contain: layout`).
   const isOfferRoute = tabActive && normalizedPath === ROUTES.ONE_HOME;
+  const isNativeTestHarness =
+    typeof window !== "undefined" && window.__HUSHH_NATIVE_TEST__?.enabled === true;
+
   // Checked again on each navigation, so the offer returns once sharing ends.
   const isSharingLocation = useMemo(
     () => Boolean(normalizedPath && userId && loadLiveShareEntries(userId).length),
@@ -58,41 +77,50 @@ export function EmailOptInBanner() {
     user &&
     userId &&
     !sessionVerificationRequired &&
+    !isNativeTestHarness &&
     isOfferRoute &&
     !isSharingLocation
       ? userId
       : null;
 
-  const [dismissedOwner, setDismissedOwner] = useState<{
-    ownerId: string | null;
-    dismissed: boolean;
-  }>(() => ({ ownerId: activeOwnerId, dismissed: readDismissed(activeOwnerId) }));
+  // A new owner must never inherit the previous submission, error, or dialog state.
+  return activeOwnerId ? (
+    <EmailOffer key={activeOwnerId} activeOwnerId={activeOwnerId} normalizedPath={normalizedPath} />
+  ) : null;
+}
+
+function EmailOffer({
+  activeOwnerId,
+  normalizedPath,
+}: {
+  activeOwnerId: string;
+  normalizedPath: string;
+}) {
+  const [isDismissed, setDismissed] = useState(() => readDismissed(activeOwnerId));
+  const [visitDismissed, setVisitDismissed] = useState(false);
+  const [submittingAction, setSubmittingAction] = useState<"allow" | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const dismissRequestedRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    setDismissedOwner({ ownerId: activeOwnerId, dismissed: readDismissed(activeOwnerId) });
-  }, [activeOwnerId]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-  const isDismissed =
-    !activeOwnerId ||
-    dismissedOwner.ownerId !== activeOwnerId ||
-    dismissedOwner.dismissed;
-
+  // Keep queryOwnerId active while a background Not now PATCH finishes;
+  // visitDismissed closes the dialog immediately without aborting the save.
   const queryOwnerId = isDismissed ? null : activeOwnerId;
   const marketing = useMarketingPreference(queryOwnerId, "account");
   const lifecycle = useLifecycleEmailPreference(queryOwnerId);
 
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-
-  const dismiss = useCallback(() => {
-    writeDismissed(activeOwnerId);
-    setDismissedOwner({ ownerId: activeOwnerId, dismissed: true });
-  }, [activeOwnerId]);
-
-  // Fail closed: only render once both preference reads succeed AND the owner
+  // Fail closed: only offer once both preference reads succeed AND the owner
   // has never made an explicit choice yet (strictly OFF by default).
-  const shouldRender =
+  const shouldOffer =
     !isDismissed &&
+    !visitDismissed &&
     Boolean(queryOwnerId) &&
     !marketing.loading &&
     !lifecycle.loading &&
@@ -104,19 +132,91 @@ export function EmailOptInBanner() {
     !lifecycle.value?.enabled &&
     !lifecycle.value?.deliveryBlocked;
 
-  const topClearancePx = useTopChromeClearancePx(shouldRender, {
-    refreshKey: normalizedPath,
+  const [dialogOpen, setDialogOpen] = useState(false);
+
+  useEffect(() => {
+    if (!shouldOffer) {
+      setDialogOpen(false);
+      return;
+    }
+    const attemptOpen = () => {
+      const result = tryClaimOnePermissionPrompt("email", activeOwnerId, {
+        ownTestId: "one-email-optin-banner",
+      });
+      if (result === "claimed") {
+        setDialogOpen(true);
+      } else {
+        setDialogOpen(false);
+      }
+      return result;
+    };
+
+    const initial = attemptOpen();
+    if (initial !== "blocked_by_dialog") {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      if (attemptOpen() !== "blocked_by_dialog") {
+        window.clearInterval(interval);
+      }
+    }, COMPETING_DIALOG_POLL_MS);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [shouldOffer, activeOwnerId]);
+
+  const busy = submittingAction !== null || marketing.busy || lifecycle.busy;
+
+  const handleNotNow = () => {
+    if (busy || dismissRequestedRef.current) return;
+    dismissRequestedRef.current = true;
+    setSubmitError(null);
+    // Close immediately so a slow or offline network never holds the modal open,
+    // then persist the explicit opt-out (revision 0 -> 1, all tiers false) in the background.
+    setVisitDismissed(true);
+    setDialogOpen(false);
+    const ownerSnapshot = snapshotValidatedAuthSessionOwner();
+    void lifecycle
+      .save(
+        {
+          actionRemindersEnabled: false,
+          nudgesAndGuidesEnabled: false,
+          quietHoursEnabled: false,
+          timeZone: null,
+        },
+        { silent: true, keepAliveAfterUnmount: true },
+      )
+      .then((saved) => {
+        if (
+          saved &&
+          ownerSnapshot &&
+          ownerSnapshot.userId === activeOwnerId &&
+          isValidatedAuthSessionOwnerCurrent(ownerSnapshot)
+        ) {
+          writeDismissed(activeOwnerId);
+          if (mountedRef.current) {
+            setDismissed(true);
+          }
+        }
+      })
+      .catch(() => {
+        // Already closed for this visit; server persistence retries cleanly on a future visit if needed.
+      });
+  };
+
+  useBackLayer(normalizedPath, dialogOpen ? 100 : 0, () => {
+    if (!dialogOpen || busy) return false;
+    handleNotNow();
+    return true;
   });
 
-  if (!shouldRender) {
+  if (!shouldOffer || !dialogOpen) {
     return null;
   }
 
-  const busy = submitting || marketing.busy || lifecycle.busy;
-
   const handleAllowEmails = async () => {
     if (busy) return;
-    setSubmitting(true);
+    setSubmittingAction("allow");
     setSubmitError(null);
     try {
       const saved = await lifecycle.save({
@@ -131,7 +231,9 @@ export function EmailOptInBanner() {
         );
         return;
       }
-      dismiss();
+      writeDismissed(activeOwnerId);
+      setDismissed(true);
+      setDialogOpen(false);
     } catch (error) {
       setSubmitError(
         error instanceof Error && error.message
@@ -139,95 +241,77 @@ export function EmailOptInBanner() {
           : "Could not save your email choice. Try again or update it in Account settings.",
       );
     } finally {
-      setSubmitting(false);
+      setSubmittingAction(null);
     }
   };
 
-  if (typeof document === "undefined") {
-    return null;
-  }
-
-  return createPortal(
-    <div
-      data-testid="one-email-optin-overlay"
-      style={topClearancePx !== null ? { top: `${topClearancePx}px` } : undefined}
-      className={cn(
-        "pointer-events-none fixed inset-x-0 z-[60] flex justify-center px-3",
-        TOP_CHROME_FALLBACK_TOP_CLASS,
-      )}
+  return (
+    <AlertDialog
+      open={dialogOpen}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !busy) {
+          handleNotNow();
+        }
+      }}
     >
-      <aside
-        role="region"
-        aria-label="Email alerts"
+      <AlertDialogContent
+        size="sm"
         data-testid="one-email-optin-banner"
-        className="pointer-events-auto flex w-full max-w-[720px] flex-col items-center animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none"
+        className="w-[calc(100%-2rem)] max-w-[320px] gap-6 rounded-[24px] px-6 pt-7 pb-6 sm:max-w-[320px]"
       >
-        <div className="flex w-full items-start gap-2.5 rounded-2xl border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 py-2 text-[color:var(--app-primary-label)] shadow-[0_12px_32px_-12px_rgba(15,23,42,0.18),0_2px_8px_-1px_rgba(15,23,42,0.06)] backdrop-blur-xl [-webkit-backdrop-filter:blur(18px)_saturate(160%)] dark:shadow-[0_14px_34px_-10px_rgba(0,0,0,0.72),0_2px_8px_rgba(0,0,0,0.45)] sm:items-center sm:gap-3 sm:px-3.5">
-          <span
+        <AlertDialogHeader className="gap-2 text-center sm:place-items-center sm:text-center">
+          <div
             aria-hidden="true"
-            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)] sm:mt-0"
+            className="mx-auto mb-2 flex size-11 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]"
           >
-            <Mail className="size-4" aria-hidden="true" />
-          </span>
-          <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-            {/* Use <p> instead of <h2> so @layer base h2 title2 locks in globals.css never blow up font size. */}
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-semibold leading-[18px] tracking-[-0.01em] text-[color:var(--app-primary-label)] sm:truncate sm:whitespace-nowrap">
-                Never miss urgent requests or expiring shares
-              </p>
-              <p className="mt-0.5 text-[12px] leading-[16px] text-[color:var(--app-secondary-label)] sm:truncate sm:whitespace-nowrap">
-                <span className="hidden sm:inline">
-                  Get instant email alerts for pending requests &amp; invites — turn off anytime.
-                </span>
-                <span className="sm:hidden">
-                  Email alerts for requests &amp; invites — turn off anytime.
-                </span>
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className="mr-0.5 hidden h-5 w-px shrink-0 bg-[color:var(--app-glass-border)] sm:inline-block"
-              />
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleAllowEmails()}
-                aria-label="Turn on email alerts"
-                className="relative inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 text-[12px] font-semibold leading-none text-[color:var(--app-accent)] transition-colors before:absolute before:-inset-x-1 before:-inset-y-1.5 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_20%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60"
-              >
-                {busy ? "Saving…" : "Turn on"}
-              </button>
-              <Link
-                href="/one/profile/account#email-updates"
-                onClick={dismiss}
-                className="relative inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-2.5 text-[12px] font-medium text-[color:var(--app-secondary-label)] transition-colors before:absolute before:inset-x-0 before:-inset-y-1.5 hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                Options
-              </Link>
-            </div>
+            <Mail className="size-5" aria-hidden="true" />
           </div>
-          <button
-            type="button"
-            onClick={dismiss}
-            disabled={busy}
-            aria-label="Dismiss email alerts prompt"
-            className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors before:absolute before:-inset-2 hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60"
-          >
-            <X className="size-3.5" aria-hidden="true" />
-          </button>
-        </div>
+          <AlertDialogTitle className="text-center tracking-[-0.5px] text-[color:var(--app-primary-label)]">
+            Allow email alerts?
+          </AlertDialogTitle>
+          <AlertDialogDescription className="text-center text-[14px] leading-[1.35] text-[color:var(--app-secondary-label)]">
+            Get alerted for urgent requests and expiring shares. You can change this anytime in
+            Settings.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
 
         {submitError || lifecycle.error || marketing.error ? (
           <p
             role="alert"
-            className="mt-1.5 max-w-xs rounded-full border border-destructive/25 bg-[color:var(--app-glass-surface)] px-3 py-1 text-center text-[12px] font-medium text-destructive shadow-sm backdrop-blur-md"
+            className="-mt-2 text-center text-[12px] font-medium text-destructive"
           >
             {submitError ?? lifecycle.error ?? marketing.error}
           </p>
         ) : null}
-      </aside>
-    </div>,
-    document.body,
+
+        <AlertDialogFooter className="grid grid-cols-2 gap-3 sm:grid sm:grid-cols-2">
+          <AlertDialogCancel
+            variant="secondary"
+            size="action"
+            disabled={busy}
+            className="mt-0 w-full text-[14px] font-semibold"
+            onClick={(event) => {
+              event.preventDefault();
+              handleNotNow();
+            }}
+          >
+            Not now
+          </AlertDialogCancel>
+          <AlertDialogAction
+            variant="default"
+            size="action"
+            disabled={busy}
+            aria-label="Allow email alerts"
+            className="w-full text-[14px] font-semibold"
+            onClick={(event) => {
+              event.preventDefault();
+              void handleAllowEmails();
+            }}
+          >
+            {submittingAction === "allow" ? "Saving…" : "Allow"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

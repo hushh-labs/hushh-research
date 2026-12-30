@@ -17,7 +17,7 @@
 
 import { type MouseEvent, useEffect, useRef } from "react";
 import { PersonProfileButton } from "@/components/connections/person-profile-button";
-import { Loader2, MapPin, MessageSquareIcon as MessageSquare } from "@/components/icons";
+import { Loader2, MapPin, Siren } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -604,8 +604,8 @@ export function LiveShareStatusCard({
             ) : null}
             {status.audience.smsCount > 0 ? (
               <span className="inline-flex items-center gap-1.5 text-[color:var(--app-destructive)]" data-testid="one-location-sms-count">
-                <MessageSquare aria-hidden="true" className="h-4 w-4 shrink-0" />
-                {status.audience.smsCount} SMS
+                <Siren aria-hidden="true" className="h-4 w-4 shrink-0" />
+                {status.audience.smsCount} Save My Soul {status.audience.smsCount === 1 ? "alert" : "alerts"}
               </span>
             ) : null}
           </div>
@@ -633,6 +633,7 @@ export function LiveShareStatusCard({
           {onShareMore ? (
             <Button
               type="button"
+              size="standard"
               onClick={runChildAction(onShareMore)}
               className={cn(
                 LIVE_SHARE_PRIMARY_ACTION_CLASSNAME,

@@ -12,6 +12,8 @@ import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { useMailBrief } from "@/lib/mail/use-mail-brief";
 import { CacheService } from "@/lib/services/cache-service";
 
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+
 const client = vi.hoisted(() => ({ fetchMailBrief: vi.fn(), fetchMailCompleted: vi.fn() }));
 vi.mock("@/lib/mail/mail-brief-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/mail/mail-brief-client")>()),
@@ -145,9 +147,18 @@ describe("when it reads", () => {
     expect(client.fetchMailCompleted).not.toHaveBeenCalled();
   });
 
-  it("repaints from memory and revalidates only after a minute", async () => {
+  it("repaints from memory and verifies the mailbox before enabling actions", async () => {
     const first = mount();
     await settle();
+    expect(CacheService.getInstance().peek("mail_overview_owner-1_brief_acct-1")?.data).toEqual({
+      brief: {
+        account: "acct-1",
+        attention: [{ id: "att_0", kind: "follow_up", title: "Get the signed document" }],
+        updates: [],
+      },
+      briefAt: T0,
+      completedAt: T0,
+    });
     first.unmount();
     client.fetchMailBrief.mockClear();
     client.fetchMailCompleted.mockClear();
@@ -155,8 +166,10 @@ describe("when it reads", () => {
     vi.setSystemTime(T0 + 30_000);
     const quick = mount();
     expect(quick.result.current.brief.data?.attention).toHaveLength(1); // at once, no spinner
+    expect(quick.result.current.changeHistory).toBeUndefined();
     await settle();
-    expect(client.fetchMailBrief).not.toHaveBeenCalled();
+    expect(client.fetchMailBrief).toHaveBeenCalledTimes(1);
+    client.fetchMailBrief.mockClear();
     quick.unmount();
 
     vi.setSystemTime(T0 + 2 * MINUTE);
@@ -317,4 +330,18 @@ it("binds an explicit lookback to the mailbox returned by the verified read when
   expect(client.fetchMailBrief).toHaveBeenLastCalledWith(expect.objectContaining({
     expectedAccount: "acct-1", historyDays: 30,
   }));
+});
+
+it("replaces an interrupted read after renewal without accepting the old answer", async () => {
+  let finish!: (brief: MailBrief) => void;
+  client.fetchMailBrief.mockReturnValueOnce(new Promise<MailBrief>((resolve) => { finish = resolve; }));
+  const { result, rerender } = mount();
+  await settle();
+  act(() => advanceVaultSessionEpoch({ renewal: true }));
+  rerender({ token: "renewed" });
+  await settle();
+  expect(client.fetchMailBrief).toHaveBeenLastCalledWith(expect.objectContaining({ vaultOwnerToken: "renewed" }));
+  await act(async () => finish(briefOf("acct-1", ["old"])));
+  expect(result.current.brief.data?.attention[0]?.title).toBe("Get the signed document");
+  expect(result.current.brief.refreshing).toBe(false);
 });

@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
+import { AdviserDisplay, useAdviserScope } from "@/components/ria/adviser-display";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -242,18 +244,27 @@ function requestTemplateLabel(template: RiaRequestScopeTemplate) {
   return value;
 }
 
-export function RiaClientWorkspace({
-  clientId,
-  initialTab = "overview",
-  forceTestProfile = false,
-}: {
+type WorkspaceProps = {
   clientId: string;
   initialTab?: WorkspaceTab;
   forceTestProfile?: boolean;
-}) {
+};
+
+export function RiaClientWorkspace(props: WorkspaceProps) {
+  const scope = useAdviserScope();
+  return <ClientWorkspace key={`${scope}:${props.clientId}:${!!props.forceTestProfile}`} {...props} />;
+}
+
+function ClientWorkspace({
+  clientId,
+  initialTab = "overview",
+  forceTestProfile = false,
+}: WorkspaceProps) {
   const router = useRouter();
   const {
     user,
+    userId,
+    denied,
     riaCapability,
     personaLoading,
     isTestProfile,
@@ -267,6 +278,16 @@ export function RiaClientWorkspace({
     clientId,
     forceTestProfile,
   });
+
+  const rows = useMemo(() => {
+    if (denied || iamUnavailable || (!personaLoading && riaCapability === "setup")) return [];
+    if (!detail || detail.investor_user_id !== clientId || personaLoading) return null;
+    return [{
+      title: detail.investor_display_name || "Investor",
+      subtitle: detail.investor_email || detail.investor_secondary_label || detail.investor_headline,
+    }];
+  }, [clientId, denied, detail, iamUnavailable, personaLoading, riaCapability]);
+  const display = useSealedDisplay(userId, clientId && !isTestProfile ? `adviser-client:${clientId}` : null, rows);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
   const [requestingAccess, setRequestingAccess] = useState(false);
@@ -466,7 +487,15 @@ export function RiaClientWorkspace({
       requestingAccess,
     ]
   );
-  usePublishVoiceSurfaceMetadata(voiceSurfaceMetadata);
+  usePublishVoiceSurfaceMetadata(detail && !denied && !personaLoading ? voiceSurfaceMetadata : null);
+
+  if (!rows && display?.length) {
+    return (
+      <RiaPageShell width="expanded" eyebrow="Client" title="Investor workspace">
+        <AdviserDisplay rows={display} />
+      </RiaPageShell>
+    );
+  }
 
   if (personaLoading) {
     return null;

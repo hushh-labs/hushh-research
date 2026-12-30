@@ -94,6 +94,7 @@ export function findStarterCircle(
     const systemKind = circle.systemKind || (circle.isSystem ? "sms" : null);
     if (starter.id === "sms") return systemKind === "sms";
     if (systemKind) return false;
+    if (starter.kind !== "other" && circle.kind === starter.kind) return true;
     const name = circle.name.trim().toLowerCase();
     return (
       circle.kind === starter.kind &&

@@ -71,6 +71,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { TodoScheduledRunDetail, TodoTaskDetail } from "./todo-task-detail";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
+import { accessEnded, planningDisplay } from "@/lib/goals/planning-display";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 
 import {
@@ -170,8 +171,12 @@ function OwnerTodoListPage({
   const requestedGoalRaw = useSearchParams()?.get("goal") ?? null;
   const requestedGoal = readGoalLinkId(requestedGoalRaw);
   const goalScoped = requestedGoalRaw !== null;
-  const [scopeGoal, setScopeGoal] = useState<Goal | null>(null);
-  const [loadedGoals, setLoadedGoals] = useState<Goal[]>([]);
+  const display = useMemo(() => userId ? planningDisplay(userId, "tasks") : null, [userId]);
+  const [previous] = useState(() => isVaultUnlocked && vaultKey && vaultOwnerToken
+    ? display?.peek() ?? null : null);
+  const [scopeGoal, setScopeGoal] = useState<Goal | null>(() =>
+    previous?.goals.find(goal => goal.id === requestedGoal) ?? null);
+  const [loadedGoals, setLoadedGoals] = useState<Goal[]>(() => previous?.goals ?? []);
   const [query, setQuery] = useState("");
   const [quickTitle, setQuickTitle] = useState("");
   const [editorId, setEditorId] = useState<string | null>(null);
@@ -184,14 +189,15 @@ function OwnerTodoListPage({
   const [taskDraft, setTaskDraft] = useState(emptyTaskDraft);
   const taskDraftRef = useRef(taskDraft), taskDraftRevision = useRef(0);
   const [sourcesOpen, setSourcesOpen] = useState(false);
-  const [tasks, setTasks] = useState<TodoItem[]>([]);
+  const [tasks, setTasks] = useState<TodoItem[]>(() => previous?.tasks ?? []);
   const [selected, setSelected] = useState<readonly TaskCapability[]>([]);
   const [choicesLoaded, setChoicesLoaded] = useState(false);
   const [detail, setDetail] = useState<TodoItem | null>(null);
   const [scheduleDetailId, setScheduleDetailId] = useState<string | null>(null);
   const [linkedOccurrenceId, setLinkedOccurrenceId] = useState<string | null>(null);
   const [itemsLoading, setItemsLoading] = useState(false);
-  const [itemsLoaded, setItemsLoaded] = useState(false);
+  // Which owner, unlock and goal the live lists on screen belong to.
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
   const [itemsLoadError, setItemsLoadError] = useState(false);
   const itemsLoadRevision = useRef(0);
   const [savingTaskIds, setSavingTaskIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -217,6 +223,11 @@ function OwnerTodoListPage({
   const writeReady = Boolean(
     userId && isVaultUnlocked && vaultKey && vaultOwnerToken,
   );
+  // A background reload keeps the live lists, so changes stay possible while it runs.
+  const itemsScope = `${userId ?? ""}:${epoch}:${requestedGoal ?? ""}`;
+  const itemsLoaded = loadedScope === itemsScope;
+  const confirmed = writeReady && itemsLoaded && !itemsLoadError;
+  const waitingForFirstCopy = writeReady && (!itemsLoaded || itemsLoading) && !previous && !choicesLoaded;
   const coldPrivateAllowed = Boolean(userId && !writeReady && !explicitlyLocked);
   const [coldPodState, setColdPodState] = useState<{
     isPrivatePod: boolean;
@@ -332,13 +343,12 @@ function OwnerTodoListPage({
     if (!userId || !isVaultUnlocked || !vaultKey || !vaultOwnerToken) {
       setTasks([]);
       setItemsLoading(false);
-      setItemsLoaded(false);
+      setLoadedScope(null);
       setItemsLoadError(false);
       return;
     }
     const startedAt = performance.now();
     setItemsLoading(true);
-    setItemsLoaded(false);
     setItemsLoadError(false);
     try {
       const credentials = { userId, vaultKey, vaultOwnerToken };
@@ -348,48 +358,63 @@ function OwnerTodoListPage({
           ? GoalsPkmService.loadWorkspace(credentials)
           : GoalsPkmService.loadWorkspace(credentials).catch(() => null),
       ]);
-      if (revision !== itemsLoadRevision.current) return;
+      if (revision !== itemsLoadRevision.current || !isVaultSessionEpochCurrent(epoch)) return;
       setTasks(state.tasks);
-      setLoadedGoals(goalWorkspace?.goals.filter(goal => goal.status !== "deleted") ?? []);
+      const goals = goalWorkspace?.goals.filter(goal => goal.status !== "deleted") ?? [];
+      setLoadedGoals(goals);
       setScopeGoal(goalWorkspace?.goals.find(goal => goal.id === requestedGoal && goal.status !== "deleted") ?? null);
       setSelected(state.selectedCapabilities ?? taskCapabilitySchema.options);
       setChoicesLoaded(true);
       trackRouteReadinessCompleted({
         routeId: "one_todos",
         result: "success",
-        renderPath: "cold_loader",
+        renderPath: previous ? "background_refresh" : "cold_loader",
         cacheTier: "secure_device",
         resourceClass: "pkm_projection",
         durationMs: Math.max(0, performance.now() - startedAt),
-        blockingLoaderShown: true,
-        staleRendered: false,
+        blockingLoaderShown: !previous,
+        staleRendered: !!previous,
       });
-    } catch {
-      if (revision !== itemsLoadRevision.current) return;
+    } catch (cause) {
+      if (revision !== itemsLoadRevision.current || !isVaultSessionEpochCurrent(epoch)) return;
+      if (accessEnded(cause)) {
+        display?.forget();
+        setTasks([]);
+        setLoadedGoals([]);
+        setScopeGoal(null);
+        setSelected([]);
+        setChoicesLoaded(false);
+      }
       setItemsLoadError(true);
       trackRouteReadinessCompleted({
         routeId: "one_todos",
         result: "error",
-        renderPath: "cold_loader",
+        renderPath: previous ? "background_refresh" : "cold_loader",
         cacheTier: "secure_device",
         resourceClass: "pkm_projection",
         durationMs: Math.max(0, performance.now() - startedAt),
-        blockingLoaderShown: true,
-        staleRendered: false,
+        blockingLoaderShown: !previous,
+        staleRendered: !!previous,
       });
       morphyToast.error("Your list couldn’t load. Try refreshing the page.");
     } finally {
       if (revision === itemsLoadRevision.current) {
-        setItemsLoaded(true);
+        setLoadedScope(itemsScope);
         setItemsLoading(false);
       }
     }
-  }, [isVaultUnlocked, userId, vaultKey, vaultOwnerToken, requestedGoal]);
+  }, [isVaultUnlocked, userId, vaultKey, vaultOwnerToken, requestedGoal, display, epoch, itemsScope, previous]);
 
   useEffect(() => {
     void loadItems();
     return () => { itemsLoadRevision.current += 1; };
   }, [loadItems]);
+
+  useEffect(() => {
+    if (confirmed && !isSaving && isVaultSessionEpochCurrent(epoch)) {
+      display?.publish({ goals: loadedGoals, tasks });
+    }
+  }, [confirmed, display, epoch, isSaving, loadedGoals, tasks]);
 
   const activeGoal = writeReady ? (scopeGoal?.id === requestedGoal ? scopeGoal : null) : coldPodState.goals.find(goal => goal.id === requestedGoal && goal.status !== "deleted") ?? null;
   const goalByTaskId = useMemo(() => {
@@ -408,8 +433,16 @@ function OwnerTodoListPage({
   const searchMatches = useCallback((task: TodoItem) => task.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()), [query]);
   const effectiveTasks = useMemo(() => (writeReady ? tasks : coldProjectedActive ? coldPodState.tasks : []).filter(scopeMatches),
     [writeReady, tasks, coldProjectedActive, coldPodState.tasks, scopeMatches]);
-  const displayPending = useMemo(() => (writeReady ? (goalScoped ? openTodoItems(tasks).sort(taskSort) : pending) : coldProjectedActive ? openTodoItems(coldPodState.tasks).sort(taskSort) : [])
-    .filter(scopeMatches).filter(searchMatches), [writeReady, pending, tasks, goalScoped, coldProjectedActive, coldPodState.tasks, scopeMatches, searchMatches]);
+  const displayPending = useMemo(() => {
+    // The live projection stays off until the owner’s source choices are known.
+    // Only saved manual rows can be shown unscoped without rechecking providers.
+    const rows = !writeReady
+      ? coldProjectedActive ? openTodoItems(coldPodState.tasks).sort(taskSort) : []
+      : goalScoped ? openTodoItems(tasks).sort(taskSort)
+        : choicesLoaded ? pending
+          : openTodoItems(tasks).filter(task => task.type === "manual").sort(taskSort);
+    return rows.filter(scopeMatches).filter(searchMatches);
+  }, [writeReady, choicesLoaded, pending, tasks, goalScoped, coldProjectedActive, coldPodState.tasks, scopeMatches, searchMatches]);
   const completed = useMemo(() => completedTodoItems(effectiveTasks).filter(searchMatches), [effectiveTasks, searchMatches]);
   const today = localDateKey(new Date());
   const doneToday = completed.filter((task) => task.date === today).length;
@@ -441,7 +474,7 @@ function OwnerTodoListPage({
   };
 
   const saveTask = async (input: EditableTodoFields) => {
-    if (!isCurrent() || !writeReady || !userId || !vaultKey || !vaultOwnerToken || createPending.current) return false;
+    if (!isCurrent() || !confirmed || !userId || !vaultKey || !vaultOwnerToken || createPending.current) return false;
     const invalid = todoDueDateError(input.date, input.time);
     if (invalid) { morphyToast.error(invalid); return false; }
     createPending.current = true;
@@ -473,7 +506,7 @@ function OwnerTodoListPage({
 
   const saveGoalStep = async (title: string) => {
     const trimmed = title.trim();
-    if (!trimmed || !activeGoal || !isCurrent() || !writeReady || !userId || !vaultKey || !vaultOwnerToken || createPending.current) return false;
+    if (!trimmed || !activeGoal || !isCurrent() || !confirmed || !userId || !vaultKey || !vaultOwnerToken || createPending.current) return false;
     createPending.current = true;
     setCreatingTask(true);
     const operation = GoalsPkmService.savePlan({
@@ -514,7 +547,7 @@ function OwnerTodoListPage({
   };
 
   const toggleTask = async (task: TodoItem, complete: boolean) => {
-    if (!writeReady || !userId || !vaultKey || !vaultOwnerToken) return;
+    if (!isCurrent() || !confirmed || !userId || !vaultKey || !vaultOwnerToken) return;
     const token = beginTaskWrite(task.id);
     if (!token) return;
     const nextStatus: "pending" | "done" = complete ? "done" : "pending";
@@ -556,7 +589,7 @@ function OwnerTodoListPage({
   };
 
   const renameTask = async (task: TodoItem, title: string) => {
-    if (!writeReady || !userId || !vaultKey || !vaultOwnerToken || !title.trim()) return false;
+    if (!isCurrent() || !confirmed || !userId || !vaultKey || !vaultOwnerToken || !title.trim()) return false;
     const token = beginTaskWrite(task.id);
     if (!token) return false;
     const operation = TodoListPkmService.update({ userId, vaultKey, vaultOwnerToken, taskId: task.id, update: { title: title.trim() }, expectedRevision: task.revision,
@@ -572,7 +605,7 @@ function OwnerTodoListPage({
   };
 
   const deleteTask = async (task: TodoItem) => {
-    if (!writeReady || !userId || !vaultKey || !vaultOwnerToken) return;
+    if (!isCurrent() || !confirmed || !userId || !vaultKey || !vaultOwnerToken) return;
     const token = beginTaskWrite(task.id);
     if (!token) return;
     const tombstone: TodoItem = {
@@ -641,7 +674,7 @@ function OwnerTodoListPage({
         actions={
           <div className="flex max-w-full flex-wrap items-center gap-2">
             {schedulesEnabled && !inlineSchedules ? <ScheduledTasksPanelBody model={schedules} selectedId={selectedSchedule} inTasks /> : null}
-            {!goalScoped && writeReady && userId && vaultKey && vaultOwnerToken ? <TodoTaskSources open={sourcesOpen} onOpenChange={setSourcesOpen} persistence={{ userId, vaultKey, vaultOwnerToken }} selected={selected} coverage={liveTasks.coverage} loading={liveTasks.sourceLoading} disabled={itemsLoading || !itemsLoaded || itemsLoadError || isSaving}
+            {!goalScoped && writeReady && userId && vaultKey && vaultOwnerToken ? <TodoTaskSources open={sourcesOpen} onOpenChange={setSourcesOpen} persistence={{ userId, vaultKey, vaultOwnerToken }} selected={selected} coverage={liveTasks.coverage} loading={liveTasks.sourceLoading} disabled={!itemsLoaded || itemsLoadError || isSaving}
               isCurrent={isCurrent} onChange={setSelected} /> : null}
             {!goalScoped && writeReady && agentLoadError ? (
               <Button
@@ -663,11 +696,11 @@ function OwnerTodoListPage({
                 Retry
               </Button>
             ) : null}
-            {goalScoped ? <Button asChild variant="none" disabled={!activeGoal || !writeReady}>
+            {goalScoped ? <Button asChild variant="none" disabled={!activeGoal || !confirmed}>
               <Link href={activeGoal ? goalHref(activeGoal.id) : ROUTES.ONE_GOALS}>Open goal</Link>
             </Button> : <AddItemButton
               buttonRef={addItemRef}
-              disabled={!writeReady || itemsLoading}
+              disabled={!confirmed}
               onClick={openCreate}
             />}
           </div>
@@ -707,7 +740,7 @@ function OwnerTodoListPage({
           />
         </div>
       ) : null}
-      {writeReady && !itemsLoading && totalToday > 0 ? (
+      {writeReady && !waitingForFirstCopy && totalToday > 0 ? (
         <CaptionText as="p" aria-live="polite" data-profile-role="description" className="mt-3 tabular-nums !text-[color:var(--app-secondary-label)]">
           {doneToday} of {totalToday} done today
         </CaptionText>
@@ -723,7 +756,7 @@ function OwnerTodoListPage({
     >
       <div className="space-y-3">{headerInner}</div>
       <div className="space-y-6 pb-6">
-        {writeReady && itemsLoaded && !itemsLoading && !itemsLoadError && (!goalScoped || activeGoal?.status === "active") ? (
+        {confirmed && (!goalScoped || activeGoal?.status === "active") ? (
           <form
             className="flex items-center gap-2"
             onSubmit={(event) => {
@@ -762,7 +795,7 @@ function OwnerTodoListPage({
               description="Unlock to see and edit your tasks."
             />
           </SurfaceCard>
-        ) : writeReady && (!itemsLoaded || itemsLoading) ? (
+        ) : waitingForFirstCopy ? (
           <div role="status" className="flex items-center gap-2 px-1">
             <RefreshCw
               className="size-4 animate-spin text-muted-foreground motion-reduce:animate-none"
@@ -776,10 +809,10 @@ function OwnerTodoListPage({
             tasks={displayPending}
             goalByTaskId={goalScoped ? undefined : goalByTaskId}
             savingTaskIds={savingTaskIds}
-            readOnly={!writeReady}
+            readOnly={!confirmed}
             onToggle={toggleTask}
             onDelete={requestDelete}
-            onOpen={writeReady ? setDetail : undefined}
+            onOpen={confirmed ? setDetail : undefined}
           />
         ) : itemsLoadError || (!goalScoped && (agentLoadError || calendarReadError || emailReadError || emailReadLoading || liveTasks.sourceError)) || (goalScoped && !activeGoal) || (inlineSchedules && hasScheduledRuns) ? null : (
           <div data-todo-empty-state="true" className="flex max-w-sm items-start gap-3 px-1 py-4 text-left">
@@ -815,7 +848,7 @@ function OwnerTodoListPage({
           </Button>
         ) : null}
 
-        {(writeReady || coldProjectedActive) && !itemsLoading && completed.length > 0 ? (
+        {(writeReady || coldProjectedActive) && !waitingForFirstCopy && completed.length > 0 ? (
           <section aria-labelledby="completed-heading">
             <button
               type="button"
@@ -856,10 +889,10 @@ function OwnerTodoListPage({
                   tasks={completed}
                   goalByTaskId={goalScoped ? undefined : goalByTaskId}
                   savingTaskIds={savingTaskIds}
-                  readOnly={!writeReady}
+                  readOnly={!confirmed}
                   onToggle={toggleTask}
                   onDelete={requestDelete}
-                  onOpen={writeReady ? setDetail : undefined}
+                  onOpen={confirmed ? setDetail : undefined}
                 />
               ) : null}
             </div>
@@ -882,7 +915,7 @@ function OwnerTodoListPage({
         routeId: ROUTES.ONE_TASKS,
         marker: "native-route-one-tasks",
         authState: user ? "authenticated" : "anonymous",
-        dataState: itemsLoading
+        dataState: waitingForFirstCopy
           ? "loading"
           : writeReady || coldProjectedActive || (schedulesEnabled && hasScheduledRuns)
             ? displayPending.length > 0 ||
@@ -895,7 +928,7 @@ function OwnerTodoListPage({
     >
       <AppPageHeaderRegion>{headerInner}</AppPageHeaderRegion>
       <AppPageContentRegion className="space-y-6 pb-6">
-        {writeReady && itemsLoaded && !itemsLoading && !itemsLoadError && (!goalScoped || activeGoal?.status === "active") ? (
+        {confirmed && (!goalScoped || activeGoal?.status === "active") ? (
           <form
             className="flex items-center gap-2"
             onSubmit={(event) => {
@@ -934,7 +967,7 @@ function OwnerTodoListPage({
               description="Unlock to see and edit your tasks."
             />
           </SurfaceCard>
-        ) : writeReady && (!itemsLoaded || itemsLoading) ? (
+        ) : waitingForFirstCopy ? (
           <div role="status" className="flex items-center gap-2 px-1">
             <RefreshCw
               className="size-4 animate-spin text-muted-foreground motion-reduce:animate-none"
@@ -947,10 +980,10 @@ function OwnerTodoListPage({
             workspaceGroups
             tasks={displayPending}
             savingTaskIds={savingTaskIds}
-            readOnly={!writeReady}
+            readOnly={!confirmed}
             onToggle={toggleTask}
             onDelete={requestDelete}
-            onOpen={writeReady ? setDetail : undefined}
+            onOpen={confirmed ? setDetail : undefined}
           />
         ) : itemsLoadError || (!goalScoped && (agentLoadError || calendarReadError || emailReadError || emailReadLoading || liveTasks.sourceError)) || (goalScoped && !activeGoal) || (inlineSchedules && hasScheduledRuns) ? null : (
           <div data-todo-empty-state="true" className="flex max-w-sm items-start gap-3 px-1 py-4 text-left">
@@ -986,7 +1019,7 @@ function OwnerTodoListPage({
           </Button>
         ) : null}
 
-        {(writeReady || coldProjectedActive) && !itemsLoading && completed.length > 0 ? (
+        {(writeReady || coldProjectedActive) && !waitingForFirstCopy && completed.length > 0 ? (
           <section aria-labelledby="completed-heading">
             <button
               type="button"
@@ -1020,10 +1053,10 @@ function OwnerTodoListPage({
                   hideGroupHeaders
                   tasks={completed}
                   savingTaskIds={savingTaskIds}
-                  readOnly={!writeReady}
+                  readOnly={!confirmed}
                   onToggle={toggleTask}
                   onDelete={requestDelete}
-                  onOpen={writeReady ? setDetail : undefined}
+                  onOpen={confirmed ? setDetail : undefined}
                 />
               ) : null}
             </div>
@@ -1109,19 +1142,19 @@ function OwnerTodoListPage({
     </>
   );
   return <NativeTodoWorkspace model={{
-    owner: userId, current: isCurrent, ready: (writeReady || coldProjectedActive) && (!goalScoped || !!activeGoal), canAdd: !goalScoped && writeReady && !itemsLoading,
+    owner: userId, current: isCurrent, ready: (writeReady || coldProjectedActive) && (!goalScoped || !!activeGoal), canAdd: !goalScoped && confirmed,
     editorId, editorCurrent: id => isCurrent() && editorIdRef.current === id,
     draft: taskDraft, readDraft: () => taskDraftRef.current, inputRevision: () => taskDraftRevision.current, changeDraft: changeTaskDraft,
     openEditor: openCreate, closeEditor: closeTaskEditor, openDetail: setDetail,
-    loading: writeReady ? (!itemsLoaded || itemsLoading || ((agentLoading || calendarReadLoading || emailReadLoading || liveTasks.sourceLoading) && displayPending.length === 0)) : false,
+    loading: writeReady ? (waitingForFirstCopy || (!previous && (agentLoading || calendarReadLoading || emailReadLoading || liveTasks.sourceLoading) && displayPending.length === 0)) : false,
     title: goalScoped ? activeGoal?.title ?? "Goal tasks" : "Your tasks",
     search: { query, change: setQuery },
-    pending: displayPending, completed, busy: creatingTask, savingTaskIds, doneToday, totalToday,
+    pending: displayPending, completed, busy: creatingTask || (writeReady && !confirmed), savingTaskIds, doneToday, totalToday,
     webChildOpen: !!webChild || sourcesOpen || (schedulesEnabled && schedules.open),
     openSchedules: schedulesEnabled ? () => schedules.changeOpen(true) : undefined,
     calendarIncomplete: !goalScoped && upcoming.incomplete,
     openGoal: goalScoped && activeGoal ? () => router.push(goalHref(activeGoal.id)) : undefined,
-    openSources: goalScoped ? undefined : () => setSourcesOpen(true), sourcesEnabled: !goalScoped && !itemsLoading && itemsLoaded && !itemsLoadError && !isSaving,
+    openSources: goalScoped ? undefined : () => setSourcesOpen(true), sourcesEnabled: !goalScoped && itemsLoaded && !itemsLoadError && !isSaving,
     errors: [
       ...(itemsLoadError ? [{ label: "Your saved items couldn’t load.", retry: () => { void loadItems(); } }] : []),
       ...(!goalScoped && agentLoadError ? [{ label: "Some agent tasks couldn’t refresh. Your other items are still here.", retry: () => { void Promise.all([agentFeed.retry(), retryKyc()]).catch(() => morphyToast.error("Agent tasks couldn’t refresh. Try again.")); } }] : []),

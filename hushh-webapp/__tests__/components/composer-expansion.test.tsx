@@ -52,6 +52,25 @@ it.each([["wrapping text", "a sentence longer than one line"], ["a line break", 
     expect(expanded()).toBe("false");
   });
 
+it("closes a cleared draft without measuring it and expands the next long paste", () => {
+  let resize: (() => void) | undefined;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() { resize = undefined; }
+  });
+  render(<Composer />);
+  type("a sentence longer than one line");
+  expect(expanded()).toBe("true");
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockClear();
+  type("");
+  act(() => resize?.());
+  expect(expanded()).toBe("false");
+  expect(width).not.toHaveBeenCalled();
+  type("another sentence longer than one line");
+  expect(expanded()).toBe("true");
+});
+
 it("reads the height once per key and never writes a style", () => {
   render(<Composer />);
   type("a");
@@ -139,5 +158,5 @@ it("lays one line and two rows out the same way on every screen width", () => {
   expect(value(")) .one-editor-text", "order")).toEqual(["0"]);
   expect(rules.find(rule => rule.selector === "[data-one-editor]")?.toString()).toContain("flex-wrap: wrap");
   expect(rules.find(rule => rule.selector === "[data-one-editor] .one-editor-text")?.toString()).toContain("order: -1");
-  expect(value('[data-one-editor="idle"]:has(.one-editor-mic) .one-editor-send', "display")).toEqual(["none"]);
+  expect(value('[data-one-editor="idle"]:has(.one-editor-mic) .one-editor-send', "visibility")).toEqual(["hidden"]);
 });

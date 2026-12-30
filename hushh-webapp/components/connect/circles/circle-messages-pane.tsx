@@ -872,7 +872,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           </AlertDialogTitle>
           <AlertDialogDescription>
             {retireRequest?.role === "owner"
-              ? "This removes the circle for everyone. Circle shares will stop. Direct shares stay unchanged."
+              ? "This removes the circle for everyone."
               : "Circle shares with you will stop. Direct shares stay unchanged."}
           </AlertDialogDescription>
         </AlertDialogHeader>

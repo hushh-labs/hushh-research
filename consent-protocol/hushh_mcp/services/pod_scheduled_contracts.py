@@ -33,14 +33,17 @@ class ScheduleRefused(RuntimeError):
         super().__init__(code)
 
 
+INBOX = "agent_email.check_inbox.v1"
 ScheduleRepeat = Literal["once", "daily", "weekly", "monthly"]
+# Recovery can see future inbox rows. Do not widen ScheduleRequest or advertised modes.
+StoredRepeat = ScheduleRepeat | Literal["every_4_hours"]
 MonthlyRule = Literal["last_day"]
 MissedRunPolicy = Literal["skip", "run_latest_once"]
 Weekday = Annotated[int, Field(strict=True, ge=0, le=6)]
 
 
 def validate_weekdays(
-    repeat: ScheduleRepeat, weekdays: list[int] | None, first_run_at: int, zone: ZoneInfo
+    repeat: StoredRepeat, weekdays: list[int] | None, first_run_at: int, zone: ZoneInfo
 ) -> None:
     if weekdays is None:
         return
@@ -50,7 +53,7 @@ def validate_weekdays(
 
 
 def validate_monthly_rule(
-    repeat: ScheduleRepeat, rule: MonthlyRule | None, first_run_at: int, zone: ZoneInfo
+    repeat: StoredRepeat, rule: MonthlyRule | None, first_run_at: int, zone: ZoneInfo
 ) -> None:
     if rule is None:
         return
@@ -187,6 +190,10 @@ def next_run_after(
 ) -> int | None:
     if repeat == "once":
         return None
+    if repeat == "every_4_hours":
+        # Elapsed UTC intervals, strictly after both the previous slot and the cutoff.
+        interval = 4 * 60 * 60
+        return due_at + (max(0, now - due_at) // interval + 1) * interval
     zone = ZoneInfo(timezone)
     local = datetime.fromtimestamp(due_at, UTC).astimezone(zone)
     anchor = datetime.fromtimestamp(anchor_at or due_at, UTC).astimezone(zone)
@@ -254,6 +261,13 @@ class _OccurrenceOverride(BaseModel):
     run_at: int | None = Field(gt=0, le=253402300799)
 
 
+class _PreparedMail(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    claim_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    summary: str = Field(min_length=1, max_length=2000, repr=False)
+    progress: dict = Field(repr=False)
+
+
 class _ScheduleRecord(BaseModel):
     """Validate recovered state before it can select an effect or delivery."""
 
@@ -266,7 +280,7 @@ class _ScheduleRecord(BaseModel):
     capability: str = Field(pattern=r"^agent_[a-z_]+\.[a-z_]+\.v[1-9][0-9]*$")
     terms: dict = Field(repr=False)
     grant: dict = Field(repr=False)
-    repeat: ScheduleRepeat
+    repeat: StoredRepeat
     weekdays: list[Weekday] | None = Field(default=None, min_length=1, max_length=7)
     monthly_rule: MonthlyRule | None = None
     timezone: str = Field(min_length=1, max_length=64)
@@ -291,6 +305,7 @@ class _ScheduleRecord(BaseModel):
         "needs_review",
     ]
     last_run: _RunReceipt | None
+    mail_result: _PreparedMail | None = Field(default=None, repr=False)
     checkpoint: ScheduledCheckpoint | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
@@ -301,6 +316,12 @@ class _ScheduleRecord(BaseModel):
             validate_monthly_rule(self.repeat, self.monthly_rule, self.first_run_at, zone)
         except (OverflowError, OSError):
             raise ValueError("Invalid recovered schedule date") from None
+        if self.mail_result and (
+            self.capability != INBOX
+            or self.checkpoint
+            or len(json.dumps(self.mail_result.progress, allow_nan=False)) >= 16384
+        ):
+            raise ValueError("Invalid mail result")
         if self.checkpoint is not None:
             validate_schedule_checkpoint(self.model_dump(), self.checkpoint)
         scopes = self.grant.get("scopes")
@@ -339,6 +360,10 @@ class _ScheduleRecord(BaseModel):
         if (
             originals != sorted(set(originals))
             or (self.repeat == "once" and has_recurrence_options)
+            or (
+                self.repeat == "every_4_hours"
+                and (self.capability != INBOX or has_recurrence_options)
+            )
             or any(
                 not self.first_run_at <= override.original_run_at < self.authorization_expires_at
                 or (

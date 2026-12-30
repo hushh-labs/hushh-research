@@ -43,9 +43,9 @@ function emit(event: string) {
   embla.listeners.get(event)?.forEach((listener) => listener());
 }
 
-vi.mock("embla-carousel-react", () => ({
+vi.mock("embla-carousel", () => ({
   default: () => {
-    if (embla.api) return [vi.fn(), embla.api];
+    if (embla.api) return embla.api;
     const engine = {
       slideRects: Array.from({ length: SLIDE_COUNT }, () => ({
         width: SLIDE_WIDTH,
@@ -71,6 +71,7 @@ vi.mock("embla-carousel-react", () => ({
       translate: { to: () => undefined },
     };
     embla.api = {
+      destroy: vi.fn(),
       selectedScrollSnap: () => Math.round(-embla.target / SLIDE_WIDTH),
       scrollProgress: () =>
         -embla.offset / ((SLIDE_COUNT - 1) * SLIDE_WIDTH),
@@ -94,7 +95,7 @@ vi.mock("embla-carousel-react", () => ({
         embla.listeners.get(event)?.delete(listener);
       },
     };
-    return [vi.fn(), embla.api];
+    return embla.api;
   },
 }));
 

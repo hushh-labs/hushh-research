@@ -31,7 +31,8 @@ vi.mock("@/lib/finance/finance-financial-resource", () => ({
   KaiFinancialResourceService: { peek: () => null },
   useKaiFinancialResource: () => ({ data: null }),
 }));
-vi.mock("@/lib/finance/finance-market-home-resource", () => ({
+vi.mock("@/lib/finance/finance-market-home-resource", async (original) => ({
+  ...(await original<typeof import("@/lib/finance/finance-market-home-resource")>()),
   KaiMarketHomeResourceService: {
     resolveTrackedSymbols: () => [],
     getBaselineStaleFirst: mocks.baseline,
@@ -80,7 +81,7 @@ beforeEach(() => {
   const cache = CacheService.getInstance();
   cache.clear();
   cache.set(CACHE_KEYS.KAI_MARKET_HOME_BASELINE(mocks.owner, 7), payload, 300_000);
-  cache.set(CACHE_KEYS.KAI_MARKET_HOME(mocks.owner, "default", 7, "default"), payload, 300_000);
+  cache.set(CACHE_KEYS.KAI_MARKET_HOME(mocks.owner, "v7-default", 7, "default"), payload, 300_000);
 });
 
 afterEach(() => {
@@ -101,7 +102,7 @@ describe("Market owner opening refresh", () => {
       if (!options.forceRefresh) return payload;
       // The production resource service publishes its successful refresh here.
       CacheService.getInstance().set(
-        CACHE_KEYS.KAI_MARKET_HOME(mocks.owner!, "default", 7, "default"), updated, 300_000,
+        CACHE_KEYS.KAI_MARKET_HOME(mocks.owner!, "v7-default", 7, "default"), updated, 300_000,
       );
       return updated;
     });

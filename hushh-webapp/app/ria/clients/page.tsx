@@ -3,6 +3,9 @@
 import { ChevronRight, Loader2, UserRound } from "@/components/icons";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
+import { AdviserDisplay, adviserReadDenied, useAdviserScope } from "@/components/ria/adviser-display";
+import { isRiaVerified, riaVerificationStatusOf } from "@/lib/ria/ria-verification";
 
 import {
   buildKaiTestClientAccess,
@@ -74,9 +77,16 @@ function formatStatus(status?: string | null) {
 }
 
 export default function RiaClientsPage() {
+  const { userId } = useAuth();
+  const scope = useAdviserScope();
+  return <Clients key={`${userId}:${scope}`} scope={scope} />;
+}
+
+function Clients({ scope }: { scope: string }) {
   const router = useRouter();
   const { user, userId } = useAuth();
-  const { riaCapability, loading: personaLoading } = usePersonaState();
+  const { riaCapability, loading: personaLoading, riaOnboardingStatus } = usePersonaState();
+  const [denied, setDenied] = useState(false);
   const allowTestProfiles = canShowKaiTestProfile();
   const kaiTestUserId = getKaiTestUserId();
   // Session-only: an advisor lands on their roster, and prospecting is a
@@ -84,28 +94,43 @@ export default function RiaClientsPage() {
   const [view, setView] = useState<ClientsView>("connected");
 
   const clientsResource = useStaleResource<RiaClientListResponse>({
+    requestScope: scope,
     cacheKey: userId
       ? `ria_clients_connected_${userId}`
       : "ria_clients_guest",
     enabled: Boolean(userId && riaCapability !== "setup"),
     load: async () => {
       if (!user || !userId) throw new Error("Sign in to access clients");
-      const idToken = await user.getIdToken();
-      return RiaService.listClients(idToken, {
-        userId,
-        page: 1,
-        limit: 100,
-      });
+      try {
+        const idToken = await user.getIdToken();
+        const list = await RiaService.listClients(idToken, { userId, page: 1, limit: 100 });
+        setDenied(false);
+        return list;
+      } catch (error) {
+        if (adviserReadDenied(error)) setDenied(true);
+        throw error;
+      }
     },
   });
 
   const connectedClients = useMemo(
     () =>
-      (clientsResource.data?.items || []).filter(
+      (denied ? [] : clientsResource.data?.items || []).filter(
         (client) => client.status === "approved",
       ),
-    [clientsResource.data?.items],
+    [clientsResource.data?.items, denied],
   );
+
+  const rows = useMemo(() => {
+    if (denied || (!personaLoading && riaCapability === "setup") ||
+        (riaOnboardingStatus && !isRiaVerified(riaVerificationStatusOf(riaOnboardingStatus)))) return [];
+    if (!clientsResource.data) return null;
+    return connectedClients.map((client) => ({
+      title: client.investor_display_name || "Investor",
+      subtitle: client.investor_email || client.investor_secondary_label,
+    }));
+  }, [clientsResource.data, connectedClients, denied, personaLoading, riaCapability, riaOnboardingStatus]);
+  const display = useSealedDisplay(userId, "adviser-clients", rows);
 
   const injectedTestClient = useMemo<ClientListItem | null>(() => {
     if (!allowTestProfiles || !kaiTestUserId) return null;
@@ -183,7 +208,7 @@ export default function RiaClientsPage() {
     }),
     [clientItems, clientsResource.loading],
   );
-  usePublishVoiceSurfaceMetadata(voiceSurfaceMetadata);
+  usePublishVoiceSurfaceMetadata(clientsResource.data && !denied && !personaLoading ? voiceSurfaceMetadata : null);
 
   // Wired in the generated gateway as execution_target.path: "control" --
   // the segmented Connected/Nearby toggle the person taps directly, not a
@@ -194,6 +219,15 @@ export default function RiaClientsPage() {
     return { status: "succeeded" as const, summary: "Showing nearby clients." };
   });
 
+  if ((!rows || personaLoading) && display && view === "connected" && !denied) {
+    return (
+      <RiaPageShell title="Advisor" titleRole="agent">
+        <SettingsGroup embedded title={RIA_COPY.clients.section.title}>
+          {display.length ? <AdviserDisplay rows={display} /> : RIA_COPY.clients.empty}
+        </SettingsGroup>
+      </RiaPageShell>
+    );
+  }
   if (personaLoading) return null;
   if (riaCapability === "setup") {
     return (

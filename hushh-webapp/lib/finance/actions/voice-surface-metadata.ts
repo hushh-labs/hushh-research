@@ -789,8 +789,23 @@ function composePublishedMetadata(): VoiceSurfaceMetadata | null {
 }
 
 function refreshComposedMetadata() {
-  currentSurfaceMetadata = composePublishedMetadata();
+  const next = composePublishedMetadata();
+  if (JSON.stringify(next) === JSON.stringify(currentSurfaceMetadata)) return;
+  currentSurfaceMetadata = next;
   emitChange();
+}
+
+/** The part of a screen that drew last speaks for it, even with the same words. */
+function reassertVoiceSurface(publisherId: string) {
+  const entry = publisherEntries.get(publisherId);
+  if (!entry) return;
+  const overtaken = [...publisherEntries.values()].some(
+    (other) => other.role === entry.role && other.sequence > entry.sequence,
+  );
+  if (!overtaken) return;
+  publisherSequence += 1;
+  entry.sequence = publisherSequence;
+  refreshComposedMetadata();
 }
 
 function subscribe(listener: () => void) {
@@ -864,6 +879,9 @@ export function usePublishVoiceSurfaceMetadata(
   const publisherIdRef = useRef(
     `voice_surface_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
   );
+  // Most screens build this object while rendering. Compare what it says, not
+  // its identity: a repeat used to wake every reader of the agent state.
+  const content = JSON.stringify(metadata ?? null);
 
   useEffect(() => {
     const publisherId = publisherIdRef.current;
@@ -878,14 +896,18 @@ export function usePublishVoiceSurfaceMetadata(
       options.routeKey ??
       pathname ??
       (typeof window !== "undefined" ? window.location.pathname : null);
-    publishVoiceSurfaceMetadata(publisherId, metadata, {
+    publishVoiceSurfaceMetadata(publisherId, JSON.parse(content) as VoiceSurfaceMetadata | null, {
       role: options.role,
       routeKey,
     });
     return () => {
       clearVoiceSurfaceMetadata(publisherId);
     };
-  }, [metadata, options.role, options.routeKey, pathname, surfaceActive]);
+  }, [content, options.role, options.routeKey, pathname, surfaceActive]);
+
+  useEffect(() => {
+    if (surfaceActive) reassertVoiceSurface(publisherIdRef.current);
+  }, [metadata, surfaceActive]);
 }
 
 export function useVoiceSurfaceControlTracking() {

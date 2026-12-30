@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect } from "react";
+import { memo, useEffect, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 
 import { NativeRouteMarker } from "@/components/app-ui/native-route-marker";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { OneDashboardPage } from "@/components/dashboard/one-dashboard-page";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useCapabilitySetupStates } from "@/lib/onboarding/use-capability-setup-states";
@@ -14,6 +16,22 @@ import { useGoalsActionCount } from "@/lib/goals/use-goals-action-count";
 
 export default function OneHomePage() {
   const router = useRouter();
+  const { user, userId, loading } = useAuth();
+  const session = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, getAuthSessionGeneration);
+  const unlock = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, snapshotVaultUnlockGeneration);
+
+  useEffect(() => {
+    if (!loading && !user) {
+      router.replace(
+        `${ROUTES.LOGIN}?redirect=${encodeURIComponent(ROUTES.ONE_HOME)}`,
+      );
+    }
+  }, [loading, router, user]);
+
+  return <DashboardSession key={`${userId}:${session}:${unlock}`} />;
+}
+
+const DashboardSession = memo(function DashboardSession() {
   const { user, userId, loading, sessionVerificationRequired } = useAuth();
   const messagesUnreadCount = useDirectMessagesUnreadCount(
     loading || sessionVerificationRequired ? null : user,
@@ -27,20 +45,12 @@ export default function OneHomePage() {
   // ("1 action") when already linked.
   const { byId } = useCapabilitySetupStates({ enrichRia: true, enrichOauth: true });
 
-  useEffect(() => {
-    if (!loading && !user) {
-      router.replace(
-        `${ROUTES.LOGIN}?redirect=${encodeURIComponent(ROUTES.ONE_HOME)}`,
-      );
-    }
-  }, [loading, router, user]);
-
-  if (loading || !user || !userId) {
+  if (!user || !userId) {
     return (
       <HushhLoader
-        stage={loading ? "session" : "redirect"}
+        stage={loading || sessionVerificationRequired ? "session" : "redirect"}
         label="Opening One…"
-        holdThroughNavigation={!loading}
+        holdThroughNavigation={!loading && !sessionVerificationRequired}
       />
     );
   }
@@ -55,10 +65,11 @@ export default function OneHomePage() {
       />
       <OneDashboardPage
         capabilityStatusById={byId}
+        readsPaused={loading || sessionVerificationRequired}
         userId={userId}
         messagesUnreadCount={messagesUnreadCount}
         goalsActionCount={goalsActionCount}
       />
     </>
   );
-}
+});

@@ -3168,3 +3168,164 @@ it("keeps consecutive turns on the single canonical Main chat without spawning s
   expect(await screen.findByTestId("agent-history-pinned-one")).toHaveAttribute("aria-current", "page");
   expect(screen.queryByRole("list", { name: "Today conversations" })).toBeNull();
 }, 15_000);
+
+it.each([
+  ["UUID", "14f2552b-73b3-4926-950f-ff0b895a9839"],
+  ["32-hex", "14f2552b73b34926950fff0b895a9839"],
+])("reloads an already-open %s conversation on push tap without losing unsent text, sending a turn, or reacting to another account", async (_shape, threadId) => {
+  const { clearInAppChatSelection, rememberInAppChat } = await import("@/lib/agent/in-app-chat-selection");
+  clearInAppChatSelection();
+  clearAgentChatHistoryCache();
+  rememberInAppChat("owner", threadId);
+
+  let serverMessages = [
+    { id: "m-1", conversation_id: threadId, role: "assistant", content: "Earlier message in thread", created_at: "2030-10-14T10:00:00Z" },
+  ];
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({
+    conversations: [
+      { id: "00000000-0000-4000-8000-000000000001", title: "One", status: "active", message_count: 1, is_main_chat: true },
+      { id: threadId, title: "Secondary thread", status: "active", message_count: 1, is_main_chat: false },
+    ],
+  }));
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async ({ conversationId }) =>
+    Response.json({ conversation_id: conversationId, messages: serverMessages }),
+  );
+  const stream = vi.spyOn(ApiService, "apiFetchStream");
+  const agentReq = vi.spyOn(ApiService, "agentChatRequest");
+
+  workspace();
+  await screen.findByText("Earlier message in thread");
+
+  // Type unsent text into the composer.
+  const composer = screen.getByRole("textbox", { name: "Message One" });
+  fireEvent.change(composer, { target: { value: "Unsent follow-up note" } });
+  expect(composer).toHaveValue("Unsent follow-up note");
+
+  // Server writes a new background message while this conversation is already open.
+  serverMessages = [
+    ...serverMessages,
+    { id: "m-2", conversation_id: threadId, role: "assistant", content: "Fresh reply from push", created_at: "2030-10-14T10:05:00Z" },
+  ];
+
+  // Push for another account must be ignored.
+  const historyCallsBefore = vi.mocked(ApiService.getAgentChatHistory).mock.calls.length;
+  act(() => { requestOpenAgentConversation("other-owner", threadId); });
+  await Promise.resolve();
+  expect(vi.mocked(ApiService.getAgentChatHistory).mock.calls.length).toBe(historyCallsBefore);
+  expect(screen.queryByText("Fresh reply from push")).toBeNull();
+
+  // Push for the current owner reloads the already-open conversation.
+  act(() => { requestOpenAgentConversation("owner", threadId); });
+  await screen.findByText("Fresh reply from push");
+
+  // Unsent text preserved and zero turns sent from the tap (only read-only feedback GET is allowed).
+  expect(screen.getByRole("textbox", { name: "Message One" })).toHaveValue("Unsent follow-up note");
+  expect(stream).not.toHaveBeenCalled();
+  expect(
+    agentReq.mock.calls.filter(
+      ([path, init]) =>
+        (init?.method && init.method.toUpperCase() !== "GET") ||
+        !String(path).startsWith("/api/one/agent-chat/feedback"),
+    ),
+  ).toEqual([]);
+}, 15_000);
+
+it.each([
+  ["UUID", "24f2552b-73b3-4926-950f-ff0b895a9840"],
+  ["32-hex", "24f2552b73b34926950fff0b895a9840"],
+])("opens an older %s conversation after cold start and unlock instead of falling back to Main chat", async (_shape, olderId) => {
+  const { clearInAppChatSelection, rememberInAppChat } = await import("@/lib/agent/in-app-chat-selection");
+  const mainId = "00000000-0000-4000-8000-000000000001";
+  const recentId = "00000000-0000-4000-8000-000000000002";
+  clearInAppChatSelection();
+  clearAgentChatHistoryCache();
+
+  // Page 1 of conversations does NOT include `olderId`.
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({
+    conversations: [
+      { id: mainId, title: "One", status: "active", message_count: 1, is_main_chat: true },
+      { id: recentId, title: "Recent chat", status: "active", message_count: 1, is_main_chat: false },
+    ],
+  }));
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async ({ conversationId }) => {
+    if (conversationId === olderId) {
+      return Response.json({
+        conversation_id: olderId,
+        messages: [{ id: "m-old", conversation_id: olderId, role: "assistant", content: "Reply in older thread", created_at: "2030-10-14T10:05:00Z" }],
+      });
+    }
+    return Response.json({
+      conversation_id: mainId,
+      messages: [{ id: "m-main", conversation_id: mainId, role: "assistant", content: "Main chat message", created_at: "2030-10-14T10:00:00Z" }],
+    });
+  });
+  // Returning user unlock: page-1 history cache is already hydrated/warmed before chat mounts,
+  // a push tap remembered `olderId` (which is not on page 1), and history invalidation forces a refresh.
+  await historyCache.warmAgentChatHistoryCache({
+    userId: "owner",
+    vaultOwnerToken: "test-owner-token",
+    vaultKey: "12".repeat(32),
+  });
+  rememberInAppChat("owner", olderId);
+  const { dispatchAgentChatHistoryInvalidated } = await import("@/lib/agent/agent-chat-history-events");
+  const stream = vi.spyOn(ApiService, "apiFetchStream");
+
+  workspace();
+  // Immediately after mount, cached snapshot must NOT drop olderId for Main chat.
+  expect(screen.queryByText("Main chat message")).toBeNull();
+  // And a forced history refresh (e.g. after background turn settlement / unlock) must still open olderId.
+  act(() => { dispatchAgentChatHistoryInvalidated("owner"); });
+  await screen.findByText("Reply in older thread");
+  expect(screen.queryByText("Main chat message")).toBeNull();
+  expect(stream).not.toHaveBeenCalled();
+}, 15_000);
+
+it("falls back cleanly to Main chat when a cold-start conversation belongs to another account (404)", async () => {
+  const { clearInAppChatSelection, rememberInAppChat, selectedInAppChat } = await import("@/lib/agent/in-app-chat-selection");
+  const mainId = "00000000-0000-4000-8000-000000000001";
+  const foreignId = "34f2552b73b34926950fff0b895a9841";
+  clearInAppChatSelection();
+  clearAgentChatHistoryCache();
+  rememberInAppChat("owner", foreignId);
+
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({
+    conversations: [{ id: mainId, title: "One", status: "active", message_count: 1, is_main_chat: true }],
+  }));
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async ({ conversationId }) => {
+    if (conversationId === foreignId) {
+      return Response.json({ detail: "Conversation not found." }, { status: 404 });
+    }
+    return Response.json({
+      conversation_id: mainId,
+      messages: [{ id: "m-main", conversation_id: mainId, role: "assistant", content: "Safe main chat fallback", created_at: "2030-10-14T10:00:00Z" }],
+    });
+  });
+
+  workspace();
+  await screen.findByText("Safe main chat fallback");
+  expect(selectedInAppChat("owner")).toBeNull();
+
+  // A push tap for another foreign conversation while already on `/` must also be ignored
+  // and clear the foreign selection pointer without leaving the current conversation.
+  const foreignTapId = "44f2552b-73b3-4926-950f-ff0b895a9842";
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async ({ conversationId }) => {
+    if (conversationId === foreignTapId) {
+      return Response.json({ detail: "Conversation not found." }, { status: 404 });
+    }
+    return Response.json({
+      conversation_id: mainId,
+      messages: [{ id: "m-main", conversation_id: mainId, role: "assistant", content: "Safe main chat fallback", created_at: "2030-10-14T10:00:00Z" }],
+    });
+  });
+  act(() => {
+    rememberInAppChat("owner", foreignTapId);
+    requestOpenAgentConversation("owner", foreignTapId);
+  });
+  await waitFor(() => {
+    expect(ApiService.getAgentChatHistory).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: foreignTapId }),
+    );
+    expect(selectedInAppChat("owner")).toBeNull();
+  });
+  expect(screen.getByText("Safe main chat fallback")).toBeInTheDocument();
+}, 15_000);

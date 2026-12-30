@@ -76,7 +76,7 @@ describe("Location setup route contract", () => {
 
     expect(locationPage).toContain('mode !== "setup"');
     expect(locationPage).toContain(
-      'Boolean(auth.userId && (mode === "setup" || vaultOwnerToken))',
+      'Boolean(auth.userId && (mode === "setup" || isVaultUnlocked))',
     );
     expect(locationPage).not.toContain("onLocationReady=");
     expect(locationPage).not.toContain("onRequestLocation=");

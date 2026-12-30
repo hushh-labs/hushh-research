@@ -6,6 +6,7 @@ import { PersonSelectionSurface } from "@/components/connections/person-selectio
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useId,
   useRef,
   useState,
@@ -37,6 +38,11 @@ const HOLD_TO_CONFIRM_MS = 600;
 // Momentum can continue after a removed row leaves the list. The next row must
 // not inherit the tail of the same trackpad gesture.
 let wheelCommitCooldownUntil = 0;
+
+// Captured pointers and pending timers can outlive the tab's turn on screen.
+function canFinishGesture(node: HTMLElement | null) {
+  return node?.isConnected && !node.closest("[data-retained-tab-pane][hidden]");
+}
 
 type Gesture = {
   pointerId: number;
@@ -169,7 +175,7 @@ export const FeedRow = memo(function FeedRow({
         const settled = offset;
         cancel();
         // Another row may have committed while this trackpad gesture settled.
-        if (Math.abs(settled) < SWIPE_COMMIT_PX || Date.now() < wheelCommitCooldownUntil) return;
+        if (Math.abs(settled) < SWIPE_COMMIT_PX || Date.now() < wheelCommitCooldownUntil || !canFinishGesture(node)) return;
         wheelCommitCooldownUntil = Date.now() + 450;
         if (settled * removeSign > 0) void wheelActionsRef.current.remove();
         else wheelActionsRef.current.keep();
@@ -182,6 +188,20 @@ export const FeedRow = memo(function FeedRow({
       cancelWheelRef.current = () => undefined;
     };
   }, [busy, canRemove, removeSign]);
+
+  // A quick return must not revive a swipe that began before the tab switch.
+  useLayoutEffect(() => {
+    if (!swiping) return;
+    const pane = rowRef.current?.closest("[data-retained-tab-pane]");
+    if (!pane) return;
+    const observer = new MutationObserver(() => {
+      if (gestureRef.current) suppressClickRef.current = true;
+      gestureRef.current = null;
+      cancelWheelRef.current();
+    });
+    observer.observe(pane, { attributes: true, attributeFilter: ["hidden"] });
+    return () => observer.disconnect();
+  }, [swiping]);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (!canRemove || busy || event.isPrimary === false) return;
@@ -202,7 +222,7 @@ export const FeedRow = memo(function FeedRow({
     clearHold();
     holdTimerRef.current = setTimeout(() => {
       const gesture = gestureRef.current;
-      if (!gesture || gesture.axis !== "pending") return;
+      if (!gesture || gesture.axis !== "pending" || !canFinishGesture(rowRef.current)) return;
       gesture.held = true;
       suppressClickRef.current = true;
       setConfirmOpen(true);
@@ -236,7 +256,7 @@ export const FeedRow = memo(function FeedRow({
     if (!gesture || gesture.pointerId !== event.pointerId) return;
     const { axis, dx: releasedDx, held } = gesture;
     resetGesture();
-    if (held || axis === "vertical") {
+    if (held || axis === "vertical" || !canFinishGesture(event.currentTarget)) {
       suppressClickRef.current = true;
       return;
     }

@@ -55,7 +55,7 @@ function Fixture() {
     ...props[state],
   };
   return (
-    <div data-app-inline-measure="bottom-chrome" className="flex h-dvh flex-col">
+    <div data-app-inline-container data-app-inline-measure="bottom-chrome" className="flex h-dvh flex-col">
       <header data-testid="fixture-top-bar" className="mx-auto flex h-14 w-full max-w-[var(--app-shell-agent)] items-center gap-3 px-4">
         <span className="flex-1 text-lg font-semibold">Feed</span>
         <span aria-hidden className="size-10 rounded-full bg-[color:var(--app-neutral-fill)]" />

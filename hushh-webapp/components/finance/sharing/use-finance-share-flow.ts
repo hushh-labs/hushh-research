@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { KAI_MARKET_PATH } from "@/lib/navigation/routes";
@@ -161,7 +161,8 @@ export function useFinanceShareFlow({
       ? { tab: params.get("tab") || "portfolio" }
       : undefined,
   );
-  useEffect(() => {
+  // Before paint: an update opens on its own step, never on Contacts first.
+  useLayoutEffect(() => {
     requestGeneration.current++;
     inFlight.current = false;
     focusEditStep.current = false;

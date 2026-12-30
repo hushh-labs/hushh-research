@@ -3,6 +3,7 @@ import { advanceMailKycDisplayVersion } from "@/lib/gmail/mail-kyc-display-versi
 import type { PortfolioData } from "@/lib/cache/cache-context";
 import {
   CacheService,
+  displayCopyPrefix,
   CACHE_KEYS,
   CACHE_TTL,
 } from "@/lib/services/cache-service";
@@ -322,9 +323,7 @@ export class CacheSyncService {
     cache.invalidatePattern(`kai_dashboard_profile_picks_${userId}_`);
     void import("@/lib/finance/finance-market-home-resource")
       .then(({ KaiMarketHomeResourceService }) => {
-        KaiMarketHomeResourceService.invalidateUser(userId, {
-          includeDevice: false,
-        });
+        KaiMarketHomeResourceService.invalidateUser(userId);
       })
       .catch(() => undefined);
     void import("@/lib/finance/finance-market-news-resource")
@@ -737,6 +736,7 @@ export class CacheSyncService {
     cache.invalidate(CACHE_KEYS.RIA_HOME(userId));
     cache.invalidate(CACHE_KEYS.RIA_ROSTER_SUMMARY(userId));
     cache.invalidatePattern(`consent_center_list_${userId}_`);
+    cache.invalidatePattern(displayCopyPrefix(userId) + "adviser-client");
     cache.invalidatePattern(`ria_clients_${userId}_`);
     cache.invalidatePattern(`ria_client_detail_${userId}_`);
     cache.invalidatePattern(`ria_workspace_${userId}_`);
@@ -931,6 +931,7 @@ export class CacheSyncService {
     // fetch dispatched before this clear has its write-back dropped (prevents a
     // stale exists:true from repopulating the persistent tiers after a delete).
     bumpRiaInvalidationEpoch(userId);
+    CacheService.getInstance().invalidatePattern(displayCopyPrefix(userId) + "adviser-");
     void DeviceResourceCacheService.invalidateResourcePrefix(
       userId,
       "ria:",
@@ -1074,8 +1075,8 @@ export class CacheSyncService {
         )
         .catch(() => undefined);
       void import("@/lib/storage/encrypted-owner-ui-cache")
-        .then(({ deleteEncryptedOwnerUiRecords }) =>
-          deleteEncryptedOwnerUiRecords(userId),
+        .then(({ purgeEncryptedOwnerUiRecords }) =>
+          purgeEncryptedOwnerUiRecords(userId),
         )
         .catch(() => undefined);
       return;
@@ -1097,8 +1098,8 @@ export class CacheSyncService {
       )
       .catch(() => undefined);
     void import("@/lib/storage/encrypted-owner-ui-cache")
-      .then(({ deleteEncryptedOwnerUiRecords }) =>
-        deleteEncryptedOwnerUiRecords(),
+      .then(({ purgeEncryptedOwnerUiRecords }) =>
+        purgeEncryptedOwnerUiRecords(),
       )
       .catch(() => undefined);
   }

@@ -2526,9 +2526,12 @@ async def test_reapprove_standing_pkm_read_reopens_lineage_through_real_postgres
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("lookup_unavailable", [False, True])
-async def test_pooled_status_cannot_reapprove_a_revoked_read(pg, monkeypatch, lookup_unavailable):
+async def test_status_and_bootstrap_cannot_reapprove_a_revoked_read(
+    pg, monkeypatch, lookup_unavailable
+):
     from sqlalchemy import create_engine
 
+    from api.routes import db_proxy
     from api.routes.one import personal_agent
     from db.db_client import DatabaseClient
     from hushh_mcp.services import consent_audit_chain_service, personal_agent_grant_service
@@ -2560,9 +2563,24 @@ async def test_pooled_status_cannot_reapprove_a_revoked_read(pg, monkeypatch, lo
         AsyncMock(return_value={owner: {"phone_verified": True}}),
     )
     registry = _FakeRegistry()
+    monkeypatch.setattr(
+        "hushh_mcp.services.personal_agent_registry_repo.PersonalAgentRegistryRepo",
+        lambda: registry,
+    )
+    monkeypatch.setattr(
+        db_proxy.VaultKeysService,
+        "get_pre_vault_state",
+        AsyncMock(return_value={"vaultStatus": "active"}),
+    )
     try:
         for _ in range(2):
             await personal_agent.resolve_personal_agent_status(user_id=owner, registry=registry)
+        lookup.assert_not_awaited()
+        for _ in range(2):
+            result = await db_proxy.vault_bootstrap_state(
+                db_proxy.VaultBootstrapStateRequest(userId=owner), firebase_uid=owner
+            )
+            assert "cloud" not in result.setupCapabilityIds
         assert pg.execute("SELECT action FROM consent_audit") == [("REVOKED",)]
         assert registry.upserts == []
         assert lookup.await_count == 2

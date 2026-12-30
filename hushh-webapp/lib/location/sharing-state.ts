@@ -266,7 +266,8 @@ export function useOneLocationStateSnapshot(): OneLocationState | null {
 
   useEffect(() => {
     if (!uid || !vaultOwnerToken) return;
-    if (OneLocationStateResource.peek(uid)?.data) return;
+    const cached = OneLocationStateResource.peek(uid);
+    if (cached?.data && cached.isFresh) return;
     void OneLocationStateResource.load(uid, () =>
       OneLocationService.getState(vaultOwnerToken),
     ).catch(() => undefined);

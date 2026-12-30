@@ -63,10 +63,12 @@ describe("Feed stays live", () => {
     expect(verifier).toContain('requestAppNavigation(page, "/one/feed")');
   });
 
-  it("keys the whole Feed session to the authenticated account", () => {
+  it("keys the whole Feed session to the account, its sign-in and its vault unlock", () => {
     const feedPage = read("components/feed/feed-page.tsx");
 
-    expect(feedPage).toContain('key={`${userId ?? "signed-out"}:${getAuthSessionGeneration()}`}');
+    expect(feedPage).toContain('key={`${userId ?? "signed-out"}:${generation}:${unlock}`}');
+    expect(feedPage).toContain("useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration");
+    expect(feedPage).toContain("useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration");
   });
 
   it("reports real Feed readiness through the native route beacon", () => {

@@ -52,8 +52,8 @@ describe("DurationPresetPicker", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Custom" }));
 
-    expect(screen.getByRole("spinbutton", { name: "Hours" })).toBeTruthy();
-    expect(screen.getByRole("spinbutton", { name: "Minutes" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Hours" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Minutes" })).toBeTruthy();
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -80,13 +80,13 @@ describe("DurationPresetPicker", () => {
     // or not anybody wanted it.
     render(<DurationPresetPicker value="1" onChange={vi.fn()} />);
 
-    expect(screen.queryByRole("spinbutton", { name: "Hours" })).toBeNull();
-    expect(screen.queryByRole("spinbutton", { name: "Minutes" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Hours" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Minutes" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Custom" }));
 
-    expect(screen.getByRole("spinbutton", { name: "Hours" })).toBeTruthy();
-    expect(screen.getByRole("spinbutton", { name: "Minutes" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Hours" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Minutes" })).toBeTruthy();
   });
 
   it("hides the open-ended rung when the caller cannot accept it", () => {
@@ -128,10 +128,25 @@ describe("DurationPresetPicker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Custom" }));
 
     expect(onChange).toHaveBeenCalledWith("1");
-    expect(screen.getByRole("spinbutton", { name: "Hours" })).toHaveAttribute(
-      "aria-valuetext",
-      "1 hr",
-    );
+    const hoursInput = screen.getByRole("textbox", { name: "Hours" });
+    const minutesInput = screen.getByRole("textbox", { name: "Minutes" });
+    expect(hoursInput).toHaveValue("1");
+    expect(minutesInput).toHaveValue("00");
+
+    fireEvent.change(hoursInput, { target: { value: "2" } });
+    fireEvent.change(minutesInput, { target: { value: "30" } });
+    expect(onChange).toHaveBeenLastCalledWith("2.5");
+
+    fireEvent.change(hoursInput, { target: { value: "0" } });
+    fireEvent.change(minutesInput, { target: { value: "90" } });
+    fireEvent.blur(minutesInput);
+    expect(hoursInput).toHaveValue("1");
+    expect(minutesInput).toHaveValue("30");
+    expect(onChange).toHaveBeenLastCalledWith("1.5");
+
+    fireEvent.click(screen.getByRole("button", { name: "Increase hours" }));
+    expect(hoursInput).toHaveValue("2");
+    expect(onChange).toHaveBeenLastCalledWith("2.5");
   });
 
   it("gives every cell a 44px minimum tap target", () => {
@@ -331,6 +346,26 @@ describe("ReasonChips inline picker", () => {
     expect(
       unwindBackLayer(ROUTES.ONE_LOCATION, new URLSearchParams("action=ask")),
     ).toBe(false);
+  });
+
+  it("shows the 24-hour limit notice only when the user tries to exceed 24 hours", () => {
+    const onChange = vi.fn();
+    render(<DurationPresetPicker value="1" onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    expect(screen.queryByText("Maximum duration is 24 hours.")).toBeNull();
+
+    const hoursInput = screen.getByRole("textbox", { name: "Hours" });
+    fireEvent.change(hoursInput, { target: { value: "25" } });
+    expect(screen.getByText("Maximum duration is 24 hours.")).toBeTruthy();
+
+    fireEvent.blur(hoursInput);
+    expect(hoursInput).toHaveValue("24");
+    expect(screen.getByText("Maximum duration is 24 hours.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Decrease hours" }));
+    expect(hoursInput).toHaveValue("23");
+    expect(screen.queryByText("Maximum duration is 24 hours.")).toBeNull();
   });
 });
 

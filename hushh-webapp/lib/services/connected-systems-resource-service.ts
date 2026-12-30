@@ -1,6 +1,7 @@
 "use client";
 
-import { DeviceResourceCacheService } from "@/lib/services/device-resource-cache-service";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import {
   ConnectedSystemsService,
   type ConnectedSystemMcpResponse,
@@ -15,15 +16,6 @@ import {
 
 const SAFE_METADATA_TTL_MS = 24 * 60 * 60 * 1000;
 const UNAVAILABLE_MAPPING_TTL_MS = 60 * 1000;
-const DEVICE_REGISTRY_KEY = "connected_systems:registry:v1";
-
-function deviceSchemaKey(params: {
-  systemId: string;
-  objectType: string;
-  configurationRevision: number;
-}): string {
-  return `connected_systems:schema:${params.systemId}:${params.objectType}:${params.configurationRevision}`;
-}
 
 export class ConnectedSystemsResourceService {
   private static registryInFlight = new Map<
@@ -39,11 +31,21 @@ export class ConnectedSystemsResourceService {
     string,
     Array<{ systemId: string; objectType: string; status: string }>
   >();
-  private static protectedEpochByUser = new Map<string, number>();
   private static liveRecordByUserSystem = new Map<
     string,
     { record: ConnectedSystemMcpResponse; cachedAt: number }
   >();
+
+  static {
+    subscribeAuthSessionGeneration(() => this.clearProtected());
+    let unlock = snapshotVaultUnlockGeneration();
+    subscribeVaultSessionEpoch(() => {
+      const next = snapshotVaultUnlockGeneration();
+      if (next === unlock) return;
+      unlock = next;
+      this.clearProtected();
+    });
+  }
 
   static registryCacheKey(userId: string): string {
     return CACHE_KEYS.CONNECTED_SYSTEMS_REGISTRY(userId);
@@ -64,17 +66,14 @@ export class ConnectedSystemsResourceService {
 
   static async hydrateRegistry(userId: string): Promise<ConnectedSystemsRegistryResponse | null> {
     if (!userId) return null;
-    const cache = CacheService.getInstance();
-    const memory = cache.get<ConnectedSystemsRegistryResponse>(this.registryCacheKey(userId));
-    if (memory) return memory;
-    const device = await DeviceResourceCacheService.read<ConnectedSystemsRegistryResponse>({
-      userId,
-      resourceKey: DEVICE_REGISTRY_KEY,
-    });
-    if (device) {
-      cache.set(this.registryCacheKey(userId), device, CACHE_TTL.MEDIUM);
+    return CacheService.getInstance().get<ConnectedSystemsRegistryResponse>(this.registryCacheKey(userId));
+  }
+
+  private static invalidateMetadata(prefix: string): void {
+    for (const key of this.schemaInFlight.keys()) {
+      if (key.startsWith(prefix)) this.schemaInFlight.delete(key);
     }
-    return device;
+    CacheService.getInstance().invalidatePattern(prefix);
   }
 
   static async loadRegistry(params: {
@@ -83,58 +82,28 @@ export class ConnectedSystemsResourceService {
   }): Promise<ConnectedSystemsRegistryResponse> {
     const existing = this.registryInFlight.get(params.userId);
     if (existing) return existing;
-    const request = (async () => {
-      await this.hydrateRegistry(params.userId);
-      const previous = CacheService.getInstance().get<ConnectedSystemsRegistryResponse>(
-        this.registryCacheKey(params.userId)
-      );
-      const registry = await ConnectedSystemsService.getRegistry(params.authToken);
-      const activeIds = new Set(registry.systems.map((system) => system.systemId));
-      for (const removed of previous?.systems ?? []) {
-        if (activeIds.has(removed.systemId)) continue;
-        CacheService.getInstance().invalidatePattern(
-          `connected_systems_${params.userId}_schema_${removed.systemId}_`
-        );
-        await DeviceResourceCacheService.invalidateResourcePrefix(
-          params.userId,
-          `connected_systems:schema:${removed.systemId}:`
-        );
+    const previous = CacheService.getInstance().get<ConnectedSystemsRegistryResponse>(
+      this.registryCacheKey(params.userId)
+    );
+    const request = ConnectedSystemsService.getRegistry(params.authToken).then((registry) => {
+      if (this.registryInFlight.get(params.userId) !== request) {
+        throw new DOMException("Session changed", "AbortError");
       }
-      for (const system of registry.systems) {
-        const oldRevision = previous?.systems.find(
-          (candidate) => candidate.systemId === system.systemId
-        )?.configurationRevision;
-        if (
-          oldRevision != null &&
-          oldRevision !== system.configurationRevision
-        ) {
-          CacheService.getInstance().invalidatePattern(
-            `connected_systems_${params.userId}_schema_${system.systemId}_`
-          );
-          await DeviceResourceCacheService.invalidateResourcePrefix(
-            params.userId,
-            `connected_systems:schema:${system.systemId}:`
-          );
+      const revisions = new Map(registry.systems.map(system => [system.systemId, system.configurationRevision]));
+      for (const system of previous?.systems ?? []) {
+        if (!revisions.has(system.systemId) ||
+            (system.configurationRevision != null && system.configurationRevision !== revisions.get(system.systemId))) {
+          this.invalidateMetadata(`connected_systems_${params.userId}_schema_${system.systemId}_`);
         }
       }
-      CacheService.getInstance().set(
-        this.registryCacheKey(params.userId),
-        registry,
-        CACHE_TTL.MEDIUM
-      );
-      await DeviceResourceCacheService.write({
-        userId: params.userId,
-        resourceKey: DEVICE_REGISTRY_KEY,
-        value: registry,
-        ttlMs: SAFE_METADATA_TTL_MS,
-      });
+      CacheService.getInstance().set(this.registryCacheKey(params.userId), registry, CACHE_TTL.MEDIUM);
       return registry;
-    })();
+    });
     this.registryInFlight.set(params.userId, request);
     try {
       return await request;
     } finally {
-      this.registryInFlight.delete(params.userId);
+      if (this.registryInFlight.get(params.userId) === request) this.registryInFlight.delete(params.userId);
     }
   }
 
@@ -144,16 +113,7 @@ export class ConnectedSystemsResourceService {
     objectType: string;
     configurationRevision: number;
   }): Promise<ConnectedSystemSchemaResponse | null> {
-    const cacheKey = this.schemaCacheKey(params);
-    const cache = CacheService.getInstance();
-    const memory = cache.get<ConnectedSystemSchemaResponse>(cacheKey);
-    if (memory) return memory;
-    const device = await DeviceResourceCacheService.read<ConnectedSystemSchemaResponse>({
-      userId: params.userId,
-      resourceKey: deviceSchemaKey(params),
-    });
-    if (device) cache.set(cacheKey, device, SAFE_METADATA_TTL_MS);
-    return device;
+    return CacheService.getInstance().get<ConnectedSystemSchemaResponse>(this.schemaCacheKey(params));
   }
 
   static async loadSchema(params: {
@@ -167,14 +127,18 @@ export class ConnectedSystemsResourceService {
     const cacheKey = this.schemaCacheKey(params);
     const existing = this.schemaInFlight.get(cacheKey);
     if (existing) return existing;
-    const request = (async () => {
-      if (!params.forceRefresh) await this.hydrateSchema(params);
-      const schema = await ConnectedSystemsService.getSchema({
-        vaultOwnerToken: params.vaultOwnerToken,
-        systemId: params.systemId,
-        objectType: params.objectType,
-        forceRefresh: params.forceRefresh,
-      });
+    const session = snapshotVaultUnlockGeneration();
+    const owner = getAuthSessionGeneration();
+    const request = ConnectedSystemsService.getSchema({
+      vaultOwnerToken: params.vaultOwnerToken,
+      systemId: params.systemId,
+      objectType: params.objectType,
+      forceRefresh: params.forceRefresh,
+    }).then((schema) => {
+      if (session !== snapshotVaultUnlockGeneration() || owner !== getAuthSessionGeneration()) {
+        throw new DOMException("Session changed", "AbortError");
+      }
+      if (this.schemaInFlight.get(cacheKey) !== request) return schema;
       const ready =
         schema.schemaMappingStatus === "ready" &&
         schema.freshness !== "stale_display_only";
@@ -183,21 +147,13 @@ export class ConnectedSystemsResourceService {
         schema,
         ready ? SAFE_METADATA_TTL_MS : UNAVAILABLE_MAPPING_TTL_MS
       );
-      if (ready) {
-        await DeviceResourceCacheService.write({
-          userId: params.userId,
-          resourceKey: deviceSchemaKey(params),
-          value: schema,
-          ttlMs: SAFE_METADATA_TTL_MS,
-        });
-      }
       return schema;
-    })();
+    });
     this.schemaInFlight.set(cacheKey, request);
     try {
       return await request;
     } finally {
-      this.schemaInFlight.delete(cacheKey);
+      if (this.schemaInFlight.get(cacheKey) === request) this.schemaInFlight.delete(cacheKey);
     }
   }
 
@@ -207,20 +163,20 @@ export class ConnectedSystemsResourceService {
   }): Promise<Array<{ systemId: string; objectType: string; status: string }>> {
     const existing = this.bindingStatusInFlight.get(params.userId);
     if (existing) return existing;
-    const epoch = this.protectedEpochByUser.get(params.userId) ?? 0;
     const request = ConnectedSystemsService.listRecordBindingStatuses(
       params.vaultOwnerToken
     ).then((result) => {
-      if ((this.protectedEpochByUser.get(params.userId) ?? 0) === epoch) {
-        this.bindingStatusByUser.set(params.userId, result.bindings);
+      if (this.bindingStatusInFlight.get(params.userId) !== request) {
+        throw new DOMException("Session changed", "AbortError");
       }
+      this.bindingStatusByUser.set(params.userId, result.bindings);
       return result.bindings;
     });
     this.bindingStatusInFlight.set(params.userId, request);
     try {
       return await request;
     } finally {
-      this.bindingStatusInFlight.delete(params.userId);
+      if (this.bindingStatusInFlight.get(params.userId) === request) this.bindingStatusInFlight.delete(params.userId);
     }
   }
 
@@ -274,20 +230,25 @@ export class ConnectedSystemsResourceService {
     return this.liveRecordByUserSystem.get(`${userId}:${systemId}`) ?? null;
   }
 
-  static clearProtected(userId: string): void {
-    this.protectedEpochByUser.set(
-      userId,
-      (this.protectedEpochByUser.get(userId) ?? 0) + 1
-    );
+  static clearProtected(userId?: string): void {
+    if (userId === undefined) {
+      this.registryInFlight.clear();
+      this.bindingStatusInFlight.clear();
+      this.bindingStatusByUser.clear();
+      this.liveRecordByUserSystem.clear();
+      this.invalidateMetadata("connected_systems_");
+      return;
+    }
+    this.registryInFlight.delete(userId);
+    this.bindingStatusInFlight.delete(userId);
     this.bindingStatusByUser.delete(userId);
     for (const key of this.liveRecordByUserSystem.keys()) {
       if (key.startsWith(`${userId}:`)) this.liveRecordByUserSystem.delete(key);
     }
+    this.invalidateMetadata(`connected_systems_${userId}_`);
   }
 
   static async purgeUser(userId: string): Promise<void> {
     this.clearProtected(userId);
-    CacheService.getInstance().invalidatePattern(`connected_systems_${userId}_`);
-    await DeviceResourceCacheService.invalidateResourcePrefix(userId, "connected_systems:");
   }
 }
