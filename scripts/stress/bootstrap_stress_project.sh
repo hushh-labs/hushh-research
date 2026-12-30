@@ -192,7 +192,7 @@ fi
 # 3. Regional HA Cloud SQL PostgreSQL mirroring Production HA failover topology.
 # Deletion protection is intentionally disabled so teardown_stress_env.sh can
 # remove the instance cleanly after each run for zero idle spend.
-run_gcloud sql instances create "${SQL_INSTANCE_NAME}" \
+run_gcloud beta sql instances create "${SQL_INSTANCE_NAME}" \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
   --database-version=POSTGRES_15 \
