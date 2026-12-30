@@ -4714,7 +4714,7 @@ describe("DirectMessagesPage", () => {
       };
     });
 
-    render(<DirectMessagesPage />);
+    renderConnectionThread();
     const composer = await screen.findByRole("textbox", { name: "Message Asha Rao" });
     await waitFor(() => expect(composer).toBeEnabled());
 
