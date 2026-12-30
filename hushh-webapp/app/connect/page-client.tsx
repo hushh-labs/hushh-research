@@ -210,6 +210,14 @@ import {
 } from "./connect-surface-layout";
 
 type ConnectTab = "people" | "advisors" | "nearby";
+let lastConnectTab: {
+  authGeneration: number;
+  unlockGeneration: number;
+  surface: ConnectSurface;
+  view: "connections" | "discover";
+  directory: ConnectTab;
+} | null = null;
+
 type DirectoryNavigationSnapshot = {
   query: string; tab: ConnectTab; searchFilter: DirectorySearchFilterMode; people: DirectoryPerson[];
   page: number; hasMore: boolean; scrollTop: number;
@@ -786,7 +794,9 @@ export default function ConnectPageClient() {
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
   const authGeneration = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, getAuthSessionGeneration);
   const unlockGeneration = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, snapshotVaultUnlockGeneration);
-  const locked = vault?.isVaultUnlocked === false || !userId || !snapshotValidatedAuthSessionOwner();
+  const validatedOwner = snapshotValidatedAuthSessionOwner();
+  const locked = vault?.isVaultUnlocked === false || !userId || !validatedOwner;
+  const rememberTab = !locked && validatedOwner.userId === userId;
   const router = useRouter();
 
   const searchParams = useSearchParams();
@@ -817,7 +827,11 @@ export default function ConnectPageClient() {
   const routeSurface: ConnectSurface = readConnectSurface(
     searchParams.get(CONNECT_SURFACE_PARAM),
   );
-  const [surface, setSurface] = useState<ConnectSurface>(routeSurface);
+  // OwnTabAddress drops the query while Connect is retained offscreen.
+  const bareEntry = !mutualSource;
+  const remembered = bareEntry && rememberTab && lastConnectTab?.authGeneration === authGeneration &&
+    lastConnectTab.unlockGeneration === unlockGeneration ? lastConnectTab : null;
+  const [surface, setSurface] = useState<ConnectSurface>(remembered?.surface ?? routeSurface);
   const [batchPrivacyDetailsOpen, setBatchPrivacyDetailsOpen] = useState(false);
   const requestedSurfaceRef = useRef<ConnectSurface | null>(null);
   const requestedSurfaceTimerRef = useRef<number | null>(null);
@@ -837,8 +851,8 @@ export default function ConnectPageClient() {
       window.clearTimeout(requestedSurfaceTimerRef.current);
       requestedSurfaceTimerRef.current = null;
     }
-    setSurface(routeSurface);
-  }, [routeSurface]);
+    if (!bareEntry) setSurface(routeSurface);
+  }, [bareEntry, routeSurface]);
   useEffect(() => () => {
     if (requestedSurfaceTimerRef.current !== null) {
       window.clearTimeout(requestedSurfaceTimerRef.current);
@@ -866,7 +880,9 @@ export default function ConnectPageClient() {
       ))
       ? "discover"
       : "connections";
-  const [connectionView, setConnectionView] = useState(connectionEntryView);
+  const [connectionView, setConnectionView] = useState<"connections" | "discover">(
+    remembered?.view ?? connectionEntryView,
+  );
   const [circleSearchHost, setCircleSearchHost] = useState<HTMLDivElement | null>(null);
   const [circleSearchActive, setCircleSearchActive] = useState(false);
   const circleFlowId = searchParams.get(CONNECT_CIRCLE_ID_PARAM) ?? "";
@@ -903,7 +919,9 @@ export default function ConnectPageClient() {
 
   const directoryEntry = searchParams.get(CONNECT_DIRECTORY_PARAM);
   const entryDirectory: ConnectTab = directoryEntry === "advisors" || directoryEntry === "nearby" ? directoryEntry : "people";
-  const [tab, setTab] = useState<ConnectTab>(directoryEntry ? entryDirectory : directoryMemory?.tab ?? "people");
+  const [tab, setTab] = useState<ConnectTab>(
+    bareEntry ? remembered?.directory ?? "people" : directoryEntry ? entryDirectory : directoryMemory?.tab ?? "people",
+  );
   useEffect(() => { if (directoryEntry) setTab(entryDirectory); }, [directoryEntry, entryDirectory]);
   const [connectionsSearchDraft, setConnectionsSearchDraft] = useState({ ownerId: userId, query: connectionEntryView === "connections" ? searchQueryParam.slice(0, CONNECT_SEARCH_MAX_LENGTH) : "" });
   const connectionsQuery = connectionsSearchDraft.ownerId === userId ? connectionsSearchDraft.query : "";
@@ -915,9 +933,9 @@ export default function ConnectPageClient() {
   const debouncedConnectionsDraft = useDebouncedValue(connectionsSearchDraft, 300);
   const debouncedConnectionsQuery = debouncedConnectionsDraft.ownerId === userId ? debouncedConnectionsDraft.query : "";
   useEffect(() => {
-    setConnectionView(connectionEntryView);
+    if (!bareEntry) setConnectionView(connectionEntryView);
     setConnectionsQuery(connectionEntryView === "connections" ? searchQueryParam : "");
-  }, [connectionEntryView, searchQueryParam, setConnectionsQuery, userId]);
+  }, [bareEntry, connectionEntryView, searchQueryParam, setConnectionsQuery, userId]);
   /**
    * What the Circles tab is doing, reported up.
    *
@@ -1012,7 +1030,12 @@ export default function ConnectPageClient() {
   const listScope = JSON.stringify([userId, authGeneration, unlockGeneration, locked]);
   const [listSession, setListSession] = useState(listScope);
   const sessionChanged = listSession !== listScope;
-  if (sessionChanged) setListSession(listScope);
+  if (sessionChanged) {
+    setListSession(listScope);
+    setSurface(routeSurface);
+    setConnectionView(connectionEntryView);
+    setTab(entryDirectory);
+  }
   const peopleCountRef = useRef(people.length);
   peopleCountRef.current = people.length;
   // When the directory was last read, for any reason. Passive triggers (focus,
@@ -1091,6 +1114,12 @@ export default function ConnectPageClient() {
   const directoryRetryAttemptRef = useRef(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const tabActive = useRetainedTabActive();
+  useLayoutEffect(() => {
+    if (!tabActive) return;
+    lastConnectTab = !rememberTab || authGeneration === null ? null : {
+      authGeneration, unlockGeneration, surface, view: connectionView, directory: tab,
+    };
+  }, [tabActive, rememberTab, authGeneration, unlockGeneration, surface, connectionView, tab]);
   const [pendingRemoveTarget, setPendingRemoveTarget] = useState<{ ownerId: string; generation: number; connection: ConnectionSummaryEntry } | null>(null);
   if (!tabActive && pendingRemoveTarget) setPendingRemoveTarget(null);
   const requestRemoval = useCallback((connection: ConnectionSummaryEntry) => {
@@ -1994,6 +2023,10 @@ export default function ConnectPageClient() {
 
   const selectSurface = useCallback(
     (next: ConnectSurface) => {
+      if (bareEntry && next === "all" && !requestedSurfaceRef.current) {
+        setSurface(next);
+        return;
+      }
       const committedSurface = requestedSurfaceRef.current ?? routeSurface;
       // Selection changes at swipe snap, before the route commit. A late
       // reverse swipe must supersede the prior request even when the visible
@@ -2045,7 +2078,7 @@ export default function ConnectPageClient() {
         beginRouteTransition(href, () => router.push(href, { scroll: false }), "programmatic", "contextual");
       }
     },
-    [routeSurface, router, searchParams, surface],
+    [bareEntry, routeSurface, router, searchParams, surface],
   );
 
   const loadNextDirectoryBatch = useCallback(() => {

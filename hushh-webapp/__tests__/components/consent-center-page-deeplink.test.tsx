@@ -287,6 +287,7 @@ vi.mock("@/lib/feed/use-feed-live-refresh", async (importOriginal) => ({
 vi.mock("@/lib/services/cache-service", () => ({
   CacheService: {
     getInstance: () => ({
+      invalidatePattern: vi.fn(),
       peek: (key: string) => mocks.snapshots.get(key) ?? null,
       subscribe: vi.fn(
         (
