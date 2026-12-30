@@ -131,39 +131,69 @@ function DurationRow({ value, onChange }: { value: LinkDuration; onChange: (minu
   const name = useId();
   const rail = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: true, end: false });
-  const updateEdges = () => {
-    const row = rail.current;
-    if (!row?.clientWidth) return;
-    const start = row.scrollLeft <= 1;
-    const end = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
-    setEdges(previous => previous.start === start && previous.end === end ? previous : { start, end });
-  };
 
   useLayoutEffect(() => {
     const row = rail.current;
-    if (!row || typeof ResizeObserver === "undefined") return;
-    // Keep the selection in view after returning from Manage links or rotating a phone.
-    const observer = new ResizeObserver(() => {
-      const selected = row.querySelector<HTMLInputElement>("input:checked")?.parentElement;
-      if (selected && selected.offsetLeft < row.scrollLeft) row.scrollLeft = selected.offsetLeft;
-      else if (selected && selected.offsetLeft + selected.offsetWidth > row.scrollLeft + row.clientWidth) {
-        row.scrollLeft = selected.offsetLeft + selected.offsetWidth - row.clientWidth;
+    if (!row) return;
+    const updateEdges = () => {
+      if (!row.clientWidth) return;
+      const start = row.scrollLeft <= 1;
+      const end = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
+      setEdges(previous => previous.start === start && previous.end === end ? previous : { start, end });
+    };
+    // Keep native inertia and snapping on the browser's scroll thread.
+    // React only needs to know when an endpoint enters or leaves the rail.
+    const ends = typeof IntersectionObserver === "undefined" ? null :
+      new IntersectionObserver(updateEdges, { root: row, threshold: [0, .99, 1] });
+    if (ends && row.firstElementChild && row.lastElementChild) {
+      ends.observe(row.firstElementChild);
+      ends.observe(row.lastElementChild);
+    } else {
+      row.addEventListener("scroll", updateEdges, { passive: true });
+    }
+    // A keyboard user can focus a duration without choosing it. A late
+    // resize must keep that focus visible even if the selection differs.
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      const target = row.querySelector<HTMLInputElement>("input:focus") ?? row.querySelector<HTMLInputElement>("input:checked");
+      const choice = target?.parentElement;
+      if (choice && choice.offsetLeft < row.scrollLeft) row.scrollLeft = choice.offsetLeft;
+      else if (choice && choice.offsetLeft + choice.offsetWidth > row.scrollLeft + row.clientWidth) {
+        row.scrollLeft = choice.offsetLeft + choice.offsetWidth - row.clientWidth;
       }
       updateEdges();
     });
-    observer.observe(row);
-    return () => observer.disconnect();
+    observer?.observe(row);
+    return () => {
+      observer?.disconnect();
+      ends?.disconnect();
+      row.removeEventListener("scroll", updateEdges);
+    };
   }, []);
 
   const page = (direction: -1 | 1) => {
     const row = rail.current;
-    if (row) row.scrollLeft += direction * row.clientWidth;
+    if (!row) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    row.scrollBy({ left: direction * row.clientWidth, behavior: reduced ? "instant" : "smooth" });
   };
-  return <div className={styles.durations} data-swipe-views-horizontal-scroll>
+  return <div className={styles.durations} data-no-route-swipe data-swipe-views-horizontal-scroll>
     <button type="button" className={styles.page} aria-label="Shorter durations" disabled={edges.start} onClick={() => page(-1)}><ChevronLeft aria-hidden size={18} /></button>
-    <div ref={rail} className={styles.scrolling} onScroll={updateEdges} data-swipe-views-horizontal-scroll>
-      {LINK_DURATIONS.map(minutes => <label key={minutes} className={styles.choice}>
+    <div ref={rail} className={styles.scrolling} data-swipe-views-horizontal-scroll>
+      {LINK_DURATIONS.map((minutes, index) => <label key={minutes} className={styles.choice}>
         <input type="radio" name={name} value={minutes} checked={value === minutes} onChange={() => onChange(minutes)}
+          onKeyDown={event => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1
+              : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+            if (!step) return;
+            // WebKit can stop at the end of a scrolled radio group.
+            event.preventDefault();
+            const choices = rail.current?.querySelectorAll<HTMLInputElement>("input");
+            if (!choices?.length) return;
+            const next = choices.item((index + step + choices.length) % choices.length);
+            next.focus({ preventScroll: true });
+            next.click();
+          }}
           onFocus={event => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })} />
         <span>{durationLabel(minutes)}</span>
       </label>)}

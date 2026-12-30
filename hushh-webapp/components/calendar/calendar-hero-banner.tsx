@@ -11,9 +11,11 @@ const ART = { schedule: ScheduleBannerIllustration, invitations: InvitationsBann
 export function CalendarHeroBanner({ kind, trailing, children }: { kind: CalendarBannerKind; trailing: ReactNode; children: ReactNode }) {
   const Art = ART[kind];
   return <div className={styles.banner} data-calendar-hero-banner={kind}>
-    <Art className={styles.art} />
-    {children}
-    <div className={styles.trailing}>{trailing}</div>
+    <div className={styles.mast}>
+      <Art />
+      {children}
+      {trailing && <div className={styles.trailing}>{trailing}</div>}
+    </div>
   </div>;
 }
 
@@ -41,7 +43,7 @@ export function CalendarBannerToday({ onClick }: { onClick: () => void }) {
  */
 export function CalendarBannerSummary({ headline, detail, note, busy = false }: { headline: ReactNode; detail: ReactNode; note?: ReactNode; busy?: boolean }) {
   return <div className={styles.summary} data-calendar-summary aria-busy={busy || undefined}>
-    <h2>{headline}</h2>
+    <h2 data-one-type-role="title">{headline}</h2>
     {detail && <p>{detail}</p>}
     {note}
   </div>;

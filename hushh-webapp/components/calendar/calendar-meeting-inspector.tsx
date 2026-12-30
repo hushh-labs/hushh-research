@@ -2,24 +2,17 @@
 
 import { emailHtmlToText } from "@/lib/mail/email-html";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import {
-  AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, Clock,
-  Copy, MoreVertical, Pencil, Users, X,
-} from "@/components/icons";
-import { DialogTitle } from "@/components/ui/dialog";
+import { AlertTriangle, CheckCircle2, ChevronDown, Copy, MoreHorizontal, Pencil, X } from "@/components/icons";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarDate, calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
-import { CalendarGuestAvatar } from "./calendar-guest-avatar";
-import { CalendarJoinLink } from "./calendar-join-link";
 import { bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
 import { isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
 import { upperMeridiem, zoneAbbreviation } from "@/lib/calendar/calendar-insights-library-model";
 import { friendlyName } from "@/lib/calendar/calendar-invitation-model";
-import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import {
   eventInterval, isBusyMeeting, isCivilDate, occurrenceKey, rangeLabel, seriesKey, shiftDate, sortByStart, type ScheduleInterval,
@@ -36,7 +29,8 @@ import type {
   CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary,
 } from "@/lib/services/google-calendar-service";
 import { CANCEL_GUEST_NOTE, NO_CANCEL_REASON } from "./calendar-cancel-copy";
-import { MeetingBellIcon, MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon } from "./calendar-meeting-icons";
+import { MeetingBellIcon, MeetingBinIcon } from "./calendar-meeting-icons";
+import { MeetingBriefDisclosure, MeetingCalendar, MeetingCall, MeetingGuests, MeetingHeader } from "./calendar-meeting-parts";
 import styles from "./calendar-meeting-dialog.module.css";
 
 type Mode = "view" | "move" | "cancel";
@@ -49,54 +43,6 @@ export function canChangeMeeting(event: CalendarEventSummary, now: number, zone:
   const response = calendarResponse(event, event.account_email) ?? (event as { self_response?: string }).self_response;
   const dimmed = Boolean(event.decline_view) || response === "declined" || event.status === "cancelled";
   return Boolean(eventInterval(event) && event.id && !dimmed && !isCalendarEventEnded(event, now, zone) && (event.can_manage ?? event.organizer?.self));
-}
-
-/** Office things on a sage desk: notebook, pencil, pages, watch, pass and clipboard. */
-export function MeetingHeaderIllustration() {
-  return (
-    <svg className={styles.headerArt} viewBox="0 0 1000 312" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">
-      <rect width="1000" height="312" fill="var(--md-banner-bg)" />
-      {/* Open notebook page on the left */}
-      <path d="M0 0H76L187 279 92 312H0Z" fill="#B0CDB5" />
-      <path d="M0 0H65L175 275 75 312H0Z" fill="#FDF9EC" />
-      <path d="M18 30L80 302" stroke="#E2DCAB" strokeWidth="4" />
-      <path d="M0 139l12-3M0 180l15-5M0 193l25-7M0 207l30-10M0 218l30-9M0 230l23-7M0 242l35-12" stroke="#B7CBBD" strokeWidth="5" />
-      <path d="M75 208l26-9" stroke="#5A9BD5" strokeWidth="4" />
-      {/* Stack of pages at the top */}
-      <path d="M318 0L445 119 548 0Z" fill="#BFDAC4" />
-      <path d="M336 0L445 103 540 0Z" fill="#FCF8EA" />
-      <path d="M340 0l107 101M350 0l101 96M360 0l95 91" stroke="#B4AD7A" strokeWidth="2" />
-      <path d="M451 63L483 26" stroke="#74B0E5" strokeWidth="17" />
-      {/* Striped pencil */}
-      <path d="M50 0H112L297 82 333 111 286 103Z" fill="#E3EEC0" />
-      <path d="M94 0H112L297 82 293 89Z" fill="#B7D48C" />
-      <path d="M70 0H94L293 89 289 97Z" fill="#84A462" />
-      <path d="M50 0L286 103M112 0L297 82" stroke="#2B2F5E" strokeWidth="3" />
-      <path d="M297 82L333 111 286 103Z" fill="#FDF6DF" />
-      <path d="M321 101L333 111 317 108Z" fill="#2B2F5E" />
-      {/* Watch */}
-      <circle cx="312" cy="282" r="78" fill="#C0DBC3" />
-      <path d="M205 152L266 140 285 205 222 218Z" fill="#6BADDE" />
-      <path d="M256 141L297 162 282 190Z" fill="#3F3688" />
-      <path d="M297 162C322 176 320 210 292 222L282 190Z" fill="#B6AC62" />
-      <rect x="182" y="262" width="14" height="22" transform="rotate(-10 189 273)" fill="#2E2C6E" />
-      <circle cx="265" cy="265" r="62" fill="#FEFCF0" stroke="#433891" strokeWidth="14" />
-      <path d="M217 275A49 49 0 0 1 254 217" stroke="#5FA8D8" strokeWidth="3" />
-      <path d="M256 219L265 265 233 276" stroke="#A8C8B4" strokeWidth="4" />
-      <circle cx="265" cy="265" r="5" fill="#B5B35C" />
-      {/* Pass card */}
-      <path d="M354 216L437 201 445 254 362 268Z" fill="#FEFBEE" />
-      <path d="M361 220L389 215 394 244 366 249Z" fill="#9FC7B8" />
-      <path d="M366 255l27-5M367 262l15-3" stroke="#4F8FD0" strokeWidth="3" />
-      <path d="M414 212L433 209 435 221 416 224ZM392 203L400 202 402 217 394 218Z" fill="#3F3688" />
-      {/* Clipboard */}
-      <path d="M513 183L645 232 621 312H470Z" fill="#FDF9EC" stroke="#B9B27C" strokeWidth="3" />
-      <path d="M545 194L643 231 636 247Z" fill="#7FB2E8" />
-      <path d="M495 147L679 215 668 247 480 179Z" fill="#3C79C3" />
-      <path d="M538 163L547 150 622 178 620 193Z" fill="#3C79C3" />
-      <path d="M561 169l45 17" stroke="#2C3A7A" strokeWidth="9" strokeLinecap="round" />
-    </svg>
-  );
 }
 
 function fullDateTimeLine(interval: ScheduleInterval, zone: string): string {
@@ -282,13 +228,15 @@ export function CalendarMeetingInspector({
   }, [organizer, rawAttendees, email]);
 
   const rsvpSummary = useMemo(() => {
-    let yes = 0, no = 0, awaiting = 0;
-    for (const g of guests) {
-      if (g.responseStatus === "accepted") yes++;
-      else if (g.responseStatus === "declined") no++;
+    let yes = 0, no = 0, maybe = 0, awaiting = 0;
+    for (const guest of guests) {
+      if (guest.responseStatus === "accepted") yes++;
+      else if (guest.responseStatus === "declined") no++;
+      else if (guest.responseStatus === "tentative") maybe++;
       else awaiting++;
     }
-    return [yes ? `${yes} yes` : "", no ? `${no} no` : "", awaiting ? `${awaiting} awaiting` : ""].filter(Boolean).join(", ");
+    return [yes && yes + " yes", no && no + " no", maybe && maybe + " maybe", awaiting && awaiting + " awaiting"]
+      .filter(Boolean).join(" · ");
   }, [guests]);
   const otherGuests = useMemo(() => guests.filter(g => !g.isSelf), [guests]);
   const affectedGuestsLabel = otherGuests.length === 0
@@ -358,11 +306,6 @@ export function CalendarMeetingInspector({
   const [reason, setReason] = useState("");
   const [other, setOther] = useState<{ date: string; board: CalendarBoardDay | null } | null>(null);
   const [reminder, setReminder] = useState<string>(() => reminderChoice(key, userId));
-  const [guestsOpen, setGuestsOpen] = useState(false);
-  const briefPanel = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (briefOpen) briefPanel.current?.focus();
-  }, [briefOpen]);
   const [completingId, setCompletingId] = useState<string | null>(null);
 
   const proposed = useMemo<{ slot: ScheduleInterval | null; problem: string | null }>(() => {
@@ -401,8 +344,6 @@ export function CalendarMeetingInspector({
 
   const headingText = resolving ? "Resolve overlapping meetings" : (event.title?.trim() || "Untitled meeting");
   const when = interval ? fullDateTimeLine(interval, zone) : "All day";
-  const calendarOwnerName = organizer ? (friendlyName(organizer.email, organizer.displayName, true) || email) : (email || "Calendar");
-  const calendarKind = calendarAccountKind(email);
   const reminderLabel = REMINDER_CHOICES.find(option => option.value === reminder)?.label ?? REMINDER_CHOICES[0].label;
   const chooseReminder = (value: string) => {
     setReminder(value);
@@ -470,128 +411,69 @@ export function CalendarMeetingInspector({
 
   return (
     <div className={styles.dialogRoot} data-calendar-inspector data-calendar-meeting-dialog data-mode={mode}>
-      {mode === "view" ? (
-        <div className={styles.headerBanner}>
-          <MeetingHeaderIllustration />
-        </div>
-      ) : null}
-      <div className={styles.compactHeader}>
-        <div className={styles.compactHeaderMain}>
-          <span className={`${styles.rowIcon} ${styles.titleIcon}`} aria-hidden="true">
-            <MeetingCalendarIcon size={20} />
-          </span>
-          <div className={styles.titleBlock}>
-            <DialogTitle className={styles.title}>{headingText}</DialogTitle>
-            <p className={styles.subtitle}>{when}</p>
-            {ended ? <p className={styles.muted}>Ended</p> : isDeclined ? <p className={styles.muted}>Declined</p> : null}
-          </div>
-        </div>
-        <div className={styles.compactHeaderActions}>
-          {canChange ? (
-            <button
-              type="button"
-              className={styles.compactCircleBtn}
-              aria-label={`Edit ${headingText}`}
-              title="Edit meeting"
-              disabled={editOff}
-              onClick={click => edit(click.currentTarget)}
-            >
-              <Pencil aria-hidden size={15} strokeWidth={1.9} />
-            </button>
-          ) : null}
-          {canChange ? (
-            <button
-              type="button"
-              className={styles.compactCircleBtn}
-              aria-label={`Cancel ${headingText}`}
-              title="Cancel meeting"
-              disabled={disabled}
-              onClick={() => setMode(current => current === "cancel" ? "view" : "cancel")}
-            >
-              <MeetingBinIcon />
-            </button>
-          ) : null}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button type="button" className={styles.compactCircleBtn} aria-label="More meeting options" title="More options">
-                <MoreVertical aria-hidden size={15} strokeWidth={1.9} />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" data-one-type-scale="16-14-12">
-              <DropdownMenuItem onSelect={() => void copyDetails()}>
-                <Copy aria-hidden size={14} className="mr-2" />Copy meeting details
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+      <MeetingHeader title={headingText} when={when} compact={mode !== "view"}
+        status={ended ? "Ended" : isDeclined ? "Declined" : undefined}>
+        {canChange ? (
           <button
             type="button"
-            className={styles.compactCircleBtn}
-            aria-label="Close meeting details"
-            title="Close"
-            onClick={onClose}
+            className={styles.circleBtn}
+            aria-label={`Edit ${headingText}`}
+            title="Edit meeting"
+            disabled={editOff}
+            onClick={click => edit(click.currentTarget)}
           >
-            <X aria-hidden size={15} strokeWidth={2} />
+            <Pencil aria-hidden size={17} strokeWidth={1.9} />
           </button>
-        </div>
-      </div>
+        ) : null}
+        {canChange ? (
+          <button
+            type="button"
+            className={styles.circleBtn}
+            aria-label={`Cancel ${headingText}`}
+            title="Cancel meeting"
+            disabled={disabled}
+            onClick={() => setMode(current => current === "cancel" ? "view" : "cancel")}
+          >
+            <MeetingBinIcon size={17} />
+          </button>
+        ) : null}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className={styles.circleBtn} aria-label="More meeting options" title="More options">
+              <MoreHorizontal aria-hidden size={20} weight="bold" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" data-one-type-scale="16-14-12">
+            <DropdownMenuItem onSelect={() => void copyDetails()}>
+              <Copy aria-hidden size={14} className="mr-2" />Copy meeting details
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <button
+          type="button"
+          className={styles.circleBtn}
+          aria-label="Close meeting details"
+          title="Close"
+          onClick={onClose}
+        >
+          <X aria-hidden size={17} strokeWidth={2} />
+        </button>
+      </MeetingHeader>
 
-      {/* Scrollable white body */}
       <div className={styles.body}>
         {canReply && local ? <CalendarMeetingReply key={key} organizerEmail={organizer?.email ?? null}
           current={answered === "accepted" || answered === "declined" || answered === "tentative" ? answered : null} disabled={disabled}
           target={{ userId, accountId: event.account_id || account?.account_id || "default", accountEmail: email, event, date: local.date, zone, getIdToken, getVaultOwnerToken }}
           onAnswered={answer => onAnswered?.(answer)} onConnectMail={onConnectMail} /> : null}
 
-        {/* Video Conferencing Block */}
         {!resolving && conferenceUrl && !ended ? (
-          <div className={styles.meetRow}>
-            <CalendarJoinLink url={conferenceUrl} accountEmail={email} declined={isDeclined}
-              label={provider ? "Join with " + provider : "Join meeting"} />
-            <div className={styles.meetBlock}>
-              <span>{provider || "Video meeting"}</span>
-              <p className={styles.muted}>{conferenceUrl.replace(/^https:\/\//, "")}</p>
-            </div>
-            <button type="button" className={styles.copyBtn} aria-label="Copy meeting link" title="Copy meeting link" onClick={() => void copyLink()}>
-              <MeetingCopyIcon />
-            </button>
-          </div>
+          <MeetingCall url={conferenceUrl} accountEmail={email} provider={provider}
+            declined={isDeclined} onCopy={() => void copyLink()} />
         ) : null}
 
-        {/* Guests stay folded until asked for. */}
-        {!resolving && guestCount > 0 ? (
-          <div className={styles.row}>
-            <span className={styles.rowIcon} aria-hidden="true">
-              <Users size={17} strokeWidth={1.75} />
-            </span>
-            <div>
-              <button type="button" className={styles.guestsToggle} aria-expanded={guestsOpen} disabled={!guests.length} onClick={() => setGuestsOpen(open => !open)}>
-                <span>{guestCount} {guestCount === 1 ? "guest" : "guests"}{rsvpSummary ? <span className={styles.rsvpSummary}> · {rsvpSummary}</span> : null}</span>
-                {guests.length ? (guestsOpen ? <ChevronUp aria-hidden size={16} /> : <ChevronDown aria-hidden size={16} />) : null}
-              </button>
-              {guestsOpen ? (
-                <ul className={styles.guestList}>
-                  {guests.map(guest => {
-                    const photo = guest.email && people ? calendarHusshPerson(people, guest.email)?.photoUrl ?? null : null;
-                    const status = guest.responseStatus === "accepted" ? "accepted" : guest.responseStatus === "declined" ? "declined" : guest.responseStatus === "tentative" ? "tentative" : "needsAction";
-                    const statusLabel = status === "accepted" ? "Yes" : status === "declined" ? "No" : status === "tentative" ? "Maybe" : "Awaiting";
-                    return (
-                      <li key={guest.key} className={styles.guestRow}>
-                        <CalendarGuestAvatar className={styles.guestAvatar} name={guest.name} email={guest.email} photoUrl={photo} />
-                        <span className={styles.guestCopy}>
-                          <span className={styles.guestName}>{guest.name}{guest.isSelf ? " (You)" : ""}</span>
-                          {guest.isOrganizer ? <span className={styles.guestRole}>Organizer</span> : null}
-                        </span>
-                        <span className={styles.rsvpBadge} data-status={status}>
-                          {status === "accepted" ? <Check aria-hidden size={12} /> : status === "declined" ? <X aria-hidden size={12} /> : <Clock aria-hidden size={12} />}
-                          {statusLabel}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
-            </div>
-          </div>
+        {!resolving ? (
+          <MeetingGuests guests={guests} count={guestCount} summary={rsvpSummary}
+            photoFor={address => people ? calendarHusshPerson(people, address)?.photoUrl ?? null : null} />
         ) : null}
 
         {/* Reminder: a pop-up in One, no sound. */}
@@ -623,20 +505,8 @@ export function CalendarMeetingInspector({
           </div>
         ) : null}
 
-        {/* Calendar Ownership Row */}
-        {!resolving ? (
-          <div className={styles.row}>
-            <span className={styles.rowIcon} aria-hidden="true">
-              <MeetingCalendarIcon />
-            </span>
-            <div className={styles.titleBlock}>
-              <span className={styles.rowLabel}>{calendarOwnerName}</span>
-              <p className={styles.muted}>{calendarKind}{email && email !== calendarOwnerName ? ` · ${email}` : ""}</p>
-            </div>
-          </div>
-        ) : null}
+        {!resolving ? <MeetingCalendar email={email} /> : null}
 
-        {/* Still open follow-ups (Screenshot 5) */}
         {!resolving && openFollowups.length > 0 ? (
           <section className={styles.stillOpen} aria-label="Still open follow-ups">
             <h4 className={styles.sectionHeading}>Still open</h4>
@@ -668,58 +538,24 @@ export function CalendarMeetingInspector({
           </section>
         ) : null}
 
-        {/* Action pills row (Screenshot 5) */}
-        {!resolving && mode === "view" ? (
+        {canChange && mode === "view" ? (
           <div className={styles.actionPills}>
-            <button type="button" className={styles.pillPrimary} onClick={() => setBriefOpen(open => !open)}>
-              Prep brief
-            </button>
-            {canChange ? (
-              <>
-                {onEdit ? (
-                  <button type="button" className={styles.pillSoft} disabled={editOff} onClick={click => edit(click.currentTarget)}>
-                    Edit
-                  </button>
-                ) : null}
-                <button type="button" className={styles.pillSoft} disabled={disabled} aria-label={`Move ${headingText}`} onClick={() => setMode("move")}>
-                  Move
-                </button>
-                <button type="button" className={styles.pillSoft} disabled={disabled} onClick={() => setMode("cancel")}>
-                  Skip this meeting
-                </button>
-              </>
+            {onEdit ? (
+              <button type="button" className={styles.pillSoft} disabled={editOff} onClick={click => edit(click.currentTarget)}>
+                Edit
+              </button>
             ) : null}
+            <button type="button" className={styles.pillSoft} disabled={disabled} aria-label={`Move ${headingText}`} onClick={() => setMode("move")}>
+              Move
+            </button>
+            <button type="button" className={styles.pillSoft} disabled={disabled} onClick={() => setMode("cancel")}>
+              Skip this meeting
+            </button>
           </div>
         ) : null}
 
         {canChange && onEdit && !guestsKnown && (detailFailed || podDetail) && mode === "view"
           ? <p className={styles.muted} role="status">Guest list unavailable, so Edit is off.</p> : null}
-
-        {/* Consolidated Meeting Brief */}
-        {!resolving && briefOpen && !isDeclined && mode === "view" ? (
-          <section ref={briefPanel} tabIndex={-1} className={styles.briefCard} aria-label="Meeting brief">
-            <div className={styles.briefCardHead}>
-              <strong>Prep brief</strong>
-              <button type="button" className={styles.viewBriefBtn} onClick={() => setBriefOpen(false)}>Hide</button>
-            </div>
-            <ul>
-              {agenda ? <li>{agenda}</li> : null}
-              {openFollowups.length ? <li>{openFollowups.length} open {openFollowups.length === 1 ? "follow-up" : "follow-ups"} from earlier meetings.</li> : null}
-              {rsvpSummary ? <li>RSVPs: {rsvpSummary}.</li> : null}
-            </ul>
-            {account ? <CalendarMeetingBriefContext key={JSON.stringify([userId, account.account_id, account.google_email, event.title, organizer?.email])}
-              userId={userId} account={account}
-              event={{ ...event, organizer }} source={briefSource} zone={zone} getIdToken={getIdToken}
-              getVaultOwnerToken={getVaultOwnerToken} /> : null}
-            {onChat ? (
-              <div className={styles.briefCardActions}>
-                <button type="button" className={styles.pillPrimary} onClick={openChatBrief}>
-                  Ask One for deeper brief
-                </button>
-              </div>
-            ) : null}
-          </section>
-        ) : null}
 
         {/* Inline Move form */}
         {canChange && mode === "move" ? (
@@ -799,6 +635,27 @@ export function CalendarMeetingInspector({
         ) : null}
 
         {children ? <div className={styles.extra}>{children}</div> : null}
+
+        {!resolving && !isDeclined && mode === "view" ? (
+          <MeetingBriefDisclosure open={briefOpen} onChange={setBriefOpen} label="Meeting brief">
+            <ul>
+              {agenda ? <li>{agenda}</li> : null}
+              {openFollowups.length ? <li>{openFollowups.length} open {openFollowups.length === 1 ? "follow-up" : "follow-ups"} from earlier meetings.</li> : null}
+              {rsvpSummary ? <li>RSVPs: {rsvpSummary}.</li> : null}
+            </ul>
+            {account ? <CalendarMeetingBriefContext key={JSON.stringify([userId, account.account_id, account.google_email, event.title, organizer?.email])}
+              userId={userId} account={account}
+              event={{ ...event, organizer }} source={briefSource} zone={zone} getIdToken={getIdToken}
+              getVaultOwnerToken={getVaultOwnerToken} /> : null}
+            {onChat ? (
+              <div className={styles.briefCardActions}>
+                <button type="button" className={styles.pillPrimary} onClick={openChatBrief}>
+                  Ask One for deeper brief
+                </button>
+              </div>
+            ) : null}
+          </MeetingBriefDisclosure>
+        ) : null}
       </div>
     </div>
   );

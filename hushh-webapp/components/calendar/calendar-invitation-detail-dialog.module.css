@@ -1,5 +1,5 @@
 /* The invitation window is framed exactly like the Schedule's meeting window, which supplies its rows. */
-.window { max-width: min(500px, calc(100vw - 2rem)); max-height: 86dvh; overflow: hidden; gap: 0; padding: 0; border: 0; border-radius: 24px; font-family: var(--font-app-body); }
+.window { max-width: min(540px, calc(100vw - 28px)); max-height: calc(100dvh - 32px - var(--app-safe-area-top-effective, 0px) - env(safe-area-inset-bottom, 0px)); overflow: hidden; gap: 0; padding: 0; border: 0; border-radius: 26px; font-family: var(--font-app-body); }
 .clashNote { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--md-amber-bg); color: var(--md-amber-ink); font-size: var(--one-type-caption-size, 12px); line-height: 17px; font-weight: 500; overflow-wrap: anywhere; }
 
 /* Decline invitation */
@@ -194,10 +194,3 @@
   color: #fca5a5;
 }
 .reply { display: grid; gap: 8px; min-width: 0; }
-.replyRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; font-size: 14px; font-weight: 600; }
-.replyRow > span { white-space: nowrap; }
-.segments { display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: var(--md-soft, #eef2f6); }
-.segments button { min-height: 44px; min-width: 62px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; }
-.segments button[aria-checked="true"] { background: var(--app-accent, #1e5fd8); color: var(--app-accent-fg, #fff); }
-.copyBtn { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--md-ink); }
-.copyBtn:hover { background: var(--md-soft); }
