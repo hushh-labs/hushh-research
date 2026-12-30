@@ -579,7 +579,7 @@ export function PersonalWikiPanel({
         actions={[
           {
             id: "update",
-            label: <span data-testid="wiki-edit-memory-button">Update with One</span>,
+            label: "Update with One",
             disabled: toolbarDisabled || !ownerId || !vaultKey || !vaultOwnerToken,
             onSelect: () => {
               setDocTarget(null);

@@ -15,6 +15,7 @@ vi.mock("@/lib/observability/product-activity-client", () => ({
     return { started: attempts.started, settled: attempts.settled };
   },
 }));
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }));
 const files = vi.hoisted(() => ({
   list: vi.fn<
     (parent?: string) => Promise<{ entries: FileEntry[]; cursor: string }>
@@ -80,6 +81,10 @@ const files = vi.hoisted(() => ({
     claimsSkippedTombstoned: 0,
     candidateCount: 1,
   })),
+}));
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<typeof import("next/navigation")>()),
+  useRouter: () => router,
 }));
 vi.mock("@/lib/files/service", () => ({ FilesService: files }));
 vi.mock("@/hooks/use-auth", () => ({
@@ -155,7 +160,7 @@ export function fileEntry(fields: Partial<FileEntry>): FileEntry {
   };
 }
 
-export { attempts, files, session };
+export { attempts, files, router, session };
 
 beforeEach(() => {
   publishValidatedAuthSessionOwner(null);

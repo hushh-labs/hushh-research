@@ -402,8 +402,8 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
         <span className="min-w-0 flex-1">
           <span data-one-type-role="label" className={WIKI_NAME}>{filename}</span>
           <span data-one-type-role="caption" className={WIKI_DETAIL}>
-            {wikiDetail(isCore ? CORE_AGENT_MARKDOWN_META[filename].subtitle : null,
-              isCore && isUnwrittenCoreFile(page.body) ? "Starter" : memoryPageSize(page), wikiDate(page.updated))}
+            {isCore ? <span className="hidden sm:inline">{wikiDetail(CORE_AGENT_MARKDOWN_META[filename].subtitle)} · </span> : null}
+            {wikiDetail(isCore && isUnwrittenCoreFile(page.body) ? "Starter" : memoryPageSize(page), wikiDate(page.updated))}
           </span>
         </span>
       </button>
