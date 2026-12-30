@@ -33,10 +33,12 @@ def teardown(project: str, region: str) -> bool:
         for name in (
             "sandbox-edge-gateway-stress",
             "consent-protocol-stress",
+            "hussh-stress-stub",
             "stub-model-responder",
         )
     ] + [
         f"https://cloudtasks.googleapis.com/v2/{location}/queues/hussh-sandbox-schedules-stress",
+        f"https://container.googleapis.com/v1/{location}/clusters/hussh-stress-sandbox",
         f"https://container.googleapis.com/v1/{location}/clusters/hussh-one-sandbox-stress",
         f"https://sqladmin.googleapis.com/sql/v1beta4/projects/{project}/instances/hussh-stress-pg",
     ]

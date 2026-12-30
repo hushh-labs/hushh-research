@@ -269,6 +269,7 @@ class StressSuiteRunner:
             try:
                 async with session.post(
                     url,
+                    allow_redirects=False,
                     json=payload,
                     headers=headers,
                     timeout=aiohttp.ClientTimeout(
