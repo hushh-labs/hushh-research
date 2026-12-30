@@ -3117,6 +3117,29 @@
       }
     },
     {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "unknown"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": null,
+      "page_file": "app/desktop/sign-in/page.tsx",
+      "pathname": "/desktop/sign-in",
+      "route_mode": "hidden",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.desktop.sign.in"
+      }
+    },
+    {
       "alias": {
         "canonical_url": "/welcome?tab=developers",
         "owner": "public_knowledge_workspace",
@@ -8103,13 +8126,13 @@
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
     "action_gateway": "d9678bd0d1db94f7b222d5ac9dce68c5dd5bedc568aa5b43dbc139c28dc5c14a",
     "agent_registry": "ab66fd159980ce23a0357fc035d519d6cb35d12ab74850442f4c35169553b68c",
-    "cache_manifest": "5ad7cddeddee5c22335fc32de2c38d2a9b3515b1fb448011fd44ac9a8d844f23",
+    "cache_manifest": "9a308ebcb8cf9805b93a59c16e3c29080bb3c1b7c9cb3a50c068b539f6edf6ec",
     "data_plane": "9e79713d2b3e084e105e379ee00abe16681f7edb9e883e3e015fc362b8db302e",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "56adec15a2c14f729312732cefc6aa5b6292d84a7f7bb1d2d11cbcc745bd6529",
-    "route_index": "8ae4da7f8285eaffc2749b99380820d94555f655d2ca970a1f23193520c48997",
-    "route_layout": "824ffcebe1bc8303a0198250e66a19f990bfae7c539e78a26c312e94109d50a5",
-    "surface_map": "2515c0fd48254e349aae78acc70c5b8fac0370687f5a9f651bb5dd346de7018d",
+    "route_index": "a51b720314f4a8a632d9d21e290c152627e7ff21be2d264d52b5d267fda8ba5c",
+    "route_layout": "8c403e871887931a39f7e1aa40a85d42584b1854e667de78b83a0c3191eb69da",
+    "surface_map": "e900e03046ead7ee91b9e69408d4d20b93d5dbb74de272d5ede6a4c4811d14a6",
     "topology_contract": "5802b6a77c34e09cb0badca660609fb4c6f252a0ee88b6f51f111371eb6bdd3c",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
@@ -8121,7 +8144,7 @@
     "decision_required": 2,
     "in_process_specialists": 7,
     "one_specialist_tools": 6,
-    "physical_routes": 183,
+    "physical_routes": 184,
     "semantic_routes": 20,
     "table_families": 155
   }

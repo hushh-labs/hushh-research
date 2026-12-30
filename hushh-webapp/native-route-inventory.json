@@ -1,8 +1,8 @@
 {
   "generated_at": "2026-11-26",
-  "total_routes": 173,
+  "total_routes": 174,
   "native_required_routes": 135,
-  "excluded_routes": 38,
+  "excluded_routes": 39,
   "routes": [
     {
       "route": "/",
@@ -86,6 +86,11 @@
       "route": "/design-system",
       "classification": "excluded-web-only",
       "reason": "Internal reference-design storybook and visual review lab surface for component craft sign-off; not shipped to signed-in app users."
+    },
+    {
+      "route": "/desktop/sign-in",
+      "classification": "excluded-web-only",
+      "reason": "The desktop app opens this page in the person's browser to approve one sign-in. Its same-origin web proxy issues a single-use code for the app on that computer."
     },
     {
       "route": "/developers",
