@@ -87,8 +87,8 @@ describe("One Location — link durations stay inside the server's ceiling", () 
     expect(HUB_SOURCE).not.toMatch(/up to 1 hour for a location link/i);
 
     // The public-link picker. Anyone holding the URL can watch, so its ceiling
-    // is three hours — deliberately below the private-share ceiling the invite
-    // picker is bound by.
+    // is two hours — matching the backend `le=2` ceiling and deliberately below
+    // the private-share ceiling.
     const start = HUB_SOURCE.indexOf("PUBLIC_LINK_DURATION_OPTIONS");
     expect(start).toBeGreaterThan(-1);
     const publicLinkSection = HUB_SOURCE.slice(start, start + 1200);
@@ -98,7 +98,7 @@ describe("One Location — link durations stay inside the server's ceiling", () 
 
     expect(publicHours.length).toBeGreaterThan(0);
     for (const hours of publicHours) {
-      expect(hours).toBeLessThanOrEqual(3);
+      expect(hours).toBeLessThanOrEqual(2);
     }
   });
 

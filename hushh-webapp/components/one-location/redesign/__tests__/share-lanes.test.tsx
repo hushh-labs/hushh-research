@@ -355,7 +355,7 @@ describe("one card per owner in Shared with me", () => {
     // ONE name, not two cards for the same person.
     expect(screen.getAllByText("Rohan Mehta")).toHaveLength(1);
     expect(screen.queryByText("Shared via SMS")).toBeNull();
-    expect(screen.getByText("SMS")).toBeTruthy();
+    expect(screen.getAllByText("SMS").length).toBeGreaterThanOrEqual(1);
     // Both underlying shares, each with its OWN expiry. A single folded status
     // line could only ever have been right about one of them.
     expect(screen.getByTestId("one-location-received-share-lanes")).toBeTruthy();

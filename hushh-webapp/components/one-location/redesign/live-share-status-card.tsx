@@ -17,7 +17,8 @@
 
 import { type MouseEvent, useEffect, useRef } from "react";
 import { PersonProfileButton } from "@/components/connections/person-profile-button";
-import { Loader2, MapPin, Siren } from "@/components/icons";
+import { Loader2, MapPin } from "@/components/icons";
+import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -604,7 +605,7 @@ export function LiveShareStatusCard({
             ) : null}
             {status.audience.smsCount > 0 ? (
               <span className="inline-flex items-center gap-1.5 text-[color:var(--app-destructive)]" data-testid="one-location-sms-count">
-                <Siren aria-hidden="true" className="h-4 w-4 shrink-0" />
+                <SmsTextIcon size="xs" />
                 {status.audience.smsCount} Save My Soul {status.audience.smsCount === 1 ? "alert" : "alerts"}
               </span>
             ) : null}

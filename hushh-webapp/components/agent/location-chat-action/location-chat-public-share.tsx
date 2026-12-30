@@ -22,8 +22,8 @@ import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
 import type { OneLocationPublicInvite, OneLocationState, PlainLocationPoint } from "@/lib/one-location/types";
 
-const PUBLIC_MINUTES = [15, 30, 60, 120, 180];
-const PUBLIC_LINK_MAX_HOURS = 3;
+const PUBLIC_MINUTES = [15, 30, 60, 120];
+const PUBLIC_LINK_MAX_HOURS = 2;
 const PUBLIC_LINK_MAX_MINUTES = PUBLIC_LINK_MAX_HOURS * 60;
 
 function activeLink(state: OneLocationState, ownerId: string) {
