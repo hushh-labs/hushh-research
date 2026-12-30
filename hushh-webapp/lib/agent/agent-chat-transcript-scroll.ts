@@ -1,3 +1,5 @@
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
+
 /**
  * Where One's transcript scrolls on an explicit one-shot turn reveal.
  *
@@ -177,12 +179,60 @@ export function measureTranscriptReveal(
   };
 }
 
+function measureRowInViewport(viewport: TranscriptRevealGeometry, row: HTMLElement): TranscriptRevealGeometry {
+  const { top, bottom } = row.getBoundingClientRect();
+  return { ...viewport, elementTop: top, elementBottom: bottom };
+}
+
+const transcriptInsets = new WeakMap<HTMLElement, number>();
+
+function transcriptHeader(transcript: HTMLElement) {
+  return transcript.closest("[data-one-chat-split-section]")
+    ?.querySelector<HTMLElement>(":scope > .agent-chat-header");
+}
+
+/** Sample chrome after layout, before a submitted row dirties the transcript. */
+export function observeTranscriptRevealTopInset(transcript: HTMLElement) {
+  if (typeof ResizeObserver === "undefined") return;
+  let cancelPending: (() => void) | undefined;
+  const refresh = () => {
+    if (isMotionActive()) {
+      cancelPending ??= afterMotion(() => {
+        cancelPending = undefined;
+        refresh();
+      });
+      return;
+    }
+    transcriptInsets.set(transcript, measureTranscriptTopInset(transcript));
+  };
+  const observer = new ResizeObserver(refresh);
+  observer.observe(transcript, { box: "border-box" });
+  const header = transcriptHeader(transcript);
+  if (header) {
+    observer.observe(header);
+    for (const part of header.querySelectorAll('[data-agent-chat-header-region="actions"], [data-agent-chat-identity-pill]')) {
+      observer.observe(part);
+    }
+  }
+  window.addEventListener("resize", refresh);
+  return () => {
+    observer.disconnect();
+    window.removeEventListener("resize", refresh);
+    cancelPending?.();
+    transcriptInsets.delete(transcript);
+  };
+}
+
+export function resolveTranscriptRevealTopInset(transcript: HTMLElement): number {
+  return transcriptInsets.get(transcript) ?? (isMotionActive() ? 0 : measureTranscriptTopInset(transcript));
+}
+
 /**
  * Resolve the top overlay inset (in px relative to the transcript's top edge)
  * that a one-shot turn reveal must clear so the user's own prompt never lands
  * behind the floating top bar or One's centered portrait and status pill.
  */
-export function resolveTranscriptRevealTopInset(transcript: HTMLElement): number {
+function measureTranscriptTopInset(transcript: HTMLElement): number {
   if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
     return 0;
   }
@@ -204,8 +254,7 @@ export function resolveTranscriptRevealTopInset(transcript: HTMLElement): number
   let chromeInset = barBottom > 0 ? barBottom + 12 : rawTopInset;
   let liveActionsBottom = 0;
 
-  const splitSection = transcript.closest<HTMLElement>("[data-one-chat-split-section]");
-  const header = splitSection?.querySelector<HTMLElement>(":scope > .agent-chat-header") ?? null;
+  const header = transcriptHeader(transcript);
   if (header) {
     const transcriptRect = transcript.getBoundingClientRect();
     const actions = header.querySelector<HTMLElement>('[data-agent-chat-header-region="actions"]');
@@ -272,12 +321,10 @@ export function computeSendRevealScrollTop(
 ): number {
   const latestUser = findLatestUserTurn(transcript);
   const pendingEnd = findPendingAssistantTurn(transcript) ?? messagesEnd;
-  const endTop = transcriptRevealScrollTop(
-    measureTranscriptReveal(transcript, pendingEnd, overlay, topInsetPx),
-    gap,
-  );
+  const end = measureTranscriptReveal(transcript, pendingEnd, overlay, topInsetPx);
+  const endTop = transcriptRevealScrollTop(end, gap);
   if (!latestUser) return endTop;
-  const userGeom = measureTranscriptReveal(transcript, latestUser, overlay, topInsetPx);
+  const userGeom = measureRowInViewport(end, latestUser);
   const userTop = transcriptRevealScrollTop(userGeom, gap);
   const bandTop = (userGeom.visibleTop ?? userGeom.viewportTop) + gap;
   // Maximum scrollTop that still keeps latestUser's top edge visible below the header.
@@ -327,15 +374,13 @@ export function computeSettledTurnRevealScrollTop(
   if (!controlsFollowLatestUser && !options?.hasActiveInteractiveCard) {
     return computeSendRevealScrollTop(transcript, messagesEnd, overlay, topInsetPx, gap);
   }
-  const endTop = transcriptRevealScrollTop(
-    measureTranscriptReveal(transcript, messagesEnd, overlay, topInsetPx),
-    gap,
-  );
+  const end = measureTranscriptReveal(transcript, messagesEnd, overlay, topInsetPx);
+  const endTop = transcriptRevealScrollTop(end, gap);
   if (!controlsFollowLatestUser || !latestControls) {
     return endTop;
   }
   const controlsTop = transcriptRevealScrollTop(
-    measureTranscriptReveal(transcript, latestControls, overlay, topInsetPx),
+    measureRowInViewport(end, latestControls),
     gap,
   );
   return Math.max(controlsTop, endTop);
@@ -349,18 +394,6 @@ export type TranscriptFollowState = {
   userScrolled: boolean;
   /** A send or a consent continuation asked to reveal the pending turn. */
   submittedTurn: boolean;
-  /** A programmatic scroll is still landing. */
-  programmatic: boolean;
-  scrollTop: number;
-  /** The last follow left the end in view, and the reader has not moved since. */
-  stuckToEnd: boolean;
-  /** Pixels between the scroll position and the scroll bottom. */
-  distanceFromBottom: number;
-  /**
-   * How far the end marker sits below the composer band (the scroll needed to
-   * reveal it above the composer); zero or less when it is already in view.
-   */
-  endBelowBand: number;
 };
 
 /**
@@ -433,10 +466,9 @@ export type TranscriptAnchorHoldOptions = {
   transcript: HTMLElement;
   /** The scrollTop this hold keeps; re-measured on each layout change. */
   target: () => number;
-  /** Write a scrollTop without animation and record it as programmatic. */
-  write: (top: number) => void;
-  /** Apply at once (default); false when the caller is already gliding there. */
-  applyNow?: boolean;
+  write: (top: number, behavior: ScrollBehavior) => void;
+  /** Open pins apply immediately. A reply glides on first layout. False keeps an existing position. */
+  initial?: ScrollBehavior | false;
   /** The reader took over: their gesture owns the scroll from now on. */
   onReaderInterrupt?: (event: Event) => void;
 };
@@ -446,16 +478,29 @@ const TRANSCRIPT_ANCHOR_READER_EVENTS = ["wheel", "touchstart", "pointerdown"] a
 export function holdTranscriptAnchor(options: TranscriptAnchorHoldOptions): () => void {
   const { transcript } = options;
   let released = false;
+  let behavior: ScrollBehavior = options.initial || "instant";
+  let cancelPending: (() => void) | undefined;
   const apply = () => {
-    if (released || !transcript.isConnected || transcript.clientHeight <= 0) return;
-    const maxScrollTop = Math.max(0, transcript.scrollHeight - transcript.clientHeight);
+    if (released || !transcript.isConnected) return;
+    if (isMotionActive()) {
+      cancelPending ??= afterMotion(() => {
+        cancelPending = undefined;
+        apply();
+      });
+      return;
+    }
+    const height = transcript.clientHeight;
+    if (height <= 0) return;
+    const maxScrollTop = Math.max(0, transcript.scrollHeight - height);
     const top = Math.min(maxScrollTop, Math.max(0, options.target()));
-    if (Math.abs(top - transcript.scrollTop) >= 1) options.write(top);
+    if (Math.abs(top - transcript.scrollTop) >= 1) options.write(top, behavior);
+    behavior = "instant";
   };
   const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(apply);
   const release = () => {
     if (released) return;
     released = true;
+    cancelPending?.();
     observer?.disconnect();
     for (const type of TRANSCRIPT_ANCHOR_READER_EVENTS) {
       transcript.removeEventListener(type, onReader);
@@ -465,7 +510,7 @@ export function holdTranscriptAnchor(options: TranscriptAnchorHoldOptions): () =
     release();
     options.onReaderInterrupt?.(event);
   }
-  if (options.applyNow !== false) apply();
+  if (options.initial !== false && (!observer || behavior === "instant")) apply();
   observer?.observe(transcript);
   if (transcript.firstElementChild) observer?.observe(transcript.firstElementChild);
   for (const type of TRANSCRIPT_ANCHOR_READER_EVENTS) {

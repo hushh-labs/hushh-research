@@ -192,6 +192,29 @@ describe("Wave 1A chat composer clickability & header scroll-up expansion", () =
     }
   });
 
+  it("keeps the draft header on ID assignment but measures a history switch", () => {
+    const section = document.createElement("section");
+    section.dataset.oneChatSplitSection = "true";
+    const scroller = document.createElement("div");
+    section.append(scroller);
+    document.body.append(section);
+    const sync = AgentChatWorkspaceModule.syncHeaderScrollCompaction;
+    try {
+      sync(scroller, { reset: true, scrollTop: 48 });
+      const read = vi.fn(() => 0);
+      for (const key of ["scrollTop", "clientHeight", "scrollHeight"]) {
+        Object.defineProperty(scroller, key, { get: read });
+      }
+      sync(scroller, { reset: "draft-assigned" });
+      expect.soft(read).not.toHaveBeenCalled();
+      expect.soft(section.style.getPropertyValue("--one-header-compact")).toBe("0.5000");
+      sync(scroller, { reset: true });
+      expect(section.style.getPropertyValue("--one-header-compact")).toBe("0.0000");
+    } finally {
+      section.remove();
+    }
+  });
+
   it("retires Cloud's pending header snap when Puppy opens and restores the active scroll position", () => {
     vi.useFakeTimers();
     const section = document.createElement("section");

@@ -8777,6 +8777,7 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
     0 3px 10px -3px color-mix(in srgb, var(--app-accent) 44%, transparent);
 }
 .agent-chat-composer-actions [data-agent-composer-primary="true"]:disabled::before,
+.agent-chat-composer-actions [data-agent-composer-primary="true"][aria-disabled="true"]::before,
 .agent-chat-composer-actions [data-agent-composer-action="send"]:disabled::before,
 .agent-chat-composer-actions [data-agent-composer-action="stop"]:disabled::before,
 .agent-chat-composer-actions [data-voice-unavailable="true"]::before {

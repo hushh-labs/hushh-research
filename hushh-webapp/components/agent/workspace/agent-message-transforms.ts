@@ -1434,7 +1434,7 @@ export function mergePendingConsentMessages(
   restored: AgentMessage[],
   current: readonly AgentMessage[],
 ): AgentMessage[] {
-  let merged = [...restored];
+  let merged = restored;
 
   for (const candidate of current) {
     const payload = getPendingConsentRequestPayload(
@@ -1453,6 +1453,8 @@ export function mergePendingConsentMessages(
       });
 
       if (existingIndex >= 0) {
+        if (merged[existingIndex] === candidate) continue;
+        if (merged === restored) merged = [...restored];
         merged[existingIndex] = candidate;
       } else {
         merged = insertMessageChronologically(merged, candidate);
@@ -1471,6 +1473,8 @@ export function mergePendingConsentMessages(
       return existing?.item.id === streamPayload.item.id;
     });
     if (existingStreamIndex >= 0) {
+      if (merged[existingStreamIndex] === candidate) continue;
+      if (merged === restored) merged = [...restored];
       merged[existingStreamIndex] = candidate;
     } else {
       merged = insertMessageChronologically(merged, candidate);

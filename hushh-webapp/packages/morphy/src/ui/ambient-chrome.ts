@@ -15,6 +15,30 @@ export type AmbientChromeSurfaceTone = "dark" | "light";
 /** Keep the foreground, wordmark, and native system-bar contrast decision aligned. */
 export const AMBIENT_CHROME_DARK_LIGHTNESS_THRESHOLD = 0.55;
 
+const fixedSurfaces: { tone: AmbientChromeSurfaceTone }[] = [];
+const surfaceListeners = new Set<() => void>();
+
+export function fixedTopSurface() {
+  return fixedSurfaces.at(-1)?.tone;
+}
+
+export function subscribeFixedTopSurface(listener: () => void) {
+  surfaceListeners.add(listener);
+  return () => surfaceListeners.delete(listener);
+}
+
+export function claimFixedTopSurface(tone: AmbientChromeSurfaceTone) {
+  const surface = { tone };
+  fixedSurfaces.push(surface);
+  surfaceListeners.forEach((notify) => notify());
+  return () => {
+    const index = fixedSurfaces.indexOf(surface);
+    if (index < 0) return;
+    fixedSurfaces.splice(index, 1);
+    surfaceListeners.forEach((notify) => notify());
+  };
+}
+
 const TRANSIENT_OVERLAY_SELECTOR = [
   `[${AMBIENT_CHROME_IGNORE_ATTR}]`,
   '[data-slot="dialog-overlay"]',

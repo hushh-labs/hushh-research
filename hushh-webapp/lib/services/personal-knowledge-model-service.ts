@@ -3359,11 +3359,9 @@ export class PersonalKnowledgeModelService {
     fullBlob: Record<string, unknown>;
     domainData: Record<string, unknown>;
   }> {
-    const existingDomainData = this.isPlainObject(params.baseFullBlob[params.domain])
-      ? this.cloneRecord(params.baseFullBlob[params.domain] as Record<string, unknown>)
-      : {};
+    const existing = params.baseFullBlob[params.domain];
     const mergedDomainData = this.applyMergeDecisionToDomain({
-      existingDomainData,
+      existingDomainData: this.isPlainObject(existing) ? existing : {},
       candidateDomainData: params.domainData,
       mergeDecision: params.mergeDecision,
     });

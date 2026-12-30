@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as labels from "@/lib/pkm/humanize-segment";
 
 import {
   buildPersonalKnowledgeModelStructureArtifacts,
@@ -190,6 +191,20 @@ describe("manifest entity-map collapse", () => {
     );
     // Twenty times the holdings, same shape -- and far below the 1000 cap.
     expect(large.structureDecision.json_paths.length).toBeLessThan(20);
+  });
+
+  it("formats consent labels once per shared path without formatting individual holding IDs", () => {
+    const format = vi.spyOn(labels, "humanizeMemoryPath");
+    try {
+      const { manifest } = buildPersonalKnowledgeModelStructureArtifacts({
+        domain: "financial",
+        domainData: financialDomain(TWO_HUNDRED),
+      });
+      expect(format).toHaveBeenCalledTimes(manifest.paths.length);
+      expect(manifest.paths.some(path => path.consent_label?.includes("Cost Basis"))).toBe(true);
+    } finally {
+      format.mockRestore();
+    }
   });
 
   it("keeps entity ids out of the manifest", () => {
