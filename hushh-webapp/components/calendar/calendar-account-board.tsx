@@ -575,7 +575,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
    * Moving or cancelling is always reviewed first and confirmed second. The inspector supplies the new time
    * or the cancellation reason it already collected, so the review opens straight on its answer.
    */
-  const changeMeeting = (event: CalendarEventSummary, kind: "reschedule" | "cancel", button: HTMLButtonElement | null, asked?: { slot?: ScheduleInterval; reason?: string }) => {
+  const changeMeeting = (event: CalendarEventSummary, kind: "reschedule" | "cancel", button: HTMLButtonElement | null, asked?: { slot?: ScheduleInterval; reason?: string; guests?: number }) => {
     if (!live || !event.id || !event.start?.dateTime || !event.end?.dateTime) return;
     bookingTrigger.current = button;
     focusTask.current = null;
@@ -585,7 +585,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       accountId: event.account_id || "default", scope: "account",
       titleHint: event.title, reviewFirst: true,
       ...(asked?.slot || asked?.reason ? { autoReview: true } : {}),
-      ...(asked?.reason ? { cancelReason: asked.reason } : {}),
+      ...(asked?.reason ? { cancelReason: asked.reason, guestCount: asked.guests } : {}),
       change: { kind, id: event.id, date, calendarId: event.source_calendar_id || event.calendar_id || "primary" },
     });
   };
@@ -707,7 +707,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     disabled={busy || actionBusy || !live} resolving={resolving} readDay={readDay}
     onClose={() => { close(); requestAnimationFrame(() => trigger.current?.focus()); }}
     onReviewMove={(slot, button) => changeMeeting(selectedEvent, "reschedule", button, { slot })}
-    onReviewCancel={(reason, button) => changeMeeting(selectedEvent, "cancel", button, { reason })}
+    onReviewCancel={(reason, button, guests) => changeMeeting(selectedEvent, "cancel", button, { reason, guests })}
     onEdit={(details, button) => editMeeting(selectedEvent, details, button)}
     onAnswered={answer => { notifyCalendarChanged(userId); showReply(selectedEvent, answer); refreshOnClose.current = true; }}
     onConnectMail={onMailConnect}>

@@ -267,7 +267,7 @@ describe("overlaps", () => {
     const onKeep = vi.fn(async () => {});
     render(<CalendarOverlapCard events={[first, hosted]} zone="UTC" disabled={false} onKeep={onKeep} />);
     fireEvent.click(screen.getByRole("button", { name: "Keep Planning" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be cancelled. Any guests will be told.");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be cancelled. Google will email any guests.");
     fireEvent.click(screen.getByRole("button", { name: "Go back" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(onKeep).not.toHaveBeenCalled();

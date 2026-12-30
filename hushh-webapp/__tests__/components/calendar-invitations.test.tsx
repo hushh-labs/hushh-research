@@ -624,7 +624,7 @@ it("applies only reviewed choices on tap and retries the failed row alone", asyn
   render(<CalendarSeriesReview session={session} events={events} complete getIdToken={async()=>"test"} onBusyChange={replay}/>);
   expect(screen.getAllByText("Overlaps Growth")).toHaveLength(4);
   expect(screen.getByText("Nothing RSVPed yet.")).toBeVisible();
-  expect(screen.getByText(/Calendar notifies the organiser and may email other guests/)).toBeVisible();
+  expect(screen.getByText(/Google will tell the organiser and may email other guests/)).toBeVisible();
   fireEvent.click(screen.getByRole("button",{name:"Open invitation: Standup"}));
   const dialog=within(screen.getByRole("dialog"));
   expect(dialog.getByText("Overlaps Growth")).toBeVisible();

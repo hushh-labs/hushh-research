@@ -109,7 +109,7 @@ export function CalendarOverlapCard({ events, zone, disabled, canRemove, onKeep,
         <AlertDialogHeader>
           <AlertDialogTitle className={styles.confirmTitle}>Keep {nameOf(asked)}?</AlertDialogTitle>
           <AlertDialogDescription className={styles.confirmDetail}>{going.map(other => <span key={occurrenceKey(other)}>
-            {hosted(other) ? `${nameOf(other)} will be cancelled. Any guests will be told.` : `${nameOf(other)} will be declined.`}
+            {hosted(other) ? `${nameOf(other)} will be cancelled. Google will email any guests.` : `${nameOf(other)} will be declined.`}
           </span>)}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

@@ -226,7 +226,7 @@ function SignedReview({
       {pending.some((r) => r.canAct) && (
         <p className={styles.info}>
           {!busy && rows.every((r) => !r.result && r.event.response_status === "needsAction") && <strong>Nothing RSVPed yet. </strong>}
-          Tap a title to adjust your reply. Calendar notifies the organiser and may email other guests.
+          Tap a title to adjust your reply. Google will tell the organiser and may email other guests.
           Any note goes with your reply.
         </p>
       )}

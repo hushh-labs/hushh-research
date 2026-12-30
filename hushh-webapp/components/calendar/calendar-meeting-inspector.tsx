@@ -28,7 +28,7 @@ import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-sched
 import type {
   CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary,
 } from "@/lib/services/google-calendar-service";
-import { CANCEL_GUEST_NOTE, NO_CANCEL_REASON } from "./calendar-cancel-copy";
+import { cancelGuestNote, NO_CANCEL_REASON } from "./calendar-cancel-copy";
 import { MeetingBellIcon, MeetingBinIcon } from "./calendar-meeting-icons";
 import { MeetingBriefDisclosure, MeetingCalendar, MeetingCall, MeetingGuests, MeetingHeader } from "./calendar-meeting-parts";
 import styles from "./calendar-meeting-dialog.module.css";
@@ -111,7 +111,7 @@ export function CalendarMeetingInspector({
   readDay?: (date: string, signal: AbortSignal) => Promise<CalendarBoardDay>;
   onClose: () => void;
   onReviewMove?: (slot: ScheduleInterval, trigger: HTMLButtonElement) => void;
-  onReviewCancel?: (reason: string, trigger: HTMLButtonElement) => void;
+  onReviewCancel?: (reason: string, trigger: HTMLButtonElement, guests?: number) => void;
   /** Open the full edit form, with the meeting's own words and guests. Organisers only. */
   onEdit?: (details: { description: string; location: string; attendees: string[] }, trigger: HTMLButtonElement) => void;
   onAnswered?: (answer: MeetingAnswer) => void;
@@ -241,13 +241,8 @@ export function CalendarMeetingInspector({
       .filter(Boolean).join(" · ");
   }, [guests]);
   const otherGuests = useMemo(() => guests.filter(g => !g.isSelf), [guests]);
-  const affectedGuestsLabel = otherGuests.length === 0
-    ? ""
-    : otherGuests.length === 1
-      ? otherGuests[0]!.name
-      : otherGuests.length === 2
-        ? `${otherGuests[0]!.name} and ${otherGuests[1]!.name}`
-        : `${otherGuests[0]!.name} and ${otherGuests.length - 1} others`;
+  // Unknown until the private agent has sent the guest list, so the form never says there is nobody to tell.
+  const affectedGuests = guestsKnown ? otherGuests.length : undefined;
 
   const guestCount = guests.length || (event.attendee_count ?? 0);
   const series = seriesKey(event);
@@ -601,13 +596,12 @@ export function CalendarMeetingInspector({
           <form className={styles.form} aria-label="Cancel meeting" onSubmit={submit => {
             submit.preventDefault();
             const submitter = (submit.nativeEvent as SubmitEvent).submitter;
-            if (submitter instanceof HTMLButtonElement) onReviewCancel?.(reason.trim() || NO_CANCEL_REASON, submitter);
+            if (submitter instanceof HTMLButtonElement) onReviewCancel?.(reason.trim() || NO_CANCEL_REASON, submitter, affectedGuests);
           }}>
-            {affectedGuestsLabel ? (
-              <p className={styles.cancelAffected}>This cancels the meeting and notifies <strong>{affectedGuestsLabel}</strong>.</p>
-            ) : (
-              <p className={styles.cancelAffected}>This removes the meeting from your calendar.</p>
-            )}
+            <p className={styles.cancelAffected}>{affectedGuests === 0 ? "This removes the meeting from your calendar."
+              : affectedGuests === 1 ? <>This cancels the meeting with <strong>{otherGuests[0]!.name}</strong>.</>
+                : affectedGuests ? <>This cancels the meeting for <strong>all {affectedGuests} guests</strong>.</>
+                  : "This cancels the meeting for everyone."}</p>
             <label className={styles.field} htmlFor={`${ids}-reason`}>
               Reason (optional)
               <input
@@ -621,11 +615,11 @@ export function CalendarMeetingInspector({
                 onChange={change => setReason(change.target.value)}
               />
             </label>
-            <p id={`${ids}-cancel-note`} className={styles.muted}>{CANCEL_GUEST_NOTE}</p>
+            <p id={`${ids}-cancel-note`} className={styles.muted}>{cancelGuestNote(affectedGuests)}</p>
             <div className={styles.formActions}>
               <button type="button" className={styles.pillSoft} onClick={() => setMode("view")}>Keep meeting</button>
               <button type="submit" className={styles.pillRose} aria-haspopup="dialog" disabled={disabled}>
-                {otherGuests.length === 1 ? `Cancel and tell ${otherGuests[0]!.name}` : otherGuests.length > 1 ? `Cancel and tell ${otherGuests.length} guests` : "Cancel meeting"}
+                Cancel meeting
               </button>
             </div>
           </form>

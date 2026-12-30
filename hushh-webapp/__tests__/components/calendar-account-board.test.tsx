@@ -907,10 +907,10 @@ describe("three-account Calendar board", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel Planning review" }));
     const form = screen.getByRole("form", { name: "Cancel meeting" });
-    expect(form).toHaveTextContent("Google tells any guests it is cancelled. Your reason is not sent to them unless you email them.");
+    expect(form).toHaveTextContent("They won't see your reason.");
     fireEvent.change(within(form).getByLabelText("Reason (optional)"), { target: { value: typed } });
-    expect(within(form).getByRole("button", { name: /^Cancel (and tell |meeting$)/ })).toBeEnabled();
-    fireEvent.click(within(form).getByRole("button", { name: /^Cancel (and tell |meeting$)/ }));
+    expect(within(form).getByRole("button", { name: "Cancel meeting" })).toBeEnabled();
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel meeting" }));
     // The reviewed step opens already answered; nothing is written until the owner confirms it.
     const dialog = await screen.findByRole("dialog", { name: "Cancel meeting" });
     const confirm = await within(dialog).findByRole("button", { name: "Confirm cancellation" });

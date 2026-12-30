@@ -5,7 +5,7 @@ import { CalendarFollowupsService, FollowupRequestError } from "@/lib/services/c
 import presentationStyles from "./calendar-presentation.module.css";
 import { useEffect, useId, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type PointerEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { CANCEL_GUEST_NOTE, NO_CANCEL_REASON } from "./calendar-cancel-copy";
+import { cancelGuestNote, NO_CANCEL_REASON } from "./calendar-cancel-copy";
 import { CalendarGuestPicker, guestEmail } from "./calendar-guest-picker";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -39,6 +39,8 @@ export type BookingOpening = CalendarOpening & {
   personal?: boolean;
   /** A cancellation reason the owner already wrote in the inspector. */
   cancelReason?: string;
+  /** Guests besides the owner, when the inspector knows them. */
+  guestCount?: number;
   /** What the meeting says now. Present when the owner is editing it, so only what they change is sent. */
   original?: { title: string; description: string; location: string; attendees: string[] };
 };
@@ -386,7 +388,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         {cancelling ? <>
           {opening.cancelReason ? <p className={presentationStyles.support}>Reason: {opening.cancelReason}</p>
             : <label>Reason (optional)<Input autoFocus value={reason} onChange={event => setReason(event.target.value)} maxLength={240} placeholder="For you, shown in Insights" /></label>}
-          <p className={presentationStyles.support}>{CANCEL_GUEST_NOTE}</p>
+          <p className={presentationStyles.support}>{cancelGuestNote(opening.guestCount)}</p>
         </> : null}
         {!change || original ? <div className={styles.titleField}>
           <label>Title<Input autoFocus={!opening.personal} required maxLength={512} value={draft.title} onChange={event => { edit({ title: event.target.value }); setTitleTried(true); }} onBlur={leaveTitle} onKeyDown={event => { if (event.key === "Enter") setTitleTried(true); }}
