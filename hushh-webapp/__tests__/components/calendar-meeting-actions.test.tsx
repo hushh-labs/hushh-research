@@ -335,6 +335,16 @@ describe("overlaps", () => {
 });
 
 describe("one meeting on two accounts", () => {
+  it("never lets a declined or cancelled copy hide an accepted meeting", () => {
+    const yes = { ...invite, ical_uid: "same", self_response: "accepted" };
+    for (const copy of [{ self_response: "declined" }, { status: "cancelled", can_manage: true }]) {
+      const other = { ...invite, ical_uid: "same", account_id: "other", ...copy };
+      expect(dedupeOccurrences([other, yes])).toEqual([yes]);
+      expect(dedupeOccurrences([yes, other])).toEqual([yes]);
+      expect(dedupeOccurrences([other])).toEqual([other]);
+    }
+  });
+
   it("shows a private agent's two copies once, keeping the one the owner organises", () => {
     const shared = { occurrence_ref: "f".repeat(64) };
     const invited = event("a", "Planning", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z", { ...shared, account_id: "home" });
