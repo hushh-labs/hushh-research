@@ -12,9 +12,11 @@ vi.mock("@capacitor/core", () => ({
   Capacitor: {
     isNativePlatform: () => false,
   },
+  registerPlugin: () => ({}),
 }));
 
-vi.mock("@/lib/services/api-client", () => ({
+vi.mock("@/lib/services/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/services/api-client")>()),
   apiJson: apiJsonMock,
 }));
 
@@ -32,6 +34,7 @@ vi.mock("@/lib/services/account-identity-service", () => ({
 
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
+import { markAccountReset } from "@/lib/services/account-reset-fence";
 import { subscribeReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
 
 function deferred<T>() {
@@ -43,6 +46,46 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+describe("account reset fence", () => {
+  const state = (userId: string, setupCompleted: boolean, setupStateUpdatedAt: number) => ({
+    userId, setupCompleted, setupStateUpdatedAt, hasVault: setupCompleted,
+  });
+
+  it("drops a bootstrap answer requested before the reset and asks again", async () => {
+    const userId = "reset-stale-bootstrap";
+    const stale = deferred<ReturnType<typeof state>>();
+    apiJsonMock.mockReset().mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(state(userId, false, 20));
+    const reading = PreVaultUserStateService.bootstrapState(userId, { idToken: "synthetic" });
+    await vi.waitFor(() => expect(apiJsonMock).toHaveBeenCalledTimes(1));
+    markAccountReset(userId);
+    getIdTokenMock.mockResolvedValue("synthetic");
+    stale.resolve(state(userId, true, 10));
+    await expect(reading).resolves.toMatchObject({ setupCompleted: false, hasVault: false });
+    expect(PreVaultUserStateService.getCachedBootstrapState(userId)?.setupCompleted).toBe(false);
+    expect(OneSetupCompletionHintService.isResolved(userId)).toBe(false);
+  });
+
+  it("forgets what this device knew when another device reset the account", async () => {
+    const userId = "reset-elsewhere";
+    apiJsonMock.mockReset().mockResolvedValueOnce(state(userId, true, 10));
+    await PreVaultUserStateService.bootstrapState(userId, { idToken: "synthetic" });
+    expect(OneSetupCompletionHintService.isResolved(userId)).toBe(true);
+    const { ApiError } = await import("@/lib/services/api-client");
+    apiJsonMock.mockRejectedValueOnce(
+      new ApiError("reset", 409, { detail: { code: "ACCOUNT_RESET_SINCE_READ" } }),
+    );
+    await expect(
+      PreVaultUserStateService.updatePreVaultState(
+        userId, { setupCapabilityIds: ["finance"] }, { idToken: "synthetic" },
+      ),
+    ).rejects.toThrow("reset");
+    expect(JSON.parse(apiJsonMock.mock.calls[1][1].body).expectedSetupStateUpdatedAt).toBe(10);
+    expect(PreVaultUserStateService.getCachedBootstrapState(userId)).toBeNull();
+    expect(OneSetupCompletionHintService.isResolved(userId)).toBe(false);
+  });
+});
 
 describe("persisted setup completion presence signal", () => {
   it("does not wake on optimistic local setup, then wakes after server-confirmed completion", async () => {

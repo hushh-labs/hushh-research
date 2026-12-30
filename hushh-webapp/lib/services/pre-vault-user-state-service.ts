@@ -2,7 +2,8 @@
 
 import { Capacitor } from "@capacitor/core";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
-import { apiJson } from "@/lib/services/api-client";
+import { accountResetGeneration } from "@/lib/services/account-reset-fence";
+import { apiErrorCode, apiJson } from "@/lib/services/api-client";
 import { AuthService } from "@/lib/services/auth-service";
 import {
   CacheService,
@@ -142,6 +143,7 @@ type PreVaultStateUpdatePayload = {
   onboardingCallbackAttemptId?: string;
   expectedOnboardingJourneyUpdatedAt?: number | null;
   expectedOnboardingCallbackAttemptId?: string;
+  expectedSetupStateUpdatedAt?: number;
 };
 
 const bootstrapInflight = new Map<string, Promise<PreVaultUserState>>();
@@ -426,13 +428,15 @@ export class PreVaultUserStateService {
     options?: { force?: boolean; idToken?: string },
   ): Promise<PreVaultUserState> {
     const cacheKey = CACHE_KEYS.PRE_VAULT_BOOTSTRAP(userId);
+    const resetGeneration = accountResetGeneration(userId);
+    const inflightKey = `${cacheKey}:${resetGeneration}`;
     if (!options?.force) {
       const cached =
         CacheService.getInstance().get<PreVaultUserState>(cacheKey);
       if (cached) {
         return cached;
       }
-      const inflight = bootstrapInflight.get(cacheKey);
+      const inflight = bootstrapInflight.get(inflightKey);
       if (inflight) {
         return inflight;
       }
@@ -456,6 +460,10 @@ export class PreVaultUserStateService {
           body: JSON.stringify({ userId }),
         },
       );
+      // Asked before a reset, this describes the erased account. Ask again.
+      if (accountResetGeneration(userId) !== resetGeneration) {
+        return this.bootstrapState(userId, { force: true });
+      }
       const normalized = normalizeResponse(userId, payload);
       syncSetupCompletionHint(normalized);
       maybeHealSetupCompletion(normalized);
@@ -473,16 +481,16 @@ export class PreVaultUserStateService {
     })();
 
     if (!options?.force) {
-      bootstrapInflight.set(cacheKey, request);
+      bootstrapInflight.set(inflightKey, request);
       void request.then(
         () => {
-          if (bootstrapInflight.get(cacheKey) === request) {
-            bootstrapInflight.delete(cacheKey);
+          if (bootstrapInflight.get(inflightKey) === request) {
+            bootstrapInflight.delete(inflightKey);
           }
         },
         () => {
-          if (bootstrapInflight.get(cacheKey) === request) {
-            bootstrapInflight.delete(cacheKey);
+          if (bootstrapInflight.get(inflightKey) === request) {
+            bootstrapInflight.delete(inflightKey);
           }
         },
       );
@@ -496,7 +504,16 @@ export class PreVaultUserStateService {
     updates: PreVaultStateUpdatePayload,
     options?: { idToken?: string },
   ): Promise<PreVaultUserState> {
+    const resetGeneration = accountResetGeneration(userId);
+    // Lets the server refuse a device that last read this account before a reset.
+    const seenAt = this.getCachedBootstrapState(userId)?.setupStateUpdatedAt;
+    const assertNotReset = () => {
+      if (accountResetGeneration(userId) !== resetGeneration) {
+        throw new Error("Your account was reset.");
+      }
+    };
     const authorization = await getAuthHeader(options?.idToken);
+    assertNotReset();
     const payload = await apiJson<BootstrapStateResponse>(
       resolvePreVaultPath("pre-vault-state"),
       {
@@ -505,9 +522,29 @@ export class PreVaultUserStateService {
           "Content-Type": "application/json",
           Authorization: authorization,
         },
-        body: JSON.stringify({ userId, ...updates }),
+        body: JSON.stringify({
+          userId,
+          ...updates,
+          ...(seenAt ? { expectedSetupStateUpdatedAt: seenAt } : {}),
+        }),
       },
-    );
+    ).catch((error: unknown) => {
+      if (apiErrorCode(error) === "ACCOUNT_RESET_SINCE_READ") {
+        // Another device reset the account. What this one remembers is erased too.
+        // The rest clears in the background: a slow store must not hold the caller.
+        CacheService.getInstance().invalidate(CACHE_KEYS.PRE_VAULT_BOOTSTRAP(userId));
+        OneSetupCompletionHintService.clear(userId);
+        void import("@/lib/services/user-local-state-service")
+          .then(({ UserLocalStateService }) =>
+            UserLocalStateService.clearForUser(userId, { deleteDurableReceipts: true }),
+          )
+          .catch(() => {
+            console.warn("[account-reset] This device still holds data from before the reset");
+          });
+      }
+      throw error;
+    });
+    assertNotReset();
     const normalized = normalizeResponse(userId, payload);
     syncSetupCompletionHint(normalized);
     CacheService.getInstance().set(
