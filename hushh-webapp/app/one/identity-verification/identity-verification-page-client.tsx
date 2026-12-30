@@ -7,6 +7,7 @@ import { AlertCircle, ArrowUpRight, Clock, Hash, LockKeyhole } from "@/component
 import { KycAgentIcon } from "@/components/icons/agents";
 import { CameraIcon } from "@/components/icons/ui";
 import { AppPageContentRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
+import { InlineLoadingState } from "@/components/app-ui/inline-loading-state";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification-status";
 import { isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
@@ -74,6 +75,16 @@ function resolveFailureGuidance(status: IdentityVerificationStatus | null) {
 
 export function IdentityVerificationPageClient() {
   const model = useIdentityVerificationStatus(true);
+  const [ownerEpoch, setOwnerEpoch] = useState<{
+    generation: number | null;
+    resets: number;
+  }>(() => ({ generation: model.owner?.generation ?? null, resets: 0 }));
+  if (model.owner && ownerEpoch.generation !== model.owner.generation) {
+    setOwnerEpoch({
+      generation: model.owner.generation,
+      resets: ownerEpoch.generation === null ? ownerEpoch.resets : ownerEpoch.resets + 1,
+    });
+  }
   const unavailable = !isOneCapabilityEnabled("identity-verification") || model.loadFailed;
   const dataState = unavailable ? "unavailable-valid" : !model.status ? "loading"
     : model.status.status === "not_started" ? "empty-valid" : "loaded";
@@ -90,7 +101,7 @@ export function IdentityVerificationPageClient() {
       }}
     >
       <AppPageContentRegion>
-        <VerificationPanel key={model.owner?.generation ?? "pending"} model={model} />
+        <VerificationPanel key={ownerEpoch.resets} model={model} />
       </AppPageContentRegion>
     </AppPageShell>
   );
@@ -107,7 +118,11 @@ function VerificationPanel({
   const [returnedAt, setReturnedAt] = useState(() =>
     typeof window !== "undefined" && window.location.search === "?stripe_return=1" ? Date.now() : 0,
   );
-  const [introDismissed, setIntroDismissed] = useState(() => hasSeenKycIntro(owner?.userId));
+  const [dismissedOwnerId, setDismissedOwnerId] = useState<string | null>(null);
+  const introDismissed = Boolean(
+    owner?.userId &&
+      (dismissedOwnerId === owner.userId || hasSeenKycIntro(owner.userId)),
+  );
   const attempt = useRef<AbortController | null>(null);
   const pending = status?.status === "processing";
   const awaitingReturn = returnedAt > 0 && status?.status === "requires_input";
@@ -213,7 +228,19 @@ function VerificationPanel({
 
   function dismissIntro() {
     markKycIntroSeen(owner?.userId);
-    setIntroDismissed(true);
+    setDismissedOwnerId(owner?.userId ?? "__dismissed__");
+  }
+
+  if (loading) {
+    return (
+      <section
+        className={styles.result}
+        aria-busy="true"
+        data-testid="kyc-loading-state"
+      >
+        <InlineLoadingState label="Checking verification status" />
+      </section>
+    );
   }
 
   if (showIntro) {
@@ -273,7 +300,7 @@ function VerificationPanel({
     );
   }
 
-  if (showChecklist || loading) {
+  if (showChecklist) {
     const retry = failure.isFailure;
     const resume = !retry && status?.status === "requires_input";
     let title = "Verify your identity";
