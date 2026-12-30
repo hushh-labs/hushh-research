@@ -340,10 +340,12 @@ export function CalendarInvitationsBoard(props: Props) {
   const reading = !data || data.window.startAt !== window_.startAt || data.window.endAt !== window_.endAt;
   // A revalidation of data already on screen is not "checking": the figures stay.
   const summaryReady = Boolean(error) || !reading;
+  // Partial reads can report known invitations, but cannot establish that none are pending.
+  const summaryFailed = Boolean(error || (data && (!data.complete || data.unreadable_calendars.length)));
   const needsCount = needs.length;
   const listedCount = dayRows.length + dayEmail.length;
   // Before paint: a count already on hand goes straight into the banner instead of after a "Checking" frame.
-  useLayoutEffect(() => { onSummary?.({ accountId, date, needs: needsCount, overlaps: overlapCount, ready: summaryReady, failed: Boolean(error), total: listedCount }); }, [onSummary, accountId, date, needsCount, overlapCount, summaryReady, error, listedCount]);
+  useLayoutEffect(() => { onSummary?.({ accountId, date, needs: needsCount, overlaps: overlapCount, ready: summaryReady, failed: summaryFailed, total: listedCount }); }, [onSummary, accountId, date, needsCount, overlapCount, summaryReady, summaryFailed, listedCount]);
 
   const reply = useMemo<(event: CalendarInvitation) => ReplyContext>(() => (event) => ({
     event, custody: data?.custody ?? "shared", zone, startAt: data?.window.startAt ?? window_.startAt, endAt: data?.window.endAt ?? window_.endAt,

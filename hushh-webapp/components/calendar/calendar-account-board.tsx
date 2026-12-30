@@ -154,17 +154,18 @@ export function invitationsEmpty(accounts: GoogleCalendarAccount[], date: string
   return entries.every(entry => Boolean(entry) && entry!.date === date && entry!.ready && !entry!.failed && entry!.total === 0);
 }
 
-function InvitationsSummary({ accounts, date, today, summaries, onShow }: { today: string; accounts: GoogleCalendarAccount[]; date: string; summaries: Record<string, InvitationSummary>; onShow: () => void }) {
+function InvitationsSummary({ accounts, scopeKnown, date, today, summaries, onShow }: { today: string; accounts: GoogleCalendarAccount[]; scopeKnown: boolean; date: string; summaries: Record<string, InvitationSummary>; onShow: () => void }) {
   const entries = accounts.map(account => summaries[account.account_id]).filter((entry): entry is InvitationSummary => Boolean(entry) && entry!.date === date);
   const ready = accounts.length === 0 || (entries.length === accounts.length && entries.every(entry => entry.ready));
+  const failed = entries.some(entry => entry.failed);
   // The accounts already read count at once; the line under them says while the rest are still being checked.
   const needs = entries.reduce((total, entry) => total + (entry.ready ? entry.needs : 0), 0);
   const overlaps = ready ? entries.reduce((total, entry) => total + entry.overlaps, 0) : null;
   const day = date === today ? null : new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(date));
   return <CalendarBannerSummary busy={!ready}
     headline={needs ? <CalendarBannerCount onClick={onShow}>{needs} {needs === 1 ? "invitation" : "invitations"}</CalendarBannerCount>
-      : ready ? "0 invitations" : "Invitations"}
-    detail={!ready ? "Checking…" : entries.some(entry => entry.failed) ? "Some invitations unavailable" : overlaps ? (day ? day + " · " : "") + overlaps + (overlaps === 1 ? " overlaps your schedule" : " overlap your schedule") : day} />;
+      : scopeKnown && ready && !failed ? "No pending invitations" : "Invitations"}
+    detail={!ready ? "Checking…" : failed ? "Some invitations unavailable" : overlaps ? (day ? day + " · " : "") + overlaps + (overlaps === 1 ? " overlaps your schedule" : " overlap your schedule") : day} />;
 }
 
 export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionLive = true, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, ownerName, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
@@ -217,6 +218,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     return old && old.date === summary.date && old.needs === summary.needs && old.overlaps === summary.overlaps && old.ready === summary.ready && old.total === summary.total && old.failed === summary.failed ? previous : { ...previous, [summary.accountId]: summary };
   }), []);
   const visibleAccounts = (status.accounts || []).filter(account => scope === "all" || scope === account.account_id).slice(0, 3);
+  const invitationAccounts = visibleAccounts.filter(account => account.connected);
+  const invitationScopeKnown = connectionLive && invitationAccounts.length > 0 && invitationAccounts.length === visibleAccounts.length;
   const invitationAccount = scope === "all" ? undefined : scope;
   const selectedInsightsAccount = visibleAccounts.find(account => account.connected);
   const insightsAccount = selectedInsightsAccount?.account_id ?? scope;
@@ -783,7 +786,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
                   <time dateTime={invitationDate.slice(0, 7)}>{new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "short", year: "numeric" }).format(new Date(`${invitationDate}T12:00:00Z`))}</time>
                 </CalendarDateTrigger>
               </div>}>
-              <InvitationsSummary today={today} accounts={visibleAccounts.filter(account => account.connected)} date={invitationDate} summaries={invitationSummaries} onShow={showInvitations} />
+              <InvitationsSummary today={today} accounts={invitationAccounts} scopeKnown={invitationScopeKnown} date={invitationDate} summaries={invitationSummaries} onShow={showInvitations} />
             </CalendarHeroBanner>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[13px] font-medium text-[color:var(--app-secondary-label)]">
@@ -792,7 +795,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
               {connectionLive ? <BookingWorkspace key={userId + String(connectionRevision)} variant="pill" getIdToken={getIdToken} status={status} preferredAccountId={invitationAccount} /> : null}
             </div>
             <CalendarDateDialog open={invitationPicking} onOpenChange={setInvitationPicking} value={invitationDate} today={today} onSelect={next => { setInvitationDate(next); setInvitationPicking(false); }} />
-            {invitationsEmpty(visibleAccounts.filter(account => account.connected), invitationDate, invitationSummaries)
+            {invitationScopeKnown && invitationsEmpty(invitationAccounts, invitationDate, invitationSummaries)
               ? <div className="rounded-2xl border border-dashed border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] p-4 text-sm text-[color:var(--app-secondary-label)]">
                 <p>No invitations {invitationDate === today ? "today" : "on this day"}. Share a booking link to let people pick a time.</p>
               </div> : null}
