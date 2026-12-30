@@ -548,14 +548,27 @@ returns the account to the state right after sign-up. Profile and Voice both use
 [`lib/flows/reset-account.ts`](../../../hushh-webapp/lib/flows/reset-account.ts):
 
 1. `POST /api/account/reset/prepare` runs every refusal check, erases nothing and
-   returns a five minute proof tied to the owner and the current vault.
+   returns a five minute proof tied to the owner and the current vault. Profile
+   and the Voice card take it when they open, and the tap submits that same proof.
+   A vault created in between makes the server refuse.
 2. `POST /api/account/reset` needs that proof and the typed confirmation. An older
    app that sends no body gets a `409`. The server checks again under the owner
-   lock, erases, commits, and only then disconnects banks and connected apps.
+   lock, erases, commits, and only then disconnects banks and connected apps. The
+   device says whether it could read the whole bank list. If not, the receipt says
+   `unconfirmed`, never `complete`.
 3. After a lost response, `GET /api/account/reset/{operation_id}` returns the
-   receipt. Sending the same proof again returns that receipt and erases nothing.
+   receipt, with `cleanup_now` for what is still being cleaned up. Sending the same
+   proof again returns that receipt and erases nothing. The device keeps the
+   operation id until one of these answers, and asks before it starts another reset.
 4. The device locks the vault first, then clears its copies. If a store or an
-   unlock key cannot be removed, the person is told and the next start retries.
+   unlock key cannot be removed, the person is told and the next start retries. A
+   late cleanup stops as soon as a new vault is being created on the device.
+
+An upload in progress refuses the reset. Otherwise the transaction closes the file
+library, and its objects are erased after the commit, in batches. The library row
+and the receipt record what is left, and the cleanup worker finishes it. Files
+stays closed until then. A setup write or a vault request that began before the
+reset is refused by the database, in the same statement or transaction that writes.
 
 Home then asks for a new vault password. A reset erases what a deletion erases,
 including the vault and private agent, and keeps the sign-in and phone. The
