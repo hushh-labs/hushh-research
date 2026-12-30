@@ -1806,6 +1806,7 @@ tests/test_consumer_consent_replay_postgres.py
 
 tests/test_phone_transfer_postgres.py
 tests/test_phone_linked_deletion_postgres.py
+tests/test_account_reset_postgres.py
 
 tests/test_phone_transfer_authority.py
 tests/test_phone_bootstrap.py
