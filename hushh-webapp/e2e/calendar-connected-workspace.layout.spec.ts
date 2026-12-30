@@ -16,7 +16,7 @@ import {
 registerCalendarConnectedFixture();
 
 /** The Invitations hero's headline: the count and what it asks, or the all-clear. It is on screen before any read lands. */
-const invitationsHeadline = (page: Page) => page.locator('[data-calendar-hero-banner="invitations"]').getByRole("heading", { level: 2, name: /invitations?$/ });
+const invitationsHeadline = (page: Page) => page.locator('[data-calendar-hero-banner="invitations"]').getByRole("heading", { level: 2, name: /invitations?$/i });
 
 test("Calendar product font and real action targets survive responsive boundaries", async ({ page }) => {
   test.setTimeout(60_000);
@@ -496,19 +496,77 @@ for (const width of [320, 375, 390, 1440]) {
     await card.getByRole("button", { name: "Accept", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: "Accept this invitation?" });
     await expect(sheet.getByText("QA Existing meeting")).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Cancel", exact: true })).toHaveCSS("justify-content", "center");
     expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(0);
     await sheet.getByRole("button", { name: "Accept anyway" }).click();
     await expect(sheet).toBeHidden();
     expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(1);
     await expect(page.getByRole("heading", { name: "Responded" })).toBeVisible();
     const accepted = page.getByRole("article", { name: "QA Product Sync" });
-    await expect(accepted.getByText("Accepted", { exact: true })).toHaveCSS("color", "rgb(8, 115, 77)");
-    const view = accepted.getByRole("button", { name: "View in Schedule" });
-    await expect(view).toHaveCSS("border-radius", "9px");
-    await expect(view).toHaveCSS("background-color", "rgb(8, 100, 190)");
+    const state = accepted.getByText("Accepted", { exact: true });
+    await expect(state).toHaveCSS("color", "rgb(8, 115, 77)");
+    await expect(page.getByRole("button", { name: "View in Schedule" })).toHaveCount(0);
+    const change = accepted.getByRole("button", { name: "Change", exact: true });
+    await expect(change).toHaveCSS("border-radius", "9px");
+    const changeBox = (await change.boundingBox())!, stateBox = (await state.boundingBox())!;
+    expect(changeBox.x + changeBox.width).toBeLessThanOrEqual(stateBox.x);
+    expect(Math.abs(changeBox.y + changeBox.height / 2 - stateBox.y - stateBox.height / 2)).toBeLessThanOrEqual(1);
+    await change.click();
+    await expect(detail).toBeVisible();
     expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
   });
 }
+
+for (const [pending, headline] of [[0, "No pending invitations"], [1, "1 invitation"], [2, "2 invitations"]] as const) {
+  test(`Invitations banner shows ${headline} across accounts`, async ({ page }) => {
+    const beforeOpen = () => page.route("**/api/one/calendar/invitations", route => {
+      const { account_id, time_zone } = route.request().postDataJSON();
+      const events = account_id ? [] : dayEvents("2026-10-14").slice(0, 2).map((event, index) => ({
+        ...event, response_status: index < pending ? "needsAction" : "accepted", can_respond: true, conflicts: [],
+      }));
+      return route.fulfill({ json: {
+        events, pending_count: account_id ? 0 : pending, complete: true, unreadable_calendars: [], time_zone,
+        start_at: "2026-10-14T00:00:00Z", end_at: "2027-01-12T00:00:00Z",
+      } });
+    });
+    await openFixture(page, 390, false, "standard", false, true, { beforeOpen });
+    await page.getByRole("tab", { name: "Invitations", exact: true }).click();
+    await expect(invitationsHeadline(page)).toHaveText(headline);
+    if (!pending) await expect(page.getByRole("heading", { name: "Responded" })).toBeVisible();
+  });
+}
+
+test("Booking link durations stay in one row and page without changing the selection", async ({ page }) => {
+  await openFixture(page, 390, false, "standard", false, true);
+  await page.getByRole("tab", { name: "Invitations", exact: true }).click();
+  await page.getByRole("button", { name: "Booking links", exact: true }).click();
+  const durations = page.getByRole("dialog", { name: "New booking link" }).getByRole("group", { name: "Duration" });
+  const options = durations.getByRole("radio");
+  await expect(options).toHaveCount(8);
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => options.evaluateAll(nodes => {
+      const labels = nodes.map(node => node.parentElement!);
+      const row = labels[0]!.parentElement!;
+      return new Set(labels.map(label => label.offsetTop)).size === 1 && row.scrollWidth > row.clientWidth &&
+        labels.every(label => {
+          const text = label.querySelector("span")!;
+          return text.scrollWidth <= text.clientWidth + 1;
+        });
+    })).toBe(true);
+    await expect(durations.getByRole("button", { name: "Shorter durations" })).toBeDisabled();
+    await durations.getByRole("button", { name: "Longer durations" }).click();
+    await expect(durations.getByRole("button", { name: "Shorter durations" })).toBeEnabled();
+    await expect(options.nth(1)).toBeChecked();
+    await options.last().focus();
+    await expect(options.last()).toBeInViewport({ ratio: .99 });
+    await options.last().press("ArrowRight");
+    await expect(options.first()).toBeChecked();
+    await expect(options.first()).toBeInViewport({ ratio: .99 });
+    await options.first().press("ArrowRight");
+    await expect(options.nth(1)).toBeChecked();
+  }
+});
 
 test("invitation titles retain source spacing and wrap within the card", async ({ page }) => {
   const { errors, unexpectedRequests } = await openFixture(page, 390, false, "long", false, true);
@@ -563,7 +621,7 @@ for (const width of [390, 820, 1200]) {
         await expect(page.getByRole("group", { name: "Meeting length" })).toBeVisible();
         await page.getByRole("button", { name: /^QA Design Review/ }).click();
         const dialog = page.getByRole("dialog");
-        await dialog.getByRole("button", { name: "View brief" }).click();
+        await dialog.getByRole("button", { name: "Prep brief" }).click();
         await expect(dialog.getByLabel("Meeting brief")).toBeVisible();
         await expect(dialog.getByRole("button", { name: /connect|allow access/i })).toHaveCount(0);
         await dialog.getByRole("button", { name: "Close meeting details" }).click();
@@ -971,3 +1029,21 @@ test("Insights keeps both libraries below From One and filters notes by particip
   await dialog.getByRole("searchbox").fill("Ari");
   await expect(row).toBeVisible();
 });
+
+for (const width of [390, 1280]) {
+  test(`Schedule time opens the matching meeting at ${width}px`, async ({ page }) => {
+    const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, true);
+    const time = page.locator("[data-calendar-summary]").getByRole("button", { name: /First at|Next at/ });
+    for (const dark of [false, true]) {
+      await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
+      await expect(time).toBeVisible();
+      await time.click();
+      const details = page.getByRole("dialog");
+      await expect(details).toContainText("QA Design Review");
+      await details.getByRole("button", { name: "Close meeting details" }).click();
+      await expect(details).toBeHidden();
+    }
+    expect(errors).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
+  });
+}
