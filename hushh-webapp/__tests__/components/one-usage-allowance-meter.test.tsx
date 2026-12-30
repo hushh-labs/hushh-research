@@ -21,6 +21,7 @@ import { parseServerFrame } from "@/lib/one-voice/protocol";
 const mocks = vi.hoisted(() => ({
   uid: "viewer-usage-1",
   getIdToken: vi.fn().mockResolvedValue("firebase-id-token"),
+  apiFetch: vi.fn(),
 }));
 
 vi.mock("@/hooks/use-auth", () => ({
@@ -28,6 +29,12 @@ vi.mock("@/hooks/use-auth", () => ({
     user: mocks.uid ? { uid: mocks.uid, getIdToken: mocks.getIdToken } : null,
     userId: mocks.uid,
   }),
+}));
+
+vi.mock("@/lib/services/api-service", () => ({
+  ApiService: {
+    apiFetch: (...args: unknown[]) => mocks.apiFetch(...args),
+  },
 }));
 
 const HEALTHY_SNAPSHOT: OneUsageAllowanceSnapshot = {
@@ -53,8 +60,6 @@ const HEALTHY_SNAPSHOT: OneUsageAllowanceSnapshot = {
 };
 
 describe("OneUsageAllowanceMeter and ONE_HIGH_DEMAND handling", () => {
-  const originalFetch = globalThis.fetch;
-
   beforeEach(() => {
     vi.clearAllMocks();
     clearOneUsageAllowanceCache();
@@ -62,22 +67,21 @@ describe("OneUsageAllowanceMeter and ONE_HIGH_DEMAND handling", () => {
   });
 
   afterEach(() => {
-    globalThis.fetch = originalFetch;
+    mocks.apiFetch.mockReset();
   });
 
   it("renders ONE unified percentage bar with reset date and token estimate from /api/one/usage/allowance", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
+    mocks.apiFetch.mockResolvedValue({
       ok: true,
       json: async () => HEALTHY_SNAPSHOT,
     });
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     render(<OneUsageAllowanceMeter open />);
 
     await waitFor(() => {
       expect(screen.getByTestId("one-usage-allowance-meter")).toBeVisible();
     });
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
       "/api/one/usage/allowance",
       expect.objectContaining({
         method: "GET",
@@ -94,10 +98,10 @@ describe("OneUsageAllowanceMeter and ONE_HIGH_DEMAND handling", () => {
   });
 
   it("updates live when a Live Voice usage.notice signals rapid voice drain", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue({
+    mocks.apiFetch.mockResolvedValue({
       ok: true,
       json: async () => HEALTHY_SNAPSHOT,
-    }) as unknown as typeof fetch;
+    });
 
     render(<OneUsageAllowanceMeter open />);
     await waitFor(() => {

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { useAuth } from "@/hooks/use-auth";
 import { normalizeInternalRouteHref, ROUTES } from "@/lib/navigation/routes";
+import { ApiService } from "@/lib/services/api-service";
 
 export type OneUsageAllowanceBreakdown = {
   textPctOfAllowance: number;
@@ -189,7 +190,6 @@ export function useOneUsageAllowance(enabled: boolean): {
 
   useEffect(() => {
     if (!enabled || !user || !userId) return;
-    if (typeof fetch !== "function") return;
     const controller = new AbortController();
     let active = true;
 
@@ -197,7 +197,7 @@ export function useOneUsageAllowance(enabled: boolean): {
       try {
         const token = typeof user.getIdToken === "function" ? await user.getIdToken() : null;
         if (!token || !active) return;
-        const response = await fetch("/api/one/usage/allowance", {
+        const response = await ApiService.apiFetch("/api/one/usage/allowance", {
           method: "GET",
           headers: { Authorization: `Bearer ${token}` },
           cache: "no-store",
