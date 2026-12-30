@@ -276,6 +276,29 @@ describe("chat history body gesture", () => {
     expect(select).not.toHaveBeenCalled();
   });
 
+  // Guards one single close: without the landing the pane reappears open and slides out twice.
+  it("lands a swiped-closed pane at rest for one frame, and never one that is still open", () => {
+    const { drawer, overlay } = mountGesture(true);
+    drawer.dataset.state = "open";
+    touch("touchstart", 250, 300, drawer);
+    touch("touchmove", 200, 301, drawer);
+    touch("touchend", 200, 301, drawer);
+    kit.finishAnimations(); // A short pull springs back open.
+    expect(drawer.dataset.sidePaneLanded).toBeUndefined();
+    touch("touchstart", 250, 300, drawer);
+    touch("touchmove", 140, 301, drawer);
+    touch("touchend", 100, 301, drawer);
+    drawer.dataset.state = "closed"; // The owner committed the close.
+    kit.finishAnimations();
+    expect(drawer.dataset.agentHistoryPreview).toBeUndefined();
+    expect(drawer.dataset.sidePaneLanded).toBe("true");
+    expect(overlay.dataset.sidePaneLanded).toBe("true");
+    kit.paintFrame();
+    act(() => { vi.advanceTimersByTime(0); });
+    expect(drawer.dataset.sidePaneLanded).toBeUndefined();
+    expect(overlay.dataset.sidePaneLanded).toBeUndefined();
+  });
+
   it("restores an incomplete close; retains vertical scrolling, taps and nested-overlay ownership", () => {
     const { drawer, overlay, onClose } = mountGesture(true);
     const backdropClick = vi.fn();

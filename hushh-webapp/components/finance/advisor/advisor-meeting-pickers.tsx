@@ -174,7 +174,7 @@ export function AdvisorTimeZonePicker({ value, deviceZone, date, time, onChange,
       <PopoverTrigger asChild>
         <ShellActionSurface type="button" variant="pill" aria-label={`Time zone, ${selected.city}, ${selected.offset}`}
           disabled={disabled} className={`${fieldClass} justify-between`} contentClassName="w-full">
-          <span className="min-w-0 flex-1 truncate text-left">{selected.city}</span>
+          <span className="min-w-0 flex-1 break-words text-left">{selected.city}</span>
           <span className="hidden shrink-0 ui-text-row-description min-[480px]:inline">{selected.offset}</span>
           <ChevronDown aria-hidden className="size-4 shrink-0" />
         </ShellActionSurface>

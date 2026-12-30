@@ -70,7 +70,7 @@ function Availability({ date, start, end, timeZone, readDay, choose }: MeetingPr
     && !clashesFor(board ?? null, { start: w.start, end: w.start + to - from }).length);
   const alternative = later && bookingLocalFields(new Date(later.start + to - from).toISOString(), timeZone);
   return <div role="status" className="flex flex-wrap items-center gap-x-2 text-sm">
-    <span>{board === undefined ? "Checking your calendar…" : free ? "You’re free at that time."
+    <span>{board === undefined ? "Checking your calendar" : free ? "You’re free at that time."
       : clash ? "You’re already booked then." : checked ? "That time isn’t available." : "I couldn’t confirm you’re free."}</span>
     {later && alternative && alternative.date === date ? <button type="button" className="min-h-10 font-semibold text-[var(--app-accent)]"
       onClick={() => choose(bookingLocalFields(new Date(later.start).toISOString(), timeZone).time, alternative.time)}>

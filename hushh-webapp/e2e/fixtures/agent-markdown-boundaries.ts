@@ -12,6 +12,10 @@ const user = { uid: "fixture-puppy-owner" };
 publishValidatedAuthSessionPrincipal({ firebaseUid: user.uid, ownerId: user.uid, accountGeneration: 0 });
 export const app = {};
 export const auth = { currentUser: user };
+export const prepareRecaptchaVerifier = async () => {
+  throw new Error("Phone verification is disabled in this fixture");
+};
+export const resetRecaptcha = () => undefined;
 export function useAuth() { return { user, userId: user.uid }; }
 export const AuthService = { getCurrentUser: () => user };
 export const ApiService = {

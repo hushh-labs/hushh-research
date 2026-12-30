@@ -25,24 +25,24 @@ export function ConnectorRow({ entry, leading, status, actionLabel, accessPurpos
           className="flex min-h-14 min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-normal">{entry.name}</span>
+            <span className="block break-words text-sm font-normal">{entry.name}</span>
             {accessPurpose ? <span className="block py-1 text-xs leading-5 text-muted-foreground">{accessPurpose}</span> : null}
             {status ? (
-              <span id={detailId} role="status" className="block truncate text-xs text-muted-foreground">{status}</span>
+              <span id={detailId} role="status" className="block break-words text-xs text-muted-foreground">{status}</span>
             ) : entry.accountDetail ? (
-              <span id={detailId} className="block truncate text-xs text-muted-foreground">{entry.accountDetail}</span>
+              <span id={detailId} className="block break-words text-xs text-muted-foreground">{entry.accountDetail}</span>
             ) : entry.detail ? <span id={detailId} className="sr-only">{entry.detail}</span> : null}
           </span>
           {!entry.action ? <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
         </button>
       ) : (
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-normal">{entry.name}</span>
+          <span className="block break-words text-sm font-normal">{entry.name}</span>
           {accessPurpose ? <span className="block py-1 text-xs leading-5 text-muted-foreground">{accessPurpose}</span> : null}
           {status ? (
-            <span role="status" className="block truncate text-xs text-muted-foreground">{status}</span>
+            <span role="status" className="block break-words text-xs text-muted-foreground">{status}</span>
           ) : entry.accountDetail ? (
-            <span className="block truncate text-xs text-muted-foreground">{entry.accountDetail}</span>
+            <span className="block break-words text-xs text-muted-foreground">{entry.accountDetail}</span>
           ) : entry.detail ? <span className="sr-only">{entry.detail}</span> : null}
         </span>
       )}

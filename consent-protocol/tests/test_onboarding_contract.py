@@ -1,6 +1,11 @@
 from hushh_mcp.onboarding_contract import (
+    SETUP_CAPABILITY_IDS,
     SETUP_CAPABILITY_ORDER,
+    SETUP_DECLINABLE_PROMPT_IDS,
+    SETUP_DECLINABLE_PROMPT_ORDER,
     SETUP_PREREQUISITE_ORDER,
+    SETUP_STATE_IDS,
+    SETUP_STATE_ORDER,
     normalize_one_chat_onboarding,
     normalize_setup_capability_declined_ids,
     normalize_setup_capability_id,
@@ -78,6 +83,39 @@ def test_declined_capability_normalization_excludes_the_mandatory_prerequisite()
     assert normalize_setup_capability_declined_ids([]) == []
     assert normalize_setup_capability_declined_ids(None) == []
     assert normalize_setup_capability_declined_ids("not-a-list") == []
+
+
+def test_profile_discovery_is_declinable_without_entering_setup_catalog() -> None:
+    """`profile-discovery` survives declined-id normalization only, never setup state."""
+    assert SETUP_DECLINABLE_PROMPT_ORDER == ("profile-discovery",)
+    assert SETUP_DECLINABLE_PROMPT_IDS == frozenset({"profile-discovery"})
+
+    # Setup catalog and root-setup state sets stay completely unchanged.
+    assert "profile-discovery" not in SETUP_CAPABILITY_ORDER
+    assert "profile-discovery" not in SETUP_CAPABILITY_IDS
+    assert "profile-discovery" not in SETUP_PREREQUISITE_ORDER
+    assert "profile-discovery" not in SETUP_STATE_ORDER
+    assert "profile-discovery" not in SETUP_STATE_IDS
+    assert normalize_setup_capability_id("profile-discovery") is None
+    assert normalize_setup_capability_ids(["profile-discovery", "cloud", "gmail"]) == [
+        "cloud",
+        "gmail",
+    ]
+
+    # Declined normalization admits "profile-discovery" alongside optional capabilities
+    # while continuing to reject mandatory prerequisites and unknown IDs.
+    assert normalize_setup_capability_declined_ids(
+        [
+            " profile-discovery ",
+            "calendar",
+            "cloud",
+            "connections",
+            "gmail",
+            "profile-discovery",
+            "unknown-prompt",
+            None,
+        ]
+    ) == ["gmail", "calendar", "profile-discovery"]
 
 
 def test_chat_onboarding_record_keeps_only_bounded_progress_never_answers() -> None:

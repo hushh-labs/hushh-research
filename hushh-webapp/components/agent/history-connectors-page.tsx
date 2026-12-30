@@ -71,7 +71,7 @@ export function HistoryConnectorsPage({ open, native, owner, context, onBack, on
     }}>
     <header className="flex min-h-14 shrink-0 items-center gap-2 px-4 py-3">
       <ShellActionSurface ref={backButton} className="size-11 text-foreground" aria-label={connector ? "Back to connectors" : "Back to chats"} onClick={back}><ArrowLeftIcon className="size-[22px]" /></ShellActionSurface>
-      <h2 ref={detailTitle} tabIndex={connector ? -1 : undefined} className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</h2>
+      <h2 ref={detailTitle} tabIndex={connector ? -1 : undefined} className="min-w-0 flex-1 break-words text-lg font-semibold">{title}</h2>
       <ShellActionSurface className="size-11 text-foreground" aria-label="Close connectors" onClick={onClose}><XIcon className="size-[22px]" /></ShellActionSurface>
     </header>
     <div ref={scroll} data-history-connectors-scroll

@@ -121,7 +121,7 @@ export function ReceiptCategoryPicker({
               title={`All ${merchantName} (${Math.max(1, merchantReceiptCount)})`}
               data-testid="category-scope-merchant"
               className={cn(
-                "min-h-11 min-w-0 truncate rounded-full px-3 py-1.5 text-xs font-medium transition-colors [unicode-bidi:isolate]",
+                "min-h-11 min-w-0 break-words rounded-full px-3 py-1.5 text-xs font-medium transition-colors [unicode-bidi:isolate]",
                 scope === "merchant"
                   ? "bg-foreground text-background"
                   : "text-muted-foreground hover:text-foreground",
@@ -136,13 +136,13 @@ export function ReceiptCategoryPicker({
               onClick={() => setScope("receipt")}
               data-testid="category-scope-receipt"
               className={cn(
-                "min-h-11 min-w-0 truncate rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
+                "min-h-11 min-w-0 break-words rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
                 scope === "receipt"
                   ? "bg-foreground text-background"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              Only this receipt
+              This receipt
             </button>
           </div>
         ) : null}
@@ -169,7 +169,7 @@ export function ReceiptCategoryPicker({
                 >
                   <span className="flex min-w-0 items-center gap-3">
                     <Icon className={cn("size-[18px] shrink-0", visual.toneClass)} weight="regular" />
-                    <span className="truncate font-medium text-foreground [unicode-bidi:isolate]">{option.label}</span>
+                    <span className="min-w-0 break-words font-medium text-foreground [unicode-bidi:isolate]">{option.label}</span>
                   </span>
                   <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
                     {option.count > 0 ? <span>{option.count}</span> : null}

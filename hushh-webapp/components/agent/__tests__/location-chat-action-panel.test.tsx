@@ -1590,7 +1590,7 @@ test("Latency addendum: shows inline Checking Location status while pending and 
       onConversationText={vi.fn()}
     />,
   );
-  expect(screen.getByRole("status")).toHaveTextContent("Checking Location…");
+  expect(screen.getByRole("status")).toHaveTextContent("Checking Location");
   resolveSettings({ sharing_state: "unset", sharing_consent_accepted_at: null } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
   await screen.findByText("Set up Location first");
   view.unmount();

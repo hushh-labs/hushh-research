@@ -979,7 +979,7 @@ for (const colorScheme of ["light", "dark"] as const)
     await expect(
       panel.getByText("verified-recipient@synthetic.invalid"),
     ).toBeVisible();
-    await expect(panel.getByRole("status")).toContainText("Finding files…");
+    await expect(panel.getByRole("status")).toContainText("Finding files");
     const decline = panel.getByRole("button", { name: "Decline", exact: true });
     await expect(decline).toBeEnabled();
     const bounds = (await decline.boundingBox())!;

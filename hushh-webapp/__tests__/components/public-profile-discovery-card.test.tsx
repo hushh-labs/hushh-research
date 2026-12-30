@@ -2,23 +2,47 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  routerPush: vi.fn(),
   getStatus: vi.fn(),
   start: vi.fn(),
+  bootstrapState: vi.fn(),
+  getCachedBootstrapState: vi.fn(),
+  syncDeclinedCapabilities: vi.fn(),
   user: { uid: "owner-1", getIdToken: vi.fn(async () => "firebase-token") },
 }));
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mocks.routerPush, replace: vi.fn(), prefetch: vi.fn() }),
+}));
 vi.mock("@/lib/firebase/auth-context", () => ({ useAuth: () => ({ user: mocks.user, userId: mocks.user?.uid ?? null }) }));
 vi.mock("@/lib/services/public-profile-discovery-service", () => ({
   PublicProfileDiscoveryService: { getStatus: mocks.getStatus, start: mocks.start },
 }));
+vi.mock("@/lib/services/pre-vault-user-state-service", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/services/pre-vault-user-state-service")>();
+  class MockPreVaultUserStateService extends actual.PreVaultUserStateService {
+    static override getCachedBootstrapState = mocks.getCachedBootstrapState;
+    static override bootstrapState = mocks.bootstrapState;
+    static override syncDeclinedCapabilities = mocks.syncDeclinedCapabilities;
+  }
+  return { ...actual, PreVaultUserStateService: MockPreVaultUserStateService };
+});
 
-import { PublicProfileDiscoveryCard, PublicProfileDiscoveryEntry } from "@/components/profile/public-profile-discovery-card";
+import {
+  PublicProfileDiscoveryCard,
+  PublicProfileDiscoveryEntry,
+  resetPublicProfileDiscoveryEntryStateForTests,
+} from "@/components/profile/public-profile-discovery-card";
 
 describe("PublicProfileDiscoveryCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetPublicProfileDiscoveryEntryStateForTests();
     mocks.getStatus.mockResolvedValue(null);
     mocks.start.mockResolvedValue({ job_id: "job-1", status: "queued" });
+    mocks.getCachedBootstrapState.mockReturnValue(null);
+    mocks.bootstrapState.mockResolvedValue({ userId: "owner-1", setupCapabilityDeclinedIds: [] });
+    mocks.syncDeclinedCapabilities.mockResolvedValue({ userId: "owner-1", setupCapabilityDeclinedIds: ["profile-discovery"] });
   });
 
   it("requires public-web consent and keeps phone matching as a separate opt-in", async () => {

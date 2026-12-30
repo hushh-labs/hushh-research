@@ -205,7 +205,7 @@ export function ContactInvitationSheet({
           <div className={CONTACT_INVITE_SEARCH_CLASSNAME}>
             <Input
               aria-label="Search contacts to invite"
-              placeholder="Search contacts…"
+              placeholder="Search contacts"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -246,7 +246,7 @@ export function ContactInvitationSheet({
                 </div>
               ) : null}
               {controller.preparing ? (
-                <p data-location-type-role="status" role="status">Preparing invitation…</p>
+                <p data-location-type-role="status" role="status">Preparing invitation</p>
               ) : null}
               {controller.error ? (
                 <div>
@@ -419,7 +419,7 @@ export function ContactInvitationSheet({
             <>
               {busy ? (
                 <p data-location-type-role="status" role="status" className="mt-3 text-sm">
-                  Preparing invitation…
+                  Preparing invitation
                 </p>
               ) : outcome ? (
                 <p data-location-type-role="status" role="status" className="mt-3 text-sm">
@@ -438,7 +438,7 @@ export function ContactInvitationSheet({
                 </p>
               ) : null}
               {controller.preparing ? (
-                <p data-location-type-role="status" role="status">Preparing invitation…</p>
+                <p data-location-type-role="status" role="status">Preparing invitation</p>
               ) : null}
               {controller.error ? (
                 <div className="mb-3">

@@ -59,15 +59,15 @@ export function resolveAgentEdgeState(input: {
   return input.isBusy ? null : "online";
 }
 
-/** Shell screens whose header title carries the refresh rim. Chat draws its own. */
-export function hasShellHeaderRim(pathname: string): boolean {
+/** Shell screens whose title has no pill behind it. This is a look, not a refresh sign. */
+export function hasPlainTopTitle(pathname: string): boolean {
   return pathname === ROUTES.ONE_HOME || pathname === ROUTES.CONNECT || pathname === ROUTES.ONE_FEED;
 }
 
-/** These screens show a refresh on the header, so the line at the top stays off. */
+/** Only Chat shows a refresh on its header. Every other screen uses the line at the top. */
 export function hasHeaderRim(pathname: string | null): boolean {
   const path = normalizeStaticExportPathname(pathname ?? "");
-  return path === ROUTES.HOME || path === ROUTES.AGENT || hasShellHeaderRim(path);
+  return path === ROUTES.HOME || path === ROUTES.AGENT;
 }
 
 const inactive = () => false;

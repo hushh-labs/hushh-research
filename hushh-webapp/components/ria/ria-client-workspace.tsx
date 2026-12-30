@@ -11,6 +11,7 @@ import {
 } from "@/components/icons";
 
 import { PopupTextEditorField } from "@/components/app-ui/command-fields";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import {
   SettingsGroup,
   SettingsRow,
@@ -489,6 +490,41 @@ function ClientWorkspace({
   );
   usePublishVoiceSurfaceMetadata(detail && !denied && !personaLoading ? voiceSurfaceMetadata : null);
 
+  const grantedScopes = detail?.granted_scopes ?? [];
+  const approvedAccountBranches = useMemo(
+    () => activeAccountBranches.filter((branch) => branch.status === "approved"),
+    [activeAccountBranches],
+  );
+  const availableDomains = workspace?.available_domains ?? [];
+  const tabResetKey = `${clientId}:${activeTab}`;
+  const overviewAccountsList = useLongList(activeAccountBranches.length, `${tabResetKey}:overview-accounts`);
+  const currentSharingList = useLongList(
+    grantedScopes.length + activeAccountBranches.length,
+    `${tabResetKey}:current-sharing`,
+  );
+  const scopeOptionsList = useLongList(
+    availableScopeOptions.length,
+    `${tabResetKey}:scopes:${activeTemplate?.template_id ?? ""}`,
+  );
+  const requestAccountsList = useLongList(
+    activeAccountBranches.length,
+    `${tabResetKey}:request-accounts:${activeTemplate?.template_id ?? ""}`,
+  );
+  const approvedAccountsList = useLongList(
+    approvedAccountBranches.length,
+    `${tabResetKey}:approved-accounts`,
+  );
+  const domainsList = useLongList(availableDomains.length, `${tabResetKey}:domains`);
+  const explorerAccountsList = useLongList(
+    activeAccountBranches.length,
+    `${tabResetKey}:explorer-accounts`,
+  );
+  const visibleGrantedScopes = grantedScopes.slice(0, currentSharingList.count);
+  const visibleSharingBranches = activeAccountBranches.slice(
+    0,
+    Math.max(0, currentSharingList.count - grantedScopes.length),
+  );
+
   if (!rows && display?.length) {
     return (
       <RiaPageShell width="expanded" eyebrow="Client" title="Investor workspace">
@@ -567,9 +603,9 @@ function ClientWorkspace({
 
       {loading ? (
         <RiaSurface className="p-4">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading client workspace...
+          <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            Loading client workspace
           </div>
         </RiaSurface>
       ) : null}
@@ -645,7 +681,7 @@ function ClientWorkspace({
                       No linked accounts discovered yet.
                     </div>
                   ) : (
-                    activeAccountBranches.map((branch) => (
+                    activeAccountBranches.slice(0, overviewAccountsList.count).map((branch) => (
                       <SettingsRow
                         key={branch.branch_id}
                         title={`${branch.name}${branch.mask ? ` ••${branch.mask}` : ""}`}
@@ -671,6 +707,11 @@ function ClientWorkspace({
                     ))
                   )}
                 </SettingsGroup>
+                <LongListEnd
+                  shown={overviewAccountsList.count}
+                  hasMore={overviewAccountsList.hasMore}
+                  onMore={overviewAccountsList.showMore}
+                />
               </RiaSurface>
             </div>
           ) : null}
@@ -685,10 +726,10 @@ function ClientWorkspace({
                   </p>
                 </div>
                 <SettingsGroup embedded>
-                  {detail.granted_scopes.length === 0 ? (
+                  {grantedScopes.length === 0 ? (
                     <div className="px-4 py-4 text-sm text-muted-foreground">No active sharing yet.</div>
                   ) : (
-                    detail.granted_scopes.map((scope) => (
+                    visibleGrantedScopes.map((scope) => (
                       <SettingsRow
                         key={scope.scope}
                         title={scope.label}
@@ -705,7 +746,7 @@ function ClientWorkspace({
                       />
                     ))
                   )}
-                  {activeAccountBranches.map((branch) => (
+                  {visibleSharingBranches.map((branch) => (
                     <SettingsRow
                       key={branch.branch_id}
                       title={`${branch.name}${branch.mask ? ` ••${branch.mask}` : ""}`}
@@ -730,6 +771,11 @@ function ClientWorkspace({
                     />
                   ))}
                 </SettingsGroup>
+                <LongListEnd
+                  shown={currentSharingList.count}
+                  hasMore={currentSharingList.hasMore}
+                  onMore={currentSharingList.showMore}
+                />
               </RiaSurface>
 
               <RiaSurface className="space-y-4 p-4 sm:p-5">
@@ -763,7 +809,7 @@ function ClientWorkspace({
 
                     {availableScopeOptions.length > 0 ? (
                       <div className="space-y-2.5">
-                        {availableScopeOptions.map((scope, index) => {
+                        {availableScopeOptions.slice(0, scopeOptionsList.count).map((scope, index) => {
                           const checked = selectedScopes.includes(scope.scope);
                           const scopeInputId = `ria-client-scope-${index}`;
                           return (
@@ -783,64 +829,76 @@ function ClientWorkspace({
                                 }}
                                 className="mt-1"
                               />
-                              <div className="space-y-1">
+                              <div className="min-w-0 space-y-1 break-words">
                                 <p className="text-sm font-medium text-foreground">{scope.label}</p>
                                 <p className="text-xs leading-5 text-muted-foreground">{scope.description}</p>
                               </div>
                             </label>
                           );
                         })}
+                        <LongListEnd
+                          shown={scopeOptionsList.count}
+                          hasMore={scopeOptionsList.hasMore}
+                          onMore={scopeOptionsList.showMore}
+                        />
                       </div>
                     ) : null}
 
                     {activeTemplate?.requires_account_selection ? (
-                      <SettingsGroup embedded title="Choose accounts">
-                        {activeAccountBranches.length === 0 ? (
-                          <div className="px-4 py-4 text-sm text-muted-foreground">
-                            No linked accounts are available for account-level approval yet.
-                          </div>
-                        ) : (
-                          activeAccountBranches.map((branch, index) => {
-                            const checked = selectedAccountIds.includes(branch.branch_id);
-                            const accountInputId = `ria-client-account-${index}`;
-                            return (
-                              <label htmlFor={accountInputId}
-                                key={branch.branch_id}
-                                className="flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-foreground/[0.02]"
-                              >
-                                <Checkbox id={accountInputId}
-                                  checked={checked}
-                                  onCheckedChange={(next) => {
-                                    const shouldCheck = Boolean(next);
-                                    setSelectedAccountIds((current) =>
-                                      shouldCheck
-                                        ? [...new Set([...current, branch.branch_id])]
-                                        : current.filter((value) => value !== branch.branch_id)
-                                    );
-                                  }}
-                                  className="mt-1"
-                                />
-                                <div className="space-y-1">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <p className="text-sm font-medium text-foreground">
-                                      {branch.name}
-                                      {branch.mask ? ` ••${branch.mask}` : ""}
+                      <>
+                        <SettingsGroup embedded title="Choose accounts">
+                          {activeAccountBranches.length === 0 ? (
+                            <div className="px-4 py-4 text-sm text-muted-foreground">
+                              No linked accounts are available for account-level approval yet.
+                            </div>
+                          ) : (
+                            activeAccountBranches.slice(0, requestAccountsList.count).map((branch, index) => {
+                              const checked = selectedAccountIds.includes(branch.branch_id);
+                              const accountInputId = `ria-client-account-${index}`;
+                              return (
+                                <label htmlFor={accountInputId}
+                                  key={branch.branch_id}
+                                  className="flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-foreground/[0.02]"
+                                >
+                                  <Checkbox id={accountInputId}
+                                    checked={checked}
+                                    onCheckedChange={(next) => {
+                                      const shouldCheck = Boolean(next);
+                                      setSelectedAccountIds((current) =>
+                                        shouldCheck
+                                          ? [...new Set([...current, branch.branch_id])]
+                                          : current.filter((value) => value !== branch.branch_id)
+                                      );
+                                    }}
+                                    className="mt-1"
+                                  />
+                                  <div className="min-w-0 space-y-1 break-words">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <p className="min-w-0 text-sm font-medium text-foreground">
+                                        {branch.name}
+                                        {branch.mask ? ` ••${branch.mask}` : ""}
+                                      </p>
+                                      <Badge className={branchBadgeClass(branch.status)}>
+                                        {formatStatusLabel(branch.status)}
+                                      </Badge>
+                                    </div>
+                                    <p className="text-xs text-muted-foreground">
+                                      {[branch.institution_name, branch.type, branch.subtype]
+                                        .filter(Boolean)
+                                        .join(" • ") || "Linked account"}
                                     </p>
-                                    <Badge className={branchBadgeClass(branch.status)}>
-                                      {formatStatusLabel(branch.status)}
-                                    </Badge>
                                   </div>
-                                  <p className="text-xs text-muted-foreground">
-                                    {[branch.institution_name, branch.type, branch.subtype]
-                                      .filter(Boolean)
-                                      .join(" • ") || "Linked account"}
-                                  </p>
-                                </div>
-                              </label>
-                            );
-                          })
-                        )}
-                      </SettingsGroup>
+                                </label>
+                              );
+                            })
+                          )}
+                        </SettingsGroup>
+                        <LongListEnd
+                          shown={requestAccountsList.count}
+                          hasMore={requestAccountsList.hasMore}
+                          onMore={requestAccountsList.showMore}
+                        />
+                      </>
                     ) : null}
 
                     <PopupTextEditorField
@@ -920,8 +978,8 @@ function ClientWorkspace({
                   )}
 
                   <SettingsGroup embedded title="Visible accounts">
-                    {activeAccountBranches
-                      .filter((branch) => branch.status === "approved")
+                    {approvedAccountBranches
+                      .slice(0, approvedAccountsList.count)
                       .map((branch) => (
                         <SettingsRow
                           key={branch.branch_id}
@@ -934,6 +992,11 @@ function ClientWorkspace({
                         />
                       ))}
                   </SettingsGroup>
+                  <LongListEnd
+                    shown={approvedAccountsList.count}
+                    hasMore={approvedAccountsList.hasMore}
+                    onMore={approvedAccountsList.showMore}
+                  />
                 </RiaSurface>
               )}
             </div>
@@ -958,12 +1021,12 @@ function ClientWorkspace({
                       </p>
                     </div>
                     <SettingsGroup embedded>
-                      {workspace.available_domains.length === 0 ? (
+                      {availableDomains.length === 0 ? (
                         <div className="px-4 py-4 text-sm text-muted-foreground">
                           No indexed domains are ready yet.
                         </div>
                       ) : (
-                        workspace.available_domains.map((domain) => (
+                        availableDomains.slice(0, domainsList.count).map((domain) => (
                           <SettingsRow
                             key={domain}
                             title={formatDomainLabel(domain)}
@@ -973,6 +1036,11 @@ function ClientWorkspace({
                         ))
                       )}
                     </SettingsGroup>
+                    <LongListEnd
+                      shown={domainsList.count}
+                      hasMore={domainsList.hasMore}
+                      onMore={domainsList.showMore}
+                    />
                   </RiaSurface>
 
                   <RiaSurface className="space-y-3 p-4 sm:p-5">
@@ -988,7 +1056,7 @@ function ClientWorkspace({
                           No linked accounts discovered yet.
                         </div>
                       ) : (
-                        activeAccountBranches.map((branch) => (
+                        activeAccountBranches.slice(0, explorerAccountsList.count).map((branch) => (
                           <SettingsRow
                             key={branch.branch_id}
                             title={`${branch.name}${branch.mask ? ` ••${branch.mask}` : ""}`}
@@ -1014,6 +1082,11 @@ function ClientWorkspace({
                         ))
                       )}
                     </SettingsGroup>
+                    <LongListEnd
+                      shown={explorerAccountsList.count}
+                      hasMore={explorerAccountsList.hasMore}
+                      onMore={explorerAccountsList.showMore}
+                    />
                   </RiaSurface>
                 </div>
               )}

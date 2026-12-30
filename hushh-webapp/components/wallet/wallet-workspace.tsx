@@ -1,5 +1,8 @@
 "use client";
 
+import { getLocalItem } from "@/lib/utils/session-storage";
+import { CacheService } from "@/lib/services/cache-service";
+import { NativeWalletBrowser } from "@/components/wallet/native-wallet-browser";
 import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { useNativeWorkspacePresentation } from "@/lib/capacitor/use-native-workspace";
 import { withNativeFeedbackScope } from "@/lib/capacitor/native-feedback-sink";
@@ -132,11 +135,34 @@ type WalletSaveJob = {
 };
 type PendingWalletSave = { ownerId: string; epoch: number; last4: string; status: "saving" | "failed" };
 
+const seenWalletIntroductionOwners = new Set<string>();
+let walletIntroductionCacheSubscribed = false;
+function ensureWalletIntroductionCacheSubscription() {
+  if (walletIntroductionCacheSubscribed || typeof window === "undefined") return;
+  walletIntroductionCacheSubscribed = true;
+  CacheService.getInstance().subscribe((event) => {
+    if (event.type === "clear" || event.type === "invalidate_user") {
+      seenWalletIntroductionOwners.clear();
+    }
+  });
+  subscribeVaultSessionEpoch(() => {
+    seenWalletIntroductionOwners.clear();
+  });
+}
+function readSyncWalletIntroductionSeen(ownerId: string | null): boolean {
+  if (!ownerId) return false;
+  ensureWalletIntroductionCacheSubscription();
+  return (
+    seenWalletIntroductionOwners.has(ownerId) ||
+    getLocalItem(`wallet_introduction_seen_v1:${ownerId}`) === "true"
+  );
+}
+
 /** One column for header and content, so both share a start line. */
 // The shell below is Location's agent column, so the tab strip and every pane share one measure.
 const WALLET_COLUMN = "mx-auto w-full space-y-[var(--page-header-section-gap)]";
 // No top padding: Location's panels start directly under the tab strip too.
-const WALLET_TAB_PANEL = "space-y-3.5 px-[var(--page-inline-gutter-standard)]";
+const WALLET_TAB_PANEL = "space-y-3.5";
 
 const CARD_SLOT_RADIUS = { borderRadius: `calc(100cqw * ${CARD_CORNER_RADIUS_RATIO})` };
 
@@ -299,12 +325,23 @@ export function WalletWorkspace() {
   };
   const [view, dispatch] = useReducer(walletViewReducer, warmSnapshot, snapshot => snapshot ? { kind: "list" as const, focusedCardId: null } : INITIAL_WALLET_VIEW);
   const [tab, setTab] = useState<WalletTab>("cards");
-  const [introduction, setIntroduction] = useState<{ ownerId: string; seen: boolean } | null>(null);
+  const [introduction, setIntroduction] = useState<{ ownerId: string; seen: boolean } | null>(() => {
+    if (renderedOwnerId && (readSyncWalletIntroductionSeen(renderedOwnerId) || warmSnapshot !== null)) {
+      return { ownerId: renderedOwnerId, seen: true };
+    }
+    return null;
+  });
   const introductionWriteRef = useRef<{ ownerId: string } | null>(null);
   const [introductionWrite, setIntroductionWrite] = useState<{ ownerId: string } | null>(null);
   const introductionSaving = introductionWrite?.ownerId === renderedOwnerId;
-  const introductionLoading = !renderedOwnerId || introduction?.ownerId !== renderedOwnerId;
-  const introductionOpen = introductionLoading || !introduction?.seen;
+  const effectiveIntroduction =
+    introduction?.ownerId === renderedOwnerId
+      ? introduction
+      : renderedOwnerId && (readSyncWalletIntroductionSeen(renderedOwnerId) || warmSnapshot !== null)
+        ? { ownerId: renderedOwnerId, seen: true }
+        : null;
+  const introductionLoading = !renderedOwnerId || effectiveIntroduction?.ownerId !== renderedOwnerId;
+  const introductionOpen = introductionLoading || !effectiveIntroduction?.seen;
   const [formRevision, setFormRevision] = useState(0);
   const [artworkRetryRevision, setArtworkRetryRevision] = useState(0);
   const consumedArtworkRetryRevision = useRef(0);
@@ -315,8 +352,12 @@ export function WalletWorkspace() {
     introductionWriteRef.current = null;
     setIntroductionWrite(null);
     if (renderedOwnerId) {
+      ensureWalletIntroductionCacheSubscription();
       void OnboardingLocalService.hasSeenWalletIntroduction(renderedOwnerId).then((seen) => {
-        if (!cancelled) setIntroduction({ ownerId: renderedOwnerId, seen });
+        if (cancelled) return;
+        if (seen) seenWalletIntroductionOwners.add(renderedOwnerId);
+        else seenWalletIntroductionOwners.delete(renderedOwnerId);
+        setIntroduction({ ownerId: renderedOwnerId, seen });
       });
     }
     return () => {
@@ -335,7 +376,10 @@ export function WalletWorkspace() {
       introductionWriteRef.current === write && activeOwnerIdRef.current === ownerId;
     try {
       await OnboardingLocalService.markWalletIntroductionSeen(ownerId);
-      if (isCurrent()) setIntroduction({ ownerId, seen: true });
+      if (isCurrent()) {
+        seenWalletIntroductionOwners.add(ownerId);
+        setIntroduction({ ownerId, seen: true });
+      }
     } catch {
       if (isCurrent()) morphyToast.error("Couldn’t open Wallet. Try again.");
     } finally {
@@ -1107,8 +1151,10 @@ export function WalletWorkspace() {
   const removeTitle = removeTarget
     ? removeTarget.card.nickname || `${cardNetworkLabel(removeTarget.card.brand)} ending ${removeTarget.card.last4}`
     : "";
+  const nativeWalletActive = nativeWallet && !introductionOpen && ready && !(searchOpen && deferredQuery) && Boolean(renderedOwnerId);
 
   return (
+    <>
     <AppPageShell
       as="div"
       width="agent"
@@ -1179,7 +1225,7 @@ export function WalletWorkspace() {
               </TopBarRouteExtension>
             ) : null}
           </div>
-          <div className="-mx-[var(--page-inline-gutter-standard)]"
+          <div
             aria-hidden={nativeWorkspaceOwnsWalletSurface}
             inert={nativeWorkspaceOwnsWalletSurface}
             style={nativeWorkspaceOwnsWalletSurface ? { visibility: "hidden" } : undefined}
@@ -1191,7 +1237,8 @@ export function WalletWorkspace() {
             tabSetId="wallet"
             activeValue={collectionTab}
             onSelectionChange={selectTab}
-            viewportMinHeight="0px"
+            panelInset="page"
+            viewportMinHeight="fill"
             heightMode="active"
             holdHeightDuringTransition={false}
           >
@@ -1255,14 +1302,11 @@ export function WalletWorkspace() {
           ) : null}
 
           {hasCards && searchOpen && deferredQuery ? <ul className="w-full space-y-2" aria-label="Card search results">{filteredCards.map((card) => <li key={card.cardId}><Button variant="secondary" size="standard" className="w-full justify-start" onClick={() => selectCard(card.cardId)}>{card.nickname || cardNetworkLabel(card.brand)} · {cardNetworkLabel(card.brand)} ending {card.last4}</Button></li>)}</ul> : null}
-          {ready && !(searchOpen && deferredQuery) ? (
+          {ready && !(searchOpen && deferredQuery) && !nativeWorkspaceOwnsWalletSurface ? (
             <WalletCardBrowser dockHost={cardDockHost} demoProfile={walletIdentity} referralSummary={referralSummary} referralError={referralErrorVisit === profileVisit} onRetryReferral={() => void loadReferral()} onRevokeReferral={revokeReferral} ownerId={renderedOwnerId || undefined}
               key={renderedOwnerId}
               cards={cards}
               pendingCard={pendingCard}
-              nativePending={currentSave ? { label: `${currentSave.status === "saving" ? "Saving card…" : "Save not confirmed"} · •••• ${currentSave.last4}`,
-                ...(currentSave.status === "failed" ? { retry: () => { const job = saveJob.current; if (job) void executeSave(job); }, dismiss: () => { saveJob.current = null; setPendingSave(null); clearSecretOffer(); setFiling(null); setOfferNickname(null); } } : {}) } : undefined}
-              nativeHistoryContext={getHistoryContext}
               addDisabled={Boolean(currentSave)}
               cardholderNames={cardholderNames}
               selectedNumber={ownerNumber.pan} numberFailed={ownerNumber.failed} onRetryNumber={ownerNumber.retry}
@@ -1274,13 +1318,9 @@ export function WalletWorkspace() {
               activeTab={activeTab === "sharing" ? "sharing" : "cards"}
               sharedHistory={nativeSharedHistory}
               onAdd={() => selectTab("add")}
-              nativeAddPresented={activeTab === "add"}
-              presentationOwner={walletPresentation.owner}
-              nativeOperations={{ copyNumber: copyCardNumber, readSecurityCode, getShareContext: getCardShareContext,
-                removeConfirmed: card => { const context = vaultContextRef.current(); if (context && !busyCardId && !removalRef.current) confirmRemove({ card, context }); } }}
               onSharing={() => selectTab("sharing")}
               details={cardDetails}
-              active={activeTab === "cards" || (nativeWallet && activeTab === "sharing")}
+              active={activeTab === "cards"}
               onRemove={requestRemove}
               busyCardId={busyCardId}
               disabled={Boolean(busyCardId)}
@@ -1365,5 +1405,59 @@ export function WalletWorkspace() {
       </AppPageContentRegion>
       <div ref={setCardDockHost} hidden={introductionOpen || !ready || activeTab !== "cards" || Boolean(searchOpen && deferredQuery)} className={cn(browserStyles.dockHost, "sticky bottom-0 z-20 mx-auto h-0 w-full overflow-hidden bg-transparent p-0")} data-testid="wallet-card-dock-host" />
     </AppPageShell>
+    {nativeWalletActive ? (
+      <NativeWalletBrowser
+        key={renderedOwnerId}
+        dockHost={cardDockHost}
+        demoProfile={walletIdentity}
+        referralSummary={referralSummary}
+        referralError={referralErrorVisit === profileVisit}
+        onRetryReferral={() => void loadReferral()}
+        onRevokeReferral={revokeReferral}
+        ownerId={renderedOwnerId || undefined}
+        cards={cards}
+        pendingCard={pendingCard}
+        nativePending={currentSave ? {
+          label: `${currentSave.status === "saving" ? "Saving card…" : "Save not confirmed"} · •••• ${currentSave.last4}`,
+          ...(currentSave.status === "failed" ? {
+            retry: () => { const job = saveJob.current; if (job) void executeSave(job); },
+            dismiss: () => { saveJob.current = null; setPendingSave(null); clearSecretOffer(); setFiling(null); setOfferNickname(null); },
+          } : {}),
+        } : undefined}
+        nativeHistoryContext={getHistoryContext}
+        addDisabled={Boolean(currentSave)}
+        cardholderNames={cardholderNames}
+        selectedNumber={ownerNumber.pan}
+        numberFailed={ownerNumber.failed}
+        onRetryNumber={ownerNumber.retry}
+        artworks={artworks}
+        pendingArtworkIds={ownedSnapshot?.pendingArtworkIds}
+        selectedCardId={selectedDeckCardId}
+        onSelect={selectCard}
+        onOverview={() => { selectTab("cards"); cardActionScopeRef.current.revision += 1; setSelectedDeckCardId(null); dispatch({ type: "unfocus" }); }}
+        activeTab={activeTab === "sharing" ? "sharing" : "cards"}
+        sharedHistory={nativeSharedHistory}
+        onAdd={() => selectTab("add")}
+        nativeAddPresented={activeTab === "add"}
+        presentationOwner={walletPresentation.owner}
+        nativeOperations={{
+          copyNumber: copyCardNumber,
+          readSecurityCode,
+          getShareContext: getCardShareContext,
+          removeConfirmed: (card) => {
+            const context = vaultContextRef.current();
+            if (context && !busyCardId && !removalRef.current) confirmRemove({ card, context });
+          },
+        }}
+        onSharing={() => selectTab("sharing")}
+        details={cardDetails}
+        active={activeTab === "cards" || activeTab === "sharing"}
+        onRemove={requestRemove}
+        busyCardId={busyCardId}
+        disabled={Boolean(busyCardId)}
+        renderFallback={() => null}
+      />
+    ) : null}
+    </>
   );
 }

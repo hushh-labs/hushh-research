@@ -79,6 +79,10 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "search_wiki",
         "read_wiki_page",
         "files",
+        # Vault logins: the secure save and send cards, so One never asks for a
+        # password in Chat and never says to go to Vault instead.
+        "show_save_login_card",
+        "show_share_login_card",
         # Consent status: what is waiting, who holds what, what can be asked.
         "list_pending_information_requests",
         "list_active_grants",

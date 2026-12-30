@@ -343,9 +343,9 @@ describe("Share uses the current Circle selection contract", () => {
     expect(share).toContain("vm.selectedShareCircleSelections.some(");
     expect(share).toContain("circleMemberCountLabel(");
     expect(share).toContain("vm.selectedDirectRecipientIds.includes(");
-    expect(share).toContain('textOverflow="truncate"');
+    expect(share).not.toContain('textOverflow="truncate"');
     expect(share).toContain("vm.pendingShareCircleIds.includes(circle.id)");
-    expect(share).toContain('"Adding Circle…"');
+    expect(share).toContain('"Adding Circle"');
     expect(share).not.toContain("selectedShareCircleRecipientCount");
   });
 });

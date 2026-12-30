@@ -175,7 +175,7 @@ function SensitiveCodeRevealCardInner({
         </div>
         <div className="min-w-0 flex-1">
           <p className="font-semibold text-foreground">Verification code protected</p>
-          <p className="truncate text-xs text-muted-foreground">
+          <p className="break-words text-xs text-muted-foreground">
             {experience.sender}
             {experience.subject ? ` · ${experience.subject}` : ""}
           </p>
@@ -263,7 +263,7 @@ function SensitiveCodeRevealCardInner({
             ) : (
               <Eye className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            {loading ? "Revealing…" : "Approve & show code"}
+            {loading ? "Revealing" : "Approve & show code"}
           </Button>
         </div>
       )}

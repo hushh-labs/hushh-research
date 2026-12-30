@@ -32,7 +32,7 @@ export function AttemptEmailPanel({ owner }: { owner: string | null }) {
               </span>
             ) : null}
           </span>
-          {model.loading ? <span role="status" className="block">Loading preference…</span> : null}
+          {model.loading ? <span role="status" className="block">Loading preference</span> : null}
           {model.error ? <span role="alert" className="block">{model.error}</span> : null}
         </>}
         trailing={model.value ? (
@@ -61,13 +61,13 @@ export function AttemptEmailPanel({ owner }: { owner: string | null }) {
         <div className="mx-4 mb-2 mt-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5">
           <span className="text-xs font-medium text-foreground">
             {model.busy
-              ? "Saving your activity email preference…"
+              ? "Saving your activity email preference"
               : model.enabledDraft
                 ? "Confirm to receive an inbox update for each recorded agent action."
                 : "Confirm to pause activity emails."}
           </span>
           <Button data-voice-control-id="one_attempt_email_save" type="submit" size="sm" className="min-h-9 px-4" disabled={model.busy} aria-label="Save activity email choice">
-            {model.busy ? "Saving…" : "Save choice"}
+            {model.busy ? "Saving" : "Save choice"}
           </Button>
         </div>
       ) : null}

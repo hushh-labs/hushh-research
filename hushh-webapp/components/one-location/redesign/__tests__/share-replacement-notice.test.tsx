@@ -171,11 +171,8 @@ describe("ShareReplacementConfirmDialog", () => {
     expect(list.textContent).toContain("Ravi");
     expect(list.textContent).toContain("40 more min");
     for (const item of Array.from(list.children)) {
-      expect(item).toHaveClass(
-        "grid",
-        "grid-cols-[minmax(0,1fr)_auto]",
-        "items-baseline",
-      );
+      expect(item).toHaveClass("flex", "flex-wrap", "items-baseline");
+      expect(item).toHaveTextContent("→ 15 min");
     }
   });
 

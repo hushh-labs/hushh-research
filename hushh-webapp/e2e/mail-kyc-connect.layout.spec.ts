@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildMailWorkspaceFixture } from "./fixtures/build-mail-workspace";
 import { awaitProductFont } from "./fixtures/product-font";
-import { atMail, goToMail } from "./fixtures/mail-places";
+import { atMail, goToMail, mailTab } from "./fixtures/mail-places";
 
 /** Production Mail status card and retained pager: equal typography, padding,
  * connection action and status tone in Overview, Inbox and Follow-ups. */
@@ -141,4 +141,34 @@ test("Mail stays in the place that was chosen during sideways drag and sideways 
   await expect(page.getByTestId("kyc-connects")).toHaveText("0");
   await expect(page.getByText("Connect Gmail to set up receipts and KYC requests.")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("a swipe below the last card opens the next Mail tab, with a gap and one live page", async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await open(page, "light");
+  const pager = page.locator('[data-swipe-views-root="true"]');
+  await expect.poll(async () => { const { x, y, width, height } = await box(pager); return [x, width, Math.round(y + height)]; }).toEqual([0, 393, 852]);
+  const drag = async (from: number, to: number, release = true) => {
+    await page.mouse.move(from, 820);
+    await page.mouse.down();
+    await page.mouse.move(to, 820, { steps: 10 });
+    if (release) await page.mouse.up();
+  };
+  await drag(330, 200, false);
+  // The next page is on its way, still and out of reach, a clear step from this one.
+  const pages = pager.locator('[role="tabpanel"] > div');
+  // Read together, because the pages are still following the finger.
+  const gap = await pages.evaluateAll(([first, second]) => second!.getBoundingClientRect().left - first!.getBoundingClientRect().right);
+  expect(gap).toBeCloseTo(32, 0);
+  await expect(pages.nth(1).locator("[inert]")).toBeVisible();
+  await expect(page.getByTestId("mail-connection-status")).toHaveCount(1);
+  await page.mouse.move(60, 820, { steps: 5 });
+  await page.mouse.up();
+  await expect(mailTab(page, "Inbox")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("region", { name: "Inbox", exact: true })).toBeVisible();
+  await expect(pager.locator("[inert]:visible")).toHaveCount(0);
+  await drag(330, 60);
+  await atMail(page, "Follow-ups");
+  await drag(60, 330);
+  await expect(mailTab(page, "Inbox")).toHaveAttribute("aria-selected", "true");
 });

@@ -40,7 +40,7 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
-      position="bottom-center"
+      position="top-center"
       offset={offsets}
       mobileOffset={offsets}
       duration={3600}
@@ -59,23 +59,11 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
           // An open dialog turns clicks off outside itself.
           toast:
             "pointer-events-auto w-full text-left sm:max-w-[22rem]",
-          // Clamped, and this is the only place a toast's height is
-          // actually bounded. `toast.error("...")` sets the TITLE, which is
-          // nearly every toast in this app, and the title used to have no
-          // ceiling at all -- the one part everything used was the one part
-          // that could grow to four lines.
-          //
-          // Copy alone cannot be the guarantee: a server message reaches this
-          // element through `oneLocationErrorMessage`, whose only length rule
-          // is 160 characters. So the ceiling lives here, where every string
-          // ends up regardless of who wrote it.
           title:
-            "line-clamp-2 text-[13px] font-medium leading-5 tracking-[-0.01em] text-left",
-          // One line, so a toast carrying both still reads as a glance rather
-          // than a paragraph.
+            "break-words text-[13px] font-medium leading-5 tracking-[-0.01em] text-left",
           description:
-            "line-clamp-1 text-[12px] leading-5 text-muted-foreground text-left",
-          content: "min-w-0 flex-1 gap-1 text-left",
+            "break-words text-[12px] leading-5 text-muted-foreground text-left",
+          content: "max-h-[50dvh] min-w-0 flex-1 gap-1 overflow-y-auto text-left",
         },
       }}
       style={

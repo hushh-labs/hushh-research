@@ -742,7 +742,7 @@ function OwnerBrowserTasks({
               data-testid="browser-rolled-receipt"
               className="flex min-h-[42px] items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/45 bg-foreground/[0.02] px-3.5 py-2 text-xs text-muted-foreground"
             >
-              <span className="truncate font-medium text-foreground/85">
+              <span className="break-words font-medium text-foreground/85">
                 Private Browser checkpoint
               </span>
               <span className="shrink-0 text-[11px]">Continued below</span>

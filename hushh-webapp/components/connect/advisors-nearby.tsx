@@ -366,7 +366,7 @@ export function AdvisorsNearby({
           role="status"
           data-testid="advisors-refreshing"
         >
-          Updating nearby…
+          Updating nearby
         </p>
       ) : null}
 
@@ -388,7 +388,7 @@ export function AdvisorsNearby({
               }
             }}
           >
-            {loadingMore ? "Loading…" : pageError ? "Try again" : "Show more"}
+            {loadingMore ? <span role="status">Loading</span> : pageError ? "Try again" : "Show more"}
           </Button>
         </div>
       ) : null}

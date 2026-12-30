@@ -64,7 +64,7 @@ export function VaultPreviewCompact() {
               </span>
               <div className="min-w-0 flex-1">
                 <p className="type-headline text-[13px] font-medium leading-tight">{row.label}</p>
-                <p className="type-footnote mt-0.5 text-muted-foreground text-[11px] leading-tight truncate">
+                <p className="type-footnote mt-0.5 text-muted-foreground text-[11px] leading-tight break-words">
                   {row.sublabel}
                 </p>
               </div>

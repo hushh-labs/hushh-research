@@ -18,6 +18,7 @@
  * evaluates correctly in both environments.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import { TopBarRouteAccessoryHost } from "./top-bar-route-accessory";
 import {
@@ -43,7 +44,7 @@ import {
   CheckIcon as Check,
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { hasShellHeaderRim, useAgentRimState } from "@/lib/agent/agent-edge-state";
+import { hasPlainTopTitle } from "@/lib/agent/agent-edge-state";
 import { OneAgentWake } from "@/components/dashboard/one-agent-presence";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
@@ -337,6 +338,14 @@ export function needsHeaderRefresh(
   if (!scrollRoot?.isConnected || (header && !header.isConnected)) return true;
   return records.some(({ target, type, addedNodes }) => {
     if (type === "attributes") return true;
+    if (target instanceof Element && target.closest("[data-app-top-bar]")) {
+      for (const node of addedNodes) {
+        if (node instanceof Element && (node.matches(HEADER_TARGETS) || node.querySelector(HEADER_TARGETS))) {
+          return true;
+        }
+      }
+      return false;
+    }
     if (!(target instanceof Element) || !target.closest("[data-retained-tab-pane]")) return true;
     if (!scrollRoot.contains(target)) return false;
     for (const node of addedNodes) {
@@ -353,15 +362,6 @@ function isPrimaryHeaderOutOfView(header: HTMLElement | null): boolean {
   return header.getBoundingClientRect().bottom <= readTopShellReservedHeight();
 }
 
-function HeaderRefreshRim() {
-  const state = useAgentRimState({ includeRefresh: true });
-  return (
-    <span aria-hidden="true" className="contents" data-agent-state={state ?? undefined}>
-      <span data-agent-edge="true">{state === "starting" && <span data-agent-edge-trail="true" />}</span>
-    </span>
-  );
-}
-
 /* ── TopShellBreadcrumbTrail ───────────────────────────────────────── */
 /**
  * Renders immediate context beside the back arrow: at most the parent and the
@@ -372,10 +372,8 @@ function HeaderRefreshRim() {
  */
 function TopShellBreadcrumbTrail({
   items,
-  refreshPath,
 }: {
   items: TopShellBreadcrumbItem[];
-  refreshPath: string | null;
 }) {
   if (!items.length) return null;
   const hasParent = items.length > 1;
@@ -386,7 +384,6 @@ function TopShellBreadcrumbTrail({
       data-top-bar-heading=""
       className="ui-text-navigation-title top-shell-ambient-ink pointer-events-auto flex min-w-0 items-center gap-1 text-current"
     >
-      {refreshPath && <HeaderRefreshRim key={refreshPath} />}
       {items.map((item, index) => {
         const isLast = index === items.length - 1;
         return (
@@ -539,7 +536,11 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
   );
   const showOnboardingActions = chromeState.useOnboardingChrome;
   const hideChrome = model.mode === "hidden";
-  const [hasVault, setHasVault] = useState<boolean | null>(null);
+  const [hasVault, setHasVault] = useState<boolean | null>(() => {
+    if (!isAuthenticated || !userId) return null;
+    if (isVaultUnlocked) return true;
+    return VaultService.peekVaultPresence(userId);
+  });
   const [vaultUnlockOpen, setVaultUnlockOpen] = useState(false);
 
   const [primaryHeaderOutOfView, setPrimaryHeaderOutOfView] = useState(false);
@@ -586,18 +587,20 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     let attachedScrollRoot: HTMLElement | null = null;
     let pageObserver: MutationObserver | null = null;
     let refreshFrame: number | null = null;
+    let initialRefreshFrame: number | null = null;
+    let cancelMotionWait: (() => void) | null = null;
     let retryTimer = 0;
     let headerRetryCount = 0;
     let lastScrollY: number | null = null;
     let topChromeProgress = 0;
     let barRow: HTMLElement | null = null;
-    // Last values actually written to <html>. `--top-chrome-collapse-px` feeds
+    // Last values actually written. `--top-chrome-collapse-px` feeds
     // `--top-shell-live-height` / `--top-shell-mask-solid-height`, which route
-    // content consumes for layout — so rewriting it invalidates layout for the
-    // whole document. Re-writing an unchanged value is pure thrash, and this
-    // runs on every scroll frame.
-    let lastWrittenProgress: string | null = null;
-    let lastWrittenCollapsePx: string | null = null;
+    // content consumes for layout — so rewriting an unchanged or default rest
+    // value invalidates layout for the whole document. CSS already defaults
+    // both tokens to 0 / 0px, so rest starts clean with zero writes.
+    let lastWrittenProgress: string = "0";
+    let lastWrittenCollapsePx: string = "0px";
     // Per-frame writes go to the elements that read the collapse (the top
     // shell, the top mask, registered sticky headers), never to <html>: a
     // custom-property write on the root recomputes style for the whole
@@ -616,10 +619,20 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     };
     const writeCollapse = (target: HTMLElement | CSSStyleDeclaration, progress: string, collapsePx: string) => {
       const style = target instanceof HTMLElement ? target.style : target;
-      if (style.getPropertyValue("--top-chrome-progress") !== progress) {
+      const currentProgress = style.getPropertyValue("--top-chrome-progress");
+      if (progress === "0") {
+        if (currentProgress && currentProgress !== "0") {
+          style.removeProperty("--top-chrome-progress");
+        }
+      } else if (currentProgress !== progress) {
         style.setProperty("--top-chrome-progress", progress);
       }
-      if (style.getPropertyValue("--top-chrome-collapse-px") !== collapsePx) {
+      const currentCollapsePx = style.getPropertyValue("--top-chrome-collapse-px");
+      if (collapsePx === "0px") {
+        if (currentCollapsePx && currentCollapsePx !== "0px") {
+          style.removeProperty("--top-chrome-collapse-px");
+        }
+      } else if (currentCollapsePx !== collapsePx) {
         style.setProperty("--top-chrome-collapse-px", collapsePx);
       }
     };
@@ -630,11 +643,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       }
       rootWriteTimer = window.setTimeout(() => {
         rootWriteTimer = 0;
-        if (
-          !consumers.some((element) => element.isConnected) &&
-          lastWrittenProgress !== null &&
-          lastWrittenCollapsePx !== null
-        ) {
+        if (!consumers.some((element) => element.isConnected)) {
           writeCollapse(document.documentElement, lastWrittenProgress, lastWrittenCollapsePx);
         }
       }, ROOT_SETTLE_MS);
@@ -712,10 +721,27 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       );
     };
 
+    const cancelInitialRefresh = () => {
+      if (initialRefreshFrame !== null) {
+        window.cancelAnimationFrame(initialRefreshFrame);
+        initialRefreshFrame = null;
+      }
+      cancelMotionWait?.();
+      cancelMotionWait = null;
+    };
+
+    const handleScrollOrResize = () => {
+      cancelInitialRefresh();
+      if (!header?.isConnected) {
+        header = findHeader();
+      }
+      updateHeaderVisibility();
+    };
+
     const detachListeners = () => {
-      attachedScrollRoot?.removeEventListener("scroll", updateHeaderVisibility);
-      window.removeEventListener("scroll", updateHeaderVisibility);
-      window.removeEventListener("resize", updateHeaderVisibility);
+      attachedScrollRoot?.removeEventListener("scroll", handleScrollOrResize);
+      window.removeEventListener("scroll", handleScrollOrResize);
+      window.removeEventListener("resize", handleScrollOrResize);
       attachedScrollRoot = null;
     };
 
@@ -759,6 +785,10 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       if (refreshFrame !== null || !needsHeaderRefresh(records, scrollRoot, header)) return;
       refreshFrame = window.requestAnimationFrame(() => {
         refreshFrame = null;
+        if (isMotionActive()) {
+          scheduleInitialRefresh();
+          return;
+        }
         const nextScrollRoot = document.querySelector<HTMLElement>(
           '[data-app-scroll-root="true"]',
         );
@@ -800,29 +830,56 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       }, 150);
     };
 
+    // Defer initial layout reads (`scrollTop`, `getBoundingClientRect`) off
+    // the React commit task when AppTopShell mounts (e.g., Back from Chat
+    // while a retained Activity pane is becoming visible). Reading geometry
+    // synchronously inside `useEffect` forces a full-tree style/layout flush
+    // on frame 1 before first paint.
+    const scheduleInitialRefresh = () => {
+      if (initialRefreshFrame !== null) return;
+      if (isMotionActive()) {
+        cancelMotionWait ??= afterMotion(() => {
+          cancelMotionWait = null;
+          scheduleInitialRefresh();
+        });
+        return;
+      }
+      initialRefreshFrame = window.requestAnimationFrame(() => {
+        initialRefreshFrame = null;
+        if (isMotionActive()) {
+          scheduleInitialRefresh();
+          return;
+        }
+        refreshHeader();
+        window.clearTimeout(retryTimer);
+        retryTimer = 0;
+        if (!header && !scrollRoot?.closest("[data-retained-tab-pane]")) {
+          retryFindHeader();
+        }
+      });
+    };
+
     const attach = () => {
       detachListeners();
+      cancelInitialRefresh();
 
       scrollRoot = document.querySelector<HTMLElement>(
         '[data-app-scroll-root="true"]',
       );
       lastScrollY = null;
       headerRetryCount = 0;
-      refreshHeader();
       attachedScrollRoot = scrollRoot;
-      attachedScrollRoot?.addEventListener("scroll", updateHeaderVisibility, {
+      attachedScrollRoot?.addEventListener("scroll", handleScrollOrResize, {
         passive: true,
       });
-      window.addEventListener("scroll", updateHeaderVisibility, {
+      window.addEventListener("scroll", handleScrollOrResize, {
         passive: true,
       });
-      window.addEventListener("resize", updateHeaderVisibility);
+      window.addEventListener("resize", handleScrollOrResize);
 
       window.clearTimeout(retryTimer);
       retryTimer = 0;
-      if (!header && !scrollRoot?.closest("[data-retained-tab-pane]")) {
-        retryFindHeader();
-      }
+      scheduleInitialRefresh();
 
       pageObserver?.disconnect();
       pageObserver = new MutationObserver(scheduleHeaderRefresh);
@@ -842,6 +899,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
 
     return () => {
       detachListeners();
+      cancelInitialRefresh();
       pageObserver?.disconnect();
       if (refreshFrame !== null) {
         window.cancelAnimationFrame(refreshFrame);
@@ -1050,8 +1108,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
   useNativePresentationRegions(nativeRegionRef, !hideChrome);
   if (hideChrome) return null;
 
-  const plainTopTitle = hasShellHeaderRim(normalizedPathname);
-  const showRefreshRim = plainTopTitle && !topChromeFullyCollapsed && isAuthenticated && isVaultUnlocked;
+  const plainTopTitle = hasPlainTopTitle(normalizedPathname);
 
   return (
     <div
@@ -1167,7 +1224,6 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                       aria-label="One."
                       className="top-shell-ambient-ink pointer-events-none flex h-11 min-w-[92px] items-center justify-start gap-2 overflow-visible text-current"
                     >
-                      {showRefreshRim && <HeaderRefreshRim />}
                       <HushhMark
                         aria-hidden
                         className="h-7 w-7 items-center justify-center overflow-visible"
@@ -1206,10 +1262,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                   )}
                 >
                   {model.mode === "bar-with-tabs" && model.tabs.id === "public" ? null : hasBreadcrumbTrail ? (
-                    <TopShellBreadcrumbTrail
-                      items={breadcrumbTrailItems}
-                      refreshPath={showRefreshRim && !showOneHomeBrand ? normalizedPathname : null}
-                    />
+                    <TopShellBreadcrumbTrail items={breadcrumbTrailItems} />
                   ) : centerTitle ? (
                     centerTitle.interactive && canShowPersonaSwitcher ? (
                       <div className="pointer-events-auto inline-flex min-w-0 max-w-full items-center justify-center">
@@ -1327,7 +1380,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                   <div
                     data-testid="top-app-bar-actions"
                     className={cn(
-                      "pointer-events-auto flex flex-nowrap items-center justify-end pr-[env(safe-area-inset-right)]",
+                      "pointer-events-auto flex flex-nowrap items-center justify-end",
                       "gap-1.5 sm:gap-2",
                     )}
                   >

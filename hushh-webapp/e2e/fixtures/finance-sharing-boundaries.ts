@@ -7,21 +7,23 @@ export const sharingModel = mapPortfolioToDashboardViewModel({
   holdings: [{ symbol: "TEST", name: "Sample company", market_value: 8000, quantity: 10, price: 800, cost_basis: 7000, sector: "Technology" }],
   historical_values: [{ date: "2026-10-01", value: 9000 }, { date: "2026-10-15", value: 9500 }, { date: "2026-10-27", value: 10000 }],
 });
-const analysisModel = mapPortfolioToDashboardViewModel({
+const analysisPortfolio = {
   total_value: 10000,
   holdings: [
     { symbol: "SBSI", name: "Southside Bancshares", market_value: 2910, quantity: 10, price: 291, asset_type: "equity" },
     { symbol: "CASH", name: "US Dollar", market_value: 4850, quantity: 4850, price: 1, asset_type: "Cash" },
     { symbol: "FUND", name: "Sample fund", market_value: 2240, quantity: 10, price: 224, asset_type: "ETF" },
   ],
-});
-const fundAndCashModel = mapPortfolioToDashboardViewModel({
+};
+const analysisModel = mapPortfolioToDashboardViewModel(analysisPortfolio);
+const fundAndCashPortfolio = {
   total_value: 10000,
   holdings: [
     { symbol: "FUND", name: "Sample fund", market_value: 4560, quantity: 10, price: 456, asset_type: "ETF" },
     { symbol: "CASH", name: "US Dollar", market_value: 5440, quantity: 5440, price: 1, asset_type: "Cash" },
   ],
-});
+};
+const fundAndCashModel = mapPortfolioToDashboardViewModel(fundAndCashPortfolio);
 const context = { userId: "synthetic-owner", vaultKey: "a".repeat(64), vaultOwnerToken: "fixture-only", getIdToken: async () => "fixture-only", isCurrent: () => true };
 const capture = () => context;
 export function useFinanceShareContext() { return { capture, session: "synthetic-session", ready: true }; }
@@ -33,9 +35,11 @@ export function readFixtureAnalysisModel() {
 }
 export async function readSavedFinance() {
   const updated = document.body.dataset.portfolioReviewChanged === "true";
+  const portfolio = document.body.dataset.portfolioReviewFundAndCash === "true" ? fundAndCashPortfolio : analysisPortfolio;
   const model = readFixtureAnalysisModel();
   const lossCapacity = document.body.dataset.portfolioPersonaIncomplete === "true" ? null : "flexible";
   return { model: updated ? { ...model, hero: { ...model.hero, totalValue: 12000 } } : model,
+    portfolio: updated ? { ...portfolio, total_value: 12000 } : portfolio,
     profile: { preferences: { investment_horizon: "long_term", drawdown_response: "buy_more", volatility_preference: "large", loss_capacity: lossCapacity } }, source: { kind: "statement" as const, snapshotId: null }, sourceFence: "a".repeat(64) }; }
 export function pendingFinanceShare() { return null; }
 export async function readSavedPortfolioReview() {

@@ -313,7 +313,7 @@ describe("Invitations for a private agent's own login", () => {
     mock.readInvitationCheck.mockReturnValue(new Promise<InvitationCheck>(resolve => { answer = resolve; }));
     board();
     expect(await screen.findByRole("button", { name: "Accept" })).toBeDisabled();
-    // The check runs without a "Checking…" line that would appear and vanish inside the card.
+    // The check runs without a "Checking" line that would appear and vanish inside the card.
     expect(screen.queryByText("Checking your calendars…")).not.toBeInTheDocument();
     answer(free);
     await waitFor(() => expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled());
@@ -1053,7 +1053,7 @@ describe("Offer another time", () => {
     mock.readInvitationDayView.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     free14(); board();
     const dialog = await openPropose();
-    expect(within(dialog).getByText("Checking availability…")).toBeInTheDocument();
+    expect(within(dialog).getByText("Checking availability")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Review draft" })).toBeDisabled();
     expect(within(dialog).queryByText(/Free on your calendars|Nothing is free|busy at this time/)).not.toBeInTheDocument();
     finish(dayView("2030-10-14"));
@@ -1254,6 +1254,46 @@ describe("Offer another time", () => {
     await ready(dialog);
     noConsentAsk();
     expect(within(dialog).queryByRole("button", { name: /connect|allow|grant|enable|reconnect/i })).not.toBeInTheDocument();
+  });
+
+  it("pages more than 20 pending and responded invitations through LongListEnd while reporting full summary counts", async () => {
+    const pending = Array.from({ length: 25 }, (_, index) =>
+      invite({
+        id: `need-${String(index + 1).padStart(2, "0")}`,
+        calendar_id: "primary",
+        title: `Pending Sync ${index + 1}`,
+        start: { dateTime: at(`10:${String(index).padStart(2, "0")}`) },
+        end: { dateTime: at(`10:${String(index + 1).padStart(2, "0")}`) },
+      }),
+    );
+    const doneEvents = Array.from({ length: 23 }, (_, index) =>
+      invite({
+        id: `done-${String(index + 1).padStart(2, "0")}`,
+        calendar_id: "primary",
+        title: `Responded Sync ${index + 1}`,
+        response_status: "accepted",
+        start: { dateTime: at(`12:${String(index).padStart(2, "0")}`) },
+        end: { dateTime: at(`12:${String(index + 1).padStart(2, "0")}`) },
+      }),
+    );
+    load("shared", [...pending, ...doneEvents], free, new Map(), true);
+    const onSummary = vi.fn();
+    board(false, "UTC", { onSummary });
+
+    const needsSection = await screen.findByRole("region", { name: "Needs your reply" });
+    const respondedSection = screen.getByRole("region", { name: "Responded" });
+
+    expect(within(needsSection).getAllByRole("article")).toHaveLength(20);
+    expect(within(respondedSection).getAllByRole("article")).toHaveLength(20);
+    expect(onSummary).toHaveBeenLastCalledWith(expect.objectContaining({ needs: 25, total: 48 }));
+
+    fireEvent.click(within(needsSection).getByRole("button", { name: "Show more" }));
+    expect(within(needsSection).getAllByRole("article")).toHaveLength(25);
+    expect(within(needsSection).queryByTestId("long-list-end")).toBeNull();
+
+    fireEvent.click(within(respondedSection).getByRole("button", { name: "Show more" }));
+    expect(within(respondedSection).getAllByRole("article")).toHaveLength(23);
+    expect(within(respondedSection).queryByTestId("long-list-end")).toBeNull();
   });
 });
 

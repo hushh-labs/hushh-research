@@ -37,10 +37,12 @@ import { AzureReturnBootRecovery } from "@/components/connections/azure-return-b
 import { InitialContactsBridge } from "@/components/onboarding/initial-contacts-bridge";
 import { ReceiptDeviceSyncBridge } from "@/lib/mail/receipt-device-sync-bridge";
 import { MailFollowupsVaultBridge } from "@/lib/mail/mail-followups-vault-bridge";
+import { FeedForYouWarmup } from "@/components/feed/feed-for-you-warmup";
 import { VaultProvider, useVault } from "@/lib/vault/vault-context";
 import { PrivateMailSessionProvider } from "@/lib/mail/private-mail-session";
 import { DirectCallingProvider } from "@/components/direct-messages/direct-calling-provider";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
+import { installNativeCalloutGuard } from "@/lib/capacitor/native-callout-guard";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import {
   RetainedPrimaryTabDeck,
@@ -241,6 +243,8 @@ const AppDomainProviders = memo(function AppDomainProviders({
                     <InitialContactsBridge />
                     <ReceiptDeviceSyncBridge />
                     <MailFollowupsVaultBridge />
+                    {/* Feed page of memory.md and today's For you cards, once per unlock. */}
+                    <FeedForYouWarmup />
                     <WalletProfileBootstrap />
                     <LocationBusAccountBridge />
                     {children}
@@ -752,7 +756,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       !pinnedBottomChrome &&
       !bottomChromeHidden,
   );
-  // Add root platform classes for native iOS and Android CSS hooks.
+  // Add root platform classes and native shell browser-callout suppression for iOS/Android.
   useEffect(() => {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
@@ -760,7 +764,9 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     const platform = isNative ? Capacitor.getPlatform() : "web";
     root.classList.toggle("native-ios", isNative && platform === "ios");
     root.classList.toggle("native-android", isNative && platform === "android");
+    const removeCalloutGuard = isNative ? installNativeCalloutGuard(document) : undefined;
     return () => {
+      removeCalloutGuard?.();
       root.classList.remove("native-ios");
       root.classList.remove("native-android");
     };
@@ -1189,13 +1195,17 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                 role="status"
                 className="fixed inset-0 z-[9999] grid place-items-center bg-background"
               >
-                Applying interface…
+                Applying interface
               </div>
             )}
             <NativeWorkspaceSeat />
-            {!hidesPersistentChrome && !isCanonicalChatRoute ? (
-              <AppTopShell key={interfaceRevision} model={topShellModel} />
-            ) : null}
+            {/* Chat has no top bar. WebKit restyles all that follows a removed
+                element, here every kept tab, so the bar leaves from its own box. */}
+            <div className="contents">
+              {!hidesPersistentChrome && !isCanonicalChatRoute ? (
+                <AppTopShell key={interfaceRevision} model={topShellModel} />
+              ) : null}
+            </div>
             <Suspense
               fallback={
                 <>

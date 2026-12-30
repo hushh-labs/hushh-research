@@ -67,7 +67,7 @@ function InvoicePreview({ sourceId, receipt, loadDetail, index }: InvoiceSource 
       </div>
     );
   }
-  if (!preview || preview.signal.aborted) return <p role="status">Opening PDF…</p>;
+  if (!preview || preview.signal.aborted) return <p role="status">Opening PDF</p>;
   return (
     <HostedPdfCanvas
       bytes={preview.bytes}

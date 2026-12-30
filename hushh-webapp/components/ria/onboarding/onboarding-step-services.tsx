@@ -328,7 +328,7 @@ export function OnboardingStepServices({
               if (bio.trim()) setBioEditing(false);
             }}
             onChange={(event) => onBioChange(event.target.value)}
-            placeholder="Briefly describe your approach..."
+            placeholder="Briefly describe your approach"
             className="min-h-[122px] w-full resize-none rounded-[18px] border border-[color:var(--ria-divider-outer)] bg-[color:var(--card)] px-[18px] py-4 text-one-body leading-[1.5] text-foreground outline-none transition-colors placeholder:text-[color:var(--ria-faint)] focus:border-[color:var(--ria-gold)]"
           />
         )}

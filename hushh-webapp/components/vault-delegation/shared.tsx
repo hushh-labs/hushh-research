@@ -141,7 +141,7 @@ export function useDecision() {
     feedback: state === "error" ? (
       <p role="alert">Could not confirm this action. Check history before trying again.</p>
     ) : state !== "ready" ? (
-      <p role="status">{state === "pending" ? "Working…" : outcome}</p>
+      <p role="status">{state === "pending" ? "Working" : outcome}</p>
     ) : null,
   };
 }

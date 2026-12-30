@@ -36,8 +36,8 @@ function SubjectRow({
         <User className="size-4" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-medium text-foreground">{name}</span>
-        <span className="truncate text-xs text-muted-foreground">
+        <span className="break-words text-sm font-medium text-foreground">{name}</span>
+        <span className="break-words text-xs text-muted-foreground">
           {detail ?? "No other details"}
         </span>
       </span>
@@ -240,7 +240,7 @@ export function VoiceActionCard() {
             // is the dangerous one" while leaving Cancel equally easy to hit.
             className="relative h-12 rounded-full bg-destructive/10 text-[15px] font-semibold text-destructive ring-1 ring-inset ring-destructive/35 transition-colors hover:bg-destructive/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive disabled:opacity-50 dark:bg-destructive/[0.18] dark:ring-destructive/45 dark:hover:bg-destructive/25"
           >
-            {busy ? "Working…" : confirm.confirmLabel}
+            {busy ? "Working" : confirm.confirmLabel}
             <MaterialRipple variant="none" effect="glass" disabled={busy} />
           </button>
         </div>
@@ -292,7 +292,7 @@ export function VoiceActionCard() {
                 {data.summary.fields.map((field) => (
                   <div key={field.label} className="contents">
                     <dt className="text-xs text-muted-foreground">{field.label}</dt>
-                    <dd className="truncate text-right text-sm font-medium text-foreground">
+                    <dd className="break-words text-right text-sm font-medium text-foreground">
                       {field.value}
                     </dd>
                   </div>
@@ -313,7 +313,7 @@ export function VoiceActionCard() {
                   {breakdown.items.map((item) => (
                     <div key={item.label} className="contents">
                       <dt className="text-xs text-muted-foreground">{item.label}</dt>
-                      <dd className="truncate text-right text-sm font-medium text-foreground">
+                      <dd className="break-words text-right text-sm font-medium text-foreground">
                         {item.value}
                       </dd>
                     </div>
@@ -380,7 +380,7 @@ export function VoiceActionCard() {
                   candidate.detail ? `, ${candidate.detail}` : ""
                 }`}
               >
-                {isRunning ? "Working…" : candidate.actionLabel}
+                {isRunning ? "Working" : candidate.actionLabel}
                 <MaterialRipple variant="none" effect="glass" disabled={isDisabled || isRunning} />
               </button>
             </li>

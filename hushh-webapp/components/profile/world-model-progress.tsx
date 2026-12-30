@@ -55,9 +55,9 @@ export function preparingStepLine(
   reading = false,
 ): PreparingStep {
   if (!progress) {
-    if (!live) return { step: "Reconnecting…", detail: null };
+    if (!live) return { step: "Reconnecting", detail: null };
     // A turn is awaited before anything has started.
-    return { step: resuming ? "Starting shortly…" : "Starting…", detail: null };
+    return { step: resuming ? "Starting shortly" : "Starting", detail: null };
   }
   const prefix = resuming ? "Picking up again · " : "";
   switch (progress.stage) {
@@ -144,10 +144,10 @@ export function activityLine(input: {
       notice: true,
     };
   }
-  if (input.waiting) return { text: "Waiting for a turn. Starting shortly…", notice: false };
-  if (input.resuming) return { text: "Paused. Picking up where it left off…", notice: false };
-  if (!input.live) return { text: "Couldn’t get an update. Retrying…", notice: false };
-  if (age === null) return { text: "Connecting…", notice: false };
+  if (input.waiting) return { text: "Waiting for a turn. Starting shortly", notice: false };
+  if (input.resuming) return { text: "Paused. Picking up where it left off", notice: false };
+  if (!input.live) return { text: "Couldn’t get an update. Retrying", notice: false };
+  if (age === null) return { text: "Connecting", notice: false };
   const started = input.startedAt ? Date.parse(input.startedAt) : Number.NaN;
   const since = Number.isFinite(started) ? input.now - started : 0;
   const prefix = since >= MINUTE_MS ? `Started ${ageLabel(since)} · ` : "";
@@ -230,7 +230,7 @@ export function WorldModelProgressRows({
           iconTone="capability"
           title={active ? "Sources so far" : "Sources in last checkpoint"}
           description={
-            <span className="line-clamp-2 [overflow-wrap:anywhere]">
+            <span className="break-words">
               {titles.join(" · ")}
             </span>
           }
@@ -315,7 +315,7 @@ export function WorldModelIdentityGroup({
         icon={ProfileAccountPhoneIcon}
         iconTone="capability"
         title="Phone"
-        description={masked || (phoneStatus === "loading" ? "Checking phone number…"
+        description={masked || (phoneStatus === "loading" ? "Checking phone number"
           : phoneStatus === "unavailable" ? "Phone number temporarily unavailable" : "Not added")}
         trailing={masked ? <Badge variant="secondary">Verified</Badge> : undefined}
       />

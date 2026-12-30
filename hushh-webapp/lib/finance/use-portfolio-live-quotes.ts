@@ -10,6 +10,7 @@ import {
   subscribePublicStockQuotes,
 } from "@/lib/finance/public-quote-cache";
 import { isMarketSessionOpen } from "@/lib/finance/use-live-market-quotes";
+import { noteNewData } from "@/lib/progress/refresh-activity";
 import {
   loadPublicStockQuotesBatch,
   type PublicStockQuote,
@@ -455,11 +456,14 @@ export function usePortfolioLiveQuotesStatus(
       }
     }, 2500);
 
+    const before = getCachedPublicStockQuotesSnapshot();
     void Promise.allSettled(
       chunks.map((chunk) => loadPublicStockQuotesBatch(chunk, controller.signal, live)),
     ).then((results) => {
       clearTimeout(fallbackTimer);
       if (controller.signal.aborted) return;
+      if (results.some((result) => result.status === "fulfilled" &&
+        Object.entries(result.value).some(([sym, quote]) => quote.price !== before[sym]?.price))) noteNewData();
       setQuotes((current) => {
         let changed = false;
         const next = { ...current };

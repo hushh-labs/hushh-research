@@ -150,7 +150,7 @@ describe("hosted document payout and link boundaries", () => {
     const renewed = { ...oldSession, vaultOwnerToken: "renewed-owner-token", isCurrent: () => true };
     view.rerender(<HostedDocumentPanelBody session={renewed} requestId={requestId} getIdToken={getIdToken} onChanged={onChanged} />);
     expect(oldPreparation.signal.aborted).toBe(true);
-    expect(screen.getByText("Checking protected document access…")).toBeInTheDocument();
+    expect(screen.getByText("Checking protected document access")).toBeInTheDocument();
     expect(screen.queryByText(/Original.pdf/)).not.toBeInTheDocument();
     await act(async () => { refresh(initial); });
     expect(screen.getByRole("button", { name: "Refresh status" })).toBeEnabled();

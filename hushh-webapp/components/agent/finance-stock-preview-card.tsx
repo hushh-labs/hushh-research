@@ -22,12 +22,12 @@ import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-ac
 import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const RESEARCH_STEPS: Record<string, string> = {
-  start: "Starting research…",
-  round_start: "Research round underway…",
-  debate_round: "Debate round underway…",
-  agent_start: "A research specialist is working…",
+  start: "Starting research",
+  round_start: "Research round underway",
+  debate_round: "Debate round underway",
+  agent_start: "A research specialist is working",
   agent_complete: "A research specialist finished.",
-  insight_extracted: "Reviewing research findings…",
+  insight_extracted: "Reviewing research findings",
 };
 
 function AnalysisDetailSection({ title, children }: { title: string; children: ReactNode }) {
@@ -52,7 +52,7 @@ function FinanceDebateResult({
   onFollowUpPrompt?: (prompt: string) => void;
 }) {
   const [task, setTask] = useState<DebateRunTask | null>(null);
-  const [progress, setProgress] = useState("Starting research…");
+  const [progress, setProgress] = useState("Starting research");
   const [detailOpen, setDetailOpen] = useState(false);
   const openAnalysisRef = useRef<HTMLButtonElement>(null);
 
@@ -67,13 +67,13 @@ function FinanceDebateResult({
     return () => { unsubscribeState(); unsubscribeEvents(); };
   }, [runId, userId]);
 
-  if (!task) return <p role="status">Loading debate…</p>;
+  if (!task) return <p role="status">Loading debate</p>;
   if (task.status === "running") {
     return (
       <div className="space-y-2">
         <p role="status">
           {task.streamState === "paused" ? "Live updates paused."
-            : task.streamState === "reconnecting" ? "Reconnecting to this debate…" : progress}
+            : task.streamState === "reconnecting" ? "Reconnecting to this debate" : progress}
         </p>
         {task.streamState === "paused" ? (
           <Button size="sm" onClick={() => void DebateRunManagerService.reconnectRun({
@@ -146,7 +146,7 @@ function FinanceDebateResult({
         <p role="status" className="ui-text-row-description">Analysis details are unavailable.</p>
       )}
       {task.persistenceState === "saved" ? <p className="ui-text-row-description text-muted-foreground">Saved to Finance history.</p> : null}
-      {task.persistenceState === "pending" ? <p role="status" className="ui-text-row-description text-muted-foreground">Saving to Finance history…</p> : null}
+      {task.persistenceState === "pending" ? <p role="status" className="ui-text-row-description text-muted-foreground">Saving to Finance history</p> : null}
       {task.persistenceState === "failed" ? (
         <div className="space-y-2">
           <p role="status">The result is ready. It could not be saved to Finance history.</p>
@@ -339,7 +339,7 @@ export function FinanceStockPreviewCard({ ticker, allowStart = false, defaultOpe
                 vaultOwnerToken={ownerToken} vaultKey={vaultKey} onFollowUpPrompt={onFollowUpPrompt} />
             ) : (
               <>
-                {loading ? <p role="status" className="ui-text-row-description">Loading stock preview…</p> : null}
+                {loading ? <p role="status" className="ui-text-row-description">Loading stock preview</p> : null}
                 {error ? <p role="status" className="ui-text-row-description">Could not load the preview. Close and reopen to retry.</p> : null}
                 {preview ? <FinanceStockReview preview={preview} /> : null}
                 <div className="flex flex-wrap items-center gap-2">
@@ -360,7 +360,7 @@ export function FinanceStockPreviewCard({ ticker, allowStart = false, defaultOpe
                     </Button>
                   ) : null}
                 </div>
-                {pending || notice ? <RowDescription as="p" role="status">{pending ? "Connecting to Finance…" : notice}</RowDescription> : null}
+                {pending || notice ? <RowDescription as="p" role="status">{pending ? "Connecting to Finance" : notice}</RowDescription> : null}
               </>
             )}
           </SurfaceCardContent>

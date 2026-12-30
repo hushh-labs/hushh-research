@@ -86,7 +86,7 @@ describe("SosPanel", () => {
   });
 
   it.each([
-    ["sending", "Sending alert…"],
+    ["sending", "Sending alert"],
     ["unconfirmed", "Delivery not confirmed"],
     ["failed", "Alert could not be sent"],
     ["sent", "Save My Soul alert sent to Carol."],
@@ -826,7 +826,7 @@ describe("SosPanel", () => {
     render(<SosPanel {...baseProps} active stopBusy onStopSos={onStopSos} />);
     const cancel = screen.getByTestId("sos-cancel-alert");
     expect(cancel).toBeDisabled();
-    expect(cancel).toHaveTextContent("Stopping...");
+    expect(cancel).toHaveTextContent("Stopping");
     fireEvent.click(cancel);
     expect(onStopSos).not.toHaveBeenCalled();
   });

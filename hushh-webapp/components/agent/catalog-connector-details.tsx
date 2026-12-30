@@ -29,7 +29,7 @@ function CuratedActions({ connector, canStartCurated, loading, busy, message,
           Disconnect
         </Button>}
     </div>
-    <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{busy ? "Working…" : message}</p>
+    <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{busy ? "Working" : message}</p>
   </>;
 }
 

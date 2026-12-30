@@ -350,7 +350,7 @@ describe("current-authority inline Chat catalog", () => {
     render(<AgentStructuredExperienceView experience={restored} />);
 
     expect(await screen.findByText(/Current status unavailable/)).toBeInTheDocument();
-    expect(screen.queryByText("Checking current status…")).not.toBeInTheDocument();
+    expect(screen.queryByText("Checking current status")).not.toBeInTheDocument();
     expect(screen.queryByText("Access granted")).not.toBeInTheDocument();
   });
 

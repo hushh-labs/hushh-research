@@ -972,6 +972,16 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Opening the portfolio upload card.",
     activity: "Opening portfolio upload",
   },
+  show_save_login_card: {
+    label: "Save a login",
+    message: "Opening the secure login card.",
+    activity: "Opening secure login card",
+  },
+  show_share_login_card: {
+    label: "Send a login",
+    message: "Opening the secure send card.",
+    activity: "Opening secure send card",
+  },
   show_stock_preview: {
     label: "Stock analysis preview",
     message: "Opening the stock analysis preview.",

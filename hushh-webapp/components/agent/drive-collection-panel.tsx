@@ -16,10 +16,10 @@ const working: Record<Exclude<DriveCollectionStatus["state"], "not_enabled">, st
 /** A read that failed, or the direction of a change that failed. */
 type Failure = "read" | "on" | "off";
 function caption(status: DriveCollectionStatus | null, backgroundEnabled: boolean | null, busy: boolean, failure: Failure | null): string {
-  if (busy) return "Saving…";
+  if (busy) return "Saving";
   if (failure === "read") return "Couldn’t check preparation.";
   if (failure) return `Couldn’t turn ${failure}. Try again.`;
-  if (!status) return "Checking preparation…";
+  if (!status) return "Checking preparation";
   if (!status.enabled || status.state === "not_enabled") {
     return backgroundEnabled === false ? "Turn on Background Drive access first." : "Agent One won’t prepare new packets.";
   }

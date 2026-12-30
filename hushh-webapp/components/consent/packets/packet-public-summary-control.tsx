@@ -45,7 +45,7 @@ export function PacketPublicSummaryControl({ model }: { model: PacketPublicSumma
       onChange={event => model.acknowledge(event.target.checked)} />I agree to publish this summary.</label>}
     <Button data-consent-quiet-action="true" data-consent-role="compact-action" variant="outline" size="compact"
       disabled={model.busy || !model.enabled && !model.acknowledged} onClick={() => void model.submit()}>
-      {model.busy ? "Saving…" : model.enabled ? "Hide public summary" : "Publish summary"}</Button>
+      {model.busy ? "Saving" : model.enabled ? "Hide public summary" : "Publish summary"}</Button>
     {!model.enabled && model.canWithdraw && <Button variant="ghost" size="compact" disabled={model.busy} onClick={() => void model.withdraw()}>Hide public summary</Button>}
     {model.message && <p role="status" className="text-sm">{model.message}</p>}
   </div>;

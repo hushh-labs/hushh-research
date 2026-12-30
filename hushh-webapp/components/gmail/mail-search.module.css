@@ -25,9 +25,7 @@
   font-size: 14px;
   font-weight: 450;
   text-align: start;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 .field input::placeholder, .opener span { color: var(--app-secondary-label); opacity: 1; }
 .field button:not(.opener), .top > button {
@@ -78,8 +76,8 @@
 .filters button:is([aria-pressed="true"], [data-on]) { background: var(--app-accent-tint); color: var(--app-accent-deep); }
 :global(.dark) .filters button:is([aria-pressed="true"], [data-on], .clear) { color: var(--app-accent-bright); }
 .filters svg { flex: none; width: 14px; height: 14px; }
-.filters span { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.filters .time { display: grid; }
+.filters span { max-width: min(180px, 65vw); overflow-wrap: break-word; }
+.filters .time { display: grid; max-width: none; white-space: nowrap; }
 .filters .time > * { grid-area: 1 / 1; text-align: start; }
 .filters .time > [aria-hidden] { visibility: hidden; }
 .filters .clear { background: transparent; color: var(--app-accent-deep); }
@@ -94,16 +92,16 @@
 .times [role="menuitem"] { min-height: 44px; font-size: 14px; }
 .filters button:focus-visible, .top > button:focus-visible, .field button:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: var(--mail-radius-button); }
 .group > p { margin: 0; padding: 10px 10px 4px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; font-weight: 600; }
-.option { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 5px 10px; border-radius: var(--mail-radius-inner); cursor: pointer; }
+.option { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-height: 48px; padding: 5px 10px; border-radius: var(--mail-radius-inner); cursor: pointer; }
 .option > svg { flex: none; width: 17px; height: 17px; color: var(--app-secondary-label); }
 .option[aria-selected="true"] { background: var(--app-accent-tint); }
-.main { display: grid; flex: 1; min-width: 0; }
-.main > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.main { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 8rem; min-width: 0; }
+.main > * { overflow-wrap: break-word; }
 .main b { font-size: 14px; line-height: 20px; font-weight: 550; }
 .main small { color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
 /* A searched word in a row. Weight as well as colour, so it does not rest on colour alone. */
 .mark { background: var(--app-accent-tint); color: inherit; font-weight: 650; }
-.when { display: flex; align-items: center; gap: 6px; color: var(--app-secondary-label); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.when { display: flex; margin-inline-start: auto; align-items: center; gap: 6px; color: var(--app-secondary-label); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .when svg { width: 14px; height: 14px; }
 .status { margin: 0; padding: 8px 10px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
 

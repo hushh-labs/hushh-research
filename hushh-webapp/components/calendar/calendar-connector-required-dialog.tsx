@@ -91,7 +91,7 @@ export function CalendarConnectorRequiredDialog({
               disabled={secondaryBusy}
               onClick={onSecondaryAction ?? onClose}
             >
-              {secondaryBusy ? "Working…" : secondaryLabel ?? "Not now"}
+              {secondaryBusy ? "Working" : secondaryLabel ?? "Not now"}
             </button>
           </div>
         </div>

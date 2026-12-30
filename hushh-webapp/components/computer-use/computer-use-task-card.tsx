@@ -102,10 +102,10 @@ function InlineBrowserThumbnail({
         ) : null}
       </div>
       <div className="min-w-0 flex-1">
-        <p className="truncate font-mono text-[11.5px] font-medium leading-tight text-foreground">
+        <p className="break-words font-mono text-[11.5px] font-medium leading-tight text-foreground">
           {domain ? `https://${domain}` : "Live browser session"}
         </p>
-        <p className="mt-0.5 truncate text-[11px] leading-tight text-muted-foreground">
+        <p className="mt-0.5 break-words text-[11px] leading-tight text-muted-foreground">
           {!interactiveReady && snapshot.code === "BROWSER_AGENT_HALTED"
             ? "Paused on current page. Click to inspect or resume."
             : "Click to expand live browser."}
@@ -391,11 +391,11 @@ export function ComputerUseTaskCard({
                 ? "That destination was blocked by your browser access boundary. Approve the site or start a fresh task."
                 : null;
   const message = state.verified === false && !state.pending ? "Couldn’t reach the browser. Check again to reconnect."
-    : !state.verified ? "Checking browser availability…"
+    : !state.verified ? "Checking browser availability"
     : snapshot?.credentialEntryActive ? "Signing in. One pauses while you sign in."
-    : snapshot?.code === "BROWSER_CREDENTIAL_SUBMITTED" ? "Sign-in submitted. Checking the website…"
+    : snapshot?.code === "BROWSER_CREDENTIAL_SUBMITTED" ? "Sign-in submitted. Checking the website"
     : snapshot?.code === "BROWSER_MODEL_RATE_LIMITED" ? "Your AI is busy. Try this task again later."
-    : snapshot?.code === "BROWSER_WAITING_FOR_WORKER" ? "Waiting for current background work to finish…"
+    : snapshot?.code === "BROWSER_WAITING_FOR_WORKER" ? "Waiting for current background work to finish"
     : snapshot?.code === "BROWSER_DOWNLOAD_READY" ? "Download ready to save."
     : agentStandby ? "Finished. The browser is open and ready for your next request."
     : snapshot?.phase === "needs_owner" && stopReasonCopy ? stopReasonCopy
@@ -405,7 +405,7 @@ export function ComputerUseTaskCard({
     : isTimedOut && stopReasonCopy ? stopReasonCopy
     : snapshot?.phase === "unavailable" && snapshot.capability === "ready"
       ? (snapshot.summary || stopReasonCopy || "This browser session stopped unexpectedly. Launch browser to start a fresh one.")
-    : snapshot ? PHASE_COPY[snapshot.phase] : "Checking browser availability…";
+    : snapshot ? PHASE_COPY[snapshot.phase] : "Checking browser availability";
 
   const control = useCallback((action: "takeover" | "halt" | "cancel"): void => {
     void controller.control(action).catch(() => {
@@ -646,11 +646,11 @@ export function ComputerUseTaskCard({
         aria-label="Browser task"
       >
         <span className="sr-only">{receiptText} </span>
-        <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-medium text-foreground">
+        <span className="inline-flex min-w-0 items-center gap-1.5 break-words font-medium text-foreground">
           <Globe className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="truncate">{verifiedDomain ?? "Browser"}</span>
+          <span className="break-words">{verifiedDomain ?? "Browser"}</span>
         </span>
-        <span className="truncate" role="status">{receiptText.replace(/^Browser task /i, "").replace(/\.$/, "")}</span>
+        <span className="break-words" role="status">{receiptText.replace(/^Browser task /i, "").replace(/\.$/, "")}</span>
       </section>
     );
   }
@@ -676,7 +676,7 @@ export function ComputerUseTaskCard({
         <div className="flex w-full min-w-0 items-center justify-between gap-2.5 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] bg-foreground/[0.025] px-3 py-2 text-xs">
           <div className="flex min-w-0 items-center gap-2">
             <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${activeDot}`} />
-            <span className="truncate font-medium text-foreground">
+            <span className="break-words font-medium text-foreground">
               {verifiedDomain ? `Browser · ${verifiedDomain}` : headerTitle}
             </span>
             <span className="hidden shrink-0 text-muted-foreground sm:inline" role="status">
@@ -767,7 +767,7 @@ export function ComputerUseTaskCard({
               {headerTitle}
             </span>
             {verifiedDomain ? (
-              <span className="min-w-0 truncate rounded-full bg-foreground/[0.045] px-2 py-0.5 font-mono text-[11px] leading-tight text-muted-foreground dark:bg-white/[0.06]">
+              <span className="min-w-0 break-words rounded-full bg-foreground/[0.045] px-2 py-0.5 font-mono text-[11px] leading-tight text-muted-foreground dark:bg-white/[0.06]">
                 {verifiedDomain}
               </span>
             ) : null}

@@ -1040,15 +1040,13 @@ describe("Puppy chats sidebar visual parity", () => {
     }
   });
 
-  it("clips overly long prompt titles cleanly at word boundaries without cutting mid-word", () => {
+  it("keeps the full prompt title without markdown markers", () => {
     const label = displayConversationLabel({
       ...conversations[0],
       title: "**Remember** that my cousin AaravZqx lives in Jaipur near Hawa Mahal Palace",
     });
-    expect(label).not.toContain("**");
-    expect(label.endsWith("…")).toBe(true);
-    expect(label.length).toBeLessThanOrEqual(52);
-    expect(label).not.toMatch(/Jaip…$/);
-    expect(label).toBe("Remember that my cousin AaravZqx lives in Jaipur…");
+    expect(label).toBe(
+      "Remember that my cousin AaravZqx lives in Jaipur near Hawa Mahal Palace",
+    );
   });
 });

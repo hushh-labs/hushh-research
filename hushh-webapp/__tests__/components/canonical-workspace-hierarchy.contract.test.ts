@@ -54,7 +54,7 @@ describe("canonical workspace hierarchy", () => {
       'className="ms-[var(--page-inline-gutter-standard)]"',
     );
     expect(finance).toContain("<TopShellTabs");
-    expect(finance).toContain('panelInset="none"');
+    expect(finance).toContain('panelInset="page"');
     expect(finance).not.toContain('style={{ "--one-gutter": "0px" }}');
   });
 

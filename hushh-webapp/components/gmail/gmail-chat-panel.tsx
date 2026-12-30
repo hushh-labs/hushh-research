@@ -145,7 +145,7 @@ export default function GmailChatPanel({
           {busy ? (
             <div className="flex justify-start">
               <div className="rounded-2xl bg-muted/60 px-3 py-2 text-sm text-muted-foreground">
-                Reading your inbox…
+                Reading your inbox
               </div>
             </div>
           ) : null}
@@ -182,7 +182,7 @@ export default function GmailChatPanel({
             }
           }}
           rows={1}
-          placeholder="Ask your inbox…"
+          placeholder="Ask your inbox"
           aria-label="Ask your inbox"
           className="min-h-11 flex-1 resize-none rounded-xl border border-[color:var(--app-card-border-standard)] bg-background/60 px-3 py-2 text-sm outline-none focus:border-foreground/40"
         />

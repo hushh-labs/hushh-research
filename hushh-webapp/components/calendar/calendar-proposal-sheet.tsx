@@ -175,13 +175,13 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
       key: person.key, label: person.label, state: "known" as const, busy: person.busy, events: person.events,
       hint: person.organizer ? "Organizer" : undefined, summary: busySummary(person.busy, zone, person.events),
     })),
-  ] : [{ key: "you", label: "You", state: "unknown", hint: reading ? "Checking…" : "Couldn’t be checked", busy: [], summary: reading ? "still being read" : "could not be read" }];
+  ] : [{ key: "you", label: "You", state: "unknown", hint: reading ? "Checking" : "Couldn’t be checked", busy: [], summary: reading ? "still being read" : "could not be read" }];
 
   // One line, in order of what matters most: a mistake, a read still in flight, then how the time suits people.
   let status: Status;
   if (late) status = { tone: "error", text: late };
   else if (problem) status = { tone: "error", text: problem };
-  else if (reading) status = { tone: "info", text: "Checking availability…" };
+  else if (reading) status = { tone: "info", text: "Checking availability" };
   else if (day.state === "failed") status = { tone: "error", text: "This day couldn’t be checked, so no time can be confirmed as free.", retry: true };
   else if (ready && !ready.you.complete) status = { tone: "error", text: "Some of your calendars couldn’t be checked, so this time can’t be confirmed as free." };
   else if (proposal) status = availabilityLine({ youBusy, busy: busyPeople.map(person => person.label), read });
@@ -247,7 +247,7 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
       <div><strong>{dayLabel(bounds.start, zone)}</strong>
         <span>{proposal && !problem ? compactRange(proposal, zone) : "Choose a time"}</span></div>
       <button type="submit" form={`${field}-form`} className={`${boardStyles.primary} ${styles.review}`} disabled={!canSend}>
-      {busy ? "Drafting…" : checking ? "Checking…" : "Review draft"}
+      {busy ? "Drafting" : checking ? "Checking" : "Review draft"}
     </button></div>}>
     <div className={boardStyles.form}>
       <form id={`${field}-form`} className={styles.proposal} onSubmit={submitted => { submitted.preventDefault(); void submit(); }}>
@@ -277,7 +277,7 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
                 {date < lastDay && <button type="button" disabled={busyNow} onClick={() => changeDay(shiftDate(date, 1))}>Check next day <ChevronRight size={14} aria-hidden /></button>}
               </div>
               : suggestions.state === "failed" ? <p className={boardStyles.hint}>Suggested times couldn’t be loaded.</p>
-                : loadingChips ? <p className={boardStyles.hint}>Finding free times…</p> : null}
+                : loadingChips ? <p className={boardStyles.hint}>Finding free times</p> : null}
           <div className={styles.when} role="group" aria-label="Proposed time">
             <strong>Proposed time</strong>
             <input type="date" aria-label="Start date" required min={today} max={lastDay} value={fields.date} disabled={busyNow} onChange={changed => changeDay(changed.target.value)} />
@@ -374,7 +374,7 @@ export function ProposeDaySheet({ event, organizer, zone, today, initial, loadDa
   let status: Status;
   if (late) status = { tone: "error", text: late };
   else if (problem) status = { tone: "error", text: problem };
-  else if (reading) status = { tone: "info", text: "Checking this day…" };
+  else if (reading) status = { tone: "info", text: "Checking this day" };
   else if (!ready) status = { tone: "error", text: "This day couldn’t be checked, so it can’t be confirmed as free.", retry: true };
   else if (!ready.you.complete) status = { tone: "error", text: "Some of your calendars couldn’t be checked, so this day can’t be confirmed as free.", retry: true };
   else if (youBusy) status = { tone: "error", text: "You already have something that day. Choose a day that is clear." };
@@ -398,7 +398,7 @@ export function ProposeDaySheet({ event, organizer, zone, today, initial, loadDa
   const words = (value: string) => dayLabel(Date.parse(`${value}T12:00:00Z`), "UTC", { weekday: "long", day: "numeric", month: "long" });
   return <Sheet title="Offer another day" onClose={onClose} busy={busyNow}
     footer={<button type="submit" form={`${field}-form`} className={`${boardStyles.primary} ${styles.review}`} disabled={!canSend}>
-      {busy ? "Drafting…" : checking ? "Checking…" : "Review draft"}
+      {busy ? "Drafting" : checking ? "Checking" : "Review draft"}
     </button>}>
     <form id={`${field}-form`} className={boardStyles.form} onSubmit={submitted => { submitted.preventDefault(); void submit(); }}>
       <div className={styles.eventHead}><strong>{event.title}</strong><span>{`${requested ? `${words(requested)} · ` : ""}All day · From ${organizer}`}</span></div>

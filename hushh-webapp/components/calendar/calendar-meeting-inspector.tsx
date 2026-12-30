@@ -255,7 +255,7 @@ export function CalendarMeetingInspector({
   const agenda = useMemo(() => {
     if (!briefOpen) return "";
     const text = /<[a-z][^>]*>/i.test(description) ? emailHtmlToText(description) : description;
-    return text.trim().slice(0, 180);
+    return text.trim();
   }, [briefOpen, description]);
   const [instances, setInstances] = useState<CalendarEventSummary[]>([]);
   const token = useRef(getIdToken);
@@ -339,7 +339,7 @@ export function CalendarMeetingInspector({
     mode !== "move" ? null
       : proposed.problem ? { tone: "error", text: proposed.problem }
         : past ? { tone: "error", text: "Choose a future time." }
-          : checking ? { tone: "plain", text: "Checking every connected calendar…" }
+          : checking ? { tone: "plain", text: "Checking every connected calendar" }
             : clashes.length ? { tone: "clash", text: <ul>{clashes.slice(0, 2).map((clash, index) => <li key={index}>Overlaps {clash.title}{clash.accountEmail ? ` · ${clash.accountEmail}` : ""}</li>)}{clashes.length > 2 ? <li>and {clashes.length - 2} more</li> : null}</ul> }
               : !source || !source.complete ? { tone: "plain", text: "Not every calendar could be checked for that day. Review checks them again before anything changes." }
                 : unchanged ? null : { tone: "clear", text: "Free on every connected calendar" };
@@ -531,7 +531,7 @@ export function CalendarMeetingInspector({
                       disabled={!taskActions || completingId === task.id}
                       onClick={() => void completeFollowup(task)}
                     >
-                      {completingId === task.id ? "Saving…" : "Mark done"}
+                      {completingId === task.id ? "Saving" : "Mark done"}
                     </button>
                   </li>
                 );

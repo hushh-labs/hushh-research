@@ -47,6 +47,7 @@ function Fixture() {
         <SurfaceStack compact>
           <MailPlaces
             value={workspace}
+            onPlace={setWorkspace}
             mail={<MailFrame place={workspace} onPlace={setWorkspace}>{mailList(workspace) ? statusPanel : null}</MailFrame>}
           >
             {statusPanel}

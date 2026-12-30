@@ -539,7 +539,7 @@ export function CircleDetail({ circleId }: CircleDetailProps) {
             className="h-4 w-4 animate-spin motion-reduce:animate-none"
             aria-hidden
           />
-          <span className={MUTED_TEXT}>Loading this circle…</span>
+          <span className={MUTED_TEXT}>Loading this circle</span>
         </div>
       ) : null}
 
@@ -615,7 +615,7 @@ export function CircleDetail({ circleId }: CircleDetailProps) {
                 ) : (
                   <div className="flex items-center gap-2">
                     <h2
-                      className="ui-text-section-title truncate"
+                      className="ui-text-section-title break-words"
                       data-testid="circle-name"
                     >
                       {overview.name}
@@ -728,7 +728,7 @@ export function CircleDetail({ circleId }: CircleDetailProps) {
                         imageUrl={member.photoUrl}
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="ui-text-row-label-emphasized truncate">
+                        <p className="ui-text-row-label-emphasized break-words">
                           {member.displayName}
                           {self ? " (you)" : ""}
                         </p>
@@ -785,7 +785,7 @@ export function CircleDetail({ circleId }: CircleDetailProps) {
                 disabled={busy === "more"}
                 onClick={() => void loadMoreMembers()}
               >
-                {busy === "more" ? "Loading…" : "Show more"}
+                {busy === "more" ? <span role="status">Loading</span> : "Show more"}
               </Button>
             ) : null}
           </div>

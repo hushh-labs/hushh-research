@@ -151,21 +151,21 @@ describe("Prepare packets switch row", () => {
     let finish!: (value: unknown) => void;
     state.collection.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
     render(<DriveCollectionPanel backgroundEnabled />);
-    await waitFor(() => expect(caption()).toBe("Checking preparation…"));
+    await waitFor(() => expect(caption()).toBe("Checking preparation"));
     expect(screen.queryByRole("switch", { name: "Prepare packets" })).toBeNull();
     await act(async () => finish({ ...status, enabled: true, state: "indexing" }));
     expect(await screen.findByRole("switch", { name: "Prepare packets" })).toHaveAttribute("aria-checked", "true");
     expect(caption()).toBe(ON.indexing);
   });
 
-  it("says Saving… while a change is in flight, then shows the saved state", async () => {
+  it("says Saving while a change is in flight, then shows the saved state", async () => {
     let finish!: (value: unknown) => void;
     state.setProcessing.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
     render(<DriveCollectionPanel backgroundEnabled />);
     const toggle = await screen.findByRole("switch", { name: "Prepare packets" });
     expect(caption()).toBe(OFF);
     fireEvent.click(toggle);
-    await waitFor(() => expect(caption()).toBe("Saving…"));
+    await waitFor(() => expect(caption()).toBe("Saving"));
     expect(toggle).toBeDisabled();
     await act(async () => finish({ ...status, enabled: true, state: "indexing", revision: 1 }));
     expect(toggle).toHaveAttribute("aria-checked", "true");

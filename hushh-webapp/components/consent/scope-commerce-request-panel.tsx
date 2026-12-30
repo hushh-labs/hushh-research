@@ -52,7 +52,7 @@ export function ScopeCommerceRequestPanel({ requestId }: { requestId: string }) 
     {focused ? <Link className="inline-flex min-h-11 items-center text-sm text-muted-foreground underline" href={listHref}>See all sharing</Link> : null}
     <SectionCard title={!ended && activeAccess ? request?.role === "owner" ? "You’re sharing" : "Shared with you" : "Sharing details"} action={<ConsentAgentIcon aria-hidden="true" className="h-7 w-7" />} className="consent-presentation-surface">
     <div className="space-y-4" data-consent-presentation="commerce-review" data-one-type-scale="16-14-12">
-      {!request && !message ? <p data-consent-role="status" data-one-type-role="caption" role="status" className="text-one-caption">Loading sharing details…</p> : null}
+      {!request && !message ? <p data-consent-role="status" data-one-type-role="caption" role="status" className="text-one-caption">Loading sharing details</p> : null}
       {message ? <p data-consent-role="status" data-one-type-role="caption" role="status" className="text-one-caption">{message}</p> : null}
       {request ? <>
         <dl data-consent-facts className="grid gap-3 text-sm sm:grid-cols-2">

@@ -226,7 +226,7 @@ export function usePrivatePlaidConnectorModel({
 
   const connect = async () => {
     await runGuarded("connect", async (resolvedAccess, stillCurrent) => {
-      setMessage("Opening Plaid bank link…");
+      setMessage("Opening Plaid bank link");
       try {
         const result = await connectVaultPlaid({
           userId: resolvedAccess.userId,
@@ -274,7 +274,7 @@ export function usePrivatePlaidConnectorModel({
 
   const refreshLive = async () => {
     await runGuarded("refresh", async (resolvedAccess, stillCurrent) => {
-      setMessage("Refreshing bank balances…");
+      setMessage("Refreshing bank balances");
       try {
         const outcome = await refreshVaultConnections({
           userId: resolvedAccess.userId,
@@ -329,7 +329,7 @@ export function usePrivatePlaidConnectorModel({
     const itemId = confirmItemId;
     if (!itemId) return;
     await runGuarded("disconnect", async (resolvedAccess, stillCurrent) => {
-      setMessage("Disconnecting bank…");
+      setMessage("Disconnecting bank");
       try {
         const removed = await disconnectVaultPlaid({
           userId: resolvedAccess.userId,
@@ -370,7 +370,7 @@ export function usePrivatePlaidConnectorModel({
     : financial.error
       ? "Could not check bank connections."
       : financial.loading
-        ? "Checking bank connections…"
+        ? "Checking bank connections"
         : needsRelinkCount > 0
           ? `${banks.length} linked · Reconnect needed`
           : banks.length > 0
@@ -382,11 +382,11 @@ export function usePrivatePlaidConnectorModel({
     status: statusLabel,
     message:
       busyAction === "connect"
-        ? "Connecting bank…"
+        ? "Connecting bank"
         : busyAction === "refresh"
-          ? "Refreshing live bank data…"
+          ? "Refreshing live bank data"
           : busyAction === "disconnect"
-            ? "Disconnecting bank…"
+            ? "Disconnecting bank"
             : message,
     banks: banks.map((bank) => ({
       key: bank.key,
@@ -497,7 +497,6 @@ export function PrivatePlaidConnectorGroup({
                 statusLabel
               )
             }
-            textOverflow={showAccessDetails ? undefined : "truncate"}
             onClick={onSelectConnector}
             chevron
           />
@@ -523,7 +522,6 @@ export function PrivatePlaidConnectorGroup({
               statusLabel
             )
           }
-          textOverflow={showAccessDetails ? undefined : "truncate"}
           trailing={
             <div className="flex flex-wrap items-center gap-2">
               {banks.length > 0 ? (
@@ -535,7 +533,7 @@ export function PrivatePlaidConnectorGroup({
                   disabled={!access || busy || loading}
                   onClick={() => void refreshLive()}
                 >
-                  {busyAction === "refresh" ? "Refreshing…" : "Refresh live"}
+                  {busyAction === "refresh" ? "Refreshing" : "Refresh live"}
                 </Button>
               ) : null}
               <Button
@@ -547,7 +545,7 @@ export function PrivatePlaidConnectorGroup({
                 onClick={() => void connect()}
               >
                 {busyAction === "connect"
-                  ? "Connecting…"
+                  ? "Connecting"
                   : banks.length > 0
                     ? "Add bank"
                     : "Connect"}
@@ -697,7 +695,7 @@ export function PrivatePlaidConnectorDetail({
               onClick={() => void connect()}
             >
               {busyAction === "connect"
-                ? "Connecting…"
+                ? "Connecting"
                 : banks.length > 0
                   ? "Add bank"
                   : "Connect Plaid"}
@@ -711,7 +709,7 @@ export function PrivatePlaidConnectorDetail({
                 disabled={!access || busy || loading}
                 onClick={() => void refreshLive()}
               >
-                {busyAction === "refresh" ? "Refreshing…" : "Refresh live"}
+                {busyAction === "refresh" ? "Refreshing" : "Refresh live"}
               </Button>
             ) : null}
           </div>

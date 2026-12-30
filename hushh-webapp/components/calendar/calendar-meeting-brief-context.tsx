@@ -51,7 +51,7 @@ export function CalendarMeetingBriefContext({
       <CalendarMeetingFiles key={key} kind="brief" userId={userId} account={account} event={source}
         date={date} zone={zone} getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken}
         onFiles={files => setReady(files.notes === "available" ? key : "")} />
-      {notes.workspace?.original?.text ? <p>Notes · {notes.workspace.original.text.slice(0, 400)}</p> : null}
+      {notes.workspace?.original?.text ? <p>Notes · {notes.workspace.original.text}</p> : null}
     </> : null}
     {mail.length ? <div><strong>Related mail</strong>
       {mail.map((item, index) => <p key={index}>{item.subject} · {item.sender}</p>)}

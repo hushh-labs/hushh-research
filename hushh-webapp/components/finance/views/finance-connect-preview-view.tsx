@@ -262,7 +262,7 @@ function SectionHeader({
         <span className={cn("grid h-[26px] w-[26px] shrink-0 place-items-center rounded-lg", toneClass)}>
           <Icon className="h-3.5 w-3.5" />
         </span>
-        <span className="min-w-0 truncate">{title}</span>
+        <span className="min-w-0 break-words">{title}</span>
       </div>
       {action}
     </div>
@@ -285,7 +285,7 @@ function AdvisorRow({
       <AdvisorAvatar profile={profile} />
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-one-heading font-semibold leading-tight text-[color:var(--one-fg)]">
+          <span className="min-w-0 break-words text-one-heading font-semibold leading-tight text-[color:var(--one-fg)]">
             {profile.name}
           </span>
           <span className="shrink-0 text-[12px] font-medium text-[color:var(--one-fg3)]">
@@ -293,11 +293,11 @@ function AdvisorRow({
           </span>
           <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[color:var(--one-up)]" />
         </span>
-        <span className="mt-0.5 block truncate text-[12px] text-[color:var(--one-fg2)]">
+        <span className="mt-0.5 block break-words text-[12px] text-[color:var(--one-fg2)]">
           {profile.role} - {profile.firm}
         </span>
-        <span className="mt-0.5 flex min-w-0 items-center gap-1 truncate text-[12px] text-[color:var(--one-fg3)]">
-          <span className="truncate">{profile.summary} - {profile.fee}</span>
+        <span className="mt-0.5 flex min-w-0 items-center gap-1 break-words text-[12px] text-[color:var(--one-fg3)]">
+          <span className="min-w-0">{profile.summary} - <span className="whitespace-nowrap">{profile.fee}</span></span>
           <Star className="h-3 w-3 shrink-0 fill-[color:var(--one-orange)] text-[color:var(--one-orange)]" />
           <span className="shrink-0">{profile.rating}</span>
         </span>
@@ -343,7 +343,7 @@ function KaiSheet({
         </span>
         <span className="min-w-0 flex-1">
           <b className="block text-one-title font-semibold text-[color:var(--one-fg)]">One</b>
-          <span className="block truncate text-[12px] text-[color:var(--one-fg3)]">Personal intelligence - works only for you</span>
+          <span className="block text-[12px] text-[color:var(--one-fg3)]">Works only for you</span>
         </span>
         <button
           type="button"
@@ -392,7 +392,7 @@ function KaiSheet({
           <input
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            placeholder="Message One..."
+            placeholder="Message One"
             className="w-full bg-transparent text-[14px] text-[color:var(--one-fg)] outline-none placeholder:text-[color:var(--one-fg3)]"
           />
         </div>
@@ -423,7 +423,7 @@ function NotificationsSheet({
       <header className="flex items-center gap-[11px] border-b border-[color:var(--one-line)] px-[18px] pb-3 pt-3">
         <span className="min-w-0 flex-1">
           <b className="block text-one-title font-semibold text-[color:var(--one-fg)]">Notifications</b>
-          <span className="block truncate text-[12px] text-[color:var(--one-fg3)]">Signals and receipts</span>
+          <span className="block text-[12px] text-[color:var(--one-fg3)]">Signals and receipts</span>
         </span>
         <button
           type="button"
@@ -482,8 +482,8 @@ function AdvisorDetailSheet({
       <header className="flex items-center gap-[11px] border-b border-[color:var(--one-line)] px-[18px] pb-3 pt-3">
         <AdvisorAvatar profile={profile} />
         <span className="min-w-0 flex-1">
-          <b className="block truncate text-one-title font-semibold text-[color:var(--one-fg)]">{profile.name}</b>
-          <span className="block truncate text-[12px] text-[color:var(--one-fg3)]">
+          <b className="block break-words text-one-title font-semibold text-[color:var(--one-fg)]">{profile.name}</b>
+          <span className="block break-words text-[12px] text-[color:var(--one-fg3)]">
             {profile.role} - {profile.firm}
           </span>
         </span>
@@ -544,7 +544,7 @@ function AdvisorDetailSheet({
         </h3>
         <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-[color:var(--one-up-t)] px-3 py-2.5 text-one-label font-medium text-[color:var(--one-fg)]">
           <ShieldCheck className="h-4 w-4 shrink-0 text-[color:var(--one-up)]" />
-          <span className="min-w-0 flex-1 truncate">{profile.registration}</span>
+          <span className="min-w-0 flex-1 break-words">{profile.registration}</span>
           <span className="shrink-0 font-mono text-one-caption uppercase tracking-[0.06em] text-[color:var(--one-up)]">
             Verified
           </span>
@@ -731,10 +731,10 @@ export function KaiConnectPreviewView() {
               <div className="flex items-center gap-3">
                 <AdvisorAvatar profile={CONNECT_PICK} className="h-[54px] w-[54px] text-one-title" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-one-heading font-semibold text-[color:var(--one-fg)]">
+                  <span className="block break-words text-one-heading font-semibold text-[color:var(--one-fg)]">
                     {CONNECT_PICK.name} <small className="font-medium text-[color:var(--one-fg3)]">{CONNECT_PICK.credential}</small>
                   </span>
-                  <span className="block truncate text-[12px] text-[color:var(--one-fg2)]">
+                  <span className="block break-words text-[12px] text-[color:var(--one-fg2)]">
                     {CONNECT_PICK.role} - {CONNECT_PICK.firm}
                   </span>
                 </span>

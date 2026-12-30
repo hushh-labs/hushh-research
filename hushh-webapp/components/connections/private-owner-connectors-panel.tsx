@@ -130,7 +130,6 @@ export function PrivateOwnerConnectorsPanel(props: {
                   testId={entry.connector === "gmail" ? `private-gmail-account-${account.accountId}` : `private-${entry.connector}-account-${account.accountId}`}
                   title={account.email || "Google account"}
                   description={accountStatus}
-                  textOverflow="truncate"
                   trailing={
                     account.custody === "hub" ? (
                       <Button
@@ -140,7 +139,7 @@ export function PrivateOwnerConnectorsPanel(props: {
                         disabled={disabled}
                         onClick={() => void google.run(entry.connector, false)}
                       >
-                        {google.busy === entry.connector ? "Working…" : "Reconnect"}
+                        {google.busy === entry.connector ? "Working" : "Reconnect"}
                       </Button>
                     ) : account.status === "needs_reauth" ? (
                       <Button
@@ -150,7 +149,7 @@ export function PrivateOwnerConnectorsPanel(props: {
                         disabled={disabled}
                         onClick={() => void (google.reconnectConnectorAccount ? google.reconnectConnectorAccount(entry.connector, account) : google.reconnectMailAccount(account))}
                       >
-                        {accountBusy ? "Working…" : "Reconnect"}
+                        {accountBusy ? "Working" : "Reconnect"}
                       </Button>
                     ) : (
                       <Button
@@ -161,7 +160,7 @@ export function PrivateOwnerConnectorsPanel(props: {
                         aria-label={`Disconnect ${account.email || `${entry.label} account`}`}
                         onClick={() => google.requestDisconnect(entry.connector, account)}
                       >
-                        {accountBusy ? "Working…" : "Disconnect"}
+                        {accountBusy ? "Working" : "Disconnect"}
                       </Button>
                     )
                   }
@@ -183,7 +182,7 @@ export function PrivateOwnerConnectorsPanel(props: {
               disabled={disabled}
               onClick={() => void (google.addConnectorAccount ? google.addConnectorAccount(entry.connector) : google.addMailAccount())}
             >
-              {google.busy === entry.connector ? "Working…" : "Add another account"}
+              {google.busy === entry.connector ? "Working" : "Add another account"}
             </Button>
           ) : null}
           {entry.allowChanges && !allowChangesInPermissions ? (
@@ -201,7 +200,7 @@ export function PrivateOwnerConnectorsPanel(props: {
               disabled={disabled}
               onClick={() => void google.run(entry.connector, false)}
             >
-              {google.busy === entry.connector ? "Working…" : entry.status === RECONNECT_NEEDED ? "Reconnect" : "Connect"}
+              {google.busy === entry.connector ? "Working" : entry.status === RECONNECT_NEEDED ? "Reconnect" : "Connect"}
             </Button>
           ) : null}
           {showGoogleAccounts ? null : googleRefresh}
@@ -228,7 +227,7 @@ export function PrivateOwnerConnectorsPanel(props: {
       </section>
     ) : null;
     const stripeSummaryDescription = stripe.checking && stripe.status === "unchecked"
-      ? "Checking connection…"
+      ? "Checking connection"
       : stripe.status === "verified"
         ? "Verified · Account and balance tools ready"
         : stripe.status === "connected"
@@ -250,13 +249,13 @@ export function PrivateOwnerConnectorsPanel(props: {
               <ArrowLeftIcon className="size-[22px]" aria-hidden="true" />
             </ShellActionSurface>
           ) : null}
-          <h2 className="flex min-w-0 flex-1 items-center gap-2 truncate text-lg font-semibold">
+          <h2 className="flex min-w-0 flex-1 items-center gap-2 break-words text-lg font-semibold">
             {entry ? (
               <ConnectorVectorGlyph id={entry.connector} variant="profile" className="!size-5 shrink-0" />
             ) : selected === "plaid" || selected === "stripe" ? (
               <ConnectorVectorGlyph id={selected} variant="profile" className="!size-5 shrink-0" />
             ) : null}
-            <span className="truncate">
+            <span className="break-words">
               {entry ? entry.label : selected === "plaid" ? "Plaid" : selected === "stripe" ? "Stripe" : "Connectors"}
             </span>
           </h2>
@@ -291,7 +290,6 @@ export function PrivateOwnerConnectorsPanel(props: {
                     stripeSummaryDescription
                   )
                 }
-                textOverflow={props.showAccessDetails ? undefined : "truncate"}
                 onClick={() => select("stripe")}
                 chevron
               />
@@ -318,7 +316,7 @@ export function PrivateOwnerConnectorsPanel(props: {
           status: accountStatus,
           primaryAction: account.custody === "hub"
             ? {
-                label: google.busy === entry.connector ? "Working…" : "Reconnect",
+                label: google.busy === entry.connector ? "Working" : "Reconnect",
                 disabled,
                 run: () => {
                   void google.run(entry.connector, false);
@@ -326,7 +324,7 @@ export function PrivateOwnerConnectorsPanel(props: {
               }
             : account.status === "needs_reauth"
             ? {
-                label: accountBusy ? "Working…" : "Reconnect",
+                label: accountBusy ? "Working" : "Reconnect",
                 disabled,
                 run: () => {
                   void (google.reconnectConnectorAccount
@@ -335,7 +333,7 @@ export function PrivateOwnerConnectorsPanel(props: {
                 },
               }
             : {
-                label: accountBusy ? "Working…" : "Disconnect",
+                label: accountBusy ? "Working" : "Disconnect",
                 disabled,
                 destructive: true,
                 run: () => google.requestDisconnect(entry.connector, account),
@@ -353,11 +351,11 @@ export function PrivateOwnerConnectorsPanel(props: {
         ...(google.retrySignIn ? [{ label: "Try again", disabled, run: google.retrySignIn }] : []),
         ...(entry.canAddAccount ? [{ label: "Add another account", disabled, run: () => { void (google.addConnectorAccount ? google.addConnectorAccount(entry.connector) : google.addMailAccount()); } }] : []),
         ...(entry.allowChanges ? [{ label: "Allow changes", disabled, run: () => { void google.run(entry.connector, false); } }] : []),
-        ...(!entry.connected && entry.canConnect ? [{ label: google.busy === entry.connector ? "Working…" : entry.status === RECONNECT_NEEDED ? "Reconnect" : "Connect", disabled,
+        ...(!entry.connected && entry.canConnect ? [{ label: google.busy === entry.connector ? "Working" : entry.status === RECONNECT_NEEDED ? "Reconnect" : "Connect", disabled,
           run: () => { void google.run(entry.connector, false); } }] : []),
         { label: "Refresh", disabled: disabled || refreshingGoogle, run: triggerGoogleRefresh },
       ] } : selected === "plaid" ? plaid.detailPresentation
-      : selected === "stripe" ? { kind: "private-stripe", status: stripe.checking ? "Checking Stripe tools and Sandbox account…" : STRIPE_CONNECTION_STATUS[stripe.status],
+      : selected === "stripe" ? { kind: "private-stripe", status: stripe.checking ? "Checking Stripe tools and Sandbox account" : STRIPE_CONNECTION_STATUS[stripe.status],
       purpose: "Use Payments and earnings to fund purchases and receive earnings. Stripe tool sign-in is optional for sharing.", message: "", busy: stripe.busy || stripe.checking,
       notes: ["Enable MCP access in your Stripe Sandbox, then sign in and select that Sandbox.",
         ...(stripe.status !== "verified" ? ["Stripe account and balance tools still need verification."] : []),

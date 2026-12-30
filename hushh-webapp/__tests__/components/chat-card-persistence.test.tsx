@@ -195,10 +195,16 @@ async function ask(text: string, reply: string | RegExp) {
   await quiet();
 }
 const tap = (button: HTMLElement) => act(async () => { fireEvent.click(button); });
+const DELETE_OR_MENU = '[data-testid="agent-message-open-actions"], button[aria-label="Delete exchange"]';
+/** The newest reply shows its Delete; every other message keeps it in its own menu. */
 const deleteMessage = async (say: string) => {
   let row: HTMLElement | null = screen.getByText(say);
-  while (row && !within(row).queryAllByRole("button", { name: "Delete exchange" }).length) row = row.parentElement;
-  await tap(within(row!).getAllByRole("button", { name: "Delete exchange" })[0]!);
+  while (row && !row.querySelector(DELETE_OR_MENU)) row = row.parentElement;
+  const button = row!.querySelector<HTMLElement>(DELETE_OR_MENU)!;
+  await tap(button);
+  if (button.dataset.testid === "agent-message-open-actions") {
+    await tap(within(await screen.findByTestId("one-message-long-press-sheet")).getByRole("button", { name: /^Delete/ }));
+  }
   const dialog = await screen.findByRole("alertdialog");
   await tap(within(dialog).getByRole("button", { name: /^(Delete exchange|Remove from view)$/ }));
 };

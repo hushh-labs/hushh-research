@@ -100,7 +100,7 @@ export default function OAuthAuthorizePage() {
   if (loading) {
     return (
       <main className="mx-auto flex min-h-dvh max-w-[560px] items-start justify-center px-6 pt-[18vh]">
-        Checking sign-in…
+        Checking sign-in
       </main>
     );
   }
@@ -135,7 +135,7 @@ export default function OAuthAuthorizePage() {
             </Button>
           </div>
         ) : null}
-        {user && !currentReview && !error ? <p role="status">Checking connection details…</p> : null}
+        {user && !currentReview && !error ? <p role="status">Checking connection details</p> : null}
         {currentReview ? (
           <dl className="space-y-2 break-all text-sm">
             <dt className="font-medium">Requesting application</dt>
@@ -164,7 +164,7 @@ export default function OAuthAuthorizePage() {
             onClick={() => complete("approve")}
             disabled={!user || !requestRef || !currentReview || submitting !== null}
           >
-            {submitting === "approve" ? "Authorizing…" : "Authorize"}
+            {submitting === "approve" ? "Authorizing" : "Authorize"}
           </Button>
         </div>
       </section>

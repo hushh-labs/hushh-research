@@ -82,19 +82,17 @@
 
 .titleRow {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
 }
 
 .title {
-  flex-shrink: 0;
-  max-width: 50%;
+  flex: 0 1 auto;
   margin: 0;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
   font-family: var(--font-app-display);
   font-size: 19px;
   font-weight: 700;
@@ -185,6 +183,11 @@
   }
 }
 
+/* While the pages move they own the pill. A transition would chase them. */
+.tabIndicator[data-pager-owned] {
+  transition: none;
+}
+
 .tabTrigger {
   --app-side-pane-row-title-size: 13px;
   --app-side-pane-row-title-weight: 500;
@@ -247,11 +250,19 @@
   flex: none;
 }
 
-.scroll {
-  min-height: 0;
-  min-width: 0;
+/* Each tab keeps its own scroll place, so its page is exactly this box. */
+.pager {
   flex: 1;
+  min-width: 0;
+  min-height: 0;
+  container-type: size;
+}
+
+.scroll {
+  height: 100cqh;
+  min-width: 0;
   overflow-y: auto;
+  touch-action: pan-y;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
@@ -370,10 +381,6 @@
 :global(html.kb-open) .content:has([data-todo-editor-pane]) .hero,
 :global(html.kb-open) .content:has([data-todo-editor-pane]) .modelControl,
 :global(html.kb-open) .content:has([data-todo-editor-pane]) .tabRail {
-  display: none;
-}
-
-.todoTab[data-state="inactive"] {
   display: none;
 }
 

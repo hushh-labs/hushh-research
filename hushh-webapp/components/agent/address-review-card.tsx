@@ -41,7 +41,7 @@ export function AddressReviewCard({ review, conversationId, vaultKey, isCurrent,
     active.current = controller;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
     const current = () => !signal.aborted && isCurrent() && review.expires * 1000 > Date.now();
-    setStatus("Checking address…");
+    setStatus("Checking address");
     try {
       const headers = await oneChatKeyHeaders(vaultKey);
       const response = await ApiService.ownerPodRequest(

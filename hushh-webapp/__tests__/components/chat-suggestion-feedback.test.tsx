@@ -45,11 +45,11 @@ it("keeps unavailable voice quiet until mic tap and clears the notice when typin
   const view = render(workspace());
   const mic = await screen.findByRole("button", { name: "Start voice mode" });
   const dock = within(mic.closest<HTMLElement>("[data-agent-bar-shell]")!);
-  expect(dock.queryByText("Checking voice connection…")).toBeNull();
+  expect(dock.queryByText("Checking voice connection")).toBeNull();
   expect(dock.queryByRole("button", { name: "Hosting" })).toBeNull();
   expect(mic).toBeEnabled();
   fireEvent.click(mic);
-  expect(dock.getByText("Checking voice connection…")).toBeVisible();
+  expect(dock.getByText("Checking voice connection")).toBeVisible();
   status.mockReturnValue({ status: "resolved", deploymentTarget: "user_azure", microphoneOwner: "none",
     serverStatus: "disabled", liveEnabled: false, model: null, location: null, wsPath: "" });
   view.rerender(workspace());
@@ -143,13 +143,13 @@ it("explains unavailable voice before tap, live-updates when readiness resolves,
   const mic = await screen.findByRole("button", { name: "Start voice mode" });
   const dock = within(mic.closest<HTMLElement>("[data-agent-bar-shell]")!);
 
-  expect(mic).toHaveAttribute("aria-description", "Checking voice connection…");
-  expect(mic).toHaveAttribute("title", "Checking voice connection…");
+  expect(mic).toHaveAttribute("aria-description", "Checking voice connection");
+  expect(mic).toHaveAttribute("title", "Checking voice connection");
   expect(dock.queryByTestId("agent-chat-voice-unavailable-inline")).toBeNull();
 
   fireEvent.click(mic);
   expect(dock.getByTestId("agent-chat-voice-unavailable-inline")).toHaveTextContent(
-    "Checking voice connection…",
+    "Checking voice connection",
   );
 
   // When readiness resolves while the inline notice is open, it updates immediately without a second tap.
@@ -307,7 +307,7 @@ it("marks starter suggestions busy during secret checks and notifies on voice in
 
   fireEvent.click(first!);
   expect(group).toHaveAttribute("aria-busy", "true");
-  expect(group).toHaveAccessibleDescription("Sending your suggestion…");
+  expect(group).toHaveAccessibleDescription("Sending your suggestion");
 
   act(() => useAgentVoiceState.getState().setStatus("listening"));
   await act(async () => { finish(); });

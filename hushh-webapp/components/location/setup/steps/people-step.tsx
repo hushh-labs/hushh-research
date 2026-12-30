@@ -112,7 +112,7 @@ export function PeopleStep({
                     imageUrl={person.photoUrl ?? null}
                     size={36}
                   />
-                  <MediumRowLabel as="span" className="min-w-0 flex-1 truncate">
+                  <MediumRowLabel as="span" className="min-w-0 flex-1 break-words">
                     {person.displayName}
                   </MediumRowLabel>
                   <StatusPill

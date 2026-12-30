@@ -172,12 +172,12 @@ export function ContactRow({
       <ContactAvatar personRef={personRef} userId={userId} label={label} photoUrl={photoUrl} verified={verified} fromContacts={fromContacts} />
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-start gap-1.5">
-          <span data-location-type-role="row-title" className="min-w-0 truncate text-[17px] font-normal leading-[22px] text-[color:var(--app-label)]">
+          <span data-location-type-role="row-title" className="min-w-0 break-words text-[17px] font-normal leading-[22px] text-[color:var(--app-label)]">
             {label}
           </span>
         </span>
         {subtitle ? (
-          <span data-location-type-role="row-description" className="mt-0.5 block truncate text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+          <span data-location-type-role="row-description" className="mt-0.5 block break-words text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
             {subtitle}
           </span>
         ) : null}

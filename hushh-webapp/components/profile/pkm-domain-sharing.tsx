@@ -83,7 +83,7 @@ export function PkmDomainSharing({ userId, title, manifest, pendingKey, onChange
       {canToggleBundle ? <SettingsRow title={`${title} bundle`} description={available ? "Available to request · Ask first" : sections.some(section => section.enabled) ? "Some sections are private" : "Private"}
         className="min-w-0 [--settings-row-stack-indent:0px]" trailingInteractive stackTrailingOnMobile trailing={<Switch checked={available} disabled={Boolean(pendingKey)}
           aria-label={`Make ${title} bundle available to request`} onCheckedChange={enabled => void onChange({ domain: manifest.domain, manifest, scopeHandles: handles, enabled })} />} /> : null}
-      {checking ? <SettingsRow title="Checking bundle price…" /> : showWholeBundlePrice && whole ? <SettingsRow title="Whole bundle price" description="Applies only when someone requests the whole bundle. Section prices stay separate."
+      {checking ? <SettingsRow title="Checking bundle price" /> : showWholeBundlePrice && whole ? <SettingsRow title="Whole bundle price" description="Applies only when someone requests the whole bundle. Section prices stay separate."
         className="min-w-0 [--settings-row-stack-indent:0px]" trailingInteractive stackTrailingOnMobile trailing={<ScopeTariffEditor key={`${userId}:${manifest.manifest_version}:${whole.scopeHandle}`} scopeHandle={whole.scopeHandle}
           machineScope={whole.machineScope} label={`${title} bundle`} showSavedPrice reviewRequest={proposal} onPaymentsNavigate={onPaymentsNavigate} />} /> : null}
       {sections.map(section => {

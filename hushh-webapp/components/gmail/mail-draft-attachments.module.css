@@ -15,7 +15,7 @@
 .icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--mail-radius-inner); background: var(--app-accent-tint); color: var(--app-accent); }
 .icon img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .text { display: grid; flex: 1 1 auto; gap: 1px; min-width: 0; }
-.name { overflow: hidden; color: var(--app-label); font-size: var(--one-type-heading-size); line-height: 20px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.name { color: var(--app-label); font-size: var(--one-type-heading-size); line-height: 20px; font-weight: 600; overflow-wrap: break-word; }
 .meta { color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }
 .progress {
   display: block; height: 3px; margin-top: 3px; overflow: hidden; border-radius: var(--mail-radius-button, var(--app-radius-pill)); background: var(--app-card-border-standard);

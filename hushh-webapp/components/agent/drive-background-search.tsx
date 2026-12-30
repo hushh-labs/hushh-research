@@ -98,7 +98,7 @@ function ContinueUnlocked({ query, getToken }: OwnerProps & { query: string }) {
   return <div className="space-y-2">
     <HelperText>Matches keep loading after you leave. Stop anytime.</HelperText>
     <Button type="button" variant="muted" size="compact" disabled={phase !== "idle"} onClick={() => void start()}>
-      {phase === "starting" ? "Starting search…" : phase === "started" ? "Search started" : "Continue in background"}
+      {phase === "starting" ? "Starting search" : phase === "started" ? "Search started" : "Continue in background"}
     </Button>
     <HelperText ref={target} role="status" tabIndex={-1}>{notice}</HelperText>
   </div>;
@@ -257,15 +257,15 @@ function RecentSearches({ ownerId, getToken, onUseInChat, sharingOnly = false, s
           aria-label={`${title}. ${summary}. View details`}
           onClick={event => { selectedSharingRow.current = event.currentTarget; selectedSidebar.current = event.currentTarget.closest("[data-agent-history-sidebar]"); setSelectedShareId(share.shareId); }}>
           <ConnectorBrandMark brand="drive" />
-          <span className="min-w-0 flex-1"><span data-agent-history-row-title className="block truncate text-[13px] font-medium leading-5">{title}</span>
-            <span data-agent-history-row-description className="block truncate text-[12px] leading-4 text-[color:var(--one-chat-meta)]">{summary}</span></span>
+          <span className="min-w-0 flex-1"><span data-agent-history-row-title className="block break-words text-[13px] font-medium leading-5">{title}</span>
+            <span data-agent-history-row-description className="block break-words text-[12px] leading-4 text-[color:var(--one-chat-meta)]">{summary}</span></span>
           {active ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent animate-pulse motion-reduce:animate-none" /> : null}
           <ChevronRight className="size-4 shrink-0 text-[color:var(--one-chat-meta)]" aria-hidden="true" />
         </button></div>;
       })}</div>
       {ordered.length > 3 ? <button type="button" className="min-h-11 px-3 text-[12px] font-medium text-[color:var(--one-chat-meta)] hover:text-foreground"
         onClick={() => setShowAllShares(value => !value)}>{showAllShares ? "Show fewer updates" : `Show all ${ordered.length} updates`}</button> : null}
-      {page && !detached.length && !bulkError ? <HelperText role="status">{bulkLoading ? "Loading Drive sharing…" : "Nothing to review."}</HelperText> : null}
+      {page && !detached.length && !bulkError ? <HelperText role="status">{bulkLoading ? "Loading Drive sharing" : "Nothing to review."}</HelperText> : null}
     </section>;
     if (page) return <NativeFeaturePage pane side="left" open={page.open} title="Drive sharing" owner={ownerId} layer="chat-drive-review"
       context={JSON.stringify([snapshotVaultSessionEpoch(), selected?.shareId ?? "activity"])} onReady={page.onReady}
@@ -427,7 +427,7 @@ export function DriveBackgroundSearchCard({ initial, getToken, onUseInChat }: Ow
     <div className="flex flex-wrap items-center justify-between gap-2">
       <HelperText ref={target} role="status" tabIndex={-1}>{!stoppedReceipt.current && notice ? notice : `${label} · ${matched.toLocaleString()} found`}</HelperText>
       <div className="flex items-center gap-2"><HelperText>{elapsed < 60 ? `${elapsed}s` : `${Math.floor(elapsed / 60)}m ${elapsed % 60}s`} elapsed · Expires in {expiresIn}</HelperText>
-        {(canCancel || stopping) ? <Button type="button" variant="muted" size="compact" disabled={stopping} onClick={() => void stop()}>{stopping ? "Stopping…" : "Stop"}</Button> : null}
+        {(canCancel || stopping) ? <Button type="button" variant="muted" size="compact" disabled={stopping} onClick={() => void stop()}>{stopping ? "Stopping" : "Stop"}</Button> : null}
       </div>
     </div>
     {stoppedReceipt.current && notice ? <HelperText>{notice}</HelperText> : null}
@@ -579,14 +579,14 @@ function DriveBulkShareReview({ searchJobId, getToken, initial = null, clientReq
     }
   };
 
-  if (loading && !view && !error) return <HelperText>Checking sharing…</HelperText>;
+  if (loading && !view && !error) return <HelperText>Checking sharing</HelperText>;
   if (error) return <Card preset="compact" effect="fill" className="p-4"><div className="flex items-start justify-between gap-3">
     <div className="space-y-2"><HelperText ref={target} role="status" tabIndex={-1}>{error}</HelperText>
       <Button type="button" variant="muted" size="compact" onClick={() => void load()}>Try again</Button></div>
     {onDismiss ? <DriveSharingClose onClick={onDismiss} /> : null}
   </div></Card>;
   if (!view) return <Button type="button" variant="muted" size="compact" disabled={!!action}
-    onClick={() => void mutate("preparing")}>{action === "preparing" ? "Preparing review…" : "Review sharing"}</Button>;
+    onClick={() => void mutate("preparing")}>{action === "preparing" ? "Preparing review" : "Review sharing"}</Button>;
 
   const { counts } = view;
   const complete = !BULK_ACTIVE.has(view.status) && view.status !== "review_ready";
@@ -628,7 +628,7 @@ function DriveBulkShareReview({ searchJobId, getToken, initial = null, clientReq
       {view.excluded.length ? <div><HelperText>Not included</HelperText><ul className="text-sm">{view.excluded.map((person, index) =>
         <li key={index} className="break-words">{person.name ?? "A connection"} · {BULK_EXCLUSION_COPY[person.reason] ?? "unavailable"}</li>)}</ul></div> : null}
       <Button type="button" size="prominent" disabled={!!action || !view.canApprove || !page || previewError || previewLoading}
-        onClick={() => void mutate("approving")}>{action === "approving" ? "Starting share…" :
+        onClick={() => void mutate("approving")}>{action === "approving" ? "Starting share" :
           `Share ${view.fileCount.toLocaleString()} files with ${view.recipientCount} ${view.recipientCount === 1 ? "person" : "people"}`}</Button>
     </> : <>
       {!complete ? <div role="progressbar" aria-label="Drive sharing progress" aria-valuemin={0} aria-valuemax={counts.total || 1}
@@ -658,13 +658,13 @@ function DriveBulkShareReview({ searchJobId, getToken, initial = null, clientReq
         <Button type="button" variant="muted" size="compact"
           className="bg-[color:var(--app-accent-tint)] text-[color:var(--brand-700)] hover:bg-[color:var(--app-accent-surface)] dark:text-[color:var(--app-accent-bright)]"
           disabled={!!action} onClick={() => void mutate("retrying")}>
-          {action === "retrying" ? "Retrying…" : `Retry ${view.retryableCount.toLocaleString()} unshared ${view.retryableCount === 1 ? "file" : "files"}`}
+          {action === "retrying" ? <span role="status">Retrying</span> : `Retry ${view.retryableCount.toLocaleString()} unshared ${view.retryableCount === 1 ? "file" : "files"}`}
         </Button> : null}
       {!complete ? <div className="flex flex-wrap items-center justify-between gap-3">
         <HelperText className="min-w-0 flex-1">You can close this card. Sharing continues.</HelperText>
         {view.canStop ? <Button type="button" variant="muted" size="compact"
           className="text-[color:var(--app-destructive-deep)] hover:text-[color:var(--app-destructive-deep)] dark:text-[color:var(--app-destructive-bright)] dark:hover:text-[color:var(--app-destructive-bright)]" disabled={!!action} onClick={() => void mutate("stopping")}
-          title="Stop remaining files. Files already shared stay available.">{action === "stopping" ? "Stopping…" : "Stop remaining"}</Button> : null}
+          title="Stop remaining files. Files already shared stay available.">{action === "stopping" ? "Stopping" : "Stop remaining"}</Button> : null}
       </div> : view.status === "stopped" ? <HelperText>Files already shared stay available.</HelperText> : null}
     </>}
   </div>;

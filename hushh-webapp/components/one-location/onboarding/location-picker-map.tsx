@@ -841,8 +841,7 @@ export function LocationPickerMap({
             // underneath so create() can resolve; this loader simply covers it
             // until ready.
             <div data-location-type-role="row-description" className="absolute inset-0 flex h-full items-center justify-center gap-2 bg-[#eef2f7] text-[13px] text-[#5b6472] dark:bg-[#10151d] dark:text-[#9aa6b6]">
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Loading
-              map…
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Loading map
             </div>
           ) : (
             <>
@@ -935,7 +934,7 @@ export function LocationPickerMap({
               {resolving ? (
                 <span data-location-type-role="row-description" className="mt-0.5 flex items-center gap-1.5 text-[13px] text-[#5b6472] dark:text-[#9aa6b6]">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                  Finding this address…
+                  Finding this address
                 </span>
               ) : (
                 <p data-location-type-role="row-title" className="mt-0.5 text-[14px] font-semibold text-[#111827] dark:text-[#e9eef7]">

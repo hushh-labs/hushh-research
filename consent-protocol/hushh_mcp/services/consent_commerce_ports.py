@@ -123,12 +123,12 @@ async def store_export(conn: Any, row: dict) -> bool:
     return True
 
 
-async def insert_consent_event(conn: Any, event: dict) -> int:
+async def insert_consent_event(conn: Any, event: dict, *, after_ms: int = 0) -> int:
     issued_at = int(datetime.now(timezone.utc).timestamp() * 1000)
     prior = await conn.fetchval(
         "SELECT MAX(issued_at) FROM consent_audit WHERE request_id=$1", event.get("request_id")
     )
-    issued_at = max(issued_at, int(prior or 0) + 1)
+    issued_at = max(issued_at, int(prior or 0) + 1, after_ms + 1)
     return int(
         await conn.fetchval(
             """INSERT INTO consent_audit
@@ -150,13 +150,95 @@ async def insert_consent_event(conn: Any, event: dict) -> int:
     )
 
 
-async def commit_free_event(service: Any, event: dict, validator: Any) -> int | None:
-    """The caller supplies the sole tariff/admission policy; commit is atomic."""
+class ConsentRequestNotPending(ValueError):
+    def __init__(self) -> None:
+        super().__init__("This request is no longer waiting for a response.")
+
+
+async def _lock_request_transition(conn: Any, event: dict) -> int | None:
+    from hushh_mcp.consent.paid_admission import _request_lock
+
+    await _request_lock(conn, event["request_id"])
+    latest = await conn.fetchrow(
+        """SELECT id,action,user_id,agent_id,scope,token_id,
+                  metadata->>'decision_owner_uid' AS owner_id,
+                  COALESCE(poll_timeout_at,expires_at) AS deadline
+             FROM consent_audit WHERE request_id=$1 AND action <> 'EXPORT_READ'
+             ORDER BY issued_at DESC,id DESC LIMIT 1""",
+        event["request_id"],
+    )
+    if event["action"] == "REQUESTED":
+        return int(latest["id"]) if latest else None
+    if not latest or latest["agent_id"] != event["agent_id"] or latest["scope"] != event["scope"]:
+        raise ConsentRequestNotPending()
+    # Legacy approvals mirror the same grant from an owned identifier to the account.
+    if (
+        event["action"] == latest["action"] == "CONSENT_GRANTED"
+        and latest["user_id"] != event["user_id"]
+        and latest["owner_id"]
+        == event["user_id"]
+        == (event["metadata"] or {}).get("decision_owner_uid")
+        and latest["token_id"] == event["token_id"]
+    ):
+        return None
+    if (
+        latest["action"] != "REQUESTED"
+        or latest["user_id"] != event["user_id"]
+        or (
+            latest["deadline"] is not None
+            and latest["deadline"] <= datetime.now(timezone.utc).timestamp() * 1000
+        )
+    ):
+        raise ConsentRequestNotPending()
+    return None
+
+
+async def _person_replacement(conn: Any, event: dict) -> dict | None:
+    # The tariff validator already holds the owner/domain lock through commit.
+    previous = await conn.fetchrow(
+        """SELECT request_id,token_id,action,expires_at FROM consent_audit
+           WHERE user_id=$1 AND agent_id=$2 AND scope=$3
+             AND action IN ('CONSENT_GRANTED','REVOKED')
+             AND COALESCE(metadata->>'commercial_required','false') <> 'true'
+             AND metadata->>'commerce_purchase_id' IS NULL
+           ORDER BY issued_at DESC,id DESC LIMIT 1""",
+        event["user_id"],
+        event["agent_id"],
+        event["scope"],
+    )
+    if not previous or previous["action"] != "CONSENT_GRANTED" or not previous["request_id"]:
+        return None
+    if (
+        previous["expires_at"] is not None
+        and previous["expires_at"] <= datetime.now(timezone.utc).timestamp() * 1000
+    ):
+        return None
+    await conn.execute(
+        "DELETE FROM consent_exports WHERE consent_token=$1 AND grant_id=$2",
+        previous["token_id"],
+        previous["request_id"],
+    )
+    return {
+        "action": "REVOKED",
+        "user_id": event["user_id"],
+        "agent_id": event["agent_id"],
+        "scope": event["scope"],
+        "request_id": previous["request_id"],
+        "metadata": {"superseded_by_request_id": event["request_id"]},
+    }
+
+
+async def commit_free_event(
+    service: Any, event: dict, validator: Any, *, export: dict | None = None
+) -> int | None:
+    """Serialize a free decision and its export with the pending request."""
     from db.connection import get_pool
     from hushh_mcp.services.consent_event_authority import append_event_receipt
 
     pool = await get_pool()
     if pool.__class__.__module__.startswith("db.offline"):
+        if export is not None:
+            raise ConsentRequestNotPending()
         async with pool.acquire() as conn:
             present = await conn.fetchval(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='scope_commerce_tariffs'"
@@ -165,22 +247,46 @@ async def commit_free_event(service: Any, event: dict, validator: Any) -> int | 
             raise PermissionError("offline_paid_authority_unavailable")
         return None
     async with pool.acquire() as conn, conn.transaction():
-        await validator(conn, event["user_id"], event["scope"])
-        event_id = await service.insert_event(**event, connection=conn)
-        issued_at = await conn.fetchval("SELECT issued_at FROM consent_audit WHERE id=$1", event_id)
-    await append_event_receipt(
-        {
-            "user_id": event["user_id"],
-            "agent_id": event["agent_id"],
-            "scope": event["scope"],
-            "action": event["action"],
-            "token_id": event.get("token_id") or "",
-            "request_id": event.get("request_id"),
-            "metadata": json.dumps(event.get("metadata") or {}),
-        },
-        issued_at=int(issued_at),
-        event_id=event_id,
-    )
+        if event["action"] == "CONSENT_GRANTED":
+            await validator(conn, event["user_id"], event["scope"])
+        existing = await _lock_request_transition(conn, event)
+        if existing is not None:
+            return existing
+        events = [event]
+        if export is not None:
+            owner = event["metadata"]["decision_owner_uid"]
+            if owner != event["user_id"]:
+                await validator(conn, owner, event["scope"])
+                events.append({**event, "user_id": owner})
+            if await conn.fetchval(
+                """SELECT 1 FROM consent_audit WHERE user_id=$1 AND agent_id=$2 AND scope=$3
+                   AND token_id=$4 AND action='CONSENT_GRANTED' LIMIT 1""",
+                owner,
+                event["agent_id"],
+                event["scope"],
+                event["token_id"],
+            ):
+                raise ConsentRequestNotPending()
+            if not await service.store_consent_export(**export, connection=conn):
+                raise RuntimeError("Failed to store encrypted consent export")
+            replacement = await _person_replacement(conn, event)
+            if replacement:
+                events.insert(0, replacement)
+        receipts = []
+        issued_at = 0
+        for row in events:
+            event_id = await insert_consent_event(conn, row, after_ms=issued_at)
+            receipt = await conn.fetchrow(
+                """SELECT id,issued_at,user_id,agent_id,scope,action,token_id,request_id,
+                          metadata::text AS metadata FROM consent_audit WHERE id=$1""",
+                event_id,
+            )
+            issued_at = int(receipt["issued_at"])
+            receipts.append(receipt)
+    for receipt in receipts:
+        await append_event_receipt(
+            dict(receipt), issued_at=receipt["issued_at"], event_id=receipt["id"]
+        )
     return event_id
 
 
@@ -359,6 +465,7 @@ async def append_external_event(service: Any, event: dict, connection: Any = Non
                     purchase_id=purchase["purchase_id"],
                     conn=connection,
                 )
+                return await insert_consent_event(connection, event)
     if (
         connection is None
         and event["action"] == "CONSENT_GRANTED"
@@ -373,6 +480,19 @@ async def append_external_event(service: Any, event: dict, connection: Any = Non
         event_id = await commit_free_event(service, event, validate_free_grant_commit)
         if event_id is not None:
             return event_id
+    if (
+        event["request_id"]
+        and event["agent_id"].startswith("one_person:")
+        and event["action"] in {"REQUESTED", "CONSENT_DENIED", "CANCELLED"}
+    ):
+        if connection is None:
+            event_id = await commit_free_event(service, event, None)
+            if event_id is not None:
+                return event_id
+        else:
+            existing = await _lock_request_transition(connection, event)
+            if existing is not None:
+                return existing
     if connection is not None:
         return await insert_consent_event(connection, event)
     return await _append_legacy_event(service, event)

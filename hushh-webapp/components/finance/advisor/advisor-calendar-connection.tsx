@@ -56,7 +56,7 @@ export function AdvisorCalendarConnection({ calendar, advisor }: {
         <Link href="/one/calendar" className="ui-text-compact-button-label">
           {account ? "Manage Calendar" : needsReauth ? "Reconnect Google Calendar" : "Connect Google Calendar"}
         </Link>
-      ) : <span role="status" className="ui-text-helper-text">Checking connection…</span>}
+      ) : <span role="status" className="ui-text-helper-text">Checking connection</span>}
       {calendar.loaded && !calendar.error && advisor && !calendarReady
         ? <span className="ui-text-helper-text w-full">{account ? "Allow scheduling on your primary Calendar." : "Connect Google Calendar to book meetings."}</span>
         : calendar.loaded && !calendar.error && !advisor && !account

@@ -59,7 +59,7 @@ export function FeedFinanceRecordDetail({ kind, id }: { kind: "statement" | "ins
       {record ? <>
         <dl className="space-y-3">{record.facts.map(([label, value]) => <div key={label} className="flex flex-wrap justify-between gap-2 text-sm"><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>)}</dl>
         <Button asChild variant="ghost"><Link href={sources} onClick={() => armFeedSearchReturn(sources)}>View sources</Link></Button>
-      </> : <p role="status" className="text-sm text-muted-foreground">{!valid ? "Record unavailable" : !ready ? "Unlock your vault to view this record." : !current ? "Loading…" : current.failed ? "Record couldn’t be loaded." : "Record no longer available."}</p>}
+      </> : <p role="status" className="text-sm text-muted-foreground">{!valid ? "Record unavailable" : !ready ? "Unlock your vault to view this record." : !current ? "Loading" : current.failed ? "Record couldn’t be loaded." : "Record no longer available."}</p>}
       {current?.failed ? <Button variant="ghost" onClick={() => setAttempt(value => value + 1)}>Try again</Button> : null}
     </article>
   </AppPageContentRegion></AppPageShell>;

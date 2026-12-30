@@ -1354,12 +1354,12 @@ export function SavedLocationsSection({
   const showResume = hasVaultAccess && locationControl.paused;
   const pausedReason = "Location updates are paused. Resume to add a place. Active shares may start updating again.";
   const nativeSections = [
-    { key: "add", rows: [{ key: "add-place", label: capturing ? "Finding location…" : "Add place", prominent: true, enabled: hasVaultAccess && !locationControl.paused && !capturing, pending: capturing, run: handleAdd },
+    { key: "add", rows: [{ key: "add-place", label: capturing ? "Finding location" : "Add place", prominent: true, enabled: hasVaultAccess && !locationControl.paused && !capturing, pending: capturing, run: handleAdd },
       ...(showResume ? [{ key: "resume", label: "Resume", detail: pausedReason, enabled: !resuming, pending: resuming, run: handleResume }] : []),
       ...(!hasVaultDisplayAccess ? [{ key: "locked", label: "Unlock your vault to view saved places" }] : []),
       ...(loadError ? [{ key: "error", label: "Saved places unavailable", detail: loadError }, { key: "retry", label: "Retry", enabled: !loading, run: reload }] : []),
     ] },
-    ...(!locations.length ? [{ key: "empty", rows: [{ key: "empty", label: loading ? "Loading saved places…" : "No saved places yet", detail: "Save home, work or a favorite place." }] }] : []),
+    ...(!locations.length ? [{ key: "empty", rows: [{ key: "empty", label: loading ? "Loading saved places" : "No saved places yet", detail: "Save home, work or a favorite place." }] }] : []),
     ...placeGroups.map(group => ({ key: group.key, title: group.title, rows: group.locations.filter(location => visibleIds.has(location.id)).flatMap(location => {
       const checkedIn = location.savedFrom === "check_in", venue = checkedIn || location.placeName ? splitCheckInPlaceLabel(location.label) : null;
       const name = location.category === "other" ? location.placeName || venue?.name || location.label : location.label;
@@ -1371,7 +1371,7 @@ export function SavedLocationsSection({
       return [{
         key: location.id,
         label: name,
-        detail: address || (finding ? "Finding address…" : "Address unavailable"),
+        detail: address || (finding ? "Finding address" : "Address unavailable"),
         selected: expandedId === location.id,
         symbol: icon.symbol,
         iconHex: icon.color,
@@ -1545,7 +1545,7 @@ export function SavedLocationsSection({
                   role="status" data-location-type-role="status"
                 >
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                  Loading saved places…
+                  Loading saved places
                 </div>
               ) : loadError && locations.length === 0 ? (
                 <div className="flex min-h-[58px] items-center justify-between gap-3 p-3.5">
@@ -1606,7 +1606,7 @@ export function SavedLocationsSection({
                   const visitDate = checkedIn && Number.isFinite(Date.parse(dateValue))
                     ? new Date(dateValue)
                     : null;
-                  const addressText = address || (findingAddress ? "Finding address…" : "Address unavailable");
+                  const addressText = address || (findingAddress ? "Finding address" : "Address unavailable");
                   const formattedVisitDate = visitDate
                     ? visitDate.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
                     : "";
@@ -1634,14 +1634,14 @@ export function SavedLocationsSection({
                         }
                         aria-label={rowAriaLabel}
                         aria-expanded={expanded}
-                        className="press-scale flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left"
+                        className="press-scale flex min-h-14 w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left"
                       >
                         <SavedLocationCategoryIcon location={iconLocation} />
-                        <div className="min-w-0 flex-1">
-                          <p data-location-type-role="row-title" className="truncate text-[17px] font-normal leading-[22px] text-foreground">
+                        <div className="min-w-0 flex-[1_1_8rem]">
+                          <p data-location-type-role="row-title" className="break-words text-[17px] font-normal leading-[22px] text-foreground">
                             {name}
                           </p>
-                          <p data-location-type-role="row-description" className={cn("mt-0.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]", checkedIn ? "break-words" : "truncate")}>
+                          <p data-location-type-role="row-description" className="mt-0.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)] break-words">
                             {addressText}
                           </p>
                         </div>
@@ -1649,7 +1649,7 @@ export function SavedLocationsSection({
                           <time
                             dateTime={dateValue}
                             title={`${location.checkedInAt ? "Checked in" : "Saved"} on ${visitDate.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}`}
-                            className="shrink-0 self-start whitespace-nowrap pt-0.5 text-right text-[10px] font-normal leading-[14px] tabular-nums text-[color:var(--app-secondary-label)]"
+                            className="ms-auto shrink-0 self-start whitespace-nowrap pt-0.5 text-right text-[10px] font-normal leading-[14px] tabular-nums text-[color:var(--app-secondary-label)]"
                           >
                             {!location.checkedInAt ? <span>Saved </span> : null}
                             {formattedVisitDate}
@@ -1850,7 +1850,7 @@ export function SavedLocationsSection({
                 if (target) void handleRemove(target.id);
               }}
             >
-              {removingId !== null ? "Deleting…" : "Delete"}
+              {removingId !== null ? "Deleting" : "Delete"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

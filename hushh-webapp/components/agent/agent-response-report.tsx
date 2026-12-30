@@ -32,16 +32,17 @@ export const AGENT_RESPONSE_REPORT_REASONS: ReadonlyArray<{
   { value: "other", label: "Something else" },
 ];
 
-export function AgentResponseReportButton({
-  reported,
+/** The reason sheet, for the row's button and for the press and hold menu. */
+export function AgentResponseReportDialog({
+  open,
+  onOpenChange: setOpen,
   onReport,
 }: {
-  /** True once this answer has been reported in this session. */
-  reported: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   /** Resolves when the report is recorded; rejects so the dialog can retry. */
   onReport: (reason: AgentResponseReportReason) => Promise<void>;
 }) {
-  const [open, setOpen] = useState(false);
   const [reason, setReason] = useState<AgentResponseReportReason | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -72,6 +73,77 @@ export function AgentResponseReportButton({
   };
 
   return (
+    <Dialog modal open={open} onOpenChange={close}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Report this response</DialogTitle>
+          <DialogDescription>
+            Tell the Hussh team what is wrong with this answer. We review every
+            report. Your conversation stays private.
+          </DialogDescription>
+        </DialogHeader>
+        <RadioGroup
+          aria-labelledby={`${groupId}-label`}
+          value={reason ?? ""}
+          onValueChange={(value) =>
+            setReason(value as AgentResponseReportReason)
+          }
+          className="gap-1"
+        >
+          <span id={`${groupId}-label`} className="sr-only">
+            Reason
+          </span>
+          {AGENT_RESPONSE_REPORT_REASONS.map((option) => {
+            const itemId = `${groupId}-${option.value}`;
+            return (
+              <label
+                key={option.value}
+                htmlFor={itemId}
+                className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-2 text-sm hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+              >
+                <RadioGroupItem id={itemId} value={option.value} />
+                {option.label}
+              </label>
+            );
+          })}
+        </RadioGroup>
+        {failed ? (
+          <p role="alert" className="text-sm text-destructive">
+            Could not send the report. Check your connection and try again.
+          </p>
+        ) : null}
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => close(false)}
+            disabled={submitting}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            onClick={() => void submit()}
+            disabled={!reason || submitting}
+          >
+            {submitting ? "Sending" : failed ? "Try again" : "Send report"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function AgentResponseReportButton({
+  reported,
+  onReport,
+}: {
+  /** True once this answer has been reported in this session. */
+  reported: boolean;
+  onReport: (reason: AgentResponseReportReason) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
     <>
       <button
         type="button"
@@ -89,64 +161,7 @@ export function AgentResponseReportButton({
         <Flag className="h-3.5 w-3.5" weight={reported ? "fill" : "regular"} />
         <MaterialRipple variant="none" effect="glass" />
       </button>
-      <Dialog modal open={open} onOpenChange={close}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Report this response</DialogTitle>
-            <DialogDescription>
-              Tell the Hussh team what is wrong with this answer. We review every
-              report. Your conversation stays private.
-            </DialogDescription>
-          </DialogHeader>
-          <RadioGroup
-            aria-labelledby={`${groupId}-label`}
-            value={reason ?? ""}
-            onValueChange={(value) =>
-              setReason(value as AgentResponseReportReason)
-            }
-            className="gap-1"
-          >
-            <span id={`${groupId}-label`} className="sr-only">
-              Reason
-            </span>
-            {AGENT_RESPONSE_REPORT_REASONS.map((option) => {
-              const itemId = `${groupId}-${option.value}`;
-              return (
-                <label
-                  key={option.value}
-                  htmlFor={itemId}
-                  className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-2 text-sm hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                >
-                  <RadioGroupItem id={itemId} value={option.value} />
-                  {option.label}
-                </label>
-              );
-            })}
-          </RadioGroup>
-          {failed ? (
-            <p role="alert" className="text-sm text-destructive">
-              Could not send the report. Check your connection and try again.
-            </p>
-          ) : null}
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => close(false)}
-              disabled={submitting}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              onClick={() => void submit()}
-              disabled={!reason || submitting}
-            >
-              {submitting ? "Sending…" : failed ? "Try again" : "Send report"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <AgentResponseReportDialog open={open} onOpenChange={setOpen} onReport={onReport} />
     </>
   );
 }

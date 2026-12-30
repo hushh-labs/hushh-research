@@ -841,7 +841,7 @@ describe("three-account Calendar board", () => {
       const submit = within(dialog).getByRole("button", { name: "Schedule meeting" });
       fireEvent.click(submit);
       fireEvent.click(submit);
-      expect(within(dialog).getByRole("button", { name: "Scheduling…" })).toBeDisabled();
+      expect(within(dialog).getByRole("button", { name: "Scheduling" })).toBeDisabled();
       expect(within(dialog).getByText("Guests will receive an invitation.")).toBeInTheDocument();
       expect(mocks.reviewBoardBooking).toHaveBeenCalledOnce();
       expect(mocks.reviewBoardBooking).toHaveBeenCalledWith(expect.objectContaining({ accountId: "second", attendees: ["new@example.com"] }));

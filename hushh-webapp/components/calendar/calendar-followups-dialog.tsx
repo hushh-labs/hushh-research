@@ -49,10 +49,10 @@ export function FollowupsDialog({ entries, initialTab, checking, busy, onMarkDon
         ? <button type="button" className={styles.link} onClick={entry.onOpenSource}>{entry.source}<ChevronRight aria-hidden size={14} strokeWidth={2} /></button>
         : <p className={styles.source}>{entry.source}</p> : null}
       <div className={styles.actions}>
-        {entry.canMarkDone ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={pill("soft")} disabled={busy === entry.id} onClick={() => onMarkDone(entry.id)}>{busy === entry.id ? "Saving…" : "Mark done"}</MorphyButton> : null}
+        {entry.canMarkDone ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={pill("soft")} disabled={busy === entry.id} onClick={() => onMarkDone(entry.id)}>{busy === entry.id ? "Saving" : "Mark done"}</MorphyButton> : null}
         <MorphyButton type="button" variant="none" effect="fade" size="compact" className={pill("primary")} disabled={busy === entry.id} onClick={entry.action.run}>{entry.action.label}</MorphyButton>
       </div>
-    </li>)}</ul> : <p className={sheet.empty} role="status">{checking ? "Checking your follow-ups…"
+    </li>)}</ul> : <p className={sheet.empty} role="status">{checking ? "Checking your follow-ups"
       : tab === "waiting" ? "You are not waiting on anyone." : "Nothing open. When a meeting or an email leaves you a next step, it shows here."}</p>}
     {emailLink ? <button type="button" className={sheet.emailRow} onClick={emailLink}><Mail aria-hidden size={18} strokeWidth={1.75} />Follow-ups from email</button> : null}
   </InsightsFrame>;

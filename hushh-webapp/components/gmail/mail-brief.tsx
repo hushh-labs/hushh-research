@@ -199,7 +199,7 @@ export function AttentionCard({
       data-testid="attention-action"
     >
       {busy ? <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : null}
-      {busy ? "Preparing…" : DRAFT_LABEL[item.action.kind]}
+      {busy ? "Preparing" : DRAFT_LABEL[item.action.kind]}
     </button>
   );
   const moreButton = (
@@ -266,7 +266,7 @@ export function AttentionCard({
           surfaceClassName={`${connectType.surface} ${mailStyles.typography} ${mailStyles.portal}`}
         >
           <div className={styles.detail} data-testid="attention-detail">
-            <MailOriginTag origin={item.origin} wrap showLabel />
+            <MailOriginTag origin={item.origin} showLabel />
             {badge ? (
               <button
                 type="button"
@@ -453,13 +453,13 @@ export type MailBriefSectionsProps = {
 /** While a mailbox is read for the first time: how far it has got, when the size is known. */
 export function scanLine(brief: MailBrief): string {
   const progress = brief.scanProgress;
-  if (!progress || progress.checked <= 0) return "Checking…";
+  if (!progress || progress.checked <= 0) return "Checking";
   const done = progress.checked.toLocaleString("en-US");
   // The server sends no total for the whole mailbox: only the recent window is read, and a total
   // would promise far more than the check will ever reach.
   return progress.total
-    ? `Checking… ${done} of about ${progress.total.toLocaleString("en-US")} conversations`
-    : `Checking… ${done} conversations read`;
+    ? `Checking ${done} of about ${progress.total.toLocaleString("en-US")} conversations`
+    : `Checking ${done} conversations read`;
 }
 
 /** The agent's number goes on from one check to the next, so it says how far a check is only while mail is first read or older mail is added. */

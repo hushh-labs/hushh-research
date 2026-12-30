@@ -49,7 +49,7 @@ function EmailBody({ presentation, ...model }: EmailPresentation & { presentatio
     workspace: "email", page: "overview", title: "Mail Agent", enabled: true, backEnabled: false,
     sections: [
       { id: "email-introduction", rows: [{ id: ids.intro, label: model.introduction, enabled: true, readOnly: true }] },
-      { id: "email-status", rows: [{ id: ids.status, label: model.loading ? "Loading Gmail connection…" : model.connected ? "Gmail connected" : "Connect Gmail",
+      { id: "email-status", rows: [{ id: ids.status, label: model.loading ? "Loading Gmail connection" : model.connected ? "Gmail connected" : "Connect Gmail",
         ...(model.loading ? { pending: true } : { detail: model.explanation, symbol: model.connected ? "checkmark.circle" : "envelope", ...(model.connected ? { iconHex: "#16a34a" } : {}) }),
         enabled: true, readOnly: true }] },
       ...(!model.loading ? [{ id: "email-action", rows: [{ id: model.connected ? ids.chat : ids.mail, label: model.connected ? "Ask One about Mail" : "Connect Gmail", enabled: true, chevron: true }] }] : []),

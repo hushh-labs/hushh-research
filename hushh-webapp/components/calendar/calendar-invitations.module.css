@@ -21,7 +21,7 @@
 .organizer { gap: 8px; margin-top: 6px; }
 .organizer .muted { font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); }
 .avatar { flex-shrink: 0; }
-.preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); margin-top: 6px; }
+.preview { white-space: normal; overflow-wrap: break-word; color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); margin-top: 6px; }
 .chevron { align-self: center; width: 16px; color: var(--app-secondary-label); }
 .response { align-self: flex-start; margin-top: 4px; font-size: var(--app-side-pane-row-title-size, 13px); line-height: var(--app-side-pane-row-title-line, 18px); font-weight: var(--app-side-pane-row-title-weight, 600); color: var(--app-secondary-label); }
 .response[data-response="accepted"] { color: var(--app-success-deep); }

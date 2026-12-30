@@ -95,20 +95,20 @@ const LiveMap = dynamic(
         className="flex h-52 w-full items-center justify-center rounded-xl bg-muted/40 text-xs text-muted-foreground"
       >
         <div className="flex items-center gap-2 rounded-full border border-border/60 bg-background/85 px-3 py-1.5 shadow-xs">
-          <span>Loading map...</span>
+          <span>Loading map</span>
         </div>
       </div>
     ),
   },
 );
 const LocationChatSafety = dynamic(() => import("@/components/agent/location-chat-action/location-chat-safety").then((module) => module.LocationChatSafety), {
-  loading: () => <p role="status">Preparing Save My Soul…</p>,
+  loading: () => <p role="status">Preparing Save My Soul</p>,
 });
 const LocationChatWorkspace = dynamic(() => import("@/components/agent/location-chat-action/location-chat-workspace").then((module) => module.LocationChatWorkspace), {
-  loading: () => <p role="status">Opening Location…</p>,
+  loading: () => <p role="status">Opening Location</p>,
 });
 const LocationChatCheckIn = dynamic(() => import("@/components/agent/location-chat-action/location-chat-check-in").then((module) => module.LocationChatCheckIn), {
-  loading: () => <p role="status">Opening check-in…</p>,
+  loading: () => <p role="status">Opening check-in</p>,
 });
 
 const titles: Record<MainLocationAction, string> = {
@@ -620,7 +620,7 @@ function LocationReviewPanel(props: PanelProps) {
           !onConversationText ? <p role="status">{setupError}</p> : null
         ) : (
           <p role="status" className="text-sm text-muted-foreground">
-            Checking Location…
+            Checking Location
           </p>
         )}
       </div>
@@ -3116,7 +3116,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             {alreadySent
               ? `Request sent to ${directoryPersonLabel(match)}`
               : sendingConnectId === match.userId
-                ? `Sending to ${directoryPersonLabel(match)}…`
+                ? `Sending to ${directoryPersonLabel(match)}`
                 : `Send connection request to ${directoryPersonLabel(match)}`}
           </Button>
         );
@@ -3165,7 +3165,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     />
     {stage === "loading" && !paused ? (
       <p role="status" className="text-sm text-muted-foreground">
-        {intent.action === "view_self" ? "Finding your location…" : "Checking Location…"}
+        {intent.action === "view_self" ? "Finding your location" : "Checking Location"}
       </p>
     ) : null}
     {!paused && allowReview && (stage === "private-picker" || stage === "share-menu") ? (
@@ -3362,7 +3362,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           }}
           className="inline-flex min-h-10 items-center rounded-full border border-border/70 bg-background px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
         >
-          {creatingSuggestedCircle ? "Creating Circle…" : "Create Circle with them"}
+          {creatingSuggestedCircle ? "Creating Circle" : "Create Circle with them"}
         </button>
       </div>
     ) : null}
@@ -3401,7 +3401,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             className="inline-flex min-h-9 items-center rounded-full border border-border/70 bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
           >
             {withdrawingRequestId === req.requestId
-              ? "Withdrawing…"
+              ? "Withdrawing"
               : `Withdraw request to ${req.label}`}
           </button>
         ))}
@@ -3479,7 +3479,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
               className="inline-flex min-h-9 items-center rounded-full border border-border/70 bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
             >
               {withdrawingRequestId === item.requestId
-                ? "Withdrawing…"
+                ? "Withdrawing"
                 : `Withdraw ${item.label}`}
             </button>
           ))}
@@ -3495,7 +3495,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     })}
   </>;
   if (!allowReview && stage === "cancelled" && !settled.length) return null;
-  if (stage === "loading") return <LocationChatActionCard model={{ phase: "result", title: titles[intent.action], status: "Getting Location details…" }} busy />;
+  if (stage === "loading") return <LocationChatActionCard model={{ phase: "result", title: titles[intent.action], status: "Getting Location details" }} busy />;
   if (stage === "error") return <LocationChatActionCard model={{
     phase: "recovery", title: titles[intent.action], error,
     actions: [{ id: "retry", label: "Try again", variant: "primary" }],

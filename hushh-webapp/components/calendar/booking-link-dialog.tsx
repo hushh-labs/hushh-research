@@ -49,7 +49,7 @@ function LinkReady({ link, startSharing, onClose, manage, manageCount }: {
   const title = link.event.title;
   const invite = `Book a time for ${title}`;
   const text = `${invite}\n${url}`;
-  const addressRef = useRef<HTMLInputElement>(null);
+  const addressRef = useRef<HTMLTextAreaElement>(null);
   const [sharing, setSharing] = useState(startSharing);
   const [showManage, setShowManage] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -87,7 +87,7 @@ function LinkReady({ link, startSharing, onClose, manage, manageCount }: {
       <DialogTitle>Booking link ready</DialogTitle>
       <DialogDescription>{title} · {linkSummary(link)}</DialogDescription>
     </DialogHeader>
-    <input ref={addressRef} className={styles.address} aria-label="Booking link" readOnly value={url}
+    <textarea rows={2} ref={addressRef} className={styles.address} aria-label="Booking link" readOnly value={url}
       onFocus={event => event.currentTarget.select()} onClick={event => event.currentTarget.select()} />
     <div className={styles.shareActions}>
       <Button type="button" onClick={() => void copyWhenReady(Promise.resolve(url)).then(ok => setCopyState(ok ? "copied" : "failed"))}>
@@ -262,7 +262,7 @@ export function BookingLinkDialog({
         {error ? <p className={styles.error} role="alert">{error}</p> : null}
         <div className={styles.actions}>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button type="submit" size="flow" disabled={busy || !ready}>{busy ? "Creating…" : "Create link"}</Button>
+          <Button type="submit" size="flow" disabled={busy || !ready}>{busy ? "Creating" : "Create link"}</Button>
         </div>
       </form>
       )}

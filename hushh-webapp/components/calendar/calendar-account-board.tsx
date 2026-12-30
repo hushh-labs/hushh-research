@@ -165,7 +165,7 @@ function InvitationsSummary({ accounts, scopeKnown, date, today, summaries, onSh
   return <CalendarBannerSummary busy={!ready}
     headline={needs ? <CalendarBannerCount onClick={onShow}>{needs} {needs === 1 ? "invitation" : "invitations"}</CalendarBannerCount>
       : scopeKnown && ready && !failed ? "No pending invitations" : "Invitations"}
-    detail={!ready ? "Checking…" : failed ? "Some invitations unavailable" : overlaps ? (day ? day + " · " : "") + overlaps + (overlaps === 1 ? " overlaps your schedule" : " overlap your schedule") : day} />;
+    detail={!ready ? "Checking" : failed ? "Some invitations unavailable" : overlaps ? (day ? day + " · " : "") + overlaps + (overlaps === 1 ? " overlaps your schedule" : " overlap your schedule") : day} />;
 }
 
 export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionLive = true, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, ownerName, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
@@ -755,7 +755,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     <AppPageContentRegion>
     <div className={styles.content} data-calendar-account-board data-calendar-presentation>
       {connectionNotice}
-      <SwipeViews className="min-w-0" tabSetId="calendar" options={BOARD_TABS} activeValue={tab} onSelectionChange={selectTab}
+      <SwipeViews className="min-w-0" panelInset="page" tabSetId="calendar" options={BOARD_TABS} activeValue={tab} onSelectionChange={selectTab}
         disabled={busy || actionBusy} viewportMinHeight="fill" heightMode="active">
         <>{visitedTabs.has("board") ? scheduleView : null}</>
         <>{visitedTabs.has("invitations") ? (
@@ -914,11 +914,11 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const dateControls = calendarNativeDayControls({ enabled: !busy && !actionBusy, previous: () => setDate(shiftCalendarDate(date, -1)), today: () => setDate(today), next: () => setDate(shiftCalendarDate(date, 1)) });
   if (tab === "board") {
     sections.push(dateControls);
-    if (loading) sections.push({ key: "loading", rows: [{ key: "loading", label: "Checking all connected calendars…", pending: true }] });
+    if (loading) sections.push({ key: "loading", rows: [{ key: "loading", label: "Checking all connected calendars", pending: true }] });
     if (error) sections.push({ key: "error", rows: [{ key: "error", label: board ? `Latest refresh failed: ${error}. Times below were last checked ${checkedAt || "earlier"}.` : error }, { key: "retry", label: "Retry", run: () => setRevision(value => value + 1) }] });
     if (board) {
       const confirmed = live && board.complete && !error, checking = !live && !error;
-      sections.push({ key: "conflicts", rows: [{ key: "conflicts", label: board.conflicts_complete && !error && live ? `${board.conflicts.length} cross-account overlaps` : live || error ? "Conflict check incomplete" : "Checking for overlaps…", detail: checkedAt ? `Checked ${checkedAt}` : "Checking" }] });
+      sections.push({ key: "conflicts", rows: [{ key: "conflicts", label: board.conflicts_complete && !error && live ? `${board.conflicts.length} cross-account overlaps` : live || error ? "Conflict check incomplete" : "Checking for overlaps", detail: checkedAt ? `Checked ${checkedAt}` : "Checking" }] });
       for (const account of accounts.filter(item => scope === "all" || scope === item.account_id)) {
         const id = account.account_id, view = views[id] || "events";
         const [name, domain] = accountEmailParts(account.google_email);
@@ -978,13 +978,13 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
                 ...(actions.length ? { inlineActions: actions } : {}), web: true, run: () => open(event, null) };
             }));
           } else rows.push(...sharedWindows.slice(visiblePage * 12, (visiblePage + 1) * 12).map(window => ({ key: `${id}:free:${window.start_at}`, label: availabilityTimeRangeLabel(window.start_at, window.end_at, zone, date), enabled: !busy && confirmed, web: true, run: () => openBooking(window, id, null) })));
-          if (!entries.length) rows.push({ key: `${id}:empty`, label: view === "events" ? "No readable events on this day." : confirmed ? "No free time on this day." : checking ? "Checking free time…" : "Availability is unknown." });
+          if (!entries.length) rows.push({ key: `${id}:empty`, label: view === "events" ? "No readable events on this day." : confirmed ? "No free time on this day." : checking ? "Checking free time" : "Availability is unknown." });
           if (visiblePage > 0) rows.push({ key: `${id}:previous`, label: "Previous entries", run: () => setNativePage({ key: pageKey, page: visiblePage - 1 }) });
           if (visiblePage + 1 < pageCount) rows.push({ key: `${id}:next`, label: "More entries", run: () => setNativePage({ key: pageKey, page: visiblePage + 1 }) });
         }
         sections.push({ key: `account:${id}`, layout: "cards", rows });
       }
-      const sharedRows: CalendarNativeRow[] = checking ? [{ key: "shared-checking", label: "Checking free time…", pending: true }] : !confirmed ? [{ key: "shared-incomplete", label: "Reconnect or refresh the affected account before relying on shared free time." }] : board.shared_free_windows.map(window => ({ key: `shared:${window.start_at}`, label: availabilityTimeRangeLabel(window.start_at, window.end_at, zone, date), detail: "Schedule this time", enabled: !busy, web: true, run: () => openBooking(window, null, null) }));
+      const sharedRows: CalendarNativeRow[] = checking ? [{ key: "shared-checking", label: "Checking free time", pending: true }] : !confirmed ? [{ key: "shared-incomplete", label: "Reconnect or refresh the affected account before relying on shared free time." }] : board.shared_free_windows.map(window => ({ key: `shared:${window.start_at}`, label: availabilityTimeRangeLabel(window.start_at, window.end_at, zone, date), detail: "Schedule this time", enabled: !busy, web: true, run: () => openBooking(window, null, null) }));
       const sharedPage = nativeSharedPage.key === key ? Math.min(nativeSharedPage.page, Math.max(0, Math.ceil(sharedRows.length / 12) - 1)) : 0;
       const openings = sharedRows.slice(sharedPage * 12, (sharedPage + 1) * 12);
       if (sharedPage > 0) openings.push({ key: "shared-previous", label: "Previous openings", run: () => setNativeSharedPage({ key, page: sharedPage - 1 }) });

@@ -115,7 +115,7 @@ export function FinanceShareFlow(props: FinanceShareFlowProps) {
                       : void review()
                   }
                 >
-                  {busy ? "Preparing…" : editIndex < 2 ? "Continue" : "Preview"}
+                  {busy ? "Preparing" : editIndex < 2 ? "Continue" : "Preview"}
                 </ShellActionSurface>
               </>
             ) : step === "review" ? (
@@ -136,7 +136,7 @@ export function FinanceShareFlow(props: FinanceShareFlowProps) {
                   onClick={() => void share()}
                 >
                   {busy
-                    ? "Sharing…"
+                    ? "Sharing"
                     : prepared.current
                       ? "Retry confirmation"
                       : initialShare

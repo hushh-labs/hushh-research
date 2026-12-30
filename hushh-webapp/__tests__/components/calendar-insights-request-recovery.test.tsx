@@ -64,7 +64,7 @@ async function openMeetingWithFakeTimers() {
   fireEvent.click(screen.getByRole("button", { name: /Growth Sync/ }));
   await act(async () => { await vi.advanceTimersByTimeAsync(400); });
 }
-const askButton = () => screen.getByRole("button", { name: /^(Ask organizer|Asking…)$/ });
+const askButton = () => screen.getByRole("button", { name: /^(Ask organizer|Asking)$/ });
 const NOT_CONNECTED_HINT = "Requests work once you're connected on One.";
 const noOldControls = () => {
   expect(screen.queryByRole("link", { name: "Connect" })).toBeNull();
@@ -183,7 +183,7 @@ describe("Calendar Insights Ask organizer journey", () => {
     await reachAsk("Both");
     fireEvent.click(askButton());
     fireEvent.click(askButton());
-    expect(await screen.findByRole("button", { name: "Asking…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Asking" })).toBeDisabled();
     expect(screen.queryByText(/Request sent/)).toBeNull(); // only after the request is durably accepted
     expect(mocks.requestFiles).toHaveBeenCalledTimes(1);
     expect(mocks.requestFiles.mock.calls[0]?.[1]).toEqual(["recording", "notes"]);
@@ -288,11 +288,11 @@ describe("Calendar Insights Ask organizer journey", () => {
     phase = "approved"; // the organizer acted; the Feed event is the fast path
     act(() => dispatchFeedStateChanged("arrived"));
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    expect(screen.getByText("Checking access…")).toBeInTheDocument();
+    expect(screen.getByText("Checking access")).toBeInTheDocument();
     expect(screen.queryByText(/Recording.*Available|Verified file access/)).toBeNull(); // never Available before it is verified
     phase = "shared";
     await act(async () => { await vi.advanceTimersByTimeAsync(8_000); }); // bounded fallback, no event needed
-    expect(screen.queryByText("Checking access…")).toBeNull();
+    expect(screen.queryByText("Checking access")).toBeNull();
     expect(screen.queryByText(/Request sent/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Ask organizer" })).toBeNull();
   });

@@ -38,7 +38,7 @@ export function NearbyScoreExplainer({
         {components.map((component) => (
           <div key={component.key} className="flex flex-col gap-1">
           <div className="flex items-center gap-3">
-            <span className="w-40 shrink-0 truncate type-footnote">{component.label}</span>
+            <span className="w-40 shrink-0 break-words type-footnote">{component.label}</span>
             {/* Bar length is the contribution, not the raw value — a strong
                 score on a 5%-weighted component should not look decisive. */}
             <span

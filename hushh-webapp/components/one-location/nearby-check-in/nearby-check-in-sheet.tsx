@@ -298,9 +298,7 @@ export function shortRatingPlaceName(
   if (!label) return null;
   const trimmed = label.trim();
   if (!trimmed) return null;
-  const firstSegment = trimmed.split(",")[0]?.trim() || trimmed;
-  if (firstSegment.length <= 48) return firstSegment;
-  return `${firstSegment.slice(0, 47).trimEnd()}…`;
+  return trimmed.split(",")[0]?.trim() || trimmed;
 }
 
 /** A checked_in label is the selected venue's structured name; an address-only prediction, or a venue named by its street address, gets none. */
@@ -599,7 +597,7 @@ function NearbyPersonRow({
         {initials(attendee.displayName)}
       </span>
       <span className="min-w-0 flex-1">
-        <span data-location-type-role="row-title" className="block truncate text-sm font-semibold">
+        <span data-location-type-role="row-title" className="block break-words text-sm font-semibold">
           {attendee.displayName}
         </span>
         <span data-location-type-role="row-description" className="block text-xs text-muted-foreground">
@@ -2898,7 +2896,7 @@ export function NearbyCheckInSheet({
                       });
                     }}
                   >
-                    {resumingPausedUpdates ? "Resuming…" : "Resume"}
+                    {resumingPausedUpdates ? "Resuming" : "Resume"}
                   </Button>
                 </div>
               );
@@ -2913,7 +2911,7 @@ export function NearbyCheckInSheet({
             {loadingPresence && !state.presence ? (
               <div data-location-type-role="row-description" className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Checking your current status…
+                Checking your current status
               </div>
             ) : null}
 
@@ -2961,7 +2959,7 @@ export function NearbyCheckInSheet({
                         Check-in ended
                       </h2>
                       {completedCheckIn?.placeLabel ? (
-                        <p data-location-type-role="row-title" className="mt-0.5 truncate text-sm font-medium">
+                        <p data-location-type-role="row-title" className="mt-0.5 break-words text-sm font-medium">
                           {completedCheckIn.placeLabel}
                         </p>
                       ) : null}
@@ -2994,7 +2992,7 @@ export function NearbyCheckInSheet({
                         id={VISIT_RATING_HEADING_ID}
                         className={cn(
                           CHECK_IN_SECTION_TITLE_CLASSNAME,
-                          "line-clamp-2 break-words text-pretty",
+                          "break-words text-pretty",
                         )}
                       >
                         {(() => {
@@ -3015,7 +3013,7 @@ export function NearbyCheckInSheet({
                         if (!fullLabel || !shortName || fullLabel === shortName)
                           return null;
                         return (
-                          <p data-location-type-role="row-description" className="mt-1 line-clamp-2 break-words text-xs leading-4 text-muted-foreground">
+                          <p data-location-type-role="row-description" className="mt-1 break-words text-xs leading-4 text-muted-foreground">
                             {fullLabel}
                           </p>
                         );
@@ -3275,7 +3273,7 @@ export function NearbyCheckInSheet({
                       {busy === "checkout" ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
                       ) : null}
-                      {busy === "checkout" ? "Ending…" : "End check-in"}
+                      {busy === "checkout" ? "Ending" : "End check-in"}
                     </Button>
                   }
                 />

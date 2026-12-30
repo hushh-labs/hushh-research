@@ -1221,6 +1221,7 @@ def test_delete_message_syncs_unread_badges_and_emits_utc_action_event(monkeypat
         "hushh-wallet-card:v1:",
         "hushh-advisor-review:v1:",
         "hushh-finance:v1:",
+        "hushh-login-share:v1:",
     ],
 )
 @pytest.mark.parametrize("replace_reference", [False, True])

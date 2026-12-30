@@ -243,7 +243,7 @@ export default function ChatTasksDialog({
             All chat slots are busy. Wait for another task to finish, then try again.
           </p>
         )}
-        {!loaded && !error && <p role="status">Checking tasks…</p>}
+        {!loaded && !error && <p role="status">Checking tasks</p>}
         {error !== "unavailable" && (
           <div className="grid min-w-0 grid-cols-1 gap-3">
             <MorphyCombobox

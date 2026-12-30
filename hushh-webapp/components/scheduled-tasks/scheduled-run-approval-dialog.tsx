@@ -112,7 +112,7 @@ export function ScheduledRunApprovalDialog({ task, client, vaultOwnerToken, onEx
     {message ? (
       <p role="alert" className="text-sm text-muted-foreground">{message}</p>
     ) : !review && (
-      <p role="status" className="text-sm text-muted-foreground">{busy ? "Continuing the run…" : "Loading the action for review…"}</p>
+      <p role="status" className="text-sm text-muted-foreground">{busy ? "Continuing the run" : "Loading the action for review"}</p>
     )}
   </>;
   const actions = <>

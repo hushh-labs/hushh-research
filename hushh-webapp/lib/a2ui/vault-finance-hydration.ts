@@ -235,7 +235,7 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
         : "--";
     return [
       sym.slice(0, 16),
-      (facts.name || sym).slice(0, 80),
+      facts.name || sym,
       qty,
       formatMoney(mv, facts.currency ?? currency),
       weight,
@@ -251,7 +251,7 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
   const allocationItems =
     rawAlloc.length > 0
       ? rawAlloc.slice(0, 8).map((row) => ({
-          name: row.name.slice(0, 48),
+          name: row.name,
           value: Math.max(0.1, Number(row.value) || 0.1),
           displayValue: formatMoney(row.value, currency),
         }))
@@ -384,7 +384,7 @@ export function buildPlaidDataModel(data: KaiFinancialResource | null, unlocked:
                 : firstCurrency;
             const bal =
               readFiniteNumber(item.current_balance) ?? readFiniteNumber(item.available_balance);
-            return [inst.slice(0, 48), acctName.slice(0, 80), acctType.slice(0, 32), formatMoney(bal, rowCurrency)];
+            return [inst, acctName, acctType, formatMoney(bal, rowCurrency)];
           })
         : [["Plaid Link", "Linked bank accounts", "Depository", formatMoney(liquidCash, firstCurrency)]];
 
@@ -412,7 +412,7 @@ export function buildPlaidDataModel(data: KaiFinancialResource | null, unlocked:
     cashPositions.length > 0
       ? cashPositions.slice(0, 20).map(({ position, facts }) => [
           data?.activeSource === "plaid" ? "Linked Institution" : "Statement Cash",
-          (facts.name || position.symbol || "Cash account").slice(0, 80),
+          facts.name || position.symbol || "Cash account",
           "Cash / Sweep",
           formatMoney(facts.market_value, facts.currency ?? currency),
         ])
@@ -443,7 +443,7 @@ function buildMarketDataModel(baseline: KaiHomeInsightsV2 | null): A2uiJsonObjec
   const toRows = (list: typeof groups.gain) =>
     list.slice(0, 12).map((item) => [
       String(item.symbol || "--").slice(0, 16),
-      String(item.companyName || item.symbol || "Equity").slice(0, 80),
+      String(item.companyName || item.symbol || "Equity"),
       typeof item.price === "number" ? formatMoney(item.price, "USD") : "--",
       formatPct(item.changePct),
     ]);
@@ -1044,8 +1044,8 @@ export function useA2uiVaultFinanceHydration(
         ...(typeof nextDataModel.portfolio === "object" && nextDataModel.portfolio !== null
           ? (nextDataModel.portfolio as A2uiJsonObject)
           : {}),
-        asOfLabel: "Loading active vault portfolio...",
-        sourceLabel: "Reading active vault record...",
+        asOfLabel: "Loading active vault portfolio",
+        sourceLabel: "Reading active vault record",
       };
       mutated = true;
     }
@@ -1098,6 +1098,7 @@ export function useA2uiVaultFinanceHydration(
         const seededPrice =
           typeof prevStock.price === "string" &&
           prevStock.price.trim().length > 0 &&
+          prevStock.price !== "Loading" &&
           prevStock.price !== "Loading..." &&
           prevStock.price !== "Delayed quote"
             ? prevStock.price

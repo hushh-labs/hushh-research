@@ -34,9 +34,9 @@ const WRITE_FAILURE_BY_REASON: Readonly<Record<string, string>> = {
 };
 
 export const CALENDAR_PENDING_TEXT: Readonly<Record<string, string>> = {
-  create: "Scheduling…",
-  reschedule: "Updating…",
-  cancel: "Cancelling…",
+  create: "Scheduling",
+  reschedule: "Updating",
+  cancel: "Cancelling",
 };
 
 /**

@@ -167,7 +167,7 @@ export function CalendarConflictPanel({ board, keep, getIdToken, initialDraft, o
         <span>{item.account_email} · {itemTime(item, board.time_zone)}</span>
         {item.kind === "decline" ? <div className={styles.mailPreview}><p>From: {item.sender_label}</p><p>To: {item.recipient}</p><p>Subject: {item.subject}</p><p className={styles.notePreview}>{item.message}</p></div> : null}
       </li>)}</ul>
-      <div className={styles.conflictActions}><Button variant="ghost" size="compact" className={presentationStyles.utility} disabled={busy} onClick={resetReview}>Edit choices</Button><Button disabled={busy || Date.parse(review.expires_at) <= Date.now()} onClick={confirm}>{busy ? "Confirming…" : "Confirm selected changes"}</Button></div>
+      <div className={styles.conflictActions}><Button variant="ghost" size="compact" className={presentationStyles.utility} disabled={busy} onClick={resetReview}>Edit choices</Button><Button disabled={busy || Date.parse(review.expires_at) <= Date.now()} onClick={confirm}>{busy ? "Confirming" : "Confirm selected changes"}</Button></div>
     </> : <>
       <h3>Choose which meeting to keep</h3>
       <div className={styles.keptCard}><CheckCircle aria-hidden className="size-4" /><div><strong>{keptEvent?.title || "Meeting"}</strong><p>{keptAccount?.google_email} · {keptEvent ? eventTime(keptEvent, board.time_zone) : "Time unavailable"}</p></div></div>
@@ -180,7 +180,7 @@ export function CalendarConflictPanel({ board, keep, getIdToken, initialDraft, o
           {checked ? <label className={styles.noteLabel}>Note to this organizer<Textarea disabled={busy} value={notes[key(choice.ref)] || ""} maxLength={MAX_CALENDAR_DECLINE_REASON_LENGTH} onChange={event => { resetReview(); const next = { ...notes, [key(choice.ref)]: event.target.value }; setNotes(next); onDraftChange({ selected, notes: next }); }} placeholder="Explain why you cannot attend" /></label> : null}
         </div>;
       })}</div>
-      <CalendarCompactAction disabled={busy || !board.complete || !board.conflicts_complete || selected.length === 0 || selected.some(value => !notes[value]?.trim() || notes[value].length > MAX_CALENDAR_DECLINE_REASON_LENGTH)} onClick={prepare}>{busy ? "Preparing…" : "Review Calendar and Mail"}</CalendarCompactAction>
+      <CalendarCompactAction disabled={busy || !board.complete || !board.conflicts_complete || selected.length === 0 || selected.some(value => !notes[value]?.trim() || notes[value].length > MAX_CALENDAR_DECLINE_REASON_LENGTH)} onClick={prepare}>{busy ? "Preparing" : "Review Calendar and Mail"}</CalendarCompactAction>
     </>}
     {error ? <div role="alert" className={styles.conflictError}><AlertTriangle aria-hidden className="size-4" /><span>{error.message}{error instanceof GoogleCalendarError && error.reasonCode?.startsWith("GMAIL") && onMailConnect ? <CalendarCompactAction disabled={busy} onClick={() => void execute(onMailConnect)}>Enable Mail sending</CalendarCompactAction> : null}</span></div> : null}
   </section>;

@@ -81,7 +81,7 @@ export function DocumentRequestQuoteNotice({
   /** Who sets the price when there is no estimate yet. */
   personName?: string;
 }) {
-  if (loading) return <HelperText role="status">Checking price…</HelperText>;
+  if (loading) return <HelperText role="status">Checking price</HelperText>;
   if (error) return (
     <div className="space-y-1">
       <HelperText role="alert">{error}</HelperText>

@@ -254,7 +254,7 @@ import {
 } from "@/lib/one-location/share-countdown";
 import { summarizeShareAudience, summarizeShareEndTimes } from "@/lib/one-location/grant-lanes";
 import { driveEtaText } from "@/app/one/location/drive-eta";
-import { publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
+import { formatCircleInviteDisplayUrl, formatPublicInviteDisplayUrl, publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
 import {
   LOCATION_BLOCK_MESSAGE,
   LOCATION_COPY,
@@ -1424,13 +1424,6 @@ function publicSubmissionLabel(
   submission: OneLocationPublicInviteSubmission,
 ): string {
   return safePersonLabel(submission.visitorDisplayName, "Public request");
-}
-
-function publicInviteUrlPreview(value: string): string {
-  const url = value.trim();
-  if (!url) return "";
-  const maxLength = 52;
-  return url.length > maxLength ? `${url.slice(0, maxLength)}...` : url;
 }
 
 function statusVariant(
@@ -7100,9 +7093,7 @@ export function OneLocationAgentPageContent({
                   [grant.id]: { message: waiting, tone: "waiting" },
                 };
           });
-          if (!silent) toast.message(awaitingFirstPublishMessage(), {
-            classNames: { title: "!line-clamp-1" },
-          });
+          if (!silent) toast.message(awaitingFirstPublishMessage());
           return "awaiting";
         }
         if (result.envelopeId) {
@@ -7193,9 +7184,7 @@ export function OneLocationAgentPageContent({
           // Only nudge with a gentle (non-error) toast on an explicit tap, and
           // never on the background poll, so the page stays quiet while waiting.
           if (!silent) {
-            toast.message(waitingMessage, {
-              classNames: { title: "!line-clamp-1" },
-            });
+            toast.message(waitingMessage);
           }
           return "awaiting";
         }
@@ -8942,10 +8931,6 @@ export function OneLocationAgentPageContent({
       const toastOutcome = describeContactSyncToast(result);
       const outcomeOptions = {
         description: toastOutcome.description,
-        classNames: {
-          title: "line-clamp-1",
-          description: "line-clamp-1",
-        },
         ...(outcome.remedy === "pick_more"
           ? {
               action: {
@@ -15963,7 +15948,7 @@ export function OneLocationAgentPageContent({
                   onEnded={handleLiveShareEnded}
                 />
               ) : null}
-              <HushhLoader variant="page" label="Loading location..." />
+              <HushhLoader variant="page" label="Loading location" />
             </>
           ) : (
             <LocationRedesignHub vm={locationHubVm} nativeFrame={locationNativeFrame} />
@@ -16273,7 +16258,7 @@ export function OneLocationAgentPageContent({
                         setRecipientSearch(event.target.value)
                       }
                       className="h-10 w-full rounded-[14px] border border-black/[0.04] bg-white pl-10 pr-4 text-[15px] text-[#1c1c1e] shadow-sm outline-none transition-shadow placeholder:text-[#8e8e93] focus:ring-2 focus:ring-inset focus:ring-[color:var(--app-accent-ring)] dark:border-white/[0.08] dark:bg-white/[0.07] dark:text-white"
-                      placeholder="Search One Network..."
+                      placeholder="Search One Network"
                       type="text"
                     />
                   </div>
@@ -16344,7 +16329,7 @@ export function OneLocationAgentPageContent({
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                                  <span className="min-w-0 max-w-full truncate text-[16px] font-semibold tracking-tight text-[#1c1c1e] dark:text-white">
+                                  <span className="min-w-0 max-w-full break-words text-[16px] font-semibold tracking-tight text-[#1c1c1e] dark:text-white">
                                     {recipientLabel(recipient)}
                                   </span>
                                   <span className="rounded-md bg-[color:var(--app-accent-surface)] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[color:var(--app-accent)] dark:bg-[color:var(--app-accent-surface)] dark:text-[color:var(--app-accent-deep)]">
@@ -16511,7 +16496,7 @@ export function OneLocationAgentPageContent({
                                 }
                                 className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-full bg-[color:var(--app-accent-surface)] px-3 text-[12px] font-semibold text-[color:var(--app-accent-deep)] transition-colors hover:bg-[color:var(--app-accent-surface-strong)] hover:text-[#1c1c1e] dark:bg-[color:var(--app-accent-surface)] dark:text-[color:var(--app-accent-bright)] dark:hover:bg-[color:var(--app-accent-surface-strong)] dark:hover:text-white"
                               >
-                                <span className="min-w-0 truncate">
+                                <span className="min-w-0 break-words">
                                   {recipientLabel(recipient)}
                                 </span>
                                 <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -16632,7 +16617,7 @@ export function OneLocationAgentPageContent({
                                 }
                                 className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-full bg-[color:var(--app-accent-surface)] px-3 text-[12px] font-semibold text-[color:var(--app-accent-deep)] transition-colors hover:bg-[color:var(--app-accent-surface-strong)] hover:text-[#1c1c1e] dark:bg-[color:var(--app-accent-surface)] dark:text-[color:var(--app-accent-bright)] dark:hover:bg-[color:var(--app-accent-surface-strong)] dark:hover:text-white"
                               >
-                                <span className="min-w-0 truncate">
+                                <span className="min-w-0 break-words">
                                   {recipientLabel(recipient)}
                                 </span>
                                 <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -16899,9 +16884,9 @@ export function OneLocationAgentPageContent({
                         <span
                           title={circleInviteUrl}
                           aria-label={`Invite to One link ${circleInviteUrl}`}
-                          className="block truncate text-[13px] font-medium text-[#1c1c1e] dark:text-white"
+                          className="block break-words text-[13px] font-medium text-[#1c1c1e] dark:text-white"
                         >
-                          {publicInviteUrlPreview(circleInviteUrl)}
+                          {formatCircleInviteDisplayUrl(circleInviteUrl)}
                         </span>
                       ) : (
                         <span
@@ -17008,9 +16993,9 @@ export function OneLocationAgentPageContent({
                         <span
                           title={publicInviteUrl}
                           aria-label={`Public location link ${publicInviteUrl}`}
-                          className="block truncate text-[13px] font-medium text-[#1c1c1e] dark:text-white"
+                          className="block break-words text-[13px] font-medium text-[#1c1c1e] dark:text-white"
                         >
-                          {publicInviteUrlPreview(publicInviteUrl)}
+                          {formatPublicInviteDisplayUrl(publicInviteUrl)}
                         </span>
                       ) : (
                         <span

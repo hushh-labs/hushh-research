@@ -1,11 +1,11 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { FeedForYouView, type FeedForYouViewProps } from "@/components/feed/feed-for-you-view";
+import { FeedForYouView, madeBeforeToday, type FeedForYouViewProps } from "@/components/feed/feed-for-you-view";
 import { FeedSections } from "@/components/feed/feed-sections";
 import { FeedTopBarContent } from "@/components/feed/feed-top-bar-slot";
 import { TopBarRouteExtensionHost } from "@/components/app-ui/top-bar-route-extension";
-import { FEED_IDEAS_PROMPT, FEED_START_PROMPT, type ForYouCard } from "@/lib/feed/for-you";
+import { FEED_IDEAS_PROMPT, FEED_START_PROMPT, INBOX_CATCH_UP_PROMPT, WEEK_PLAN_PROMPT, type ForYouCard } from "@/lib/feed/for-you";
 
 const now = new Date(2026, 11, 27, 10, 0).getTime();
 const meeting: ForYouCard = {
@@ -93,6 +93,94 @@ describe("FeedForYouView", () => {
     expect(screen.queryByTestId("feed-for-you-empty-memory")).toBeNull();
   });
 
+  it("shows the next days when today holds nothing more, and a clear week when Calendar is empty", () => {
+    const tomorrow: ForYouCard = { ...meeting, id: "calendar:e3", kind: "upcoming", title: "Investor call", when: "Tomorrow · 9:00 – 9:30" };
+    const props = renderView({ upcoming: [tomorrow] });
+    const section = screen.getByTestId("feed-for-you-upcoming");
+    expect(within(section).getByRole("heading", { name: "Investor call" })).toBeInTheDocument();
+    fireEvent.click(within(section).getByRole("button", { name: "Prepare with One" }));
+    expect(props.onAsk).toHaveBeenCalledWith(expect.not.stringContaining("today"));
+    expect(screen.queryByTestId("feed-for-you-caught-up")).toBeNull();
+    cleanup();
+    const clear = renderView({ weekClear: true });
+    fireEvent.click(within(screen.getByTestId("feed-for-you-week-clear")).getByRole("button", { name: "Plan my week with One" }));
+    expect(clear.onAsk).toHaveBeenCalledWith(WEEK_PLAN_PROMPT);
+    expect(screen.queryByTestId("feed-for-you-caught-up")).toBeNull();
+  });
+
+  it("shows mail waiting for a reply with a catch-up through One", () => {
+    const onOpenMail = vi.fn();
+    const props = renderView({
+      inbox: { count: 3, lines: [{ id: "t1", from: "Priya", subject: "Contract draft" }] },
+      onOpenMail,
+    });
+    const card = screen.getByTestId("feed-for-you-inbox");
+    expect(within(card).getByRole("heading", { name: "3 emails need your reply" })).toBeInTheDocument();
+    expect(within(card).getByText("Priya")).toBeInTheDocument();
+    expect(within(card).getByText("From Gmail").className).toContain("break-words");
+    expect(within(card).getByText("From Gmail").className).not.toContain("truncate");
+    const inboxLine = within(card).getByText("Priya").closest("li")!;
+    expect(inboxLine.className).toContain("break-words");
+    expect(inboxLine.className).not.toContain("truncate");
+    fireEvent.click(within(card).getByRole("button", { name: "Catch up with One" }));
+    expect(props.onAsk).toHaveBeenCalledWith(INBOX_CATCH_UP_PROMPT);
+    fireEvent.click(within(card).getByRole("button", { name: "Open Mail" }));
+    expect(onOpenMail).toHaveBeenCalled();
+    fireEvent.click(within(card).getByRole("button", { name: /^Hide emails/ }));
+    expect(props.onHide).toHaveBeenCalledWith("gmail:needs-reply");
+  });
+
+  it("shows the sandbox's news and ideas, and a placeholder while they are being made", () => {
+    const props = renderView({
+      suggestions: [
+        { id: "n1", kind: "news", title: "F1 2027 calendar announced", summary: "Two new races.", why: "Because you follow F1",
+          topic: "Formula 1", url: "https://news.example/f1", source: "news.example" },
+        { id: "i1", kind: "idea", title: "Plan a race weekend", summary: "Pick one race to watch live.", why: "Because you follow F1",
+          topic: "Formula 1", url: null, source: null },
+      ],
+      picks: { preparing: false, status: "ready" },
+    });
+    const [news, idea] = screen.getAllByTestId("feed-for-you-pick");
+    expect(within(news!).getByRole("link", { name: /Read/ })).toHaveAttribute("href", "https://news.example/f1");
+    expect(within(idea!).queryByRole("link")).toBeNull();
+    fireEvent.click(within(idea!).getByRole("button", { name: "Do this with One" }));
+    expect(props.onAsk).toHaveBeenCalledWith(expect.stringContaining("Plan a race weekend"));
+    fireEvent.click(within(news!).getByRole("button", { name: "Hide F1 2027 calendar announced" }));
+    expect(props.onHide).toHaveBeenCalledWith("pick:n1");
+    cleanup();
+    renderView({ picks: { preparing: true, status: null } });
+    const preparingEl = screen.getByTestId("feed-for-you-picks-preparing");
+    expect(preparingEl).toBeInTheDocument();
+    expect(preparingEl.textContent).toContain("One is picking news and ideas for you");
+    expect(preparingEl.textContent).not.toMatch(/[….]$/);
+    expect(preparingEl.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("feed-for-you-caught-up")).toBeNull();
+    cleanup();
+    renderView({ picks: { preparing: false, status: "background_off" } });
+    expect(screen.getByTestId("feed-for-you-background-off")).toBeInTheDocument();
+  });
+
+  it("keeps yesterday's picks under Earlier until today's arrive", () => {
+    const pick = { id: "n1", kind: "news" as const, title: "Yesterday's race", summary: "", why: "", topic: "F1",
+      url: "https://news.example/a", source: "news.example" };
+    const yesterday = new Date(now - 20 * 3_600_000).toISOString();
+    renderView({ suggestions: [pick], picks: { preparing: true, status: "ready", generatedAt: yesterday } });
+    const earlier = screen.getByTestId("feed-for-you-earlier");
+    expect(within(earlier).getByRole("heading", { name: "Earlier" })).toBeInTheDocument();
+    expect(within(earlier).getByText("Yesterday's race")).toBeInTheDocument();
+    const today = screen.getByTestId("feed-for-you-picks");
+    const compactPreparing = within(today).getByTestId("feed-for-you-picks-preparing");
+    expect(compactPreparing).toBeInTheDocument();
+    expect(compactPreparing.querySelectorAll(".animate-pulse")).toHaveLength(0);
+    expect(within(today).queryByText("Yesterday's race")).toBeNull();
+    cleanup();
+    renderView({ suggestions: [pick], picks: { preparing: false, status: "ready", generatedAt: new Date(now - 3_600_000).toISOString() } });
+    expect(screen.queryByTestId("feed-for-you-earlier")).toBeNull();
+    expect(within(screen.getByTestId("feed-for-you-picks")).getByText("Yesterday's race")).toBeInTheDocument();
+    expect(madeBeforeToday(null, now)).toBe(false);
+    expect(madeBeforeToday("not a date", now)).toBe(false);
+  });
+
   it("offers to connect Calendar when it is not connected", () => {
     const props = renderView({ calendar: "not-connected" });
     fireEvent.click(within(screen.getByTestId("feed-for-you-connect-calendar")).getByRole("button", { name: "Connect" }));
@@ -112,9 +200,10 @@ describe("FeedSections", () => {
     const notifications = within(tabs).getByRole("tab", { name: "Notifications (3)" });
     expect(forYou).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("suggestions")).toBeVisible();
-    expect(screen.getByTestId("feed-panel-notifications")).not.toBeVisible();
+    const panel = (value: string) => screen.getByTestId(`feed-panel-${value}`).closest('[role="tabpanel"]')!;
+    expect(panel("notifications")).toHaveAttribute("aria-hidden", "true");
     expect(notifications).toHaveAttribute("aria-controls", "top-shell-feed-panel-notifications");
-    expect(screen.getByTestId("feed-panel-notifications")).toHaveAttribute("aria-labelledby", notifications.id);
+    expect(panel("notifications")).toHaveAttribute("aria-labelledby", notifications.id);
     fireEvent.click(notifications);
     expect(onTabChange).toHaveBeenCalledWith("notifications");
     rerender(<>
@@ -123,7 +212,7 @@ describe("FeedSections", () => {
     </>);
     expect(screen.getByRole("tab", { name: "Notifications" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("alerts")).toBeVisible();
-    expect(screen.getByTestId("feed-panel-for-you")).not.toBeVisible();
+    expect(panel("for-you")).toHaveAttribute("aria-hidden", "true");
   });
 
   it("keeps the tabs in the top bar when Notifications also puts its search there", () => {

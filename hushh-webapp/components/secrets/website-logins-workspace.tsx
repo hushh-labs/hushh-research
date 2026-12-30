@@ -1,8 +1,9 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, type ForwardedRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, type ForwardedRef } from "react";
 import { usePathname } from "next/navigation";
 import { MoreHorizontal, Plus } from "@/components/icons";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { HelperText } from "@/components/app-ui/typography";
@@ -117,6 +118,20 @@ function WebsiteLoginsWorkspaceView(
     pane?.open ? { profile_pane: "1" } : undefined,
   );
 
+  const query = searchQuery.trim().toLowerCase();
+  const logins = useMemo(
+    () =>
+      query
+        ? model.items.filter((item) =>
+            item.label.toLowerCase().includes(query) ||
+            (item.username ?? "").toLowerCase().includes(query) ||
+            item.boundOrigins.some((origin) => origin.toLowerCase().includes(query)),
+          )
+        : model.items,
+    [model.items, query],
+  );
+  const list = useLongList(logins.length, `${model.owner.userId ?? ""}:${model.owner.epoch}:${query}`);
+
   if (model.locked) {
     return (
       <SurfaceInset className="px-4 py-4 text-sm text-muted-foreground" role="status">
@@ -155,15 +170,6 @@ function WebsiteLoginsWorkspaceView(
       />
     );
   }
-
-  const query = searchQuery.trim().toLowerCase();
-  const logins = query
-    ? model.items.filter((item) =>
-        item.label.toLowerCase().includes(query) ||
-        (item.username ?? "").toLowerCase().includes(query) ||
-        item.boundOrigins.some((origin) => origin.toLowerCase().includes(query)),
-      )
-    : model.items;
 
   return (
     <section className="space-y-3" aria-label="Saved website logins">
@@ -292,7 +298,7 @@ function WebsiteLoginsWorkspaceView(
       >
         {model.loading && !model.items.length ? (
           <div className="px-4 py-4 text-xs text-muted-foreground" role="status">
-            Loading saved logins…
+            Loading saved logins
           </div>
         ) : !model.loading && !model.failed && !model.items.length ? (
           <div className="px-4 py-5 text-sm text-muted-foreground">
@@ -307,6 +313,7 @@ function WebsiteLoginsWorkspaceView(
           <div className="px-4 py-4 text-sm text-muted-foreground">No matching logins</div>
         ) : (
           logins
+            .slice(0, list.count)
             .map((item) => {
               const gov = normalizeVaultGovernance(item.governance, "login");
               const accessTag = gov.agentAccess === "never"
@@ -336,7 +343,6 @@ function WebsiteLoginsWorkspaceView(
                 <SettingsRow
                   key={item.id}
                   title={item.label}
-                  textOverflow={compact ? "truncate" : "wrap"}
                   trailingInteractive
                   description={[
                     summarizeOrigins(item.boundOrigins),
@@ -440,6 +446,7 @@ function WebsiteLoginsWorkspaceView(
             })
         )}
       </SettingsGroup>
+      <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
 
       {!compact ? (
         <HelperText className="px-1">

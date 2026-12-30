@@ -145,7 +145,7 @@ describe("Mail brief in chat", () => {
     cleanup();
     // A sync this turn started replaces the hint; there is nothing to open while it runs.
     render(<MailChatCard experience={receiptSetupExperience("syncing") as never} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Syncing receipts…");
+    expect(screen.getByRole("status")).toHaveTextContent("Syncing receipts");
     expect(screen.queryByRole("button")).toBeNull();
   });
 
@@ -193,7 +193,7 @@ describe("Mail brief in chat", () => {
   it("drops a running receipt sync card when its turn is stopped, and keeps every other card", () => {
     const syncing = { id: "turn:receipt-setup", experience: receiptSetupExperience("syncing") };
     const others = [{ id: "older:receipt-setup", experience: receiptSetupExperience("sync_required") }, { id: "turn:mail-brief", experience: syncing.experience }];
-    // Negative control: a stopped turn kept "Syncing receipts…" for a sync it no longer waits for.
+    // Negative control: a stopped turn kept "Syncing receipts" for a sync it no longer waits for.
     expect(withoutSyncingReceiptCard([syncing, ...others])).toEqual(others);
   });
 });

@@ -140,7 +140,7 @@ describe("Drive question card", () => {
       const allow = await screen.findByRole("button", { name: "Allow" });
       fireEvent.click(allow);
       fireEvent.click(allow);
-      expect(await screen.findByText("Searching your Drive…")).toBeVisible();
+      expect(await screen.findByText("Searching your Drive")).toBeVisible();
       expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
       fireEvent.click(screen.getByRole("button", { name: "Deny" }));
@@ -314,7 +314,7 @@ describe("Drive question card", () => {
     const cancel = await screen.findByRole("button", { name: "Cancel question" });
     fireEvent.click(cancel);
     fireEvent.click(cancel);
-    expect(await screen.findByText("Cancelling…")).toBeVisible();
+    expect(await screen.findByText("Cancelling")).toBeVisible();
     expect(state.service.cancelQuery).toHaveBeenCalledOnce();
     expect(state.service.cancelQuery).toHaveBeenCalledWith("owner-a", requestId, 2, expect.any(Function));
     await act(async () =>
@@ -356,7 +356,7 @@ describe("Drive question card", () => {
           : view({ direction: "outgoing", status, canDecide: false }),
       );
       const rendered = mount({ direction: "outgoing" });
-      await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+      await waitFor(() => expect(screen.queryByText("Loading")).toBeNull());
       expect(screen.queryByRole("button", { name: "Cancel question" })).toBeNull();
       rendered.unmount();
     }

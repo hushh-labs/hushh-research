@@ -2737,7 +2737,7 @@ A mid-stream failure aborts the body without a success footer. The platform-awar
 account service accepts bulk JSON beyond the generic small-API 10 MiB cap, but
 requires the complete successful envelope and cancels stalled reads after 240
 seconds. Partial JSON never becomes an apparently complete encrypted backup.
-The Memory screen's **Download Memory** control does not use this bundle. It
+The Memory screen's **Export my memory** control does not use this bundle. It
 decrypts only the long-term memory document on the device and saves it as
 `memory.md`. The account export route itself is
 unchanged.

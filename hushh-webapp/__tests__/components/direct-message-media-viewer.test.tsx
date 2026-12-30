@@ -100,3 +100,72 @@ it("returns to the shared-items list on Escape after Back to shared items", asyn
   expect(await screen.findByRole("tablist", { name: "Shared items" })).toBeVisible();
   expect(onOpenChange).not.toHaveBeenCalledWith(false);
 });
+
+it("pages media, links, documents, and starred lists 20 at a time via LongListEnd and resets per tab", () => {
+  const manyMessages: DirectMessage[] = [
+    ...Array.from({ length: 35 }, (_, index) => ({
+      id: `media-${index + 1}`,
+      conversationId: "conversation-1",
+      senderIsViewer: false,
+      content: `See https://example-${index + 1}.test/path`,
+      createdAt: "2026-12-22T10:00:00Z",
+      attachment: {
+        name: `photo-${index + 1}.png`,
+        kind: "photo" as const,
+        mimeType: "image/png",
+        size: 1024,
+      },
+    })),
+    ...Array.from({ length: 25 }, (_, index) => ({
+      id: `doc-${index + 1}`,
+      conversationId: "conversation-1",
+      senderIsViewer: true,
+      content: `Document ${index + 1}`,
+      createdAt: "2026-12-22T10:00:00Z",
+      attachment: {
+        name: `report-${index + 1}.pdf`,
+        kind: "document" as const,
+        mimeType: "application/pdf",
+        size: 2048,
+      },
+    })),
+  ] as DirectMessage[];
+  const starredIds = manyMessages.slice(0, 30).map((item) => item.id);
+
+  render(
+    <DirectMessageMediaGalleryDialog
+      open
+      initialTab="media"
+      onOpenChange={vi.fn()}
+      peerLabel="Synthetic peer"
+      messages={manyMessages}
+      starredMessageIds={starredIds}
+      onJumpToMessage={vi.fn()}
+    />,
+  );
+
+  // Media tab: 35 total, 20 shown initially, loads remaining 15 on Show more.
+  expect(screen.getByRole("tab", { name: /Media/ })).toHaveTextContent("35");
+  expect(screen.getAllByRole("listitem")).toHaveLength(20);
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(35);
+  expect(screen.queryByTestId("long-list-end")).toBeNull();
+
+  // Links tab resets back to 20 and paginates to 35.
+  fireEvent.click(screen.getByRole("tab", { name: /Links/ }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(20);
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(35);
+
+  // Docs tab resets back to 20 and paginates to 25.
+  fireEvent.click(screen.getByRole("tab", { name: /Docs/ }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(20);
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(25);
+
+  // Starred tab resets back to 20 and paginates to 30.
+  fireEvent.click(screen.getByRole("tab", { name: /Starred/ }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(20);
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(30);
+});
