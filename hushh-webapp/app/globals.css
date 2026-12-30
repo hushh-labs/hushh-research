@@ -4964,7 +4964,8 @@ body[data-mark-places-or-wallet] [data-app-shell-top-spacer="true"] {
   );
 }
 
-html[data-top-shell-has-extension="true"] [data-location-hub] {
+html[data-top-shell-has-extension="true"] [data-location-hub],
+html[data-top-shell-has-extension="true"] [data-top-extension-tight="true"] {
   margin-top: calc(8px - var(--top-fade-active, 22px));
 }
 

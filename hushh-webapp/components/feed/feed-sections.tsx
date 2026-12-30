@@ -50,7 +50,7 @@ export function FeedSections({
   };
   return (
     <>
-      <TopBarRouteExtension width="agent">
+      <TopBarRouteExtension width="agent" className="pb-0">
         <div data-top-chrome-collapse-consumer="">
           <TopShellTabs
             ariaLabel="Feed sections"
@@ -58,14 +58,16 @@ export function FeedSections({
             onValueChange={(value) => onTabChange(value as FeedTab)}
           />
         </div>
-        {tab === "notifications" ? <div ref={setSlot} className="pt-2" data-testid="feed-top-bar-section-slot" /> : null}
+        {tab === "notifications" ? <div ref={setSlot} className="pt-1" data-testid="feed-top-bar-section-slot" /> : null}
       </TopBarRouteExtension>
       <FeedTopBarSlotContext.Provider value={tab === "notifications" ? slot : null}>
-        <SwipeViews tabSetId="feed" options={FEED_TABS} activeValue={tab} onSelectionChange={(value) => onTabChange(value as FeedTab)}
-          panelInset="page" viewportMinHeight="fill" heightMode="active" holdHeightDuringTransition={false}>
-          <div data-testid="feed-panel-for-you">{forYou}</div>
-          <div data-testid="feed-panel-notifications">{notifications}</div>
-        </SwipeViews>
+        <div data-top-extension-tight="true" className="min-w-0">
+          <SwipeViews tabSetId="feed" options={FEED_TABS} activeValue={tab} onSelectionChange={(value) => onTabChange(value as FeedTab)}
+            panelInset="page" viewportMinHeight="fill" heightMode="active" holdHeightDuringTransition={false}>
+            <div data-testid="feed-panel-for-you">{forYou}</div>
+            <div data-testid="feed-panel-notifications">{notifications}</div>
+          </SwipeViews>
+        </div>
       </FeedTopBarSlotContext.Provider>
     </>
   );

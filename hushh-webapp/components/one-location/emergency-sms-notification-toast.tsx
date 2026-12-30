@@ -1,6 +1,7 @@
 "use client";
 
-import { ChevronRight, MapPin, Siren } from "@/components/icons";
+import { ChevronRight, MapPin } from "@/components/icons";
+import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 
 import { Icon } from "@hushh/morphy/ui";
 
@@ -34,14 +35,9 @@ export function EmergencySmsNotificationToast({
       className="flex w-full flex-col gap-3 text-left text-white break-words"
     >
       <div className="flex items-start gap-3">
-        <span className="relative mt-0.5 grid size-10 shrink-0 place-items-center rounded-full bg-white/15 ring-1 ring-inset ring-white/30">
+        <span className="relative mt-0.5 grid size-10 shrink-0 place-items-center rounded-full bg-[color:var(--app-destructive)] ring-2 ring-inset ring-white/80">
           <span className="absolute inset-0 animate-ping rounded-full bg-white/25 motion-reduce:animate-none" />
-          <Icon
-            icon={Siren}
-            size="md"
-            className="relative text-white"
-            aria-hidden="true"
-          />
+          <SmsTextIcon bare className="relative text-[11px] text-white" />
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-white">

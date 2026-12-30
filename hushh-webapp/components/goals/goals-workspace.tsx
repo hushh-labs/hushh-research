@@ -114,7 +114,7 @@ function GoalsTopTabBar({
   onTabChange: (next: "goals" | "tasks") => void;
 }) {
   return (
-    <TopBarRouteExtension width="agent">
+    <TopBarRouteExtension width="agent" className="pb-0">
       <div data-top-chrome-collapse-consumer="">
         <TopShellTabs
           tabSet={{
@@ -153,10 +153,10 @@ function GoalsSwipeFrame({
       heightMode="active"
       holdHeightDuringTransition={false}
     >
-      <div data-testid="goals-panel-tasks" className="space-y-4">
+      <div data-testid="goals-panel-tasks" className="space-y-3">
         {tasksPanel}
       </div>
-      <div data-testid="goals-panel-goals" className="space-y-4">
+      <div data-testid="goals-panel-goals" className="space-y-3">
         {goalsPanel}
       </div>
     </SwipeViews>
@@ -184,6 +184,7 @@ function GoalsShell({
     <AppPageShell
       ref={frame}
       width="agent"
+      headerContentSpacing="compact"
       fitContent
       data-one-type-scale="16-14-12"
       nativeTest={{
@@ -205,7 +206,12 @@ function GoalsShell({
           {headerContent}
         </>
       )}
-      <AppPageContentRegion className="space-y-4 pb-36">{children}</AppPageContentRegion>
+      <AppPageContentRegion
+        data-top-extension-tight={!showTitleHeader ? "true" : undefined}
+        className="space-y-3 pb-36"
+      >
+        {children}
+      </AppPageContentRegion>
     </AppPageShell>
   );
 }

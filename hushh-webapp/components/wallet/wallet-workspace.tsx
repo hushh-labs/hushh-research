@@ -160,9 +160,9 @@ function readSyncWalletIntroductionSeen(ownerId: string | null): boolean {
 
 /** One column for header and content, so both share a start line. */
 // The shell below is Location's agent column, so the tab strip and every pane share one measure.
-const WALLET_COLUMN = "mx-auto w-full space-y-[var(--page-header-section-gap)]";
+const WALLET_COLUMN = "mx-auto w-full";
 // No top padding: Location's panels start directly under the tab strip too.
-const WALLET_TAB_PANEL = "space-y-3.5";
+const WALLET_TAB_PANEL = "space-y-3";
 
 const CARD_SLOT_RADIUS = { borderRadius: `calc(100cqw * ${CARD_CORNER_RADIUS_RATIO})` };
 
@@ -1167,6 +1167,7 @@ export function WalletWorkspace() {
         <div
           className={cn(WALLET_COLUMN, presentationStyles.walletSurface)}
           data-wallet-hub
+          data-top-extension-tight={!introductionOpen && !nativeWorkspaceOwnsWalletSurface ? "true" : undefined}
           data-testid="one-wallet-workspace"
           data-view={view.kind}
           onKeyDown={onKeyDown}
@@ -1194,37 +1195,39 @@ export function WalletWorkspace() {
             introductionLoading ? <WalletCollectionSkeleton owned /> :
             <WalletIntroduction loading={introductionSaving} onConnect={() => void completeIntroduction()} />
           ) : <>
-          <div
-            className="space-y-4"
-            aria-hidden={nativeWorkspaceOwnsWalletSurface}
-            inert={nativeWorkspaceOwnsWalletSurface}
-            style={nativeWorkspaceOwnsWalletSurface ? { visibility: "hidden" } : undefined}
-          >
-            {nativeWallet ? <div className={workspaceStyles.actions}>
-              <span className={workspaceStyles.collectionCount}>{ready ? `${cards.length} ${cards.length === 1 ? "payment card" : "payment cards"}` : "Your cards"}</span>
-              <div className="flex items-center gap-2">
-                <Button ref={walletAccessTrigger} variant="ghost" size="compact" disabled={!ready} onClick={() => setWalletAccessOpen(true)} aria-label="Wallet access" className={workspaceStyles.accessButton}><ShieldCheck aria-hidden="true" className="size-4" /><span>Wallet access</span></Button>
-                <Button ref={addTrigger} size="compact" disabled={!ready || Boolean(currentSave)} onClick={() => selectTab("add")} aria-label="Add a card" data-testid="one-wallet-add"><Plus aria-hidden="true" className="size-4" />Add card</Button>
+          {!nativeWorkspaceOwnsWalletSurface ? (
+            <TopBarRouteExtension width="agent" className="pb-0">
+              <div data-top-chrome-collapse-consumer="">
+                <TopShellTabs
+                  tabSet={{
+                    id: "wallet",
+                    label: "Wallet",
+                    queryParam: "view",
+                    activeValue: collectionTab,
+                    tabs: walletTabs.map((option) => ({ ...option, href: pathname })),
+                  }}
+                  onValueChange={selectTab}
+                  disabled={!ready}
+                />
               </div>
-            </div> : null}
-            {!nativeWorkspaceOwnsWalletSurface ? (
-              <TopBarRouteExtension width="agent">
-                <div data-top-chrome-collapse-consumer="">
-                  <TopShellTabs
-                    tabSet={{
-                      id: "wallet",
-                      label: "Wallet",
-                      queryParam: "view",
-                      activeValue: collectionTab,
-                      tabs: walletTabs.map((option) => ({ ...option, href: pathname })),
-                    }}
-                    onValueChange={selectTab}
-                    disabled={!ready}
-                  />
+            </TopBarRouteExtension>
+          ) : null}
+          {nativeWallet ? (
+            <div
+              className="mb-3"
+              aria-hidden={nativeWorkspaceOwnsWalletSurface}
+              inert={nativeWorkspaceOwnsWalletSurface}
+              style={nativeWorkspaceOwnsWalletSurface ? { visibility: "hidden" } : undefined}
+            >
+              <div className={workspaceStyles.actions}>
+                <span className={workspaceStyles.collectionCount}>{ready ? `${cards.length} ${cards.length === 1 ? "payment card" : "payment cards"}` : "Your cards"}</span>
+                <div className="flex items-center gap-2">
+                  <Button ref={walletAccessTrigger} variant="ghost" size="compact" disabled={!ready} onClick={() => setWalletAccessOpen(true)} aria-label="Wallet access" className={workspaceStyles.accessButton}><ShieldCheck aria-hidden="true" className="size-4" /><span>Wallet access</span></Button>
+                  <Button ref={addTrigger} size="compact" disabled={!ready || Boolean(currentSave)} onClick={() => selectTab("add")} aria-label="Add a card" data-testid="one-wallet-add"><Plus aria-hidden="true" className="size-4" />Add card</Button>
                 </div>
-              </TopBarRouteExtension>
-            ) : null}
-          </div>
+              </div>
+            </div>
+          ) : null}
           <div
             aria-hidden={nativeWorkspaceOwnsWalletSurface}
             inert={nativeWorkspaceOwnsWalletSurface}
@@ -1328,7 +1331,7 @@ export function WalletWorkspace() {
           ) : null}
           </div>
           {!nativeWallet ? <div className={WALLET_TAB_PANEL}>
-            {ready && activeTab === "add" ? <div className="mx-auto w-full max-w-[560px] pb-4">
+            {ready && activeTab === "add" ? <div className="w-full pb-4">
               <SecureCardAddForm
                 key={`${renderedOwnerId}:${filing?.secretId ?? "new"}:${offerNickname ?? ""}:${formRevision}`}
                 backRoute={ROUTES.ONE_WALLET} collectSecurityCode showIntroduction={false}
