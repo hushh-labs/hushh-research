@@ -22,41 +22,44 @@ function BannerDrawing({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
-// Morning bell
-export const ScheduleBannerIllustration = memo(function ScheduleBannerIllustration() {
-  const id = useId();
+// Pencil in. The selected calendar date is already local to the active time zone.
+export const ScheduleBannerIllustration = memo(function ScheduleBannerIllustration({ date }: { date: string }) {
+  const sun = useId();
+  const top = useId();
   return (
-    <BannerDrawing id={id}>
-      <path d="M9 184h341" />
-      <path d="M23 184a77 77 0 0 1 154 0" fill={`url(#${id})`} />
-      <path d="m26 121-10-4m27-12L31 93m36 2-5-14m32 8V69" />
-      <path d="M26 51c10-20 32-17 31-1 9-18 24-24 38-20" />
-      <g transform="rotate(-10 183 110)">
-        <path d="M126 55 154 78m73-25-15 12M177 47V31h14v16" fill="var(--banner-paper)" />
-        <rect x="171" y="27" width="26" height="7" rx="3.5" fill="#fffa72" />
-        <path d="M121 32c-1-8 12-8 12-2l-4 7Z" fill="var(--banner-paper)" />
-        <path d="M105 72c-11-18 6-46 32-43 11 1 20 7 23 14Z" fill="#ffc3e8" />
-        <path d="M108 64c-4-11 3-22 11-25" />
-        <path d="M210 43c12-22 45-19 55 4 4 9 3 18-1 25Z" fill="#fffa72" />
-        <path d="M234 36c9 0 18 6 20 14" />
-        <path d="m144 151-12 20q0 8 9 5l20-17m47 2 15 29c4 6 11 2 10-4l-9-38" fill="var(--banner-paper)" />
-        <circle cx="184" cy="109" r="65" fill="var(--banner-paper)" />
-        <circle cx="184" cy="109" r="56.5" fill="var(--banner-paper)" />
-        <path d="M184 58v8m51 43h-8m-43 51v-8m-51-43h8" />
-        <path d="m155 89 29 20 30-30" />
-        <circle cx="184" cy="109" r="5.4" fill="#ffda0b" />
-      </g>
-      <path d="M83 184c-6-25-17-36-39-41 3 26 14 37 39 41Z" fill="var(--banner-paper)" />
-      <path d="M82 184c0-20 4-42 21-52 2 16-1 38-21 52Z" fill="#fffa72" />
-      <path d="m83 184-22-25" />
-      <path d="M290 184q0-37 16-77m-15 60c0-27-8-43-31-50 0 25 11 39 31 50Z" fill="var(--banner-paper)" />
-      <path d="M290 184q10-44 51-39c-10 24-23 35-51 39Z" fill="#ffc3e8" />
-      <path d="m291 182 30-25M282 49l11-10m-4 25 17-6" />
-      <g transform="translate(306 101) rotate(12)">
-        <path d="M-8-9c-22-25 20-33 14-3C23-35 39-5 12-3 42 3 22 30 9 10c9 31-28 23-15 0-25 21-33-15-8-13-24-14-1-32 6-6Z" fill="var(--banner-paper)" />
-        <circle r="8.7" fill="#ffda0b" />
-      </g>
-    </BannerDrawing>
+    <div className={styles.art} aria-hidden="true">
+      <svg data-calendar-art="pencil-in" focusable="false" viewBox="0 0 250 148" aria-hidden="true">
+      <defs>
+       <linearGradient id={sun} x1="0" y1=".25" x2=".8" y2=".7"><stop stopColor="#ffda04"/><stop offset=".52" stopColor="#ffe978"/><stop offset="1" stopColor="#ffb2d9"/></linearGradient>
+       <linearGradient id={top}><stop stopColor="#ffb2d9"/><stop offset=".48" stopColor="#ffd4dc"/><stop offset="1" stopColor="#ffed8a"/></linearGradient>
+      </defs>
+      <g fill="none" stroke="#232728" strokeWidth="1.85" strokeLinejoin="round" strokeLinecap="round">
+       <path d="M10 132h228M22 58l-9-5m19-5-7-11m22 5-2-10" stroke="currentColor"/>
+       <path d="M25 132A42 42 0 0 1 82 71L98 132Z" fill={`url(#${sun})`}/>
+       <path d="M179 26q7 0 9 9l19 89q2 8-5 8h-56Z" fill="#ffafd4"/>
+       <path d="m179 26-14 102h27l-4-93q0-8-9-9Z" fill="#292433"/>
+       <g transform="translate(72 22) skewX(-12)">
+        <rect x="10" y="4" width="119" height="106" rx="9" fill="#ff9cc9"/>
+        <rect x="5" y="2" width="119" height="108" rx="9" fill="#fff"/>
+        <rect width="119" height="110" rx="9" fill="#fffefa"/>
+        <path d="M0 26V9Q0 0 9 0H110Q119 0 119 9V26Z" fill={`url(#${top})`}/>
+        <g fill="#242728" stroke="none"><circle cx="20" cy="13" r="5.5"/><circle cx="59" cy="13" r="5.5"/><circle cx="98" cy="13" r="5.5"/></g>
+        <g fill="#fffef8"><rect x="16.5" y="-11" width="7" height="26" rx="3.5"/><rect x="55.5" y="-11" width="7" height="26" rx="3.5"/><rect x="94.5" y="-11" width="7" height="26" rx="3.5"/></g>
+        <text data-art-day="" x="36" y="80" fontSize="47" fontWeight="800" letterSpacing="-2" stroke="none" textAnchor="middle" fill="#16232c">{Number(date.slice(-2))}</text>
+        <path d="M13 90q14-5 42-2" stroke="#ffda14" strokeWidth="5"/>
+        <rect x="69" y="40" width="38" height="14" rx="4.5" fill="#ffe03d"/><rect x="69" y="64" width="28" height="14" rx="4.5" fill="#ffbfdf"/>
+        <path d="M67 94q7-7 9-3t10 0q4-2 5 3t12-3" strokeWidth="1.6"/>
+       </g>
+       <g transform="translate(155 113) rotate(-51)">
+        <path d="M0 0 20-8h87q6 0 6 6v4q0 6-6 6H20Z" fill="#fff9e0"/>
+        <path d="M9-3.6v7.2L0 0Z" fill="#232728"/>
+        <path d="M20-8h69V8H20q5-8 0-16Z" fill="#ffda10"/>
+        <path d="M24-3h65" stroke="#fff1a5" strokeWidth="3"/>
+        <path d="M89-8h8V8h-8Z" fill="#fff"/>
+        <path d="M97-8h11q5 0 5 5v6q0 5-5 5H97Z" fill="#ffb6d1"/>
+       </g>
+      </g></svg>
+    </div>
   );
 });
 

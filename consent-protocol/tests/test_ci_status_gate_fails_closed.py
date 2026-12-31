@@ -491,7 +491,7 @@ def test_changed_dependency_review_compares_all_pages_without_blocking_existing_
     assert "needs['preflight-checks'].outputs.dependencies != 'false' ||" in step["if"]
     assert "github.event.pull_request.changed_files || 3000) >= 3000" in step["if"]
     assert step["env"]["DEPENDENCY_BASE"] == (
-        "${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}"
+        "${{ needs['preflight-checks'].outputs.queue_base || github.event.pull_request.base.sha }}"
     )
     assert step["env"]["DEPENDENCY_HEAD"] == "${{ github.sha }}"
     gh = tmp_path / "gh"

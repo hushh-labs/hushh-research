@@ -253,19 +253,37 @@ def install_integration_postgres() -> Path:
     bindir = Path("/usr/lib/postgresql/16/bin")
     # The fixtures resolve pg_config separately and own initdb/pg_ctl. Do not
     # substitute the shared command-postgres URL for their isolated clusters.
-    sudo = ["/usr/bin/sudo", "-n", "env", "DEBIAN_FRONTEND=noninteractive"]
-    apt = [*sudo, "apt-get", "-qq", "-o", "Acquire::Retries=6"]
+    tools = ("pg_config", "initdb", "pg_ctl")
+    pgvector_control = Path("/usr/share/postgresql/16/extension/vector.control")
+    if pgvector_control.is_file() and all(shutil.which(tool, path=str(bindir)) for tool in tools):
+        return bindir
+
+    apt = [
+        "/usr/bin/sudo", "-n", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "-qq",
+        "-o", "Acquire::ForceIPv4=true",
+        "-o", "Acquire::http::Timeout=20",
+        "-o", "Acquire::https::Timeout=20",
+        "-o", "Acquire::Retries=4",
+    ]
     packages = ["postgresql-16", "libpq-dev", "postgresql-16-pgvector=0.6.0-1"]
-    try:
-        subprocess.run([*apt, "update"], check=True, timeout=120)
-        subprocess.run(
-            [*apt, "install", "-y", "--no-install-recommends", *packages],
-            check=True,
-            timeout=120,
-        )
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-        raise LaneError("Could not install integration PostgreSQL prerequisites") from error
-    for tool in ("pg_config", "initdb", "pg_ctl"):
+    for stage, timeout, args in (
+        ("update", 180, []),
+        ("install", 240, ["-y", "--no-install-recommends", *packages]),
+    ):
+        try:
+            subprocess.run(
+                [*apt, stage, *args], check=True, timeout=timeout, stderr=subprocess.DEVNULL
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+            if isinstance(error, subprocess.TimeoutExpired):
+                reason = f"timed out after {timeout}s"
+            elif isinstance(error, subprocess.CalledProcessError):
+                reason = f"exit code {error.returncode}"
+            else:
+                reason = f"OS error {error.errno}"
+            print(f"apt-get {stage}: {reason}", file=sys.stderr, flush=True)
+            raise LaneError("Could not install integration PostgreSQL prerequisites") from error
+    for tool in tools:
         if not shutil.which(tool, path=f"{bindir}:{RUNNER_PATH}"):
             raise LaneError(f"Missing integration PostgreSQL tool: {tool}")
     return bindir

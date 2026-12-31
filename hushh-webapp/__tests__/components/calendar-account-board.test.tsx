@@ -112,6 +112,13 @@ const openMeeting = async (title: RegExp | string) => {
   fireEvent.click(card);
   return card;
 };
+async function chooseFreeTimeOption(free: ReturnType<typeof within>, name: "Duration" | "Availability", value: string) {
+  const control = free.getByRole("combobox", { name });
+  fireEvent.click(control);
+  fireEvent.click(await screen.findByRole("option", { name: value }));
+  expect(control).toHaveTextContent(value);
+}
+
 /** Free time is collapsed by default under "Find free time" (Screenshot 7); click to expand it. */
 const showFreeTime = async () => {
   const existing = screen.queryByRole("region", { name: "Free time" });
@@ -120,8 +127,8 @@ const showFreeTime = async () => {
   }
   const free = within(await screen.findByRole("region", { name: "Free time" }));
   // Fixture openings are fixed instants, so on some machines they fall outside local working hours.
-  const all = free.queryByRole("button", { name: "All hours" });
-  if (all) fireEvent.click(all);
+  const availability = free.queryByRole("combobox", { name: "Availability" });
+  if (availability && !availability.textContent?.includes("All hours")) await chooseFreeTimeOption(free, "Availability", "All hours");
   return free;
 };
 /** Move the Schedule to a day through the Choose date dialog opened from the month. */
@@ -516,7 +523,7 @@ describe("three-account Calendar board", () => {
     openMenu(/Show schedule for All calendars/);
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /second@example/ }));
     const free = await showFreeTime();
-    fireEvent.click(free.getByRole("button", { name: "15 min" }));
+    await chooseFreeTimeOption(free, "Duration", "15 min");
     expect(firstSlot(free)).toHaveAttribute("data-opening", String(Date.parse(shared.start_at)));
   });
 
@@ -544,31 +551,32 @@ describe("three-account Calendar board", () => {
       fireEvent.click(free.getByRole("button", { name: label }));
       return offered();
     };
+    expect(free.getByRole("combobox", { name: "Availability" })).toHaveTextContent("Weekday hours");
     expect(visits("Afternoon")).toEqual(starts("16:30"));
     expect(visits("Evening")).toEqual(starts("17:00", "17:30"));
-    fireEvent.click(free.getByRole("button", { name: "All hours" }));
+    await chooseFreeTimeOption(free, "Availability", "All hours");
     expect(visits("Evening")).toEqual(starts("17:00", "17:30", "18:00", "18:30"));
-    fireEvent.click(free.getByRole("button", { name: "Weekday hours" }));
+    await chooseFreeTimeOption(free, "Availability", "Weekday hours");
     expect(visits("Evening")).toEqual(starts("17:00", "17:30"));
     expect(visits("Afternoon")).toEqual(starts("16:30"));
   });
 
-  it("carries one selected opening between list and Orbit, and reopens in the list", async () => {
+  it("keeps a chosen start while changing duration, restores focus and resets both filters when reopened", async () => {
     render(page());
     const free = await showFreeTime();
     const first = firstSlot(free);
     fireEvent.click(first);
     const schedule = () => free.getByRole("button", { name: "Schedule meeting" });
-    expect(free.queryByRole("slider")).toBeNull();
-    fireEvent.click(free.getByRole("button", { name: "View Orbit" }));
-    expect(free.getByRole("slider", { name: "Free opening" })).toBeInTheDocument();
+    await chooseFreeTimeOption(free, "Duration", "15 min");
     expect(schedule()).toHaveAttribute("data-book-start", first.dataset.opening);
-    fireEvent.click(free.getByRole("button", { name: "View list" }));
     expect(firstSlot(free)).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(free.getByRole("button", { name: "View Orbit" }));
     fireEvent.click(free.getByRole("button", { name: "Back to schedule" }));
-    expect(screen.getByRole("button", { name: "Find free time" })).toHaveFocus();
-    expect((await showFreeTime()).getByRole("button", { name: "View Orbit" })).toBeVisible();
+    const find = screen.getByRole("button", { name: "Find free time" });
+    expect(find).toHaveFocus();
+    fireEvent.click(find);
+    const reopened = within(screen.getByRole("region", { name: "Free time" }));
+    expect(reopened.getByRole("combobox", { name: "Duration" })).toHaveTextContent("30 min");
+    expect(reopened.getByRole("combobox", { name: "Availability" })).toHaveTextContent("Weekday hours");
   });
 
   it("follows local midnight and collapses free time even after returning to a previous day", async () => {
@@ -1087,8 +1095,13 @@ describe("three-account Calendar board", () => {
     for (const gone of ["Go to today", "Protect 2h focus"]) expect(screen.queryByRole("button", { name: gone })).toBeNull();
     expect(screen.queryByText(/GMT|UTC/)).toBeNull();
     expect(screen.queryByText("Calendars used for free time")).toBeNull();
-    expect(within(screen.getByRole("group", { name: "Meeting length" })).getAllByRole("button").map(button => button.textContent))
+    const duration = picker.getByRole("combobox", { name: "Duration" });
+    fireEvent.click(duration);
+    expect((await screen.findAllByRole("option")).map(option => option.textContent))
       .toEqual(["15 min", "30 min", "1 hr", "90 min", "2 hr", "3 hr"]);
+    fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
+    expect(duration).toHaveAttribute("aria-expanded", "false");
+    expect(duration).toHaveTextContent("30 min");
     expect(screen.queryByText(/Asia\/Calcutta/)).toBeNull();
     expect(screen.queryByRole("button", { name: /update permission/i })).toBeNull();
     expect(mocks.boardDay).toHaveBeenCalledWith(expect.objectContaining({ durationMinutes: 15 }));
@@ -1108,14 +1121,14 @@ describe("three-account Calendar board", () => {
     const banner = document.querySelector('[data-calendar-hero-banner="schedule"]');
     expect(banner?.querySelector("[data-calendar-summary]")).not.toBeNull();
     // The illustration is already painted before the pending read completes.
-    const artwork = banner?.querySelector('svg[viewBox="0 0 360 200"]');
+    const artwork = banner?.querySelector('[data-calendar-art="pencil-in"]');
     expect(artwork).toBeInTheDocument();
     expect(banner?.querySelector("img, image")).toBeNull();
     await act(async () => { finish({ ...board, time_zone: calendarTimeZone() }); });
     await screen.findByRole("button", { name: /^Planning review/ });
     expect(banner?.textContent).toMatch(/meeting/);
     expect(banner?.textContent).toMatch(/First at /);
-    expect(document.querySelector('[data-calendar-hero-banner="schedule"] svg[viewBox="0 0 360 200"]')).toBe(artwork);
+    expect(document.querySelector('[data-calendar-hero-banner="schedule"] [data-calendar-art="pencil-in"]')).toBe(artwork);
     expect(document.querySelector("[data-event] > i")).toBeNull();
     fireEvent.click(within(banner as HTMLElement).getByRole("button", { name: /First at / }));
     expect(await screen.findByRole("dialog")).toHaveTextContent("Planning review");
@@ -1600,7 +1613,7 @@ describe("three-account Calendar board", () => {
         await screen.findByRole("button", { name: /^Planning review/ });
         expect(screen.queryByRole("region", { name: "Free time" })).toBeNull();
         const card = await showFreeTime();
-        expect(card.getByRole("group", { name: "Meeting length" })).toBeInTheDocument();
+        expect(card.getByRole("combobox", { name: "Duration" })).toBeEnabled();
         expect(firstSlot(card)).toBeEnabled();
         expect(card.queryByRole("button", { name: /Protect/ })).toBeNull();
       } finally { restore(); }

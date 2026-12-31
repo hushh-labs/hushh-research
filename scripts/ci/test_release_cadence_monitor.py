@@ -453,29 +453,45 @@ class TestFlightCompletionTest(unittest.TestCase):
 
 
 class HistoricalReleaseBundleTest(unittest.TestCase):
-    def test_captured_controls_import_and_select_versions_without_source_checkout(self):
+    def setUp(self):
         root = Path(__file__).resolve().parents[2]
         workflow = (root / ".github/workflows/release-ios-appstore.yml").read_text()
+        workflow = workflow.replace("\\\n", " ")
         files = re.search(r"for file in (scripts/ci/materialize-ios-asc-key.sh[^;]+); do", workflow)[1].split()
-        with tempfile.TemporaryDirectory() as directory:
-            bundle = Path(directory)
-            for name in files:
-                target = bundle / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(root / name, target)
-            environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
-            result = subprocess.run([sys.executable, str(bundle / "scripts/ci/release-cadence.py"), "--help"],
-                                    cwd=bundle, env=environment, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            driver = ("import importlib.util,sys;sys.path.insert(0,'scripts/ci');"
-                      "s=importlib.util.spec_from_file_location('release','scripts/ci/submit-appstore-version.py');"
-                      "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);"
-                      "m.asc_get=lambda *args:{'data':[]};"
-                      "print(m.resolve_packaging_version('synthetic','app','1.4.1','IOS'))")
-            result = subprocess.run([sys.executable, "-c", driver], cwd=bundle, env=environment,
-                                    capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.strip(), "1.4.1")
+        self.bundle = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in files:
+            target = self.bundle / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / name, target)
+
+    def test_isolated_appstore_tools_check_production_before_upload(self):
+        tools = self.bundle / "scripts/ci"
+        python = [sys.executable, "-ESB"]
+        subprocess.run([*python, "release-cadence.py", "wait-production", "--help"], cwd=tools, check=True)
+        driver = """
+import importlib
+from unittest import TestCase, mock
+import release_cadence_github as github
+import release_cadence_native as native
+
+with mock.patch.object(github, "run_info", return_value={}):
+    with TestCase().assertRaisesRegex(github.UnsafeRelease, "Untrusted production deployment run"):
+        native.wait_production("org/repo", 200, "a" * 40)
+importlib.import_module("uat-retention-maintenance")
+"""
+        subprocess.run([*python, "-c", driver], cwd=tools, check=True)
+
+    def test_captured_controls_import_and_select_versions_without_source_checkout(self):
+        environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+        driver = ("import importlib.util,sys;sys.path.insert(0,'scripts/ci');"
+                  "s=importlib.util.spec_from_file_location('release','scripts/ci/submit-appstore-version.py');"
+                  "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);"
+                  "m.asc_get=lambda *args:{'data':[]};"
+                  "print(m.resolve_packaging_version('synthetic','app','1.4.1','IOS'))")
+        result = subprocess.run([sys.executable, "-c", driver], cwd=self.bundle, env=environment,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "1.4.1")
 
 
 if __name__ == "__main__":

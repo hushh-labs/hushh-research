@@ -20,6 +20,25 @@ const CALENDAR_RECOVERY: Readonly<Record<string, CalendarReadRecovery>> = {
   calendar_connection_changed: "retry",
 };
 
+export const CALENDAR_WRITE_FAILURE_BY_REASON: Readonly<Record<string, string>> = {
+  calendar_reauthorization_required: "Google Calendar needs to be reconnected, so nothing was added. Reconnect Google Calendar, then try again.",
+  calendar_not_connected: "Google Calendar isn’t connected, so nothing was added. Connect Google Calendar, then try again.",
+  calendar_permission_required: "One doesn’t have permission to add events to this Google Calendar. Allow Calendar scheduling, then try again.",
+  calendar_destination_read_only: "This calendar is read-only, so nothing was added. Ask One to use a calendar you can edit.",
+  calendar_rate_limited: "Google Calendar is busy right now, so nothing was added. Try again in a minute.",
+  calendar_not_found: "That event no longer exists in Google Calendar.",
+  calendar_availability_changed: "That time became busy, so nothing was added. Ask One for newly available times.",
+  calendar_accounts_changed: "Your Calendar changed after this review, so nothing was added. Ask One to prepare the meeting again.",
+  calendar_selection_changed: "Your Calendar changed after this review, so nothing was added. Ask One to prepare the meeting again.",
+  calendar_review_version_required: "Your Calendar changed after this review, so nothing was added. Ask One to prepare the meeting again.",
+  calendar_cancelled_requires_review: "The existing booking changed or was cancelled. Review it again.",
+  calendar_diverged_requires_review: "The existing booking changed or was cancelled. Review it again.",
+  calendar_undo_out_of_date: "This event changed after that, so nothing was undone.",
+  calendar_event_exists: "This meeting is already in your Calendar.",
+  calendar_invalid_request: "Google Calendar didn’t accept these meeting details. Ask One to prepare the meeting again.",
+  calendar_mutation_unconfirmed: "Google Calendar didn’t confirm the change. Check Calendar before trying again.",
+};
+
 export class GoogleCalendarError extends Error {
   constructor(
     message: string,

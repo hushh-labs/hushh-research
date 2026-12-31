@@ -1063,16 +1063,16 @@ class IdempotencyKey(unittest.TestCase):
     def test_only_env_shaping_needs_enter_the_key(self):
         self.assertEqual(
             cb.referenced_needs(WORKFLOW["jobs"]["integration-check"]),
-            [("preflight-gate", "document")],
+            [("preflight-gate", "document"), ("preflight-gate", "queue_base")],
         )
         # The owner route widens the unit selection; Cloud Build lanes receive it too.
         self.assertEqual(
             cb.referenced_needs(WORKFLOW["jobs"]["web-full-suite-check"]),
-            [("preflight-gate", "unit_selection")],
+            [("preflight-gate", "queue_base"), ("preflight-gate", "unit_selection")],
         )
         self.assertEqual(
             cb.referenced_needs(WORKFLOW["jobs"]["web-core-check"]),
-            [("preflight-gate", "web_core_fast_dev_pr")],
+            [("preflight-gate", "queue_base"), ("preflight-gate", "web_core_fast_dev_pr")],
         )
 
     def test_tags_are_valid_and_carry_cancellation_handles(self):
@@ -1577,16 +1577,57 @@ class LaneRunnerParity(unittest.TestCase):
                     pg.assert_not_called()
 
     def test_integration_requires_the_native_server_and_pg_config(self):
+        bindir = Path("/usr/lib/postgresql/16/bin")
         with (
             patch.object(runner.subprocess, "run") as run,
-            patch.object(runner.shutil, "which", return_value=None),
-            self.assertRaisesRegex(runner.LaneError, "pg_config"),
+            patch.object(runner.shutil, "which", return_value="/found") as which,
+            patch.object(runner.Path, "is_file", return_value=True) as is_file,
         ):
-            runner.install_integration_postgres()
-        install = run.call_args.args[0]
-        for package in ("postgresql-16", "libpq-dev", "postgresql-16-pgvector=0.6.0-1"):
-            self.assertIn(package, install)
-        self.assertTrue(run.call_args.kwargs["check"])
+            self.assertEqual(runner.install_integration_postgres(), bindir)
+            run.assert_not_called()
+            self.assertCountEqual(
+                [probe.args[0] for probe in which.call_args_list], ["pg_config", "initdb", "pg_ctl"]
+            )
+            for probe in which.call_args_list:
+                self.assertEqual(str(probe.kwargs["path"]), str(bindir))
+
+            is_file.return_value = False
+            which.return_value = None
+            with self.assertRaisesRegex(runner.LaneError, "pg_config"):
+                runner.install_integration_postgres()
+            update, install = run.call_args_list
+            for invocation, stage, timeout in ((update, "update", 180), (install, "install", 240)):
+                command = invocation.args[0]
+                self.assertIn(stage, command)
+                self.assertIn("DEBIAN_FRONTEND=noninteractive", command)
+                self.assertTrue(invocation.kwargs["check"])
+                self.assertEqual(invocation.kwargs["timeout"], timeout)
+                self.assertCountEqual(
+                    [command[i + 1] for i, arg in enumerate(command) if arg == "-o"],
+                    [
+                        "Acquire::ForceIPv4=true", "Acquire::http::Timeout=20",
+                        "Acquire::https::Timeout=20", "Acquire::Retries=4",
+                    ],
+                )
+            self.assertEqual(
+                install.args[0][install.args[0].index("--no-install-recommends") + 1 :],
+                ["postgresql-16", "libpq-dev", "postgresql-16-pgvector=0.6.0-1"],
+            )
+
+            for stage, code, effects in (
+                ("update", "180", [subprocess.TimeoutExpired("apt-get", 180, stderr=b"raw-error")]),
+                (
+                    "install", "100",
+                    [None, subprocess.CalledProcessError(100, "apt-get", stderr=b"raw-error")],
+                ),
+            ):
+                with self.subTest(stage=stage), redirect_stderr(io.StringIO()) as log:
+                    run.side_effect = effects
+                    with self.assertRaises(runner.LaneError):
+                        runner.install_integration_postgres()
+                    self.assertIn(stage, log.getvalue())
+                    self.assertIn(code, log.getvalue())
+                    self.assertNotIn("raw-error", log.getvalue())
 
     def test_parallel_protocol_reserves_cpu_without_overriding_stricter_settings(self):
         key = "PYTEST_XDIST_AUTO_NUM_WORKERS"

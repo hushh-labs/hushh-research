@@ -5,6 +5,7 @@ import {
   type ErrorInfo,
   type ReactNode,
   useCallback,
+  useMemo,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -158,7 +159,14 @@ import {
   A2uiConnectorSurfaceCard,
   isConnectorStatusSurface,
 } from "@/components/a2ui/a2ui-connector-surface-card";
-import { A2UI_SURFACE_SETTLED_EVENT } from "@/lib/a2ui/intent-registry";
+import {
+  A2UI_SURFACE_SETTLED_EVENT,
+  CALENDAR_UNCERTAIN_MESSAGE,
+  createSettledCalendarProposalSurface,
+  getCalendarProposalRefusalMessage,
+  isCalendarConfirmationUncertain,
+  isPendingCalendarProposalSurface,
+} from "@/lib/a2ui/intent-registry";
 import { humanizeA2uiCopy } from "@/lib/a2ui/humanize-a2ui";
 
 export type A2uiSurfaceActionHandler = (
@@ -167,6 +175,7 @@ export type A2uiSurfaceActionHandler = (
   payload: {
     fieldValues: A2uiSurfaceFieldValues;
     secretRefsPresent: string[];
+    onCalendarError?: (message: string) => void;
   },
 ) => void | Promise<void>;
 
@@ -704,6 +713,12 @@ export function A2uiSurfaceView({
     defaultFieldValuesForSurface(surface),
   );
   const [pendingIntent, setPendingIntent] = useState<string | null>(null);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<{
+    proposalId: string;
+    status: "confirmed" | "dismissed";
+    confirmationMessage: string;
+  } | null>(null);
   const [, setSettleRevision] = useState(0);
   const followUpsRetired = useContext(A2uiFollowUpsRetiredContext);
   const pendingIntentRef = useRef<string | null>(null);
@@ -717,11 +732,36 @@ export function A2uiSurfaceView({
     };
   }, []);
 
+  const visibleSurface = useMemo(() =>
+    receipt && isPendingCalendarProposalSurface(surface, receipt.proposalId)
+      ? createSettledCalendarProposalSurface(surface, receipt)
+      : surface,
+    [receipt, surface],
+  );
+  const surfaceRef = useRef(visibleSurface);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handleSettled = (event: Event) => {
-      const detail = (event as CustomEvent<{ surfaceId?: string }>).detail;
+      const detail = (event as CustomEvent<{
+        surfaceId: string;
+        domain: string;
+        proposalId: string;
+        status: "confirmed" | "dismissed";
+        message: string;
+      }>).detail;
       if (detail?.surfaceId === surfaceId && mountedRef.current) {
+        if (detail.domain === "calendar") {
+          if (isPendingCalendarProposalSurface(surfaceRef.current, detail.proposalId)) {
+            setCalendarError(null);
+            setReceipt({
+              proposalId: detail.proposalId,
+              status: detail.status,
+              confirmationMessage: detail.message,
+            });
+          }
+          return;
+        }
         setSettleRevision((rev) => rev + 1);
       }
     };
@@ -733,7 +773,6 @@ export function A2uiSurfaceView({
 
   // Client-only in-memory secretRef map: never serialized into A2uiSurface.dataModel or snapshot().
   const secretRefsRef = useRef<Map<string, string>>(new Map());
-  const surfaceRef = useRef(surface);
   const onSurfaceActionRef = useRef(onSurfaceAction);
   const onBridgeReadyRef = useRef(onBridgeReady);
   const onFieldValuesChangeRef = useRef(onFieldValuesChange);
@@ -745,7 +784,7 @@ export function A2uiSurfaceView({
   }, [onBridgeReady, onFieldValuesChange, onSurfaceAction]);
 
   useEffect(() => {
-    surfaceRef.current = surface;
+    surfaceRef.current = visibleSurface;
     const defaults = defaultFieldValuesForSurface(surface);
     const current = fieldValuesRef.current;
     let changed = false;
@@ -761,7 +800,7 @@ export function A2uiSurfaceView({
       setFieldValues(merged);
     }
     notifyActiveA2uiBridgeChanged();
-  }, [surface]);
+  }, [surface, visibleSurface]);
 
   const setFieldValue = useCallback((fieldName: string, value: A2uiFieldValue) => {
     const next = { ...fieldValuesRef.current, [fieldName]: value };
@@ -800,22 +839,38 @@ export function A2uiSurfaceView({
         .map(([key]) => key);
       const handler = onSurfaceActionRef.current;
       if (!handler) return;
-      const result = handler(surfaceId, intent, {
-        fieldValues: fieldValuesRef.current,
-        secretRefsPresent,
-      });
-      if (result && typeof (result as Promise<unknown>).then === "function") {
-        pendingIntentRef.current = intent;
+      const calendar = /^calendar\.(confirm|dismiss)_proposal(:|$)/.test(intent);
+      pendingIntentRef.current = intent;
+      if (calendar) {
         setPendingIntent(intent);
-        void Promise.resolve(result).finally(() => {
-          if (pendingIntentRef.current === intent) {
-            pendingIntentRef.current = null;
-            if (mountedRef.current) {
-              setPendingIntent(null);
-            }
-          }
-        });
+        setCalendarError(null);
       }
+      const finish = () => {
+        if (pendingIntentRef.current !== intent) return;
+        pendingIntentRef.current = null;
+        if (mountedRef.current) setPendingIntent(null);
+      };
+      let result: void | Promise<void>;
+      try {
+        result = handler(surfaceId, intent, {
+          fieldValues: fieldValuesRef.current,
+          secretRefsPresent,
+          ...(calendar ? { onCalendarError: setCalendarError } : {}),
+        });
+      } catch {
+        if (calendar && mountedRef.current) setCalendarError(CALENDAR_UNCERTAIN_MESSAGE);
+        finish();
+        return;
+      }
+      if (!result || typeof (result as Promise<unknown>).then !== "function") {
+        finish();
+        return;
+      }
+      if (!calendar) setPendingIntent(intent);
+      void result.then(finish, () => {
+        if (calendar && mountedRef.current) setCalendarError(CALENDAR_UNCERTAIN_MESSAGE);
+        finish();
+      });
     },
     [surfaceId],
   );
@@ -836,11 +891,21 @@ export function A2uiSurfaceView({
   }, [hasSecretRefValue, hostOnly, setFieldValue, surfaceId]);
 
   const renderSurfaceBody = (activeSurface: A2uiSurface) => {
+    const proposalId = activeSurface.dataModel?.proposalId;
+    const uncertain = typeof proposalId === "string" && isCalendarConfirmationUncertain(proposalId);
+    const refusedMessage = typeof proposalId === "string"
+      ? getCalendarProposalRefusalMessage(proposalId)
+      : null;
+    const error = uncertain
+      ? CALENDAR_UNCERTAIN_MESSAGE
+      : refusedMessage ?? calendarError;
     const inputCtx: A2uiInputContext = {
       surfaceId,
       surface: activeSurface,
       fieldValues,
       pendingIntent,
+      calendarBlocked: uncertain || error === CALENDAR_UNCERTAIN_MESSAGE,
+      calendarConfirmBlocked: Boolean(refusedMessage),
       setFieldValue,
       setSecretRefValue,
       hasSecretRefValue,
@@ -875,6 +940,7 @@ export function A2uiSurfaceView({
             onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
           />
         </A2uiSurfaceErrorBoundary>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </div>
     );
   };
@@ -889,7 +955,7 @@ export function A2uiSurfaceView({
       />
     );
   }
-  return renderSurfaceBody(surface);
+  return renderSurfaceBody(visibleSurface);
 }
 
 function A2uiHydratedFinanceSurface({

@@ -4,8 +4,9 @@
 """Decide whether a pull request to dev must prove every lane in its own run.
 
 A pull request to `dev` may narrow frontend unit tests and defer the backend,
-database, MCP and integration lanes, because the merge queue runs them before
-anything reaches `dev`. A pull request that touches a protected pipeline path
+database and MCP lanes, because the merge queue runs them before
+anything reaches `dev`. Only changes confined to the UI can skip integration on
+both the pull request and its merge group. A protected pipeline change
 does not take the merge queue: it lands through the owner route
 (`./bin/hushh agents admin-merge`), which reuses this run's combined-inputs
 receipt and never runs a second pass. Such a run must select every lane so its
@@ -16,15 +17,16 @@ or one of the semantic pipeline files the protected-edit guard reviews. Every
 unknown or truncated input selects the owner route, which only runs more lanes.
 
 Usage: owner_route_selection.py --event E --base-ref B --changed-files FILE
-Prints `owner_route=true|false`, `owner_route_reason=...` and
+Prints `owner_route=true|false`, `owner_route_reason=...`, `dev_ui_only=true|false` and
 `unit_selection=dev-pull-request|wide` lines for $GITHUB_OUTPUT.
 """
 
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
+import re
 import sys
+from pathlib import Path
 from typing import Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,6 +44,29 @@ SEMANTIC_PIPELINE_PATHS = (
     "packages/hushh-mcp/package.json",
     "consent-protocol/scripts/test-ci.manifest.txt",
 )
+
+
+UI_PATH = re.compile(
+    r"hushh-webapp/(?:components/.+\.(?:tsx|css)|app/(?:.+\.css|(?:.*/)?page\.tsx)"
+    r"|lib/copy/.+\.ts|(?:lib|components)/.+-copy\.ts)"
+)
+PROTECTED_UI = re.compile(
+    r"api|proxy|auth|sign[-_]?(?:in|out|up)|login|logout|passkey|password|otp|mfa|session|"
+    r"firebase|vault|consent|crypto|token|credential|register|account[-_]?cloud[-_]?cleanup|"
+    r"schema|migrat|contract|workflow|account[-_]?(?:delet|lifecycle)|delete[-_]?account|"
+    r"erasure|pkm.*upgrade|__tests__|[.](?:test|spec|stories)[.]|(?:^|/)route\.|[.]{2}|[^a-z0-9_./()\[\]-]",
+    re.IGNORECASE,
+)
+
+
+def dev_ui_only(event: str, base_ref: str, changed: list[str] | None) -> bool:
+    if not changed:
+        return False
+    return (
+        event in ("pull_request", "merge_group")
+        and base_ref.removeprefix("refs/heads/") == "dev"
+        and all(UI_PATH.fullmatch(path) and not PROTECTED_UI.search(path) for path in changed)
+    )
 
 
 def select(
@@ -93,9 +118,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError:
         raw = ""
     base_manifest = read_base_manifest(args.base_manifest)
-    owner, reason = select(
-        args.event, args.base_ref, parse_changed(raw), base_manifest=base_manifest
-    )
+    changed = parse_changed(raw)
+    owner, reason = select(args.event, args.base_ref, changed, base_manifest=base_manifest)
+    ui_only = not owner and dev_ui_only(args.event, args.base_ref, changed)
+    print(f"dev_ui_only={'true' if ui_only else 'false'}")
     narrowed = args.event == "pull_request" and args.base_ref == "dev" and not owner
     print(f"owner_route={'true' if owner else 'false'}")
     print(f"owner_route_reason={reason}")

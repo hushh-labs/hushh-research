@@ -18,6 +18,12 @@ SCHEDULER_SERVICE_ACCOUNT_NAME="${SCHEDULER_SERVICE_ACCOUNT_NAME:-account-deleti
 SCHEDULER_SERVICE_ACCOUNT_EMAIL="${SCHEDULER_SERVICE_ACCOUNT_EMAIL:-}"
 OIDC_AUDIENCE="${OIDC_AUDIENCE:-${BACKEND_URL%/}}"
 
+if (( $# > 2 )) || [[ $# -ge 1 && "${1:-}" != --resume-paused-scheduler ]] ||
+  [[ $# -eq 2 && "${2:-}" != --activation-retry ]]; then
+  echo "Invalid scheduler resume arguments" >&2
+  exit 1
+fi
+
 if [[ -z "${BACKEND_URL}" ]]; then
   echo "BACKEND_URL is required" >&2
   exit 1
@@ -81,7 +87,39 @@ COMMON_ARGS=(
   --max-doublings=3
 )
 
-if gcloud scheduler jobs describe "${JOB_NAME}" \
+if (( $# )); then
+  if ! pre_state="$(gcloud scheduler jobs describe "${JOB_NAME}" \
+    --project="${PROJECT_ID}" \
+    --location="${SCHEDULER_LOCATION}" \
+    --format='value(state)' 2>/dev/null)"; then
+    echo "Maintenance cleanup scheduler missing" >&2
+    exit 1
+  fi
+  case "$pre_state" in
+    PAUSED) ;;
+    ENABLED)
+      if [[ "${2:-}" != --activation-retry ]]; then
+        echo "Cleanup scheduler ${JOB_NAME} was already ENABLED before maintenance update" >&2
+        exit 1
+      fi ;;
+    *)
+      echo "Unexpected cleanup scheduler state before update: ${pre_state}" >&2
+      exit 1 ;;
+  esac
+  gcloud scheduler jobs update http "${JOB_NAME}" "${COMMON_ARGS[@]}" \
+    --update-headers="Content-Type=application/json" >/dev/null
+  post_state="$(gcloud scheduler jobs describe "${JOB_NAME}" --project="${PROJECT_ID}" \
+    --location="${SCHEDULER_LOCATION}" --format='value(state)')"
+  case "$post_state" in
+    PAUSED)
+      gcloud scheduler jobs resume "${JOB_NAME}" --project="${PROJECT_ID}" \
+        --location="${SCHEDULER_LOCATION}" >/dev/null ;;
+    ENABLED) ;;
+    *)
+      echo "Unexpected cleanup scheduler state after update: ${post_state}" >&2
+      exit 1 ;;
+  esac
+elif gcloud scheduler jobs describe "${JOB_NAME}" \
   --project="${PROJECT_ID}" \
   --location="${SCHEDULER_LOCATION}" >/dev/null 2>&1; then
   # The update command preserves existing headers and uses a different flag
