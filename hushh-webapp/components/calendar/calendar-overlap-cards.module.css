@@ -37,13 +37,17 @@
 .confirm .confirmDetail { font-size: 14px; line-height: 20px; }
 .confirmDetail span { display: block; }
 .confirmDetail span + span { margin-top: 6px; }
+/* An address moves to the next line whole. */
+.confirmDetail bdi { display: inline-block; max-width: 100%; white-space: pre-wrap; }
 .confirm button { min-height: 44px; }
 :global(.dark) .clash { border-color: #5c4a17; background: #33290f; color: #fdf6e3; }
 :global(.dark) .clash h3 { color: #fcd34d; }
 :global(.dark) .copy small { color: #e2d5b7; }
 :global(.dark) .clash li + li { border-color: #5c4a17; }
 :global(.dark) .clash .keep { border-color: #7c6423; background: #453714; color: #fde68a; }
-:global(.dark) .attend { border-color: #5c4a17; }
+:global(html[data-accent="gold"]:not(.dark)) .attend { --attend-fill: color-mix(in srgb, var(--app-accent-deep) 76%, black); }
+:global(.dark) .attend { --attend-fill: color-mix(in srgb, var(--app-accent) 80%, black); border-color: #5c4a17; }
+:global(html[data-accent="gold"].dark) .attend { --attend-fill: var(--app-accent); }
 :global(.dark) .fixed { color: #e2d5b7; }
 :global(.dark) .attending { border-color: #2c5a49; background: #17322a; color: #f3f7fc; }
 :global(.dark) .attending strong { color: #79d9b5; }
