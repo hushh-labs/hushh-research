@@ -93,7 +93,7 @@ export function FeedActivityDetail({ item, getToken, isCurrent, onClose, routePa
   return <SettingsDetailPanel open onOpenChange={open => { if (!open) onClose(); }}
     mobilePresentation="sheet" surfaceClassName="feed-surface-sheet" title={paymentMatch ? "Receipt" : view?.label || "Activity"} description={paymentMatch ? undefined : view?.description || undefined} headerTextOverflow="wrap">
     <div className="space-y-4 px-4 pb-5" data-testid="feed-activity-detail" data-feed-surface="true">
-      {!state.value && !state.failed ? <p role="status" className="text-xs text-muted-foreground">Loading…</p> : null}
+      {!state.value && !state.failed ? <p role="status" className="text-xs text-muted-foreground">Loading</p> : null}
       {state.failed ? <div className="flex items-center justify-between gap-3"><p role="status" className="text-xs text-muted-foreground">Activity unavailable</p><Button variant="ghost" className="min-h-11 px-3" onClick={() => setRetry(value => value + 1)}>Try again</Button></div> : null}
       {state.value ? <>
         {paymentSelection ? <FeedPaymentResult selection={paymentSelection} isCurrent={isCurrent} /> : paymentMatch ? <p role="status" className="text-xs text-muted-foreground">Receipt unavailable</p> : null}
@@ -107,7 +107,7 @@ export function FeedActivityDetail({ item, getToken, isCurrent, onClose, routePa
               <time className="shrink-0 text-xs text-muted-foreground" dateTime={step.created_at}>{new Date(step.created_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>
             </li>;
           })}</ol>
-          {state.value.next_cursor ? <Button variant="ghost" className="min-h-11 px-3" disabled={loadingEarlier} onClick={() => void loadEarlier()}>{loadingEarlier ? "Loading…" : earlierFailed ? "Try again" : "Earlier steps"}</Button> : null}
+          {state.value.next_cursor ? <Button variant="ghost" className="min-h-11 px-3" disabled={loadingEarlier} onClick={() => void loadEarlier()}>{loadingEarlier ? <span role="status">Loading</span> : earlierFailed ? "Try again" : "Earlier steps"}</Button> : null}
         </section> : null}
       </> : null}
     </div>

@@ -13,50 +13,16 @@ from hushh_mcp.services.compute_backend import PodSpec
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
 from hushh_mcp.services.pod_files.capability_checkpoint import publish_on_owner_loop
 from hushh_mcp.services.pod_update_capabilities import retain_late_update
-
-
-async def _timeout_case(*, joined, late_failure=False):
-    loop = asyncio.get_running_loop()
-    started, finish, exited = asyncio.Event(), asyncio.Event(), asyncio.Event()
-
-    async def write():
-        started.set()
-        try:
-            await finish.wait()
-            if late_failure:
-                raise RuntimeError("late write failed")
-        finally:
-            exited.set()
-
-    def provider():
-        publish_on_owner_loop(write(), owner_loop=loop, join_on_timeout=joined, timeout=0.01)
-
-    pending = asyncio.create_task(asyncio.to_thread(provider))
-    try:
-        await asyncio.wait_for(started.wait(), 1)
-        if joined:
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(asyncio.shield(pending), 0.05)
-            assert not pending.done() and not exited.is_set()
-        else:
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(pending, 1)
-            assert not exited.is_set()
-    finally:
-        finish.set()
-    await asyncio.wait_for(exited.wait(), 1)
-    if joined:
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(pending, 1)
+from tests.pod_files_checkpoint_join_cases import _timeout_case
 
 
 @pytest.mark.parametrize("late_failure", [False, True])
-async def test_timeout_joins_real_owner_callback_and_preserves_timeout(late_failure):
-    await _timeout_case(joined=True, late_failure=late_failure)
+async def test_timeout_joins_real_owner_callback_and_preserves_timeout(monkeypatch, late_failure):
+    await _timeout_case(monkeypatch, joined=True, late_failure=late_failure)
 
 
-async def test_byoc_callback_keeps_existing_timeout_behavior():
-    await _timeout_case(joined=False)
+async def test_byoc_callback_keeps_existing_timeout_behavior(monkeypatch):
+    await _timeout_case(monkeypatch, joined=False)
 
 
 async def test_callback_failure_before_timeout_is_not_relabelled():

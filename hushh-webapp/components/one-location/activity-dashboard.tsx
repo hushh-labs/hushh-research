@@ -240,7 +240,7 @@ export function OneLocationActivityDashboard({
                         ) : null}
                       </div>
                     </div>
-                    <CaptionText className="max-w-full truncate">
+                    <CaptionText className="max-w-full break-words">
                       {bucket.label}
                     </CaptionText>
                   </div>

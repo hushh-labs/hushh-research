@@ -14,7 +14,7 @@ import { PkmSectionPreview } from "@/components/profile/pkm-section-preview";
 import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
 import { SegmentedTabs } from "@/components/profile/settings-ui";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
-import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { SWIPE_PANEL_GAP, SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import {
   buildPkmSectionPreviewPresentation,
   type PkmSectionPreviewPresentation,
@@ -971,6 +971,7 @@ function OneMarketplacePageImpl() {
   return (
     <PkmSettingsShell
       shellWidth="agent"
+      tightTopExtension
       eyebrow="One / Marketplace"
       title="Information Marketplace"
       description="Private sharing always needs approval."
@@ -987,7 +988,7 @@ function OneMarketplacePageImpl() {
         </Button>
       }
     >
-      <TopBarRouteExtension width="agent">
+      <TopBarRouteExtension width="agent" className="pb-0">
         <div
           data-top-chrome-collapse-consumer=""
           className="mx-auto w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))]"
@@ -1042,6 +1043,7 @@ function OneMarketplacePageImpl() {
         </div>
       ) : (
         <SwipeViews
+          panelGap={SWIPE_PANEL_GAP}
           tabSetId="one-marketplace"
           activeValue={view}
           options={marketplaceTabOptions}

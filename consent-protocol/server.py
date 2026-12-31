@@ -10,7 +10,7 @@ import logging
 import os
 import time
 from collections.abc import Awaitable, Callable
-from functools import wraps
+from functools import partial, wraps
 
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
@@ -61,16 +61,34 @@ def _is_production() -> bool:
     return _environment() == "production"
 
 
-def _shared_worker(start: Callable[[], Awaitable[None]]) -> Callable[[], Awaitable[None]]:
-    """Leave shared queues and periodic writes to Live while the stage tag is warm."""
+def _shared_worker(
+    start: Callable[[], Awaitable[None]], *, primary_only: bool = False
+) -> Callable[[], Awaitable[None]]:
+    """Primary revisions can warm local caches and feed streams before going live."""
 
     @wraps(start)
     async def guarded() -> None:
-        if _is_production() and os.getenv("HUSHH_TRAFFIC_POSTURE") == "stage_dark":
-            return
+        if _is_production():
+            posture = os.getenv("HUSHH_TRAFFIC_POSTURE")
+            fallback = os.getenv("HUSHH_DEPLOY_SOURCE") == "deploy-production-phone-rollback"
+            if primary_only:
+                allowed = not fallback and posture in {"live", "stage_dark"}
+            else:
+                allowed = posture == "live"
+            if not allowed:
+                logger.info(
+                    "startup.worker_skipped worker=%s posture=%s phone_fallback=%s",
+                    start.__name__.replace("_", "."),
+                    posture if posture in {"live", "stage_dark"} else "unqualified",
+                    fallback,
+                )
+                return
         await start()
 
     return guarded
+
+
+_primary_worker = partial(_shared_worker, primary_only=True)
 
 
 def _require_database_on_startup() -> bool:
@@ -632,6 +650,15 @@ async def startup_one_runtime_dependency_guard() -> None:
         runtime_dependency_evidence,
     )
 
+    if _is_production() and not pod_mode():
+        posture = os.getenv("HUSHH_TRAFFIC_POSTURE")
+        if posture not in {"live", "stage_dark"}:
+            raise RuntimeError("Unqualified production HUSHH_TRAFFIC_POSTURE")
+        if (
+            posture == "live"
+            and startup_account_deletion_cleanup_worker not in app.router.on_startup
+        ):
+            raise RuntimeError("Live account deletion cleanup worker is not registered")
     assert_account_generation_configuration()
     assert_pinned_google_adk()
     evidence = runtime_dependency_evidence()
@@ -730,6 +757,7 @@ async def startup_pool_and_iam_cache() -> None:
 
 
 @app.on_event("startup")
+@_primary_worker
 async def startup_consent_listener():
     """Start background task that LISTENs to consent_audit_new (NOTIFY)."""
     if pod_mode():
@@ -746,6 +774,7 @@ async def startup_consent_listener():
 
 
 @app.on_event("startup")
+@_primary_worker
 async def startup_pod_lifecycle_listener():
     """LISTEN pod_lifecycle_new so open lifecycle streams get doorbells.
 
@@ -774,6 +803,7 @@ async def shutdown_calendar_http_clients():
 
 
 @app.on_event("startup")
+@_primary_worker
 async def startup_ticker_cache():
     """Preload SEC tickers into an in-memory cache after server startup.
 
@@ -809,6 +839,7 @@ async def startup_email_router_warmup() -> None:
 
 
 @app.on_event("startup")
+@_primary_worker
 async def startup_one_turn_warmup() -> None:
     """Run One's first-turn setup once per worker so no chat turn pays for it.
 
@@ -1683,6 +1714,7 @@ async def startup_pod_liveness_worker() -> None:
 
 
 @app.on_event("startup")
+@_shared_worker
 async def startup_umbrella_cell_replenisher_worker() -> None:
     """Maintain Dev Umbrella Cell warm standby headroom under strict zero-idle cost bounds."""
     if pod_mode():
@@ -1708,6 +1740,7 @@ async def startup_umbrella_cell_replenisher_worker() -> None:
 
 
 @app.on_event("startup")
+@_shared_worker
 async def startup_source_pod_retirement_worker() -> None:
     """Enforce Dev 3-day two-key source-pod retirement (grace expiry + owner confirmation)."""
     if pod_mode():
@@ -1747,15 +1780,16 @@ async def startup_account_deletion_cleanup_worker() -> None:
         _track_startup_background_task(start_account_deletion_cleanup_loop())
         logger.info("startup.account_deletion_cleanup_worker_registered interval_s=60")
     except Exception as exc:
-        # The tombstone verifier and DB triggers remain authoritative even if
-        # this external cleanup aid cannot start.
         logger.warning(
             "startup.account_deletion_cleanup_worker_failed reason=%s",
             type(exc).__name__,
         )
+        if _is_production():
+            raise
 
 
 @app.on_event("startup")
+@_shared_worker
 async def startup_push_workers() -> None:
     from hushh_mcp.services.push_serving import requires_traffic, supervise
 

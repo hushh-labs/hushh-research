@@ -112,7 +112,7 @@ function SummarySession({ personRef, ownerName, refreshKey, onConnect, onUnlock,
   const close = () => { setOpened(null); setPrivateOpen(false); };
   const openPrivate = () => { if (!isVaultUnlocked) onUnlock(); setPrivateOpen(true); };
   const actions: PacketPageAction[] = !opened ? [] : opened.viewerAction === "connect"
-    ? [{ id: "connect", label: connecting ? "Sending…" : labels.connect, disabled: connecting, onSelect: () => { void Promise.resolve(onConnect()).then(() => load(undefined, true)); } }]
+    ? [{ id: "connect", label: connecting ? "Sending" : labels.connect, disabled: connecting, onSelect: () => { void Promise.resolve(onConnect()).then(() => load(undefined, true)); } }]
     : opened.viewerAction === "owner" ? [{ id: "owner", label: labels.owner, href: buildConnectedSystemRoute("google_drive") }]
       : PRIVATE_ACTIONS.has(opened.viewerAction) ? [{ id: "request", label: labels[opened.viewerAction], onSelect: openPrivate }] : [];
   return <section aria-label="Financial documents" className="consent-presentation-surface" onClickCapture={opener.capture}>
@@ -129,7 +129,7 @@ function SummarySession({ personRef, ownerName, refreshKey, onConnect, onUnlock,
           if (privateAction && !isVaultUnlocked) onUnlock();
         }} />)}
       {value.loaded && !value.error && !value.packets.length && <SettingsRow title="No financial documents available" />}
-      {value.busy && !value.loaded && <SettingsRow title="Loading financial documents…" />}
+      {value.busy && !value.loaded && <SettingsRow title="Loading financial documents" />}
       {value.error && <SettingsRow title="Couldn’t refresh financial documents" trailing={<Button variant="ghost" onClick={() => void load(undefined, true)}>Retry</Button>} />}
       {value.cursor && <Button variant="ghost" disabled={value.busy} onClick={() => void load(value.cursor, true)}>Load more</Button>}
     </SettingsGroup>

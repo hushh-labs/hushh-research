@@ -152,7 +152,7 @@ describe("Finance introduction", () => {
         deferred={false}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Finishing…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Finishing" }));
     expect(finish).toHaveBeenCalledOnce();
   });
 });

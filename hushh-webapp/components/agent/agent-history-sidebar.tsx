@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState, type ReactNode } from "react";
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import { useShortcutIconMotion } from "@hushh/morphy/ui/hooks/use-shortcut-icon-motion";
 import {
   ConnectorsShortcutIcon,
@@ -170,8 +171,6 @@ export function historyCategories(conversations: readonly AgentChatConversation[
   return { counts, ordered, customNames };
 }
 
-const CONVERSATION_TITLE_MAX_CHARS = 52;
-
 /** Strip raw markdown formatting from chat search excerpts and auto-generated titles. */
 export function stripSearchExcerptMarkdown(raw: string): string {
   return raw
@@ -187,31 +186,18 @@ export function stripSearchExcerptMarkdown(raw: string): string {
     .trim();
 }
 
-function clipTitleAtWord(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  const room = Math.max(1, maxChars - 1);
-  const cut = text.slice(0, room + 1);
-  const boundary = cut.lastIndexOf(" ");
-  const head = boundary >= Math.floor(room * 0.5) ? cut.slice(0, boundary) : text.slice(0, room);
-  return `${head.replace(/[.,;:!?-]+$/u, "").trimEnd()}…`;
-}
-
 function conversationLabel(conversation: AgentChatConversation): string {
   const title = stripSearchExcerptMarkdown(normalizeTitle(conversation.title));
   return title || "New chat";
 }
 
-export function fullConversationLabel(conversation: AgentChatConversation): string {
+export function displayConversationLabel(conversation: AgentChatConversation): string {
   const label = conversationLabel(conversation)
     .replace(/\bpkm\b/giu, "personal details")
     .replace(/\s+/g, " ")
     .trim();
 
   return label ? `${label.slice(0, 1).toUpperCase()}${label.slice(1)}` : "New chat";
-}
-
-export function displayConversationLabel(conversation: AgentChatConversation): string {
-  return clipTitleAtWord(fullConversationLabel(conversation), CONVERSATION_TITLE_MAX_CHARS);
 }
 
 export function conversationTimestamp(conversation: AgentChatConversation): number {
@@ -242,6 +228,14 @@ export function formatRelativeTime(timestamp: number): string {
   if (diffDays < 30) return `${Math.floor(diffDays / 7)}w`;
   const date = new Date(timestamp);
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function HistoryTime({ timestamp, subscribe }: {
+  timestamp: number;
+  subscribe: (listener: () => void) => () => void;
+}) {
+  const label = () => formatRelativeTime(timestamp);
+  return useSyncExternalStore(subscribe, label, label);
 }
 
 type ConversationGroupKey = "today" | "yesterday" | "previous7" | "previous30" | "earlier";
@@ -322,7 +316,10 @@ export function AgentHistorySidebar({
   const isMobileMode = mode === "mobile";
   const showPinnedOneStream = surface === "one" && Boolean(onSelectOneStream);
   const showPinnedPuppyStream = surface === "puppy";
-  const pinConflict = showPinnedOneStream && historyPinConflict(conversations, pinnedOneConversationId);
+  const pinConflict = useMemo(
+    () => showPinnedOneStream && historyPinConflict(conversations, pinnedOneConversationId),
+    [conversations, pinnedOneConversationId, showPinnedOneStream],
+  );
   const oneStreamActive = requestedOneStreamActive && !pinConflict;
   // Neutral on the default path, owned when the other agent is on screen.
   const listTitle = surface === "puppy" ? "Puppy chats" : "Chats";
@@ -380,11 +377,11 @@ export function AgentHistorySidebar({
   );
 
   const filteredConversations = useMemo(() => {
-    if (!trimmedQuery) return chatConversations;
+    if (searchingMessages || !trimmedQuery) return chatConversations;
     return chatConversations.filter((conversation) =>
       displayConversationLabel(conversation).toLowerCase().includes(trimmedQuery),
     );
-  }, [chatConversations, trimmedQuery]);
+  }, [chatConversations, searchingMessages, trimmedQuery]);
 
   const groupedConversations = useMemo(() => {
     const now = Date.now();
@@ -408,8 +405,11 @@ export function AgentHistorySidebar({
     }));
   }, [filteredConversations]);
 
-  const canEdit = (row: AgentChatConversation) => !readOnly && (surface === "puppy" ||
-    (row.is_main_chat === false && row.id !== pinnedOneConversationId));
+  const canEdit = useCallback(
+    (row: AgentChatConversation) => !readOnly && (surface === "puppy" ||
+      (row.is_main_chat === false && row.id !== pinnedOneConversationId)),
+    [readOnly, surface, pinnedOneConversationId],
+  );
   const stillEditable = (id: string) => !disabled && chatConversations.some(row => row.id === id && canEdit(row));
   const deleteAllowed = !!deleteTarget && stillEditable(deleteTarget.id);
   const renameTarget = renamingId && !disabled
@@ -431,15 +431,15 @@ export function AgentHistorySidebar({
     }
   }, [deleteTarget, deleteAllowed, clearMainTarget, clearMainAllowed, renamingId, renameAllowed]);
 
-  const startRename = (conversation: AgentChatConversation) => {
+  const startRename = useCallback((conversation: AgentChatConversation) => {
     setRenamingId(conversation.id);
     setRenameValue(displayConversationLabel(conversation));
-  };
+  }, []);
 
-  const cancelRename = () => {
+  const cancelRename = useCallback(() => {
     setRenamingId(null);
     setRenameValue("");
-  };
+  }, []);
 
   const submitRename = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -530,13 +530,44 @@ export function AgentHistorySidebar({
     );
   };
 
-  const renderConversationItem = (conversation: AgentChatConversation) => {
+  // One clock per visible list. Only labels whose text changes render again.
+  const timeListeners = useRef(new Set<() => void>());
+  const subscribeTime = useCallback((listener: () => void) => {
+    timeListeners.current.add(listener);
+    return () => { timeListeners.current.delete(listener); };
+  }, []);
+  useEffect(() => {
+    if (searchingMessages || (isMobileMode ? !drawerOpen : collapsed)) return;
+    let cancel: (() => void) | undefined;
+    let timer: number;
+    function refresh() {
+      if (isMotionActive()) {
+        cancel = afterMotion(refresh);
+        return;
+      }
+      timeListeners.current.forEach(update => update());
+      timer = window.setTimeout(refresh, 60_000);
+    }
+    timer = window.setTimeout(refresh, 0);
+    return () => {
+      cancel?.();
+      window.clearTimeout(timer);
+    };
+  }, [collapsed, drawerOpen, isMobileMode, searchingMessages]);
+
+  // Opening replaces the workspace callbacks. Keep the painted list and dispatch
+  // its events through the latest committed handlers.
+  const rowActions = useRef({ onSelectConversation, submitRename });
+  useLayoutEffect(() => {
+    rowActions.current = { onSelectConversation, submitRename };
+  });
+
+  const renderConversationItem = useCallback((conversation: AgentChatConversation) => {
     const title = displayConversationLabel(conversation);
-    const fullTitle = fullConversationLabel(conversation);
     const active = conversation.id === activeConversationId;
     const pending = actionPendingId === conversation.id;
     const isRenaming = renameAllowed && renamingId === conversation.id;
-    const timeLabel = formatRelativeTime(conversationTimestamp(conversation));
+    const timestamp = conversationTimestamp(conversation);
 
     if (collapsed && !isMobileMode) {
       return (
@@ -553,10 +584,10 @@ export function AgentHistorySidebar({
                 ? "bg-[color:var(--app-accent)] text-white shadow-sm"
                 : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground dark:hover:bg-white/[0.08]"
             )}
-            onClick={() => onSelectConversation(conversation.id)}
+            onClick={() => rowActions.current.onSelectConversation(conversation.id)}
             disabled={disabled || pending}
             aria-current={active ? "page" : undefined}
-            title={fullTitle}
+            title={title}
           >
             <MessageSquare className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -583,7 +614,7 @@ export function AgentHistorySidebar({
       >
         {isRenaming ? (
           <form
-            onSubmit={submitRename}
+            onSubmit={(event) => rowActions.current.submitRename(event)}
             className="flex items-center gap-1 rounded-[12px] bg-[color:var(--one-chat-raised)] p-1 ring-1 ring-[color:var(--one-chat-divider)]"
           >
             <Input
@@ -629,62 +660,52 @@ export function AgentHistorySidebar({
               className={cn(
                 "block min-w-0 flex-1 rounded-[12px] pl-3 pr-1 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60",
                 isMobileMode && "relative isolate overflow-hidden",
-                // Keep the complete title readable on touch without relying on hover.
                 isMobileMode ? "min-h-11 py-2" : "min-h-9 py-2",
                 active ? "font-medium text-foreground" : "font-normal text-foreground/85 group-hover:text-foreground"
               )}
-              onClick={() => onSelectConversation(conversation.id)}
+              onClick={() => rowActions.current.onSelectConversation(conversation.id)}
               disabled={disabled || pending}
               aria-current={active ? "page" : undefined}
-              title={fullTitle}
+              title={title}
             >
-              <span className="flex min-w-0 items-center gap-2">
-              <span data-agent-history-row-title className={cn(
-                "min-w-0 text-one-label",
-                isMobileMode ? "whitespace-normal [overflow-wrap:anywhere]" : "truncate",
-              )}>
+              <span data-agent-history-row-title className="min-w-0 whitespace-normal break-words text-one-label">
                 {title}
               </span>
-
-              {timeLabel ? (
+              {timestamp ? (
                 <time
                   data-agent-history-row-description
-                  dateTime={(() => {
-                    const ts = conversationTimestamp(conversation);
-                    const parsed = ts ? new Date(ts) : null;
-                    return parsed && Number.isFinite(parsed.getTime())
-                      ? parsed.toISOString()
-                      : undefined;
-                  })()}
+                  dateTime={new Date(timestamp).toISOString()}
                   className={cn(
-                    "shrink-0 whitespace-nowrap text-one-caption tabular-nums font-normal text-[color:var(--one-chat-meta)]/85",
+                    "ml-2 inline-block whitespace-nowrap text-one-caption tabular-nums font-normal text-[color:var(--one-chat-meta)]/85",
                     // Opacity preserves inline geometry on hover and focus.
                     !isMobileMode &&
-                      "opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 group-has-[[data-state=open]]:opacity-100",
+                      "opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 agent-history-reveal",
                   )}
                 >
-                  {timeLabel}
+                  <HistoryTime timestamp={timestamp} subscribe={subscribeTime} />
                 </time>
               ) : null}
-              </span>
               {isMobileMode ? <MaterialRipple variant="none" effect="fade" disabled={disabled || pending} disableHover className="z-10" /> : null}
             </button>
 
             <div
               className={cn(
                 isMobileMode
-                  ? "w-11 shrink-0 transition-opacity motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:opacity-35 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-has-[[data-state=open]]:opacity-100"
+                  ? "w-11 shrink-0 transition-opacity motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:opacity-35 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 agent-history-reveal"
                   : "w-8 shrink-0",
                 // Touch keeps it visible; desktop reveals it with the time,
                 // on hover or keyboard focus (focusing the row shows it before
                 // Tab reaches it), and holds it while the menu is open.
                 !isMobileMode && !pending &&
-                  "opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 group-has-[[data-state=open]]:opacity-100",
+                  "opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 agent-history-reveal",
               )}
             >
               {!canEdit(conversation) ? null : pending ? (
-                <span role="status" aria-label={`Deleting ${title}`} className={cn("grid place-items-center text-muted-foreground", isMobileMode ? "h-11 w-11 pr-1.5 justify-items-end" : "h-8 w-8 pr-1 justify-items-end")}>
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                <span role="status" aria-label={`Deleting ${title}`} className={cn("flex items-center justify-end text-muted-foreground", isMobileMode ? "h-11 w-11 pr-1.5" : "h-9 w-8 pr-1")}>
+                  {/* The same box as the three dot button, so nothing moves when it turns into a spinner. */}
+                  <span data-agent-history-row-action-pill className={cn("grid place-items-center", isMobileMode ? "size-8" : "size-7")}>
+                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  </span>
                 </span>
               ) : <DropdownMenu
                 open={openMenuId === conversation.id}
@@ -754,9 +775,40 @@ export function AgentHistorySidebar({
         )}
       </div>
     );
-  };
+  }, [
+    activeConversationId, actionPendingId, renameAllowed, renamingId, renameValue, renameChanged,
+    collapsed, isMobileMode, disabled, canEdit, cancelRename, startRename, openMenuId, subscribeTime,
+  ]);
 
   const railMode = collapsed && !isMobileMode;
+  const conversationList = useMemo(() => {
+    if (searchingMessages) return null;
+    if (railMode) {
+      return (
+        <div className="space-y-1" role="list" aria-label="Conversation history">
+          {filteredConversations.map(renderConversationItem)}
+        </div>
+      );
+    }
+    return (
+      <div className="space-y-3">
+        {groupedConversations.map((group) => (
+          <div key={group.key}>
+            <div
+              data-agent-history-section-label
+              className="px-3 pb-1 pt-1.5 font-normal text-one-caption text-[color:var(--one-chat-meta)]"
+            >
+              {group.label}
+            </div>
+            <div className="space-y-px" role="list" aria-label={`${group.label} conversations`}>
+              {group.items.map(renderConversationItem)}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }, [searchingMessages, railMode, filteredConversations, groupedConversations, renderConversationItem]);
+
   const searchField = (
     <div className="relative min-w-0 flex-1">
       <Search
@@ -793,7 +845,7 @@ export function AgentHistorySidebar({
   // Quiet list rows, as in the reference: no pill outline or glass, only a
   // hover fill. The shared control keeps its focus ring and ripple.
   const footerButtonClassName = cn(
-    "h-11 min-h-11 w-full rounded-[12px] border-transparent bg-transparent text-one-label font-medium text-foreground shadow-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--one-chat-row-hover)]",
+    "h-auto min-h-11 w-full rounded-[12px] border-transparent bg-transparent text-one-label font-medium text-foreground shadow-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--one-chat-row-hover)]",
     railMode ? "justify-center px-0 sm:px-0" : "justify-start gap-3 px-3 sm:gap-3 sm:px-3",
   );
 
@@ -824,21 +876,21 @@ export function AgentHistorySidebar({
         data-agent-history-sidebar={isMobileMode ? "drawer" : "persistent"}
       >
         {isMobileMode ? (
-          <div data-stationary-panel-chrome data-agent-history-header data-agent-history-header-layout="aligned" className="flex h-[var(--agent-chat-header-row-height)] shrink-0 items-center gap-3 px-[var(--agent-chat-header-inline-gutter)]">
+          <div data-stationary-panel-chrome data-agent-history-header data-agent-history-header-layout="aligned" className="flex min-h-[var(--agent-chat-header-row-height)] shrink-0 items-center gap-3 px-[var(--agent-chat-header-inline-gutter)]">
               {onClose && !hideCloseButton ? (
                 <span data-agent-history-close>{closeControl ?? <ShellActionSurface
                   variant="icon" className="size-11 !border-0 !bg-transparent !shadow-none text-foreground" onClick={onClose}
                   aria-label="Close chat history" title="Close chat history"
                 ><span aria-hidden="true" className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--profile-pane-surface-soft,var(--app-glass-surface))]"><AnimatedMenuCrossIcon isOpen /></span></ShellActionSurface>}</span>
               ) : null}
-              <div className="flex min-w-0 items-center gap-2">
-                <h2 data-agent-history-title className="truncate text-one-title font-semibold text-foreground">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+                <h2 data-agent-history-title className="min-w-0 whitespace-normal break-words text-one-title font-semibold text-foreground">
                   {listTitle}
                 </h2>
                 {!showPinnedOneStream && showFocusedCountBadge ? (
                   <span
                     data-testid="agent-history-chat-count"
-                    className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-one-action font-medium tabular-nums text-[color:var(--one-chat-meta)]"
+                    className="shrink-0 whitespace-nowrap rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-one-action font-medium tabular-nums text-[color:var(--one-chat-meta)]"
                   >
                     {visibleChatCount}
                   </span>
@@ -899,7 +951,7 @@ export function AgentHistorySidebar({
                     <span>Other chats</span>
                     <span
                       data-testid="agent-history-chat-count"
-                      className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-one-action font-medium tabular-nums text-[color:var(--one-chat-meta)]"
+                      className="shrink-0 whitespace-nowrap rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-one-action font-medium tabular-nums text-[color:var(--one-chat-meta)]"
                     >
                       {visibleChatCount}
                     </span>
@@ -1060,7 +1112,7 @@ export function AgentHistorySidebar({
                   {showFocusedCountBadge ? (
                     <span
                       data-testid="agent-history-chat-count"
-                      className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-one-action font-medium tabular-nums text-[color:var(--one-chat-meta)]"
+                      className="shrink-0 whitespace-nowrap rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-one-action font-medium tabular-nums text-[color:var(--one-chat-meta)]"
                     >
                       {visibleChatCount}
                     </span>
@@ -1158,7 +1210,7 @@ export function AgentHistorySidebar({
                 <Search className="h-4 w-4 opacity-70" aria-hidden="true" />
               </div>
               <p className="text-one-label font-semibold text-foreground/80">No matches found</p>
-              <p className="mt-0.5 max-w-[210px] truncate text-one-caption text-muted-foreground">
+              <p className="mt-0.5 w-full max-w-[210px] min-w-0 whitespace-normal break-words text-one-caption text-muted-foreground">
                 {`No chats match “${searchQuery.trim()}”`}
               </p>
               <Button
@@ -1182,55 +1234,21 @@ export function AgentHistorySidebar({
                 <button key={`${result.conversation.id}:${result.messageId ?? "title"}`} type="button"
                   className="block min-h-11 w-full rounded-xl px-3 py-3 text-left hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-2 focus-visible:outline-[color:var(--app-accent)]"
                   disabled={disabled} onClick={() => onSelectSearchResult?.(result)}>
-                  {result.excerpt ? <p className="line-clamp-3 text-one-body"><SearchExcerpt text={result.excerpt} query={searchQuery} /></p> : null}
-                  <p className={cn("mt-1 truncate text-one-caption", result.excerpt ? "text-muted-foreground" : "text-foreground")}>
+                  {result.excerpt ? <p className="min-w-0 break-words text-one-body"><SearchExcerpt text={result.excerpt} query={searchQuery} /></p> : null}
+                  <p className={cn("mt-1 min-w-0 whitespace-normal break-words text-one-caption", result.excerpt ? "text-muted-foreground" : "text-foreground")}>
                     {displayConversationLabel(result.conversation)}
-                    {result.createdAt ? ` · ${formatRelativeTime(parseChatTimestamp(result.createdAt)?.getTime() ?? 0)}` : ""}
+                    {result.createdAt ? <span className="inline-block whitespace-nowrap"> · {formatRelativeTime(parseChatTimestamp(result.createdAt)?.getTime() ?? 0)}</span> : null}
                   </p>
                 </button>
               ))}
-              {search.pending ? <div role="status" className="flex min-h-11 items-center gap-2 px-3 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin motion-reduce:animate-none" />Searching messages…</div> : null}
+              {search.pending ? <div role="status" className="flex min-h-11 items-center gap-2 px-3 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin motion-reduce:animate-none" />Searching messages</div> : null}
               {search.error ? <div role="status" className="px-3 py-3 text-sm text-muted-foreground">Search couldn’t finish. <Button variant="ghost" size="sm" onClick={search.retry}>Try again</Button></div> : null}
               {!search.pending && !search.error && !search.incomplete && !search.results.length ? <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">No matches found</p> : null}
               {search.limited ? <p className="px-3 py-2 text-xs text-muted-foreground">Refine your search for more matches.</p> : null}
               {search.incomplete ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Some chats couldn’t be searched.</p> : null}
               {!search.pending && search.hasMore && !search.error ? <Button variant="ghost" className="min-h-11 w-full" onClick={search.more}>More results</Button> : null}
             </div>
-          ) : railMode ? (
-            <div
-              className="space-y-1"
-              role="list"
-              aria-label="Conversation history"
-            >
-              {filteredConversations.map((conversation) =>
-                renderConversationItem(conversation),
-              )}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {groupedConversations.map((group) => (
-                <div key={group.key}>
-                  <div
-                    data-agent-history-section-label
-                    className={cn(
-                      "px-3 pb-1 pt-1.5 font-normal text-one-caption text-[color:var(--one-chat-meta)]",
-                    )}
-                  >
-                    {group.label}
-                  </div>
-                  <div
-                    className="space-y-px"
-                    role="list"
-                    aria-label={`${group.label} conversations`}
-                  >
-                    {group.items.map((conversation) =>
-                      renderConversationItem(conversation),
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          ) : conversationList}
         </div>
         {onGetApp || onOpenConnectors ? (
           // Pinned below the list: it scrolls, these never do.
@@ -1254,7 +1272,7 @@ export function AgentHistorySidebar({
                 {...shortcutInteraction}
               >
                 <DownloadAppIcon className={cn("shrink-0 text-foreground", isMobileMode ? "size-[22px]" : "size-[18px]")} aria-hidden="true" />
-                {railMode ? null : <span data-agent-history-row-title className="truncate">Get the app</span>}
+                {railMode ? null : <span data-agent-history-row-title className="min-w-0 whitespace-normal break-words">Get the app</span>}
               </ShellActionSurface>
             ) : null}
             {onOpenConnectors ? (
@@ -1270,7 +1288,7 @@ export function AgentHistorySidebar({
                 title={railMode ? "Connectors" : undefined}
               >
                 <ConnectorsShortcutIcon className={cn("shrink-0 text-foreground", isMobileMode ? "size-[22px]" : "size-[18px]")} aria-hidden="true" />
-                {railMode ? null : <span data-agent-history-row-title className="truncate">Connectors</span>}
+                {railMode ? null : <span data-agent-history-row-title className="min-w-0 whitespace-normal break-words">Connectors</span>}
               </ShellActionSurface>
             ) : null}
           </div>

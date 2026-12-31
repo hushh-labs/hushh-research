@@ -154,13 +154,13 @@ export function CapabilityVaultPrerequisite({
     onSignOut={() => void signOut({ skipFcmCleanup: true })} />;
   if (vaultOwnerToken || state === "ready") return <>{children}</>;
   if (!userId) {
-    return <RouteLoadingState label="Redirecting to sign in…" />;
+    return <RouteLoadingState label="Redirecting to sign in" />;
   }
   if (state === "checking") {
-    return checkingFallback ?? <RouteLoadingState label={`Preparing ${capabilityLabel}…`} />;
+    return checkingFallback ?? <RouteLoadingState label={`Preparing ${capabilityLabel}`} />;
   }
   if (vaultHandoffPending) {
-    return <RouteLoadingState label={`Opening ${capabilityLabel}…`} />;
+    return <RouteLoadingState label={`Opening ${capabilityLabel}`} />;
   }
 
   const failed = state === "failed";
@@ -190,7 +190,7 @@ export function CapabilityVaultPrerequisite({
 
   return (
     <section className="min-h-[18rem] w-full" aria-busy="true">
-      <RouteLoadingState label={`Preparing ${capabilityLabel}…`} />
+      <RouteLoadingState label={`Preparing ${capabilityLabel}`} />
       {user ? (
         <VaultUnlockDialog
           user={user}

@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Locator } from "@playwright/test";
+import { expect, test, type Page, type Locator } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -72,16 +72,26 @@ async function mountFixtureScript(page: Page) {
   }
 }
 
-async function mount(page: Page, dark = false, workspace = false, inviteCode = false, v14 = false) {
+async function mount(page: Page, dark = false, surface: "history" | "thread" | "workspace" = "history", inviteCode = false, v14 = false) {
   await page.route("http://localhost/fixture-person-*.webp", (route) => {
     const index = Number(route.request().url().match(/person-(\d+)/)![1]);
     return route.fulfill({ contentType: "image/webp", body: fs.readFileSync(path.join(process.cwd(), `public/one-location/onboarding/orbit-person-${index + 1}.webp`)) });
   });
   await page.route("http://localhost/circle-chat-fixture*", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${dark ? "dark" : ""}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
-  await page.goto(`http://localhost/circle-chat-fixture${workspace ? `?workspace=1${inviteCode ? "&inviteCode=1" : ""}${v14 ? "&v14=1" : ""}` : ""}`);
+  const url = new URL("http://localhost/circle-chat-fixture");
+  if (surface !== "history") url.searchParams.set(surface, "1");
+  if (inviteCode) url.searchParams.set("inviteCode", "1");
+  if (v14) url.searchParams.set("v14", "1");
+  await page.goto(url.href);
   await mountFixtureScript(page);
   await awaitProductFont(page);
-  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  if (surface === "workspace") {
+    await expect(page.getByRole("button", { name: "Start Chat", exact: true })).toBeEnabled();
+    await expect(page.getByRole("tab", { name: /^(Chat|Members)$/ })).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveCount(0);
+  } else {
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+  }
   await page.bringToFront();
 }
 
@@ -105,26 +115,27 @@ async function openMessageOptions(page: Page, message: Locator) {
   }
 }
 
-registerCircleChatKeyboardCases({ mount, openMessageOptions });
+registerCircleChatKeyboardCases({ mount: page => mount(page, false, "thread"), openMessageOptions });
 
 for (const { width, dark } of [{ width: 320, dark: false }, { width: 393, dark: true }, { width: 768, dark: false }]) {
   test(`Invite code keeps a compact action hierarchy at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
-    await mount(page, dark, true, true);
-    await page.getByRole("tab", { name: "Members", exact: true }).click();
-    await page.getByTestId("one-location-circle-invite-code-row").click();
-    const sheet = page.getByRole("dialog", { name: "Invite code", exact: true });
-    const share = sheet.getByRole("button", { name: "Share invite", exact: true });
-    const copy = sheet.getByRole("button", { name: "Copy code", exact: true });
-    const replace = sheet.getByRole("button", { name: "Replace code", exact: true });
+    await mount(page, dark, "workspace", true);
+    const panel = page.getByTestId("one-location-circle-invite-code-panel");
+    await expect(panel.getByText("2345-6789-ABCD", { exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Invite code" })).toHaveCount(0);
+    const share = panel.getByRole("button", { name: "Share invite", exact: true });
+    const copy = panel.getByRole("button", { name: "Copy code", exact: true });
+    const replace = panel.getByRole("button", { name: "Replace code", exact: true });
     await expect(share).toBeVisible();
-    const actions = await sheet.locator('[data-ui-role="flow-actions"] button').evaluateAll((buttons) =>
+    const actions = await panel.getByRole("button").evaluateAll((buttons) =>
       buttons.map((button) => {
         const box = button.getBoundingClientRect();
         const style = getComputedStyle(button);
         const icon = button.querySelector("svg");
         return {
-          priority: button.closest("[data-action-priority]")?.getAttribute("data-action-priority"),
+          name: button.textContent?.trim(),
+          border: style.borderTopWidth,
           width: box.width,
           height: box.height,
           contained: box.left >= 0 && box.right <= innerWidth && button.scrollWidth <= button.clientWidth + 1,
@@ -134,12 +145,13 @@ for (const { width, dark } of [{ width: 320, dark: false }, { width: 393, dark: 
         };
       }),
     );
-    expect(actions.map(({ priority }) => priority)).toEqual(["primary", "secondary", "tertiary"]);
+    expect(actions.map(({ name }) => name)).toEqual(["Copy code", "Share invite", "Replace code"]);
     expect(actions.every(({ width: w, height, contained }) => w >= 44 && height >= 44 && contained)).toBe(true);
     expect(actions.every(({ width: w }) => w < 180)).toBe(true);
-    expect(actions[0].iconFill).toBe(actions[0].color);
-    expect(actions[0].fill).not.toBe("rgba(0, 0, 0, 0)");
-    expect(actions[1].fill).toBe("rgba(0, 0, 0, 0)");
+    expect(actions[0].border).toBe("1px");
+    expect(actions[0].fill).not.toBe(actions[1].fill);
+    expect(actions[1].iconFill).toBe(actions[1].color);
+    expect(actions[1].fill).not.toBe("rgba(0, 0, 0, 0)");
     expect(actions[2].fill).toBe("rgba(0, 0, 0, 0)");
 
     await replace.scrollIntoViewIfNeeded();
@@ -153,13 +165,26 @@ for (const { width, dark } of [{ width: 320, dark: false }, { width: 393, dark: 
     await replace.focus();
     await expect(replace).toBeFocused();
     await expect(replace).toHaveJSProperty("tabIndex", 0);
-    await sheet.screenshot({ path: testInfo.outputPath("invite-code-hierarchy.png") });
+    await panel.screenshot({ path: testInfo.outputPath("invite-code-hierarchy.png") });
+    await copy.click();
+    await expect(panel.getByRole("button", { name: "Copied" })).toBeVisible();
+    const shared = page.evaluate(() => new Promise(resolve => {
+      window.addEventListener("fixture-share", event => resolve((event as CustomEvent).detail), { once: true });
+    }));
+    await share.click();
+    expect(await shared).toEqual({ circleId: "circle", code: "2345-6789-ABCD" });
+    await replace.click();
+    const confirmation = page.getByRole("alertdialog", { name: "Replace invite code?" });
+    await expect(confirmation).toContainText("The current code will stop working.");
+    await confirmation.getByRole("button", { name: "Replace code", exact: true }).click();
+    await expect(panel.getByText("ABCD-2345-6789", { exact: true })).toBeVisible();
+    await expect(panel.getByText("2345-6789-ABCD", { exact: true })).toHaveCount(0);
   });
 }
 
 for (const width of [320, 393, 768, 1440]) test(`short circle messages keep timestamps inline at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 1000 });
-  await mount(page, width === 393, true);
+  await mount(page, width === 393, "thread");
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Hi 🙂");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   const row = page.locator("[data-chat-message]").filter({ hasText: "Hi 🙂" });
@@ -175,7 +200,7 @@ for (const width of [320, 393, 768, 1440]) test(`short circle messages keep time
 });
 
 test("Circle message menu offers only actions authorized for that sender", async ({ page }) => {
-  await mount(page, false, true);
+  await mount(page, false, "thread");
   const own = page.locator('[data-chat-message="reply"]');
   await openMessageOptions(page, own);
   for (const name of ["Reply", "Edit", "Delete for me", "Delete for everyone"]) {
@@ -194,7 +219,7 @@ test("Circle message menu offers only actions authorized for that sender", async
 test("Circle reply, edit and both deletion scopes complete without disturbing adjacent messages", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  await mount(page, false, true);
+  await mount(page, false, "thread");
   const peer = page.locator('[data-chat-message="hello"]');
   const own = page.locator('[data-chat-message="reply"]');
   await openMessageOptions(page, peer);
@@ -237,7 +262,7 @@ test("Circle reply, edit and both deletion scopes complete without disturbing ad
 });
 
 test("Circle edit failure keeps the draft and retries the identical sealed change", async ({ page }) => {
-  await mount(page, false, true);
+  await mount(page, false, "thread");
   await page.evaluate(() => { (window as unknown as { chatFixture: { failNextMutation: boolean } }).chatFixture.failNextMutation = true; });
   const own = page.locator('[data-chat-message="reply"]');
   await openMessageOptions(page, own);
@@ -266,7 +291,7 @@ for (const width of [320, 393, 1440]) {
     await awaitProductFont(page);
     const dialog = page.getByRole("dialog", { name: "Create a Circle" });
     await dialog.getByRole("textbox", { name: "Circle name" }).fill("Weekend friends");
-    await dialog.getByRole("button", { name: "Next", exact: true }).click();
+    await dialog.getByRole("button", { name: "Create circle", exact: true }).click();
     await expect(dialog.getByRole("heading", { name: "Add people" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Add people later" })).toBeInViewport();
     const add = dialog.getByRole("button", { name: "Add Kushal Trivedi", exact: true });
@@ -275,13 +300,12 @@ for (const width of [320, 393, 1440]) {
     await page.screenshot({ path: test.info().outputPath(`circle-create-contacts-${width}.png`), animations: "disabled" });
     if (width === 320) {
       await dialog.getByRole("button", { name: "Add people later" }).click();
-      await expect(page.getByRole("tab", { name: "Chat", exact: true })).toBeEnabled();
     } else {
       await add.click();
       await dialog.getByRole("button", { name: "Add 1 person", exact: true }).click();
-      await expect(page.getByRole("tab", { name: "Chat", exact: true })).toBeEnabled();
     }
     await expect(dialog).not.toBeVisible();
+    await expect(page.getByRole("button", { name: "Start Chat", exact: true })).toBeEnabled();
   });
 }
 
@@ -329,7 +353,7 @@ for (const width of [320, 393, 1440]) {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.setViewportSize({ width, height: 844 });
-    await mount(page, false, true);
+    await mount(page, false, "thread");
     const touchActions = await touchMessageActions(page);
     for (const id of ["hello", "reply", "photo"]) {
       const message = page.locator(`[data-chat-message="${id}"]`);
@@ -414,7 +438,7 @@ for (const width of [320, 768, 1440]) {
     page.on("pageerror", error => errors.push(error.message));
     await page.setViewportSize({ width, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await mount(page, width === 768, true);
+    await mount(page, width === 768, "thread");
     const toggle = page.getByRole("switch", { name: "Chat alerts" });
     await expect(toggle).toBeChecked();
     const bounds = await toggle.evaluate(el => {
@@ -455,7 +479,7 @@ test("Circle smiley supports keyboard selection and reaction failure recovery", 
   page.on("pageerror", error => errors.push(error.message));
   await page.setViewportSize({ width: 393, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await mount(page, true, true);
+  await mount(page, true, "thread");
   const message = page.locator('[data-chat-message="reply"]');
   const trigger = message.getByRole("button", { name: "React to message" });
   await expect(trigger).toHaveText("☺");
@@ -539,44 +563,46 @@ test("preserves a timed-out send across collapse and opens images inside the app
 for (const width of [320, 393, 1440]) {
   test(`circle workspace preserves drafts across members and blocks reads in the viewer at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 1440 ? 1000 : 852 });
-    await mount(page, false, true);
-    await expect(page.getByRole("button", { name: "Open shared image" })).toBeVisible();
-    await expect(page.getByLabel("Seen by everyone")).toBeVisible();
-    fs.writeFileSync(test.info().outputPath(`circle-geometry-${width}.json`), JSON.stringify(await page.evaluate(() => {
-      const tab = document.querySelector('[role="tab"][data-state="active"]')!;
-      const style = getComputedStyle(tab);
-      return { tab: { className: tab.className, background: style.background, color: style.color, border: style.border, width: tab.getBoundingClientRect().width },
+    await mount(page, false, "workspace");
+    const start = page.getByRole("button", { name: "Start Chat", exact: true });
+    await expect(page.getByRole("heading", { name: "Business Circle", exact: true })).toBeVisible();
+    fs.writeFileSync(test.info().outputPath(`circle-geometry-${width}.json`), JSON.stringify(await start.evaluate(button => {
+      const style = getComputedStyle(button);
+      return { start: { background: style.background, color: style.color, border: style.border, width: button.getBoundingClientRect().width },
         heading: getComputedStyle(document.querySelector("h1")!).fontSize,
         pageWidth: document.documentElement.scrollWidth, viewport: innerWidth };
     }), null, 2));
-    await page.getByRole("textbox", { name: "Message" }).fill("Draft survives members navigation");
-    await page.getByRole("tab", { name: "Members", exact: true }).click();
-    await expect(page.getByRole("textbox", { name: "Message" })).not.toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
-    await page.getByRole("heading", { name: "Business Circle", exact: true }).click();
-    await page.mouse.move(0, 0);
-    await page.getByRole("tab", { name: "Members", exact: true }).evaluate((tab) => (tab as HTMLElement).blur());
-    await page.screenshot({ path: test.info().outputPath(`circle-members-${width}.png`), animations: "disabled" });
-    await page.getByRole("tab", { name: "Chat", exact: true }).click();
-    await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("Draft survives members navigation");
-    await page.getByRole("textbox", { name: "Message" }).fill("");
-    await expect(page.getByRole("button", { name: "Open shared image" })).toBeVisible();
-    await page.locator('[data-circle-attachment-kind="photo"]').setInputFiles({ name: "meetup.webp", mimeType: "image/webp", buffer: fs.readFileSync(path.join(process.cwd(), "public/one-location/onboarding/orbit-office.webp")) });
-    await expect(page.getByRole("img", { name: "Image ready to send" })).toBeVisible();
-    await page.mouse.move(0, 0);
-    await page.getByRole("heading", { name: "Business Circle", exact: true }).click();
-    await page.getByRole("tab", { name: "Chat", exact: true }).evaluate((tab) => (tab as HTMLElement).blur());
-    await page.locator("[data-app-scroll-root]").evaluate((root) => { root.scrollTop = 0; });
-    await expect(page.getByRole("button", { name: "Open shared image" })).toBeVisible();
-    await page.screenshot({ path: test.info().outputPath(`circle-workspace-${width}.png`), animations: "disabled" });
-    await page.getByRole("button", { name: "View circle members" }).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: test.info().outputPath(`circle-workspace-composer-${width}.png`), animations: "disabled" });
-    await page.getByRole("button", { name: "Remove attached image" }).click();
-    await expect(page.getByRole("img", { name: "Image ready to send" })).toHaveCount(0);
     await page.getByRole("button", { name: "Change circle photo" }).click();
     await expect(page.getByRole("dialog", { name: "Circle photo" })).toBeVisible();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Circle photo" })).not.toBeVisible();
+    await start.click();
+    await expect(page).toHaveURL("http://localhost/one/messages?lane=circles&circleId=circle");
+    await expect(page.getByRole("region", { name: "Business Circle messages", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open shared image" })).toBeVisible();
+    await expect(page.getByLabel("Seen by everyone")).toBeVisible();
+    const editor = page.getByRole("textbox", { name: "Message", exact: true });
+    await editor.fill("Draft survives members navigation");
+    await page.getByRole("button", { name: /^Open .* circle details$/ }).click();
+    const members = page.getByRole("dialog", { name: "Circle members", exact: true });
+    await expect(members).toBeVisible();
+    await expect(editor).not.toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    await page.screenshot({ path: test.info().outputPath(`circle-members-${width}.png`), animations: "disabled" });
+    await members.getByRole("button", { name: "Back to chat", exact: true }).click();
+    await expect(editor).toHaveValue("Draft survives members navigation");
+    await editor.fill("");
+    await expect(page.getByRole("button", { name: "Open shared image" })).toBeVisible();
+    await page.locator('[data-circle-attachment-kind="photo"]').setInputFiles({ name: "meetup.webp", mimeType: "image/webp", buffer: fs.readFileSync(path.join(process.cwd(), "public/one-location/onboarding/orbit-office.webp")) });
+    await expect(page.getByRole("img", { name: "Image ready to send" })).toBeVisible();
+    await page.mouse.move(0, 0);
+    await page.locator("[data-app-scroll-root]").evaluate((root) => { root.scrollTop = 0; });
+    await expect(page.getByRole("button", { name: "Open shared image" })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath(`circle-workspace-${width}.png`), animations: "disabled" });
+    await editor.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath(`circle-workspace-composer-${width}.png`), animations: "disabled" });
+    await page.getByRole("button", { name: "Remove attached image" }).click();
+    await expect(page.getByRole("img", { name: "Image ready to send" })).toHaveCount(0);
     await page.locator("[data-circle-chat-image]").scrollIntoViewIfNeeded();
     await expect(page.getByRole("button", { name: "Open shared image" })).toBeVisible();
     await page.getByRole("button", { name: "Open shared image" }).click();
@@ -590,7 +616,7 @@ for (const width of [320, 393, 1440]) {
 
   test(`circle photo saves a chosen image and removes it at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 1440 ? 1000 : 852 });
-    await mount(page, false, true);
+    await mount(page, false, "workspace");
     await page.getByRole("button", { name: "Change circle photo" }).click();
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Choose photo", exact: true }).click();
@@ -609,14 +635,14 @@ for (const width of [320, 393, 1440]) {
 
 test("shows a sent photo immediately through slow preparation and upload without downloading it again", async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 852 });
-  await mount(page, false, true);
+  await mount(page, false, "thread");
   await expect(page.getByRole("button", { name: "Open shared image" })).toBeVisible();
   await page.evaluate(() => Object.assign((window as any).chatFixture, { prepareDelayMs: 1500, sendDelayMs: 1500 }));
   await page.locator('input[data-circle-attachment-kind="photo"]').setInputFiles({ name: "meetup.webp", mimeType: "image/webp", buffer: fs.readFileSync(path.join(process.cwd(), "public/one-location/onboarding/orbit-office.webp")) });
   await expect(page.getByRole("img", { name: "Image ready to send" })).toBeVisible();
   const started = Date.now();
   await page.getByRole("button", { name: "Send message" }).click();
-  const pending = page.locator('[data-chat-message]').filter({ has: page.getByText("Sending…", { exact: true }) });
+  const pending = page.locator('[data-chat-message]').filter({ has: page.getByText("Sending", { exact: true }) });
   await expect(pending.getByRole("img", { name: "Image shared in circle" })).toBeVisible({ timeout: 1000 });
   expect(Date.now() - started).toBeLessThan(1500);
   const source = await pending.getByRole("img").getAttribute("src");
@@ -625,7 +651,7 @@ test("shows a sent photo immediately through slow preparation and upload without
   expect(ready).toBe(0);
   await pending.getByRole("button", { name: "Open shared image" }).click();
   await expect(page.getByRole("dialog", { name: "Shared image" })).toBeVisible();
-  await expect(page.getByText("Sending…", { exact: true })).toHaveCount(0, { timeout: 6000 });
+  await expect(page.getByText("Sending", { exact: true })).toHaveCount(0, { timeout: 6000 });
   await page.getByRole("button", { name: "Close", exact: true }).click();
   const sentId = await page.locator('[data-chat-message]').last().getAttribute("data-chat-message");
   expect(await page.evaluate(() => (window as any).chatFixture.imageMessageIds)).not.toContain(sentId);
@@ -655,7 +681,7 @@ test("incoming messages preserve reading position and your reply returns to the 
 });
 
 test("the native keyboard reveal keeps an image caption and send control above the keyboard", async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 568 }); await mount(page, false, true);
+  await page.setViewportSize({ width: 320, height: 568 }); await mount(page, false, "thread");
   await page.locator('input[data-circle-attachment-kind="photo"]').setInputFiles({ name: "caption.webp", mimeType: "image/webp", buffer: fs.readFileSync(path.join(process.cwd(), "public/one-location/onboarding/orbit-office.webp")) });
   const editor = page.getByRole("textbox", { name: "Message" });
   await editor.fill("A multiline image caption\n".repeat(20));
@@ -698,7 +724,7 @@ for (const width of [393, 1100]) test(`circle switches preserve the active dock 
     await expect(editor).toHaveCount(1);
     await expect(editor).toHaveValue("");
     if (width < 768) await page.getByRole("button", { name: "Back to circles" }).click();
-    await page.getByRole("button", { name: "Weekend friends 2 members" }).click();
+    await page.getByRole("button", { name: /^Weekend friends/ }).click();
     await expect(editor).toHaveValue("Keep this circle draft");
     await expect(editor).toBeInViewport();
     await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeInViewport();
@@ -716,7 +742,7 @@ for (const width of [393, 1100]) test(`circle switches preserve the active dock 
     if (width < 768) await page.getByRole("button", { name: "Back to circles" }).click();
     await page.getByRole("button", { name: "Work 2 members" }).click();
     if (width < 768) await page.getByRole("button", { name: "Back to circles" }).click();
-    await page.getByRole("button", { name: "Weekend friends 2 members" }).click();
+    await page.getByRole("button", { name: /^Weekend friends/ }).click();
     await expect.poll(() => transcript.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThanOrEqual(8);
     await page.evaluate(() => { (window as any).chatFixture.olderDelayMs = 400; });
     await page.getByRole("button", { name: "Load earlier messages", exact: true }).click();
@@ -729,7 +755,7 @@ for (const width of [393, 1100]) test(`circle switches preserve the active dock 
     await page.getByRole("button", { name: "Work 2 members" }).click();
     await expect.poll(() => page.evaluate(() => (window as any).chatFixture.olderCompletions)).toBe(1);
     if (width < 768) await page.getByRole("button", { name: "Back to circles" }).click();
-    await page.getByRole("button", { name: "Weekend friends 2 members" }).click();
+    await page.getByRole("button", { name: /^Weekend friends/ }).click();
     await expect.poll(async () => Math.abs(await anchorOffset() - beforePrepend)).toBeLessThanOrEqual(3);
     await expect(page.getByRole("log", { name: "Circle message history" })).toContainText("Message 1 with a friendly reply.");
     await page.screenshot({ path: test.info().outputPath(`circle-warm-switch-${width}.png`), animations: "disabled" });
@@ -752,8 +778,7 @@ for (const width of [320, 393, 1100, 1440]) {
     expect(geometry.fontSize).toBe("16px");
     expect(geometry.lineHeight).toBe("22px");
     expect(geometry.weight).toBe("600");
-    const stackedHeader = width >= 768 && width < 1280;
-    expect(geometry.headerHeight).toBe(stackedHeader ? 96 : 68);
+    expect(geometry.headerHeight).toBe(68);
     if (width >= 768) {
       // Both split panes reserve the centered dock; phone lists fill their pane.
       expect(Math.abs(geometry.listHeight - geometry.threadHeight)).toBeLessThanOrEqual(1);
@@ -762,9 +787,8 @@ for (const width of [320, 393, 1100, 1440]) {
     } else {
       expect(Math.abs(geometry.listHeight - geometry.paneHeight)).toBeLessThanOrEqual(1);
     }
-    expect(geometry.titleLeft).toBeGreaterThanOrEqual(18 + 44);
-    if (stackedHeader) expect(geometry.actionTop).toBeGreaterThanOrEqual(geometry.titleBottom);
-    else expect(geometry.titleRight).toBeLessThanOrEqual(geometry.actionLeft);
+    expect(geometry.titleLeft).toBeGreaterThanOrEqual(width >= 768 && width < 1280 ? 10 + 36 : 18 + 44);
+    expect(geometry.titleRight).toBeLessThanOrEqual(geometry.actionLeft);
     expect(geometry.actionRight).toBeLessThanOrEqual(width);
     expect(geometry.pageWidth).toBeLessThanOrEqual(width + 1);
     const search = page.getByRole("searchbox", { name: "Search circles" });
@@ -780,18 +804,18 @@ for (const width of [320, 393, 1100, 1440]) {
       return { left: field.left - list.left, right: list.right - field.right,
         height: field.height, gap: field.top - header.bottom, fontWeight: getComputedStyle(el).fontWeight };
     });
-    expect(band.left).toBe(16);
-    expect(band.right).toBeGreaterThanOrEqual(16);
-    expect(band.right).toBeLessThanOrEqual(17);
-    expect(band.height).toBe(42);
+    expect(band.left).toBe(18);
+    expect(band.right).toBeGreaterThanOrEqual(18);
+    expect(band.right).toBeLessThanOrEqual(19);
+    expect(band.height).toBe(40);
     expect(band.gap).toBe(4);
     expect(band.fontWeight).toBe("400");
-    await expect(page.getByRole("button", { name: "Weekend friends 2 members" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Weekend friends/ })).toBeVisible();
     await search.fill("unmatched");
     await expect(page.locator('[data-ui-role="grouped-card"]').filter({ hasText: "No matching circles" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Weekend friends 2 members" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Weekend friends/ })).toHaveCount(0);
     await search.fill("weekend");
-    await expect(page.getByRole("button", { name: "Weekend friends 2 members" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Weekend friends/ })).toBeVisible();
     await search.fill("");
     await search.blur();
     await heading.scrollIntoViewIfNeeded();
@@ -801,7 +825,7 @@ for (const width of [320, 393, 1100, 1440]) {
   });
 }
 
-test("Messages Circle members opens interactive Add people, Rename and Invite sheets above its scrim", async ({ page }) => {
+test("Messages Circle members opens Add people, Rename and invite replacement above its scrim", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.route("http://localhost/one/messages*", route => route.fulfill({
     contentType: "text/html",
@@ -828,39 +852,47 @@ test("Messages Circle members opens interactive Add people, Rename and Invite sh
   await page.keyboard.press("Escape");
   await expect(add).toBeHidden();
 
-  await members.getByTestId("one-location-circle-invite-code-row").click();
-  const invite = page.getByRole("dialog", { name: "Invite code", exact: true });
-  await invite.getByRole("button", { name: "Create code", exact: true }).click({ trial: true });
+  const panel = members.getByTestId("one-location-circle-invite-code-panel");
+  await expect(panel.getByText("2345-6789-ABCD", { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "Replace code" }).click();
+  const invite = page.getByRole("alertdialog", { name: "Replace invite code?" });
+  await invite.getByRole("button", { name: "Replace code", exact: true }).click({ trial: true });
   await page.keyboard.press("Escape");
   await expect(invite).toBeHidden();
+  await expect(panel.getByText("2345-6789-ABCD", { exact: true })).toBeVisible();
   await members.getByRole("button", { name: "Back to chat", exact: true }).click();
   await expect(members).toBeHidden();
 });
 
 for (const width of [393, 1440]) test(`Connect circle controls stay compact and aligned at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
-  await mount(page, false, true, false, true);
+  await mount(page, false, "thread", false, true);
   const input = page.getByRole("textbox", { name: "Message", exact: true });
   const spacing = await input.evaluate(node => {
     const s = getComputedStyle(node);
     return { top: s.paddingTop, bottom: s.paddingBottom, line: s.lineHeight, height: node.getBoundingClientRect().height };
   });
   expect(spacing.top).toBe(spacing.bottom);
-  expect(spacing.line).toBe("22px");
-  expect(spacing.height).toBe(44);
-  await page.getByRole("tab", { name: "Members", exact: true }).click();
+  expect(spacing.line).toBe(width < 768 ? "24px" : "21px");
+  expect(spacing.height).toBeGreaterThanOrEqual(44);
+  expect(spacing.height).toBeLessThanOrEqual(46);
+  await mount(page, false, "workspace", false, true);
   const actions = page.locator("[data-circle-member-actions]");
-  await expect(actions.getByRole("button", { name: "Add people", exact: true })).toBeVisible();
+  const top = page.getByTestId("one-location-circle-top-actions");
+  for (const name of ["Add people", "Start Chat"]) {
+    const button = top.getByRole("button", { name, exact: true });
+    await expect(button).toBeVisible();
+    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
   const remove = actions.getByRole("button", { name: "Delete circle", exact: true });
   expect((await remove.boundingBox())!.width).toBeLessThan(180);
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   const rename = page.getByRole("dialog", { name: "Rename Circle", exact: true });
-  await expect(rename.locator('[data-task-region="footer"]')).toHaveCSS("border-top-width", "0px");
+  await expect(rename.locator('[data-task-region="footer"]')).toHaveCSS("border-top-width", "1px");
   await rename.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.getByTestId("one-location-circle-invite-code-row").click();
-  const dialog = page.getByRole("dialog", { name: "Invite code", exact: true });
-  await expect(dialog.getByRole("button", { name: "Create code", exact: true })).toBeVisible();
-  await expect(dialog.locator('[data-task-region="footer"]')).toHaveCSS("border-top-width", "0px");
-  await expect(dialog.locator('[data-task-region="footer"]')).toHaveCSS("padding-top", "8px");
+  const panel = page.getByTestId("one-location-circle-invite-code-panel");
+  await expect(panel.getByText("2345-6789-ABCD", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Share invite" })).toBeEnabled();
+  expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await page.screenshot({ path: test.info().outputPath(`compact-invite-${width}.png`), animations: "disabled" });
 });

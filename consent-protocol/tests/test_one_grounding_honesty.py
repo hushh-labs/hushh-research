@@ -320,3 +320,128 @@ def test_one_never_reports_a_removal_as_done_before_it_is_stored() -> None:
         assert "what was forgotten" not in text
         assert "what is being removed" in text
         assert "already removed" in text
+
+
+def test_vault_login_cards_offer_labels_only_and_restore():
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+    from hushh_mcp.one_adk.vault_login_cards import (
+        SAVE_LOGIN_CARD_TYPE,
+        SHARE_LOGIN_CARD_TYPE,
+        person_hint,
+        share_minutes,
+        show_save_login_card,
+        show_share_login_card,
+        vault_login_card_history_descriptor,
+        website_host,
+    )
+
+    def ctx(surface, user):
+        return SimpleNamespace(state={STATE_EXECUTION_SURFACE: surface, STATE_USER_ID: user})
+
+    saved = show_save_login_card("https://www.Netflix.com/login?x=1", ctx("typed_chat", "owner"))
+    assert saved["status"] == "card_offered"
+    assert saved["structured"]["type"] == SAVE_LOGIN_CARD_TYPE
+    assert saved["structured"]["website"] == "netflix.com"
+    assert set(saved["structured"]) == {"type", "offerId", "website"}
+    assert show_save_login_card("x.com", ctx("voice", "owner")) == {"status": "unavailable"}
+    assert show_save_login_card("x.com", ctx("typed_chat", None)) == {"status": "unavailable"}
+
+    shared = show_share_login_card("Rohan", "netflix.com", 7, ctx("typed_chat", "owner"))
+    assert shared["structured"] == {
+        "type": SHARE_LOGIN_CARD_TYPE,
+        "offerId": shared["structured"]["offerId"],
+        "person": "Rohan",
+        "website": "netflix.com",
+        "minutes": 10,
+    }
+
+    # Nothing that could be a credential survives the hints.
+    assert website_host("user:pass@site.com") == ""
+    assert website_host("not a site") == ""
+    assert person_hint("hunter2") == ""
+    assert person_hint("rohan@example.com") == ""
+    assert [share_minutes(v) for v in (None, True, 0, 5, 11, 61, 99999)] == [
+        10,
+        10,
+        10,
+        5,
+        30,
+        1440,
+        1440,
+    ]
+
+    part = SimpleNamespace(
+        function_response=SimpleNamespace(name="show_share_login_card", response=shared)
+    )
+    restored = vault_login_card_history_descriptor(part)
+    assert restored["activityType"] == SHARE_LOGIN_CARD_TYPE
+    assert restored["content"]["historical"] is True
+    assert restored["content"]["person"] == "Rohan"
+    forged = dict(shared, structured=dict(shared["structured"], offerId="nope"))
+    part = SimpleNamespace(
+        function_response=SimpleNamespace(name="show_share_login_card", response=forged)
+    )
+    assert vault_login_card_history_descriptor(part) is None
+
+
+def test_vault_login_cards_reach_the_app_live_with_only_their_labels():
+    import json
+    from types import SimpleNamespace
+
+    from google.adk.events import Event
+    from google.genai import types
+
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+    from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+    from hushh_mcp.one_adk.vault_login_cards import show_save_login_card
+
+    ctx = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat", STATE_USER_ID: "owner"})
+    offered = show_save_login_card("lenr.com", ctx)
+    smuggled = dict(
+        offered, structured={**offered["structured"], "secret": "-".join(("Fake", "42"))}
+    )
+
+    def stream(name, response):
+        event = Event(
+            id="e-card",
+            invocation_id="t1",
+            author="one",
+            content=types.Content(
+                role="user",
+                parts=[
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            id="call-1", name=name, response=response
+                        )
+                    )
+                ],
+            ),
+        )
+        lines = encode_native_chat_output(event).decode().splitlines()
+        frames = [json.loads(line[6:]) for line in lines if line.startswith("data: ")]
+        return [part for frame in frames for part in frame["content"]["parts"]]
+
+    # The card shows under One's reply at once, not only after a reload.
+    assert stream("show_save_login_card", smuggled) == [
+        {
+            "functionResponse": {
+                "id": "call-1",
+                "name": "show_save_login_card",
+                "response": {
+                    "status": "card_offered",
+                    "structured": {
+                        "type": "one.vault_login_save.v1",
+                        "offerId": offered["structured"]["offerId"],
+                        "website": "lenr.com",
+                    },
+                },
+            }
+        }
+    ]
+    forged = dict(offered, structured=dict(offered["structured"], offerId="nope"))
+    assert stream("show_save_login_card", forged) == []
+    assert stream("show_save_login_card", {"status": "unavailable"}) == []

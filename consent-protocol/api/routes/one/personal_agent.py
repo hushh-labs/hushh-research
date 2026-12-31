@@ -18,7 +18,11 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from api.middleware import require_firebase_auth, require_vault_owner_token
+from api.middleware import (
+    require_firebase_auth,
+    require_firebase_auth_read_only,
+    require_vault_owner_token,
+)
 from api.middlewares.rate_limit import RateLimits, limiter
 from api.routes.one import personal_agent_direct_ingress as direct_ingress
 from api.routes.one.personal_agent_cloud import (
@@ -40,6 +44,11 @@ from hushh_mcp.services.account_personal_agent_erasure import (
 )
 from hushh_mcp.services.actor_identity_service import ActorIdentityService
 from hushh_mcp.services.compute_backend import resolve_compute_backend
+from hushh_mcp.services.one_usage_allowance_service import (
+    PhoneVerificationRequiredError,
+    UsageConfig,
+    require_verified_unique_phone,
+)
 from hushh_mcp.services.personal_agent_hosting import resolve_observed_hosting_mode
 from hushh_mcp.services.personal_agent_provisioning_service import (
     UPGRADE_ATTEMPTS_PER_IMAGE,
@@ -511,19 +520,10 @@ async def resolve_personal_agent_status(
     user_id: str,
     registry: Optional[PersonalAgentRegistryRepo] = None,
 ) -> dict:
-    """The caller's own personal-agent state — honest even while the feature is off.
+    """Observe the owner's placement without initiating setup or repair.
 
-    Deliberately NOT flag-gated and never 404: an Apple-grade product meets the
-    customer honestly rather than in silence. Reads only the user's OWN row.
-
-    ``state`` is one of ``reserved | provisioning | connecting | active | failed``,
-    mapped from ``personal_agent_registry.status`` by
-    :data:`_STATE_BY_REGISTRY_STATUS` (see that map for which of those the backend
-    can actually produce today). ``reserved`` is both a real state — their sovereign
-    agent identity is reserved and ready to activate — and the fail-safe: a registry
-    read error, a missing row, and a status this build does not recognise all report
-    ``reserved`` rather than an error or a raw DB value. That is deliberate. The home
-    must never break, and it must never over-claim.
+    A missing or unreadable row yields "none". Unknown recorded statuses
+    fall back to "reserved". Keep read failure distinct for hosting resolution.
     """
     repo = registry or PersonalAgentRegistryRepo()
     row = None
@@ -538,49 +538,7 @@ async def resolve_personal_agent_status(
             _diagnostic_detail(exc),
         )
 
-    if registry_read_ok:
-        try:
-            from hushh_mcp.services.pooled_sandbox_cutover import (  # noqa: PLC0415
-                ensure_pooled_sandbox_placement,
-                sandbox_pool_cutover_enabled,
-            )
-
-            if sandbox_pool_cutover_enabled():
-                phone_verified = row is not None
-                if not phone_verified:
-                    identities = await ActorIdentityService().get_many([user_id])
-                    identity = identities.get(user_id) or {}
-                    phone_verified = identity.get("phone_verified") is True
-                if phone_verified:
-                    if registry is None:
-                        from hushh_mcp.services.owner_hosting_choice import (  # noqa: PLC0415
-                            write_cloud_setup_marker,
-                        )
-
-                        row = await ensure_pooled_sandbox_placement(
-                            user_id=user_id,
-                            existing_row=row,
-                            registry=repo,
-                            cloud_marker_writer=write_cloud_setup_marker,
-                        )
-                    else:
-                        row = await ensure_pooled_sandbox_placement(
-                            user_id=user_id,
-                            existing_row=row,
-                            registry=repo,
-                        )
-        except Exception as exc:  # fail safe: keep status endpoint responsive
-            logger.warning(
-                "personal_agent.pooled_cutover_failed err=%s detail=%s",
-                type(exc).__name__,
-                _diagnostic_detail(exc),
-            )
-
     status = str((row or {}).get("status") or "").strip()
-
-    # Eligible first-use placement above may establish a guarded standing grant.
-    # Polling never reapproves revoked access or collects a connecting pod's key.
-    # The heartbeat and reconcile worker own the latter handshake.
 
     # Nothing else in the system watches a row parked in `connecting`. The retry sweep
     # deliberately excludes it (re-provisioning would replace a running service --
@@ -705,7 +663,7 @@ async def resolve_personal_agent_status(
 
 @router.get("/status")
 async def personal_agent_status_route(
-    user_id: str = Depends(require_firebase_auth),
+    user_id: str = Depends(require_firebase_auth_read_only),
 ) -> dict:
     """The caller's own personal-agent state. Thin shell over the testable core."""
     return await resolve_personal_agent_status(user_id=user_id)
@@ -903,16 +861,29 @@ async def provision_personal_agent(
     _require_enabled()
     user_id = token_data["user_id"]
 
-    identity = (await ActorIdentityService().get_many([user_id])).get(user_id)
-    if not identity or identity.get("phone_verified") is not True:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "PHONE_NOT_VERIFIED",
-                "message": "A verified phone is required to provision the agent.",
-            },
-        )
-    phone = str(identity.get("phone_number") or "").strip()
+    identity_svc = ActorIdentityService()
+    if UsageConfig.from_environment().phone_gate_enabled:
+        try:
+            verdict = await require_verified_unique_phone(user_id, identity_service=identity_svc)
+        except PhoneVerificationRequiredError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from None
+        phone = str(verdict.phone_e164 or "").strip()
+        if not phone and verdict.bypass_reason and verdict.bypass_reason != "phone_gate_disabled":
+            phone = str(os.getenv("REVIEWER_SYNTHETIC_PHONE") or "+14255550199").strip()
+    else:
+        identity = (await identity_svc.get_many([user_id])).get(user_id)
+        if not identity or identity.get("phone_verified") is not True:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "PHONE_NOT_VERIFIED",
+                    "message": "A verified phone is required to provision the agent.",
+                },
+            )
+        phone = str(identity.get("phone_number") or "").strip()
     if not phone:
         raise HTTPException(
             status_code=409,

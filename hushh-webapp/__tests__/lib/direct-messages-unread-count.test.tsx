@@ -17,6 +17,7 @@ vi.mock("@/lib/interaction/interaction-intent-coordinator", () => ({ appInteract
 import { dispatchDirectMessagesUpdated } from "@/lib/direct-messages/direct-message-events";
 import { useDirectMessagesUnreadCount } from "@/lib/direct-messages/use-direct-messages-unread-count";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
+import { CacheService } from "@/lib/services/cache-service";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 function deferred<T>() {
@@ -28,6 +29,7 @@ const owner = (uid: string) => ({ uid, getIdToken: vi.fn(async () => `${uid}-tok
 
 describe("Messages action count", () => {
   beforeEach(() => {
+    CacheService.getInstance().clear();
     vi.resetAllMocks();
     mocks.lifecycleState = "active";
     vi.stubGlobal("BroadcastChannel", undefined);
@@ -38,6 +40,24 @@ describe("Messages action count", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  });
+
+  it("shows zero immediately on return, refreshes, and clears after sign-out", async () => {
+    const user = owner("viewer");
+    const next = deferred<number>();
+    mocks.unreadCount.mockResolvedValueOnce(0).mockReturnValueOnce(next.promise).mockReturnValueOnce(new Promise(() => {}));
+    const mount = () => renderHook(() => useDirectMessagesUnreadCount(user, user.uid));
+    const first = mount();
+    await waitFor(() => expect(first.result.current).toBe(0));
+    first.unmount();
+    advanceVaultSessionEpoch({ renewal: true });
+    const second = mount();
+    expect(second.result.current).toBe(0);
+    await act(async () => next.resolve(5));
+    expect(second.result.current).toBe(5);
+    second.unmount();
+    CacheService.getInstance().invalidateUser(user.uid);
+    expect(mount().result.current).toBeNull();
   });
 
   it("holds only changed passive replies over a verified count and releases the newest", async () => {

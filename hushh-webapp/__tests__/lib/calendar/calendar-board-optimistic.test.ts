@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyConfirmedChange } from "@/lib/calendar/calendar-board-optimistic";
+import { applyConfirmedChange, applyReply } from "@/lib/calendar/calendar-board-optimistic";
 import type { CalendarBoardDay } from "@/lib/services/google-calendar-service";
 
 const event = (account: string, id: string, start: string, end: string) =>
@@ -32,4 +32,15 @@ describe("a confirmed move or cancel on the Schedule", () => {
     expect(applyConfirmedChange(board, { action: "cancel", accountId: "default", event: { id: "other" } })).toBe(board);
     expect(applyConfirmedChange(board, { action: "reschedule", accountId: "default", event: {} })).toBe(board);
   });
+});
+
+it("applies Yes to just the invited copy without changing meeting status", () => {
+  const account = board.accounts[0]!;
+  const original = { ...account.events[0]!, status: "confirmed", self_response: "tentative" };
+  const sibling = { ...original, calendar_id: "shared" };
+  const updated = applyReply({ ...board, accounts: [{ ...account, events: [original, sibling] }, board.accounts[1]!] },
+    { accountId: "default", calendarId: "primary", eventId: "sync", email: "me@example.com", answer: "accepted" });
+  expect(updated.accounts[0]!.events[0]).toMatchObject({ status: "confirmed", self_response: "accepted" });
+  expect(updated.accounts[0]!.events[1]).toBe(sibling);
+  expect(updated.accounts[1]).toBe(board.accounts[1]);
 });

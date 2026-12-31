@@ -134,6 +134,31 @@ describe("UserLocalStateService", () => {
     window.sessionStorage.clear();
   });
 
+  it.each([["sign-out", undefined], ["Reset and deletion", { deleteDurableReceipts: true }]])(
+    "clears the Feed page backfill marker on %s without affecting another user",
+    async (_when, options) => {
+      window.localStorage.setItem("hussh.feed.page.tried:uid-1", "2026-12-30");
+      window.localStorage.setItem("hussh.feed.page.tried:uid-2", "2026-12-30");
+      await UserLocalStateService.clearForUser("uid-1", options);
+      expect(window.localStorage.getItem("hussh.feed.page.tried:uid-1")).toBeNull();
+      expect(window.localStorage.getItem("hussh.feed.page.tried:uid-2")).toBe("2026-12-30");
+    },
+  );
+
+  it("leaves no login chat card data in browser storage after sign-out", async () => {
+    const { cardMemory } = await import("@/lib/secrets/login-card-memory");
+    cardMemory("uid-1", "offer-save").write({ state: "saved", secretId: "sec_00000000000000a1", revision: 3 });
+    cardMemory("uid-1", "offer-send").write({ state: "sent", shareId: "lsh_1", recipientId: "uid-ana", loginId: "sec_00000000000000a1", expiresAt: "", notified: true });
+    window.localStorage.setItem("hussh:vault-login-card:uid-1:legacy-offer", JSON.stringify({ state: "saved" }));
+    cardMemory("uid-2", "offer-save").write({ state: "saved", secretId: "sec_00000000000000a2", revision: 1 });
+
+    await UserLocalStateService.clearForUser("uid-1");
+
+    const left = Object.keys(window.localStorage).filter((key) => key.startsWith("hussh:vault-login-card"));
+    expect(left).toEqual(["hussh:vault-login-cards:uid-2"]);
+    window.localStorage.removeItem("hussh:vault-login-cards:uid-2");
+  });
+
   it("forgets the remembered location grant and the sealed last-known fix", async () => {
     // These two records are the only user-scoped local state that describes
     // where a person physically was: a sealed coordinate kept for 24h and a
@@ -240,16 +265,28 @@ describe("UserLocalStateService", () => {
     for (const key of feedKeys("uid-b")) expect(window.localStorage.getItem(key)).toBe("1");
   });
 
-  it("removes device key material for a deleted account, even if one store fails", async () => {
+  it("shows the Location introduction again after Reset or deletion, not after sign-out", async () => {
+    const keys = ["one_location_onboarding_v2:user_1", "one_location_first_run_guide_v1:user_1"];
+    for (const key of [...keys, "one_location_onboarding_v2:user_2"]) localStorage.setItem(key, "1");
+
+    await UserLocalStateService.clearForUser("user_1");
+    expect(keys.map((key) => localStorage.getItem(key))).toEqual(["1", "1"]);
+
+    await UserLocalStateService.clearForUser("user_1", { deleteDurableReceipts: true });
+    expect(keys.map((key) => localStorage.getItem(key))).toEqual([null, null]);
+    expect(localStorage.getItem("one_location_onboarding_v2:user_2")).toBe("1");
+  });
+
+  it("removes the rest of the device key material when one store fails, and says so", async () => {
     mocks.forgetLocationRecipientKey.mockRejectedValue(new Error("idb blocked"));
     mocks.clearDeviceVaultSecrets.mockResolvedValue(undefined);
 
     await expect(
       UserLocalStateService.clearDeviceSecretsForDeletedAccount("uid-1"),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
 
-    expect(mocks.forgetLocationRecipientKey).toHaveBeenCalledWith("uid-1");
-    expect(mocks.clearDeviceVaultSecrets).toHaveBeenCalledWith("uid-1");
+    expect(mocks.forgetLocationRecipientKey).toHaveBeenCalledWith("uid-1", expect.anything());
+    expect(mocks.clearDeviceVaultSecrets).toHaveBeenCalledWith("uid-1", expect.anything());
     expect(mocks.clearReleaseNotices).toHaveBeenCalledWith("uid-1");
   });
 });

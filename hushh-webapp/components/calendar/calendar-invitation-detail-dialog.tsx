@@ -1,7 +1,8 @@
 "use client";
 
+import { canReplyToInvitation } from "@/lib/calendar/calendar-event-status";
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronUp, Copy, MapPin, MoreVertical, Pencil, Users, X } from "@/components/icons";
+import { Copy, MapPin, MoreHorizontal, Pencil, X } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -11,21 +12,21 @@ import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { MAX_REASON } from "@/lib/calendar/calendar-invitation-replies";
 import {
-  allDayInvitationLabel, compactRange, friendlyName, intervalOf, organizerName,
+  allDayInvitationLabel, compactRange, friendlyName, intervalOf,
   type InvitationClash, type InvitationOpening,
 } from "@/lib/calendar/calendar-invitation-model";
 
 import type { Scope } from "@/lib/calendar/invitation-review";
-import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
-import { CalendarGuestAvatar } from "./calendar-guest-avatar";
-import { meetingProvider } from "./calendar-schedule-presentation";
-import { CalendarJoinLink } from "./calendar-join-link";
-import { MeetingHeaderIllustration } from "./calendar-meeting-inspector";
-import { MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon } from "./calendar-meeting-icons";
+import { calendarDate, meetingProvider } from "./calendar-schedule-presentation";
+import { MeetingBinIcon } from "./calendar-meeting-icons";
+import {
+  MeetingCalendar, MeetingCall, MeetingGuests, MeetingHeader, MeetingReplyRow,
+} from "./calendar-meeting-parts";
 import { SeriesScope } from "./calendar-series-scope";
 import presentationStyles from "./calendar-presentation.module.css";
 import meeting from "./calendar-meeting-dialog.module.css";
+import replyStyles from "./calendar-meeting-reply.module.css";
 import styles from "./calendar-invitation-detail-dialog.module.css";
 
 const QUICK_REASONS = ["Another commitment", "Travelling"] as const;
@@ -82,7 +83,7 @@ function ModalShell({
       <DialogContent
         showCloseButton={false}
         srDescription={title}
-        className={`${maxWidth} max-h-[min(86dvh,760px)] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl ${connectTypography.surface}`}
+        className={`${presentationStyles.layer} ${maxWidth} max-h-[min(86dvh,760px)] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl ${connectTypography.surface}`}
         data-one-type-scale="16-14-12"
         data-connect-type-scale="page"
         onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
@@ -105,6 +106,7 @@ export function InvitationDetailDialog({
   accountEmail,
   clashes,
   suggestedOpening,
+  series = false,
   busy,
   photoFor,
   onAccept,
@@ -118,6 +120,8 @@ export function InvitationDetailDialog({
   accountEmail?: string | null;
   clashes: InvitationClash[];
   suggestedOpening?: InvitationOpening;
+  /** A repeating invitation asks which dates are meant next, so its answer needs no Send here. */
+  series?: boolean;
   busy: boolean;
   /** A profile photo this screen already has; anyone without one gets their initials on a colour of their own. */
   photoFor?: (email: string) => string | null;
@@ -127,13 +131,10 @@ export function InvitationDetailDialog({
   onOfferTime?: () => void;
   onClose: () => void;
 }) {
-  const [briefOpen, setBriefOpen] = useState(false);
-  const [guestsOpen, setGuestsOpen] = useState(false);
   const span = intervalOf(event.start, event.end);
   const title = event.title?.trim() || "Untitled invitation";
   const when = allDayInvitationLabel(event) || event.next_time || (span ? fullDateTimeLine(span.start, span.end, zone) : "");
   const allDay = Boolean(event.start?.date);
-  const orgName = organizerName(event.organizer);
   const conferenceUrl = event.response_status === "accepted" ? safeMeetingUrl(event.conference_url) : null;
   const provider = conferenceUrl ? meetingProvider(event) : null;
 
@@ -179,10 +180,15 @@ export function InvitationDetailDialog({
       morphyToast.error("Couldn't copy.");
     }
   };
+  const canDecide = event.can_respond && canReplyToInvitation(event.response_status, "declined");
+  // Yes and Maybe are only picked here; Send is what answers. No opens its own window, which asks first.
+  const [picked, setPicked] = useState<"accepted" | "tentative" | null>(null);
+  const reply = (value: "accepted" | "tentative") => { if (value === "accepted") onAccept(); else onMaybe?.(); };
   const answer = (value: (typeof ANSWERS)[number]["value"]) => {
-    if (value === "accepted") onAccept();
-    else if (value === "declined") onDeclineNo();
-    else onMaybe?.();
+    if (busy || !event.can_respond || !canReplyToInvitation(event.response_status, value)) return;
+    if (value === "declined") { setPicked(null); onDeclineNo(); }
+    else if (series) reply(value);
+    else setPicked(value);
   };
 
   return (
@@ -197,60 +203,49 @@ export function InvitationDetailDialog({
       >
         <DialogDescription className="sr-only">Invitation details</DialogDescription>
         <div className={meeting.dialogRoot} data-calendar-invitation-detail>
-          <div className={meeting.headerBanner}>
-            <MeetingHeaderIllustration />
-            <div className={meeting.headerActions}>
-              {onOfferTime ? (
-                <button type="button" className={meeting.circleBtn} aria-label={allDay ? "Offer another day" : "Edit invitation time"} disabled={busy} onClick={onOfferTime}>
-                  <Pencil aria-hidden size={15} strokeWidth={1.9} />
-                </button>
-              ) : null}
-              {event.can_respond ? (
-                <button type="button" className={meeting.circleBtn} aria-label="Decline invitation" disabled={busy} onClick={onDeclineNo}>
-                  <MeetingBinIcon />
-                </button>
-              ) : null}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button type="button" className={meeting.circleBtn} aria-label="More options" disabled={busy}>
-                    <MoreVertical aria-hidden size={15} strokeWidth={1.9} />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" data-one-type-scale="16-14-12">
-                  <DropdownMenuItem onSelect={() => void copy([title, when, conferenceUrl ? `Link: ${conferenceUrl}` : ""].filter(Boolean).join("\n"), "Meeting details copied.")}>
-                    <Copy aria-hidden size={14} className="mr-2" />Copy meeting details
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <button type="button" className={meeting.circleBtn} aria-label="Close" disabled={busy} onClick={onClose}>
-                <X aria-hidden size={15} strokeWidth={2} />
+          <MeetingHeader title={title} when={when} date={event.start?.date ?? (span ? calendarDate(span.start, zone) : undefined)}>
+            {canDecide && onOfferTime ? (
+              <button type="button" className={meeting.circleBtn} aria-label={allDay ? "Offer another day" : "Edit invitation time"} disabled={busy} onClick={onOfferTime}>
+                <Pencil aria-hidden size={17} strokeWidth={1.9} />
               </button>
-            </div>
-          </div>
+            ) : null}
+            {canDecide ? (
+              <button type="button" className={meeting.circleBtn} aria-label="Decline invitation" disabled={busy} onClick={onDeclineNo}>
+                <MeetingBinIcon size={17} />
+              </button>
+            ) : null}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className={meeting.circleBtn} aria-label="More options" disabled={busy}>
+                  <MoreHorizontal aria-hidden size={20} weight="bold" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" data-one-type-scale="16-14-12">
+                <DropdownMenuItem onSelect={() => void copy([title, when, conferenceUrl ? `Link: ${conferenceUrl}` : ""].filter(Boolean).join("\n"), "Meeting details copied.")}>
+                  <Copy aria-hidden size={14} className="mr-2" />Copy meeting details
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <button type="button" className={meeting.circleBtn} aria-label="Close" disabled={busy} onClick={onClose}>
+              <X aria-hidden size={17} strokeWidth={2} />
+            </button>
+          </MeetingHeader>
 
           <div className={meeting.body}>
-            <div className={meeting.row}>
-              <span className={meeting.rowIcon} aria-hidden="true"><span className={meeting.colorSquare} /></span>
-              <div className={meeting.titleBlock}>
-                <DialogTitle className={meeting.title}>{title}</DialogTitle>
-                <p className={meeting.subtitle}>{when}</p>
-
-              </div>
-            </div>
-
             {event.can_respond ? (
               <section className={styles.reply} aria-label="Your reply">
-                <div className={styles.replyRow}>
-                  <span>Going?</span>
-                  <div className={styles.segments} role="radiogroup" aria-label="Going?">
-                    {ANSWERS.map(option => (
-                      <button key={option.value} type="button" role="radio" aria-checked={event.response_status === option.value}
-                        disabled={busy || (option.value === "tentative" && !onMaybe)} onClick={() => answer(option.value)}>
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <MeetingReplyRow>
+                  {ANSWERS.map(option => (
+                    <button key={option.value} type="button" role="radio" aria-checked={(picked ?? event.response_status) === option.value}
+                      disabled={busy || !canReplyToInvitation(event.response_status, option.value) || (option.value === "tentative" && !onMaybe)} onClick={() => answer(option.value)}>
+                      {option.label}
+                    </button>
+                  ))}
+                </MeetingReplyRow>
+                {picked ? <div className={replyStyles.actions}>
+                  <button type="button" className={replyStyles.quiet} disabled={busy} onClick={() => setPicked(null)}>Not now</button>
+                  <button type="button" className={replyStyles.send} disabled={busy} onClick={() => reply(picked)}>{busy ? "Sending" : "Send"}</button>
+                </div> : null}
               </section>
             ) : null}
 
@@ -261,16 +256,8 @@ export function InvitationDetailDialog({
             ) : null}
 
             {conferenceUrl ? (
-              <div className={meeting.meetRow}>
-                <CalendarJoinLink url={conferenceUrl} accountEmail={accountEmail} label={provider ? `Join with ${provider}` : "Join meeting"} />
-                <div className={meeting.meetBlock}>
-                  <span>{provider || "Video meeting"}</span>
-                  <p className={meeting.muted}>{conferenceUrl.replace(/^https:\/\//, "")}</p>
-                </div>
-                <button type="button" className={styles.copyBtn} aria-label="Copy meeting link" onClick={() => void copy(conferenceUrl, "Link copied.")}>
-                  <MeetingCopyIcon />
-                </button>
-              </div>
+              <MeetingCall url={conferenceUrl} accountEmail={accountEmail} provider={provider}
+                onCopy={() => void copy(conferenceUrl, "Link copied.")} />
             ) : null}
 
             {event.location ? (
@@ -280,52 +267,13 @@ export function InvitationDetailDialog({
               </div>
             ) : null}
 
-            {/* Guests stay folded until asked for, as in the Schedule's meeting window. */}
-            {guests.length ? (
-              <div className={meeting.row}>
-                <span className={meeting.rowIcon} aria-hidden="true"><Users size={17} strokeWidth={1.75} /></span>
-                <div>
-                  <button type="button" className={meeting.guestsToggle} aria-expanded={guestsOpen} onClick={() => setGuestsOpen(open => !open)}>
-                    <span>{guests.length} {guests.length === 1 ? "guest" : "guests"}</span>
-                    {guestsOpen ? <ChevronUp aria-hidden size={16} /> : <ChevronDown aria-hidden size={16} />}
-                  </button>
-                  {guestsOpen ? <ul className={meeting.guestList}>
-                    {guests.map(guest => (
-                      <li key={guest.key} className={meeting.guestRow}>
-                        <CalendarGuestAvatar className={meeting.guestAvatar} name={guest.name} email={guest.email} photoUrl={guest.email && photoFor ? photoFor(guest.email) : null} />
-                        <span className={meeting.guestCopy}>
-                          <span className={meeting.guestName}>{guest.name}</span>
-                          {guest.isOrganizer ? <span className={meeting.guestRole}>Organizer</span> : null}
-                        </span>
-                      </li>
-                    ))}
-                  </ul> : null}
-                </div>
-              </div>
-            ) : null}
+            <MeetingGuests guests={guests} photoFor={photoFor} />
+            <MeetingCalendar email={accountEmail} />
 
-            <div className={meeting.row}>
-              <span className={meeting.rowIcon} aria-hidden="true"><MeetingCalendarIcon /></span>
-              <div className={meeting.titleBlock}>
-                <span className={meeting.rowLabel}>{orgName}</span>
-                <p className={meeting.muted}>Organizer&apos;s calendar · {calendarAccountKind(accountEmail)}{accountEmail ? ` · ${accountEmail}` : ""}</p>
-              </div>
-            </div>
-
-            <div className={meeting.actionPills}>
-              {onOfferTime ? (
+            {canDecide && onOfferTime ? (
+              <div className={meeting.actionPills}>
                 <button type="button" className={meeting.pillPrimary} disabled={busy} onClick={onOfferTime}>{allDay ? "Offer another day" : "Offer another time"}</button>
-              ) : null}
-              <button type="button" className={meeting.pillSoft} aria-expanded={briefOpen} onClick={() => setBriefOpen(open => !open)}>Prep brief</button>
-            </div>
-
-            {briefOpen ? (
-              <section className={meeting.briefCard} aria-label="Invitation prep brief">
-                <strong>{title}</strong>
-                <p>{when}</p>
-                {guests.length ? <p>Attendees: {guests.map(guest => guest.name).join(", ")}</p> : null}
-                <p>{event.description?.trim() ? `Agenda: ${event.description.trim().slice(0, 280)}` : "No agenda notes on this invite yet."}</p>
-              </section>
+              </div>
             ) : null}
           </div>
         </div>
@@ -435,7 +383,7 @@ export function DeclineInvitationDialog({
         {notice ? <p className={styles.notice} role="alert">{notice}</p> : null}
 
         <button type="submit" className={styles.draftBtn} disabled={busy}>
-          {busy ? "Declining…" : scope === "series" ? "Decline whole series" : "Decline"}
+          {busy ? "Declining" : scope === "series" ? "Decline whole series" : "Decline"}
         </button>
         {scope === "instance" ? (
           <button type="button" className={styles.quickPill} disabled={busy} onClick={() => onDraftEmail(trimmed || DEFAULT_DECLINE_REASON)}>

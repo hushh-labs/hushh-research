@@ -191,7 +191,7 @@ function AgentSettingsBody({
     const activeHostedProvider = hostedPodProvider(status?.deploymentTarget);
     const activeCloudProvider = podCloudProvider(status?.deploymentTarget);
     const currentHostingDescription = !status
-      ? "Checking hosting…"
+      ? "Checking hosting"
       : mode === "hussh_pods"
         ? hostedPodDisplayLabel(status.deploymentTarget)
         : hostModeLabel(mode);
@@ -637,7 +637,7 @@ function AgentSettingsBody({
                   });
                 }}
               >
-                {busy ? "Preparing…" : "Continue to cloud setup"}
+                {busy ? "Preparing" : "Continue to cloud setup"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -681,7 +681,7 @@ function AgentSettingsBody({
                   });
                 }}
               >
-                {busy ? "Switching…" : "Switch to Private Sandbox"}
+                {busy ? "Switching" : "Switch to Private Sandbox"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -733,7 +733,7 @@ function AgentSettingsBody({
     );
   }
 
-  const { stateLabel, release, versionLabel, rawBuildLabel, isPersonalSandbox } =
+  const { stateLabel, release, versionLabel, rawBuildLabel, isPersonalSandbox, appVersion, appServer } =
     agentSettingsSummary(model);
   const hasUpdateDetails = Boolean(
     isPod &&
@@ -755,11 +755,10 @@ function AgentSettingsBody({
         ) : null}
 
         <SettingsGroup title="Version details" density="compact" headingClassName="!mt-0">
-          <SettingsRow title="Status" description={stateLabel} textOverflow="truncate" />
+          <SettingsRow title="Status" description={stateLabel} />
           <SettingsRow
             title="Current version"
             description={versionLabel ?? "Unavailable"}
-            textOverflow="truncate"
           />
           {rawBuildLabel && rawBuildLabel !== versionLabel ? (
             <SettingsRow title="Build" description={rawBuildLabel} />
@@ -806,12 +805,13 @@ function AgentSettingsBody({
   return (
     <div className="space-y-5">
       <SettingsGroup density="compact">
-        <SettingsRow title="Status" description={stateLabel} textOverflow="truncate" />
+        <SettingsRow title="Status" description={stateLabel} />
+        {appVersion ? <SettingsRow title="App version" description={appVersion} /> : null}
+        {appServer ? <SettingsRow title="App server" description={appServer} /> : null}
         {isPod ? (
           <SettingsRow
             title="Current version"
             description={versionLabel ?? "Unavailable"}
-            textOverflow="truncate"
             onClick={hasUpdateDetails ? () => openDetail("update-details") : undefined}
             chevron={hasUpdateDetails}
             testId="agent-current-version-row"
@@ -821,7 +821,6 @@ function AgentSettingsBody({
           <SettingsRow
             title="New version"
             description={releaseLabel(release.version, release.releasedAt)}
-            textOverflow="truncate"
             onClick={hasUpdateDetails ? () => openDetail("update-details") : undefined}
             chevron={hasUpdateDetails}
           />

@@ -38,6 +38,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
 }));
 vi.mock("@/lib/vault/session-epoch", () => ({
   snapshotVaultSessionEpoch: () => state.epoch,
+  snapshotVaultUnlockGeneration: () => 1,
   isVaultSessionEpochCurrent: (epoch: number) => epoch === state.epoch,
   subscribeVaultSessionEpoch: () => () => undefined,
 }));
@@ -245,7 +246,7 @@ describe("asking a connection about their Drive", () => {
       send();
       await waitFor(() => expect(finish).toBeTypeOf("function"));
       expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Sending…" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Sending" })).toBeDisabled();
       fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
       expect(screen.getByRole("dialog")).toBeVisible();
       await act(async () => finish(queryView()));

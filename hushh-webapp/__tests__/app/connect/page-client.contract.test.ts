@@ -173,7 +173,7 @@ describe("leaving a surface does not keep you inside a Circle", () => {
     expect(start).toBeGreaterThan(-1);
     const body = source.slice(
       start,
-      source.indexOf("const closeFlow", start) + 1 || start + 2000,
+      source.indexOf("const closeFlow", start) + 1 || start + 2400,
     );
 
     expect(body).toContain('params.delete("action")');
@@ -228,8 +228,8 @@ describe("the Circle flows do not spend the shared join rate limit", () => {
 
 describe("a deep link into Location is not treated as a first run", () => {
   it("hides the onboarding takeover when the URL names an action", () => {
-    // The gate reads auth, the vault, `mode`, `loadError` and one localStorage
-    // flag -- and no query parameter at all, so every deep link into Location
+    // The gate reads auth, the vault, `mode` and one localStorage flag
+    // -- and no query parameter at all, so every deep link into Location
     // put "Share your location easily with anyone" in front of the screen it
     // named. Setup stays ahead of this: inside the wizard the greeting IS the
     // screen.
@@ -241,8 +241,8 @@ describe("a deep link into Location is not treated as a first run", () => {
       .join("\n");
 
     const start = source.indexOf("const [locationOnboardingGate");
-    const effect = source.slice(source.indexOf("if (loadError) {", start));
-    const body = effect.slice(0, effect.indexOf("const introSeen"));
+    const effect = source.slice(source.indexOf('if (mode === "setup")', start));
+    const body = effect.slice(0, effect.indexOf("hasSeenLocationIntro("));
 
     expect(body).toContain('searchParams.get("action")?.trim()');
     expect(body).toContain('setLocationOnboardingGate("hidden")');

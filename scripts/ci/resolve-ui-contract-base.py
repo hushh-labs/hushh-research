@@ -25,9 +25,11 @@ def resolve():
                 or parents[1] != head or git("rev-parse", "HEAD") != os.environ["GITHUB_SHA"]):
             raise ValueError("UI review base requires the exact checked-out PR merge")
         base = parents[0]
+    elif os.environ["GITHUB_EVENT_NAME"] == "merge_group":
+        base = os.environ.get("WEB_CORE_BASE_SHA", "")
     else:
-        base = event.get("merge_group", {}).get("base_sha", "")
-        if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and not base:
+        base = ""
+        if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
             inputs = event.get("inputs") or {}
             isolated = inputs.get("uat_candidate_sha") if os.environ.get("GITHUB_REF") == "refs/heads/main" else ""
             if isolated and inputs.get("scope") == "all":

@@ -329,6 +329,7 @@ POST /api/one/pod/custody/storage-token
 POST /api/one/pod/custody/dek
 POST /api/one/pod/schedule-delivery/offer
 POST /api/one/pod/schedule-delivery/notice
+POST /api/one/pod/feed/for-you/wake-offer
 POST /api/one/pod/mcp-approval/consume
 POST /api/one/pod/mcp-approval/issue
 POST /api/one/pod/mcp-approval/rebind
@@ -576,6 +577,9 @@ DELETE,GET /api/one/sandbox/claims/{lease_id}
 GET /api/one/u/{hushh_id}/diagnostics/model
 GET /api/one/u/{hushh_id}/info
 GET /api/one/u/{hushh_id}/memory/status
+GET /api/one/usage
+GET /api/one/usage/allowance
+GET /api/one/usage/reconciliation
 POST /api/pkm/domains/{domain}/repair-manifest-paths
 POST /api/pkm/reconcile/{user_id}
 POST /api/pkm/upgrade/runs/{run_id}/complete

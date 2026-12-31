@@ -131,7 +131,7 @@ export function FinancePortfolioReviewInline({
     <p className="ui-text-row-description" role="alert">{error}</p>
   ) : !items.length ? (
     <p className="ui-text-row-description">
-      {historyState?.context === context ? "No advisor requests yet." : "Checking requests…"}
+      {historyState?.context === context ? "No advisor requests yet." : "Checking requests"}
     </p>
   ) : null;
 
@@ -197,7 +197,7 @@ export function FinancePortfolioReviewInline({
                         row.payment ? <Badge variant="secondary">{requestPaymentLabel(row.payment)}</Badge> : undefined
                       }
                       chevron
-                      textOverflow="truncate"
+
                       ariaLabel={`Open request with ${row.advisorName}`}
                       describeContent
                       onClick={() => openWorkspace(row.id)}

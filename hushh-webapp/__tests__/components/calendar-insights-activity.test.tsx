@@ -110,8 +110,9 @@ describe("Calendar Insights page", () => {
     workspace();
     expect(await screen.findByText("Weekly review")).toBeVisible();
     // The banner headline comes first; the page's own sections follow unchanged.
-    expect(screen.getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual(["0 tasks for you", "Past meetings"]);
-    expect(screen.getByRole("button", { name: "0 tasks for you" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual(["No open tasks", "Past meetings"]);
+    expect(screen.getByText("Nothing due today")).toBeVisible();
+    expect(screen.getByRole("button", { name: "No open tasks" })).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.getByRole("combobox", { name: "Tasks period" })).toHaveTextContent("This week");
     expect(screen.getByRole("button", { name: /^Notes,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^Recordings,/ })).toBeVisible();
@@ -217,7 +218,7 @@ describe("Calendar Insights page", () => {
     await new Promise(resolve => setTimeout(resolve, 1_600));
     // Two calendars, each read once for activity and once for history. "Slow down" is left for Retry.
     const first = 4;
-    if (retried) expect(mocks.read.mock.calls.length).toBeGreaterThan(first);
+    if (retried) await waitFor(() => expect(mocks.read.mock.calls.length).toBeGreaterThan(first));
     else expect(mocks.read).toHaveBeenCalledTimes(first);
   });
 
@@ -337,8 +338,8 @@ describe("Calendar Insights page", () => {
     mocks.mail.mockReturnValue(new Promise(() => undefined));
     workspace({ followupsAvailable: true });
     const heading = screen.getByRole("button", { name: "Tasks for you" });
-    expect(heading.closest("[data-calendar-summary]")).toHaveTextContent("Tasks for you" + "Checking…");
-    expect(heading.closest("[data-calendar-summary]")!.querySelector('[role="status"]')).toBeNull();
+    expect(heading.closest("[data-calendar-summary]")).toHaveTextContent("Tasks for you" + "Checking");
+    expect(heading.closest("[data-calendar-summary]")!.querySelector('[role="status"]')).toHaveTextContent(/^Checking$/);
   });
 
   it("does not claim there is nothing to do while Mail is still catching up", async () => {
@@ -382,6 +383,32 @@ describe("Calendar Insights page", () => {
     expect(dialog.getByRole("button", { name: "Choose date" })).toBeVisible();
     expect(mocks.info).not.toHaveBeenCalled();
     expect(mocks.library.mock.calls.map(call => call[1])).toEqual(["default"]);
+  });
+
+  it("gives an empty Recordings window one next step: update the agent, try again, or schedule a meeting", async () => {
+    const onSchedule = vi.fn();
+    mocks.library.mockResolvedValue({ meeting_file_access: "ready", meetings: [] });
+    const open = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: /^Recordings, / }));
+      return within(await screen.findByRole("dialog", { name: "Recordings" }));
+    };
+    mocks.read.mockRejectedValue(new GoogleCalendarError("Old agent", "calendar_insights_update_required", 404));
+    const outdated = workspace({ scope: "default", onSchedule });
+    expect(await screen.findByText("Your private agent needs an update to show past meetings.")).toBeVisible();
+    let dialog = await open();
+    expect(dialog.getByText("Your private agent needs an update to show your recordings.")).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Update agent" })).toBeVisible();
+    // Nothing to search yet, so the one button is the only thing to do.
+    expect(dialog.queryByRole("searchbox")).toBeNull();
+    outdated.unmount();
+
+    mocks.read.mockResolvedValue({ complete: true, next_offset: null, events: [] });
+    workspace({ scope: "default", onSchedule });
+    dialog = await open();
+    expect(await dialog.findByText("No recordings yet. Record your next Google Meet and it will show here.")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Schedule a meeting" }));
+    expect(onSchedule).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("indexes a duplicate's own calendar and event pair", async () => {

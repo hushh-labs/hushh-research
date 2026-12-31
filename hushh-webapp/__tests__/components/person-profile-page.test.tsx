@@ -32,6 +32,7 @@ beforeEach(() => {
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
 import { CacheService } from "@/lib/services/cache-service";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { PersonProfilePage } from "@/components/connections/person-profile-page";
 import { CONNECTION_GRAPH_CHANGED_EVENT } from "@/lib/connections/connection-graph-events";
 
@@ -60,6 +61,91 @@ describe("PersonProfilePage native profile route", () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+  });
+
+  it("paints old details on remount without contact or request authority, then drops them at lock", async () => {
+    mocks.user = { uid: "viewer", getIdToken: vi.fn().mockResolvedValue("viewer-token") };
+    mocks.getViewer.mockResolvedValueOnce(viewerProfile({ contactEmail: "friend@example.test" }))
+      .mockRejectedValue(new Error("Offline"));
+    const page = <PersonProfilePage personRef="actual-public-ref" initialProfile={null} />;
+    const first = render(page);
+    await screen.findByRole("link", { name: "friend@example.test" });
+    first.unmount();
+    mocks.getPublic.mockRejectedValue(new Error("Offline"));
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 600_000);
+    onTestFinished(() => { clock.mockRestore(); });
+    const second = render(page);
+    expect(screen.getByTestId("person-profile-available").querySelector("fieldset")).toBeDisabled();
+    expect(screen.queryByLabelText("Loading profile details")).toBeNull();
+    expect(screen.queryByText("friend@example.test")).toBeNull();
+    await screen.findByText(/Showing saved details/);
+    expect(mocks.getViewer).toHaveBeenCalledTimes(2);
+    second.unmount();
+    mocks.user = { uid: "other", getIdToken: vi.fn().mockResolvedValue("other-token") };
+    const other = render(page);
+    expect(screen.queryByTestId("person-profile-available")).toBeNull();
+    other.unmount();
+    mocks.user = { uid: "viewer", getIdToken: vi.fn().mockResolvedValue("viewer-token") };
+    advanceVaultSessionEpoch();
+    const final = render(page);
+    expect(screen.queryByTestId("person-profile-available")).toBeNull();
+    final.unmount();
+  });
+
+  it("keeps the live page through renewal and retires it synchronously at a vault lock", async () => {
+    mocks.user = { uid: "viewer", getIdToken: vi.fn().mockResolvedValue("viewer-token") };
+    mocks.getViewer.mockResolvedValueOnce(viewerProfile({ contactEmail: "friend@example.test" }))
+      .mockImplementation(() => new Promise(() => {}));
+    const mounted = render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
+    await screen.findByRole("link", { name: "friend@example.test" });
+    act(() => advanceVaultSessionEpoch({ renewal: true }));
+    expect(screen.getByText("friend@example.test")).toBeVisible();
+    expect(mocks.getViewer).toHaveBeenCalledTimes(1);
+    mocks.isVaultUnlocked = false;
+    act(() => advanceVaultSessionEpoch());
+    expect(screen.queryByText("friend@example.test")).toBeNull();
+    expect(screen.queryByTestId("person-profile-available")).toBeNull();
+    mounted.unmount();
+  });
+
+  it("rejects the prior owner's pending response when the Firebase UID stays the same", async () => {
+    publishValidatedAuthSessionPrincipal({ firebaseUid: "viewer", ownerId: "viewer", accountGeneration: 0 });
+    mocks.user = { uid: "viewer", getIdToken: vi.fn().mockResolvedValue("viewer-token") };
+    let finish!: (value: unknown) => void;
+    mocks.getViewer.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockImplementation(() => new Promise(() => {}));
+    const mounted = render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
+    try {
+      await waitFor(() => expect(finish).toBeDefined());
+      act(() => publishValidatedAuthSessionPrincipal({
+        firebaseUid: "viewer", ownerId: "acct_0123456789abcdef0123456789abcdef", accountGeneration: 1,
+      }));
+      await waitFor(() => expect(mocks.getViewer).toHaveBeenCalledTimes(2));
+      await act(async () => { finish(viewerProfile({ contactEmail: "previous@example.test" })); });
+      expect(screen.queryByTestId("person-profile-available")).toBeNull();
+      expect(screen.queryByText("previous@example.test")).toBeNull();
+    } finally {
+      mounted.unmount();
+      publishValidatedAuthSessionPrincipal(null);
+    }
+  });
+
+  it("forgets the saved copy on a live access denial", async () => {
+    const { PersonProfileNotFoundError } = await import("@/lib/services/person-profile-service");
+    mocks.user = { uid: "viewer", getIdToken: vi.fn().mockResolvedValue("viewer-token") };
+    mocks.getViewer.mockResolvedValueOnce(viewerProfile()).mockRejectedValue(new PersonProfileNotFoundError("Gone"));
+    const page = <PersonProfilePage personRef="actual-public-ref" initialProfile={null} />;
+    const first = render(page);
+    await screen.findByTestId("person-profile-available");
+    first.unmount();
+    const second = render(page);
+    expect(screen.getByTestId("person-profile-available")).toBeVisible();
+    await screen.findByText("This profile is unavailable.");
+    second.unmount();
+    const final = render(page);
+    expect(screen.queryByTestId("person-profile-available")).toBeNull();
+    final.unmount();
   });
 
   it.each(["connected", "none", "pending_incoming", "pending_outgoing"])("shows contact details only for an accepted connection (%s)", async (status) => {
@@ -1731,7 +1817,7 @@ describe("Request scope during profile authority refresh", () => {
     act(answerDoorbell);
     await waitFor(() => expect(mocks.getViewer).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("button", { name: "Ask a question", exact: true })).toBeNull();
-    expect(screen.getByRole("button", { name: "Sending…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Sending" })).toBeDisabled();
     expect(mocks.answerCreate.mock.calls[0]![3].isEffectCurrent()).toBe(false);
     await act(async () => { accept({ requestId }); });
     expect(await screen.findByText(/Request sent\./)).toBeVisible();

@@ -82,16 +82,16 @@ export type SlowTurnOutcome = "answered" | "failed" | "stopped";
 // signal names that condition.
 export const SLOW_NOTICE_COPY: Record<SlowNoticeState, Omit<SlowNoticeView, "state">> = {
   slow: {
-    title: "Taking a moment longer…",
+    title: "Taking a moment longer",
   },
   waking: {
-    title: "Starting One…",
+    title: "Starting One",
   },
   moving: {
-    title: "Your agent moved to a new machine. Retrying…",
+    title: "Your agent moved to a new machine. Retrying",
   },
   connecting: {
-    title: "Reconnecting to One…",
+    title: "Reconnecting to One",
   },
   busy: {
     title: "One is busy right now. Try again shortly.",
@@ -110,7 +110,7 @@ const SEVERITY: Record<SlowNoticeState, number> = {
   unavailable: 3,
 };
 
-const CAPACITY_CODES = new Set(["RESOURCE_EXHAUSTED"]);
+const CAPACITY_CODES = new Set(["RESOURCE_EXHAUSTED", "ONE_HIGH_DEMAND"]);
 const UNAVAILABLE_CODES = new Set(["MODEL_UNAVAILABLE", "SERVER_RESTARTING"]);
 
 /**

@@ -5,6 +5,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { DirectMessageMediaViewer, type GalleryAttachmentAccess } from "./direct-message-media-viewer";
 
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   ExternalLink,
@@ -20,8 +21,15 @@ import { formatMessageTime } from "@/lib/direct-messages/message-timestamps";
 import {
   extractThreadMediaLinksDocs,
   formatAttachmentBytes,
+  type ThreadMediaLinksDocs,
 } from "@/lib/direct-messages/media-links-docs";
 import { directMessagePlainText } from "./direct-message-shared-content";
+
+const EMPTY_MEDIA_LINKS_DOCS: ThreadMediaLinksDocs = {
+  media: [],
+  links: [],
+  docs: [],
+};
 
 export type DirectMessageGalleryTab = "media" | "links" | "docs" | "starred";
 
@@ -92,8 +100,8 @@ export function DirectMessageMediaGalleryDialog({
   }, [open]);
 
   const { media, links, docs } = useMemo(
-    () => extractThreadMediaLinksDocs(messages),
-    [messages],
+    () => (open ? extractThreadMediaLinksDocs(messages) : EMPTY_MEDIA_LINKS_DOCS),
+    [open, messages],
   );
 
   const starredSet = useMemo(() => new Set(starredMessageIds), [starredMessageIds]);
@@ -112,6 +120,7 @@ export function DirectMessageMediaGalleryDialog({
     docs: docs.length,
     starred: starredMessages.length,
   };
+  const list = useLongList(counts[activeTab], `${peerLabel}:${activeTab}:${open ? 1 : 0}`);
 
   const activeIndex = Math.max(
     0,
@@ -222,46 +231,49 @@ export function DirectMessageMediaGalleryDialog({
         <div className="min-h-[220px] flex-1 overflow-y-auto pr-0.5">
           {activeTab === "media" ? (
             media.length ? (
-              <ul className="space-y-1.5" aria-label="Shared media">
-                {media.map((item) => {
-                  const isAudio = item.attachment.kind === "audio";
-                  const sizeLabel = formatAttachmentBytes(item.attachment.size);
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        onClick={() => loadAttachment && isCurrentVisit ? setViewing(item.messageId) : jump(item.messageId)}
-                        className="flex w-full items-center gap-3 rounded-[12px] p-2.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                      >
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-foreground dark:bg-white/[0.08]">
-                          {isAudio ? (
-                            <Mic className="h-4 w-4" aria-hidden="true" />
-                          ) : (
-                            <ImageIcon className="h-4 w-4" aria-hidden="true" />
-                          )}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[14px] font-medium text-foreground">
-                            {item.attachment.name || (isAudio ? "Voice note" : "Photo")}
+              <>
+                <ul className="space-y-1.5" aria-label="Shared media">
+                  {media.slice(0, list.count).map((item) => {
+                    const isAudio = item.attachment.kind === "audio";
+                    const sizeLabel = formatAttachmentBytes(item.attachment.size);
+                    return (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          onClick={() => loadAttachment && isCurrentVisit ? setViewing(item.messageId) : jump(item.messageId)}
+                          className="flex w-full items-center gap-3 rounded-[12px] p-2.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                        >
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-foreground dark:bg-white/[0.08]">
+                            {isAudio ? (
+                              <Mic className="h-4 w-4" aria-hidden="true" />
+                            ) : (
+                              <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                            )}
                           </span>
-                          <span className="block truncate text-[12px] text-muted-foreground">
-                            {[
-                              item.senderIsViewer ? "You" : peerLabel,
-                              sizeLabel,
-                              formatMessageTime(item.createdAt),
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[14px] font-medium text-foreground">
+                              {item.attachment.name || (isAudio ? "Voice note" : "Photo")}
+                            </span>
+                            <span className="block truncate text-[12px] text-muted-foreground">
+                              {[
+                                item.senderIsViewer ? "You" : peerLabel,
+                                sizeLabel,
+                                formatMessageTime(item.createdAt),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </span>
                           </span>
-                        </span>
-                        <span className="shrink-0 text-[12px] font-medium text-[color:var(--app-accent)]">
-                          {loadAttachment && isCurrentVisit ? "View" : "Go to message"}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                          <span className="shrink-0 text-[12px] font-medium text-[color:var(--app-accent)]">
+                            {loadAttachment && isCurrentVisit ? "View" : "Go to message"}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
+              </>
             ) : (
               <EmptyGalleryState
                 icon={<ImageIcon className="h-5 w-5" aria-hidden="true" />}
@@ -273,41 +285,44 @@ export function DirectMessageMediaGalleryDialog({
 
           {activeTab === "links" ? (
             links.length ? (
-              <ul className="space-y-1.5" aria-label="Shared links">
-                {links.map((item) => (
-                  <li
-                    key={item.id}
-                    className="flex items-center gap-2 rounded-[12px] p-2.5 transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => loadAttachment && isCurrentVisit ? setViewing(item.messageId) : jump(item.messageId)}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+              <>
+                <ul className="space-y-1.5" aria-label="Shared links">
+                  {links.slice(0, list.count).map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex items-center gap-2 rounded-[12px] p-2.5 transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                     >
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-foreground dark:bg-white/[0.08]">
-                        <Link2 className="h-4 w-4" aria-hidden="true" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[14px] font-medium text-foreground">
-                          {item.host}
+                      <button
+                        type="button"
+                        onClick={() => loadAttachment && isCurrentVisit ? setViewing(item.messageId) : jump(item.messageId)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      >
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-foreground dark:bg-white/[0.08]">
+                          <Link2 className="h-4 w-4" aria-hidden="true" />
                         </span>
-                        <span className="block truncate text-[12px] text-muted-foreground">
-                          {item.displayUrl}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[14px] font-medium text-foreground">
+                            {item.host}
+                          </span>
+                          <span className="block truncate text-[12px] text-muted-foreground">
+                            {item.displayUrl}
+                          </span>
                         </span>
-                      </span>
-                    </button>
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`Open ${item.host}`}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
-                    >
-                      <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                    </a>
-                  </li>
-                ))}
-              </ul>
+                      </button>
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Open ${item.host}`}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
+                      >
+                        <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+                <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
+              </>
             ) : (
               <EmptyGalleryState
                 icon={<Link2 className="h-5 w-5" aria-hidden="true" />}
@@ -319,41 +334,44 @@ export function DirectMessageMediaGalleryDialog({
 
           {activeTab === "docs" ? (
             docs.length ? (
-              <ul className="space-y-1.5" aria-label="Shared documents">
-                {docs.map((item) => {
-                  const sizeLabel = formatAttachmentBytes(item.size);
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        onClick={() => loadAttachment && isCurrentVisit ? setViewing(item.messageId) : jump(item.messageId)}
-                        className="flex w-full items-center gap-3 rounded-[12px] p-2.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                      >
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-foreground dark:bg-white/[0.08]">
-                          <FileText className="h-4 w-4" aria-hidden="true" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[14px] font-medium text-foreground">
-                            {item.name}
+              <>
+                <ul className="space-y-1.5" aria-label="Shared documents">
+                  {docs.slice(0, list.count).map((item) => {
+                    const sizeLabel = formatAttachmentBytes(item.size);
+                    return (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          onClick={() => loadAttachment && isCurrentVisit ? setViewing(item.messageId) : jump(item.messageId)}
+                          className="flex w-full items-center gap-3 rounded-[12px] p-2.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                        >
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-foreground dark:bg-white/[0.08]">
+                            <FileText className="h-4 w-4" aria-hidden="true" />
                           </span>
-                          <span className="block truncate text-[12px] text-muted-foreground">
-                            {[
-                              item.senderIsViewer ? "You" : peerLabel,
-                              sizeLabel,
-                              formatMessageTime(item.createdAt),
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[14px] font-medium text-foreground">
+                              {item.name}
+                            </span>
+                            <span className="block truncate text-[12px] text-muted-foreground">
+                              {[
+                                item.senderIsViewer ? "You" : peerLabel,
+                                sizeLabel,
+                                formatMessageTime(item.createdAt),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </span>
                           </span>
-                        </span>
-                        <span className="shrink-0 text-[12px] font-medium text-[color:var(--app-accent)]">
-                          {loadAttachment && isCurrentVisit ? "View" : "Go to message"}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                          <span className="shrink-0 text-[12px] font-medium text-[color:var(--app-accent)]">
+                            {loadAttachment && isCurrentVisit ? "View" : "Go to message"}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
+              </>
             ) : (
               <EmptyGalleryState
                 icon={<FileText className="h-5 w-5" aria-hidden="true" />}
@@ -365,48 +383,51 @@ export function DirectMessageMediaGalleryDialog({
 
           {activeTab === "starred" ? (
             starredMessages.length ? (
-              <ul className="space-y-1.5" aria-label="Starred messages">
-                {starredMessages.map((message) => {
-                  const plain = directMessagePlainText(message.content)?.trim();
-                  const preview =
-                    plain ||
-                    message.attachment?.name ||
-                    "Shared card";
-                  return (
-                    <li
-                      key={message.id}
-                      className="flex items-center gap-2 rounded-[12px] p-2.5 transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => jump(message.id)}
-                        className="min-w-0 flex-1 text-left"
+              <>
+                <ul className="space-y-1.5" aria-label="Starred messages">
+                  {starredMessages.slice(0, list.count).map((message) => {
+                    const plain = directMessagePlainText(message.content)?.trim();
+                    const preview =
+                      plain ||
+                      message.attachment?.name ||
+                      "Shared card";
+                    return (
+                      <li
+                        key={message.id}
+                        className="flex items-center gap-2 rounded-[12px] p-2.5 transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                       >
-                        <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
-                          <span className="font-medium text-foreground">
-                            {message.senderIsViewer ? "You" : peerLabel}
-                          </span>
-                          <span>·</span>
-                          <span>{formatMessageTime(message.createdAt)}</span>
-                        </span>
-                        <span className="mt-0.5 block truncate text-[14px] text-foreground">
-                          {preview}
-                        </span>
-                      </button>
-                      {onToggleStar ? (
                         <button
                           type="button"
-                          aria-label="Unstar message"
-                          onClick={() => onToggleStar(message.id)}
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-[color:var(--app-accent)] transition-colors hover:bg-black/[0.06] dark:hover:bg-white/[0.1]"
+                          onClick={() => jump(message.id)}
+                          className="min-w-0 flex-1 text-left"
                         >
-                          <Star weight="fill" className="h-4 w-4" aria-hidden="true" />
+                          <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                            <span className="font-medium text-foreground">
+                              {message.senderIsViewer ? "You" : peerLabel}
+                            </span>
+                            <span>·</span>
+                            <span>{formatMessageTime(message.createdAt)}</span>
+                          </span>
+                          <span className="mt-0.5 block truncate text-[14px] text-foreground">
+                            {preview}
+                          </span>
                         </button>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
+                        {onToggleStar ? (
+                          <button
+                            type="button"
+                            aria-label="Unstar message"
+                            onClick={() => onToggleStar(message.id)}
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-[color:var(--app-accent)] transition-colors hover:bg-black/[0.06] dark:hover:bg-white/[0.1]"
+                          >
+                            <Star weight="fill" className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+                <LongListEnd shown={list.count} hasMore={list.hasMore} onMore={list.showMore} />
+              </>
             ) : (
               <EmptyGalleryState
                 icon={<Star className="h-5 w-5" aria-hidden="true" />}

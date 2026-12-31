@@ -83,7 +83,7 @@ function DrivePopupReturn() {
       started.current = false;
     };
   }, [user?.uid]);
-  const [message, setMessage] = useState("Finishing Google Drive sign-in…");
+  const [message, setMessage] = useState("Finishing Google Drive sign-in");
   const [finished, setFinished] = useState(false);
   // Set when this authorization began from one meeting-file request, so the
   // organizer has a working way back to that exact request.
@@ -183,7 +183,7 @@ function CuratedPopupReturn() {
       started.current = false;
     };
   }, [user?.uid]);
-  const [message, setMessage] = useState("Finishing connection…");
+  const [message, setMessage] = useState("Finishing connection");
   const [finished, setFinished] = useState(false);
   useEffect(() => {
     if (!details.current) {
@@ -325,7 +325,7 @@ function CustomConnectorOAuthReturnContent({ details, phase, onPhase }: { phase:
   const returnLabel = "Connectors";
   const started = useRef(false);
   const mounted = useRef(true);
-  const [message, setMessage] = useState("Finishing connection…");
+  const [message, setMessage] = useState("Finishing connection");
   const [finished, setFinished] = useState(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -416,7 +416,7 @@ function ConnectorOAuthReturnContent({ details }: {
   const { vaultOwnerToken, ownerTokenStatus } = useVault();
   const { user, userId } = useAuth();
   const started = useRef(false);
-  const [message, setMessage] = useState("Finishing connection…");
+  const [message, setMessage] = useState("Finishing connection");
 
   useEffect(() => {
     if (ownerTokenStatus === "renewing" || started.current) return;
@@ -474,7 +474,7 @@ function ConnectorOAuthReturnContent({ details }: {
         }))
       .then((result) => {
         const status = returnStatus(result, expectedId);
-        setMessage(status === "failed" ? failure : `${signInMessage(status, drive)} Taking you back…`);
+        setMessage(status === "failed" ? failure : `${signInMessage(status, drive)} Taking you back`);
       })
       .catch(() => setMessage(failure))
       .finally(() => {
@@ -494,7 +494,7 @@ export default function ConnectorOAuthReturnPage() {
     <Suspense
       fallback={
         <div className="flex min-h-[50vh] items-center justify-center px-6 text-center">
-          <p className="text-muted-foreground text-sm">Finishing connection…</p>
+          <p className="text-muted-foreground text-sm">Finishing connection</p>
         </div>
       }
     >

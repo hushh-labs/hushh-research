@@ -26,6 +26,7 @@ from hushh_mcp.services.gmail_personal_information_request_service import (
     _source_fingerprint,
 )
 from hushh_mcp.services.gmail_receipts_service import GmailApiError, GmailReceiptsService
+from hushh_mcp.services.gmail_request_monitor_grant import CURRENT_GRANT_SQL
 
 
 @pytest.fixture(autouse=True)
@@ -1868,7 +1869,8 @@ async def test_refresh_candidate_scopes_uses_current_manifest_metadata(monkeypat
 
     class Connection:
         async def fetchrow(self, query: str, *args):
-            assert "SELECT requested_field_labels" in query
+            assert "SELECT w.requested_field_labels" in query
+            assert CURRENT_GRANT_SQL in query
             assert args == ("workflow-1", "owner")
             return {
                 "requested_field_labels": ["name", "age", "college_information"],
@@ -2249,11 +2251,16 @@ async def test_monitor_opt_in_requires_a_current_verified_mailbox(monkeypatch):
         "followup_read_generation": "grant-B",
         "scope_csv": "https://www.googleapis.com/auth/gmail.readonly",
     }
-    monkeypatch.setattr(gmail, "_ensure_access_token", AsyncMock(return_value=("synthetic", row)))
+    token = AsyncMock(return_value=("synthetic", row))
+    monkeypatch.setattr(gmail, "_ensure_access_token", token)
     profile = AsyncMock(return_value={"sub": "A", "email_verified": True})
     monkeypatch.setattr(gmail, "_http_get_json", profile)
-    with pytest.raises(PersonalGmailInformationRequestError):
+    with pytest.raises(PersonalGmailInformationRequestError) as missing:
         await service.set_preference(user_id="owner", enabled=True)
+    assert missing.value.status_code == 409
+    assert missing.value.code == "PERSONAL_GMAIL_MONITORING_CHANGED"
+    assert str(missing.value) == "Update the app to turn on Gmail monitoring."
+    token.assert_not_awaited()
     with pytest.raises(GmailApiError) as stale:
         await service.set_preference(
             user_id="owner", enabled=True, mailbox_grant_revision="grant-A"

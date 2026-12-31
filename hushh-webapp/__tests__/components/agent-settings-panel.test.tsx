@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSettingsPanel } from "@/components/profile/agent-settings-panel";
@@ -202,7 +203,7 @@ describe("owner hosting and software settings", () => {
       expect(mocks.reconnect).not.toHaveBeenCalled();
       expect(mocks.approve).not.toHaveBeenCalled();
       expect(mocks.promiseToast.mock.calls[0][1].success()).toBe(
-        "Existing pod linked. Checking its status…",
+        "Existing pod linked. Checking its status",
       );
     },
   );
@@ -295,7 +296,7 @@ describe("owner hosting and software settings", () => {
       );
       await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
       expect(mocks.promiseToast.mock.calls[0][1].loading).toBe(
-        "Scheduling your update…",
+        "Scheduling your update",
       );
     },
   );
@@ -329,7 +330,7 @@ describe("owner hosting and software settings", () => {
       mocks.azureUpgrade.mock.invocationCallOrder[0],
     );
     expect(mocks.azureUpgrade).toHaveBeenCalledOnce();
-    expect(mocks.promiseToast.mock.calls[0][1].loading).toBe("Opening Microsoft sign-in…");
+    expect(mocks.promiseToast.mock.calls[0][1].loading).toBe("Opening Microsoft sign-in");
     expect(mocks.promiseToast.mock.calls[0][1].error(new Error("NETWORK"))).toMatch(/keeps its current version/);
   });
 
@@ -454,7 +455,7 @@ describe("owner hosting and software settings", () => {
     expect(mocks.getStatus).toHaveBeenCalledOnce();
     const [request, copy] = mocks.promiseToast.mock.calls[0];
     expect(await request).toEqual(response);
-    expect(copy.loading).toBe("Checking for updates…");
+    expect(copy.loading).toBe("Checking for updates");
     expect(copy.success(response)).toBe(
       "Sep 2026 · Dev 2 is ready to install.",
     );
@@ -762,6 +763,39 @@ describe("owner hosting and software settings", () => {
     expect(card).toHaveTextContent("Isolated container on Google Cloud, operated by Hussh");
     expect(card).not.toHaveTextContent("Microsoft Azure");
     expect(screen.getByTestId("hussh-pods-active-gcp-cloud")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["https://api.hussh.si", "Production"],
+    ["https://stage.api.hussh.ai", "Production preview"],
+    ["https://api.uat.hussh.si", "UAT"],
+    ["https://api.dev.hussh.si", "Development"],
+    ["https://internal.invalid/path", "Custom"],
+    ["", "Not configured"],
+  ])("keeps the client version separate from the %s server in both native views", (backend, label) => {
+    const platform = vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    vi.stubEnv("BACKEND_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", backend);
+    vi.stubEnv("NEXT_PUBLIC_CLIENT_VERSION", "26.12.18");
+    try {
+      status("hussh_pods", { state: "active", deploymentTarget: "ace" });
+      const panel = render(<AgentSettingsPanel userId="owner" kind="software-updates" />);
+      expect(screen.getByText("App version")).toBeVisible();
+      expect(screen.getByText("26.12.18")).toBeVisible();
+      expect(screen.getByText("App server")).toBeVisible();
+      expect(screen.getByText(label)).toBeVisible();
+      expect(panel.container.textContent).not.toContain("internal.invalid");
+      panel.unmount();
+
+      const { result } = renderHook(() => useNativeAgentSettings(
+        useAgentSettingsController({ kind: "software-updates", userId: "owner" }), true, "owner", vi.fn(),
+      ));
+      const rows = result.current.pages[0]!.sections[0]!.rows;
+      expect(rows).toContainEqual(expect.objectContaining({ label: "App version", detail: "26.12.18" }));
+      expect(rows).toContainEqual(expect.objectContaining({ label: "App server", detail: label }));
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("reports Personal Sandbox as Managed automatically and keeps raw build hashes inside Version details", () => {

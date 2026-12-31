@@ -5,6 +5,7 @@ import { DialogTitle } from "@/components/ui/dialog";
 import { ProfileConnectorsLink } from "@/components/profile/profile-connectors-link";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { nativeServerLabel } from "@/lib/runtime/environment-boundary";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
@@ -32,6 +33,7 @@ import { CalendarInsightsView, PAST_PAGE, PAST_PREVIEW, type NextStep, type Past
 import { InsightsFrame, LibrarySheet, MeetingSheet, SenderSheet } from "./calendar-insights-sheets";
 import sheetStyles from "./calendar-insights-sheets.module.css";
 import { CalendarConnectorRequiredDialog } from "./calendar-connector-required-dialog";
+import { openAgentUpdates } from "./calendar-agent-updates";
 import { openDriveConnector } from "./calendar-drive-notice";
 import { useMeetingFileIndex } from "./use-meeting-file-index";
 import palette from "./calendar-insights-palette.module.css";
@@ -85,7 +87,7 @@ const shortDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day)
 export function CalendarInsightsActivity({
   userId, accounts, scope, today, zone, now, revision, getIdToken, getVaultOwnerToken,
   privateRequests, mailDisconnected, mailChecking, mailIncomplete, onPrivateRequest,
-  onReconnect, files, initialFiles = false, followupsAvailable = false, coverageLimited = false,
+  onReconnect, onSchedule, files, initialFiles = false, followupsAvailable = false, coverageLimited = false,
   followups = [], followupsSettled = true, taskActions = null, privateOwner = false, onChat, onOpenMailRequest,
   active = true,
 }: {
@@ -93,7 +95,7 @@ export function CalendarInsightsActivity({
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null; recoverVaultOwnerToken?: () => Promise<string | null>;
   mailDisconnected?: boolean; privateRequests?: MailRequest[]; onPrivateRequest?: (id: string) => void; mailChecking?: boolean; mailIncomplete?: boolean;
   onOpenMailRequest?: (accountId: string, requestId: string) => void;
-  onReconnect?: (accountId: string) => void; files?: (close: () => void, showFollowups: boolean) => ReactNode; initialFiles?: boolean; followupsAvailable?: boolean; coverageLimited?: boolean;
+  onReconnect?: (accountId: string) => void; onSchedule?: () => void; files?: (close: () => void, showFollowups: boolean) => ReactNode; initialFiles?: boolean; followupsAvailable?: boolean; coverageLimited?: boolean;
   followups?: readonly FollowupTask[]; followupsSettled?: boolean; taskActions?: ScheduleTaskActions | null; privateOwner?: boolean;
   onChat?: (prompt?: string) => void; active?: boolean;
 }) {
@@ -236,20 +238,20 @@ export function CalendarInsightsActivity({
       if (!isCurrent()) return;
       const retryBudget = deliberate || limited || Date.now() - startedAt >= SLOW_READ_MS ? 0 : QUIET_RETRY_DELAYS_MS.length;
       if (retryBudget > 0 && (needsRetry(activitySlice) || needsRetry(historySlice))) {
-        if (!needsRetry(activitySlice)) {
+        if (!needsRetry(activitySlice) || activitySlice.updateRequired) {
           setResult(previous => {
             const old = previous.key === identity ? previous.data : rememberedRef.current;
             return { key: identity, data: { ...old, [accountId]: { ...old[accountId], activity: activitySlice } } };
           });
-        } else if (!activitySlice.updateRequired) {
+        } else {
           void load(account, "activity", retryBudget - 1, true);
         }
-        if (!needsRetry(historySlice)) {
+        if (!needsRetry(historySlice) || historySlice.updateRequired) {
           setResult(previous => {
             const old = previous.key === identity ? previous.data : rememberedRef.current;
             return { key: identity, data: { ...old, [accountId]: { ...old[accountId], history: historySlice } } };
           });
-        } else if (!historySlice.updateRequired) {
+        } else {
           void load(account, "history", retryBudget - 1, true);
         }
         return;
@@ -283,7 +285,8 @@ export function CalendarInsightsActivity({
     const slices = data[account.account_id];
     // Optional change receipts affect cache freshness, never Google coverage.
     const modes = readModes.filter(mode => needsRetry(slices?.[mode]));
-    return !account.connected || modes.length ? [{ account, slices, modes }] : [];
+    const updateRequired = account.connected && modes.some(mode => slices?.[mode]?.updateRequired);
+    return !account.connected || modes.length ? [{ account, updateRequired, modes }] : [];
   });
   const activityEvents = useMemo(() => selected.flatMap(account => data[account.account_id]?.activity?.events ?? []), [selected, data]);
   const historyEvents = useMemo(() => selected.flatMap(account => data[account.account_id]?.history?.events ?? []), [selected, data]);
@@ -556,14 +559,29 @@ export function CalendarInsightsActivity({
   const requested = sheet?.kind === "request" ? allActions.find(action => action.id === sheet.id && !action.done) : undefined;
   const requestedRow = requested ? rowFor(requested.id) : undefined;
   const requestedQuote = requested ? quoteFor(requested.id) : "";
+  // Why Notes or Recordings has nothing to show, and the one tap that moves the owner on.
+  const outdated = failed.some(item => item.updateRequired);
+  const signedOut = failed.find(({ account }) => !account.connected)?.account;
+  const libraryStep = (kind: "notes" | "recordings") =>
+    outdated ? { text: `Your private agent needs an update to show your ${kind}.`, label: "Update agent", run: () => { close(); openAgentUpdates(); } }
+    : signedOut && onReconnect ? { text: `${label(signedOut)} needs you to sign in again.`, label: "Sign in", run: () => { close(); onReconnect(signedOut.account_id); } }
+    : failed.length ? { text: "Couldn’t check all your meetings.", label: "Try again", run: () => failed.forEach(({ account, modes }) => retryRead.current?.(account, modes, true)) }
+    : null;
+  const server = failed.length ? nativeServerLabel() : null;
+  const unsupported = server ? failed.filter(item => item.updateRequired) : [];
   const banner = <>
-    {failed.map(({ account: failure, slices, modes }) => {
-      const updateRequired = modes.some(mode => slices?.[mode]?.updateRequired);
+    {unsupported.length > 0 && <div className={styles.feedback} role="status">
+      <span>Your private agent doesn’t support full meeting history yet. App server · {server}</span>
+      <CalendarCompactAction onClick={() => unsupported.forEach(({ account, modes }) =>
+        retryRead.current?.(account, modes, true))}>Retry</CalendarCompactAction>
+    </div>}
+    {failed.map(({ account: failure, updateRequired, modes }) => {
+      if (server && updateRequired) return null;
       return <div key={failure.account_id} className={styles.feedback} role="status">
         <span>{!failure.connected ? label(failure) + " needs you to sign in again."
-          : updateRequired ? "Update your private agent to see more meetings." : "Some meetings may be missing."}</span>
-        <CalendarCompactAction onClick={() => failure.connected
-          ? retryRead.current?.(failure, modes, true) : onReconnect?.(failure.account_id)}>Retry</CalendarCompactAction>
+          : updateRequired ? "Your private agent needs an update to show past meetings." : "Some meetings may be missing."}</span>
+        <CalendarCompactAction onClick={() => !failure.connected ? onReconnect?.(failure.account_id)
+          : updateRequired ? openAgentUpdates() : retryRead.current?.(failure, modes, true)}>{!failure.connected ? "Sign in" : updateRequired ? "Update agent" : "Try again"}</CalendarCompactAction>
       </div>;
     })}
     {message && <p className={styles.feedback} role="status">{message}</p>}
@@ -577,7 +595,7 @@ export function CalendarInsightsActivity({
       filter={filter} onFilter={value => { setFilter(value); setVisibleCount(PAST_PREVIEW); }} groups={groups} shown={visible.length} total={filtered.length} query={query} expanded={expanded}
       historyChecking={historyLoading} canLoadEarlier={hasOlder} earlierBusy={historyBusy} paging={paging} onPage={goToPage}
       emptyText={!historyComplete && !historyLoading ? "Some meeting history could not be checked." : query || filter !== "All" ? "No meetings match that search." : "No past meetings in this window."}
-      onQuery={setQuery} onToggleAll={() => { setExpanded(value => { const next = !value; if (next) setVisibleCount(Math.max(visibleCount, PAST_PREVIEW + PAST_PAGE)); else setVisibleCount(PAST_PREVIEW); return next; }); }} onLoadEarlier={() => void loadEarlier()}
+      onQuery={setQuery} onToggleAll={() => { setExpanded(value => { const next = !value; if (next) setVisibleCount(Math.max(visibleCount, PAST_PREVIEW + PAST_PAGE)); else setVisibleCount(PAST_PREVIEW); return next; }); }}
       onLoadMore={handleLoadMore} onClearFilters={clearFilters}
       onViewRequest={viewRequest} onMarkDone={id => void markDone(id)} onOpenFollowups={() => openFollowups("you")}
       onOpenNotes={() => openLibrary("notes")} onOpenRecordings={() => openLibrary("recordings")}
@@ -586,6 +604,7 @@ export function CalendarInsightsActivity({
       day={day} setDay={value => { if (value !== picked) { setLookup(undefined); setPicked(value); } }} unavailable={Boolean(dated?.partial)}
       rows={day ? rowsWith(datedRows, sheet.kind === "notes" ? "notes" : "recording").slice(0, LIBRARY_LIMIT)
         : sheet.kind === "notes" ? notesEntries : recordingEntries} today={today} zone={zone}
+      step={libraryStep(sheet.kind)} onSchedule={onSchedule && (() => { close(); onSchedule(); })}
       missingDrive={missingDrive} onConnect={() => { close(); openDriveConnector(); }}
       checking={day ? !dated || datedIndex.state === "loading" : fileIndex.state === "loading" || historyLoading}
       onClose={close} onOpen={openEntry} /> : null}
@@ -603,7 +622,7 @@ export function CalendarInsightsActivity({
         sendBy={requested.due ? `Send by ${shortDay(requested.due)}` : ""}
         links={requestedRow ? [{ label: requestedRow.files.includes("notes") ? "View meeting notes" : "View meeting", run: () => setSheet({ kind: "meeting", key: requestedRow.key, focus: "notes", from: null }) }] : []}
         actions={<>
-          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheetStyles.pill} ${sheetStyles.soft}`} disabled={busy === requested.id} onClick={() => void markDone(requested.id)}>{busy === requested.id ? "Saving…" : "Mark done"}</MorphyButton>
+          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheetStyles.pill} ${sheetStyles.soft}`} disabled={busy === requested.id} onClick={() => void markDone(requested.id)}>{busy === requested.id ? "Saving" : "Mark done"}</MorphyButton>
           <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheetStyles.pill} ${sheetStyles.primary}`} disabled={busy === requested.id} onClick={() => draftFollowup(requested.id, requested.title)}>{requestedQuote ? "Draft reply" : "Draft mail"}</MorphyButton>
         </>} />
     </InsightsFrame> : null}

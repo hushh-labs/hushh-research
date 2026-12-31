@@ -70,7 +70,7 @@ export function MarketingPreferencePanel({
         title={title}
         description={<>
           <span id={descriptionId}>{EMAIL_UPDATES_DESCRIPTION}</span>
-          {model.loading ? <span role="status" className="block">Loading preference…</span> : null}
+          {model.loading ? <span role="status" className="block">Loading preference</span> : null}
           {model.error ? <span role="alert" className="block">{model.error}</span> : null}
         </>}
         trailing={model.value ? (
@@ -95,13 +95,13 @@ export function MarketingPreferencePanel({
         <div className="mx-4 mb-2 mt-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5">
           <span className="text-xs font-medium text-foreground">
             {model.busy
-              ? "Saving your email preference…"
+              ? "Saving your email preference"
               : model.enabledDraft
                 ? "Confirm to turn on optional email updates."
                 : "Confirm to turn off optional email updates."}
           </span>
           <Button data-voice-control-id="one_email_updates_save" type="submit" size="sm" className="min-h-9 px-4" disabled={model.busy} aria-label="Save email preference">
-            {model.busy ? "Saving…" : "Save preference"}
+            {model.busy ? "Saving" : "Save preference"}
           </Button>
         </div>
       ) : null}

@@ -791,7 +791,7 @@ it.each(["unplaced", "pending_byoc", "unavailable"] as const)(
     fireEvent.click(screen.getByText("Begin command"));
     await waitFor(() => expect(h.hosting).toHaveBeenCalled());
     await waitFor(() =>
-      expect(screen.queryByText("Understanding your Location request…")).not.toBeInTheDocument(),
+      expect(screen.queryByText("Understanding your Location request")).not.toBeInTheDocument(),
     );
     expect(h.api).not.toHaveBeenCalled();
     expect(h.pod).not.toHaveBeenCalled();

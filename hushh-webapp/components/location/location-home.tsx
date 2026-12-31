@@ -23,13 +23,13 @@ import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import {
   Clock3,
   Hand,
-  LifeBuoy,
   Loader2,
   MapPinned,
   Navigation,
   Settings2,
   UserRoundCheck,
 } from "@/components/icons";
+import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 
 import {
   LocationStatusCard,
@@ -487,8 +487,8 @@ function PersonSummaryRow({
         size={36}
       />
       <div className="min-w-0 flex-1">
-        <p className="ui-text-row-label truncate">{name}</p>
-        {detail ? <p className={cn(MUTED_TEXT, "truncate")}>{detail}</p> : null}
+        <p className="ui-text-row-label break-words">{name}</p>
+        {detail ? <p className={cn(MUTED_TEXT, "break-words")}>{detail}</p> : null}
       </div>
       {pill ? (
         <StatusPill tone={pillTone} className="shrink-0">
@@ -627,7 +627,7 @@ export function LocationHome() {
           onClick={() => go(hrefForLocationAction("check-in"))}
         />
         <QuickActionCard
-          icon={<LifeBuoy />}
+          icon={<SmsTextIcon />}
           title="Save My Soul"
           subtitle="Emergency"
           tone="red"

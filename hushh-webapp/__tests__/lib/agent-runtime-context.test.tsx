@@ -1,15 +1,18 @@
 import { act, render, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { memo, useEffect, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   AgentRuntimeStateProvider,
   useAgentRuntimeState,
+  useAppRuntimeStateOptional,
   type AgentRuntimeState,
 } from "@/lib/agent/agent-runtime-context";
 import {
   clearVoiceSurfaceMetadata,
+  getVoiceSurfaceMetadata,
   publishVoiceSurfaceMetadata,
+  usePublishVoiceSurfaceMetadata,
 } from "@/lib/finance/actions/voice-surface-metadata";
 import {
   registerMountedLocalActionHandler,
@@ -56,13 +59,11 @@ vi.mock("@/lib/persona/persona-context", () => ({
   }),
 }));
 
-vi.mock("@/lib/stores/finance-session-store", () => ({
-  useKaiSession: (selector: (state: unknown) => unknown) =>
-    selector({
-      analysisParams: null,
-      busyOperations: {},
-    }),
-}));
+vi.mock("@/lib/stores/finance-session-store", () => {
+  // The real store hands out the same objects until one changes.
+  const state = { analysisParams: null, busyOperations: {} };
+  return { useKaiSession: (selector: (state: unknown) => unknown) => selector(state) };
+});
 
 vi.mock("@/lib/services/cache-service", () => ({
   CACHE_KEYS: {
@@ -216,6 +217,44 @@ describe("AgentRuntimeStateProvider", () => {
         "runtime-context-test",
       );
     });
+  });
+
+  it("wakes readers only when a screen has something new to say, and app-state readers not at all", async () => {
+    const seen: AgentRuntimeState[] = [];
+    const app = vi.fn();
+    const AppReader = memo(function AppReader() { app(useAppRuntimeStateOptional()); return null; });
+    const FullReader = memo(function FullReader() { seen.push(useAgentRuntimeState()); return null; });
+    const Screen = memo(function Screen({ state }: { state: { count: number } }) {
+      usePublishVoiceSurfaceMetadata({ screenId: "one_feed", screenMetadata: { count: state.count } });
+      return null;
+    });
+    let show: (state: { count: number }) => void = () => {};
+    function Host() {
+      const [state, setState] = useState({ count: 1 });
+      useEffect(() => { show = setState; }, []);
+      return <Screen state={state} />;
+    }
+    render(<AgentRuntimeStateProvider><AppReader /><FullReader /><Host /></AgentRuntimeStateProvider>);
+    await act(async () => {});
+    const [full, narrow] = [seen.length, app.mock.calls.length];
+    act(() => show({ count: 1 }));
+    expect(seen).toHaveLength(full);
+    act(() => show({ count: 2 }));
+    expect(seen.length).toBeGreaterThan(full);
+    expect(app).toHaveBeenCalledTimes(narrow);
+  });
+
+  it("lets the part of a screen that drew last describe it, even with the same words", async () => {
+    type Draw = { screenId: string };
+    const shown = () => getVoiceSurfaceMetadata()?.screenId;
+    const Part = ({ says }: { says: Draw }) => { usePublishVoiceSurfaceMetadata(says); return null; };
+    const [detail, flow] = [{ screenId: "portfolio_detail" }, { screenId: "portfolio_flow" }];
+    const view = render(<><Part says={detail} /><Part says={flow} /></>);
+    expect(shown()).toBe("portfolio_flow");
+    view.rerender(<><Part says={{ ...detail }} /><Part says={flow} /></>);
+    expect(shown()).toBe("portfolio_detail");
+    view.unmount();
+    expect(getVoiceSurfaceMetadata()).toBeNull();
   });
 
   it("reflects the person's own voice preferences in the live snapshot, reactively", async () => {

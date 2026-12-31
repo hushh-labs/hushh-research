@@ -60,6 +60,7 @@ import {
   PreVaultUserStateService,
   type PreVaultUserState,
 } from "@/lib/services/pre-vault-user-state-service";
+import { useBackLayer } from "@/lib/navigation/back-layers";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { KAI_PORTFOLIO_IMPORT_IDLE_TIMEOUT_MS } from "@/lib/services/finance-import-stream-config";
 import type { LiveHoldingPreview } from "@/lib/finance/import/live-holdings-preview";
@@ -711,7 +712,10 @@ export function KaiFlow({
         if (previousStage === newState) return;
         params.set("stage", newState);
         const href = pathname + "?" + params.toString();
-        if (newState === "reviewing" && (previousStage === "importing" || previousStage === "import_complete")) {
+        if (
+          (newState === "reviewing" && (previousStage === "importing" || previousStage === "import_complete")) ||
+          (newState === "import_required" && (previousStage === "reviewing" || previousStage === "importing" || previousStage === "import_complete"))
+        ) {
           router.replace(href, { scroll: true });
         } else {
           router.push(href, { scroll: true });
@@ -2122,9 +2126,9 @@ export function KaiFlow({
       const initialUploadingState: StreamingState = {
         ...createInitialStreamingState(),
         stage: "uploading",
-        stageTrail: ["[UPLOADING] Preparing statement upload..."],
-        rawStreamLines: ["[UPLOADING] Preparing statement upload..."],
-        statusMessage: "Uploading your statement...",
+        stageTrail: ["[UPLOADING] Preparing statement upload"],
+        rawStreamLines: ["[UPLOADING] Preparing statement upload"],
+        statusMessage: "Uploading your statement",
       };
       setStreaming(initialUploadingState);
       setState("importing");
@@ -2416,13 +2420,13 @@ export function KaiFlow({
 
         streamShadow = {
           stage: "uploading",
-          stageTrail: ["[UPLOADING] Processing uploaded file..."],
-          rawStreamLines: ["[UPLOADING] Processing uploaded file..."],
+          stageTrail: ["[UPLOADING] Processing uploaded file"],
+          rawStreamLines: ["[UPLOADING] Processing uploaded file"],
           streamedText: "",
           totalChars: 0,
           chunkCount: 0,
           progressPct: undefined,
-          statusMessage: "Processing uploaded file...",
+          statusMessage: "Processing uploaded file",
           thoughts: [],
           thoughtCount: 0,
           qualityReport: undefined,
@@ -2759,12 +2763,12 @@ export function KaiFlow({
               ...prev,
               stageTrail: appendTrailLine(
                 prev.stageTrail,
-                `[WATCHDOG] No stream updates for ${stalledSec}s. Still waiting...`,
+                `[WATCHDOG] No stream updates for ${stalledSec}s. Still waiting`,
               ),
               rawStreamLines: appendRawStreamLines(prev.rawStreamLines, [
-                `[WATCHDOG] No stream updates for ${stalledSec}s. Still waiting...`,
+                `[WATCHDOG] No stream updates for ${stalledSec}s. Still waiting`,
               ]),
-              statusMessage: `Still processing... (${stalledSec}s since last update)`,
+              statusMessage: `Still processing (${stalledSec}s since last update)`,
             }));
           }
           if (!streamStallAbortTriggered && idleMs >= STREAM_STALL_ABORT_MS) {
@@ -3946,6 +3950,17 @@ export function KaiFlow({
     setState("import_required");
   }, [discardImportResult, mode, pathname, router, setState]);
 
+  // While reviewing parsed holdings inside the import/setup flow, pressing Back
+  // returns to the portfolio source / setup picker first instead of leaving the flow.
+  useBackLayer(
+    pathname,
+    mode === "import" && state === "reviewing" ? 2 : 0,
+    () => {
+      handleReimport();
+      return true;
+    },
+  );
+
   const handlePreloadSchema = useCallback(async () => {
     if (isPreloadingSchema || statementPreparationInFlight.current || skipSourceInFlight.current) return;
 
@@ -4251,7 +4266,7 @@ export function KaiFlow({
         <div className="flex flex-col items-center justify-center min-h-[400px] gap-4">
           <HushhLoader variant="inline" label={toInvestorLoading("ANALYSIS")} />
           <p className="text-sm text-muted-foreground">
-            Building your recommendation...
+            Building your recommendation
           </p>
         </div>
       )}

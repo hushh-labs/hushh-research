@@ -82,7 +82,7 @@ export function MailCheckedList({ title, conversations, total, onOpen, onClose }
           <p>Couldn’t load these emails.</p>
           <button type="button" className={styles.link} onClick={() => setFailed(false)}>Try again</button>
         </div>
-      ) : loading ? <p className={styles.state} role="status">Loading emails…</p>
+      ) : loading ? <p className={styles.state} role="status">Loading emails</p>
         : shown < rows.length ? <button type="button" className={styles.link} onClick={() => setShown(shown + PAGE)}>Show more</button>
         : !rows.length ? <p className={styles.state} role="status">These emails are no longer in this mailbox.</p>
         : null}

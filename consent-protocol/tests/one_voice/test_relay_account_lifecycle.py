@@ -157,7 +157,7 @@ async def test_reset_tap_issues_a_device_step_and_the_server_stamp_settles_it(
     session, task, card = await _card(transport, fake, pending)
 
     assert card["tier"] == "tap"
-    assert "keep your sign-in and vault" in card["summary"]
+    assert "keep your sign-in, phone" in card["summary"]
     assert transport.frames("tool.result")[-1]["status"] == "confirmation_required"
 
     await _tap(transport, card)
@@ -171,11 +171,13 @@ async def test_reset_tap_issues_a_device_step_and_the_server_stamp_settles_it(
     step = transport.frames("client_step.request")[-1]
     assert step["kind"] == "account_lifecycle"
     assert step["payload"]["operation"] == "reset"
+    assert "setup_was_complete" not in step["payload"]
+    assert "setup_was_complete" not in issued["result_public"]
     assert step["payload"]["user_id"] == OWNER
     issued_at = step["payload"]["issued_at_ms"]
 
     # The device ran the reset; the server now sees a fresh stamp.
-    account.evidence = {"setup_completed": None, "setup_state_updated_at_ms": issued_at + 10}
+    account.evidence = {"setup_completed": False, "setup_state_updated_at_ms": issued_at + 10}
     transport.push(
         {
             "type": "client_step.result",
@@ -198,7 +200,7 @@ async def test_reset_tap_issues_a_device_step_and_the_server_stamp_settles_it(
     assert verified["status"] == "account_reset" and verified["ok"] is True
     assert session._counters.get("tool_results_ok", 0) == 1
     # The verifier was asked about the step's owner, not anything the device said.
-    assert account.calls == [OWNER]
+    assert account.calls == [OWNER, OWNER]
     # The model hears the server's verification, never the device payload.
     event = _events(fake)[-1]
     assert event["kind"] == "tool_result" and event["tool"] == "report_account_lifecycle"
@@ -299,6 +301,35 @@ async def test_delete_tombstone_settles_deleted_even_when_the_device_reply_is_lo
 
     transport.push({"type": "end"})
     await asyncio.wait_for(task, 3)
+
+
+async def test_unfinished_setup_write_cannot_confirm_reset_even_if_device_claims_completion(
+    doubles,
+):
+    _, account = doubles
+    account.evidence = {"setup_completed": False, "setup_state_updated_at_ms": 1}
+    transport = FakeTransport([AUTH])
+    fake = FakeLive([_tool_call("c1", "reset_account"), None])
+    session, task, card = await _card(transport, fake, MemoryPendingStore())
+    await _tap(transport, card)
+    step = transport.frames("client_step.request")[-1]
+    account.evidence["setup_state_updated_at_ms"] = step["payload"]["issued_at_ms"] + 10
+    transport.push(
+        {
+            "type": "client_step.result",
+            "step_id": step["step_id"],
+            "status": "ok",
+            "payload": {"outcome": "reset", "setup_was_complete": True},
+        }
+    )
+    await transport.wait_for_frame("pending_action.resolved", count=2)
+    report = transport.frames("pending_action.resolved")[-1]["result_public"]
+    transport.push({"type": "end"})
+    await asyncio.wait_for(task, 3)
+    assert report["status"] == "unverified"
+    assert not report["ui_refresh"]
+    assert "setup" in report["spoken_facts"][0].lower()
+    assert session._counters.get("tool_results_ok", 0) == 0
 
 
 async def test_needs_unlock_from_the_device_is_an_honest_handoff_not_a_change(doubles):

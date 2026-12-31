@@ -40,8 +40,11 @@ import UIKit
         }
         if let detail, (detail.visit == visit || !detached), !retiring {
             detail.update(model.state, wallet: wallet); detail.editor = model.walletEditor?.model
-            sheet?.refresh()
-            DispatchQueue.main.async { [weak self] in self?.updateEligibility(); completion(self?.ready == true) }
+            if let sheet {
+                sheet.refresh { [weak self] in self?.updateEligibility(); completion(self?.ready == true) }
+            } else {
+                DispatchQueue.main.async { [weak self] in self?.updateEligibility(); completion(self?.ready == true) }
+            }
             return
         }
         if sheet != nil {

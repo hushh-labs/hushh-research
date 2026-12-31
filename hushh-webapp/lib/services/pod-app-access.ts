@@ -125,6 +125,8 @@ const OWNER_POD_ROUTES = new Set([
   "circle-rules",
   "circle-rules/preview",
   "goals-plan",
+  "feed/for-you",
+  "feed/for-you/refresh",
   "turn/stream",
   "turn/cancel",
   "agent-chat/migration/import",
@@ -700,6 +702,13 @@ export async function ownerPodRequest(
     ) {
       throw new Error("POD_GOALS_PLAN_REQUEST_REFUSED");
     }
+  }
+  if (
+    (route === "feed/for-you" || route === "feed/for-you/refresh") &&
+    (method !== (route === "feed/for-you" ? "GET" : "POST") || session.role !== "app" ||
+      !session.scopes.includes("pkm.read"))
+  ) {
+    throw new Error("POD_FEED_FOR_YOU_REQUEST_REFUSED");
   }
   if (
     route === "memory/document" &&

@@ -289,6 +289,11 @@ function mailFollowupsClient() {
     if (!response.ok) {
       const error = await response.json().catch(() => null);
       const code = error?.detail?.code;
+      if (path === "brief") {
+        if (code === AI_CREDIT_EXHAUSTED) throw new MailOverviewError("no_credit", { code });
+        if (code === "SANDBOX_WAKING" || response.headers?.get("x-hussh-pod-state") === "waking")
+          throw new Error("SANDBOX_WAKING");
+      }
       if (response.status === 409 && ["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(code)) {
         if (!signal.aborted) notifyMailGrantsChanged("recheck");
         throw new MailAccessChanged("Mailbox access changed. Check your connection.");

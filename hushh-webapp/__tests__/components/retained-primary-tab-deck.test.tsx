@@ -11,6 +11,7 @@ import {
 } from "@/components/app-ui/retained-primary-tab-deck";
 import { requestInfinityScrollScan } from "@hushh/morphy/ui/infinity-scroll-edge";
 import { runCompositorTransformSpring } from "@hushh/morphy/physics/closed-form-spring";
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 
@@ -56,15 +57,9 @@ vi.mock("@/components/connections/hussh-pods-cloud-card", () => ({
   SandboxCutoverStatusPill: () => null,
 }));
 vi.mock("@/components/feed/feed-push-prompt", () => ({
-  OneAppNotificationBanner: ({
-    enabled,
-    dialogEnabled,
-  }: {
-    enabled: boolean;
-    dialogEnabled: boolean;
-  }) => enabled || dialogEnabled ? (
-    <span data-testid="notification" data-banner={String(enabled)} />
-  ) : null,
+  OneNotificationPermissionDialog: ({ pathname }: { pathname: string }) => (
+    <span data-testid="notification" data-pathname={pathname} />
+  ),
 }));
 vi.mock("@/components/observability/location-funnel-observer", () => ({
   LocationFunnelObserver: () => null,
@@ -132,7 +127,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot={activeSlot}
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />
     );
@@ -140,14 +134,14 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     mountCounts.pendingConnect = new Promise<void>((resolve) => { release = resolve; });
     try {
       const view = render(deck("connect"));
-      expect(screen.getByText("Loading Connect…")).toBeVisible();
+      expect(screen.getByText("Loading Connect")).toBeVisible();
       expect(view.container.querySelector('[data-app-scroll-root="true"]'))
         .toHaveAttribute("data-app-scroll-mode", "standard");
       view.rerender(deck("chat"));
       expect(await screen.findByTestId("retained-chat-surface")).toBeVisible();
       expect(screen.queryByTestId("retained-connect-surface")).toBeNull();
       view.rerender(deck("connect"));
-      expect(screen.getByText("Loading Connect…")).toBeVisible();
+      expect(screen.getByText("Loading Connect")).toBeVisible();
       vi.mocked(requestInfinityScrollScan).mockClear();
       await waitFor(() => expect(requestInfinityScrollScan).toHaveBeenCalled());
       vi.mocked(requestInfinityScrollScan).mockClear();
@@ -156,7 +150,7 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         release();
       });
       expect(await screen.findByTestId("retained-connect-surface")).toBeVisible();
-      expect(screen.queryByText("Loading Connect…")).toBeNull();
+      expect(screen.queryByText("Loading Connect")).toBeNull();
       await waitFor(() => expect(requestInfinityScrollScan).toHaveBeenCalled());
     } finally {
       mountCounts.pendingConnect = null;
@@ -164,12 +158,11 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     }
   });
 
-  it("stacks inert peers without collapsing them and yields the viewport to other routes", async () => {
+  it("stacks hidden peers without collapsing them and yields the viewport to other routes", async () => {
     const deck = (activeSlot: "chat" | "feed" | null) => (
       <RetainedPrimaryTabDeck
         enabled
         activeSlot={activeSlot}
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />
     );
@@ -185,7 +178,7 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       pointerEvents: "none",
       contain: "strict",
     });
-    for (const attr of ["hidden", "inert", "aria-hidden"]) {
+    for (const attr of ["hidden", "aria-hidden"]) {
       expect(chat).toHaveAttribute(attr);
       expect(feed).not.toHaveAttribute(attr);
     }
@@ -206,12 +199,174 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     expect(screen.getByRole("button", { name: "Mutate draft" })).toBeVisible();
   });
 
+  it("keeps sleeping tabs out of keyboard traversal without rewriting inert on warm returns", async () => {
+    const deck = (activeSlot: "chat" | "dashboard" | "feed" | null) => (
+      <RetainedPrimaryTabDeck enabled activeSlot={activeSlot} showNotificationPermissionDialog={false} />
+    );
+    const view = render(deck("chat"));
+    const draft = await screen.findByRole("button", { name: "Mutate draft" });
+    view.rerender(deck("dashboard"));
+    await screen.findByTestId("retained-one-surface");
+    view.rerender(deck("feed"));
+    const feed = await screen.findByTestId("retained-feed-surface");
+    feed.tabIndex = 0;
+    const changes: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => changes.push(...records));
+    observer.observe(view.container, { subtree: true, attributeFilter: ["inert"] });
+    try {
+      for (const slot of ["chat", "dashboard", null] as const) {
+        view.rerender(deck(slot));
+        view.rerender(deck("feed"));
+        expect(draft.closest("[data-retained-tab-sheet]")).toHaveStyle({ display: "none" });
+        feed.focus();
+        act(() => { feed.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })); });
+        expect(feed).toHaveFocus();
+      }
+      expect(changes.length + observer.takeRecords().length).toBe(0);
+      act(() => draft.focus());
+      expect(draft).not.toHaveFocus();
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it("covers a departing tab and blocks keyboard focus before traversal", async () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {},
+    })) as unknown as typeof window.matchMedia;
+    const deck = (activeSlot: "chat" | "feed") => (
+      <RetainedPrimaryTabDeck enabled activeSlot={activeSlot} showNotificationPermissionDialog={false} />
+    );
+    try {
+      const view = render(deck("chat"));
+      const chat = (await screen.findByTestId("retained-chat-surface")).closest("[data-retained-tab-pane]")!;
+      const draft = screen.getByRole("button", { name: "Mutate draft" });
+      draft.focus();
+      view.rerender(deck("feed"));
+      const shield = chat.querySelector<HTMLElement>(":scope > [data-retained-tab-shield]")!;
+      expect(shield.style.display).toBe("block");
+      expect(chat).toHaveAttribute("aria-hidden", "true");
+      expect(chat).not.toHaveAttribute("inert");
+      expect(document.activeElement).not.toBe(draft);
+      act(() => draft.focus());
+      expect(document.activeElement).not.toBe(draft);
+      const arriving = screen.getByTestId("retained-feed-surface");
+      arriving.tabIndex = 0;
+      arriving.focus();
+      const back = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+      act(() => { arriving.dispatchEvent(back); });
+      expect(back.defaultPrevented).toBe(false);
+      expect(chat).toHaveAttribute("inert");
+      expect(arriving).toHaveFocus();
+      await waitFor(() => expect(shield.style.display).toBe("none"), { timeout: 3000 });
+      view.rerender(deck("chat"));
+      expect(chat).not.toHaveAttribute("inert");
+    } finally { window.matchMedia = real; }
+  });
+
+  it("keeps a hidden tab drawn beside the screen on iPhone, and puts it away under a full page", async () => {
+    document.documentElement.classList.add("native-ios");
+    const deck = (activeSlot: "chat" | "feed" | null) => (
+      <RetainedPrimaryTabDeck enabled activeSlot={activeSlot} showNotificationPermissionDialog={false} />
+    );
+    try {
+      const view = render(deck("chat"));
+      const chat = (await screen.findByTestId("retained-chat-surface")).closest<HTMLElement>("[data-retained-tab-pane]")!;
+      const sheet = chat.querySelector<HTMLElement>("[data-retained-tab-sheet]")!;
+      view.rerender(deck("feed"));
+      await waitFor(() => expect(chat.style.getPropertyValue("--kb-height")).toBe("0px"));
+      expect(chat).toHaveAttribute("hidden");
+      expect(chat).toHaveAttribute("aria-hidden", "true");
+      expect(chat).not.toHaveAttribute("inert");
+      expect(sheet.style.display).toBe("");
+      // React hides it again after its background pass.
+      sheet.style.setProperty("display", "none", "important");
+      await waitFor(() => expect(sheet.style.display).toBe(""));
+      // A hardware keyboard: closed to Tab before the browser moves focus.
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+      expect(chat).toHaveAttribute("inert");
+      view.rerender(deck("chat"));
+      expect(chat).not.toHaveAttribute("inert");
+      view.rerender(deck("feed"));
+      await waitFor(() => expect(chat.style.getPropertyValue("--kb-height")).toBe("0px"));
+      expect(chat).not.toHaveAttribute("inert");
+      view.rerender(deck(null));
+      expect(sheet.style.display).toBe("none");
+      expect(sheet.style.getPropertyPriority("display")).toBe("important");
+      expect(chat).not.toHaveAttribute("inert");
+      view.rerender(deck("chat"));
+      expect(sheet.style.display).toBe("");
+      expect(chat.style.getPropertyValue("--kb-height")).toBe("");
+    } finally { document.documentElement.classList.remove("native-ios"); }
+  });
+
+  it.each(["native-ios", "native-android"] as const)(
+    "isolates keyboard focus only on the pane revealed beneath Finance on %s",
+    async (platformClass) => {
+      document.documentElement.classList.add(platformClass);
+      const deck = (activeSlot: "chat" | "dashboard" | null) => (
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot={activeSlot}
+          showNotificationPermissionDialog={false}
+        />
+      );
+      try {
+        const view = render(deck("chat"));
+        const chat = (await screen.findByTestId("retained-chat-surface")).closest<HTMLElement>(
+          "[data-retained-tab-pane]",
+        )!;
+        const draft = screen.getByRole("button", { name: "Mutate draft" });
+        view.rerender(deck("dashboard"));
+        const dashboard = (await screen.findByTestId("retained-one-surface")).closest<HTMLElement>(
+          "[data-retained-tab-pane]",
+        )!;
+        const dashboardFocusTarget = screen.getByTestId("retained-one-surface");
+        dashboardFocusTarget.tabIndex = 0;
+        dashboardFocusTarget.focus();
+        expect(dashboardFocusTarget).toHaveFocus();
+        expect(dashboard).not.toHaveAttribute("inert");
+
+        // Navigate to a full-page route like /one/finance (activeSlot = null):
+        // the suspended Dashboard tab stays hidden and blurs focus without
+        // toggling inert (eliminating the WebKit/Blink inert removal walk on Back).
+        view.rerender(deck(null));
+        expect(dashboard).toHaveAttribute("hidden");
+        expect(dashboard).toHaveAttribute("aria-hidden", "true");
+        expect(dashboard).not.toHaveAttribute("inert");
+        expect(document.activeElement).not.toBe(dashboardFocusTarget);
+        act(() => dashboardFocusTarget.focus());
+        expect(document.activeElement).not.toBe(dashboardFocusTarget);
+        expect(chat).not.toHaveAttribute("inert");
+        view.rerender(deck("dashboard"));
+        expect(dashboard).not.toHaveAttribute("inert");
+        expect(dashboard).not.toHaveAttribute("hidden");
+
+        view.rerender(deck(null));
+        // page-slide.ts can reveal a different tab without a React commit.
+        chat.dataset.pageSlideUnder = "chat";
+        act(() => {
+          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+        });
+        expect(chat).toHaveAttribute("inert");
+        expect(dashboard).not.toHaveAttribute("inert");
+        delete chat.dataset.pageSlideUnder;
+        view.rerender(deck("chat"));
+        expect(chat).not.toHaveAttribute("inert");
+        expect(draft).toBeInTheDocument();
+        view.unmount();
+      } finally {
+        document.documentElement.classList.remove(platformClass);
+      }
+    },
+  );
+
   it("updates only the active prompt without re-rendering warmed workspaces on Android", async () => {
     const deck = (activeSlot: "dashboard" | "feed", prompts = true) => (
       <RetainedPrimaryTabDeck
         enabled
         activeSlot={activeSlot}
-        showFeedNotificationBanner={prompts}
         showNotificationPermissionDialog={prompts}
       />
     );
@@ -220,14 +375,14 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       const view = render(deck("dashboard"));
       await screen.findByTestId("retained-one-surface");
       const dashboardRenders = mountCounts.oneMounts;
-      expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "false");
+      expect(screen.getByTestId("notification")).toHaveAttribute("data-pathname", "/one");
       view.rerender(deck("feed"));
       expect(view.container.querySelector("[data-retained-tab-glide]")).toBeNull();
       await screen.findByTestId("retained-feed-surface");
-      expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "true");
+      expect(screen.getByTestId("notification")).toHaveAttribute("data-pathname", "/one/feed");
       const feedRenders = mountCounts.feedMounts;
       view.rerender(deck("dashboard"));
-      expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "false");
+      expect(screen.getByTestId("notification")).toHaveAttribute("data-pathname", "/one");
       view.rerender(deck("feed", false));
       expect(screen.queryByTestId("notification")).toBeNull();
       expect(mountCounts.oneMounts).toBe(dashboardRenders);
@@ -245,7 +400,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot="chat"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -263,7 +417,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot="dashboard"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -283,7 +436,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot="chat"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -296,7 +448,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled={false}
         activeSlot={null}
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -398,7 +549,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="chat"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -414,7 +564,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="feed"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -428,7 +577,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="chat"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -441,7 +589,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="feed"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -474,7 +621,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="chat"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -508,6 +654,37 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     }
   });
 
+  it("never mounts or draws a hidden tab while something moves", async () => {
+    vi.useFakeTimers();
+    document.documentElement.classList.add("native-ios");
+    let end = beginMotion();
+    const pass = (ms: number) => act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+      await vi.dynamicImportSettled();
+    });
+    const drawn = () => document.querySelector<HTMLElement>('[data-retained-tab-pane="dashboard"]')
+      ?.style.getPropertyValue("--kb-height") === "0px";
+    try {
+      const view = render(<RetainedPrimaryTabDeck enabled activeSlot="chat" showNotificationPermissionDialog={false} />);
+      await pass(5000);
+      expect(screen.queryByTestId("retained-one-surface")).toBeNull();
+      end();
+      for (let i = 0; i < 40 && !screen.queryByTestId("retained-one-surface"); i += 1) await pass(100);
+      expect(screen.getByTestId("retained-one-surface")).toBeInTheDocument();
+      end = beginMotion();
+      await pass(3000);
+      expect(drawn()).toBe(false);
+      end();
+      await pass(3000);
+      expect(drawn()).toBe(true);
+      view.unmount();
+    } finally {
+      end();
+      document.documentElement.classList.remove("native-ios");
+      vi.useRealTimers();
+    }
+  });
+
   it("applies subtle directional peer-tab glide on retained tab swaps and disables it under prefers-reduced-motion", async () => {
     const originalMatchMedia = window.matchMedia;
     let reduced = false;
@@ -527,7 +704,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="chat"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -537,7 +713,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="connect"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -551,7 +726,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="dashboard"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -566,7 +740,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="feed"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -591,7 +764,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot="chat"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -603,7 +775,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot={slot}
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -618,7 +789,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled={false}
         activeSlot={null}
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -629,7 +799,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot="chat"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -648,7 +817,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         activeSlot="chat"
         ownerId="owner-a"
         chatReturnTo="/one"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -661,7 +829,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         activeSlot="dashboard"
         ownerId="owner-a"
         chatReturnTo="/one"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );

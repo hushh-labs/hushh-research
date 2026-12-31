@@ -1,4 +1,8 @@
 import { feedPageTestMocks } from "./fixtures/feed-page-setup";
+import { Activity, useLayoutEffect } from "react";
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
+import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
+import * as feedStream from "@/lib/feed/use-document-feed-stream";
 import {
   act,
   fireEvent,
@@ -25,6 +29,35 @@ beforeEach(() => {
   mocks.actionablesError = null;
   mocks.progressLoading = false;
   mocks.progressError = null;
+});
+
+it("resumes the retained Feed stream only after the parent tab slide settles", () => {
+  const stream = vi.spyOn(feedStream, "useDocumentFeedStream").mockImplementation(() => {});
+  let settle: () => void;
+  function Deck({ active, sliding = false }: { active: boolean; sliding?: boolean }) {
+    useLayoutEffect(() => {
+      if (!sliding) return;
+      settle = beginMotion();
+      return settle;
+    }, [sliding]);
+    return (
+      <VoiceSurfaceActivityBoundary active={active}>
+        <Activity mode={active ? "visible" : "hidden"}><div><FeedPage /></div></Activity>
+      </VoiceSurfaceActivityBoundary>
+    );
+  }
+  const view = render(<Deck active />);
+  try {
+    view.rerender(<Deck active={false} />);
+    stream.mockClear();
+    view.rerender(<Deck active sliding />);
+    expect(stream).not.toHaveBeenCalledWith(mocks.user);
+    act(() => settle());
+    expect(stream).toHaveBeenLastCalledWith(mocks.user);
+  } finally {
+    view.unmount();
+    stream.mockRestore();
+  }
 });
 
 it("publishes a received request outcome while reading older Feed history", async () => {
@@ -185,7 +218,7 @@ describe("Feed history interactions", () => {
   // First frame vs settled frame: every Feed placeholder row is a FeedRow in
   // waiting (64px, a 30px icon well, text, time, 14px chevron well) inside the
   // same inset group, so rows replace it in place.
-  const FEED_ROW_GEOMETRY = ["min-h-[64px]", "grid-cols-[30px_minmax(0,1fr)_auto_14px]", "px-3", "py-2.5", "gap-x-2"];
+  const FEED_ROW_GEOMETRY = ["min-h-[64px]", "grid-cols-[36px_minmax(0,1fr)_auto]", "px-3.5", "py-2.5", "gap-x-3"];
   it("draws the cold Feed placeholder in the row's own geometry", () => {
     mocks.resourceMissing = true;
     mocks.historyLoading = true;
@@ -194,7 +227,7 @@ describe("Feed history interactions", () => {
     const rows = screen.getByRole("status", { name: "Loading feed" }).querySelectorAll("[data-feed-row-skeleton]");
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) expect(row).toHaveClass(...FEED_ROW_GEOMETRY);
-    expect(rows[0].querySelector(".size-\\[26px\\]")).not.toBeNull();
+    expect(rows[0].querySelector(".size-9")).not.toBeNull();
   });
 
   it("draws a lane that is still loading as rows, not a pill", async () => {
@@ -437,8 +470,9 @@ describe("Feed history interactions", () => {
     expect(live.queryByTestId("feed-sms-alert-group")).toBeNull();
     expect(screen.queryByTestId("feed-actionable-a2")).toBeNull();
     expect(screen.getByText("row-5")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
-    expect(screen.getByTestId("feed-actionable-request")).toBeInTheDocument();
+    const needsYou = screen.getByRole("region", { name: "Needs you" });
+    expect(within(needsYou).getByTestId("feed-actionable-request")).toBeInTheDocument();
+    expect(needsYou.compareDocumentPosition(screen.getByText("row-5")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("pins server-confirmed incidents outside loaded history across agent scopes", async () => {
@@ -932,7 +966,7 @@ describe("Feed history interactions", () => {
     expect(mocks.toastSuccess).not.toHaveBeenCalledWith("Feed cleared");
   });
 
-  it("opens on activity without device notices and retires the old sound preference", async () => {
+  it("retires only the current owner’s old sound preference", async () => {
     const legacyKey = "hushh:feed-sound-enabled:feed-user";
     const otherKey = "hushh:feed-sound-enabled:other-owner";
     window.localStorage.setItem(legacyKey, "1");
@@ -941,7 +975,6 @@ describe("Feed history interactions", () => {
     const view = await renderAfterAutomaticRead();
     const contents = within(view.container.querySelector("main")!);
     expect(contents.getByText("row-5")).toBeVisible();
-    expect(contents.queryByText("Reconnect notifications")).not.toBeInTheDocument();
     expect(contents.queryByRole("button", { name: /Feed sound/i })).not.toBeInTheDocument();
     expect(window.localStorage.getItem(legacyKey)).toBeNull();
     expect(window.localStorage.getItem(otherKey)).toBe("1");

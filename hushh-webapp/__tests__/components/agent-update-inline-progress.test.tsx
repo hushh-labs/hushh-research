@@ -220,7 +220,7 @@ describe("an Azure update approved from the profile pane", () => {
     mocks.getStatus.mockResolvedValue(agent(RUNNING, { presentationState: "updating", phase: "verifying" }));
     await approveFromPane();
     handBack();
-    expect(await screen.findByText("Confirming the new version with your agent…")).toBeTruthy();
+    expect(await screen.findByText("Confirming the new version with your agent")).toBeTruthy();
     expect(screen.queryByTestId("azure-update-failed")).toBeNull();
 
     mocks.getStatus.mockResolvedValue(verifiedAgent(APPROVED, { presentationState: "verified", phase: "verified" }));
@@ -241,7 +241,7 @@ describe("an Azure update approved from the profile pane", () => {
     mocks.getStatus.mockResolvedValue(recovering());
     await approveFromPane();
     handBack();
-    expect(await screen.findByText("Confirming the new version with your agent…")).toBeTruthy();
+    expect(await screen.findByText("Confirming the new version with your agent")).toBeTruthy();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });

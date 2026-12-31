@@ -171,7 +171,7 @@ export default function LogoutPage() {
         dataState: "redirect-valid",
       }}
     >
-      <HushhLoader variant="inline" label="Signing out..." />
+      <HushhLoader variant="inline" label="Signing out" />
     </AppPageShell>
   );
 }

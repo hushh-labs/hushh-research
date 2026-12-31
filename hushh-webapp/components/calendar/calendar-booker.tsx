@@ -1,11 +1,9 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
-import Link from "next/link";
+import { openGuestLink, saveGuestReceipt, forgetGuestLink } from "./booking-guest-session";
 import { CalendarJoinLink } from "./calendar-join-link";
-import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { ROUTES } from "@/lib/navigation/routes";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import {
   bookingReceiptUrl,
@@ -90,6 +88,7 @@ export function CalendarBooker() {
   const [moving, setMoving] = useState(false);
   const [reload, setReload] = useState(0);
   const [revoked, setRevoked] = useState(false);
+  const session = useRef<string | null>(null);
   const consumed = useRef(false);
   // Every month this guest has seen, or that was fetched a moment ahead. Flipping months is a lookup, never a wait.
   const cache = useRef(new Map<string, Page>());
@@ -98,25 +97,41 @@ export function CalendarBooker() {
   const pageRef = useRef<Page>(undefined);
   pageRef.current = page;
   useEffect(() => {
-    lifetime.current = new AbortController();
-    return () => lifetime.current?.abort();
+    const controller = new AbortController();
+    lifetime.current = controller;
+    const pending = inflight.current;
+    return () => { controller.abort(); pending.clear(); };
   }, []);
   useLayoutEffect(() => {
-    if (consumed.current) return;
-    consumed.current = true;
-    const key =
-      window.__oneCalendarBookCapability || window.location.hash.slice(1);
-    delete window.__oneCalendarBookCapability;
-    if (window.location.hash)
-      window.history.replaceState(
-        window.history.state,
-        "",
-        window.location.pathname,
-      );
-    if (!key) setError("Open the complete booking link from your host.");
-    setZone(localZone());
-    setToken(key);
+    if (!consumed.current) {
+      consumed.current = true;
+      const incoming = window.__oneCalendarBookCapability || window.location.hash.slice(1);
+      delete window.__oneCalendarBookCapability;
+      const guest = openGuestLink(incoming);
+      session.current = guest.entry;
+      if (!guest.token) setError("Reopen the original booking link or your private receipt to continue.");
+      setZone(localZone());
+      setToken(guest.token);
+    }
+    // A second link can be a same-document navigation. Start with a clean form and caches.
+    const onChange = () => {
+      if (window.location.hash) window.location.reload();
+    };
+    // A browser Back operation may restore a frozen receipt without mounting React.
+    const onRestore = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener("hashchange", onChange);
+    window.addEventListener("pageshow", onRestore);
+    return () => {
+      window.removeEventListener("hashchange", onChange);
+      window.removeEventListener("pageshow", onRestore);
+    };
   }, []);
+  useLayoutEffect(() => {
+    if (revoked || receipt?.status === "cancelled") forgetGuestLink(session.current);
+    else if (receipt) saveGuestReceipt(session.current, receipt.receipt_code || receipt.manage_token);
+  }, [receipt, revoked]);
   const fetchMonth = useCallback((target: string) => {
     const key = token + "|" + zone + "|" + target;
     const known = cache.current.get(key);
@@ -130,12 +145,18 @@ export function CalendarBooker() {
         if (!target) cache.current.set(token + "|" + zone + "|" + data.month, data);
         return data;
       })
-      .finally(() => inflight.current.delete(key));
+      .finally(() => { if (inflight.current.get(key) === request) inflight.current.delete(key); });
     inflight.current.set(key, request);
     return request;
   }, [token, zone]);
+  // Fetch only on navigation intent. After a failed warm-up, wait for an
+  // explicit tap rather than retrying for each hover, focus and touch.
+  const warmFailed = useRef(false);
   function warm(by: number) {
-    if (page && token) void fetchMonth(shiftMonth(shown, by)).catch(() => undefined);
+    if (!page || !token || busy || confirmationPending || warmFailed.current) return;
+    const target = shiftMonth(shown, by);
+    if (target < earliest) return;
+    void fetchMonth(target).catch(() => { warmFailed.current = true; });
   }
   function refresh() {
     cache.current.clear();
@@ -144,7 +165,6 @@ export function CalendarBooker() {
   useEffect(() => {
     if (!token || !zone) return;
     let live = true;
-    let idle: number | undefined;
     fetchMonth(month)
       .then((data) => {
         if (!live) return;
@@ -152,11 +172,6 @@ export function CalendarBooker() {
         // A re-read of the same month keeps the day the guest is on while it still has openings.
         setDay((current) => (data.day_counts[current] ? current : data.first_available_date || ""));
         if (data.booking && !moving) setReceipt(data.booking);
-        // When the browser is idle, fetch the following month so the next tap is already answered. A hover,
-        // focus or touch on the month buttons does the same where idle callbacks do not exist.
-        if (!data.cancel_only && typeof window.requestIdleCallback === "function") {
-          idle = window.requestIdleCallback(() => void fetchMonth(shiftMonth(data.month, 1)).catch(() => undefined), { timeout: 3000 });
-        }
       })
       .catch((e) => {
         if (!live) return;
@@ -167,7 +182,6 @@ export function CalendarBooker() {
       });
     return () => {
       live = false;
-      if (idle !== undefined && typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(idle);
     };
   }, [token, month, zone, moving, reload, fetchMonth]);
   useEffect(() => {
@@ -292,7 +306,6 @@ export function CalendarBooker() {
     <AppPageShell width="agent" fitContent className="py-6">
       <div className={receipt ? `${styles.scale} mx-auto w-full max-w-[460px] space-y-4 rounded-[22px] border border-[#E6EAF0] bg-white p-6 text-[14px] leading-5 dark:border-white/10 dark:bg-card` : styles.scale}>
       <SurfaceCard className={receipt ? "space-y-4 border-0 bg-transparent p-0 shadow-none" : "mx-auto w-full space-y-5 p-[18px] text-[14px] leading-5"}>
-        {!token ? <Button asChild size="flow"><Link href={ROUTES.HOME}>Back to One</Link></Button> : null}
         {error && (
           <p role="alert" className="text-[14px] leading-5 text-muted-foreground">
             {error}{" "}
@@ -341,7 +354,7 @@ export function CalendarBooker() {
                 <div className="border-t border-[#E6EAF0] pt-4 dark:border-white/10">
                   <p className="text-[12px] font-medium leading-4 text-muted-foreground">Private booking receipt</p>
                   <div className="mt-2 flex items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate rounded-full bg-[#F1F5F9] px-3 py-2.5 text-[12px] leading-4 text-muted-foreground dark:bg-white/10" data-receipt-address>
+                    <span className="min-w-0 flex-1 break-words rounded-full bg-[#F1F5F9] px-3 py-2.5 text-[12px] leading-4 text-muted-foreground dark:bg-white/10" data-receipt-address>
                       {receiptUrl.replace(/^https?:\/\//, "")}
                     </span>
                     <button
@@ -396,7 +409,7 @@ export function CalendarBooker() {
             )}
           </section>
         ) : !page ? (
-          !error && <p role="status" className="text-[14px] leading-5">Checking availability…</p>
+          !error && <p role="status" className="text-[14px] leading-5">Checking availability</p>
         ) : (
           <>
             <header className="space-y-2">
@@ -580,6 +593,7 @@ export function CalendarBooker() {
                     } catch (failure) {
                       if (failure instanceof BookingConfirmationPending) setConfirmationPending(true);
                       if (failure instanceof BookingSlotTaken) {
+                        setConfirmationPending(false);
                         setClash(slot.start_at);
                         setHold(undefined);
                         setSlot(undefined);
@@ -593,7 +607,7 @@ export function CalendarBooker() {
               >
                 <p aria-live="polite" className="text-[14px] leading-5">
                   {local(slot.start_at, true)} ·{" "}
-                  {confirmationPending ? "Checking confirmation" : hold ? "Held for 10 minutes" : "Reserving…"}
+                  {confirmationPending ? "Checking confirmation" : hold ? "Held for 10 minutes" : "Reserving"}
                 </p>
                 {!page.booking && (
                   <>

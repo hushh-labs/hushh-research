@@ -7,17 +7,18 @@
 /**
  * Keep the switch legible without letting it become a detached desktop island.
  *
- * Place the status under the switch, centred on it. The label retains a 44px
- * tap target while the visual track stays compact.
+ * One word sits before the switch, so the switch itself never moves and shares
+ * its centre line with the title and the profile picture. The label retains a
+ * 44px tap target while the visual track stays compact.
  */
 export const LOCATION_HEADER_ACTIONS_CLASSNAME =
   "flex min-h-11 shrink-0 items-center pr-2 sm:pr-3";
 
 export const LOCATION_HEADER_STATUS_CLASSNAME =
-  "block max-w-24 whitespace-normal text-center font-[family-name:var(--font-app-body)] ui-text-row-description tracking-[-0.01em] text-[color:var(--app-secondary-label)]";
+  "block whitespace-nowrap font-[family-name:var(--font-app-body)] ui-text-row-description tracking-[-0.01em] text-[color:var(--app-secondary-label)]";
 
 export const LOCATION_HEADER_TOGGLE_LABEL_CLASSNAME =
-  "flex min-h-11 cursor-pointer flex-col items-center justify-center gap-0.5";
+  "flex min-h-11 cursor-pointer items-center justify-center gap-1.5";
 
 /** Reduce the entire track and thumb by 10%, preserving the label's tap target. */
 export const LOCATION_HEADER_SWITCH_CLASSNAME =

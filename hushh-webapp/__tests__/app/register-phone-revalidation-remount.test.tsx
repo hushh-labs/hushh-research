@@ -156,7 +156,7 @@ describe("the phone mandate page survives an auth re-validation", () => {
     await waitFor(() => {
       expect(screen.queryByText("step: code")).not.toBeNull();
     });
-    expect(screen.queryByText("Loading phone verification...")).toBeNull();
+    expect(screen.queryByText("Loading phone verification")).toBeNull();
 
     authState.current = { ...authState.current, loading: false };
     view.rerender(<PhoneMandatePageContent />);
@@ -190,7 +190,7 @@ describe("the phone mandate page survives an auth re-validation", () => {
     authState.current = { user: null, loading: true };
 
     render(<PhoneMandatePageContent />);
-    await screen.findByText("Loading phone verification...");
+    await screen.findByText("Loading phone verification");
     expect(mountCount).toBe(0);
   });
   it("clears the pending code when the authenticated owner changes", async () => {

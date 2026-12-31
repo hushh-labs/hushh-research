@@ -16,6 +16,7 @@ from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
 from hushh_mcp.services import pod_memory_document as store
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog, PodLogFenced
 from hushh_mcp.services.pod_config import record_pod_config
+from tests.helpers.adk_test_clock import adk_test_clock
 
 
 @pytest.fixture(autouse=True)
@@ -545,9 +546,9 @@ async def test_deletion_fence_invalidates_chat_stm_and_rolling_horizon_and_block
 
 
 @pytest.mark.asyncio
+@adk_test_clock()
 async def test_fresh_incarnation_awaits_bounded_catch_up_review_before_building_digest(monkeypatch):
     import asyncio
-    import time
 
     from hushh_mcp.one_adk.agent_tree import STATE_MEMORY_DIGEST
 
@@ -606,17 +607,19 @@ async def test_fresh_incarnation_awaits_bounded_catch_up_review_before_building_
     )
     slow_service = SimpleNamespace(unreviewed_count=lambda: 3)
     slow_mem = pod_chat_memory.PodChatMemory(context_inc2, slow_service, catch_up_wait_seconds=0.05)
-    t0 = time.monotonic()
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
     await slow_mem.prepare(
         SimpleNamespace(thread_id="thr-slow", state={}),
         model="m",
         provider="gemini",
         model_id="gemini-4-hydrogen",
     )
-    elapsed = time.monotonic() - t0
-    assert 0.04 <= elapsed < 0.25
+    assert loop.time() - t0 == pytest.approx(0.05)
     assert not slow_done.is_set()
-    assert slow_mem._catch_up_task is not None and not slow_mem._catch_up_task.cancelled()
+    assert slow_mem._catch_up_task is not None and not slow_mem._catch_up_task.done()
+    await slow_mem._catch_up_task
+    assert slow_done.is_set()
     await pod_chat_memory.cancel_pending_catch_up_reviews()
 
 

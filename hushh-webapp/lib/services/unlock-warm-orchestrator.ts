@@ -15,6 +15,10 @@ import { AppBackgroundTaskService } from "@/lib/services/app-background-task-ser
 import { bootstrapCurrentUserLocationRecipientKey } from "@/lib/one-location/key-bootstrap";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
+import {
+  isDesktopMarketplaceMultiDeviceEnabled,
+  isDesktopRuntime,
+} from "@/lib/desktop/runtime";
 import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketplace/key-bootstrap";
 import { runMarketplaceDeliverySweep } from "@/lib/one-marketplace/delivery-sweep";
 import { warmAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
@@ -25,6 +29,7 @@ import {
 import { prewarmPrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status-cache";
 import { ensureSharedToAceMigration } from "@/lib/services/shared-to-ace-migration-service";
 import { warmGeminiRuntimeConnection } from "@/lib/connections/gemini-runtime-configuration";
+import { prewarmKaiPlacement } from "@/lib/finance/finance-placement";
 
 import { normalizeStoredPortfolio } from "@/lib/utils/portfolio-normalize";
 import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
@@ -35,7 +40,9 @@ import {
 import { recoverPendingSeals } from "@/lib/finance/plaid-vault/pending-seal";
 import {
   isVaultSessionEpochCurrent,
+  isVaultUnlockGenerationCurrent,
   snapshotVaultSessionEpoch,
+  snapshotVaultUnlockGeneration,
   subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { toDurationBucket, trackEvent } from "@/lib/observability/client";
@@ -290,6 +297,8 @@ async function warmAgentResources(
   }
   if (priority !== "pkm") {
     void prewarmPrivateGoogleConnectorStatuses(owner.userId, epoch);
+    // Finance asks where the agent runs before it opens. Have that read under way.
+    prewarmKaiPlacement();
   }
   // A successful chat import already invalidates the workspace's history.
   if (priority !== "pkm" && !chat) {
@@ -367,6 +376,7 @@ export class UnlockWarmOrchestrator {
     vaultOwnerToken: string;
   }): void {
     if (shouldSkipReviewerBackgroundWritesForAutomation()) return;
+    if (isDesktopRuntime() && !isDesktopMarketplaceMultiDeviceEnabled()) return;
     if (this.marketplaceKeyBootstrappedByUser.has(params.userId)) return;
     this.marketplaceKeyBootstrappedByUser.add(params.userId);
     void bootstrapCurrentUserMarketplaceRecipientKey({
@@ -564,6 +574,7 @@ export class UnlockWarmOrchestrator {
     routePath?: string;
     firebaseIdToken?: string;
   }, vaultEpoch: number): Promise<UnlockWarmResult> {
+    const unlock = snapshotVaultUnlockGeneration();
     const startedAtMs = nowMs();
     const cache = CacheService.getInstance();
     const warmPriority = resolveWarmPriority(params.routePath);
@@ -861,12 +872,15 @@ export class UnlockWarmOrchestrator {
         const auditData = Array.isArray(data)
           ? data
           : (data?.items ?? data?.history ?? []);
-        cache.set(
-          CACHE_KEYS.CONSENT_AUDIT_LOG(params.userId),
-          auditData,
-          WARM_CACHE_TTL_MS,
-        );
-        result.consentsWarmed = true;
+        // A lock or sign-out during the read must not be followed by its answer.
+        if (isVaultUnlockGenerationCurrent(unlock)) {
+          cache.set(
+            CACHE_KEYS.CONSENT_AUDIT_LOG(params.userId),
+            auditData,
+            WARM_CACHE_TTL_MS,
+          );
+          result.consentsWarmed = true;
+        }
       }
 
       // Warm the exact cache keys the /consents page reads (consent center

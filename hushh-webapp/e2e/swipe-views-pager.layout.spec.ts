@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -138,4 +138,68 @@ test("a notice that opens and closes again leaves the pager filling the page", a
     await page.evaluate(() => window.dispatchEvent(new Event("fixture:open-notice")));
     await expect.poll(box).toEqual({ y: 160, height: 640 });
   }
+});
+
+/** Every screen with tabs along its top bar uses this layout. */
+for (const width of [320, 390, 1280]) {
+  test(`a tab screen swipes from edge to edge and to the bottom, with both gutters between pages, ${width}px`, async ({ page }) => {
+    const height = 844;
+    await open(page, "?inset=page&select=optimistic", width, height);
+    const pane = async (name: string) => (await page.getByTestId(`pane-${name}`).boundingBox())!;
+    const column = Math.max(0, (width - 816) / 2);
+    const gutter = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--page-inline-gutter-standard")));
+    const edge = async () => { const box = (await pager(page).boundingBox())!; return [box.x, box.x + box.width, box.y + box.height]; };
+    await expect.poll(edge).toEqual([column, width - column, height]);
+    expect((await pane("first")).x).toBe(column + gutter);
+    expect(await page.locator("main").evaluate((root) => root.scrollHeight - root.clientHeight)).toBe(0);
+
+    // The space the page keeps for the bars is empty, and it swipes too.
+    await page.mouse.move(width / 2, height - 60);
+    await page.mouse.down();
+    for (let step = 1; step <= 5; step += 1) await page.mouse.move(width / 2 - 20 * step, height - 60);
+    const [first, second] = [await pane("first"), await pane("second")];
+    expect(first.x).toBeLessThan(column + gutter);
+    expect(second.x - (first.x + first.width)).toBeCloseTo(2 * gutter, 0);
+    for (let step = 1; step <= 5; step += 1) await page.mouse.move(width / 2 - 100 - (width / 2 - 104) * step / 5, height - 60);
+    await page.mouse.up();
+    await expect.poll(() => reports(page)).toEqual(["change:second", "commit:second"]);
+    await expect.poll(async () => (await pane("second")).x).toBe(column + gutter);
+  });
+}
+
+test("a pressed tab answers before its page is drawn", async ({ page }) => {
+  await open(page, "?inset=page&slow=300", 390, 844);
+  const tab = page.getByRole("tab", { name: "Second" });
+  const box = (await tab.boundingBox())!;
+  await page.evaluate(() => {
+    const at = () => document.querySelector('[data-testid="pane-second"]')!.getBoundingClientRect().x;
+    const chosen = () => document.querySelectorAll('[role="tab"]')[1]!.getAttribute("aria-selected") === "true";
+    const rest = at();
+    window.addEventListener("pointerdown", () => {
+      const start = performance.now();
+      const seen = { chosen: 0, moved: 0, longest: 0 };
+      let last = start;
+      const frame = () => {
+        const now = performance.now();
+        seen.longest = Math.max(seen.longest, now - last);
+        last = now;
+        if (!seen.chosen && chosen()) seen.chosen = now - start;
+        if (!seen.moved && Math.abs(at() - rest) > 1) seen.moved = now - start;
+        if (now - start < 1500) requestAnimationFrame(frame);
+        else (window as unknown as { __press: typeof seen }).__press = seen;
+      };
+      requestAnimationFrame(frame);
+    }, { capture: true, once: true });
+  });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.up();
+  const press = await (await page.waitForFunction(() => (window as unknown as { __press?: { chosen: number; moved: number; longest: number } }).__press)).jsonValue();
+  test.info().annotations.push({ type: "press", description: JSON.stringify(press) });
+  // The page takes 300 ms. The press never waits for it, and no frame of the slide does.
+  expect(press!.longest).toBeLessThan(100);
+  expect(press!.chosen).toBeGreaterThan(0);
+  expect(press!.chosen).toBeLessThan(100);
+  expect(press!.moved).toBeGreaterThan(0);
+  expect(press!.moved).toBeLessThan(100);
 });

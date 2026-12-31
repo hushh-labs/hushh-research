@@ -14,7 +14,7 @@ export const LOCATION_SUGGESTION_CHIPS: SuggestionChip[] = [
     mode: "send",
     value: "Who can see me right now?",
   },
-  { label: "Stop sharing with…", mode: "prefill", value: "Stop sharing with " },
+  { label: "Stop sharing", mode: "prefill", value: "Stop sharing with " },
   {
     label: "Ask for location",
     mode: "prefill",
@@ -26,7 +26,7 @@ export const LOCATION_SUGGESTION_CHIPS: SuggestionChip[] = [
     value: "Deny the latest location request",
   },
   {
-    label: "Share my location with…",
+    label: "Share my location",
     mode: "prefill",
     value: "Share my location with ",
   },

@@ -172,12 +172,12 @@ export function WinnersLosersCard({
                             loading="eager"
                             className="size-6 rounded-md"
                           />
-                          <span className="min-w-0 flex-1 text-left">
-                            <span className="block truncate font-medium text-foreground">
+                          <span className="min-w-0 flex-[1_1_7rem] text-left">
+                            <span className="block break-words font-medium text-foreground">
                               {position.displaySymbol}
                             </span>
                             {position.name && position.name !== position.displaySymbol ? (
-                              <span className="block truncate text-[11px] text-muted-foreground">
+                              <span className="block break-words text-[11px] text-muted-foreground">
                                 {position.name}
                               </span>
                             ) : null}
@@ -221,9 +221,9 @@ function MoverRow({
   return (
     <button type="button" aria-haspopup="dialog" className={cn(styles.mover, financeStyles.interactiveRow, "relative isolate", className)} onClick={onOpen}>
       <SymbolAvatar symbol={position.displaySymbol} name={position.name} size="md" loading="eager" className="size-8 rounded-lg" />
-      <span className="min-w-0">
-        <span className={cn("block truncate", styles.rowLabel)}>{position.displaySymbol}</span>
-        {position.name && position.name !== position.displaySymbol ? <span className={cn("block truncate", styles.label)}>{position.name}</span> : null}
+      <span className="min-w-0 flex-[1_1_7rem]">
+        <span className={cn("block break-words", styles.rowLabel)}>{position.displaySymbol}</span>
+        {position.name && position.name !== position.displaySymbol ? <span className={cn("block break-words", styles.label)}>{position.name}</span> : null}
       </span>
       <span className={styles.end}>
         <span className={cn("block", styles.rowLabel, styles.number, tone(gain))}>{signedMoney(gain, position.currency || currency)}</span>
@@ -267,10 +267,24 @@ export function BiggestMoversCard({
         </SurfaceCardContent>
       </SurfaceCard>
       <KaiControlSurface open={open} onOpenChange={setOpen} title="Biggest gains and losses" presentation="sheet" surfaceClassName={cn(financeStyles.detail, financeStyles.sheetFrame)}>
-        {gains.length ? <p className={cn(styles.sheetSection, styles.positive)}>Gains</p> : null}
-        {gains.map((position) => <MoverRow key={position.id} position={position} currency={currency} className={styles.sheetRow} onOpen={() => choose(position.id)} />)}
-        {losses.length ? <p className={cn(styles.sheetSection, styles.negative)}>Losses</p> : null}
-        {losses.map((position) => <MoverRow key={position.id} position={position} currency={currency} className={styles.sheetRow} onOpen={() => choose(position.id)} />)}
+        <div className={styles.sheetSections}>
+          {gains.length ? (
+            <section className={styles.sheetGroup} aria-label="Gains">
+              <p className={cn(styles.sheetSection, styles.positive)}>Gains</p>
+              <div className={styles.sheetList}>
+                {gains.map((position) => <MoverRow key={position.id} position={position} currency={currency} className={styles.sheetRow} onOpen={() => choose(position.id)} />)}
+              </div>
+            </section>
+          ) : null}
+          {losses.length ? (
+            <section className={styles.sheetGroup} aria-label="Losses">
+              <p className={cn(styles.sheetSection, styles.negative)}>Losses</p>
+              <div className={styles.sheetList}>
+                {losses.map((position) => <MoverRow key={position.id} position={position} currency={currency} className={styles.sheetRow} onOpen={() => choose(position.id)} />)}
+              </div>
+            </section>
+          ) : null}
+        </div>
       </KaiControlSurface>
     </>
   );

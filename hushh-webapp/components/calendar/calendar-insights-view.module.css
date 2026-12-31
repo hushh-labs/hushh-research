@@ -213,5 +213,5 @@
 }
 .bannerTasks:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .bannerTasks svg { flex: none; opacity: .7; }
-.emptyBox { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border: 1px dashed var(--ins-line); border-radius: 12px; background: var(--ins-card); }
+.emptyBox { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 68px; padding: 16px 14px; border: 1px dashed var(--ins-line); border-radius: 12px; background: var(--ins-card); text-align: center; }
 .loadMoreBtn { display: inline-flex; justify-content: center; width: 100%; min-height: 44px; margin-top: 8px; }

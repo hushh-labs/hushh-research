@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 
 import { buildMailWorkspaceFixture } from "./fixtures/build-mail-workspace";
 import { awaitProductFont } from "./fixtures/product-font";
@@ -15,7 +15,7 @@ test.beforeAll(async () => {
 test.afterAll(() => fixture?.dispose());
 
 for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
-  test(`guest choices, waiting cards and Undo fit and work at ${width}px in ${theme}`, async ({ page }, info) => {
+  test(`guest choices, waiting cards and final replies fit and work at ${width}px in ${theme}`, async ({ page }, info) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.setViewportSize({ width, height: 844 });
@@ -56,15 +56,9 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
 
     const review = page.locator('[data-part="invitations"]');
     await review.getByRole("button", { name: "Apply 2 replies" }).click();
-    const undo = review.getByRole("button", { name: "Undo your reply to Standup" });
-    await expect(undo).toBeVisible();
-    await expect(review.getByText("The organiser gets an update.")).toHaveCount(2);
+    await expect(review.getByText("2 replies confirmed")).toBeVisible();
+    await expect(review.getByRole("button", { name: /^(Undo|Accept|Decline|Apply|Retry)/ })).toHaveCount(0);
     await fits("applied");
-    await undo.click();
-    await expect(review.getByText("Undone. This invitation is waiting for your reply again.")).toBeVisible();
-    await expect(undo).toHaveCount(0);
-    await expect(review.getByRole("button", { name: /^Undo your reply to Partnership/ })).toBeVisible();
-    await fits("undone");
     expect(errors).toEqual([]);
   });
 }

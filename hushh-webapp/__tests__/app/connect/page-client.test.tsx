@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Activity } from "react";
 import {
   act,
   fireEvent,
@@ -687,6 +688,50 @@ describe("P0 connection reconciliation", () => {
     },
   );
 
+  it.each(["same", "changed", "shorter", "failed continuation"] as const)(
+    "retains the verified Connect depth when Activity returns with a %s first page",
+    async (condition) => {
+      let resumed = false;
+      mocks.searchParams = new URLSearchParams();
+      mocks.listConnectionsPage.mockImplementation(async ({ page }) => {
+        if (resumed && page === 2 && condition === "failed continuation") throw new Error("offline");
+        const shorter = resumed && condition === "shorter";
+        const updated = resumed && condition !== "same" && page === 1;
+        return {
+          items: [{
+            connectionId: "row-" + page, userId: "person-" + page,
+            displayName: updated ? "Updated name" : "Friend " + page,
+          }],
+          page, hasMore: !shorter && page < 3, totalCount: shorter ? 1 : 3, audience: "all",
+        };
+      });
+      const page = <ConnectPageClient />;
+      const view = render(<Activity mode="visible">{page}</Activity>);
+      for (const number of [2, 3]) {
+        fireEvent.click(await screen.findByRole("button", { name: "Load more connections" }));
+        await screen.findByText("Friend " + number);
+      }
+      const last = screen.getByText("Friend 3");
+      view.rerender(<Activity mode="hidden">{page}</Activity>);
+      resumed = true;
+      mocks.listConnectionsPage.mockClear();
+      await act(async () => view.rerender(<Activity mode="visible">{page}</Activity>));
+      expect(mocks.listConnectionsPage.mock.calls.map(([options]) => options.page)).toEqual(
+        condition === "changed" ? [1, 2, 3] : condition === "failed continuation" ? [1, 2] : [1],
+      );
+      expect(screen.getByText(condition === "same" ? "Friend 1" : "Updated name")).toBeVisible();
+      if (condition === "same" || condition === "changed") {
+        expect(screen.getByText("Friend 3")).toBe(last);
+        expect(last).toBeVisible();
+      } else {
+        expect(last).not.toBeInTheDocument();
+        if (condition === "failed continuation") {
+          expect(screen.getByRole("button", { name: "Load more connections" })).toBeEnabled();
+        }
+      }
+    },
+  );
+
   it("keeps loaded connection pages when the foreground account check finds no change", async () => {
     mocks.listConnectionsPage.mockImplementation(async ({ page }) => ({
       items: [{
@@ -719,7 +764,7 @@ describe("P0 connection reconciliation", () => {
     const pending = deferred<{ items: ReturnType<typeof person>[]; hasMore: boolean }>();
     mocks.searchDirectory.mockImplementation(() => pending.promise);
     render(<ConnectPageClient />);
-    const loading = await screen.findByRole("status", { name: "Finding people…" });
+    const loading = await screen.findByRole("status", { name: "Finding people" });
     const rows = loading.querySelectorAll("[data-connect-person-row-skeleton] [data-slot='person-row-identity']");
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) expect(row).toHaveClass(...PERSON_ROW_GEOMETRY);
@@ -728,7 +773,52 @@ describe("P0 connection reconciliation", () => {
     await screen.findByText("Visible Person");
     const settled = screen.getByTestId("directory-person-row").querySelector(".grid-cols-\\[30px_minmax\\(0\\,1fr\\)\\]");
     expect(settled).toHaveClass(...PERSON_ROW_GEOMETRY);
-    expect(screen.queryByRole("status", { name: "Finding people…" })).toBeNull();
+    expect(screen.queryByRole("status", { name: "Finding people" })).toBeNull();
+  });
+
+  it.each(["live", "outage", "revoked", "cleared"])("paints the expired roster as a preview until refresh (%s)", async outcome => {
+    mocks.searchParams = new URLSearchParams("view=connections");
+    const key = CACHE_KEYS.CONNECTIONS_FIRST_PAGE("me", "all");
+    const page = {
+      items: [{ connectionId: "c1", userId: "u1", publicPersonRef: "p1", displayName: "Saved Person", photoUrl: null }],
+      page: 1, hasMore: false, totalCount: 1, audience: "all" as const,
+    };
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now - 600_000);
+    try { CacheService.getInstance().set(key, page, 300_000); }
+    finally { clock.mockRestore(); }
+    const { ConnectionsServiceRequestError } = await import("@/lib/services/connections-service");
+    const pending = deferred<TestConnectionPage>();
+    mocks.listConnectionsPage.mockImplementation(async () => {
+      const result = await pending.promise;
+      if (outcome === "revoked" || outcome === "outage") throw new ConnectionsServiceRequestError(outcome === "revoked" ? 403 : 503, "Unavailable");
+      return result;
+    });
+    render(<ConnectPageClient />);
+    expect(screen.getByText("Saved Person")).toBeVisible();
+    expect(screen.queryByLabelText("Loading connections")).toBeNull();
+    const options = screen.getByLabelText("Options for Saved Person");
+    const message = screen.getByLabelText("Message Saved Person");
+    for (const button of [message, options]) {
+      expect(button).toBeDisabled();
+      expect(button).toHaveClass("disabled:opacity-100");
+      expect(button).not.toHaveClass("disabled:opacity-50");
+    }
+    fireEvent.keyDown(options, { key: "Enter" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    if (outcome === "cleared") act(() => CacheService.getInstance().invalidateUser("me"));
+    await act(async () => { pending.resolve(page); });
+    expect(mocks.listConnectionsPage).toHaveBeenCalled();
+    if (outcome === "revoked" || outcome === "cleared") {
+      expect(screen.queryByText("Saved Person")).toBeNull();
+      expect(CacheService.getInstance().peek(key)).toBeNull();
+    } else if (outcome === "live") {
+      expect(screen.getByLabelText("Options for Saved Person")).toBeEnabled();
+      expect(screen.getByLabelText("Message Saved Person")).toBeEnabled();
+    } else {
+      expect(screen.getByLabelText("Options for Saved Person")).toBeDisabled();
+      expect(CacheService.getInstance().peek(key)?.isStale).toBe(true);
+    }
   });
 
   it("loads My connections with placeholders in the person row's own geometry", async () => {
@@ -743,6 +833,70 @@ describe("P0 connection reconciliation", () => {
     expect(group.querySelector(".h-10.w-10")).toBeNull();
   });
 
+  it("shows a restored directory read-only and drops it when access ends", async () => {
+    const key = CACHE_KEYS.CONNECT_DIRECTORY_FIRST_PAGE("me", "all");
+    const page = { items: [person("prior", "Prior Member")], page: 1, hasMore: false };
+    CacheService.getInstance().set(key, page, -1);
+    const { ConnectionsServiceRequestError } = await import("@/lib/services/connections-service");
+    const gate = deferred<void>();
+    mocks.searchDirectory.mockImplementation(async () => {
+      await gate.promise;
+      throw new ConnectionsServiceRequestError(403, "Denied");
+    });
+    render(<ConnectPageClient />);
+    expect(screen.getByText("Prior Member")).toBeVisible();
+    expect(within(screen.getByTestId("directory-person-row")).getByRole("button", { name: "Connect" })).toBeDisabled();
+    await act(async () => { gate.resolve(); });
+    expect(screen.queryByText("Prior Member")).toBeNull();
+    expect(CacheService.getInstance().peek(key)).toBeNull();
+  });
+
+  it("settles received and sent requests apart: an outage keeps its rows, ended access clears them", async () => {
+    const { ConnectionsService, ConnectionsServiceRequestError } = await import("@/lib/services/connections-service");
+    const service = ConnectionsService as unknown as { listIncomingRequests?: ReturnType<typeof vi.fn> };
+    service.listIncomingRequests = vi.fn().mockResolvedValue([
+      { id: "req-in", counterpartUserId: "asker", counterpartDisplayName: "Waiting Asker", direction: "incoming", status: "pending" },
+    ]);
+    const refresh = async () => {
+      const calls = mocks.listRequests.mock.calls.length;
+      await act(async () => { dispatchConnectionGraphChanged("me", { broadcast: false }); });
+      await waitFor(() => expect(mocks.listRequests.mock.calls.length).toBeGreaterThan(calls));
+      await act(async () => {});
+    };
+    try {
+      render(<ConnectPageClient />);
+      await screen.findByText("Waiting Asker");
+      service.listIncomingRequests.mockRejectedValue(new ConnectionsServiceRequestError(503, "Unavailable"));
+      await refresh();
+      expect(screen.getByText("Waiting Asker")).toBeVisible();
+      service.listIncomingRequests.mockRejectedValue(new ConnectionsServiceRequestError(403, "Denied"));
+      mocks.listRequests.mockRejectedValue(new Error("offline"));
+      await refresh();
+      expect(screen.queryByText("Waiting Asker")).toBeNull();
+    } finally { delete service.listIncomingRequests; }
+  });
+
+  it("retries the list first when a search was refused, then finishes the search", async () => {
+    const { ConnectionsServiceRequestError } = await import("@/lib/services/connections-service");
+    const friend = { connectionId: "c1", userId: "u1", displayName: "Found Friend" };
+    const page = { items: [friend], page: 1, hasMore: false, totalCount: 1, audience: "all" };
+    let denied = false;
+    mocks.listConnectionsPage.mockImplementation(async () => {
+      if (denied) throw new ConnectionsServiceRequestError(403, "Denied");
+      return page;
+    });
+    render(<ConnectPageClient />);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
+    await screen.findByText("Found Friend");
+    denied = true;
+    fireEvent.change(screen.getByPlaceholderText("Search your connections"), { target: { value: "found" } });
+    const retry = await screen.findByText("Could not refresh connections");
+    denied = false;
+    fireEvent.click(retry);
+    expect(await screen.findByText("Found Friend")).toBeVisible();
+    await waitFor(() => expect(mocks.listConnectionsPage).toHaveBeenLastCalledWith(expect.objectContaining({ query: "found" })));
+  });
+
   it("keeps directory cards visible during a background graph refresh", async () => {
     const refreshed = deferred<{ items: ReturnType<typeof person>[]; hasMore: boolean }>();
     mocks.searchDirectory.mockResolvedValueOnce({
@@ -754,7 +908,7 @@ describe("P0 connection reconciliation", () => {
     act(() => dispatchConnectionGraphChanged("me"));
     await waitFor(() => expect(mocks.searchDirectory).toHaveBeenCalledTimes(2));
     expect(screen.getByText("Visible Person")).toBeVisible();
-    expect(screen.queryByText("Finding people…")).toBeNull();
+    expect(screen.queryByText("Finding people")).toBeNull();
     await act(async () => {
       refreshed.resolve({ items: [person("next", "Updated Person")], hasMore: false });
     });
@@ -1002,26 +1156,15 @@ describe("Connect — People", () => {
 
 
 
-  it("keeps one search filter selected and updates the field hint", async () => {
+  it("searches by name or mail with no filter chips", async () => {
     render(<ConnectPageClient />);
-    const filters = within(screen.getByRole("group", { name: "Filter people search" }));
+    expect(screen.queryByRole("group", { name: "Filter people search" })).toBeNull();
     const field = screen.getByLabelText("Search people");
-    expect(filters.getByRole("button", { pressed: true })).toHaveTextContent("All");
     expect(field).toHaveAttribute("placeholder", "Search by name or mail");
     fireEvent.change(field, { target: { value: "Avery" } });
-    for (const [label, hint, filter] of [
-      ["Name", "Search by name", { nameOnly: true }],
-      ["Mail", "Search by mail", { mailOnly: true }],
-      ["All", "Search by name or mail", {}],
-    ] as const) {
-      mocks.searchDirectory.mockClear();
-      fireEvent.click(filters.getByRole("button", { name: label }));
-      expect(filters.getByRole("button", { pressed: true })).toHaveTextContent(label);
-      expect(field).toHaveAttribute("placeholder", hint);
-      await waitFor(() => expect(mocks.searchDirectory).toHaveBeenLastCalledWith(
-        expect.objectContaining({ query: "Avery", typedSearch: true, page: 1, ...filter }),
-      ));
-    }
+    await waitFor(() => expect(mocks.searchDirectory).toHaveBeenLastCalledWith(expect.objectContaining({ query: "Avery", typedSearch: true, page: 1 })));
+    expect(mocks.searchDirectory.mock.lastCall![0]).not.toHaveProperty("nameOnly");
+    expect(mocks.searchDirectory.mock.lastCall![0]).not.toHaveProperty("mailOnly");
   });
 
   it("keeps discovery and saved queries independent without searching to send", async () => {
@@ -1142,22 +1285,22 @@ describe("Connect — People", () => {
       "Second Contact", "Asha Contact", "Manual Friend", "Legacy Friend",
     ]);
     const avatar = rows[1].querySelector('[data-avatar-size="compact"]') as HTMLElement;
-    const contactBadge = within(avatar).getByRole("button", { name: "Via contacts" });
+    const contactBadge = within(avatar).getByRole("button", { name: "From contacts" });
     const riaBadge = within(avatar).getByRole("button", { name: "Verified Advisor" });
     const profileButton = within(rows[1]).getByRole("button", { name: "Open Asha Contact's profile" });
     expect(profileButton).not.toContainElement(contactBadge);
     expect(profileButton).not.toContainElement(riaBadge);
-    expect(within(rows[0]).getByRole("button", { name: "Via contacts" })).toBeVisible();
+    expect(within(rows[0]).getByRole("button", { name: "From contacts" })).toBeVisible();
     expect(within(rows[0]).queryByRole("button", { name: "Verified Advisor" })).toBeNull();
     for (const row of rows.slice(2, 4)) {
-      expect(within(row).queryByRole("button", { name: "Via contacts" })).toBeNull();
+      expect(within(row).queryByRole("button", { name: "From contacts" })).toBeNull();
       expect(within(row).queryByRole("button", { name: "Verified Advisor" })).toBeNull();
     }
     expect(within(list).queryByText("Connected")).toBeNull();
 
-    expect(within(rows[1]).queryByText("Via contacts")).toBeNull();
+    expect(within(rows[1]).queryByText("From contacts")).toBeNull();
     fireEvent.click(contactBadge);
-    expect(screen.getByRole("tooltip")).toHaveTextContent("Matched from your contacts.");
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/^From contacts$/);
     fireEvent.blur(contactBadge);
     expect(screen.queryByRole("tooltip")).toBeNull();
 
@@ -1254,7 +1397,9 @@ describe("Connect — People", () => {
     const optionsTrigger = screen.getByRole("button", { name: "Options for Scoped Friend" });
     fireEvent.keyDown(optionsTrigger, { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Remove Scoped Friend from your connections?");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "Remove Scoped Friend from your connections? Information sharing stays active until it expires unless you stop it in Access",
+    );
     expect(mocks.routerPush).not.toHaveBeenCalled();
     expect(mocks.removeConnection).not.toHaveBeenCalled();
   });
@@ -1299,8 +1444,8 @@ describe("Connect — People", () => {
     expect(screen.getByRole("tab", { name: /^Connections$/ })).toBeTruthy();
     const rows = within(screen.getByTestId("connect-my-connections-group")).getAllByTestId("connect-person-row");
     expect(rows).toHaveLength(2);
-    expect(within(rows[0]).queryByRole("button", { name: "Via contacts" })).toBeNull();
-    expect(within(rows[1]).getByRole("button", { name: "Via contacts" })).toBeVisible();
+    expect(within(rows[0]).queryByRole("button", { name: "From contacts" })).toBeNull();
+    expect(within(rows[1]).getByRole("button", { name: "From contacts" })).toBeVisible();
     expect(mocks.listConnectionsPage).toHaveBeenCalledWith(
       expect.objectContaining({ page: 2, limit: 50, audience: "all" }),
     );
@@ -1415,7 +1560,7 @@ describe("Connect — People", () => {
       screen.getByRole("button", { name: "Load more connections" }),
     );
     expect(
-      await screen.findByRole("button", { name: "Loading…" }),
+      await screen.findByRole("button", { name: "Loading" }),
     ).toBeTruthy();
 
     act(() => {
@@ -1849,11 +1994,11 @@ describe("Connect — People", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Load more people" }));
 
-    await waitFor(() => expect(screen.getByText("Loading…")).toBeTruthy(), { timeout: 5_000 });
+    await waitFor(() => expect(screen.getByText("Loading")).toBeTruthy(), { timeout: 5_000 });
     // The page being left stays put until its replacement arrives, so the list
     // never blanks mid-step.
     expect(screen.getByText("Person 0")).toBeTruthy();
-    expect(screen.queryByText("Finding people…")).toBeNull();
+    expect(screen.queryByText("Finding people")).toBeNull();
 
     await act(async () => {
       pageTwo.resolve({
@@ -1866,7 +2011,7 @@ describe("Connect — People", () => {
 
     expect(await screen.findByText("Person 20", {}, { timeout: 5_000 })).toBeTruthy();
     expect(screen.getByText("Person 0")).toBeTruthy();
-    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.queryByText("Loading")).toBeNull();
   }, 15_000);
 
   it("opens the full directory once a name is typed", async () => {
@@ -3251,7 +3396,7 @@ describe("Connect — the phone-width geometry QA reported", () => {
   });
 
   it("spends one word on cancelling a request, and says whose in the label", async () => {
-    // "Cancel request" under a 100px floor sized for "Cancelling…" made the
+    // "Cancel request" under a 100px floor sized for "Cancelling" made the
     // least common row state the widest control on the screen. The visible word
     // is short; the accessible name still carries the whole meaning, and names
     // the person -- which the old fixed label never did.
@@ -3518,6 +3663,40 @@ describe("Connect — inviting someone who is not on One yet", () => {
 });
 
 describe("Connect — Circles", () => {
+  it("does not rebuild the people list when a retained Connect pane hides", async () => {
+    const page = <ConnectPageClient />;
+    const view = render(<Activity mode="visible">{page}</Activity>);
+    await screen.findByTestId("connect-my-connections-group");
+    await act(async () => {});
+    // A page-owned hook, called once per Connect render even when network reads are cached.
+    mocks.periodicTask.mockClear();
+    await act(async () => view.rerender(<Activity mode="hidden">{page}</Activity>));
+    expect(mocks.periodicTask.mock.calls.filter(([key]) =>
+      key === "connect-directory-availability:me",
+    )).toHaveLength(0);
+    view.rerender(<Activity mode="visible">{page}</Activity>);
+    expect(await screen.findByRole("tab", { name: "Circles" })).toBeVisible();
+  });
+
+  it("reconnects a single Circles filter with its draft when the pane returns", async () => {
+    const { VaultContext } = await import("@/lib/vault/vault-context");
+    const { OneLocationService } = await import("@/lib/one-location/service");
+    const list = vi.spyOn(OneLocationService, "listCircleWorkspace").mockResolvedValue({ circles: [] });
+    const vault = { isVaultUnlocked: true, vaultOwnerToken: "fixture-token" } as NonNullable<React.ContextType<typeof VaultContext>>;
+    mocks.searchParams = new URLSearchParams("tab=circles");
+    const page = <VaultContext.Provider value={vault}><ConnectPageClient /></VaultContext.Provider>;
+    try {
+      const view = render(<Activity mode="visible">{page}</Activity>);
+      const filter = await screen.findByPlaceholderText("Search circles");
+      fireEvent.change(filter, { target: { value: "Family" } });
+      view.rerender(<Activity mode="hidden">{page}</Activity>);
+      view.rerender(<Activity mode="visible">{page}</Activity>);
+      expect(await screen.findByPlaceholderText("Search circles")).toHaveValue("Family");
+    } finally {
+      list.mockRestore();
+    }
+  });
+
   it("opens the directory filter as a portalled material popover on web", async () => {
     render(<ConnectPageClient />);
     await waitFor(() => expect(mocks.searchDirectory).toHaveBeenCalled());
@@ -3576,7 +3755,7 @@ describe("Connect — Circles", () => {
     expect(mocks.routerPush).not.toHaveBeenCalled();
   });
 
-  it("keeps the circle filter in the shared tab header with its own query", async () => {
+  it("keeps the circle filter below the sticky tabs with its own query", async () => {
     const { VaultContext } = await import("@/lib/vault/vault-context");
     const { OneLocationService } = await import("@/lib/one-location/service");
     const list = vi.spyOn(OneLocationService, "listCircleWorkspace").mockResolvedValue({ circles: [] });
@@ -3584,13 +3763,13 @@ describe("Connect — Circles", () => {
     mocks.searchParams = new URLSearchParams("tab=circles");
     try {
       render(<VaultContext.Provider value={vault}><ConnectPageClient /></VaultContext.Provider>);
-      const header = within(screen.getByTestId("connect-sticky-header"));
-      const filter = await header.findByRole("searchbox", { name: "Search your and joined circles" });
+      const header = screen.getByTestId("connect-sticky-header");
+      const filter = await screen.findByRole("searchbox", { name: "Search your and joined circles" });
+      expect(header).not.toContainElement(filter);
       fireEvent.change(filter, { target: { value: "Trip" } });
       expect(filter).toHaveValue("Trip");
-      expect(header.getByLabelText("Search people")).toHaveValue("");
-      expect(screen.getByTestId("connect-circles-tab")).not.toContainElement(filter);
-      fireEvent.click(header.getByRole("button", { name: "Clear search" }));
+      expect(screen.getByLabelText("Search people")).toHaveValue("");
+      fireEvent.click(await screen.findByTestId("connect-circle-clear-search"));
       expect(filter).toHaveValue("");
     } finally {
       list.mockRestore();
@@ -3721,7 +3900,7 @@ describe("Connect — Circles", () => {
       expect(current().content.tabs!.options.find(tab => tab.selected)?.label).toBe("Circles");
       expect(current().content.sections[0]?.rows[0]?.label).toBe("Your circles");
       const labels = current().content.sections.flatMap(section => section.rows.map(row => row.label));
-      expect(labels).toContain("Loading…");
+      expect(labels).toContain("Loading");
       expect(labels).not.toContain("No circles yet");
       expect(current().content.secondaryTabs).toBeUndefined();
       expect(current().presentationOwner).toBe(presentationOwner);
@@ -4148,6 +4327,10 @@ describe("My connections before the first page answers", () => {
     expect(screen.getByRole("tab", { name: /^Connections/ })).toHaveAttribute("aria-selected", "true");
     const explore = screen.getByRole("button", { name: "Explore the network" });
     expect(explore.closest('[data-connect-surface="all"]')).not.toBeNull();
+    expect(explore.className).toContain("underline");
+    expect(explore.className).toContain("bg-transparent");
+    expect(explore.className).not.toContain("bg-black/[0.05]");
+    expect(explore.querySelector("svg")).not.toBeNull();
     const preview = vi.fn();
     window.addEventListener("hussh:person-profile-preview", preview, { once: true });
     fireEvent.click(explore);

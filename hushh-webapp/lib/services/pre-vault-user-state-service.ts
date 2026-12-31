@@ -2,7 +2,9 @@
 
 import { Capacitor } from "@capacitor/core";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
-import { apiJson } from "@/lib/services/api-client";
+import { accountResetGeneration, markAccountReset } from "@/lib/services/account-reset-fence";
+import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
+import { apiErrorCode, apiJson } from "@/lib/services/api-client";
 import { AuthService } from "@/lib/services/auth-service";
 import {
   CacheService,
@@ -18,6 +20,13 @@ import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completi
 import { notifyReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
 
 export type VaultStatus = "placeholder" | "active";
+
+/**
+ * Durable declined-prompt marker for the Dashboard "Claim your profile" row.
+ * Stored inside `setup_capability_declined_ids` via `SETUP_DECLINABLE_PROMPT_IDS`
+ * so dismissal syncs across devices without ever counting as a setup step.
+ */
+export const PROFILE_DISCOVERY_DECLINED_ID = "profile-discovery" as const;
 
 /**
  * A resumable setup preference only. It deliberately never contains a Gemini
@@ -109,6 +118,8 @@ export type PreVaultUserState = {
   // "unknown" (older backend, or shadow lookup failed) so callers fall back to
   // their own identity read rather than treating it as unverified.
   phoneVerified: boolean | null;
+  /** The account opened a vault here before. A reset keeps this, not the vault. */
+  phoneMandateExempt?: boolean;
 };
 
 type BootstrapStateResponse = Partial<PreVaultUserState>;
@@ -133,6 +144,7 @@ type PreVaultStateUpdatePayload = {
   onboardingCallbackAttemptId?: string;
   expectedOnboardingJourneyUpdatedAt?: number | null;
   expectedOnboardingCallbackAttemptId?: string;
+  expectedSetupStateUpdatedAt?: number;
 };
 
 const bootstrapInflight = new Map<string, Promise<PreVaultUserState>>();
@@ -289,6 +301,7 @@ function normalizeResponse(
     ),
     onboardingJourneyUpdatedAt: toMillis(payload.onboardingJourneyUpdatedAt),
     phoneVerified: toNullableBool(payload.phoneVerified),
+    phoneMandateExempt: payload.phoneMandateExempt === true,
   };
 }
 
@@ -416,13 +429,15 @@ export class PreVaultUserStateService {
     options?: { force?: boolean; idToken?: string },
   ): Promise<PreVaultUserState> {
     const cacheKey = CACHE_KEYS.PRE_VAULT_BOOTSTRAP(userId);
+    const resetGeneration = accountResetGeneration(userId);
+    const inflightKey = `${cacheKey}:${resetGeneration}`;
     if (!options?.force) {
       const cached =
         CacheService.getInstance().get<PreVaultUserState>(cacheKey);
       if (cached) {
         return cached;
       }
-      const inflight = bootstrapInflight.get(cacheKey);
+      const inflight = bootstrapInflight.get(inflightKey);
       if (inflight) {
         return inflight;
       }
@@ -446,6 +461,10 @@ export class PreVaultUserStateService {
           body: JSON.stringify({ userId }),
         },
       );
+      // Asked before a reset, this describes the erased account. Ask again.
+      if (accountResetGeneration(userId) !== resetGeneration) {
+        return this.bootstrapState(userId, { force: true });
+      }
       const normalized = normalizeResponse(userId, payload);
       syncSetupCompletionHint(normalized);
       maybeHealSetupCompletion(normalized);
@@ -463,16 +482,16 @@ export class PreVaultUserStateService {
     })();
 
     if (!options?.force) {
-      bootstrapInflight.set(cacheKey, request);
+      bootstrapInflight.set(inflightKey, request);
       void request.then(
         () => {
-          if (bootstrapInflight.get(cacheKey) === request) {
-            bootstrapInflight.delete(cacheKey);
+          if (bootstrapInflight.get(inflightKey) === request) {
+            bootstrapInflight.delete(inflightKey);
           }
         },
         () => {
-          if (bootstrapInflight.get(cacheKey) === request) {
-            bootstrapInflight.delete(cacheKey);
+          if (bootstrapInflight.get(inflightKey) === request) {
+            bootstrapInflight.delete(inflightKey);
           }
         },
       );
@@ -486,7 +505,17 @@ export class PreVaultUserStateService {
     updates: PreVaultStateUpdatePayload,
     options?: { idToken?: string },
   ): Promise<PreVaultUserState> {
+    const resetGeneration = accountResetGeneration(userId);
+    const vaultSession = snapshotVaultUnlockGeneration();
+    // Lets the server refuse a device that last read this account before a reset.
+    const seenAt = this.getCachedBootstrapState(userId)?.setupStateUpdatedAt;
+    const assertNotReset = () => {
+      if (accountResetGeneration(userId) !== resetGeneration) {
+        throw new Error("Your account was reset.");
+      }
+    };
     const authorization = await getAuthHeader(options?.idToken);
+    assertNotReset();
     const payload = await apiJson<BootstrapStateResponse>(
       resolvePreVaultPath("pre-vault-state"),
       {
@@ -495,9 +524,44 @@ export class PreVaultUserStateService {
           "Content-Type": "application/json",
           Authorization: authorization,
         },
-        body: JSON.stringify({ userId, ...updates }),
+        body: JSON.stringify({
+          userId,
+          ...updates,
+          ...(seenAt ? { expectedSetupStateUpdatedAt: seenAt } : {}),
+        }),
       },
-    );
+    ).catch((error: unknown) => {
+      // Not when this device already dealt with a reset: what it holds now is newer.
+      if (
+        apiErrorCode(error) === "ACCOUNT_RESET_SINCE_READ" &&
+        accountResetGeneration(userId) === resetGeneration
+      ) {
+        // Another device reset the account. What this one remembers is erased too.
+        // The vault that was open for this write goes first. VaultProvider locks at once,
+        // for this owner only. One opened since is a newer vault and stays open.
+        // Reads already on their way describe the erased account, so they are retired.
+        // The rest clears in the background: a slow store must not hold the caller.
+        if (isVaultUnlockGenerationCurrent(vaultSession)) {
+          window.dispatchEvent(
+            new CustomEvent("vault-lock-requested", {
+              detail: { reason: "Account reset on another device", userId },
+            }),
+          );
+        }
+        markAccountReset(userId);
+        CacheService.getInstance().invalidate(CACHE_KEYS.PRE_VAULT_BOOTSTRAP(userId));
+        OneSetupCompletionHintService.clear(userId);
+        void import("@/lib/services/user-local-state-service")
+          .then(({ UserLocalStateService }) =>
+            UserLocalStateService.clearForUser(userId, { deleteDurableReceipts: true }),
+          )
+          .catch(() => {
+            console.warn("[account-reset] This device still holds data from before the reset");
+          });
+      }
+      throw error;
+    });
+    assertNotReset();
     const normalized = normalizeResponse(userId, payload);
     syncSetupCompletionHint(normalized);
     CacheService.getInstance().set(
@@ -562,6 +626,34 @@ export class PreVaultUserStateService {
     return this.updatePreVaultState(userId, {
       setupCapabilityDeclinedIds: toStringArray([...setupCapabilityDeclinedIds]),
     });
+  }
+
+  /**
+   * Durably record a declined capability or optional prompt id without
+   * overwriting concurrent declines from another surface or device. Reads
+   * fresh durable state first, falls back to the session cache if the forced
+   * read fails, unions the id, and writes the merged set.
+   */
+  static async declineCapability(
+    userId: string,
+    capabilityId: string,
+  ): Promise<PreVaultUserState> {
+    const trimmed = capabilityId.trim();
+    if (!trimmed) {
+      throw new Error("Invalid declined capability id");
+    }
+    let existingDeclined: readonly string[] = [];
+    try {
+      const fresh = await this.bootstrapState(userId, { force: true });
+      existingDeclined = fresh.setupCapabilityDeclinedIds;
+    } catch {
+      const cached = this.getCachedBootstrapState(userId);
+      if (cached) {
+        existingDeclined = cached.setupCapabilityDeclinedIds;
+      }
+    }
+    const merged = toStringArray([...existingDeclined, trimmed]);
+    return this.syncDeclinedCapabilities(userId, merged);
   }
 
   /**

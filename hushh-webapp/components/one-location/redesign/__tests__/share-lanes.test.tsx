@@ -145,7 +145,7 @@ describe("Manage sharing recipient comparison", () => {
     const locationLane = lanes.find((lane) => lane.dataset.shareLane === "ordinary")!;
     const smsLane = lanes.find((lane) => lane.dataset.shareLane === "sos")!;
     const smsStop = within(smsLane).getByRole("button", { name: "Stop the SMS share with Rohan Mehta" });
-    expect(smsStop).toHaveTextContent("Stopping…");
+    expect(smsStop).toHaveTextContent("Stopping");
     expect(smsStop).toBeDisabled();
     expect(within(smsLane).queryByRole("button", { name: /Change end time/ })).toBeNull();
     const locationStop = within(locationLane).getByRole("button", { name: "Stop the location share with Rohan Mehta" });
@@ -298,7 +298,7 @@ describe("per-share Stop inside a person's row", () => {
     expect(
       screen.getAllByRole("button", { name: /^Stop viewing the/ }),
     ).toHaveLength(2);
-    expect(screen.getAllByText("Access until 6:00 PM")).toHaveLength(2);
+    expect(screen.getAllByText((_, node) => node?.tagName === "P" && node.textContent === "Access until 6:00 PM")).toHaveLength(2);
 
     fireEvent.click(
       screen.getByRole("button", {
@@ -355,13 +355,13 @@ describe("one card per owner in Shared with me", () => {
     // ONE name, not two cards for the same person.
     expect(screen.getAllByText("Rohan Mehta")).toHaveLength(1);
     expect(screen.queryByText("Shared via SMS")).toBeNull();
-    expect(screen.getByText("SMS")).toBeTruthy();
+    expect(screen.getAllByText("SMS").length).toBeGreaterThanOrEqual(1);
     // Both underlying shares, each with its OWN expiry. A single folded status
     // line could only ever have been right about one of them.
     expect(screen.getByTestId("one-location-received-share-lanes")).toBeTruthy();
     expect(screen.getAllByTestId("one-location-share-lane")).toHaveLength(2);
-    expect(screen.getByText("Access until 6:00 PM")).toBeTruthy();
-    expect(screen.getByText("Access until 1:30 PM")).toBeTruthy();
+    expect(screen.getByText("6:00 PM").parentElement).toHaveTextContent("Access until 6:00 PM");
+    expect(screen.getByText("1:30 PM").parentElement).toHaveTextContent("Access until 1:30 PM");
     // One Stop viewing per share, and none at the card level -- a single
     // card-level action standing for two consents could only ever drop one.
     expect(

@@ -34,6 +34,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   publishValidatedAuthSessionPrincipal(null);
 });
 
@@ -281,8 +282,19 @@ describe("a draft the owner sends by typing", { timeout: 30000 }, () => {
     // Rows above take their real height, so the browser moves the list up a little. Nobody touched it.
     for (const top of [1_000, 960]) { chat.scrollTop = top; fireEvent.scroll(chat); }
     scrolled.mockClear();
+    let deliver: (() => void) | undefined;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly notify: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target === chat) deliver = () => this.notify([], this);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
     answer();
     expect(await screen.findByTestId("one-email-draft-message")).toBeInTheDocument();
+    await waitFor(() => expect(deliver).toBeDefined());
+    act(() => deliver?.());
     await waitFor(() => expect(scrolled).toHaveBeenCalled());
   });
 

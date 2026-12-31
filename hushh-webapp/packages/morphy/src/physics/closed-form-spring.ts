@@ -265,7 +265,8 @@ export function springLinearEasing(
 
 export type CompositorSpringTrack = {
   element: HTMLElement;
-  property: "transform" | "opacity";
+  /** `borderRadius` only corrects the corners of a surface this spring scales. */
+  property: "transform" | "opacity" | "borderRadius";
   format: (value: number, velocity: number) => string;
 };
 
@@ -293,7 +294,7 @@ export function runCompositorSpring(params: {
 }): SpringDriverHandle {
   const { tracks, from, to, options, onUpdate, onComplete } = params;
   const writeAll = (value: number, velocity: number) => {
-    for (const track of tracks) track.element.style.setProperty(track.property, track.format(value, velocity));
+    for (const track of tracks) track.element.style[track.property] = track.format(value, velocity);
   };
 
   if (tracks.length === 0 || prefersReducedMotion()) {

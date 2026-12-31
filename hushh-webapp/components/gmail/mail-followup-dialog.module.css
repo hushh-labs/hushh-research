@@ -16,10 +16,8 @@
   line-height: 20px;
 }
 .mailbox span {
-  overflow: hidden;
   min-width: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 .heading {
   margin: 0;
@@ -320,12 +318,10 @@
   flex: 1;
 }
 .file strong {
-  overflow: hidden;
   font-size: var(--one-type-heading-size);
   line-height: 21px;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 .file small {
   color: var(--app-secondary-label);

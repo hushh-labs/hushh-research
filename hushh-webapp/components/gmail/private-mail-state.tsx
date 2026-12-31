@@ -27,7 +27,7 @@ export function PrivateMailState({
 }) {
   const showAll = onShowAll && { label: "Show all mailboxes", run: onShowAll };
   const copy = {
-    checking: { text: "Checking your mailboxes…", action: null },
+    checking: { text: "Checking your mailboxes", action: null },
     failed: { text: "Couldn’t check your mailboxes. Check the connection to your private agent.", action: { label: "Try again", run: onRetry } },
     upgrade: { text: `${email ? `Reconnect ${email}` : "Reconnect Gmail"} to move your mailbox onto your private agent.`, action: { label: "Reconnect", run: onReconnect } },
     expired: { text: `${email ? `Mail access for ${email}` : "Mail access"} has expired. Reconnect to see its mail.`, action: { label: "Reconnect", run: onReconnect } },

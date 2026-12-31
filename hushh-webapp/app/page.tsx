@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
@@ -11,7 +11,7 @@ import { useAuth } from "@/lib/firebase/auth-context";
 import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import { OnboardingLocalService } from "@/lib/services/onboarding-local-service";
 import { IntroStep } from "@/components/onboarding/IntroStep";
-import { INVITE_TO_ONE_PATH, ROUTES } from "@/lib/navigation/routes";
+import { INVITE_TO_ONE_PATH, normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { buildLoginHrefWithAttribution } from "@/lib/referral/attribution-handoff";
 import { PostAuthRouteService } from "@/lib/services/post-auth-route-service";
 import { AuthService } from "@/lib/services/auth-service";
@@ -22,6 +22,7 @@ import { ProtectedChatEntry } from "@/components/onboarding/protected-chat-entry
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { SandboxCutoverStatusPill } from "@/components/connections/hussh-pods-cloud-card";
 import { useVault } from "@/lib/vault/vault-context";
+import { isDurableAgentConversationId } from "@/lib/agent/agent-chat-turn-watch";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -29,13 +30,22 @@ const useIsomorphicLayoutEffect =
 function HomeContent() {
   const router = useRouter();
   const { replace } = router;
+  // The packaged app answers a document load at any address with this page, so
+  // it can be running at /login/ (for example after a reload on that screen).
+  const isServedAtLogin = normalizeStaticExportPathname(usePathname() || "/") === ROUTES.LOGIN;
   const searchParams = useSearchParams();
   const redirectPath = searchParams.get("redirect") || "";
+  const requestedConversation = (searchParams.get("conversation") || "").trim();
+  const conversationReturnTo = isDurableAgentConversationId(requestedConversation)
+    ? `${ROUTES.HOME}?${new URLSearchParams({ conversation: requestedConversation }).toString()}`
+    : "";
   const inviteMarkers = searchParams.getAll("invite");
   const isOneInvitation =
     inviteMarkers.length === 1 && inviteMarkers[0] === "one" && !redirectPath;
   const loginReturnTo =
-    redirectPath || (isOneInvitation ? INVITE_TO_ONE_PATH : searchParams.get("return_to") ?? "");
+    redirectPath ||
+    conversationReturnTo ||
+    (isOneInvitation ? INVITE_TO_ONE_PATH : searchParams.get("return_to") ?? "");
   const loginUrl = loginReturnTo
     ? `${ROUTES.LOGIN}?redirect=${encodeURIComponent(loginReturnTo)}`
     : ROUTES.LOGIN;
@@ -89,9 +99,10 @@ function HomeContent() {
   // while that read settles. VaultLockGuard still blocks all protected
   // children until the owner unlocks the vault, and background redirects or
   // admission errors still take over fail-closed. Explicit deep links keep
-  // the blocking route-resolution behavior.
+  // the blocking route-resolution behavior, and so does Chat while this page is
+  // still at /login/, where the shell has no bottom bar to give it.
   const canRenderAuthenticatedChatImmediately = Boolean(
-    user && isVaultUnlocked && !hasExplicitRedirect,
+    user && isVaultUnlocked && !hasExplicitRedirect && !isServedAtLogin,
   );
   const canRenderVaultUnlockImmediately = Boolean(
     user &&
@@ -157,6 +168,9 @@ function HomeContent() {
       if (cancelled || activeResolutionRef.current !== resolutionKey) return;
       settled = true;
       if (nextPath === ROUTES.HOME) {
+        // Admission only means "already home" at the root address. Left at
+        // /login/, the shell keeps sign-in chrome and never shows the bottom bar.
+        if (isServedAtLogin) replace(ROUTES.HOME);
         setAuthenticatedRootReady(true);
         return;
       }
@@ -177,6 +191,7 @@ function HomeContent() {
       }
     };
   }, [
+    isServedAtLogin,
     loading,
     phoneNumber,
     redirectPath,
@@ -191,7 +206,7 @@ function HomeContent() {
       return (
         <HushhLoader
           stage="session"
-          label={isReturningUser ? "Opening One…" : "Preparing welcome…"}
+          label={isReturningUser ? "Opening One" : "Preparing welcome"}
         />
       );
     }
@@ -225,9 +240,9 @@ function HomeContent() {
     }
     if (!authenticatedRootReady && !canRenderAuthenticatedRootImmediately) {
       return isVaultUnlocked ? (
-        <HushhLoader stage="workspace" label="Opening chat…" />
+        <HushhLoader stage="workspace" label="Opening chat" />
       ) : (
-        <HushhLoader stage="vault" label="Checking vault…" />
+        <HushhLoader stage="vault" label="Checking vault" />
       );
     }
     return (
@@ -244,7 +259,7 @@ function HomeContent() {
               <SandboxCutoverStatusPill />
               <Suspense
                 fallback={
-                  <HushhLoader stage="workspace" label="Loading chat…" />
+                  <HushhLoader stage="workspace" label="Loading chat" />
                 }
               >
                 <AgentChatWorkspace />

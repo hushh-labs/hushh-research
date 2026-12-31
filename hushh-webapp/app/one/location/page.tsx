@@ -254,7 +254,7 @@ import {
 } from "@/lib/one-location/share-countdown";
 import { summarizeShareAudience, summarizeShareEndTimes } from "@/lib/one-location/grant-lanes";
 import { driveEtaText } from "@/app/one/location/drive-eta";
-import { publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
+import { formatCircleInviteDisplayUrl, formatPublicInviteDisplayUrl, publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
 import {
   LOCATION_BLOCK_MESSAGE,
   LOCATION_COPY,
@@ -336,6 +336,7 @@ import { circleMemberCountLabel } from "@/lib/one-location/circle-member-count";
 import { ROUTES } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { resolveOnboardingMapPoint, resolveOwnedOnboardingPlace } from "@/lib/one-location/onboarding-map-point";
+import { hasSeenLocationIntro, locationFirstRunGuideKey, locationIntroSeenKey } from "@/lib/one-location/onboarding-storage";
 import { useLocationOnboardingProgress } from "@/lib/one-location/use-onboarding-progress";
 // One rule, one place: Connect owns the Circle screens now and needs the
 // same judgement about what an API failure may say to a person.
@@ -427,6 +428,7 @@ import type {
 import { filterPeopleByQuery } from "@/lib/one-location/people-search";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { useOneLocationMapPreferences } from "@/lib/one-location/use-one-location-map-preferences";
+import { useVaultUnlockGeneration } from "@/lib/one-location/use-vault-unlock-generation";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { subscribeToConnectionGraphChanges } from "@/lib/connections/connection-graph-events";
 import {
@@ -1289,7 +1291,7 @@ const CIRCLE_INVITE_MAX_DURATION_HOURS = 24;
  * post 24 — and the backend accepts it (`le=24`). The UI cap was the only
  * thing enforcing this, and it was not enforcing it.
  */
-const PUBLIC_INVITE_MAX_DURATION_HOURS = 3;
+const PUBLIC_INVITE_MAX_DURATION_HOURS = 2;
 
 function publicInviteDurationHours(value: string): number {
   return inviteDurationHours(value, PUBLIC_INVITE_MAX_DURATION_HOURS);
@@ -1423,13 +1425,6 @@ function publicSubmissionLabel(
   submission: OneLocationPublicInviteSubmission,
 ): string {
   return safePersonLabel(submission.visitorDisplayName, "Public request");
-}
-
-function publicInviteUrlPreview(value: string): string {
-  const url = value.trim();
-  if (!url) return "";
-  const maxLength = 52;
-  return url.length > maxLength ? `${url.slice(0, maxLength)}...` : url;
 }
 
 function statusVariant(
@@ -1871,8 +1866,6 @@ const ONE_LOCATION_FIRST_RUN_STEPS: {
   },
 ];
 
-const ONE_LOCATION_FIRST_RUN_GUIDE_KEY = "one_location_first_run_guide_v1";
-
 // One-time, friendly "how it works" card for first-time customers. It explains
 // the whole flow in three plain steps so a brand-new user is never confused
 // about what to do first. It is dismissible and the choice persists per user,
@@ -2300,29 +2293,38 @@ export function OneLocationAgentPageContent({
     actionLabel: "Find contacts",
   });
   const { isVaultUnlocked, vaultOwnerToken, vaultKey } = useVault();
+  const vaultUnlockGeneration = useVaultUnlockGeneration();
   const savedPlacesRevision = usePkmDomainChangeRevision(auth.userId, LOCATION_PKM_DOMAIN);
-  const savedPlacesVaultSession = useMemo(() => (
-    auth.userId && isVaultUnlocked && vaultKey && vaultOwnerToken
-      ? { userId: auth.userId, vaultKey, vaultOwnerToken }
+  const savedPlacesDisplaySession = useMemo(() => (
+    auth.userId && isVaultUnlocked && vaultKey
+      ? { userId: auth.userId, vaultKey, unlockGeneration: vaultUnlockGeneration }
       : null
-  ), [auth.userId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
+  ), [auth.userId, isVaultUnlocked, vaultKey, vaultUnlockGeneration]);
+  const savedPlacesVaultSession = useMemo(() => (
+    savedPlacesDisplaySession && vaultOwnerToken
+      ? { userId: savedPlacesDisplaySession.userId, vaultKey: savedPlacesDisplaySession.vaultKey, vaultOwnerToken }
+      : null
+  ), [savedPlacesDisplaySession, vaultOwnerToken]);
   const [savedPlacesAvailability, setSavedPlacesAvailability] = useState<{
-    session: NonNullable<typeof savedPlacesVaultSession>;
+    session: NonNullable<typeof savedPlacesDisplaySession>;
     revision: number;
     empty: boolean;
     places: SavedLocation[];
   } | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
     setSavedPlacesAvailability(null);
-    if (!savedPlacesVaultSession) return;
+  }, [savedPlacesDisplaySession, savedPlacesRevision]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!savedPlacesDisplaySession || !savedPlacesVaultSession) return;
     // The optional reminder appears only after this owner's encrypted places
     // have been read. Unknown, locked, failed and superseded reads stay hidden.
     void loadSavedLocations(savedPlacesVaultSession)
       .then((places) => {
         if (!cancelled) setSavedPlacesAvailability({
-          session: savedPlacesVaultSession,
+          session: savedPlacesDisplaySession,
           revision: savedPlacesRevision,
           empty: places.length === 0,
           places,
@@ -2330,7 +2332,7 @@ export function OneLocationAgentPageContent({
       })
       .catch(() => { /* A failed read never establishes that there are no places. */ });
     return () => { cancelled = true; };
-  }, [savedPlacesVaultSession, savedPlacesRevision]);
+  }, [savedPlacesDisplaySession, savedPlacesVaultSession, savedPlacesRevision]);
   const pendingCircleInviteToken = useMemo(
     () => String(searchParams.get("circleInviteToken") || "").trim(),
     [searchParams],
@@ -2997,11 +2999,11 @@ export function OneLocationAgentPageContent({
     setSavedLocationSessionUserId(auth.userId);
   }, [auth.userId, savedLocationSessionUserId]);
   useEffect(() => {
-    if (!vaultOwnerToken && mode !== "setup") {
+    if (!isVaultUnlocked && mode !== "setup") {
       clearLocationWorkspaceMemory(auth.userId);
       setLocationWorkspace(readLocationWorkspaceMemory(auth.userId));
     }
-  }, [auth.userId, mode, vaultOwnerToken]);
+  }, [auth.userId, isVaultUnlocked, mode]);
   const updateLocationWorkspace = useCallback(
     (
       updater: (current: LocationWorkspaceMemory) => LocationWorkspaceMemory,
@@ -3393,11 +3395,12 @@ export function OneLocationAgentPageContent({
   }, [auth.userId, setSelectedRecipientIds, setSelectedShareCircleSelections, vaultOwnerToken]);
 
   useEffect(() => {
-    if (!vaultOwnerToken) {
+    if (!isVaultUnlocked) {
       setRecipientPageRows(null);
       setPagedRecipientsByUserId(new Map());
       return;
     }
+    if (!vaultOwnerToken) return;
     const timer = window.setTimeout(
       () => void loadRecipientPage({ page: 1, query: recipientSearch }),
       250,
@@ -3408,6 +3411,7 @@ export function OneLocationAgentPageContent({
     };
   }, [
     connectionGraphRevision,
+    isVaultUnlocked,
     recipientDirectoryRevision,
     loadRecipientPage,
     recipientSearch,
@@ -3415,10 +3419,11 @@ export function OneLocationAgentPageContent({
   ]);
 
   useEffect(() => {
-    if (!vaultOwnerToken) {
+    if (!isVaultUnlocked) {
       setShareRecipientPageRows(null);
       return;
     }
+    if (!vaultOwnerToken) return;
     const requestId = ++shareRecipientPageRequestRef.current;
     const timer = window.setTimeout(() => {
       void OneLocationService.listRecipientsPage({
@@ -3439,7 +3444,7 @@ export function OneLocationAgentPageContent({
       window.clearTimeout(timer);
       shareRecipientPageRequestRef.current += 1;
     };
-  }, [commitRecipientSnapshots, connectionGraphRevision, recipientAuthoritySignature, recipientDirectoryRevision, shareRecipientSearch, vaultOwnerToken]);
+  }, [commitRecipientSnapshots, connectionGraphRevision, isVaultUnlocked, recipientAuthoritySignature, recipientDirectoryRevision, shareRecipientSearch, vaultOwnerToken]);
   const autoApprovePreference = useMemo(
     () =>
       state?.autoApprovePreference ?? {
@@ -3621,6 +3626,7 @@ export function OneLocationAgentPageContent({
   } = useOneLocationMapPreferences({
     userId: auth.userId,
     vaultOwnerToken,
+    isVaultUnlocked,
   });
   const [mapPresenceEnabled, setMapPresenceEnabled] = useState<boolean | null>(null);
   useEffect(() => {
@@ -5125,7 +5131,7 @@ export function OneLocationAgentPageContent({
     // Setup is the deliberate pre-vault journey. It may collect device
     // readiness but must not enter the encrypted Location workspace or ask
     // the person to create/unlock a vault before master Finish setup.
-    if (!vaultOwnerToken && mode !== "setup") {
+    if (!isVaultUnlocked && mode !== "setup") {
       setLocationOnboardingGate("checking");
       return;
     }
@@ -5135,15 +5141,10 @@ export function OneLocationAgentPageContent({
       return;
     }
 
-    if (loadError) {
-      setLocationOnboardingGate("hidden");
-      return;
-    }
-
     // Somebody arriving ON a specific screen is not a first run.
     //
-    // This takeover is decided by auth, the vault, `mode`, `loadError` and one
-    // localStorage flag -- and reads no query parameter at all, so every deep
+    // This takeover is decided by auth, the vault, `mode` and one localStorage
+    // flag -- and reads no query parameter at all, so every deep
     // link into Location put "Share your location easily with anyone" in front
     // of the screen it named. Circles moved to Connect (#5458) partly because
     // of that, and the handoff that remains -- sharing your live location with
@@ -5163,18 +5164,11 @@ export function OneLocationAgentPageContent({
       return;
     }
 
-    const introSeen =
-      typeof window !== "undefined" &&
-      (window.localStorage.getItem(
-        `one_location_onboarding_v2:${auth.userId}`,
-      ) === "1" ||
-        window.localStorage.getItem(
-          `one_location_onboarding_v1:${auth.userId}`,
-        ) === "1");
-
     // The whole takeover is first-run only. Returning users manage Location
-    // and notification readiness from the normal Location surface.
-    if (introSeen) {
+    // and notification readiness from the normal Location surface. A failed
+    // load is not a first run already taken: the introduction reads nothing
+    // from the server, and the workspace shows the failure when it closes.
+    if (hasSeenLocationIntro(auth.userId)) {
       setLocationOnboardingGate("hidden");
       return;
     }
@@ -5185,11 +5179,10 @@ export function OneLocationAgentPageContent({
   }, [
     auth.loading,
     auth.userId,
-    loadError,
+    isVaultUnlocked,
     locationOnboardingGate,
     mode,
     searchParams,
-    vaultOwnerToken,
   ]);
 
   useEffect(() => {
@@ -7086,9 +7079,7 @@ export function OneLocationAgentPageContent({
                   [grant.id]: { message: waiting, tone: "waiting" },
                 };
           });
-          if (!silent) toast.message(awaitingFirstPublishMessage(), {
-            classNames: { title: "!line-clamp-1" },
-          });
+          if (!silent) toast.message(awaitingFirstPublishMessage());
           return "awaiting";
         }
         if (result.envelopeId) {
@@ -7179,9 +7170,7 @@ export function OneLocationAgentPageContent({
           // Only nudge with a gentle (non-error) toast on an explicit tap, and
           // never on the background poll, so the page stays quiet while waiting.
           if (!silent) {
-            toast.message(waitingMessage, {
-              classNames: { title: "!line-clamp-1" },
-            });
+            toast.message(waitingMessage);
           }
           return "awaiting";
         }
@@ -8928,10 +8917,6 @@ export function OneLocationAgentPageContent({
       const toastOutcome = describeContactSyncToast(result);
       const outcomeOptions = {
         description: toastOutcome.description,
-        classNames: {
-          title: "line-clamp-1",
-          description: "line-clamp-1",
-        },
         ...(outcome.remedy === "pick_more"
           ? {
               action: {
@@ -9966,7 +9951,7 @@ export function OneLocationAgentPageContent({
     ): Promise<OneLocationCircleInviteCode> => {
       if (!vaultOwnerToken)
         throw new Error(vaultUnlockPrompt("before inviting people."));
-      setBusy("namedCircle");
+      if (rotate) setBusy("namedCircle");
       try {
         const inviteCode = await OneLocationService.createNamedCircleInviteCode(
           {
@@ -9981,7 +9966,7 @@ export function OneLocationAgentPageContent({
           oneLocationErrorMessage(error, "Could not create an invite code."),
         );
       } finally {
-        setBusy(null);
+        if (rotate) setBusy(null);
       }
     },
     [vaultOwnerToken],
@@ -14719,7 +14704,7 @@ export function OneLocationAgentPageContent({
     if (typeof window !== "undefined" && auth.userId) {
       try {
         window.localStorage.setItem(
-          `one_location_onboarding_v2:${auth.userId}`,
+          locationIntroSeenKey(auth.userId),
           "1",
         );
       } catch {
@@ -14772,7 +14757,7 @@ export function OneLocationAgentPageContent({
     if (typeof window !== "undefined" && auth.userId) {
       try {
         window.localStorage.setItem(
-          `${ONE_LOCATION_FIRST_RUN_GUIDE_KEY}:${auth.userId}`,
+          locationFirstRunGuideKey(auth.userId),
           "1",
         );
       } catch {
@@ -14792,7 +14777,7 @@ export function OneLocationAgentPageContent({
       try {
         alreadyDismissed =
           window.localStorage.getItem(
-            `${ONE_LOCATION_FIRST_RUN_GUIDE_KEY}:${auth.userId}`,
+            locationFirstRunGuideKey(auth.userId),
           ) === "1";
       } catch {
         alreadyDismissed = false;
@@ -15411,8 +15396,7 @@ export function OneLocationAgentPageContent({
 
   const showLocationOnboarding =
     locationOnboardingGate === "show" &&
-    (mode === "setup" || !loadError) &&
-    Boolean(auth.userId && (mode === "setup" || vaultOwnerToken));
+    Boolean(auth.userId && (mode === "setup" || isVaultUnlocked));
 
   if (showLocationOnboarding) {
     // Render the full-screen onboarding takeover through a portal to
@@ -15458,7 +15442,10 @@ export function OneLocationAgentPageContent({
             onOpenLocationSettings: !isWeb() ? handleOpenLocationSettings : undefined,
             saving: onboardingPlace?.saving ?? false,
             mapInitial: onboardingPlace?.point ?? null,
-            existingLocations: savedPlacesAvailability?.places ?? [],
+            existingLocations:
+              savedPlacesAvailability?.session === savedPlacesDisplaySession
+                ? savedPlacesAvailability.places
+                : [],
             onSearchPlaces: vaultOwnerToken ? searchBannerSavedPlaces : undefined,
             onSelectPlace: vaultOwnerToken ? selectBannerSavedPlace : undefined,
             reverseGeocode: vaultOwnerToken ? reverseGeocodeForSavedLocation : undefined,
@@ -15526,8 +15513,8 @@ export function OneLocationAgentPageContent({
     userId: auth.userId ?? null,
     canShare,
     savedPlacesBanner: {
-      visible: Boolean(savedPlacesVaultSession &&
-        savedPlacesAvailability?.session === savedPlacesVaultSession &&
+      visible: Boolean(savedPlacesDisplaySession &&
+        savedPlacesAvailability?.session === savedPlacesDisplaySession &&
         savedPlacesAvailability.revision === savedPlacesRevision &&
         savedPlacesAvailability.empty &&
         placesBannerEntry.key === placesBannerKey && !placesBannerEntry.dismissed),
@@ -15725,7 +15712,9 @@ export function OneLocationAgentPageContent({
     onLoadNamedCircleOverview: handleLoadNamedCircleOverview,
     onLoadNamedCircleMembersPage: handleLoadNamedCircleMembersPage,
     onCreateNamedCircle: handleCreateNamedCircle,
-    circleSessionScope: vaultOwnerToken,
+    circleSessionScope: isVaultUnlocked
+      ? `unlock:${vaultUnlockGeneration}`
+      : null,
     onRenameNamedCircle: handleRenameNamedCircle,
     onResolveNamedCircleCode: handleResolveNamedCircleCode,
     onJoinNamedCircle: handleJoinNamedCircle,
@@ -15944,7 +15933,7 @@ export function OneLocationAgentPageContent({
                   onEnded={handleLiveShareEnded}
                 />
               ) : null}
-              <HushhLoader variant="page" label="Loading location..." />
+              <HushhLoader variant="page" label="Loading location" />
             </>
           ) : (
             <LocationRedesignHub vm={locationHubVm} nativeFrame={locationNativeFrame} />
@@ -16254,7 +16243,7 @@ export function OneLocationAgentPageContent({
                         setRecipientSearch(event.target.value)
                       }
                       className="h-10 w-full rounded-[14px] border border-black/[0.04] bg-white pl-10 pr-4 text-[15px] text-[#1c1c1e] shadow-sm outline-none transition-shadow placeholder:text-[#8e8e93] focus:ring-2 focus:ring-inset focus:ring-[color:var(--app-accent-ring)] dark:border-white/[0.08] dark:bg-white/[0.07] dark:text-white"
-                      placeholder="Search One Network..."
+                      placeholder="Search One Network"
                       type="text"
                     />
                   </div>
@@ -16325,7 +16314,7 @@ export function OneLocationAgentPageContent({
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                                  <span className="min-w-0 max-w-full truncate text-[16px] font-semibold tracking-tight text-[#1c1c1e] dark:text-white">
+                                  <span className="min-w-0 max-w-full break-words text-[16px] font-semibold tracking-tight text-[#1c1c1e] dark:text-white">
                                     {recipientLabel(recipient)}
                                   </span>
                                   <span className="rounded-md bg-[color:var(--app-accent-surface)] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[color:var(--app-accent)] dark:bg-[color:var(--app-accent-surface)] dark:text-[color:var(--app-accent-deep)]">
@@ -16492,7 +16481,7 @@ export function OneLocationAgentPageContent({
                                 }
                                 className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-full bg-[color:var(--app-accent-surface)] px-3 text-[12px] font-semibold text-[color:var(--app-accent-deep)] transition-colors hover:bg-[color:var(--app-accent-surface-strong)] hover:text-[#1c1c1e] dark:bg-[color:var(--app-accent-surface)] dark:text-[color:var(--app-accent-bright)] dark:hover:bg-[color:var(--app-accent-surface-strong)] dark:hover:text-white"
                               >
-                                <span className="min-w-0 truncate">
+                                <span className="min-w-0 break-words">
                                   {recipientLabel(recipient)}
                                 </span>
                                 <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -16613,7 +16602,7 @@ export function OneLocationAgentPageContent({
                                 }
                                 className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-full bg-[color:var(--app-accent-surface)] px-3 text-[12px] font-semibold text-[color:var(--app-accent-deep)] transition-colors hover:bg-[color:var(--app-accent-surface-strong)] hover:text-[#1c1c1e] dark:bg-[color:var(--app-accent-surface)] dark:text-[color:var(--app-accent-bright)] dark:hover:bg-[color:var(--app-accent-surface-strong)] dark:hover:text-white"
                               >
-                                <span className="min-w-0 truncate">
+                                <span className="min-w-0 break-words">
                                   {recipientLabel(recipient)}
                                 </span>
                                 <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -16880,9 +16869,9 @@ export function OneLocationAgentPageContent({
                         <span
                           title={circleInviteUrl}
                           aria-label={`Invite to One link ${circleInviteUrl}`}
-                          className="block truncate text-[13px] font-medium text-[#1c1c1e] dark:text-white"
+                          className="block break-words text-[13px] font-medium text-[#1c1c1e] dark:text-white"
                         >
-                          {publicInviteUrlPreview(circleInviteUrl)}
+                          {formatCircleInviteDisplayUrl(circleInviteUrl)}
                         </span>
                       ) : (
                         <span
@@ -16989,9 +16978,9 @@ export function OneLocationAgentPageContent({
                         <span
                           title={publicInviteUrl}
                           aria-label={`Public location link ${publicInviteUrl}`}
-                          className="block truncate text-[13px] font-medium text-[#1c1c1e] dark:text-white"
+                          className="block break-words text-[13px] font-medium text-[#1c1c1e] dark:text-white"
                         >
-                          {publicInviteUrlPreview(publicInviteUrl)}
+                          {formatPublicInviteDisplayUrl(publicInviteUrl)}
                         </span>
                       ) : (
                         <span

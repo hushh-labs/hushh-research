@@ -1,0 +1,77 @@
+{
+  "note": "Made-up test facts for the two person information exchange. Nothing here describes a real person, firm, account or matter.",
+  "memories": {
+    "investor": {
+      "facts": [
+        {
+          "ref": "psr_investor_goal",
+          "scope": "attr.financial.goals",
+          "label": "Investment goal",
+          "value": {
+            "financial": {
+              "goals": "TEST FACT: retire at 60 with a balanced portfolio"
+            }
+          }
+        },
+        {
+          "ref": "psr_investor_travel",
+          "scope": "attr.travel.preferences",
+          "label": "Travel preferences",
+          "value": {
+            "travel": {
+              "preferences": "TEST FACT: prefers morning trains to client meetings"
+            }
+          }
+        }
+      ]
+    },
+    "lawyer": {
+      "facts": [
+        {
+          "ref": "psr_lawyer_practice",
+          "scope": "attr.professional.practice_area",
+          "label": "Practice area",
+          "value": {
+            "professional": {
+              "practice_area": "TEST FACT: estate planning at Example Test Law"
+            }
+          }
+        },
+        {
+          "ref": "psr_lawyer_hours",
+          "scope": "attr.professional.availability",
+          "label": "Meeting hours",
+          "value": {
+            "professional": {
+              "availability": "TEST FACT: takes calls on weekday afternoons"
+            }
+          }
+        }
+      ]
+    },
+    "advisor": {
+      "facts": [
+        {
+          "ref": "psr_advisor_approach",
+          "scope": "attr.professional.investment_approach",
+          "label": "Investment approach",
+          "value": {
+            "professional": {
+              "investment_approach": "TEST FACT: low cost index funds, reviewed yearly"
+            }
+          }
+        },
+        {
+          "ref": "psr_advisor_languages",
+          "scope": "attr.professional.languages",
+          "label": "Languages spoken",
+          "value": {
+            "professional": {
+              "languages": "TEST FACT: English and Gujarati"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -110,6 +110,13 @@ def _check_client_version_or_raise(http_request: Request) -> None:
         )
 
 
+def _account_reset_since_read() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={"error": "Your account was reset.", "code": "ACCOUNT_RESET_SINCE_READ"},
+    )
+
+
 def _raise_database_http_exception(exc: Exception) -> None:
     if exc.__class__.__name__ == "DatabaseUnavailableError":
         status_code = getattr(exc, "status_code", 503)
@@ -255,6 +262,9 @@ class VaultBootstrapStateResponse(BaseModel):
     # mandate. None means "unknown" (e.g. shadow lookup failed); the client then
     # falls back to its own identity read rather than treating it as unverified.
     phoneVerified: bool | None = None
+    # True once this account has opened a vault here. A reset keeps it, so a
+    # person starting over creates a new vault without verifying a phone again.
+    phoneMandateExempt: bool = False
 
 
 class VaultPreStateUpdateRequest(BaseModel):
@@ -284,6 +294,8 @@ class VaultPreStateUpdateRequest(BaseModel):
     # Callback settlement must match the durable external attempt as well as
     # the observed revision, so an old callback cannot settle a replacement.
     expectedOnboardingCallbackAttemptId: str | None = Field(default=None, max_length=96)
+    # The setup revision this device last read. Refused only after a newer reset.
+    expectedSetupStateUpdatedAt: int | None = None
 
 
 class VaultGetRequest(BaseModel):
@@ -405,6 +417,48 @@ async def vault_check(
         _raise_database_http_exception(e)
 
 
+async def _bootstrap_pooled_placement(
+    user_id: str, phone_verified: bool | None, setup_ids: list[str]
+) -> list[str]:
+    """First placement and returning-owner repair belong to sign-in, never to status."""
+    from hushh_mcp.onboarding_contract import normalize_setup_capability_ids
+    from hushh_mcp.services.hosted_ace_placement import retained_hosted_ace_placement
+    from hushh_mcp.services.owner_hosting_choice import write_cloud_setup_marker
+    from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
+    from hushh_mcp.services.pooled_sandbox_cutover import (
+        ensure_pooled_sandbox_placement,
+        sandbox_pool_cutover_enabled,
+    )
+
+    if not sandbox_pool_cutover_enabled():
+        return setup_ids
+
+    registry = PersonalAgentRegistryRepo()
+    # A verified owner can enter normal cutover directly. Otherwise require a
+    # recorded placement. An unavailable phone shadow cannot start a new home.
+    row = None
+    if phone_verified is not True:
+        row = await registry.get(user_id)
+        if (
+            not row
+            or row.get("status") != "provisioned"
+            or retained_hosted_ace_placement(row) is None
+        ):
+            return setup_ids
+
+    # A cloud marker says setup was completed, not that the gateway is current.
+    # Only cutover knows whether an eligible ACE placement was established.
+    async def mark_cloud(owner: str) -> None:
+        nonlocal setup_ids
+        if "cloud" not in setup_ids and await write_cloud_setup_marker(owner):
+            setup_ids = normalize_setup_capability_ids([*setup_ids, "cloud"])
+
+    await ensure_pooled_sandbox_placement(
+        user_id=user_id, registry=registry, existing_row=row, cloud_marker_writer=mark_cloud
+    )
+    return setup_ids
+
+
 @router.post("/vault/bootstrap-state", response_model=VaultBootstrapStateResponse)
 async def vault_bootstrap_state(
     request: VaultBootstrapStateRequest,
@@ -454,38 +508,16 @@ async def vault_bootstrap_state(
             )
 
         setup_capability_ids = list(state.get("setupCapabilityIds") or [])
-        if "cloud" not in setup_capability_ids:
-            try:
-                from hushh_mcp.onboarding_contract import normalize_setup_capability_ids
-                from hushh_mcp.services.hosted_ace_placement import has_hosted_ace_evidence
-                from hushh_mcp.services.owner_hosting_choice import write_cloud_setup_marker
-                from hushh_mcp.services.personal_agent_registry_repo import (
-                    PersonalAgentRegistryRepo,
-                )
-                from hushh_mcp.services.pooled_sandbox_cutover import (
-                    ensure_pooled_sandbox_placement,
-                    sandbox_pool_cutover_enabled,
-                )
-
-                if sandbox_pool_cutover_enabled():
-                    reg_row = await PersonalAgentRegistryRepo().get(user_id)
-                    if reg_row is None and phone_verified is True:
-                        reg_row = await ensure_pooled_sandbox_placement(user_id=user_id)
-                    if (
-                        isinstance(reg_row, dict)
-                        and has_hosted_ace_evidence(reg_row)
-                        and str(reg_row.get("status") or "") == "provisioned"
-                    ):
-                        await write_cloud_setup_marker(user_id)
-                        setup_capability_ids = normalize_setup_capability_ids(
-                            [*setup_capability_ids, "cloud"]
-                        )
-            except Exception as ace_marker_err:
-                logger.warning(
-                    "vault/bootstrap-state ace cloud-marker sync skipped user=%s error=%s",
-                    _mask_user_id(user_id),
-                    type(ace_marker_err).__name__,
-                )
+        try:
+            setup_capability_ids = await _bootstrap_pooled_placement(
+                user_id, phone_verified, setup_capability_ids
+            )
+        except Exception as placement_error:
+            logger.warning(
+                "vault/bootstrap-state pooled placement skipped user=%s error=%s",
+                _mask_user_id(user_id),
+                type(placement_error).__name__,
+            )
 
         return VaultBootstrapStateResponse(
             userId=user_id,
@@ -515,6 +547,7 @@ async def vault_bootstrap_state(
             onboardingCallbackState=state.get("onboardingCallbackState"),
             onboardingCallbackAttemptId=state.get("onboardingCallbackAttemptId"),
             onboardingJourneyUpdatedAt=state.get("onboardingJourneyUpdatedAt"),
+            phoneMandateExempt=state.get("phoneMandateExempt") is True,
             phoneVerified=phone_verified,
         )
     except ValueError as exc:
@@ -577,6 +610,7 @@ async def vault_pre_vault_state(
             expected_onboarding_callback_attempt_id=request.expectedOnboardingCallbackAttemptId,
             initial_contacts_source=request.initialContactsSource,
             initial_contacts_welcome_acknowledged=request.initialContactsWelcomeAcknowledged,
+            expected_setup_state_updated_at=request.expectedSetupStateUpdatedAt,
         )
         has_vault = await service.check_vault_exists(user_id, ensure_entry=False)
 
@@ -608,8 +642,11 @@ async def vault_pre_vault_state(
             onboardingCallbackState=state.get("onboardingCallbackState"),
             onboardingCallbackAttemptId=state.get("onboardingCallbackAttemptId"),
             onboardingJourneyUpdatedAt=state.get("onboardingJourneyUpdatedAt"),
+            phoneMandateExempt=state.get("phoneMandateExempt") is True,
         )
     except ValueError as exc:
+        if str(exc) == "account reset since read":
+            raise _account_reset_since_read()
         if str(exc) == "stale onboarding journey":
             raise HTTPException(
                 status_code=409,
@@ -706,6 +743,8 @@ async def vault_setup(
 
     except ValueError as e:
         message = str(e)
+        if message == "account reset since read":
+            raise _account_reset_since_read()
         if "Active vault already exists" in message:
             raise HTTPException(
                 status_code=409,

@@ -117,7 +117,7 @@ export function DriveReadMemoryAction({ ownerId, vaultKey, vaultOwnerToken, answ
       {phase === "error" || phase === "partial" ? "Review notes again" : "Save to memory"}
     </Button> : null}
     {phase === "preparing" ? <div className="flex items-center gap-2 text-sm text-muted-foreground">
-      <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />Preparing notes for your review…
+      <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />Preparing notes for your review
       <Button type="button" variant="muted" size="compact" onClick={dismiss}>Cancel</Button>
     </div> : null}
     {review && (phase === "review" || phase === "saving") ? <>

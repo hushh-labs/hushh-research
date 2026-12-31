@@ -145,12 +145,16 @@ export default defineConfig({
         /todo-agent-feed\.spec\.ts/,
         // Files menus hand focus to the move picker on touch and desktop.
         /files-explorer\.layout\.spec\.ts/,
+        // Feed Notifications rows and their fold are read on iPhone and iPad first.
+        /feed-notifications\.layout\.spec\.ts/,
         /initial-contacts-welcome\.layout\.spec\.ts/,
         /circle-invite-picker\.layout\.spec\.ts/,
         /one-location-checkin-card\.layout\.spec\.ts/,
         /person-profile-(actions|preview)\.layout\.spec\.ts/,
         /sms-flow\.layout\.spec\.ts/,
         /mobile-overlay-safe-area\.layout\.spec\.ts/,
+        // Native WKWebView / WebView callout suppression and selection boundaries.
+        /native-callout-suppression\.layout\.spec\.ts/,
         // The shared voice/text dock and keyboard clearance ship in WKWebView.
         /bottom-chrome-width\.layout\.spec\.ts/,
         // workspace-column: header, page and dock edges on every One screen.
@@ -190,6 +194,7 @@ export default defineConfig({
         // memory-save-card: the explicit-save receipt's pixel-grid contract
         // (insets, tile grid, aligned tabular counts) in the shipped engine.
         /memory-save-card\.layout\.spec\.ts/,
+        /memory-files-home\.layout\.spec\.ts/,
         /location-memory\.layout\.spec\.ts/,
         // reserved-offer-card: the receipt's "Add as Home in Location" rows and
         // Memory's read-only "Open in" row, tapped on an iPhone first.

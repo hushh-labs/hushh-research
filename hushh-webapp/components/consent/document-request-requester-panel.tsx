@@ -450,7 +450,7 @@ export function DocumentRequestRequesterPanel({
           ) : sharedCount === 0 && status.status === "approved" ? (
             <HelperText>Files appear as sharing finishes.</HelperText>
           ) : null}
-          {pageLoading ? <HelperText>Loading files…</HelperText> : null}
+          {pageLoading ? <HelperText>Loading files</HelperText> : null}
           {pageError ? (
             <div>
               <HelperText role="alert">Couldn&apos;t load shared files.</HelperText>

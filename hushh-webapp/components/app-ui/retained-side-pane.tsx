@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -9,6 +10,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type Ref,
+  type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation";
@@ -106,7 +108,7 @@ export type RetainedSidePaneProps = {
  * body scroll-lock reflows, and synchronous DOM mount/reparenting stalls so
  * opening and closing strictly flip a GPU compositor `translate3d` layer.
  */
-export function RetainedSidePane({
+export const RetainedSidePane = memo(function RetainedSidePane({
   open,
   onOpenChange,
   side,
@@ -126,7 +128,6 @@ export function RetainedSidePane({
   onEscapeKeyDown,
   children,
 }: RetainedSidePaneProps) {
-  const [hydrated, setHydrated] = useState(false);
   const [hasBeenOpened, setHasBeenOpened] = useState(open);
   const panelNodeRef = useRef<HTMLDivElement | null>(null);
   const scrimPointerActivationRef = useRef(0);
@@ -134,6 +135,15 @@ export function RetainedSidePane({
   const previousRenderOpenRef = useRef(false);
   const previousOpenRef = useRef(open);
   const openerRef = useRef<HTMLElement | null>(null);
+  const onOpenAutoFocusRef = useRef(onOpenAutoFocus);
+  const onCloseAutoFocusRef = useRef(onCloseAutoFocus);
+  const onEscapeKeyDownRef = useRef(onEscapeKeyDown);
+
+  useLayoutEffect(() => {
+    onOpenAutoFocusRef.current = onOpenAutoFocus;
+    onCloseAutoFocusRef.current = onCloseAutoFocus;
+    onEscapeKeyDownRef.current = onEscapeKeyDown;
+  });
 
   useLayoutEffect(() => {
     if (open && !previousRenderOpenRef.current) {
@@ -143,11 +153,7 @@ export function RetainedSidePane({
     previousRenderOpenRef.current = open;
   }, [open]);
 
-  useLayoutEffect(() => {
-    setHydrated(true);
-  }, []);
-
-  if (open && !hasBeenOpened) {
+  if (open && !keepMounted && !hasBeenOpened) {
     setHasBeenOpened(true);
   }
 
@@ -170,7 +176,7 @@ export function RetainedSidePane({
       openerRef.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const focusEvent = new Event("focus", { cancelable: true });
-      onOpenAutoFocus?.(focusEvent);
+      onOpenAutoFocusRef.current?.(focusEvent);
       if (!focusEvent.defaultPrevented) {
         const panel = panelNodeRef.current;
         const first = getFocusableElements(panel)[0] ?? panel;
@@ -180,13 +186,13 @@ export function RetainedSidePane({
     }
     if (wasOpen && !open) {
       const closeEvent = new Event("focus", { cancelable: true });
-      onCloseAutoFocus?.(closeEvent);
+      onCloseAutoFocusRef.current?.(closeEvent);
       if (!closeEvent.defaultPrevented && openerRef.current?.isConnected) {
         openerRef.current.focus({ preventScroll: true });
       }
       openerRef.current = null;
     }
-  }, [open, onCloseAutoFocus, onOpenAutoFocus]);
+  }, [open]);
 
   // Document-level Escape handling while open, yielding cleanly to any higher
   // tier dialog/sheet/select/popover portal stacked above the pane.
@@ -209,14 +215,14 @@ export function RetainedSidePane({
         // Handled by React onKeyDown below unless default wasn't handled.
         return;
       }
-      onEscapeKeyDown?.(event);
+      onEscapeKeyDownRef.current?.(event);
       if (event.defaultPrevented) return;
       event.preventDefault();
       onOpenChange(false);
     };
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, [open, onEscapeKeyDown, onOpenChange]);
+  }, [open, onOpenChange]);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
@@ -229,7 +235,7 @@ export function RetainedSidePane({
         ) {
           return;
         }
-        onEscapeKeyDown?.(event);
+        onEscapeKeyDownRef.current?.(event);
         if (event.defaultPrevented) return;
         event.preventDefault();
         event.stopPropagation();
@@ -252,10 +258,9 @@ export function RetainedSidePane({
         first.focus({ preventScroll: true });
       }
     },
-    [onEscapeKeyDown, onOpenChange, open],
+    [onOpenChange, open],
   );
 
-  if (!hydrated && typeof document === "undefined") return null;
   if (!open && !keepMounted && !hasBeenOpened) return null;
   if (typeof document === "undefined") return null;
 
@@ -322,6 +327,8 @@ export function RetainedSidePane({
         data-app-side-pane=""
         data-native-panel-group={panelGroup}
         data-state={open ? "open" : "closed"}
+        // Closed, it has no use for the keyboard: its own value ends the restyle here.
+        style={open ? undefined : ({ "--kb-height": "0px" } as CSSProperties)}
         onKeyDown={handleKeyDown}
         className={cn(
           "fixed z-(--z-sheet) flex flex-col outline-none",
@@ -335,4 +342,4 @@ export function RetainedSidePane({
     </>,
     document.body,
   );
-}
+});

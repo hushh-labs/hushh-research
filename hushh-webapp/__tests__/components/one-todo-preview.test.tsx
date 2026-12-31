@@ -1,12 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "firebase/auth";
 import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
 import type { CapabilityRead } from "@/lib/services/todo-capability-sources";
+import { CacheService } from "@/lib/services/cache-service";
 import { OneTodoPreview } from "@/components/agent/one-todo-preview";
 import { agentTodoInput, buildTodo, calendarTodoInput, type TodoItem } from "@/lib/services/todo-list-pkm-service";
 
 const mocks = vi.hoisted(() => ({
+  authGeneration: 0, unlockGeneration: 0,
   load: vi.fn(), save: vi.fn(), remove: vi.fn(), create: vi.fn(), epoch: 0,
   events: [] as { id: string; title: string; start: { date: string } }[],
   actionables: [] as FeedActionable[],
@@ -26,7 +28,15 @@ vi.mock("@/lib/feed/use-feed-briefing", () => ({ useFeedBriefing: ({ enabled }: 
 vi.mock("@/lib/calendar/use-calendar-connection-status", () => ({ useCalendarConnectionStatus: () => ({ connected: true, loaded: true, loading: false, error: null, refresh: mocks.retryCalendar }) }));
 vi.mock("@/lib/calendar/use-calendar-upcoming-events", () => ({ useCalendarUpcomingEvents: ({ isConnected }: { isConnected: boolean }) => ({ events: isConnected ? mocks.events : [], loaded: !mocks.calendarLoading, loading: mocks.calendarLoading, error: mocks.calendarError, refresh: mocks.retryEvents }) }));
 vi.mock("@/lib/profile/gmail-connector-store", () => ({ useGmailConnectorStatus: () => ({ status: null }) }));
-vi.mock("@/lib/vault/session-epoch", () => ({ snapshotVaultSessionEpoch: () => mocks.epoch, isVaultSessionEpochCurrent: (epoch: number) => epoch === mocks.epoch }));
+vi.mock("@/lib/auth/session-owner", async original => ({
+  ...await original<typeof import("@/lib/auth/session-owner")>(),
+  getAuthSessionGeneration: () => mocks.authGeneration,
+  snapshotValidatedAuthSessionOwner: () => ({ userId: "owner", generation: mocks.authGeneration }),
+}));
+vi.mock("@/lib/vault/session-epoch", () => ({
+  subscribeVaultSessionEpoch: () => () => {},
+  snapshotVaultUnlockGeneration: () => mocks.unlockGeneration,
+  snapshotVaultSessionEpoch: () => mocks.epoch, isVaultSessionEpochCurrent: (epoch: number) => epoch === mocks.epoch }));
 
 const props = (uid = "owner", unlocked = true) => ({
   user: { uid, getIdToken: vi.fn().mockResolvedValue("fixture") } as unknown as User,
@@ -45,7 +55,10 @@ const select = (title: string) => screen.getByRole("checkbox", { name: `Mark ${t
 describe("One profile To-do live-source parity", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    CacheService.getInstance().clear();
     mocks.epoch = 0;
+    mocks.authGeneration = 0;
+    mocks.unlockGeneration = 0;
     mocks.events = [];
     mocks.actionables = [];
     mocks.kyc = null;
@@ -76,6 +89,29 @@ describe("One profile To-do live-source parity", () => {
       expect(screen.queryByText(text)).not.toBeInTheDocument();
     }
     expect(screen.queryByRole("checkbox", { name: "Let One suggest tasks from summaries." })).not.toBeInTheDocument();
+  });
+
+  it("paints the last list at once when the tab opens again, then takes the new answer", async () => {
+    mocks.events = [event];
+    mocks.actionables = [actionable];
+    const view = render(<OneTodoPreview {...props()} />);
+    await screen.findByText("Review files");
+    view.unmount();
+    let answer = (_: { tasks: TodoItem[] }) => {};
+    mocks.load.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    const again = render(<OneTodoPreview {...props()} />);
+    expect(screen.getByText("Review files")).toBeVisible();
+    expect(screen.getByText(event.title)).toBeVisible();
+    expect(screen.queryByText("Loading your to-do list")).not.toBeInTheDocument();
+    expect(select("Review files")).toBeDisabled();
+    mocks.actionables = [];
+    await act(async () => answer({ tasks: [] }));
+    expect(screen.queryByText("Review files")).not.toBeInTheDocument();
+    again.unmount();
+    mocks.unlockGeneration = 1;
+    mocks.load.mockReturnValue(new Promise(() => undefined));
+    render(<OneTodoPreview {...props("other")} />);
+    expect(screen.queryByText(event.title)).not.toBeInTheDocument();
   });
 
   it("reconciles saved completion and deletion before showing live sources", async () => {
@@ -256,6 +292,99 @@ describe("One profile To-do live-source parity", () => {
     const task = buildTodo(calendarTodoInput(event)!);
     await act(async () => resolve({ tasks: [{ ...task, status: "deleted" }] }));
     expect(await screen.findByText("All clear.")).toBeVisible();
+  });
+
+  describe("editor presence", () => {
+    const plays: Array<{ cancel: ReturnType<typeof vi.fn>; onfinish?: () => void }> = [];
+    const animate = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+    beforeEach(() => {
+      plays.length = 0;
+      Object.defineProperty(HTMLElement.prototype, "animate", {
+        configurable: true,
+        value(this: HTMLElement) {
+          const play = { cancel: vi.fn(), currentTime: 60 };
+          if (this.hasAttribute("data-todo-editor-pane")) plays.push(play);
+          return play;
+        },
+      });
+    });
+    afterEach(() => {
+      if (animate) Object.defineProperty(HTMLElement.prototype, "animate", animate);
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    });
+
+    async function openEditor() {
+      const back = vi.fn();
+      const view = render(<OneTodoPreview {...props()} onDetailBackChange={back} />);
+      await screen.findByText("All clear.");
+      const add = screen.getByRole("button", { name: "Add item" });
+      fireEvent.click(add);
+      act(() => plays[0]!.onfinish!());
+      const editor = screen.getByRole("dialog", { name: "Add item" });
+      fireEvent.change(within(editor).getByLabelText("Title"), { target: { value: "Private draft" } });
+      return { view, add, editor, back };
+    }
+
+    it("releases input and Back immediately, keeps the displayed draft, then returns focus", async () => {
+      const { add, editor, back } = await openEditor();
+      fireEvent.click(within(editor).getByText("Cancel"));
+      expect(editor).toHaveAttribute("inert");
+      expect(editor.style.pointerEvents).toBe("none");
+      expect(editor).toHaveAttribute("aria-hidden", "true");
+      expect(back).toHaveBeenLastCalledWith(null);
+      expect(within(editor).getByDisplayValue("Private draft")).not.toHaveFocus();
+      fireEvent.submit(editor.querySelector("form")!);
+      expect(mocks.create).not.toHaveBeenCalled();
+      act(() => plays[1]!.onfinish!());
+      expect(editor).not.toBeInTheDocument();
+      expect(add).toHaveFocus();
+    });
+
+    it("reopens with an empty draft and ignores the previous close", async () => {
+      const { add, editor } = await openEditor();
+      fireEvent.click(within(editor).getByText("Cancel"));
+      fireEvent.click(add);
+      act(() => plays[1]!.onfinish!());
+      expect(screen.getByRole("dialog")).not.toHaveAttribute("inert");
+      expect(screen.getByLabelText("Title")).toHaveValue("");
+      expect(screen.getByLabelText("Title")).toHaveFocus();
+      expect(plays[1]!.cancel).toHaveBeenCalled();
+    });
+
+    it("does not restore focus over a different control used during exit", async () => {
+      const { editor } = await openEditor();
+      fireEvent.click(within(editor).getByText("Cancel"));
+      const sources = screen.getByRole("button", { name: "Task sources" });
+      sources.focus();
+      expect(sources).toHaveFocus();
+      act(() => plays[1]!.onfinish!());
+      expect(sources).toHaveFocus();
+    });
+
+    it("preserves a live draft on renewal but discards it on lock without an exit", async () => {
+      const { view, editor } = await openEditor();
+      mocks.epoch++;
+      view.rerender(<OneTodoPreview {...props()} vaultOwnerToken="replacement-token" />);
+      expect(within(editor).getByDisplayValue("Private draft")).toBeVisible();
+      view.rerender(<OneTodoPreview {...props("owner", false)} />);
+      expect(editor).not.toBeInTheDocument();
+      expect(plays).toHaveLength(1);
+      expect(mocks.create).not.toHaveBeenCalled();
+    });
+
+    it.each(["lock", "owner", "auth", "unlock"])("discards a closing draft immediately on %s change", async change => {
+      const { view, editor, add } = await openEditor();
+      fireEvent.click(within(editor).getByText("Cancel"));
+      if (change === "auth") mocks.authGeneration++;
+      if (change === "unlock") mocks.unlockGeneration++;
+      view.rerender(<OneTodoPreview {...props(change === "owner" ? "other" : "owner", change !== "lock")} />);
+      expect(editor).not.toBeInTheDocument();
+      expect(plays[1]!.cancel).toHaveBeenCalled();
+      act(() => plays[1]!.onfinish!());
+      expect(add).not.toHaveFocus();
+      expect(mocks.create).not.toHaveBeenCalled();
+      if (change === "owner") await screen.findByText("All clear.");
+    });
   });
 
   it("adds a manual encrypted task from the profile tab and keeps the entered schedule", async () => {

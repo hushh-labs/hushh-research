@@ -52,7 +52,10 @@ import { formatConsentDeclineUndoMessage } from "@/lib/consent/consent-decision-
 import { ConsentCenterService, type PendingConsentLookupItem } from "@/lib/services/consent-center-service";
 import { trackEvent } from "@/lib/observability/client";
 import { getAgentThoughtSummary } from "@/lib/agent/agent-thought-summary-store";
-import { OwnerPodError } from "@/lib/services/owner-pod-crypto";
+import {
+  isOwnerPodConnectionError,
+  OWNER_POD_CONNECTION_ERROR_MESSAGE,
+} from "@/lib/services/owner-pod-crypto";
 import {
   AGENT_CHAT_STREAM_LOST_ERROR,
   AgentChatStreamLostError,
@@ -267,13 +270,9 @@ export function settleAssistantMessageError<T extends AgentMessage>(
     ? { conversationId: error.conversationId, startedAtMs: error.startedAtMs }
     : current.lostTurn;
   if (current.status === "error") return lostTurn ? { ...current, lostTurn } : current;
-  const safeReason =
-    error instanceof OwnerPodError ||
-    /^(?:POD_DIRECT_UNAVAILABLE:|SELF_ENROLL_FAILED:|POD_ENROLLMENT_REQUIRES_OWNER_SESSION$|POD_ADMISSION_REFUSED:|BINDING_UNAVAILABLE:|ENDPOINT_UNAVAILABLE:)/.test(
-      reason,
-    )
-      ? "Your private agent could not be reached from this browser session. Check Hosting settings and try again."
-      : reason;
+  const safeReason = isOwnerPodConnectionError(error, reason)
+    ? OWNER_POD_CONNECTION_ERROR_MESSAGE
+    : reason;
   const partial = current.text.trim().length > 0;
   return {
     ...current,
@@ -484,6 +483,8 @@ export type AgentWalletWidget =
   | { id: string; anchorMessageId?: string; kind: "add" }
   /** Secrets the device guard kept from an outgoing turn: ids and labels only. */
   | { id: string; anchorMessageId?: string; kind: "secrets"; items: KeptSecretRef[] }
+  /** A password typed into chat: the secure save card. The password itself is handed to the card in memory, never kept here. */
+  | { id: string; anchorMessageId?: string; kind: "login_save"; offerId: string; website: string }
   | { id: string; anchorMessageId?: string; kind: "list"; summaries: WalletCardSummary[]; choose?: boolean }
   | {
       id: string;
@@ -1434,7 +1435,7 @@ export function mergePendingConsentMessages(
   restored: AgentMessage[],
   current: readonly AgentMessage[],
 ): AgentMessage[] {
-  let merged = [...restored];
+  let merged = restored;
 
   for (const candidate of current) {
     const payload = getPendingConsentRequestPayload(
@@ -1453,6 +1454,8 @@ export function mergePendingConsentMessages(
       });
 
       if (existingIndex >= 0) {
+        if (merged[existingIndex] === candidate) continue;
+        if (merged === restored) merged = [...restored];
         merged[existingIndex] = candidate;
       } else {
         merged = insertMessageChronologically(merged, candidate);
@@ -1471,6 +1474,8 @@ export function mergePendingConsentMessages(
       return existing?.item.id === streamPayload.item.id;
     });
     if (existingStreamIndex >= 0) {
+      if (merged[existingStreamIndex] === candidate) continue;
+      if (merged === restored) merged = [...restored];
       merged[existingStreamIndex] = candidate;
     } else {
       merged = insertMessageChronologically(merged, candidate);
@@ -1653,6 +1658,24 @@ export function formatAgentDisplayName(
 // and must NOT be reclassified — the pattern is intentionally narrow.
 const LEGACY_SELECTION_SEED = /^I selected:.*do not guess/s;
 
+/**
+ * One's secure login cards stay usable for a while after One offers them: the
+ * turn settling, a save and a reload must not turn a card the owner is about to
+ * fill into "from an earlier chat". Only an older card, or one whose time is
+ * unknown, reads as earlier. Storage always marks them historical; the message
+ * time decides here.
+ */
+export const LOGIN_CARD_LIVE_MS = 30 * 60_000;
+
+function withLoginCardLiveness<T extends { experience: unknown }>(entry: T, createdAt: Date | null, now = Date.now()): T {
+  const experience = entry.experience as { type?: unknown; historical?: unknown };
+  if (experience?.type !== "one.vault_login_save.v1" && experience?.type !== "one.vault_login_share.v1") return entry;
+  const at = createdAt?.getTime();
+  const recent = typeof at === "number" && Number.isFinite(at) && now - at <= LOGIN_CARD_LIVE_MS && at - now <= 60_000;
+  const { historical: _historical, ...rest } = experience as Record<string, unknown>;
+  return { ...entry, experience: recent ? rest : { ...rest, historical: true } };
+}
+
 export function storedMessageToAgentMessage(
   message: StoredAgentChatMessage,
   seenExperienceIds: Set<string> = new Set(),
@@ -1733,7 +1756,7 @@ export function storedMessageToAgentMessage(
     if (seenExperienceIds.has(entry.id)) return false;
     seenExperienceIds.add(entry.id);
     return true;
-  });
+  }).map(entry => withLoginCardLiveness(entry, createdAt));
   // The same Activity rows the owner saw live, rebuilt from app-owned labels.
   const streamEvents: AgentVisibleStreamEvent[] = message.role === "assistant"
     ? parseRestoredTurnActivity(message.metadata?.turnActivity).map((step) => {
@@ -1893,6 +1916,24 @@ function toStoredSafeStructuredExperiences(
           id: entry.id,
           activityType: exp.type,
           content: { type: exp.type, historical: true },
+        });
+        break;
+      case "one.vault_login_save.v1":
+        // Labels only: the website name the owner said. Never a username or password.
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: { type: exp.type, offerId: exp.offerId, website: exp.website, historical: true },
+        });
+        break;
+      case "one.vault_login_share.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: {
+            type: exp.type, offerId: exp.offerId, person: exp.person, website: exp.website,
+            minutes: exp.minutes, historical: true,
+          },
         });
         break;
       case "one.finance_portfolio_upload.v1":

@@ -61,6 +61,14 @@ const PROFILE_DISCOVERY_ERROR_COPY: Record<string, string> = {
   consent_required: "Agree to the public-profile search terms before starting the search.",
 };
 
+const SEARCH_UNAVAILABLE = "Public profile search is currently unavailable. Please try again later.";
+
+export function profileDiscoveryErrorCopy(cause: unknown): string {
+  return cause instanceof Error && Object.values(PROFILE_DISCOVERY_ERROR_COPY).includes(cause.message)
+    ? cause.message
+    : SEARCH_UNAVAILABLE;
+}
+
 const PROFILE_DISCOVERY_UNAVAILABLE_TTL_MS = 300_000;
 const PROFILE_DISCOVERY_UNAVAILABLE_STORAGE_KEY = "hushh:profile-discovery:unavailable";
 let profileDiscoveryUnavailableCache: {
@@ -164,14 +172,13 @@ async function requestJob(
     };
     if (!response.ok) {
       if (response.status === 404) {
-        if (isStatusRead) {
-          writeUnavailableCache(generation, tokenKey);
-        }
+        if (!isStatusRead) throw new Error(SEARCH_UNAVAILABLE);
+        writeUnavailableCache(generation, tokenKey);
         throw new Error("profile_discovery_unavailable");
       }
       const code = typeof payload.detail?.code === "string" ? payload.detail.code : "";
-      if (PROFILE_DISCOVERY_ERROR_COPY[code]) throw new Error(PROFILE_DISCOVERY_ERROR_COPY[code]);
-      throw new Error("Profile discovery is temporarily unavailable. Please retry.");
+      const copy = PROFILE_DISCOVERY_ERROR_COPY[code];
+      throw new Error(typeof copy === "string" ? copy : SEARCH_UNAVAILABLE);
     }
     if (isStatusRead && payload.enabled === false) {
       writeUnavailableCache(generation, disabledKey);

@@ -21,6 +21,9 @@ LIFECYCLE_PREFIXES = (
     "deploy/account-deletion/",
     "consent-protocol/hushh_mcp/services/account_deletion_",
     "consent-protocol/db/migrations/",
+    # A reset erases what a deletion erases. A prefix, because releases before
+    # these files existed are still reproduced with this classifier.
+    "consent-protocol/hushh_mcp/services/account_reset_",
 )
 # Bind the 508 replay adapter to this train without rewriting historical lifecycle reports.
 ERASURE_ADOPTION_FILES = {
@@ -60,7 +63,7 @@ DARK_STAGE_508_BASE = "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
 # --print-dark-stage-508-digest <full-main-sha> and review both
 # this pin and the classifier hash in review_dark_lifecycle.py.
 # No runtime input may set this pin. Empty keeps the exception disabled.
-REVIEWED_DARK_STAGE_508_SHA256 = "952973225b76dbfa04eb3e4c5763a61756c1a1806d92c3fb5240da714ed52ff4"
+REVIEWED_DARK_STAGE_508_SHA256 = "8c237017f48ac4f721d71ab0223c42e5b6a47548645ed35c9e077b3af40c2282"
 DARK_STAGE_508_MIGRATIONS = (
     "495_gmail_mailbox_portrait",
     "496_calendar_booking_short_links",
@@ -95,11 +98,12 @@ DARK_STAGE_508_FILES = {
         for name in DARK_STAGE_508_MIGRATIONS
     ),
 }
-# 26.12.12 wraps two string arguments of the Puppy grant in type labels, which have
-# no runtime effect. Only this exact file may ride along; any other edit is refused.
+# 26.12.12 wrapped two Puppy grant arguments in type labels. 26.12.17 lets a proven
+# number leave a fully deleted account; it deletes nothing and changes no sign-in.
+# Only this exact file may ride along; any other edit is refused.
 REVIEWED_ACCOUNT_ROUTE = "consent-protocol/api/routes/account.py"
 REVIEWED_ACCOUNT_ROUTE_SHA256 = (
-    "334869f5348344cd8dd0ece6d1528c22d2df53782eca51810b60d9ddba285381"
+    "f0f152d2960c89204b973be86c386369be45f2147efe866b5ed31c6ec749b428"
 )
 
 

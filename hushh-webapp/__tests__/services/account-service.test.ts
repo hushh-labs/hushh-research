@@ -175,8 +175,10 @@ describe("AccountService", () => {
   });
 
   describe("resetAccount", () => {
+    const CONFIRMED = { operationId: "op", bankAccessTokens: [] };
+
     it("throws when no vault owner token is provided", async () => {
-      await expect(AccountService.resetAccount("")).rejects.toThrow(
+      await expect(AccountService.resetAccount("", CONFIRMED)).rejects.toThrow(
         "VAULT_OWNER token required"
       );
     });
@@ -188,13 +190,21 @@ describe("AccountService", () => {
         account_reset: true,
       });
 
-      const result = await AccountService.resetAccount("vault-token-abc");
+      const result = await AccountService.resetAccount("vault-token-abc", CONFIRMED);
 
       expect(mockApiJson).toHaveBeenCalledWith(
         "/api/account/reset",
         expect.objectContaining({
           method: "POST",
-          headers: { Authorization: "Bearer vault-token-abc" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer vault-token-abc",
+          },
+          body: JSON.stringify({
+            operation_id: "op",
+            confirmation: "erase_vault_and_data",
+            bank_access_tokens: [],
+          }),
         })
       );
       expect(result.account_reset).toBe(true);
@@ -204,7 +214,7 @@ describe("AccountService", () => {
     it("tracks account_reset_requested and account_reset_completed on success", async () => {
       mockApiJson.mockResolvedValue({ success: true, account_reset: true });
 
-      await AccountService.resetAccount("vault-token-abc");
+      await AccountService.resetAccount("vault-token-abc", CONFIRMED);
 
       expect(mockTrackEvent).toHaveBeenCalledWith("account_reset_requested", {
         result: "success",
@@ -218,7 +228,7 @@ describe("AccountService", () => {
     it("tracks error event and rethrows on failure", async () => {
       mockApiJson.mockRejectedValue(new Error("Network failure"));
 
-      await expect(AccountService.resetAccount("vault-token-abc")).rejects.toThrow(
+      await expect(AccountService.resetAccount("vault-token-abc", CONFIRMED)).rejects.toThrow(
         "Network failure"
       );
 

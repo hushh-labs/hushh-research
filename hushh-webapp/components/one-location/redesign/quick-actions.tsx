@@ -126,7 +126,7 @@ export function QuickActionCard({
         <RowLabel
           as="p"
           className={cn(
-            "truncate !font-semibold",
+            "break-words !font-semibold",
             isEmergency && "text-[color:var(--app-destructive)]",
           )}
         >
@@ -136,7 +136,7 @@ export function QuickActionCard({
           <RowDescription
             as="span"
             className={cn(
-              "mt-0.5 block truncate",
+              "mt-0.5 block break-words",
               isEmergency && "text-[color:var(--app-destructive)] opacity-80",
             )}
           >

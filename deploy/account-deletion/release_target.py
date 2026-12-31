@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 
 def parse_arguments():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for name in [
         "project",
         "region",
@@ -23,6 +23,10 @@ def parse_arguments():
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--production-restoration", action="store_true")
     parser.add_argument("--reconcile-stranded-fence", action="store_true")
+    parser.add_argument("--resume-paused-scheduler", action="store_true")
+    parser.add_argument("--activation-retry", action="store_true")
+    for name in ("notice", "image", "account", "target"):
+        parser.add_argument("--maintenance-" + name)
     parser.add_argument("--db-name", default="postgres")
     parser.add_argument("--db-port", type=int, default=6543)
     parser.add_argument("--fence-required", choices=["true", "false"], required=True)
@@ -89,3 +93,30 @@ def validate_arguments(parser, args):
         or args.oidc_audience != args.backend_url.rstrip("/")
     ):
         parser.error("canonical environment-local lifecycle target required")
+    if args.resume_paused_scheduler:
+        target = {"hushh-pda": "production", "hushh-pda-uat": "uat"}.get(args.project)
+        if (
+            not target
+            or args.production_restoration
+            or args.reconcile_stranded_fence
+            or args.maintenance_target != target
+            or args.scheduler_job != f"account-deletion-cleanup-{target}"
+            or args.scheduler_service_account != "account-deletion-cleanup"
+            or args.maintenance_notice
+            != f"consent-protocol-notice-{args.expected_run_id}"
+            or not re.fullmatch(
+                rf"(?:gcr\.io|us-central1-docker\.pkg\.dev)/{args.project}/[a-z0-9._/-]+@sha256:[0-9a-f]{{64}}",
+                args.maintenance_image or "",
+            )
+            or not re.fullmatch(
+                rf"[a-z0-9-]+@{args.project}\.iam\.gserviceaccount\.com",
+                args.maintenance_account or "",
+            )
+        ):
+            parser.error("exact maintenance cleanup target and notice required")
+    elif args.activation_retry or any(
+        value is not None
+        for key, value in vars(args).items()
+        if key.startswith("maintenance_")
+    ):
+        parser.error("maintenance arguments require --resume-paused-scheduler")

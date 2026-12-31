@@ -84,7 +84,7 @@ export function OnboardingStepLicense({
             <div className="flex items-center gap-3 rounded-[18px] border border-[color:var(--ria-divider-outer)] bg-white px-4 py-3">
               <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[color:var(--ria-gold)]" />
               <p className="text-one-body text-[color:var(--ria-muted)]">
-                Checking regulatory databases...
+                Checking regulatory databases
               </p>
             </div>
           ) : null}

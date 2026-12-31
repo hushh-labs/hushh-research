@@ -31,7 +31,8 @@ vi.mock("@/lib/calendar/calendar-invitation-email", async original => ({
   readEmailMeetings: mock.readEmailMeetings, dismissEmailMeeting: mock.dismissEmailMeeting,
 }));
 vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: mock.toast }));
-import { CalendarInvitationsBoard } from "@/components/calendar/calendar-invitations-board";
+import { CalendarInvitationsBoard, type InvitationSummary } from "@/components/calendar/calendar-invitations-board";
+import { personTone } from "@/lib/calendar/calendar-person-tone";
 import type { CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
@@ -61,7 +62,7 @@ function load(custody: "private" | "shared", events: CalendarInvitation[], check
   mock.readInvitationHolds.mockResolvedValue({ open: holds, offersEnabled });
 }
 const onReview = vi.fn();
-function board(withEmail = false, zone = "UTC", extra: { onReconnectAccount?: (accountId: string) => void; knownPeople?: CalendarHusshPeople } = {}) {
+function board(withEmail = false, zone = "UTC", extra: { onReconnectAccount?: (accountId: string) => void; knownPeople?: CalendarHusshPeople; onSummary?: (summary: InvitationSummary) => void } = {}) {
   return render(<CalendarInvitationsBoard userId="owner" accountId="default" accountEmail="me@example.test" zone={zone} now={NOW} getIdToken={async () => "token"} onConnect={vi.fn()} onSchedule={onSchedule} {...extra} {...(withEmail ? { onReviewFollowupMeeting: onReview } : {})} />);
 }
 
@@ -119,7 +120,19 @@ describe("Invitations for a private agent's own login", () => {
     expect(mock.readInvitationCheck.mock.calls[0]![0]).toMatchObject({ custody: "private", event: { id: "a".repeat(64) }, timeZone: "UTC" });
   });
 
-  it("shows an organizer's initials, never an invented face, when they have no HUSSH photo", async () => {
+  it("flags a partial calendar read so the banner cannot claim there are no pending invitations", async () => {
+    load("private", []);
+    mock.readInvitations.mockResolvedValueOnce({
+      events: [], custody: "private", account_email: "me@example.test", pending_count: 0,
+      unreadable_calendars: [{ id: "work", name: "Work" }], complete: false, time_zone: "UTC",
+      start_at: at("00:00"), end_at: at("00:00", "20"),
+    });
+    const onSummary = vi.fn();
+    board(false, "UTC", { onSummary });
+    await waitFor(() => expect(onSummary).toHaveBeenLastCalledWith(expect.objectContaining({ ready: true, failed: true, needs: 0 })));
+  });
+
+  it("shows an organizer's coloured initials when they have no HUSSH photo", async () => {
     load("private", [
       invite({ id: "a".repeat(64), title: "Design review" }),
       invite({ id: "c".repeat(64), title: "Roadmap sync", organizer: { email: "jordan@example.test", displayName: "Jordan Lee" } }),
@@ -128,9 +141,11 @@ describe("Invitations for a private agent's own login", () => {
     await screen.findByRole("heading", { name: "Design review" });
     const face = (title: string) => screen.getByRole("heading", { name: title }).closest("header")!.querySelector('[data-slot="avatar"]')!;
     expect(face("Design review").getAttribute("aria-label")).toBe("Maya Desai");
+    expect(face("Design review")).toHaveAttribute("data-tone", String(personTone("Maya Desai")));
     expect(face("Design review").textContent).toBe("MD");
     expect(face("Design review").querySelector("svg")).toBeNull();
     expect(face("Roadmap sync").textContent).toBe("JL");
+    expect(face("Roadmap sync")).toHaveAttribute("data-tone", String(personTone("Jordan Lee")));
     expect(screen.queryByText(/with (Maya|Jordan)/)).not.toBeInTheDocument();
   });
 
@@ -164,6 +179,11 @@ describe("Invitations for a private agent's own login", () => {
     expect(avatarOf("Design review").querySelector("[data-person-avatar]")).toBeNull();
     expect(avatarOf("Roadmap sync").querySelector("img")).toBeNull();
     expect(avatarOf("Roadmap sync").textContent).toBe("JL");
+    fireEvent.error(avatarOf("Design review").querySelector("img")!);
+    expect(avatarOf("Design review").querySelector("img")).toBeNull();
+    expect(avatarOf("Design review")).toHaveAttribute("aria-label", "Maya Desai");
+    expect(avatarOf("Design review")).toHaveAttribute("data-tone", String(personTone("Maya Desai")));
+    expect(avatarOf("Design review").textContent).toBe("MD");
     vi.unstubAllGlobals();
   });
 
@@ -293,7 +313,7 @@ describe("Invitations for a private agent's own login", () => {
     mock.readInvitationCheck.mockReturnValue(new Promise<InvitationCheck>(resolve => { answer = resolve; }));
     board();
     expect(await screen.findByRole("button", { name: "Accept" })).toBeDisabled();
-    // The check runs without a "Checking…" line that would appear and vanish inside the card.
+    // The check runs without a "Checking" line that would appear and vanish inside the card.
     expect(screen.queryByText("Checking your calendars…")).not.toBeInTheDocument();
     answer(free);
     await waitFor(() => expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled());
@@ -344,7 +364,7 @@ describe("Invitations for a private agent's own login", () => {
     await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("Invitation declined.", expect.anything()));
   });
 
-  it("opens the invitation window from the card, with the organizer's request in its prep brief", async () => {
+  it("opens the invitation window from the card", async () => {
     load("private", [invite()]);
     board();
     const card = await screen.findByRole("article", { name: "Design review" });
@@ -352,33 +372,39 @@ describe("Invitations for a private agent's own login", () => {
     expect(within(card).queryByRole("button", { name: /Original invitation|10:00/ })).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { name: "Design review" }));
     const detail = await screen.findByRole("dialog", { name: "Design review" });
-    fireEvent.click(within(detail).getByRole("button", { name: "Prep brief" }));
-    expect(within(detail).getByText("Agenda: Maya Desai invited you to review the latest designs.")).toBeInTheDocument();
+    expect(within(detail).getByRole("radiogroup", { name: "Going?" })).toBeInTheDocument();
   });
 
-  it("offers an explicit change instead of accepting a declined invitation through Undo", async () => {
-    load("private", [invite({ response_status: "declined" })]);
+  it.each(["accepted", "declined"] as const)("keeps %s details readable without any second reply", async response_status => {
+    load("private", [invite({ response_status })]);
     board();
-    expect(await screen.findByText("Declined")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
+    await screen.findByRole("heading", { name: "Responded" });
+    expect(screen.queryByRole("button", { name: /Undo|^Change$/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Design review" }));
+    const detail = await screen.findByRole("dialog", { name: "Design review" });
+    for (const choice of within(detail).getAllByRole("radio")) expect(choice).toBeDisabled();
+    expect(within(detail).queryByRole("button", { name: /Decline invitation|Edit invitation time|Offer another/ })).toBeNull();
     expect(mock.readInvitationCheck).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Change" }));
-    fireEvent.click(await screen.findByRole("radio", { name: "Yes" }));
+    expect(mock.answerPrivately).not.toHaveBeenCalled();
+    expect(onSchedule).not.toHaveBeenCalled();
+  });
+
+  it("offers a final Yes or No after Maybe and rechecks for conflicts", async () => {
+    load("private", [invite({ response_status: "tentative" })]);
+    board();
+    fireEvent.click(await screen.findByRole("button", { name: "Change" }));
+    expect(await screen.findByRole("radio", { name: "Maybe" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "No" })).toBeEnabled();
+    // Choosing Yes sends nothing: Not now takes it back, and only Send answers.
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.getByRole("radio", { name: "Maybe" })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    expect(mock.answerPrivately).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalledTimes(1));
     expect(mock.readInvitationCheck).toHaveBeenCalledTimes(1);
     expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: false });
-  });
-
-  it("lists an answered invitation under Responded and opens the Schedule on its day", async () => {
-    load("private", [invite({ response_status: "accepted" })]);
-    board();
-    expect(await screen.findByRole("heading", { name: "Responded" })).toBeInTheDocument();
-    expect(screen.getByText("Accepted")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Change" })).toBeEnabled();
-    expect(mock.readInvitationCheck).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "View in Schedule" }));
-    expect(onSchedule).toHaveBeenCalledWith("2030-10-14");
   });
 });
 
@@ -817,6 +843,33 @@ describe("Day navigation", () => {
     expect(screen.queryByRole("heading", { name: "Meeting weekly-1014" })).not.toBeInTheDocument();
   });
 
+  it("keeps Change on the next Maybe date from one cached multi-week series read", async () => {
+    const series = { recurring_event_id: "weekly", response_status: "tentative" } as const;
+    const ref = "a".repeat(64), revision = "b".repeat(64);
+    mock.readInvitations.mockResolvedValueOnce({
+      custody: "shared", account_email: "me@example.test", pending_count: 0, unreadable_calendars: [],
+      complete: true, time_zone: "UTC", start_at: at("00:00"), end_at: at("00:00", "28"),
+      events: [
+        dayInvite("weekly-1014", "14", { ...series, series_available: true, review_ref: ref, review_revision: revision }),
+        dayInvite("weekly-1021", "21", series),
+      ],
+      review: { card: `${NOW / 1000}.${"a".repeat(24)}`, chat: "calendar-invitations", total: 1, rows: [{ ref, revision, proof: "c".repeat(64) }] },
+    });
+    mock.readInvitationHolds.mockResolvedValueOnce({ open: new Map(), offersEnabled: true });
+    board();
+    expect(await screen.findByRole("heading", { name: "Meeting weekly-1014" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change" })).toBeEnabled();
+    await openDay("2030-10-21");
+    expect(screen.queryByRole("heading", { name: "Meeting weekly-1014" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Meeting weekly-1021" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    const detail = within(await screen.findByRole("dialog"));
+    expect(detail.getByRole("radio", { name: "Yes" })).toBeEnabled();
+    expect(detail.getByRole("radio", { name: "No" })).toBeEnabled();
+    expect(detail.getByRole("radio", { name: "Maybe" })).toBeDisabled();
+    expect(mock.readInvitations).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps withdrawal on the invitation date", async () => {
     const hold = { holdId: "h".repeat(32), startAt: at("15:00", "18"), endAt: at("15:30", "18"), expiresAt: at("23:00", "17") };
     load("shared", [dayInvite("offered", "16", { response_status: "declined" })], free, new Map([["primary:offered", hold]]), true);
@@ -1032,7 +1085,7 @@ describe("Offer another time", () => {
     mock.readInvitationDayView.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     free14(); board();
     const dialog = await openPropose();
-    expect(within(dialog).getByText("Checking availability…")).toBeInTheDocument();
+    expect(within(dialog).getByText("Checking availability")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Review draft" })).toBeDisabled();
     expect(within(dialog).queryByText(/Free on your calendars|Nothing is free|busy at this time/)).not.toBeInTheDocument();
     finish(dayView("2030-10-14"));
@@ -1233,6 +1286,46 @@ describe("Offer another time", () => {
     await ready(dialog);
     noConsentAsk();
     expect(within(dialog).queryByRole("button", { name: /connect|allow|grant|enable|reconnect/i })).not.toBeInTheDocument();
+  });
+
+  it("pages more than 20 pending and responded invitations through LongListEnd while reporting full summary counts", async () => {
+    const pending = Array.from({ length: 25 }, (_, index) =>
+      invite({
+        id: `need-${String(index + 1).padStart(2, "0")}`,
+        calendar_id: "primary",
+        title: `Pending Sync ${index + 1}`,
+        start: { dateTime: at(`10:${String(index).padStart(2, "0")}`) },
+        end: { dateTime: at(`10:${String(index + 1).padStart(2, "0")}`) },
+      }),
+    );
+    const doneEvents = Array.from({ length: 23 }, (_, index) =>
+      invite({
+        id: `done-${String(index + 1).padStart(2, "0")}`,
+        calendar_id: "primary",
+        title: `Responded Sync ${index + 1}`,
+        response_status: "accepted",
+        start: { dateTime: at(`12:${String(index).padStart(2, "0")}`) },
+        end: { dateTime: at(`12:${String(index + 1).padStart(2, "0")}`) },
+      }),
+    );
+    load("shared", [...pending, ...doneEvents], free, new Map(), true);
+    const onSummary = vi.fn();
+    board(false, "UTC", { onSummary });
+
+    const needsSection = await screen.findByRole("region", { name: "Needs your reply" });
+    const respondedSection = screen.getByRole("region", { name: "Responded" });
+
+    expect(within(needsSection).getAllByRole("article")).toHaveLength(20);
+    expect(within(respondedSection).getAllByRole("article")).toHaveLength(20);
+    expect(onSummary).toHaveBeenLastCalledWith(expect.objectContaining({ needs: 25, total: 48 }));
+
+    fireEvent.click(within(needsSection).getByRole("button", { name: "Show more" }));
+    expect(within(needsSection).getAllByRole("article")).toHaveLength(25);
+    expect(within(needsSection).queryByTestId("long-list-end")).toBeNull();
+
+    fireEvent.click(within(respondedSection).getByRole("button", { name: "Show more" }));
+    expect(within(respondedSection).getAllByRole("article")).toHaveLength(23);
+    expect(within(respondedSection).queryByTestId("long-list-end")).toBeNull();
   });
 });
 

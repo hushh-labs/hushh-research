@@ -121,7 +121,7 @@ export type CoverageNotice = { tone: "quiet" | "action"; text: string; action: "
 export function coverageNotice(coverage: FollowupCoverage | null | undefined, vaultUnlocked = true): CoverageNotice | null {
   if (!coverage || coverage.coverage === "complete") return null;
   if (!vaultUnlocked) return { tone: "quiet", text: vaultUnlockPrompt("to check your email."), action: null };
-  if (coverage.coverage === "catching_up") return { tone: "quiet", text: "Updating follow-ups…", action: null };
+  if (coverage.coverage === "catching_up") return { tone: "quiet", text: "Updating follow-ups", action: null };
   if (coverage.attention === "provider_unavailable") return { tone: "quiet", text: "Email sync paused. Retrying automatically.", action: null };
   if (coverage.attention === "retry_needed") return { tone: "quiet", text: "Checking remaining email in the background.", action: null };
   if (coverage.attention !== "reconnect_mail") return null;

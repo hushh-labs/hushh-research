@@ -33,7 +33,8 @@ async def test_credential_construction_cannot_block_deadline_or_dispatch_late(mo
         assert entered.is_set()
         assert result["deadline_expired"] is True
         assert result["error_class"] == "TimeoutError" and result["stage"] == "federation"
-        assert 0 < result["phase_ms"]["credential_setup"] < 1000
+        assert not release.is_set()
+        assert 0 < result["phase_ms"]["credential_setup"] <= result["latency_ms"]
         assert result["phase_ms"]["token_acquisition"] == result["phase_ms"]["primary_http"] == 0
     finally:
         release.set()

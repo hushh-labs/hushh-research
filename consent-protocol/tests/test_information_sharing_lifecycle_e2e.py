@@ -425,6 +425,12 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _World:
     monkeypatch.setattr(consent, "RIAIAMService", _NoOpRIAIAMService)
     monkeypatch.setattr(consent, "ActorIdentityService", _Identity)
     monkeypatch.setattr(consent, "_owned_consent_identifiers", _owned_identifiers)
+
+    async def commit_person_grant(service, event, validator, *, export):
+        assert await service.store_consent_export(**export)
+        return await service.insert_event(**event)
+
+    monkeypatch.setattr(consent, "commit_free_event", commit_person_grant)
     monkeypatch.setattr(consent, "_consent_exports", {})
     monkeypatch.setattr(consent_center_service, "ConsentDBService", lambda: ledger)
     monkeypatch.setattr(consent_center_service, "ActorIdentityService", _Identity)
@@ -1102,7 +1108,7 @@ async def test_revoke_deletes_the_export_and_links_the_original_request(client, 
     assert resp.status_code == 200, resp.text
     token = resp.json()["consent_token"]
     assert token in world.ledger.exports
-    assert token in consent._consent_exports
+    assert token not in consent._consent_exports
     assert len((await _exports(client, bundle_id))["exports"]) == 1
 
     revoked = await _revoke(client, scope="attr.identity.legal_name", request_id=request_id)

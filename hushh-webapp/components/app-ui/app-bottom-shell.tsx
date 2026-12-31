@@ -72,6 +72,15 @@ function reservesComposerSeparately(model: BottomShellModel) {
   return Boolean(model.agentBarHidden && !model.includeComposerHeight && !model.retainedChatHeightScoped);
 }
 
+/**
+ * Chat keeps its own bottom clearance, so a message box that gains or loses a
+ * row must not write on <html>: that restyles the whole page, on every new row
+ * and at both ends of a reply. Only the notices need the exact height.
+ */
+function chatOwnsItsClearance(model: BottomShellModel) {
+  return Boolean(model.agentBarHidden && !model.includeComposerHeight && model.retainedChatHeightScoped);
+}
+
 /** Shared persistent bottom chrome: separate voice and navigation bars. */
 export const AppBottomShell = memo(function AppBottomShell({ model }: { model: BottomShellModel }) {
   const command = useOptionalLocationCommand();
@@ -109,6 +118,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
     modelRef.current = model;
   }, [model]);
   const subtractAgentHeight = reservesComposerSeparately(model);
+  const keepsPageHeight = chatOwnsItsClearance(model);
   const applyHeightRef = useRef<(() => void) | null>(null);
   const scheduleRemeasureRef = useRef<(() => void) | null>(null);
 
@@ -121,6 +131,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       if (root.style.getPropertyValue("--app-bottom-shell-height") !== "0px") {
         root.style.setProperty("--app-bottom-shell-height", "0px");
       }
+      document.querySelector<HTMLElement>("[data-notice-frame]")?.style.removeProperty("--app-bottom-shell-height");
       if (
         shellRef.current &&
         shellRef.current.style.getPropertyValue("--app-bottom-shell-visual-height") !== "0px"
@@ -129,9 +140,6 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       }
       if (root.style.getPropertyValue("--bottom-nav-travel") !== "0px") {
         root.style.setProperty("--bottom-nav-travel", "0px");
-      }
-      if (root.style.getPropertyValue("--bottom-chrome-hide-distance") !== "0px") {
-        root.style.setProperty("--bottom-chrome-hide-distance", "0px");
       }
       return;
     }
@@ -167,8 +175,14 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       ) {
         shell.style.setProperty("--app-bottom-shell-keyboard-reservation", keyboardReservation);
       }
-      if (root.style.getPropertyValue("--app-bottom-shell-height") !== height) {
+      const published = root.style.getPropertyValue("--app-bottom-shell-height");
+      const keepPage = chatOwnsItsClearance(activeModel) && Boolean(published) && published !== "0px";
+      if (!keepPage && published !== height) {
         root.style.setProperty("--app-bottom-shell-height", height);
+      }
+      const notices = document.querySelector<HTMLElement>("[data-notice-frame]");
+      if (notices && notices.style.getPropertyValue("--app-bottom-shell-height") !== height) {
+        notices.style.setProperty("--app-bottom-shell-height", height);
       }
       if (shell.style.getPropertyValue("--app-bottom-shell-visual-height") !== visualHeight) {
         shell.style.setProperty("--app-bottom-shell-visual-height", visualHeight);
@@ -179,21 +193,9 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       ) {
         root.style.setProperty("--bottom-nav-travel", navigationTravel);
       }
-      if (
-        !navCollapsedByKeyboard &&
-        root.style.getPropertyValue("--bottom-chrome-hide-distance") !== navigationTravel
-      ) {
-        root.style.setProperty("--bottom-chrome-hide-distance", navigationTravel);
-      }
-      const fullHeight = `calc(${height} + var(--bottom-chrome-fade-overscan))`;
-      if (root.style.getPropertyValue("--bottom-chrome-full-height") !== fullHeight) {
-        root.style.setProperty(
-          "--bottom-chrome-full-height",
-          fullHeight,
-        );
-      }
     };
 
+    let measuredInChat = false;
     const measureAndPublish = (entries?: ResizeObserverEntry[]) => {
       const prev = measuredGeometryRef.current;
       let shellHeight = prev?.shellHeight ?? 0;
@@ -237,7 +239,10 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         Math.abs(prev.measuredAgentHeight - nextGeom.measuredAgentHeight) < 0.5 &&
         prev.navigationHeight === nextGeom.navigationHeight;
       measuredGeometryRef.current = nextGeom;
-      if (!unchanged || !prev) {
+      const scoped = chatOwnsItsClearance(modelRef.current);
+      const leavingChat = measuredInChat && !scoped;
+      measuredInChat = scoped;
+      if (!unchanged || leavingChat) {
         applyPublishedHeight();
       }
     };
@@ -250,12 +255,21 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       });
     };
 
-    applyHeightRef.current = applyPublishedHeight;
     scheduleRemeasureRef.current = scheduleRemeasure;
     measureAndPublish();
     const observer = new ResizeObserver((entries) => {
       measureAndPublish(entries);
     });
+    applyHeightRef.current = () => {
+      if (measuredInChat && !chatOwnsItsClearance(modelRef.current)) {
+        // The cached height belongs to the outgoing composer. Reobserve before
+        // paint even when the next bar happens to have the same height.
+        observer.unobserve(shell);
+        observer.observe(shell);
+        return;
+      }
+      applyPublishedHeight();
+    };
     observer.observe(shell);
     if (agentSlotRef.current) observer.observe(agentSlotRef.current);
     if (navigationSlotRef.current) observer.observe(navigationSlotRef.current);
@@ -309,11 +323,9 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
     };
   }, [hidden]);
 
-  // Apply cached clearance math synchronously on tab switch without forcing a
-  // getBoundingClientRect() layout reflow during the tap commit frame.
   useLayoutEffect(() => {
     applyHeightRef.current?.();
-  }, [subtractAgentHeight]);
+  }, [subtractAgentHeight, keepsPageHeight]);
 
   // Only remeasure when the voice slot mounts/unmounts, coalesced on rAF.
   useLayoutEffect(() => {
@@ -344,7 +356,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         data-bottom-chrome-progress-consumer=""
         className={`pointer-events-none fixed inset-x-0 bottom-0 z-[118] ${BOTTOM_CHROME_INSET_CLASSNAME} pb-[max(0.5rem,var(--app-safe-area-bottom-effective))]`}
       >
-        {/* Shared Option A Exponential Canvas Dissolve anchored beneath the floating bottom chrome. */}
+        {/* Shared edge dissolve anchored beneath the floating bottom chrome. */}
         <div
           aria-hidden
           data-testid="bottom-app-shell-mask-frame"

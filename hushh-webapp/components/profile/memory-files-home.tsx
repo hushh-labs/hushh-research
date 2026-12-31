@@ -6,10 +6,11 @@ import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
+import { SectionLabel } from "@/components/app-ui/typography";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { buildMemoryTabRoute, TOP_SHELL_TAB_REGISTRY, type MemoryTab } from "@/lib/navigation/top-shell-tabs";
-import { EditMemorySheet } from "@/components/files/edit-memory-sheet";
+import { requestMemoryEdit } from "@/lib/agent/memory-edit-handoff";
 import { ArrowLeft, FolderSimpleIcon, Pencil } from "@/components/icons";
 import { SecretsListGroup } from "@/components/secrets/secrets-list-group";
 import { Button } from "@/components/ui/button";
@@ -143,8 +144,7 @@ export function MemoryFilesHome(props: MemoryHomeProps) {
 
 function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
   const router = useRouter();
-  const { vaultKey, vaultOwnerToken, getVaultOwnerToken } = useVault();
-  const [editing, setEditing] = useState(false);
+  const { vaultKey, vaultOwnerToken } = useVault();
   const unlocked = Boolean(ownerId && vaultKey && vaultOwnerToken);
   const memoryFormat = useMemoryFormat(ownerId ?? null, unlocked);
   const { pages, loading, failed, retry } = useMemoryPages({
@@ -193,8 +193,8 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
   };
 
   return (
-    <div className="space-y-4" data-testid="memory-files-home">
-      <TopBarRouteExtension width="agent">
+    <div className="space-y-3" data-testid="memory-files-home" data-top-extension-tight="true">
+      <TopBarRouteExtension width="agent" className="pb-0">
         <div data-top-chrome-collapse-consumer="">
           <TopShellTabs
             ariaLabel="Memory sections"
@@ -215,53 +215,60 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
       >
         <div className="px-[var(--app-bottom-shell-inline-inset)]">
           {tab === "files" ? (
-            <section aria-label="Files" data-testid="memory-files-tab" className="space-y-3">
-              {path.length > 0 || canEdit ? (
-                <div className="flex min-h-11 items-center gap-2 px-1">
-                  {path.length > 0 ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setPath((current) => current.slice(0, -1))}
-                        aria-label={`Back to ${path.length > 1 ? path[path.length - 2] : "Files"}`}
-                        className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-foreground transition-opacity hover:opacity-80"
-                        data-testid="memory-files-back"
-                      >
-                        <ArrowLeft className="size-4" />
-                      </button>
-                      <nav aria-label="Folder path" className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-[color:var(--app-secondary-label)]">
-                        {["Files", ...path].map((segment, index, all) => {
-                          const last = index === all.length - 1;
-                          return (
-                            <span key={`${index}:${segment}`} className="flex items-center gap-1.5">
-                              {index > 0 ? <span aria-hidden>/</span> : null}
-                              {last ? (
-                                <span className="font-medium text-foreground" aria-current="page">{segment}</span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="inline-flex min-h-11 items-center px-1 hover:text-foreground"
-                                  onClick={() => setPath((current) => current.slice(0, index))}
-                                >
-                                  {segment}
-                                </button>
-                              )}
-                            </span>
-                          );
-                        })}
-                      </nav>
-                    </>
-                  ) : null}
-                  {canEdit ? (
-                    <Button type="button" variant="outline" size="compact" className="ml-auto shrink-0"
-                      disabled={pagesPending || pagesFailed} aria-haspopup="dialog"
-                      data-testid="memory-files-update-with-one" onClick={() => setEditing(true)}>
-                      <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
-                      Edit Files
-                    </Button>
-                  ) : null}
-                </div>
-              ) : null}
+            <section aria-label="Files" data-testid="memory-files-tab" className="space-y-2.5">
+              <div className={path.length > 0 ? "flex min-h-11 items-center gap-2 px-1" : "flex min-h-9 items-center gap-2 px-1"}>
+                {path.length > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setPath((current) => current.slice(0, -1))}
+                      aria-label={`Back to ${path.length > 1 ? path[path.length - 2] : "Files"}`}
+                      className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-foreground transition-opacity hover:opacity-80"
+                      data-testid="memory-files-back"
+                    >
+                      <ArrowLeft className="size-4" />
+                    </button>
+                    <nav aria-label="Folder path" className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-[color:var(--app-secondary-label)]">
+                      {["Files", ...path].map((segment, index, all) => {
+                        const last = index === all.length - 1;
+                        return (
+                          <span key={`${index}:${segment}`} className="flex min-w-0 items-center gap-1.5">
+                            {index > 0 ? <span aria-hidden>/</span> : null}
+                            {last ? (
+                              <span className="min-w-0 break-words font-medium text-foreground" aria-current="page">{segment}</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="min-h-11 min-w-0 break-words px-1 hover:text-foreground"
+                                onClick={() => setPath((current) => current.slice(0, index))}
+                              >
+                                {segment}
+                              </button>
+                            )}
+                          </span>
+                        );
+                      })}
+                    </nav>
+                  </>
+                ) : (
+                  <SectionLabel
+                    data-slot="settings-group-heading"
+                    role="heading"
+                    aria-level={2}
+                  >
+                    Memory Files
+                  </SectionLabel>
+                )}
+                {canEdit ? (
+                  <Button type="button" variant="outline" size="compact" className="ml-auto shrink-0"
+                    disabled={pagesPending || pagesFailed}
+                    data-testid="memory-files-update-with-one"
+                    onClick={() => { if (ownerId && requestMemoryEdit({ ownerId, returnTo: `${window.location.pathname}${window.location.search}` })) router.push(ROUTES.HOME); }}>
+                    <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
+                    Edit Files
+                  </Button>
+                ) : null}
+              </div>
 
               {entries.length > 0 ? (
                 <SettingsGroup separatorInset testId="memory-files-list">
@@ -296,7 +303,7 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
               ) : null}
 
               {pagesPending ? (
-                <SurfaceInset className="px-4 py-4 text-sm text-muted-foreground">Opening your memory…</SurfaceInset>
+                <SurfaceInset role="status" className="px-4 py-4 text-sm text-muted-foreground">Opening your memory</SurfaceInset>
               ) : pagesFailed ? (
                 <SurfaceInset className="flex items-center justify-between gap-3 px-4 py-4 text-sm text-muted-foreground">
                   <span>Your memory couldn’t be opened.</span>
@@ -332,10 +339,6 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
           {tab === "sharing" ? <div data-testid="memory-sharing-tab">{sharing}</div> : null}
         </div>
       </SwipeViews>
-      {canEdit && ownerId && vaultKey ? (
-        <EditMemorySheet key={ownerId} open={editing} onOpenChange={setEditing} ownerId={ownerId}
-          vaultKey={vaultKey} getToken={getVaultOwnerToken} backRoute={ROUTES.PKM} />
-      ) : null}
     </div>
   );
 }

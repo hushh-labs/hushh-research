@@ -22,14 +22,21 @@ import { buildTimeZoneOptions } from "@/lib/services/lifecycle-email-preference-
 import { useDocumentFeedStream } from "@/lib/feed/use-document-feed-stream";
 import {
   Suspense,
+  memo,
   useCallback,
+  useContext,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { LayoutRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { NavigationPromisesContext, PathnameContext, SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
+import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activity";
 import { isNative } from "@/lib/capacitor/platform";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { backendPhoneIsMissing } from "@/lib/auth/phone-identity";
@@ -161,6 +168,7 @@ import { VOICE_CONFIRM_DATA_KEY } from "@/lib/finance/actions/voice-action-card"
 import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { useStepProgress } from "@/lib/progress/step-progress-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { currentPkmInvalidationEpoch } from "@/lib/cache/pkm-invalidation-epoch";
 import { useConsentPendingSummaryCount } from "@/lib/consent/use-consent-pending-summary-count";
 import { isPkmDeveloperHost } from "@/app/one/pkm/developer-visibility";
@@ -171,8 +179,13 @@ import {
   executeVerifiedAccountDeletion,
   isHandledAccountDeletionOutcome,
   resolveDeleteAccountAuth,
-  revokeVaultBanksBeforeErasure,
 } from "@/lib/flows/delete-account";
+import {
+  finishAccountResetOnDevice,
+  prepareAccountReset,
+  requestAccountReset,
+  type ConfirmedReset,
+} from "@/lib/flows/reset-account";
 import { buildLoginRouteWithAuthSessionNotice } from "@/lib/auth/session-invalidation";
 import {
   normalizeInternalRouteHref,
@@ -205,6 +218,11 @@ import {
 import { useProfileNetWorthScore } from "./use-profile-net-worth-score";
 import { profileRouteRequiresUnlockedVault } from "./profile-vault-policy";
 import { NetWorthScoreCard, netWorthScoreDisplay } from "@/components/profile/net-worth-score-card";
+import {
+  PublicProfileDiscoveryCard,
+  PublicProfileDiscoveryEntryBody,
+  usePublicProfileDiscoveryEntry,
+} from "@/components/profile/public-profile-discovery-card";
 import { backProfilePane } from "@/lib/navigation/profile-pane-back";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import {
@@ -227,13 +245,13 @@ import { DisplayNameEditor } from "@/components/profile/display-name-editor";
 import { NativeDisplayNameEditor } from "@/components/profile/native-display-name-editor";
 import { NativePhoneVerificationFlow } from "@/components/profile/native-phone-verification-flow";
 import { useAccountPhoneBinding } from "@/components/profile/use-account-phone-binding";
-import { AccountService } from "@/lib/services/account-service";
 import {
   AccountResetNotConfirmedError,
   classifyDeletionError,
   lifecycleOutcomeToVoice,
   marketplaceOutcomeToVoice,
   resetErrorMessage,
+  resetFollowUpMessage,
   resolveMarketplaceTarget,
   resolveResetOutcome,
   supportOutcomeToVoice,
@@ -278,7 +296,6 @@ import { loadProfilePkmMetadataForVaultState } from "@/lib/profile/profile-pkm-m
 import { applySlicePosture } from "@/lib/personal-knowledge-model/slice-publishing";
 import { formatMaskedPhoneNumber } from "@/lib/services/phone-display";
 import type { DomainManifest } from "@/lib/personal-knowledge-model/manifest";
-import { UserLocalStateService } from "@/lib/services/user-local-state-service";
 import { VaultService, type VaultWrapper } from "@/lib/services/vault-service";
 import type { VaultMethod } from "@/lib/services/vault-method-service";
 import {
@@ -531,14 +548,22 @@ type ProfilePageProps = {
   onNativeMenuClose?: () => void;
 };
 
-function ProfilePageContent({
+const ProfilePageContent = memo(function ProfilePageContent({
+  registerSteps,
+  completeStep,
+  reset,
+  pendingConsents,
   presentation = "route",
   paneLocation,
   panePresentation,
   nativeControlsEligible = true,
   nativeMenuOpen = false,
   onNativeMenuClose,
-}: ProfilePageProps) {
+  closed,
+}: ProfilePageProps & {
+  closed: boolean;
+  pendingConsents: number | null;
+} & Pick<ReturnType<typeof useStepProgress>, "registerSteps" | "completeStep" | "reset">) {
   const [retainedConnectors, setRetainedConnectors] = useState<ConnectorsPanelPresentation>();
   const isPanePresentation = presentation !== "route";
   const [canShowPkmAgentLab, setCanShowPkmAgentLab] = useState(false);
@@ -575,8 +600,6 @@ function ProfilePageContent({
   const voiceGetIdToken = useMemo(() => user?.getIdToken ? () => user.getIdToken() : null, [user]);
   const { personaState, refresh: refreshPersonaState } = usePersonaState();
   const { vaultKey, vaultOwnerToken, isVaultUnlocked, getVaultOwnerToken, lockVault } = useVault();
-  const pendingConsents = useConsentPendingSummaryCount();
-  const { registerSteps, completeStep, reset } = useStepProgress();
 
   const [showVaultUnlock, setShowVaultUnlock] = useState(false);
 
@@ -597,14 +620,22 @@ function ProfilePageContent({
   const cloudCleanupRequired = cloudCleanupProvider !== null;
   useEffect(() => { setCloudCleanupProvider(null); }, [applicationOwnerId]);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  // Null operation: the confirmation is open while the server ties it to this vault.
+  const [resetConfirm, setResetConfirm] = useState<{ operationId: string | null } | null>(null);
+  const showResetConfirm = resetConfirm !== null;
+  const canConfirmReset = resetConfirm?.operationId != null;
+  const resetPreparation = useRef<object | null>(null);
+  const closeResetConfirm = useCallback(() => {
+    resetPreparation.current = null;
+    setResetConfirm(null);
+  }, []);
   const [isResetting, setIsResetting] = useState(false);
   const accountPreparation = useRef(new AccountConfirmationPreparation());
   const dismissAccountConfirmation = useCallback(() => {
     if (isDeleting || isResetting) return;
     accountPreparation.current.invalidate();
-    setShowDeleteConfirm(false); setShowResetConfirm(false);
-  }, [isDeleting, isResetting]);
+    setShowDeleteConfirm(false); closeResetConfirm();
+  }, [closeResetConfirm, isDeleting, isResetting]);
   const phoneNavigationGuard = useRef<(() => boolean) | null>(null);
   const bindPhoneNavigationGuard = useCallback((guard: (() => boolean) | null) => { phoneNavigationGuard.current = guard; }, []);
   const closeNativeProfile = useCallback(() => {
@@ -755,6 +786,16 @@ function ProfilePageContent({
     open: () => openVaultBackedPanel("net-worth-score"),
     returnPath: () => buildProfilePaneHref(pathname, searchParams, { panel: "net-worth-score", detail: null }),
   });
+  const profileDiscovery = usePublicProfileDiscoveryEntry(applicationOwnerId, {
+    ignoreDismissed: true,
+    enabled: !closed && activePanel === null && (presentation !== "native-page" || nativeMenuOpen),
+  });
+  const { setOpen: setProfileDiscoveryOpen } = profileDiscovery;
+  useLayoutEffect(() => {
+    if (presentation === "native-page" && (!nativeMenuOpen || activePanel !== null)) {
+      setProfileDiscoveryOpen(false);
+    }
+  }, [presentation, nativeMenuOpen, activePanel, setProfileDiscoveryOpen]);
   const emailPreference = useMarketingPreference(activePanel === "account" ? applicationOwnerId ?? null : null, "account");
   const lifecycleEmailPreference = useLifecycleEmailPreference(activePanel === "account" ? applicationOwnerId ?? null : null);
   const nativeQuietTimeZoneOptions = useMemo(
@@ -845,9 +886,9 @@ function ProfilePageContent({
     const preparation = accountPreparation.current;
     preparation.invalidate();
     accountPreparationOwner.current = nativeDetailOwner;
-    setShowDeleteConfirm(false); setShowResetConfirm(false);
+    setShowDeleteConfirm(false); closeResetConfirm();
     return () => { preparation.invalidate(); accountPreparationOwner.current = null; };
-  }, [nativeDetailOwner]);
+  }, [closeResetConfirm, nativeDetailOwner]);
   const supportOwner = useRef<string | null>(nativeDetailOwner);
   const supportDraftOwner = useRef(nativeDetailOwner);
   useLayoutEffect(() => {
@@ -1685,7 +1726,8 @@ function ProfilePageContent({
       }
 
       if (!initialized) {
-        registerSteps(1);
+        // The line means a first load. With a saved copy the new answer arrives quietly.
+        if (!applicationOwnerId || !CacheService.getInstance().peek(CACHE_KEYS.PKM_METADATA(applicationOwnerId))) registerSteps(1);
         setInitialized(true);
       }
 
@@ -1846,7 +1888,7 @@ function ProfilePageContent({
             });
           })(),
           {
-            loading: "Deleting your account...",
+            loading: "Deleting your account",
             success: "Account deleted.",
             error: accountDeletionErrorMessage,
             variant: "destructive",
@@ -1888,17 +1930,95 @@ function ProfilePageContent({
         accountPreparationOwner.current === visitOwner && snapshotVaultSessionEpoch() === epoch,
       checkVault: () => VaultService.checkVault(owner!.ownerId), vaultKnown: setHasVault,
       canMutate: () => vaultAccess.canMutateSecureData && !!getVaultOwnerToken(),
-      confirm: () => { setShowDeleteConfirm(kind === "delete"); setShowResetConfirm(kind === "reset"); },
+      confirm: () => {
+        setShowDeleteConfirm(kind === "delete");
+        if (kind === "reset") void openResetConfirm();
+        else closeResetConfirm();
+      },
       unlock: () => requestVaultUnlock(kind === "delete" ? "delete_account" : "reset_account"),
     });
   };
   const handleDeleteClick = () => prepareAccountConfirmation("delete");
+
+  // The operation is taken when the confirmation opens, so what is erased is the
+  // vault this person was looking at, never one created before a late tap.
+  const openResetConfirm = async () => {
+    const owner = snapshotValidatedAuthSessionPrincipal();
+    if (!user || !owner || owner.firebaseUid !== user.uid) return;
+    const preparation = {};
+    resetPreparation.current = preparation;
+    setResetConfirm({ operationId: null });
+    const isCurrent = () => isValidatedAuthSessionOwnerCurrent(owner);
+    const isOpen = () => resetPreparation.current === preparation && isCurrent();
+    try {
+      const resolution = await resolveDeleteAccountAuth({
+        userId: owner.ownerId,
+        owner,
+        existingVaultOwnerToken: getVaultOwnerToken(),
+      });
+      if (!isOpen()) return;
+      if (resolution.kind === "needs_unlock") {
+        askToUnlockForReset();
+        return;
+      }
+      setHasVault(resolution.hasVault);
+      const prepared = await prepareAccountReset({
+        userId: owner.ownerId,
+        vaultOwnerToken: resolution.token,
+        isCurrent,
+      });
+      if (prepared.kind === "already_reset") {
+        if (!isCurrent()) return;
+        closeResetConfirm();
+        const followUp = await finishReset(owner.ownerId, isCurrent, prepared.confirmed);
+        morphyToast.success("Account reset. Create a new vault password.");
+        if (followUp) morphyToast.warning(followUp);
+        if (isCurrent()) router.replace(ROUTES.HOME);
+        return;
+      }
+      if (isOpen()) setResetConfirm({ operationId: prepared.operationId });
+    } catch (error) {
+      if (!isOpen()) return;
+      console.warn("Reset preparation refused:", error);
+      closeResetConfirm();
+      morphyToast.error(resetErrorMessage(error));
+    }
+  };
+  const openResetConfirmRef = useRef(openResetConfirm);
+  useEffect(() => { openResetConfirmRef.current = openResetConfirm; });
+
+  const askToUnlockForReset = () => {
+    morphyToast.info("Please unlock your vault first to reset your account.");
+    closeResetConfirm();
+    setVaultUnlockReason("reset_account");
+    setShowVaultUnlock(true);
+  };
+
+  /** What this device does once the server confirmed a reset. */
+  const finishReset = async (
+    ownerId: string,
+    isCurrent: () => boolean,
+    confirmed: ConfirmedReset,
+  ): Promise<string | null> => {
+    const device = await finishAccountResetOnDevice(ownerId, confirmed, { lockVault, isCurrent });
+    const followUp = resetFollowUpMessage(confirmed.result, device !== "leftovers");
+    if (!isCurrent() || device === "untouched") return followUp;
+    // Only the sign-in and phone are left. Home asks for a new vault
+    // password next, then every feature is set up again.
+    setOnboardingRequiredCookie(true);
+    setOnboardingFlowActiveCookie(true);
+    // The reset is done, so a failed refresh must not be shown as a failed reset.
+    await refreshPersonaState({ force: true }).catch(() => undefined);
+    return followUp;
+  };
 
   const handleResetAccount = async (): Promise<
     "reset" | "not_reset" | "unknown" | "needs_unlock" | "auth_failed"
   > => {
     const owner = snapshotValidatedAuthSessionPrincipal();
     if (!user || !owner || owner.firebaseUid !== user.uid) return "auth_failed";
+    const operationId = resetConfirm?.operationId;
+    if (!operationId) return "not_reset";
     const isCurrent = () => isValidatedAuthSessionOwnerCurrent(owner);
 
     setIsResetting(true);
@@ -1908,22 +2028,19 @@ function ProfilePageContent({
       resolution = await resolveDeleteAccountAuth({
         userId: owner.ownerId,
         owner,
-        existingVaultOwnerToken: vaultOwnerToken ?? null,
+        existingVaultOwnerToken: getVaultOwnerToken(),
       });
     } catch (error) {
       console.error("Reset account auth error:", error);
       morphyToast.error("Failed to reset account. Please try again.");
       setIsResetting(false);
-      setShowResetConfirm(false);
+      closeResetConfirm();
       return "auth_failed";
     }
 
     if (resolution.kind === "needs_unlock") {
-      morphyToast.info("Please unlock your vault first to reset your account.");
       setIsResetting(false);
-      setShowResetConfirm(false);
-      setVaultUnlockReason("reset_account");
-      setShowVaultUnlock(true);
+      askToUnlockForReset();
       return "needs_unlock";
     }
 
@@ -1939,52 +2056,40 @@ function ProfilePageContent({
     // `committed` is set the moment the backend confirms, so a failure in the
     // local cleanup that follows is reported as a committed reset with a
     // failed refresh -- not as an unknown backend outcome.
-    const settlement = { committed: false };
+    const settlement: { committed: boolean; followUp: string | null } = {
+      committed: false,
+      followUp: null,
+    };
     try {
       await morphyToast
         .promise(
           (async () => {
-            await revokeVaultBanksBeforeErasure({
+            const confirmed = await requestAccountReset({
               userId: owner.ownerId,
               isCurrent,
+              operationId,
+              hasVault: resolution.hasVault,
               vaultKey,
               vaultOwnerToken: resolution.token,
             });
-            if (!isCurrent()) throw new Error("Account changed before reset.");
-            const result = await AccountService.resetAccount(resolution.token);
-            const resetOutcome = resolveResetOutcome(result);
+            const resetOutcome = resolveResetOutcome(confirmed.result);
             if (resetOutcome !== "reset") {
               throw new AccountResetNotConfirmedError(resetOutcome);
             }
             settlement.committed = true;
-
-            CacheSyncService.onAccountDeleted(owner.ownerId);
-            await UserLocalStateService.clearForUser(owner.ownerId, { deleteDurableReceipts: true });
-            if (!isCurrent()) return;
-            await refreshPersonaState({ force: true });
-            if (!isCurrent()) return;
-
-            // Reset returns the account to a fresh, just-onboarded state: keep
-            // the identity and vault, but re-run onboarding on the next visit.
-            setOnboardingRequiredCookie(true);
-            setOnboardingFlowActiveCookie(true);
+            settlement.followUp = await finishReset(owner.ownerId, isCurrent, confirmed);
           })(),
           {
-            loading: "Resetting your account...",
-            success: "Account reset. Restarting onboarding...",
+            loading: "Resetting your account",
+            success: "Account reset. Create a new vault password.",
             error: (error: unknown) => resetErrorMessage(error),
             variant: "destructive",
           },
         )
         .unwrap();
 
-      if (isCurrent()) {
-        // The reset ended this unlock's access on the server. Lock before
-        // leaving, so setup opens with one clean unlock instead of failing
-        // requests; the chat home owns first-run setup.
-        lockVault();
-        router.replace(ROUTES.HOME);
-      }
+      if (settlement.followUp) morphyToast.warning(settlement.followUp);
+      if (isCurrent()) router.replace(ROUTES.HOME);
       return "reset";
     } catch (error) {
       console.error("Reset account error:", error);
@@ -1992,7 +2097,7 @@ function ProfilePageContent({
       return settlement.committed ? "reset" : "unknown";
     } finally {
       setIsResetting(false);
-      setShowResetConfirm(false);
+      closeResetConfirm();
     }
   };
 
@@ -2217,10 +2322,10 @@ function ProfilePageContent({
   const deleteDialogTitle = DELETE_ACCOUNT_DIALOG_TITLE;
   const deleteDialogDescription = DELETE_ACCOUNT_DIALOG_DESCRIPTION;
 
-  const resetRowDescription = "Clears saved details. Keeps sign-in.";
+  const resetRowDescription = "Erases your vault and saved information.";
   const resetDialogTitle = "Reset account?";
   const resetDialogDescription =
-    "Clears saved details and setup progress. Your sign-in and vault stay.";
+    "Permanently deletes your vault, files, connected accounts and saved information. Your sign-in, phone number, accepted terms, coin balance and completed referrals stay. You'll create a new vault password next.";
 
   const handleVaultUnlockOpenChange = (open: boolean) => {
     setShowVaultUnlock(open);
@@ -2256,7 +2361,7 @@ function ProfilePageContent({
     vaultUnlockReason === "delete_account"
       ? "This permanently removes encrypted records."
       : vaultUnlockReason === "reset_account"
-        ? "Saved details reset. Account and vault stay."
+        ? "This permanently deletes your vault and everything in it."
         : vaultUnlockPrompt("to continue.");
 
   const displayedUnlockMethod = effectiveVaultMethod ?? vaultMethod;
@@ -2273,12 +2378,12 @@ function ProfilePageContent({
   );
 
   const marketplaceStatusText = loadingMarketplaceOptIn
-    ? "Checking visibility…"
+    ? "Checking visibility"
     : marketplaceOptIn
       ? "Discoverable to RIAs"
       : "Hidden from marketplace search";
   const contactDiscoverableStatusText = loadingContactDiscoverable
-    ? "Checking discoverability…"
+    ? "Checking discoverability"
     : contactDiscoverable
       ? "Verified people with your number can find and connect with you automatically. No location or personal information is shared."
       : "Hidden from contact sync";
@@ -2301,7 +2406,7 @@ function ProfilePageContent({
   const manageSavedPhone = phoneNeedsVerification && Boolean(accountSavedPhone);
   const phoneAvailabilityText = accountPhoneStatus === "unavailable"
     ? "Phone number temporarily unavailable"
-    : "Checking phone number…";
+    : "Checking phone number";
   const phoneSummaryText = accountSavedPhone
     ? formatMaskedPhoneNumber(accountSavedPhone)
     : phoneNeedsVerification
@@ -2359,7 +2464,7 @@ function ProfilePageContent({
   const securitySummaryText = vaultAccess.needsVaultCreation
     ? "Vault not created yet"
     : loadingVaultMethod
-      ? "Loading methods…"
+      ? "Loading methods"
       : vaultAccess.needsUnlock
         ? "Locked"
         : readableMethod(displayedUnlockMethod);
@@ -3827,23 +3932,24 @@ function ProfilePageContent({
           voiceLabel="Payouts" voicePurpose="Opens payout setup and transaction history."
           chevron onClick={() => openVaultBackedPanel("payouts")} />
       </SettingsGroup>
-      <ProfileDisclosureGroup
-        icon={PROFILE_ICONS.mail}
-        title={EMAIL_MASTER_TITLE}
-        description={
-          emailPreference.value || lifecycleEmailPreference.value
-            ? formatEmailPreferencesSummary(emailPreference, lifecycleEmailPreference)
-            : "Optional reminders and product news."
-        }
-        testId="account-email-updates-toggle"
-      >
-        <div id="email-updates">
+      <div id="email-updates">
+        <ProfileDisclosureGroup
+          icon={PROFILE_ICONS.mail}
+          title={EMAIL_MASTER_TITLE}
+          description={
+            emailPreference.value || lifecycleEmailPreference.value
+              ? formatEmailPreferencesSummary(emailPreference, lifecycleEmailPreference)
+              : "Optional reminders and product news."
+          }
+          testId="account-email-updates-toggle"
+        >
           <UnifiedEmailPreferencesPanel
             marketing={emailPreference}
             lifecycle={lifecycleEmailPreference}
+            embeddedInDisclosure
           />
-        </div>
-      </ProfileDisclosureGroup>
+        </ProfileDisclosureGroup>
+      </div>
       <ProfileDisclosureGroup
         icon={PROFILE_ICONS.reset}
         tone="destructive"
@@ -4155,7 +4261,7 @@ function ProfilePageContent({
             }
           >
             {sendingSupportMessage
-              ? "Sending..."
+              ? "Sending"
               : supportPresentation.submitLabel}
           </Button>
         </form>
@@ -4241,7 +4347,7 @@ function ProfilePageContent({
         {vaultAccess.hasVault && loadingVaultMethod ? (
           <SurfaceInset className="flex items-center gap-2 px-4 py-4 text-sm text-muted-foreground">
             <Icon icon={Loader2} size="sm" className="animate-spin" />
-            Loading vault methods...
+            Loading vault methods
           </SurfaceInset>
         ) : null}
 
@@ -4314,7 +4420,7 @@ function ProfilePageContent({
             gmail.status?.google_email
               ? gmail.status.google_email
               : gmail.loadingStatus
-                ? "Resolving connected inbox..."
+                ? "Resolving connected inbox"
                 : "No Mail inbox connected yet."
           }
         />
@@ -4396,7 +4502,7 @@ function ProfilePageContent({
           {savingFinancialContext ? (
             <>
               <Icon icon={Loader2} size="sm" className="mr-2 animate-spin" />
-              Saving...
+              Saving
             </>
           ) : editingFinancialContextId ? (
             "Update"
@@ -4611,7 +4717,7 @@ function ProfilePageContent({
       description: "Saved details and sharing.",
       content: (
         <p role="status" className="py-4 text-sm text-muted-foreground">
-          Opening Memory…
+          Opening Memory
         </p>
       ),
     });
@@ -4748,7 +4854,7 @@ function ProfilePageContent({
         key: `detail:${activeDetail}`,
         title: missingDomain ? "Memory details" : "Connection access",
         content: <p role="status" className="px-4 py-5 text-sm text-muted-foreground">
-          {pending ? "Loading…" : failed ? "Couldn’t load these details. Go back and try again." :
+          {pending ? "Loading" : failed ? "Couldn’t load these details. Go back and try again." :
             "These details are no longer available. Go back to Memory."}
         </p>,
       });
@@ -4765,7 +4871,7 @@ function ProfilePageContent({
       buildProfileConnectorsStackEntry({
         detail: activeDetail,
         updateView: updateProfileView,
-        ...(presentation === "native-page" ? { content: retainedConnectors?.webBody ?? <p role="status">Loading connectors…</p> } : {}),
+        ...(presentation === "native-page" ? { content: retainedConnectors?.webBody ?? <p role="status">Loading connectors</p> } : {}),
       }),
     );
   } else if (activePanel === "legal") {
@@ -4957,6 +5063,7 @@ function ProfilePageContent({
         <SurfaceStack compact>
           <NetWorthScoreCard report={nws.report} status={nws.status} primary={nws.primary}
             secondary={nws.secondary} onOpen={() => openVaultBackedPanel("net-worth-score")} />
+          <PublicProfileDiscoveryEntryBody model={profileDiscovery} dismissible={false} className="mb-0" />
           <div
             className="profile-home-content"
             onPointerMoveCapture={() => {
@@ -5096,7 +5203,7 @@ function ProfilePageContent({
                 }
                 onClick={() => void vaultMethods.savePassword()}
               >
-                {switchingVaultMethod ? "Saving..." : "Save new password"}
+                {switchingVaultMethod ? "Saving" : "Save new password"}
               </ActionButton>
             </div>
           </TaskSurfaceBody>
@@ -5140,7 +5247,7 @@ function ProfilePageContent({
                 }
               }}
             >
-              {switchingVaultMethod ? "Removing..." : "Remove passkey"}
+              {switchingVaultMethod ? "Removing" : "Remove passkey"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -5197,7 +5304,7 @@ function ProfilePageContent({
               return;
             }
             if (vaultUnlockReason === "reset_account") {
-              setTimeout(() => setShowResetConfirm(true), 300);
+              setTimeout(() => void openResetConfirmRef.current(), 300);
               setTimeout(() => {
                 vaultUnlockCompletingRef.current = false;
               }, 0);
@@ -5304,13 +5411,13 @@ function ProfilePageContent({
               disabled={isDeleting || cloudCleanupRequired}
               hidden={cloudCleanupRequired}
             >
-              {isDeleting ? "Deleting..." : "Delete account"}
+              {isDeleting ? "Deleting" : "Delete account"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </TaskAlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={showResetConfirm} onOpenChange={setShowResetConfirm}>
+      <AlertDialog open={showResetConfirm} onOpenChange={(open) => { if (!open && !isResetting) closeResetConfirm(); }}>
         <TaskAlertDialogContent taskSize="confirm"
           overlayClassName={
             isPanePresentation ? accountStyles.accountDialogOverlay : undefined
@@ -5339,16 +5446,16 @@ function ProfilePageContent({
                 event.preventDefault();
                 void handleResetAccount();
               }}
-              disabled={isResetting}
+              disabled={isResetting || !canConfirmReset}
             >
-              {isResetting ? "Resetting..." : "Reset account"}
+              {isResetting ? "Resetting" : "Reset account"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </TaskAlertDialogContent>
       </AlertDialog>
     </AppPageShell>
   );
-  if (presentation !== "native-page") return page;
+  if (presentation !== "native-page") return <CatchUpLater closed={closed}>{page}</CatchUpLater>;
   const legalParent = profileLegalParentForPresentation(panePresentation?.history);
   const nativeLegal = projectNativeProfileLegal(activeDetail === "privacy" || activeDetail === "terms" ? activeDetail : null,
     (detail, mode) => updateProfileView({ panel: "legal", detail }, mode), () => router.push(ROUTES.DELETE_ACCOUNT), legalParent === true);
@@ -5438,28 +5545,28 @@ function ProfilePageContent({
       ] : []),
       ...(!nativeMarketingLoaded ? [{
         id: "email-marketing-retry",
-        label: emailPreference.loading ? "Loading product news…" : "Retry product news preferences",
+        label: emailPreference.loading ? "Loading product news" : "Retry product news preferences",
         detail: emailPreference.error ?? undefined,
         enabled: !emailPreference.loading,
         pending: emailPreference.loading,
       }] : []),
       ...(!nativeLifecycleLoaded ? [{
         id: "email-lifecycle-retry",
-        label: lifecycleEmailPreference.loading ? "Loading reminder preferences…" : "Retry reminder preferences",
+        label: lifecycleEmailPreference.loading ? "Loading reminder preferences" : "Retry reminder preferences",
         detail: lifecycleEmailPreference.error ?? undefined,
         enabled: !lifecycleEmailPreference.loading,
         pending: lifecycleEmailPreference.loading,
       }] : []),
       ...(nativeEmailHasChanges || nativeEmailBusy ? [{
         id: "email-unified-save",
-        label: nativeEmailBusy ? "Saving…" : "Save email preferences",
+        label: nativeEmailBusy ? "Saving" : "Save email preferences",
         enabled: !nativeEmailBusy,
         pending: nativeEmailBusy,
         prominent: true,
       }] : []),
     ] : [{
       id: "email-unified-retry",
-      label: nativeEmailLoading ? "Loading email preferences…" : "Retry email preferences",
+      label: nativeEmailLoading ? "Loading email preferences" : "Retry email preferences",
       detail: nativeEmailAllError ?? undefined,
       enabled: !nativeEmailLoading,
       pending: nativeEmailLoading,
@@ -5485,15 +5592,15 @@ function ProfilePageContent({
     sections: [{ id: "account-confirmation", rows: [
       { id: "account-confirmation-description", label: showDeleteConfirm ? deleteDialogDescription : resetDialogDescription,
         enabled: true, readOnly: true },
-      { id: "account-confirmation-submit", label: showDeleteConfirm ? isDeleting ? "Deleting…" : "Delete account" : isResetting ? "Resetting…" : "Reset account",
-        enabled: !isDeleting && !isResetting, pending: isDeleting || isResetting, destructive: true },
+      { id: "account-confirmation-submit", label: showDeleteConfirm ? isDeleting ? "Deleting" : "Delete account" : isResetting ? "Resetting" : "Reset account",
+        enabled: !isDeleting && !isResetting && (showDeleteConfirm || canConfirmReset), pending: isDeleting || isResetting, destructive: true },
       { id: "account-confirmation-cancel", label: "Cancel", enabled: !isDeleting && !isResetting },
     ] }],
   } : undefined;
   return <><RetainedProfileConnectors open={nativeMenuOpen && activePanel === "connectors" && vaultAccess.canMutateSecureData}
     connectorId={activeDetail?.startsWith("connector:") ? activeDetail.slice("connector:".length) : null}
     onConnectorChange={changeRetainedConnector} publish={setRetainedConnectors} />
-  <NativeProfilePresentation lifetime={nativeDetailOwner} detail={!!activePanel} onVoiceCapability={setNativeVoiceAvailable} onDevicesCapability={setNativeDevicesAvailable} onVaultCapability={setNativeVaultAvailable} onPricingCapability={setNativePricingAvailable} onPayoutCapability={setNativePaymentsAvailable} onMemoryCapability={setNativeMemoryAvailable} onSharedMemoryCapability={setNativeSharedMemoryAvailable} onSecretMemoryCapability={setNativeSecretsAvailable} onFinanceCapability={setNativeFinanceAvailable} onWorldModelCapability={setNativeWorldModelAvailable} onRuntimeCapability={setNativeRuntimeAvailable} onConnectorsCapability={setNativeConnectorsAvailable}
+  <NativeProfilePresentation lifetime={nativeDetailOwner} detail={!!activePanel || profileDiscovery.open} onVoiceCapability={setNativeVoiceAvailable} onDevicesCapability={setNativeDevicesAvailable} onVaultCapability={setNativeVaultAvailable} onPricingCapability={setNativePricingAvailable} onPayoutCapability={setNativePaymentsAvailable} onMemoryCapability={setNativeMemoryAvailable} onSharedMemoryCapability={setNativeSharedMemoryAvailable} onSecretMemoryCapability={setNativeSecretsAvailable} onFinanceCapability={setNativeFinanceAvailable} onWorldModelCapability={setNativeWorldModelAvailable} onRuntimeCapability={setNativeRuntimeAvailable} onConnectorsCapability={setNativeConnectorsAvailable}
     referrals={{ active: nativeReferralActive, pages: nativeReferrals.pages, rows: nativeReferrals.rows, editor: nativeReferrals.editor, formScene: nativeReferrals.formScene,
       root: () => updateProfileView({ panel: null, detail: null }, "replace") }}
     workspace={activePanel === "hosting" || activePanel === "software-updates" ? { kind: activePanel,
@@ -5709,14 +5816,35 @@ function ProfilePageContent({
       ...(nws.unlocked ? { scoreCard: {
         ...netWorthScoreDisplay(nws.report), status: nws.status, primary: nws.primary, secondary: nws.secondary,
         onOpen: () => openVaultBackedPanel("net-worth-score"),
+      } } : {}),
+      ...(profileDiscovery.visible ? { profileDiscovery: {
+        label: profileDiscovery.ready ? "Review your profile" : "Claim your profile",
+        onOpen: () => {
+          if (profileDiscovery.ready) {
+            router.push(ROUTES.ONE_PROFILE_DISCOVERY);
+          } else {
+            setProfileDiscoveryOpen(true);
+          }
+        },
       } } : {}) }}
     page={{ pane: true, contentInset: "profile", bodyClassName: "profile-pane-scroll-root",
-      title: nativeActiveHeading?.owner === nativeDetailOwner ? nativeActiveHeading.title : typeof profileStackEntries.at(-1)?.title === "string" ? String(profileStackEntries.at(-1)?.title) : "Profile",
-      owner: applicationOwnerId, context: JSON.stringify([applicationOwnerId, snapshotVaultSessionEpoch(), activePanel, activeDetail]),
-      onClose: closeNativeProfile, onBack: () => backProfilePane(pathname, searchParams) }}>
-    {page}
+      title: profileDiscovery.open && !activePanel ? "Claim your profile" : nativeActiveHeading?.owner === nativeDetailOwner ? nativeActiveHeading.title : typeof profileStackEntries.at(-1)?.title === "string" ? String(profileStackEntries.at(-1)?.title) : "Profile",
+      owner: applicationOwnerId, context: JSON.stringify([applicationOwnerId, snapshotVaultSessionEpoch(), activePanel, activeDetail, profileDiscovery.open && !activePanel ? "profile-discovery" : null]),
+      onClose: () => { setProfileDiscoveryOpen(false); closeNativeProfile(); },
+      onBack: () => {
+        if (profileDiscovery.open && !activePanel) {
+          setProfileDiscoveryOpen(false);
+          return;
+        }
+        backProfilePane(pathname, searchParams);
+      } }}>
+    {profileDiscovery.open && !activePanel ? (
+      <div className="p-4">
+        <PublicProfileDiscoveryCard key={applicationOwnerId} userId={applicationOwnerId} />
+      </div>
+    ) : page}
   </NativeProfilePresentation></>;
-}
+});
 
 function NotificationsPreferenceGroup() {
   return (
@@ -5755,8 +5883,108 @@ function ChatSendPreference() {
   );
 }
 
-export function ProfilePage(props: ProfilePageProps) {
-  return <Suspense fallback={null}><ProfilePageContent {...props} /></Suspense>;
+const closedQuery = new URLSearchParams();
+
+/**
+ * A closed pane catches up in the background, so a status that changes while
+ * another tab opens never costs that tab a frame. Open, it is always live.
+ */
+export function CatchUpLater({ closed, children }: { closed: boolean; children: ReactNode }) {
+  const later = useDeferredValue(children);
+  return closed ? later : children;
 }
+
+type StepProgressHandlers = Pick<
+  ReturnType<typeof useStepProgress>,
+  "registerSteps" | "completeStep" | "reset"
+>;
+
+const noopStepProgress: StepProgressHandlers = {
+  registerSteps: () => undefined,
+  completeStep: () => undefined,
+  reset: () => undefined,
+};
+
+function OpenStepProgressBridge({
+  handlersRef,
+}: {
+  handlersRef: { current: StepProgressHandlers };
+}) {
+  const { registerSteps, completeStep, reset } = useStepProgress();
+  useLayoutEffect(() => {
+    handlersRef.current = { registerSteps, completeStep, reset };
+  }, [handlersRef, registerSteps, completeStep, reset]);
+  return null;
+}
+
+function OpenPendingConsentsBridge({
+  onCount,
+}: {
+  onCount: (count: number | null) => void;
+}) {
+  const count = useConsentPendingSummaryCount();
+  useLayoutEffect(() => {
+    onCount(count);
+  }, [count, onCount]);
+  return null;
+}
+
+export const ProfilePage = memo(function ProfilePage(props: ProfilePageProps) {
+  const active = useVoiceSurfaceActive();
+  const closed = props.presentation === "pane"
+    ? !active
+    : props.presentation === "native-page" && !props.nativeMenuOpen;
+  // React 19 lazy context propagation walks past nested shadowing providers inside
+  // a bailed-out memo subtree unless a wrapper subscribes to the outer contexts
+  // and stops propagation (`nextFiber = null`). Subscribing in this thin firewall
+  // shell while masking the provider values when closed guarantees that the heavy
+  // memoized ProfilePageContent subtree performs zero renders on route changes.
+  const liveLayoutRouter = useContext(LayoutRouterContext);
+  const liveNavigationPromises = useContext(NavigationPromisesContext);
+  const livePathname = useContext(PathnameContext);
+  const liveSearchParams = useContext(SearchParamsContext);
+  const stepProgressRef = useRef<StepProgressHandlers>(noopStepProgress);
+  const registerSteps = useCallback((total: number) => {
+    stepProgressRef.current.registerSteps(total);
+  }, []);
+  const completeStep = useCallback(() => {
+    stepProgressRef.current.completeStep();
+  }, []);
+  const reset = useCallback(() => {
+    stepProgressRef.current.reset();
+  }, []);
+  const [pendingConsents, setPendingConsents] = useState<number | null>(null);
+  // Payment, consent, step progress, and world model hooks each subscribe to
+  // live route or foreground-chat activity. Keep the closed pane mounted while
+  // only subscribing to live route and shell bridges when visible.
+  return (
+    <Suspense fallback={null}>
+      <LayoutRouterContext.Provider value={closed ? null : liveLayoutRouter}>
+        <NavigationPromisesContext.Provider value={closed ? null : liveNavigationPromises}>
+          <PathnameContext.Provider value={closed ? ROUTES.HOME : livePathname}>
+            <SearchParamsContext.Provider value={closed ? closedQuery : liveSearchParams}>
+              {!closed ? (
+                <>
+                  <OpenStepProgressBridge handlersRef={stepProgressRef} />
+                  <OpenPendingConsentsBridge onCount={setPendingConsents} />
+                </>
+              ) : null}
+              <ProfilePageContent
+                {...props}
+                closed={closed}
+                pendingConsents={pendingConsents}
+                panePresentation={closed ? undefined : props.panePresentation}
+                onNativeMenuClose={closed ? undefined : props.onNativeMenuClose}
+                registerSteps={registerSteps}
+                completeStep={completeStep}
+                reset={reset}
+              />
+            </SearchParamsContext.Provider>
+          </PathnameContext.Provider>
+        </NavigationPromisesContext.Provider>
+      </LayoutRouterContext.Provider>
+    </Suspense>
+  );
+});
 
 export default ProfilePage;

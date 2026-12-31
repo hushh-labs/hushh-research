@@ -95,7 +95,7 @@ mutations notify the existing consent cache coordinator and refresh request view
 
 ## Calendar invitation snapshots
 
-Calendar Invitations reuses memory-only `calendar_invitations_` snapshots for
+Calendar Invitations reuses `calendar_invitations_` snapshots for
 60 seconds, scoped to owner, connected account, vault epoch, connection revision,
 time zone and query. Fresh tab returns skip authentication and provider reads;
 expired snapshots remain visible during revalidation. Confirmed calendar changes
@@ -109,12 +109,12 @@ use live provider requests.
 
 Once the Schedule has painted, Calendar reads the other two tabs quietly. It reads
 the next 60 days of invitations and the first Insights page for each connected
-account (at most three) and keeps them in the same memory-only snapshots, keyed
+account (at most three) and keeps them in the same snapshots, keyed
 by owner, account, time zone and window. Invitations and Insights then open on
 real data. A read of the same key already in flight is shared, never repeated.
 Confirmed Calendar changes, vault epoch changes and sign-out purge these
-snapshots like the rest of the Calendar stores. Nothing is written to device
-storage.
+snapshots like the rest of the Calendar stores. The
+[last copy](#last-copy-of-each-screen) rules decide what is sealed on the device.
 
 On the hub, identical display reads in flight share one Google call, and a short
 in-process copy (`CALENDAR_READ_CACHE_TTL_SECONDS`, default 30, `0` turns it off)
@@ -144,8 +144,10 @@ uses the selected account’s current Mail authority on the server.
 
 `DirectMessagesResourceService` keeps owner-scoped presentation snapshots in
 `CacheService` memory for five minutes: up to 24 selection aliases, 600 messages
-per transcript and 64 verified route-token mappings. No message body or route
-mapping is written to device storage. Cached send permission is always false;
+per transcript and 64 verified route-token mappings. The inbox and the last 40
+messages of the last eight conversations are also kept as sealed
+[last copies](#last-copy-of-each-screen). Route mappings never reach device storage.
+Cached send permission is always false;
 the existing authenticated history/relationship request checks it on each entry.
 
 Selecting an inbox person updates the thread immediately, before route-token
@@ -421,7 +423,8 @@ Do:
 - Keep `CacheContext` as a state mirror only.
 - Use `invalidateUser(userId)` when purging a full user session.
 - Keep domain blob + metadata reconciliation aligned with PKM index semantics.
-- Keep consent-manager summary/list caches memory-only.
+- Consent summary and list caches may keep a sealed [last copy](#last-copy-of-each-screen).
+  It only paints. Every approve, deny or revoke uses the live read.
 - `ConnectedSystemsResourceService` owns Connected Systems caching. L1 memory
   holds registry, normalized schema, binding status, and live record state. L2
   device cache holds only safe registry and normalized ready-schema metadata
@@ -436,7 +439,7 @@ Do:
   pending-page cache; only the RIA persona uses its own `ria:consents` lane.
 - An unresolved consent summary is unknown, not zero. Do not render `0` in
   consent tabs, badges, or roster metrics until the canonical summary resolves.
-- Keep the mounted Consent Center on its memory-only pending-page cache; do not introduce a browser cache lane for an unmounted top-shell preview.
+- Keep the mounted Consent Center on its shared pending-page cache; do not introduce a browser cache lane for an unmounted top-shell preview.
 - On every successful vault unlock, warm the canonical `one:consents` summary
   and pending-page cache in the background, regardless of the route that
   opened the vault. This preserves an immediate same-session render without
@@ -660,6 +663,45 @@ The `audit:cache-coherence` script hard-fails when the screen cache manifest is 
   (`deleteEncryptedOwnerUiRecords`).
 - **Tracking:** [#9744](https://github.com/hushh-labs/hushh-research/issues/9744) ·
   [#9370](https://github.com/hushh-labs/hushh-research/issues/9370).
+
+### Last copy of each screen
+
+Owner decision, 29 December 2026. A screen shows loading shapes only the first
+time a person ever opens it. After that it opens on its last copy and refreshes
+behind it, also after the app was closed.
+
+- **Where:** `hushh-webapp/lib/cache/last-copy-store.ts` seals the `CacheService`
+  entries named in `SCREEN_PREFIXES` with the unlocked vault key in
+  `hushh-owner-ui-cache`, at most 96 per owner. They come back right after unlock.
+- **Always old:** a restored copy is expired. `peek()` paints it, `get()` returns
+  nothing, and the screen must start its refresh.
+- **It paints, nothing else:** it never answers a permission, identity, balance,
+  free time or who is sharing. It never enables an action, starts a write, feeds the
+  agent or gets a new saved time. A failed refresh stays visible.
+- **Names say nothing:** record names are stored unsealed, so each copy has a random
+  name and only the sealed index knows its key.
+- **Gone at once:** removing a cache key while unlocked deletes its copy, also when
+  memory does not hold it or the copies are still being restored.
+  Disconnecting an account or losing access must remove its entries. Sign-out and
+  vault reset delete everything, and an unfinished delete is finished before any copy
+  returns. A lock clears memory and keeps the sealed copies.
+- **Fences:** display follows the unlock generation, so a silent token renewal does
+  not blank a screen. Writes and responses follow the vault session epoch.
+- **Never saved:** Location (positions, who shares, invite codes), Calendar
+  invitations and follow-ups, tokens, sessions, vault facts, route mappings and drafts.
+- **Not saved yet:** Mail. It stays in memory until every way to disconnect Gmail
+  removes its copies.
+- **In memory only:** use `useUnlockedDisplay` for a copy that must not reach the
+  device, such as Circles, analysis history and details of people or places nearby.
+  It ends with a lock or an owner change. Use `useSealedDisplay` when the copy may
+  return after a restart. Both hooks only paint.
+- **One sign, only for newer data:** a read shows nothing. When a visit's own read
+  replaces what is on screen with something different, one thin line runs left to
+  right at the very top (`step-progress-bar.tsx`, `lib/progress/refresh-activity.ts`).
+  Only Chat with One shows it on its header instead, never both. The same answer
+  again, a first load and a background poll stay quiet. A store outside
+  `CacheService` calls `noteNewData()`. A screen never adds its own refresh pill, bar,
+  spinner or "Updating" words. A button may spin for the person's own tap.
 
 ### Market session refresh
 

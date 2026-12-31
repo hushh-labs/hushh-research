@@ -55,6 +55,8 @@ export interface A2uiInputContext {
   surface: A2uiSurface;
   fieldValues: A2uiSurfaceFieldValues;
   pendingIntent?: string | null;
+  calendarBlocked?: boolean;
+  calendarConfirmBlocked?: boolean;
   setFieldValue: (fieldName: string, value: A2uiFieldValue) => void;
   setSecretRefValue: (secretRef: string, value: string) => void;
   hasSecretRefValue: (secretRef: string) => boolean;
@@ -88,6 +90,8 @@ function renderActionButton(
     uniformSize?: "compact" | "standard" | "prominent";
     fullWidth?: boolean;
     pendingIntent?: string | null;
+    calendarBlocked?: boolean;
+    calendarConfirmBlocked?: boolean;
     hostControls?: A2uiHostControls;
   },
 ) {
@@ -99,7 +103,7 @@ function renderActionButton(
   };
   const size = options?.uniformSize ?? resolveStockButtonSize(action.density);
   const isBusy = Boolean(options?.pendingIntent);
-  const isThisPending = options?.pendingIntent === action.intent;
+  const isThisPending = !action.disabled && options?.pendingIntent === action.intent;
   const symmetryClass = cn(
     "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4 text-[13.5px] font-semibold tabular-nums whitespace-normal leading-[1.2] text-center gap-1.5",
     options?.fullWidth && "w-full min-w-0 justify-center",
@@ -111,7 +115,15 @@ function renderActionButton(
       className="inline-block size-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none"
     />
   ) : null;
-  const isDisabled = Boolean(action.disabled || isBusy);
+  const isConfirmBlocked = Boolean(
+    options?.calendarConfirmBlocked && action.intent.startsWith("calendar.confirm_proposal"),
+  );
+  const isDisabled = Boolean(action.disabled || isBusy || options?.calendarBlocked || isConfirmBlocked);
+  const label = isThisPending && action.intent.startsWith("calendar.dismiss_proposal")
+    ? "Dismissing"
+    : isThisPending && action.intent.startsWith("calendar.confirm_proposal")
+      ? action.label === "Add to Calendar" ? "Adding to Calendar" : "Saving changes"
+      : action.label;
   if (action.variant === "primary" || (!action.variant && action.semanticRole === "action")) {
     return (
       <Button
@@ -127,7 +139,7 @@ function renderActionButton(
         onClick={() => onTrigger(action.intent)}
       >
         {pendingSpinner}
-        <span>{action.label}</span>
+        <span>{label}</span>
       </Button>
     );
   }
@@ -157,7 +169,7 @@ function renderActionButton(
       onClick={() => onTrigger(action.intent)}
     >
       {pendingSpinner}
-      <span>{action.label}</span>
+      <span>{label}</span>
     </Button>
   );
 }
@@ -189,7 +201,7 @@ function ComboboxFieldView({
             aria-expanded={open}
             className="w-full justify-between font-normal"
           >
-            <span className="truncate">
+            <span className="break-words">
               {selected ? selected.label : (node.placeholder ?? "Select an option")}
             </span>
             <ChevronDown className="ml-2 size-4 shrink-0 opacity-60" />
@@ -197,7 +209,7 @@ function ComboboxFieldView({
         </PopoverTrigger>
         <PopoverContent className="w-[280px] p-0" align="start">
           <Command>
-            <CommandInput placeholder={node.placeholder ?? `Search ${label.toLowerCase()}...`} />
+            <CommandInput placeholder={node.placeholder ?? `Search ${label.toLowerCase()}`} />
             <CommandList>
               <CommandEmpty>No match found.</CommandEmpty>
               <CommandGroup>
@@ -217,7 +229,7 @@ function ComboboxFieldView({
                         opt.value === current ? "opacity-100" : "opacity-0",
                       )}
                     />
-                    <span className="truncate">{opt.label}</span>
+                    <span className="break-words">{opt.label}</span>
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -269,10 +281,10 @@ function DateRangeFieldView({
             type="button"
             variant="outline"
             size="standard"
-            className="w-full justify-start gap-2 font-normal"
+            className="h-auto min-h-11 w-full flex-wrap justify-start gap-2 font-normal"
           >
             <CalendarIcon className="size-4 text-muted-foreground" />
-            <span className="truncate tabular-nums">{formatted}</span>
+            <span className="whitespace-nowrap tabular-nums">{formatted}</span>
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-auto p-0" align="start">
@@ -469,6 +481,8 @@ export function renderA2uiInputPrimitive(
                 uniformSize: resolveStockButtonSize(action.density),
                 fullWidth: false,
                 pendingIntent: ctx.pendingIntent,
+                calendarBlocked: ctx.calendarBlocked,
+                calendarConfirmBlocked: ctx.calendarConfirmBlocked,
                 hostControls: ctx.hostControls,
               },
             ),

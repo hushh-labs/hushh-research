@@ -73,12 +73,11 @@ export const CIRCLE_MEMBER_STACKED_ACTION_CLASSNAME =
 
 export const CIRCLE_MEMBER_AVATAR_CLASSNAME = "h-10 w-10 shrink-0";
 
-/** Names stay on one line. The full identity remains in the DOM and title. */
 export const CIRCLE_MEMBER_NAME_ROW_CLASSNAME =
   "min-w-0 text-[14px] font-medium leading-[21px] text-foreground";
 
 export const CIRCLE_MEMBER_NAME_CLASSNAME =
-  "block min-w-0 truncate";
+  "block min-w-0 break-words";
 
 export const CIRCLE_MEMBER_SECONDARY_CLASSNAME =
   "whitespace-normal [overflow-wrap:anywhere]";
@@ -162,4 +161,4 @@ export const CIRCLE_PROCEED_TO_SMS_CLASSNAME =
  * Circle handoff CTA and is centered beneath the roster.
  */
 export const CIRCLE_LEAVE_ACTION_CLASSNAME =
-  "ui-text-button-label h-11 min-h-11 w-full max-w-[320px] rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive";
+  "ui-text-button-label h-11 min-h-11 w-full max-w-[320px] rounded-full border border-transparent text-destructive hover:border-[color:var(--app-destructive-border)] hover:bg-[color:var(--app-destructive-tint)] hover:text-[color:var(--app-destructive-deep)] dark:hover:text-[color:var(--app-destructive-bright)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-[color:var(--app-destructive-border)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-destructive-tint)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[color:var(--app-destructive-deep)] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:text-[color:var(--app-destructive-bright)]";

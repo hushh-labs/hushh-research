@@ -118,13 +118,15 @@ export function WalletAddCollection({ cards, selectedCardId, onSelect, onAdd, on
       const visibleEdges = Math.min(2, cards.length - 1);
       // Reserve two real edge strips and a little air above the shared dock.
       // Only short windows use the smaller card measure; ordinary laptops and
-      // phones keep their full available width, with a readable 260px floor.
-      const fitWidth = Math.min(420, hostWidth, Math.max(260, (room - detailsHeight - visibleEdges * 12 - 8) * 85.6 / 53.98));
+      // phones fill their host column width, with a readable 260px floor.
+      const fitWidth = Math.min(hostWidth, Math.max(260, (room - detailsHeight - visibleEdges * 12 - 8) * 85.6 / 53.98));
       const cardHeight = fitWidth * 53.98 / 85.6;
       edgeStep = Math.max(12, Math.min(28, (room - cardHeight - detailsHeight - 8) / Math.max(1, visibleEdges)));
       foldedGap = detailsHeight + Math.max(0, Math.min(36, room - cardHeight - detailsHeight - visibleEdges * edgeStep - 8));
-      const nextWidth = `${fitWidth.toFixed(2)}px`;
-      if (collection.style.getPropertyValue("--wallet-deck-max-width") !== nextWidth) collection.style.setProperty("--wallet-deck-max-width", nextWidth);
+      const prevWidth = parseFloat(collection.style.getPropertyValue("--wallet-deck-max-width"));
+      if (!Number.isFinite(prevWidth) || Math.abs(fitWidth - prevWidth) >= 0.5) {
+        collection.style.setProperty("--wallet-deck-max-width", `${fitWidth.toFixed(2)}px`);
+      }
       schedule();
     };
     const update = () => {
@@ -161,10 +163,12 @@ export function WalletAddCollection({ cards, selectedCardId, onSelect, onAdd, on
         measureFit();
       });
     };
+    const collection = collectionRef.current;
+    const host = collection?.parentElement;
     const observer = new ResizeObserver(scheduleFit);
-    observer.observe(stack);
-    if (chrome) observer.observe(chrome);
-    ancestors.forEach(element => { observer.observe(element); element.addEventListener("scroll", schedule, { passive: true }); });
+    if (host) observer.observe(host);
+    if (chrome && chrome !== host) observer.observe(chrome);
+    ancestors.forEach(element => { element.addEventListener("scroll", schedule, { passive: true }); });
     reducedMotion.addEventListener("change", schedule);
     window.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", scheduleFit);
@@ -172,7 +176,6 @@ export function WalletAddCollection({ cards, selectedCardId, onSelect, onAdd, on
     // The entry transform changes visual bounds without a ResizeObserver
     // notification. Refit against the settled position, rather than retaining
     // a narrower cold-entry deck until the next tab/viewport change.
-    const collection = collectionRef.current;
     collection?.addEventListener("animationend", scheduleFit);
     // These only schedule a read of the ensuing native scroll position. They
     // never consume input or manufacture progress when the page did not move.
@@ -256,7 +259,7 @@ export function WalletAddCollection({ cards, selectedCardId, onSelect, onAdd, on
   };
 
   return (
-    <section ref={collectionRef} style={scrollReveal ? { maxWidth: "var(--wallet-deck-max-width, 420px)" } : undefined} className={`motion-step-enter mx-auto w-full max-w-[420px] space-y-5 ${scrollReveal ? "py-0" : "py-4"}`} data-testid={preview ? "wallet-preview-collection" : "wallet-add-collection"} aria-label={preview && !renderCard ? "Example cards" : "Your cards"}>
+    <section ref={collectionRef} style={scrollReveal ? { maxWidth: "var(--wallet-deck-max-width, 100%)" } : undefined} className={`motion-step-enter mx-auto w-full ${scrollReveal ? "py-0" : "max-w-[420px] py-4"} space-y-5`} data-testid={preview ? "wallet-preview-collection" : "wallet-add-collection"} aria-label={preview && !renderCard ? "Example cards" : "Your cards"}>
       {!preview && !scrollReveal ? <div className="space-y-1">
         <h2 className={TYPOGRAPHY_CLASSNAMES.mediumRowLabel}>Your cards</h2>
         <p className={TYPOGRAPHY_CLASSNAMES.helperText}>

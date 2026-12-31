@@ -1,7 +1,9 @@
 "use client";
 
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useExitPresence } from "@hushh/morphy/ui/hooks/use-exit-presence";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { createPortal } from "react-dom";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
@@ -24,7 +26,13 @@ async function retryKey(ownerId: string, message: DirectMessage, recipient: stri
   return `messages-forward:v1:${Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
-export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, isCurrent, onClose, onSent, onBusyChange }: {
+export function DirectMessageForwardDialog({
+  message, ownerId, user, vaultKey, vaultUnlocked, isCurrent, open = true, onClose, onExited, onRestoreFocus, onSent, onBusyChange,
+}: {
+  open?: boolean;
+  vaultUnlocked?: boolean;
+  onExited?: () => void;
+  onRestoreFocus?: () => void;
   message: DirectMessage;
   ownerId: string;
   user: User;
@@ -34,6 +42,25 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
   onSent: (result: DirectMessageSendResult) => void;
   onBusyChange: (busy: boolean) => void;
 }) {
+  // A visit is keyed by the caller. Never carry its recipients through a
+  // replacement owner, changed vault, or loss of source-message admission.
+  const unlock = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, snapshotVaultUnlockGeneration);
+  const [visit] = useState(() => ({ ownerId, vaultKey, vaultUnlocked, unlock }));
+  const admitted = visit.ownerId === ownerId && visit.unlock === unlock && visit.vaultKey === vaultKey &&
+    visit.vaultUnlocked === vaultUnlocked && !message.deletedForEveryoneAt && isCurrent();
+  const { rootRef, panelRef, target, closing } = useExitPresence(open ? message : null, {
+    scope: admitted ? ownerId : null,
+    preset: "sheet",
+    onExitComplete: () => {
+      if (isCurrent() && (document.activeElement === document.body || rootRef.current?.contains(document.activeElement))) {
+        onRestoreFocus?.();
+      }
+    },
+  });
+  useLayoutEffect(() => {
+    if (!target) onExited?.();
+  }, [target, onExited]);
+  const activeVisit = open && admitted;
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [people, setPeople] = useState<ConnectionSummaryEntry[]>([]);
@@ -54,7 +81,8 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
     id: person.userId, name: person.displayName || "Connection", email: person.email,
   }))), [people]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!activeVisit) return;
     mounted.current = true;
     heading.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
@@ -77,9 +105,9 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
       mounted.current = false;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [onClose, activeVisit]);
   useEffect(() => {
-    if (!forwardable) return;
+    if (!activeVisit || !forwardable) return;
     let active = true;
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -103,10 +131,10 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
       })();
     }, query ? 180 : 0);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [user, ownerId, page, query, isCurrent, forwardable, loadAttempt]);
+  }, [activeVisit, user, ownerId, page, query, isCurrent, forwardable, loadAttempt]);
 
   const forward = async () => {
-    if (singleFlight.current || !selected?.publicPersonRef || !forwardable || text === null) return;
+    if (!activeVisit || singleFlight.current || !selected?.publicPersonRef || !forwardable || text === null) return;
     if (!vaultKey || !/^[a-f0-9]{64}$/i.test(vaultKey)) {
       setError(vaultUnlockPrompt("before forwarding, so retries stay private and safe."));
       return;
@@ -169,15 +197,20 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
     }
   };
 
-  if (typeof document === "undefined") return null;
+  if (!target || typeof document === "undefined") return null;
   return createPortal(
     <div
+      ref={rootRef}
+      inert={closing}
+      aria-hidden={closing || undefined}
+      style={{ pointerEvents: closing ? "none" : undefined }}
       className="fixed inset-0 z-[var(--z-feature-page)] flex items-end justify-center bg-black/45 backdrop-blur-[2px] sm:items-center sm:p-4"
       onClick={(event) => {
         if (event.target === event.currentTarget && !sending) onClose();
       }}
     >
       <section
+        ref={panelRef}
         data-one-type-scale="16-14-12"
         data-messages-type-scale
         className="flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-[24px] border-t border-border bg-background text-foreground shadow-2xl sm:max-h-[min(78dvh,600px)] sm:max-w-[440px] sm:rounded-[20px] sm:border"
@@ -238,7 +271,7 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4" aria-label="Connections">
             <p className="ui-text-section-label px-2 pb-2">Connections</p>
-            {loading && !people.length ? <p role="status" className="px-2 text-sm text-muted-foreground">Loading connections…</p> : null}
+            {loading && !people.length ? <p role="status" className="px-2 text-sm text-muted-foreground">Loading connections</p> : null}
             {loadError ? <div role="alert" className="px-2"><p className="text-sm">Connections are unavailable.</p><Button type="button" variant="none" className="min-h-11"
               onClick={() => setLoadAttempt(value => value + 1)}>Try again</Button></div> : null}
             {!loading && !loadError && !people.length ? <p className="px-2 text-sm text-muted-foreground">No connections found.</p> : null}
@@ -251,7 +284,7 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
                 onClick={() => { setSelected(active ? null : person); setError(null); }}>
                 <ConnectionPersonAvatar label={person.displayName || "Connection"} photoUrl={person.photoUrl}
                   verified={person.isRia} fromContacts={person.connectedFromContacts} size="list" />
-                <span className="min-w-0 flex-1 text-left"><span className="ui-text-row-label block truncate">{person.displayName || "Connection"}</span>{detail ? <span className="ui-text-row-description block">{detail}</span> : null}</span>
+                <span className="min-w-0 flex-1 break-words text-left"><span className="ui-text-row-label block">{person.displayName || "Connection"}</span>{detail ? <span className="ui-text-row-description block">{detail}</span> : null}</span>
                 <span aria-hidden="true" className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${active ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50"}`}>
                   {active ? <Check className="size-3" /> : null}
                 </span>
@@ -262,9 +295,9 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
           <footer className="border-t border-border px-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] pt-3">
             {error ? <p role="alert" className="mb-2 text-sm text-destructive">{error}</p> : null}
             <div className="flex min-h-11 items-center gap-3">
-              <span className="ui-text-row-description min-w-0 flex-1 truncate">{selected ? selected.displayName || "Connection" : "Select a connection"}</span>
+              <span className="ui-text-row-description min-w-0 flex-1 break-words">{selected ? selected.displayName || "Connection" : "Select a connection"}</span>
               <Button type="button" className="ui-text-button-label min-h-11 gap-2 rounded-full px-5" disabled={!selected || sending} onClick={() => void forward()}>
-                {sending ? "Sending…" : "Send"}<Send className="size-4" aria-hidden="true" />
+                {sending ? <span role="status">Sending</span> : "Send"}<Send className="size-4" aria-hidden="true" />
               </Button>
             </div>
           </footer>

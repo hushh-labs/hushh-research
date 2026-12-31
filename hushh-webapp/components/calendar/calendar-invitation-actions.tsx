@@ -9,6 +9,7 @@ import presentationStyles from "./calendar-presentation.module.css";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
 import { isFinalInvitationResponse } from "@/lib/calendar/calendar-event-status";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { MAX_CALENDAR_DECLINE_REASON_LENGTH, sameCalendarInvitationOccurrence } from "@/lib/calendar/calendar-recipient-copy";
@@ -58,6 +59,7 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
   const [review, setReview] = useState<CalendarAttendanceReview | null>(null);
   const [result, setResult] = useState<CalendarAttendanceResult | null>(null);
   const [responseCommitted, setResponseCommitted] = useState(false);
+  const [markedMaybe, setMarkedMaybe] = useState(false);
   const [failure, setFailure] = useState<GoogleCalendarError | null>(null);
   const [busy, setBusy] = useState(false);
   const [reviewRequired, setReviewRequired] = useState(false);
@@ -79,14 +81,20 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
     catch (error) {
       if (current()) {
         const failure = error instanceof GoogleCalendarError ? error : new GoogleCalendarError("Calendar could not complete this request. Please try again.", null, 503);
-        if (workspaceLayout && failure.reasonCode === "calendar_invitation_already_responded") {
+        if (failure.reasonCode === "calendar_invitation_already_responded") {
           setResponseCommitted(true);
           notifyCalendarChanged(userId);
         }
         setFailure(failure);
         if (failure.reasonCode === "calendar_review_expired") { setReview(null); setReviewRequired(true); }
         // A row action uses the shared transient feedback owner.
-        morphyToast.error(failure.message, { className: presentationStyles.toast });
+        morphyToast.error(
+          userSafeToastErrorMessage(
+            failure,
+            "Calendar could not complete this request. Please try again.",
+          ),
+          { className: presentationStyles.toast },
+        );
       }
     } finally { flight.current = false; if (current() && !handedOff.current) { setBusy(false); busyCallback.current?.(false); } }
   };
@@ -150,7 +158,7 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
       const outcome = confirmation.then(result => {
         if (isVaultSessionEpochCurrent(epoch) && ["accepted", "declined", "tentative"].includes(result.calendar)) notifyCalendarChanged(userId);
         return { result };
-      }).catch(error => ({ error: error instanceof Error ? error.message : "The response could not be confirmed. Check Calendar and Sent Mail before retrying." }));
+      }).catch(error => ({ error: userSafeToastErrorMessage(error, "The response could not be confirmed. Check Calendar and Sent Mail before retrying.") }));
       handedOff.current = true;
       onSend({ ownerId: userId, epoch, title: review.title, recipient: review.recipient, outcome });
       return;
@@ -160,11 +168,12 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
       if (["failed", "unknown"].includes(response.calendar) || ["failed", "unknown"].includes(response.email)) throw new Error(attendanceResultMessage(response));
       return response;
     });
-    morphyToast.promise(feedback, { className: presentationStyles.toast, loading: "Updating your invitation…", success: response => attendanceResultMessage(response), error: error => error instanceof Error ? error.message : "Your response could not be confirmed." });
+    morphyToast.promise(feedback, { className: presentationStyles.toast, loading: "Updating your invitation", success: response => attendanceResultMessage(response), error: error => userSafeToastErrorMessage(error, "Your response could not be confirmed.") });
     const response = await confirmation;
     if (!current()) return;
     if (!["accepted", "declined", "tentative", "failed", "unknown"].includes(response.calendar) || !["sent", "not_sent", "failed", "unknown"].includes(response.email)) throw new GoogleCalendarError("Calendar did not confirm the outcome. Check the invitation before retrying.", null, 502);
-    if (workspaceLayout && isFinalInvitationResponse(response.calendar)) setResponseCommitted(true);
+    if (isFinalInvitationResponse(response.calendar)) setResponseCommitted(true);
+    if (response.calendar === "tentative") setMarkedMaybe(true);
     setReview(null); setResult(response);
     if (["accepted", "declined", "tentative"].includes(response.calendar)) notifyCalendarChanged(userId);
     onResult?.(response);
@@ -178,34 +187,34 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
       const released = await GoogleCalendarService.releaseHold({ firebaseIdToken: await getIdToken(), holdId: held.hold_id, accountId });
       setResult(previous => previous ? { ...previous, hold: released } : previous);
     } catch (error) {
-      morphyToast.error(error instanceof Error ? error.message : "The hold could not be released. Check your calendar.", { className: presentationStyles.toast });
+      morphyToast.error(userSafeToastErrorMessage(error, "The hold could not be released. Check your calendar."), { className: presentationStyles.toast });
     } finally { setReleasing(false); }
   };
   const edit = () => { reviewTransport.current = "rsvp"; setReview(null); setResult(null); };
-  if (workspaceLayout && (responseCommitted || isFinalInvitationResponse(event.response_status)) && !result) return null;
+  if ((responseCommitted || isFinalInvitationResponse(event.response_status)) && !result) return null;
   return <div className={styles.actions} data-workspace={workspaceLayout} aria-label="Invitation actions" aria-busy={busy}>
-    {result ? <div className={styles.review} role="status"><p>{attendanceResultMessage(result)}</p>{result.hold?.state === "active" ? <Button variant="ghost" size="compact" className={presentationStyles.utility} disabled={releasing} onClick={() => void releaseHold()}>{releasing ? "Releasing…" : "Release hold"}</Button> : null}<Button variant="ghost" size="compact" className={presentationStyles.utility} onClick={() => { setResult(null); setDecision("view"); }}>Done</Button></div> : review ? <div className={styles.review}>
+    {result ? <div className={styles.review} role="status"><p>{attendanceResultMessage(result)}</p>{result.hold?.state === "active" ? <Button variant="ghost" size="compact" className={presentationStyles.utility} disabled={releasing} onClick={() => void releaseHold()}>{releasing ? "Releasing" : "Release hold"}</Button> : null}<Button variant="ghost" size="compact" className={presentationStyles.utility} onClick={() => { setResult(null); setDecision("view"); }}>Done</Button></div> : review ? <div className={styles.review}>
       <h3>{review.response_status === "tentative" ? "Respond Maybe?" : review.response_status === "accepted" ? "Accept invitation?" : "Decline invitation?"}</h3><p>{review.title}</p><p className={styles.muted}>{eventTime(event, zone)}</p>
       {review.conflicts?.length ? <div className={styles.conflict} role="alert"><AlertTriangle aria-hidden className="size-4 shrink-0" /><div><strong>This time is already booked</strong>{review.conflicts.map((conflict, index) => <p key={index}>{conflict.title} · {eventTime(conflict, zone)}{conflict.account_email && (review.availability?.accounts.length ?? 0) > 1 ? ` · ${conflict.account_email}` : ""}</p>)}</div></div> : null}
       {review.availability ? <CalendarInvitationAvailabilityNotice availability={review.availability} zone={zone} /> : review.unchecked_calendars?.length ? <p role="alert">Some calendars could not be checked for conflicts.</p> : null}
       {review.recipient && !review.conflicts?.length ? <><p className={styles.muted}>To: {review.recipient}</p><p>{review.subject}</p><p className={styles.message}>{review.message}</p><ul className={styles.openings}>{review.openings?.map(slot => <li key={slot.start_at}>{new Date(slot.start_at).toLocaleDateString(undefined, { timeZone: zone, dateStyle: "medium" })} · {timeRangeLabel(slot.start_at, slot.end_at, zone)}</li>)}</ul>{offer ? <p className={styles.muted}>The organizer must confirm the proposed time and update their invitation.</p> : null}</> : null}
       {review.hold ? <p className={styles.muted}>This time will be held privately on your calendar for {review.hold.hours} hours without notifying anyone, and removed when the organizer answers or you release it.</p> : null}
-      <div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={() => void confirm()}>{busy ? "Confirming…" : review.recipient ? review.conflicts?.length ? "Continue & send email" : "Decline & send email" : review.response_status === "accepted" ? review.conflicts?.length || review.availability?.state === "unknown" ? "Accept anyway" : "Confirm accept" : review.response_status === "tentative" ? "Confirm Maybe" : "Confirm decline"}</Button><Button disabled={busy} variant="ghost" size="compact" className={presentationStyles.utility} onClick={edit}>{review.conflicts?.length ? "Change time" : "Edit"}</Button></div>
+      <div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={() => void confirm()}>{busy ? "Confirming" : review.recipient ? review.conflicts?.length ? "Continue & send email" : "Decline & send email" : review.response_status === "accepted" ? review.conflicts?.length || review.availability?.state === "unknown" ? "Accept anyway" : "Confirm accept" : review.response_status === "tentative" ? "Confirm Maybe" : "Confirm decline"}</Button><Button disabled={busy} variant="ghost" size="compact" className={presentationStyles.utility} onClick={edit}>{review.conflicts?.length ? "Change time" : "Edit"}</Button></div>
     </div> : offer && !onOfferTimes ? <div className={styles.review}>
       <h3>Offer another time</h3>{failure?.reasonCode && ["GMAIL_NOT_CONNECTED", "GMAIL_SEND_PERMISSION_REQUIRED", "GMAIL_REAUTH_REQUIRED", "GMAIL_SEND_DISABLED", "GMAIL_SENDER_UNAVAILABLE"].includes(failure.reasonCode) && onMailConnect ? <div className={styles.mailRecovery}><p>Connect Gmail to send your proposal. Your message stays here.</p><CalendarCompactAction disabled={busy} onClick={onMailConnect}>Connect Gmail</CalendarCompactAction></div> : null}<p className={styles.muted}>Choose the exact time to propose. The duration is calculated automatically.</p>
       <div className={styles.timeFields}><label className={styles.dateField}><span>Date</span><Input disabled={busy} aria-label="Alternative date" type="date" value={date} onChange={e => { setDate(e.target.value); edit(); }} /></label><label className={styles.timeField}><span>From</span><Input disabled={busy} aria-label="Alternative start time" type="time" value={startTime} onChange={e => { setStartTime(e.target.value); edit(); }} /></label><label className={styles.timeField}><span>Until</span><Input disabled={busy} aria-label="Alternative end time" type="time" value={endTime} onChange={e => { setEndTime(e.target.value); edit(); }} /></label></div>
       <label className="block space-y-1"><span>Reason and message to organiser</span><Textarea disabled={busy} aria-label="Message to organiser" className={styles.offerMessage} placeholder="Add a brief note for the organiser" value={message} maxLength={8000} onChange={e => { setMessage(e.target.value); edit(); }} /></label>
       <label className={styles.holdOption}><input type="checkbox" disabled={busy} checked={hold} onChange={e => { setHold(e.target.checked); edit(); }} /><span>Hold this time on my calendar while they decide</span></label>
-      <div className="flex flex-wrap gap-2"><Button disabled={busy || (!workspaceLayout && !token) || !date || (endTime !== "00:00" && startTime >= endTime) || !message.trim()} onClick={() => void prepare("offer_times", true)}>{busy ? "Checking availability…" : reviewRequired ? "Review again" : "Check time & send email"}</Button><Button disabled={busy} variant="ghost" size="compact" className={presentationStyles.utility} onClick={() => setDecision("view")}>Back</Button></div>
+      <div className="flex flex-wrap gap-2"><Button disabled={busy || (!workspaceLayout && !token) || !date || (endTime !== "00:00" && startTime >= endTime) || !message.trim()} onClick={() => void prepare("offer_times", true)}>{busy ? "Checking availability" : reviewRequired ? "Review again" : "Check time & send email"}</Button><Button disabled={busy} variant="ghost" size="compact" className={presentationStyles.utility} onClick={() => setDecision("view")}>Back</Button></div>
     </div> : decision === "declined" ? <div className={styles.review}>
       <h3>Why can’t you attend?</h3>
       <p className={styles.muted}>Declining shares your reason and sends an email to {event.organizer?.email || "the organizer"}.</p>
       <label className="block space-y-1"><span>Reason for declining</span><Textarea disabled={busy} aria-label="Reason for declining" value={message} maxLength={onSend ? 8000 : MAX_CALENDAR_DECLINE_REASON_LENGTH} onChange={e => { setMessage(e.target.value); edit(); }} /></label>
-      <div className="flex flex-wrap gap-2"><Button disabled={busy || !message.trim() || (!workspaceLayout && !token)} onClick={() => void prepare("declined", true)}>{busy ? "Declining…" : "Decline"}</Button><Button disabled={busy} variant="ghost" size="compact" className={presentationStyles.utility} onClick={() => setDecision("view")}>Back</Button></div>
+      <div className="flex flex-wrap gap-2"><Button disabled={busy || !message.trim() || (!workspaceLayout && !token)} onClick={() => void prepare("declined", true)}>{busy ? "Declining" : "Decline"}</Button><Button disabled={busy} variant="ghost" size="compact" className={presentationStyles.utility} onClick={() => setDecision("view")}>Back</Button></div>
     </div> : <>
       {initialDecision !== "view" ? <p className={styles.muted}>Review your {initialDecision === "tentative" ? "Maybe" : initialDecision === "accepted" ? "accept" : "decline"} response before confirming.</p> : null}
       <div className={styles.actionPair}><CalendarCompactAction className={styles.declineAction} data-voice-control-id="calendar_invitation_decline" disabled={busy || (!workspaceLayout && !token) || !event.can_respond || event.response_status === "declined"} onClick={() => { setDecision("declined"); edit(); }}><X aria-hidden className="size-4" />Decline</CalendarCompactAction><CalendarCompactAction className={styles.acceptAction} data-voice-control-id="calendar_invitation_accept" disabled={busy || (!workspaceLayout && !token) || !event.can_respond || event.response_status === "accepted"} onClick={() => void prepare("accepted")}><CheckCircle aria-hidden weight="fill" className="size-4" />Accept</CalendarCompactAction></div>
-      <CalendarCompactAction disabled={busy || (!workspaceLayout && !token) || !event.can_respond || event.response_status === "tentative"} onClick={() => void prepare("tentative")}>Maybe</CalendarCompactAction>
+      <CalendarCompactAction disabled={busy || (!workspaceLayout && !token) || !event.can_respond || markedMaybe || event.response_status === "tentative"} onClick={() => void prepare("tentative")}>Maybe</CalendarCompactAction>
       <CalendarCompactAction data-voice-control-id="calendar_invitation_offer" className={styles.offerButton} disabled={busy || (!workspaceLayout && !token) || !event.can_respond} onClick={() => { if (onOfferTimes) onOfferTimes(); else { setDecision("offer_times"); edit(); } }}><CalendarClock aria-hidden className="size-4 shrink-0" />Decline & offer another time</CalendarCompactAction>
     </>}
     {failure ? <p role="alert">{failure.message}</p> : null}

@@ -83,7 +83,7 @@ export function ReferralIntroduction({ onContinue, onBack, busy }: ReferralIntro
               aria-busy={busy}
             >
               <span className={styles.continueLabel}>
-                {busy ? "Opening your dashboard…" : "Go to my dashboard"}
+                {busy ? "Opening your dashboard" : "Go to my dashboard"}
                 <ArrowRight aria-hidden="true" className="size-[18px]" />
               </span>
             </Button>

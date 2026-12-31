@@ -21,23 +21,20 @@ import sys
 import threading
 import time
 import urllib.parse
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 from hushh_mcp.operons.agent_sandbox.egress_policy import DomainRuleMode, evaluate_sandbox_egress
-from hushh_mcp.operons.agent_sandbox.tamper_evident_audit import (
-    AuditEntry,
-    TamperEvidentAuditLedger,
-)
 from hushh_mcp.services.agent_sandbox.sentinel_egress_proxy import (
-    AUDIT_UNAVAILABLE,
     SURROGATE_EXFILTRATION_BLOCKED,
     SentinelEgressError,
     SentinelEgressGatekeeper,
 )
+from hushh_mcp.services.sentinel_audit_sink import Archive, DurableAuditSink, gcs_archive
 
 UpstreamTransport = Callable[
     [str, str, Mapping[str, str], bytes], tuple[int, dict[str, str], bytes]
@@ -107,6 +104,13 @@ _VERTEX_MODEL_PATH_RE = re.compile(
     r"publishers/google/models/([A-Za-z0-9._-]+):"
     r"(generateContent|streamGenerateContent|countTokens|predict)$"
 )
+_CACHE_PATH = re.compile(
+    r"/(?:v1|v1beta1)/(projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/locations/[a-z0-9-]{1,40})"
+    r"/cachedContents(?:/([a-zA-Z0-9_-]{1,128}))?"
+)
+_CACHE_ACTIONS = {"POST": "CREATE", "PATCH": "UPDATE", "GET": "READ", "DELETE": "DELETE"}
+_CACHE_OWNER_LIMIT = 1024
+_CACHE_ENTRY_LIMIT = 8
 _VERTEX_LIVE_WS_PATH_RE = re.compile(
     r"^/ws/google\.cloud\.aiplatform\.(v1|v1beta1)\.LlmBidiService/BidiGenerateContent$"
 )
@@ -244,71 +248,89 @@ class ModelSurrogateGrant:
     issued_at_s: int = 0
 
 
-class DurableAuditSink(TamperEvidentAuditLedger):
-    """Thread-safe HMAC audit ledger with atomic JSONL persistence outside the sandbox."""
+@dataclass
+class _CacheBinding:
+    lease: str
+    stamp: str
+    expires: float
+    busy: bool = False
+
+
+def _vertex_json(raw: bytes, *, creating: bool = False) -> dict[str, Any]:
+    cache_fields = 0
+
+    def checked_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        nonlocal cache_fields
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON field")
+            normalized = key.replace("_", "").lower()
+            if normalized == "cachedcontent":
+                if creating or key != "cachedContent":
+                    raise SentinelEgressError("FORBIDDEN")
+                cache_fields += 1
+            if creating and normalized in {"filedata", "fileuri"}:
+                raise SentinelEgressError("FORBIDDEN")
+            result[key] = value
+        return result
+
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=checked_object)
+    except (ValueError, RecursionError) as exc:
+        raise SentinelEgressError("INVALID_JSON", status=400) from exc
+    if not isinstance(data, dict):
+        raise SentinelEgressError("INVALID_JSON", status=400)
+    if cache_fields > int("cachedContent" in data):
+        raise SentinelEgressError("FORBIDDEN")
+    return data
+
+
+class _BoundedHTTPServer(ThreadingHTTPServer):
+    """Reject overload before spawning a thread. Keep a separate budget for control."""
 
     def __init__(
-        self,
-        hmac_key: bytes,
-        *,
-        audit_log_path: Path | None = None,
-        clock_ms: Callable[[], int] | None = None,
+        self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler], limit: int
     ) -> None:
-        super().__init__(hmac_key, clock_ms=clock_ms)
-        self._lock = threading.Lock()
-        self.audit_log_path = audit_log_path
-        if self.audit_log_path is not None:
-            self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
-            if self.audit_log_path.exists():
-                self._load_existing(self.audit_log_path)
+        self._limit = limit
+        self._slots = threading.BoundedSemaphore(limit)
+        super().__init__(address, handler)
 
-    def _load_existing(self, path: Path) -> None:
-        for raw_line in path.read_text(encoding="utf-8").splitlines():
-            clean = raw_line.strip()
-            if not clean:
-                continue
-            item = json.loads(clean)
-            self._entries.append(AuditEntry(**item))
-        self.verify_chain()
+    def drain(self, deadline: float) -> None:
+        # Once the listener closes no new worker can claim a slot.
+        for _ in range(self._limit):
+            if not self._slots.acquire(timeout=max(0, deadline - time.monotonic())):
+                break
 
-    def append(
-        self,
-        *,
-        lease_id: str,
-        owner_id: str,
-        event_type: str,
-        payload: Mapping[str, Any] | None = None,
-    ) -> AuditEntry:
-        with self._lock:
-            entry = super().append(
-                lease_id=lease_id,
-                owner_id=owner_id,
-                event_type=event_type,
-                payload=payload,
-            )
-            if self.audit_log_path is not None:
-                try:
-                    line = json.dumps(asdict(entry), sort_keys=True, separators=(",", ":"))
-                    with self.audit_log_path.open("a", encoding="utf-8") as handle:
-                        handle.write(line + "\n")
-                        handle.flush()
-                        os.fsync(handle.fileno())
-                except OSError as exc:
-                    self._entries.pop()
-                    raise SentinelEgressError(
-                        AUDIT_UNAVAILABLE, f"Audit sink write failed: {exc}", status=503
-                    ) from exc
-            return entry
+    def process_request(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: Any
+    ) -> None:
+        if not isinstance(request, socket.socket):
+            raise TypeError("HTTP requires a stream socket")
+        request.settimeout(60)
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.settimeout(0.1)
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n"
+                    b"Retry-After: 1\r\nContent-Length: 0\r\n\r\n"
+                )
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
 
-    def entries_for_lease(self, lease_id: str | None = None) -> list[dict[str, Any]]:
-        with self._lock:
-            self.verify_chain()
-            rows = (
-                self._entries
-                if not lease_id
-                else [e for e in self._entries if e.lease_id == lease_id]
-            )
-            return [asdict(entry) for entry in rows]
+    def process_request_thread(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: Any
+    ) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 def _default_dns_resolver(host: str, port: int) -> list[str]:
@@ -520,12 +542,10 @@ def build_sentinel_readiness_payload(
     effective_euid = os.geteuid() if uid is None else int(uid)
     if effective_uid == 0 or effective_euid == 0:
         raise PermissionError(f"{SENTINEL_ROOT_FORBIDDEN}: Sentinel cannot run as root")
-    entries = audit_sink.entries_for_lease()
     return {
         "status": "sentinel_ready",
         "uid": effective_uid,
-        "audit_entries": len(entries),
-        "chain_valid": True,
+        **audit_sink.readiness(),
     }
 
 
@@ -538,6 +558,8 @@ class SentinelProxyRuntime:
         hmac_key: bytes,
         control_token: str,
         audit_log_path: Path | None = None,
+        audit_archive: Archive | None = None,
+        audit_volume_bytes: int = 256 << 20,
         proxy_host: str = "127.0.0.1",
         proxy_port: int = DEFAULT_PROXY_PORT,
         control_host: str = "127.0.0.1",
@@ -560,7 +582,12 @@ class SentinelProxyRuntime:
             raise ValueError("control_token must be at least 16 characters")
         self._clock_s = clock_s or (lambda: int(time.time()))
         self._hmac_key = bytes(hmac_key)
-        self.audit_sink = DurableAuditSink(hmac_key, audit_log_path=audit_log_path)
+        self.audit_sink = DurableAuditSink(
+            hmac_key,
+            audit_log_path=audit_log_path,
+            archive=audit_archive,
+            volume_bytes=audit_volume_bytes,
+        )
         self.gatekeeper = SentinelEgressGatekeeper(self.audit_sink, clock_s=self._clock_s)
         self._control_token = clean_token
         self.default_mode = "deny" if default_mode == "deny" else "ask"
@@ -588,6 +615,14 @@ class SentinelProxyRuntime:
         self.replica_id = str(
             replica_id or os.environ.get("HOSTNAME") or ""
         ).strip() or secrets.token_hex(6)
+        project = os.getenv("SENTINEL_VERTEX_PROJECT", "")
+        location = os.getenv("SENTINEL_VERTEX_LOCATION", "")
+        self._cache_scope = (
+            f"projects/{project}/locations/{location}"
+            if os.getenv("SENTINEL_CONTEXT_CACHE_ENABLED") == "1" and project and location
+            else ""
+        )
+        self._caches: OrderedDict[str, dict[str, _CacheBinding]] = OrderedDict()
         self._lease_policies: dict[str, dict[str, DomainRuleMode]] = {}
         self._ip_leases: dict[str, tuple[str, str]] = {}
         # When each IP binding was recorded. Control calls reach one replica only, so a replica
@@ -1029,6 +1064,12 @@ class SentinelProxyRuntime:
             # form["redirect_uri"] already proved the caller's allowed hussh origin above.
             upstream_form["redirect_uri"] = "postmessage"
         encoded = urllib.parse.urlencode(upstream_form).encode("utf-8")
+        self.audit_sink.append(
+            lease_id=grant.lease_id,
+            owner_id=grant.owner_id,
+            event_type="OAUTH_WEB_EXCHANGE_INTENT",
+            payload={"grant_type": grant_type},
+        )
         try:
             status_code, _headers, raw_body = self._upstream(
                 "https://oauth2.googleapis.com/token",
@@ -1104,6 +1145,12 @@ class SentinelProxyRuntime:
             outbound["user"] = {"client_user_id": f"hv1_{digest}"}
             outbound.pop("webhook", None)
         raw_req = json.dumps(outbound, separators=(",", ":")).encode("utf-8")
+        self.audit_sink.append(
+            lease_id=grant.lease_id,
+            owner_id=grant.owner_id,
+            event_type="PLAID_GATEWAY_INTENT",
+            payload={"path": path, "environment": cfg.environment},
+        )
         try:
             status_code, _headers, raw_resp = self._upstream(
                 f"{cfg.base_url.rstrip('/')}{path}",
@@ -1184,7 +1231,7 @@ class SentinelProxyRuntime:
             "audit_seq": prepared.audit_seq,
         }
 
-    def _make_proxy_server(self, host: str, port: int) -> ThreadingHTTPServer:
+    def _make_proxy_server(self, host: str, port: int) -> _BoundedHTTPServer:
         runtime = self
 
         class _ProxyHandler(BaseHTTPRequestHandler):
@@ -1331,9 +1378,9 @@ class SentinelProxyRuntime:
             def runtime_ref(self) -> SentinelProxyRuntime:
                 return runtime
 
-        return ThreadingHTTPServer((host, port), _ProxyHandler)
+        return _BoundedHTTPServer((host, port), _ProxyHandler, 64)
 
-    def _make_control_server(self, host: str, port: int) -> ThreadingHTTPServer:
+    def _make_control_server(self, host: str, port: int) -> _BoundedHTTPServer:
         runtime = self
 
         class _ControlHandler(BaseHTTPRequestHandler):
@@ -1351,12 +1398,22 @@ class SentinelProxyRuntime:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def handle_one_request(self) -> None:
+                try:
+                    super().handle_one_request()
+                except SentinelEgressError as exc:
+                    self.close_connection = True
+                    self._send_json(exc.status, {"code": exc.code})
+
             def _authorized(self) -> bool:
                 supplied = str(self.headers.get("X-Sentinel-Control-Token") or "")
                 return hmac.compare_digest(supplied, runtime._control_token)
 
             def _read_json(self) -> dict[str, Any]:
                 length = int(self.headers.get("Content-Length") or "0")
+                if not 0 <= length <= _MAX_BODY_BYTES:
+                    self.close_connection = True
+                    raise SentinelEgressError("PAYLOAD_TOO_LARGE", status=413)
                 raw = self.rfile.read(length) if length > 0 else b"{}"
                 loaded = json.loads(raw.decode("utf-8"))
                 return dict(loaded) if isinstance(loaded, dict) else {}
@@ -1375,10 +1432,16 @@ class SentinelProxyRuntime:
                     qs = urllib.parse.parse_qs(parsed.query)
                     lease_values = qs.get("lease_id")
                     lease_id = lease_values[0] if lease_values else None
+                    health = runtime.audit_sink.readiness()
                     entries = runtime.audit_sink.entries_for_lease(lease_id)
                     self._send_json(
                         200,
-                        {"chain_valid": True, "count": len(entries), "entries": entries[-50:]},
+                        {
+                            **health,
+                            "scope": "recent",
+                            "count": len(entries),
+                            "entries": entries[-50:],
+                        },
                     )
                     return
                 self._send_json(404, {"code": "NOT_FOUND"})
@@ -1497,9 +1560,171 @@ class SentinelProxyRuntime:
                     return
                 self._send_json(200, {"deleted": True, "lease_id": lease_id})
 
-        return ThreadingHTTPServer((host, port), _ControlHandler)
+        return _BoundedHTTPServer((host, port), _ControlHandler, 16)
 
-    def _make_model_gateway_server(self, host: str, port: int) -> ThreadingHTTPServer:
+    def _owned_cache(self, grant: ModelSurrogateGrant, name: str) -> _CacheBinding:
+        # Called under _lock. A different replica or a restarted proxy has no authority.
+        caches = self._caches.get(grant.owner_id)
+        binding = caches.get(name) if caches else None
+        if (
+            not binding
+            or binding.lease != grant.lease_id
+            or binding.busy
+            or binding.expires <= self._clock_s()
+            or grant.lease_id in self._revoked_leases
+        ):
+            raise SentinelEgressError("FORBIDDEN")
+        self._caches.move_to_end(grant.owner_id)
+        return binding
+
+    def _reserve_cache(self, grant: ModelSurrogateGrant) -> _CacheBinding:
+        now = self._clock_s()
+        if grant.lease_id in self._revoked_leases:
+            raise SentinelEgressError("FORBIDDEN")
+        if grant.owner_id not in self._caches and len(self._caches) >= _CACHE_OWNER_LIMIT:
+            # Never evict a live reservation to admit more paid work.
+            for owner, entries in self._caches.items():
+                if not any(e.busy or e.expires > now for e in entries.values()):
+                    del self._caches[owner]
+                    break
+            else:
+                raise SentinelEgressError("CACHE_CAPACITY", status=429)
+        caches = self._caches.setdefault(grant.owner_id, {})
+        for old, entry in list(caches.items()):
+            if not entry.busy and entry.expires <= now:
+                del caches[old]
+        if len(caches) >= _CACHE_ENTRY_LIMIT:
+            raise SentinelEgressError("CACHE_CAPACITY", status=429)
+        self._caches.move_to_end(grant.owner_id)
+        binding = _CacheBinding(grant.lease_id, secrets.token_hex(16), now, busy=True)
+        caches[binding.stamp] = binding
+        return binding
+
+    def _cache_request(
+        self, grant: ModelSurrogateGrant, method: str, path: str, raw: bytes, client_ip: str
+    ) -> tuple[int, dict[str, Any]]:
+        scope = self._cache_scope
+        name = path.split("?", 1)[0].split("/", 2)[2]
+        create = method == "POST"
+        data = _vertex_json(raw, creating=True) if raw else {}
+        ttl = 0
+        if method in {"POST", "PATCH"}:
+            duration = data.get("ttl")
+            if not isinstance(duration, str) or not re.fullmatch(r"[1-9][0-9]{0,3}s", duration):
+                raise SentinelEgressError("INVALID_TTL", status=400)
+            ttl = int(duration[:-1])
+            if ttl > 3600:
+                raise SentinelEgressError("INVALID_TTL", status=400)
+            allowed = {"ttl"}
+            if create:
+                allowed.update(
+                    {"contents", "systemInstruction", "tools", "toolConfig", "model", "displayName"}
+                )
+                model = data.get("model")
+                if not isinstance(model, str) or not re.fullmatch(
+                    re.escape(scope) + r"/publishers/google/models/gemini-[A-Za-z0-9._-]{1,100}",
+                    model,
+                ):
+                    raise SentinelEgressError("FORBIDDEN")
+            if data.keys() - allowed:
+                raise SentinelEgressError("INVALID_CACHE_FIELDS", status=400)
+
+        with self._lock:
+            if create:
+                binding = self._reserve_cache(grant)
+                data["displayName"] = binding.stamp
+            else:
+                binding = self._owned_cache(grant, name)
+                binding.busy = True
+            caches = self._caches[grant.owner_id]
+        dispatched = False
+        status = 0
+        try:
+            self.audit_sink.append(
+                lease_id=grant.lease_id,
+                owner_id=grant.owner_id,
+                event_type=f"MODEL_CACHE_{_CACHE_ACTIONS[method]}_INTENT",
+                payload={"ttl_seconds": ttl, "request_bytes": len(raw)},
+            )
+            location = scope.rsplit("/", 1)[1]
+            host = (
+                "aiplatform.googleapis.com"
+                if location == "global"
+                else f"{location}-aiplatform.googleapis.com"
+            )
+            token = self._vertex_token_provider()
+            body = json.dumps(data, allow_nan=False).encode() if data else b""
+            if len(body) > _MAX_BODY_BYTES:
+                raise SentinelEgressError("PAYLOAD_TOO_LARGE", status=413)
+            self.authorize_model_surrogate(grant.surrogate_token, client_ip=client_ip)
+            if not create and binding.expires <= self._clock_s():
+                raise SentinelEgressError("FORBIDDEN")
+            dispatched = True
+            status, _, chunks = self._model_upstream(
+                f"https://{host}{path}",
+                method,
+                {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                body,
+            )
+            response = bytearray()
+            try:
+                for chunk in chunks:
+                    if len(response) + len(chunk) > _MAX_BODY_BYTES:
+                        raise SentinelEgressError("CACHE_UNAVAILABLE", status=502)
+                    response.extend(chunk)
+            finally:
+                closer = getattr(chunks, "close", None)
+                if callable(closer):
+                    closer()
+            if not 200 <= status < 300:
+                raise SentinelEgressError(
+                    "CACHE_UNAVAILABLE", status=status if 400 <= status < 600 else 502
+                )
+            self.authorize_model_surrogate(grant.surrogate_token, client_ip=client_ip)
+            if method == "DELETE":
+                with self._lock:
+                    del caches[name]
+                return 200, {}
+            result = _vertex_json(bytes(response))
+            returned = result.get("name")
+            if not isinstance(returned, str):
+                raise SentinelEgressError("CACHE_UNAVAILABLE", status=502)
+            resource = _CACHE_PATH.fullmatch("/v1/" + returned)
+            if (
+                not resource
+                or resource[1] != scope
+                or not resource[2]
+                or result.get("displayName") != binding.stamp
+                or (not create and returned != name)
+            ):
+                raise SentinelEgressError("CACHE_UNAVAILABLE", status=502)
+            with self._lock:
+                if create:
+                    if returned in caches:
+                        raise SentinelEgressError("CACHE_UNAVAILABLE", status=502)
+                    del caches[binding.stamp]
+                    caches[returned] = binding
+                if ttl:
+                    binding.expires = self._clock_s() + ttl
+                dispatched = False
+            return status, result
+        except SentinelEgressError:
+            raise
+        except Exception as exc:
+            raise SentinelEgressError("CACHE_UNAVAILABLE", status=502) from exc
+        finally:
+            with self._lock:
+                binding.busy = False
+                if dispatched and ttl and not 400 <= status < 500:
+                    # A lost create or extension may still be billed. Keep its slot but
+                    # never authorize a reference until the provider confirmed ownership.
+                    binding.expires = max(binding.expires, self._clock_s() + ttl)
+                    if not create:
+                        caches[binding.stamp] = caches.pop(name)
+                elif create:
+                    caches.pop(binding.stamp, None)
+
+    def _make_model_gateway_server(self, host: str, port: int) -> _BoundedHTTPServer:
         runtime = self
 
         class _ModelGatewayHandler(BaseHTTPRequestHandler):
@@ -1570,9 +1795,70 @@ class SentinelProxyRuntime:
                     },
                 )
 
+            def _vertex_body(self, limit: int) -> bytes:
+                lengths = self.headers.get_all("Content-Length", [])
+                if (
+                    self.headers.get("Transfer-Encoding") is not None
+                    or self.headers.get("Content-Encoding") is not None
+                    or len(lengths) > 1
+                    or (lengths and not re.fullmatch(r"[0-9]{1,10}", lengths[0]))
+                ):
+                    raise SentinelEgressError("INVALID_REQUEST", status=400)
+                length = int(lengths[0]) if lengths else 0
+                if length > limit:
+                    raise SentinelEgressError("PAYLOAD_TOO_LARGE", status=413)
+                if self.command in {"GET", "DELETE"}:
+                    if length:
+                        raise SentinelEgressError("INVALID_REQUEST", status=400)
+                    return b""
+                if not length or (
+                    "Content-Type" in self.headers
+                    and self.headers.get_content_type() != "application/json"
+                ):
+                    raise SentinelEgressError("INVALID_REQUEST", status=400)
+                body = self.rfile.read(length)
+                if len(body) != length:
+                    raise SentinelEgressError("INVALID_REQUEST", status=400)
+                return body
+
+            def _cache(self) -> None:
+                path, _, query = self.path.partition("?")
+                match = _CACHE_PATH.fullmatch(path)
+                if (
+                    not match
+                    or match[1] != runtime._cache_scope
+                    or (self.command == "POST") != (match[2] is None)
+                    or (query and (self.command != "PATCH" or query != "updateMask=ttl"))
+                ):
+                    self._send_json(403, {"code": "FORBIDDEN"}, no_store=True)
+                    return
+                grant = self._authorize_surrogate()
+                if not grant:
+                    return
+                try:
+                    status, result = runtime._cache_request(
+                        grant,
+                        self.command,
+                        self.path,
+                        self._vertex_body(_MAX_BODY_BYTES),
+                        self.client_address[0],
+                    )
+                except SentinelEgressError as exc:
+                    self._send_json(exc.status, {"code": exc.code}, no_store=True)
+                    return
+                self._send_json(status, result, no_store=True)
+
             def do_GET(self) -> None:  # noqa: N802
+                if "/cachedContents" in self.path:
+                    self._cache()
+                    return
                 parsed_path = urllib.parse.urlsplit(self.path).path
                 if parsed_path in {"/healthz", "/readyz"}:
+                    try:
+                        runtime.audit_sink.readiness()
+                    except SentinelEgressError as exc:
+                        self._send_json(exc.status, {"code": exc.code})
+                        return
                     self._send_json(200, {"status": "model_gateway_ready"})
                     return
                 if parsed_path == "/v1/oauth/google/ready":
@@ -1739,9 +2025,15 @@ class SentinelProxyRuntime:
                 self._reject_path("PUT")
 
             def do_DELETE(self) -> None:  # noqa: N802
-                self._reject_path("DELETE")
+                self._cache()
+
+            def do_PATCH(self) -> None:  # noqa: N802
+                self._cache()
 
             def do_POST(self) -> None:  # noqa: N802
+                if "/cachedContents" in self.path.split("?", 1)[0]:
+                    self._cache()
+                    return
                 parsed = urllib.parse.urlsplit(self.path)
                 if parsed.path in {"/v1/oauth/google/exchange", "/v1/plaid/proxy"}:
                     grant = self._authorize_surrogate()
@@ -1792,11 +2084,40 @@ class SentinelProxyRuntime:
                 if grant is None:
                     return
 
-                length = int(self.headers.get("Content-Length") or "0")
-                if length < 0 or length > _MAX_MODEL_BODY_BYTES:
-                    self._send_json(413, {"code": "PAYLOAD_TOO_LARGE"})
+                try:
+                    if parsed.query and not (
+                        action == "streamGenerateContent" and parsed.query == "alt=sse"
+                    ):
+                        raise SentinelEgressError("FORBIDDEN")
+                    raw_body = self._vertex_body(_MAX_MODEL_BODY_BYTES)
+                    cache_name = None
+                    request = _vertex_json(raw_body)
+                    if "cachedContent" in request:
+                        cache_name = request["cachedContent"]
+                        scope = f"projects/{_project}/locations/{location}"
+                        if (
+                            scope != runtime._cache_scope
+                            or not isinstance(cache_name, str)
+                            or not cache_name.startswith(scope + "/cachedContents/")
+                        ):
+                            raise SentinelEgressError("FORBIDDEN")
+                        with runtime._lock:
+                            runtime._owned_cache(grant, cache_name)
+                    del request
+                    runtime.audit_sink.append(
+                        lease_id=grant.lease_id,
+                        owner_id=grant.owner_id,
+                        event_type="MODEL_GATEWAY_INTENT",
+                        payload={
+                            "model": model_name,
+                            "location": location,
+                            "action": action,
+                            "request_bytes": len(raw_body),
+                        },
+                    )
+                except SentinelEgressError as exc:
+                    self._send_json(exc.status, {"code": exc.code})
                     return
-                raw_body = self.rfile.read(length) if length > 0 else b""
 
                 try:
                     gcp_token = runtime._vertex_token_provider()
@@ -1809,6 +2130,16 @@ class SentinelProxyRuntime:
                         },
                     )
                     return
+
+                if cache_name is not None:
+                    if self._authorize_surrogate() is None:
+                        return
+                    try:
+                        with runtime._lock:
+                            runtime._owned_cache(grant, cache_name)
+                    except SentinelEgressError as exc:
+                        self._send_json(exc.status, {"code": exc.code})
+                        return
 
                 upstream_host = (
                     "aiplatform.googleapis.com"
@@ -1969,7 +2300,7 @@ class SentinelProxyRuntime:
                     if watcher is not None and watcher.is_alive():
                         watcher.join(timeout=0.5)
 
-        return ThreadingHTTPServer((host, port), _ModelGatewayHandler)
+        return _BoundedHTTPServer((host, port), _ModelGatewayHandler, 16)
 
     def start_background(self) -> None:
         build_sentinel_readiness_payload(audit_sink=self.audit_sink)
@@ -1985,9 +2316,14 @@ class SentinelProxyRuntime:
             self._threads.append(thread)
 
     def stop(self) -> None:
-        for srv in (self.proxy_server, self.control_server, self.model_gateway_server):
+        servers = (self.proxy_server, self.control_server, self.model_gateway_server)
+        for srv in servers:
             srv.shutdown()
             srv.server_close()
+        deadline = time.monotonic() + 15
+        for srv in servers:
+            srv.drain(deadline)
+        self.audit_sink.close()
 
 
 def build_base_lease_rules_from_env(
@@ -2036,10 +2372,15 @@ def main() -> int:
         for cert_host in ("www.googleapis.com", "oauth2.googleapis.com"):
             if cert_host not in allow_hosts:
                 allow_hosts.append(cert_host)
+    bucket = os.environ.get("SENTINEL_AUDIT_BUCKET", "").strip()
+    if not raw_audit:
+        raise ValueError("SENTINEL_AUDIT_LOG_PATH is required for durable egress")
     runtime = SentinelProxyRuntime(
         hmac_key=raw_hmac,
         control_token=control_token,
-        audit_log_path=Path(raw_audit) if raw_audit else None,
+        audit_log_path=Path(raw_audit),
+        audit_archive=gcs_archive(bucket) if bucket else None,
+        audit_volume_bytes=int(os.environ.get("SENTINEL_AUDIT_VOLUME_BYTES", 256 << 20)),
         proxy_host=bind_host,
         proxy_port=int(os.environ.get("SENTINEL_PROXY_PORT", str(DEFAULT_PROXY_PORT))),
         control_host=bind_host,

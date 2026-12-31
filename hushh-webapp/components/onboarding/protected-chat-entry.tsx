@@ -89,7 +89,8 @@ export function ProtectedChatEntry({ children, returnTo }: { children: ReactNode
         }
         return;
       }
-      if (incomplete) {
+      // Starting over after a reset goes straight to the new vault.
+      if (incomplete && !state.phoneMandateExempt) {
         const cached = AccountIdentityService.peekCachedIdentity(owner);
         const identity = cached?.isStale
           ? await AccountIdentityService.refreshCurrentUserIdentity(principal, { force: true, requireSuccess: true })
@@ -177,6 +178,6 @@ export function ProtectedChatEntry({ children, returnTo }: { children: ReactNode
     <VaultUnlockDialog user={user} open dismissible={false} enableGeneratedDefault
       title={VAULT_CREATE_TITLE} description={setupResearchDisclosure().summary} onOpenChange={() => undefined} onSuccess={() => undefined} />
   );
-  if (!ready || destination) return <HushhLoader stage="vault" label="Opening One…" />;
+  if (!ready || destination) return <HushhLoader stage="vault" label="Opening One" />;
   return <>{children}</>;
 }

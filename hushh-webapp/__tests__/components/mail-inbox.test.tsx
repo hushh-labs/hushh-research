@@ -1,18 +1,22 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expectMailPlace, goToMail, mailMenu, mailTab, openMailMenu } from "@/__tests__/utils/mail-places";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { useState } from "react";
 
 import { MailboxProvider } from "@/components/gmail/mail-header";
-import { MailInbox, type MailInboxProps } from "@/components/gmail/mail-inbox";
+import { MailInbox, MailInboxCopy, type MailInboxProps } from "@/components/gmail/mail-inbox";
 import type { MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { EMPTY_NOTES, type ReceiptNotes, type ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import type { MailInboxAction, MailInboxPage, MailInboxRow } from "@/lib/mail/mail-inbox-model";
 import { MailChangePermissionError, MailInboxNotAvailableError, MailOutcomeUnknownError, MailPageExpiredError } from "@/lib/services/mail-inbox-service";
+import { PRIVATE_MAIL_GRANTS_CHANGED } from "@/lib/services/private-google-connections";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
+import { isRefreshing, markVisit, subscribeRefreshing, trackRead } from "@/lib/progress/refresh-activity";
+import { CacheService } from "@/lib/services/cache-service";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const mail = vi.hoisted(() => ({ page: vi.fn(), receiptsSince: vi.fn(), act: vi.fn(), choose: vi.fn(), menu: vi.fn(), conversation: vi.fn(), conversationAhead: vi.fn(), folderCounts: vi.fn(), toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }) }));
@@ -854,7 +858,7 @@ describe("Places in Mail", () => {
     expect(openMailMenu().at(4)).toHaveAccessibleName("Drafts");
   });
 
-  it("keeps a count it read when a later read fails", async () => {
+  it("hides Drafts and Sent counts when a later read fails", async () => {
     const view = render(<Sections />);
     await screen.findByText("work subject 1");
     expect(openMailMenu().at(4)).toHaveAccessibleName("Drafts, 2");
@@ -863,7 +867,8 @@ describe("Places in Mail", () => {
     view.rerender(<Sections draftsChanged={1} />);
     await waitFor(() => expect(mail.folderCounts.mock.calls.length).toBe(counts + 1));
     await act(async () => undefined);
-    expect(screen.getByRole("menuitemradio", { name: "Drafts, 2" })).toBeVisible();
+    expect(screen.getByRole("menuitemradio", { name: "Drafts" })).toBeVisible();
+    expect(screen.getByRole("menuitemradio", { name: "Sent" })).toBeVisible();
   });
 
   describe("the owner's own labels", () => {
@@ -1115,6 +1120,109 @@ describe("Inbox pages", () => {
 });
 
 describe("Inbox actions", () => {
+  it.each(["renewal", "grant change", "unknown outcome"])("never restores an archived row after %s", async (race) => {
+    const owner = "archive-owner";
+    publishValidatedAuthSessionOwner(owner);
+    onTestFinished(() => { publishValidatedAuthSessionOwner(null); });
+    serve({ [work.account]: rowsOf("work", 3) });
+    let answer!: () => void;
+    mail.act.mockImplementationOnce((_box, action, sources) => new Promise((resolve, reject) => {
+      answer = () => race === "unknown outcome" ? reject(new MailOutcomeUnknownError()) : resolve({ action, done: sources, failed: [] });
+    }));
+    const first = render(<MailInbox owner={owner} boxes={[work]} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />);
+    await screen.findByText("work subject 1");
+    fireEvent.click(tool("work subject 1", "Archive"));
+    await waitFor(() => expect(mail.act).toHaveBeenCalledOnce());
+    if (race === "grant change") {
+      act(() => { window.dispatchEvent(new CustomEvent(PRIVATE_MAIL_GRANTS_CHANGED)); });
+      await screen.findByText("work subject 1");
+    }
+    mail.page.mockReturnValue(new Promise(() => {}));
+    if (race === "renewal") act(() => advanceVaultSessionEpoch({ renewal: true }));
+    const passive = race === "unknown outcome"
+      ? render(<MailInbox owner={owner} boxes={[work]} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />)
+      : null;
+    if (passive) expect(within(passive.container).getByText("work subject 2")).toBeVisible();
+    await act(async () => answer());
+    if (passive) {
+      expect(within(passive.container).queryByText("work subject 2")).toBeNull();
+      passive.unmount();
+    }
+    first.unmount();
+    render(<MailInboxCopy owner={owner} boxes={[work]} place="inbox" onPlace={vi.fn()} />);
+    expect(screen.queryByText("work subject 1")).toBeNull();
+    if (race === "unknown outcome") expect(screen.queryByText("work subject 2")).toBeNull();
+    else expect(screen.getByText("work subject 2")).toBeVisible();
+  });
+
+  it.each(["empty", "offline", "failed"])("keeps a restored %s inbox provisional until a live page arrives", async (state) => {
+    const owner = "restored-inbox";
+    publishValidatedAuthSessionOwner(owner);
+    onTestFinished(() => { publishValidatedAuthSessionOwner(null); });
+    const open = () => render(<MailInbox owner={owner} boxes={[work]} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />);
+    serve({ [work.account]: rowsOf("work", 1) });
+    const first = open();
+    await screen.findByText("work subject 1");
+    if (state === "empty") {
+      fireEvent.click(tool("work subject 1", "Archive"));
+      await act(async () => undefined);
+    }
+    first.unmount();
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(state !== "offline");
+    let finish!: () => void;
+    if (state !== "empty") mail.page.mockRejectedValueOnce(new Error("check failed"));
+    mail.page.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ items: rowsOf("fresh", 1), next_cursor: null, total: 1 });
+    }));
+    open();
+    await act(async () => undefined);
+    expect(screen.queryByText("Your inbox is empty.")).toBeNull();
+    if (state !== "empty") {
+      expect(screen.getByText("work subject 1")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Select" })).toBeDisabled();
+      expect(screen.getByRole("alert")).toHaveTextContent(state === "offline" ? /offline/i : /Couldn’t/i);
+      online.mockReturnValue(true);
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    }
+    await act(async () => finish());
+    expect(screen.getByText("fresh subject 1")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("blocks selection, swipe, and row actions on restored mail until the live read", async () => {
+    publishValidatedAuthSessionOwner("copy-owner");
+    onTestFinished(() => { publishValidatedAuthSessionOwner(null); });
+    serve({ [work.account]: rowsOf("work", 3) });
+    const props = { owner: "copy-owner", boxes: [work], onReply: vi.fn(), onCompose: vi.fn(), onAllowChanges: vi.fn() };
+    const first = render(<MailInbox {...props} />);
+    await screen.findByText("work subject 1");
+    first.unmount();
+    const calls = mail.page.mock.calls.length;
+    const passive = render(<MailInboxCopy owner={props.owner} boxes={props.boxes} place="inbox" onPlace={vi.fn()} />);
+    expect(screen.getByText("work subject 1")).toBeVisible();
+    expect(screen.queryByText("Loading your inbox")).toBeNull();
+    expect(mail.page).toHaveBeenCalledTimes(calls);
+    passive.unmount();
+    let resolve!: (page: MailInboxPage) => void;
+    mail.page.mockReturnValueOnce(new Promise<MailInboxPage>(done => { resolve = done; }));
+    render(<MailInbox {...props} />);
+    const subject = screen.getByText("work subject 1");
+    expect(subject).toBeVisible();
+    expect(screen.getByRole("button", { name: "Select" })).toBeDisabled();
+    for (const [type, clientX] of [["pointerdown", 50], ["pointermove", 165], ["pointerup", 165]] as const) {
+      fireEvent(subject, Object.assign(new Event(type, { bubbles: true }), { pointerType: "touch", isPrimary: true, pointerId: 1, clientX, clientY: 50 }));
+    }
+    const actions = within(screen.getByRole("group", { name: "Actions for work subject 1" }));
+    fireEvent.click(actions.getByRole("button", { name: "Reply" }));
+    fireEvent.click(actions.getByRole("button", { name: "Delete" }));
+    expect(props.onReply).not.toHaveBeenCalled();
+    expect(mail.act).not.toHaveBeenCalled();
+    expect(subject).toBeVisible();
+    await act(async () => resolve({ items: rowsOf("work", 3), next_cursor: null, total: 3, unread: 1 }));
+    expect(screen.getByRole("button", { name: "Select" })).toBeEnabled();
+    fireEvent.click(within(screen.getByRole("group", { name: "Actions for work subject 1" })).getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(mail.act).toHaveBeenCalledTimes(1));
+  });
   it("archives at once, leaves the other rows where they were, and puts the row back with Undo", async () => {
     let finish!: () => void;
     mail.act.mockImplementationOnce((_box, action, sources) => new Promise((resolve) => { finish = () => resolve({ action, done: [...sources], failed: [] }); }));
@@ -1125,6 +1233,7 @@ describe("Inbox actions", () => {
     expect(subjects()).toHaveLength(49);
     expect(screen.getByText("1 to 49 of 119")).toBeVisible();
     expect(mail.toast).toHaveBeenLastCalledWith("Archived", expect.objectContaining({ duration: 10_000, position: "bottom-center", action: expect.objectContaining({ label: "Undo" }) }));
+    act(() => advanceVaultSessionEpoch({ renewal: true }));
     act(undo);
     expect(subjects()[2]).toBe("work subject 3");
     // Undo waits for Gmail's answer to the first change, so the two can never cross.
@@ -1259,6 +1368,43 @@ describe("Inbox actions", () => {
     };
     afterEach(() => { vi.useRealTimers(); });
 
+    it.each([false, true])("keeps a confirmed bulk delete out of a reopened inbox when an older read arrives last (renewal %s)", async (renewal) => {
+      publishValidatedAuthSessionOwner("bulk-owner");
+      onTestFinished(() => { publishValidatedAuthSessionOwner(null); });
+      const open = () => render(<MailInbox owner="bulk-owner" boxes={[work]} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />);
+      mail.choose.mockResolvedValue({ items: picks(120), more: false });
+      let confirm!: () => void;
+      mail.act.mockImplementationOnce((_box, action, sources) => new Promise((resolve) => {
+        confirm = () => resolve({ action, done: sources, failed: [] });
+      }));
+      const first = open();
+      await screen.findByText("1 to 50 of 120");
+      await selectAll("Select all 120 in Inbox");
+      fireEvent.click(group().getByRole("button", { name: "Delete" }));
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+      await waitFor(() => expect(mail.act).toHaveBeenCalledOnce());
+      if (renewal) {
+        mail.page.mockReturnValue(new Promise(() => {}));
+        act(() => advanceVaultSessionEpoch({ renewal: true }));
+      }
+      first.unmount();
+
+      let stale!: () => void;
+      mail.page.mockImplementationOnce(() => new Promise((resolve) => {
+        stale = () => resolve({ items: rowsOf("work", 50), next_cursor: null, total: 50 });
+      })).mockReturnValue(new Promise(() => {}));
+      const second = open();
+      expect(screen.getByText("work subject 1")).toBeVisible();
+      await act(async () => confirm());
+      await act(async () => stale());
+      expect(mail.act).toHaveBeenCalledOnce();
+      expect(screen.queryByText("work subject 1")).toBeNull();
+      second.unmount();
+      open();
+      expect(screen.queryByText("work subject 1")).toBeNull();
+      expect(screen.queryByText("Your inbox is empty.")).toBeNull();
+    });
+
     it("asks with the exact number, goes 50 at a time and no faster than Gmail allows, says what failed, and undoes only what changed", async () => {
       mail.choose.mockResolvedValue({ items: picks(120), more: false });
       await start();
@@ -1272,6 +1418,7 @@ describe("Inbox actions", () => {
       await wait(0);
       expect(mail.act).toHaveBeenCalledTimes(1);
       expect(screen.getByText("Archiving. 50 of 120 done.")).toBeVisible();
+      act(() => advanceVaultSessionEpoch({ renewal: true }));
       await wait(41_000);
       expect(mail.act).toHaveBeenCalledTimes(1);
       await wait(2_000);
@@ -1430,5 +1577,58 @@ describe("Reading and the view", () => {
     expect(row(/work subject 2,/)).toHaveFocus();
     fireEvent.keyDown(row(/work subject 2,/), { key: "ArrowUp" });
     expect(first).toHaveFocus();
+  });
+
+  it("keeps the refresh signal quiet when a revisit reads identical inbox rows at a newer timestamp", async () => {
+    const owner = "mail-refresh-owner";
+    const cache = CacheService.getInstance();
+    cache.clear();
+    publishValidatedAuthSessionOwner(owner);
+    const stop = subscribeRefreshing(() => {});
+    onTestFinished(() => {
+      stop();
+      cache.clear();
+      publishValidatedAuthSessionOwner(null);
+    });
+
+    const v1Rows = rowsOf("work", 2);
+    mail.page.mockImplementation(async () =>
+      trackRead(Promise.resolve({ items: v1Rows, next_cursor: null, total: 2, unread: 1 })),
+    );
+
+    const first = render(
+      <MailInbox owner={owner} boxes={[work]} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />,
+    );
+    await screen.findByText("work subject 1");
+    first.unmount();
+
+    const cacheKey = `mail_overview_${owner}_inbox_${work.account}:${work.connection}:inbox`;
+    const cached = cache.peek<Record<string, unknown>>(cacheKey)?.data;
+    expect(cached).toBeDefined();
+    expect(cached).toHaveProperty("checkedAt");
+    expect(cached).not.toHaveProperty("at");
+
+    // Advance Date.now so the second live sync writes a newer read timestamp with identical rows.
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5_000);
+    markVisit();
+    const second = render(
+      <MailInbox owner={owner} boxes={[work]} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />,
+    );
+    await waitFor(() => expect(mail.page.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(isRefreshing()).toBe(false);
+    second.unmount();
+
+    // A genuinely changed subject on the next visit still lights the refresh signal.
+    const v2Rows = [{ ...v1Rows[0]!, subject: "work subject updated" }, v1Rows[1]!];
+    mail.page.mockImplementation(async () =>
+      trackRead(Promise.resolve({ items: v2Rows, next_cursor: null, total: 2, unread: 1 })),
+    );
+    nowSpy.mockReturnValue(Date.now() + 10_000);
+    markVisit();
+    render(
+      <MailInbox owner={owner} boxes={[work]} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />,
+    );
+    await screen.findByText("work subject updated");
+    expect(isRefreshing()).toBe(true);
   });
 });

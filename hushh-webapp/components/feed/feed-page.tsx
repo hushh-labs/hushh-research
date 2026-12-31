@@ -13,8 +13,10 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
+  useSyncExternalStore,
 } from "react";
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { User } from "firebase/auth";
@@ -25,7 +27,6 @@ import {
 } from "@/components/app-ui/app-page-shell";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 
-import { SectionLabel as AppSectionLabel } from "@/components/app-ui/typography";
 import { Button as StockButton } from "@/components/ui/button";
 import { Button } from "@hushh/morphy/ui/button";
 import { useAuth } from "@/hooks/use-auth";
@@ -36,7 +37,7 @@ import {
 import { useLocalOnboardingActionHandler, type LocalOnboardingActionHandler, type LocalActionPreparer } from "@/lib/agent/local-onboarding-actions";
 import { ConnectionsService } from "@/lib/services/connections-service";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
-import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { currentFeedInvalidationEpoch, currentFeedPresentationRevision } from "@/lib/cache/feed-invalidation-epoch";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { CACHE_KEYS } from "@/lib/services/cache-service";
@@ -45,12 +46,16 @@ import { consumeFeedSearchReturn, armFeedSearchReturn } from "@/lib/feed/feed-se
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { openFeedResult, feedResultHref } from "@/lib/feed/result-navigation";
 import { feedScopeLabel } from "@/lib/feed/agent-scopes";
+import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { FeedActivitySearch } from "@/components/feed/feed-activity-search";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
 import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activity";
 import { FeedActivityDetail } from "@/components/feed/feed-activity-detail";
 import { isFeedPaymentMatch } from "@/lib/feed/payment-result-selection";
 import { FeedRow } from "@/components/feed/feed-row";
+import { FeedDays, FeedNeedsYou, FeedSectionLabel as SectionLabel } from "@/components/feed/feed-notification-sections";
+import { FEED_ROW_GRID_CLASSNAME } from "@/components/feed/feed-row-metadata";
+import { groupRepeatedFeedItems } from "@/lib/feed/feed-repeat-grouping";
 import {
   feedClearedThroughStorageKey,
   feedLegacyClearedAtStorageKey,
@@ -165,8 +170,11 @@ function notifyItemKept() {
 export function FeedPage({ attentionCaseId, onAttentionCaseClose }: {
   attentionCaseId?: string | null; onAttentionCaseClose?: () => void;
 } = {}) {
-  const { user, userId, loading: authLoading } = useAuth();
+  const { user, userId, loading, sessionVerificationRequired } = useAuth();
+  const authLoading = loading || sessionVerificationRequired;
+  const generation = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, getAuthSessionGeneration);
 
+  const unlock = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, snapshotVaultUnlockGeneration);
   const prepareConnectionRequest = (accept: boolean): LocalActionPreparer => async (slots, chosenResourceId) => {
     if (!user || !userId || authLoading) return { status: "blocked", gate: "permission", summary: "Sign in to review requests." };
     const person = typeof slots.person === "string" ? slots.person.trim() : "";
@@ -231,7 +239,7 @@ export function FeedPage({ attentionCaseId, onAttentionCaseClose }: {
   // together, so no state or late response from one account can reach another.
   return (
     <FeedPageSession
-      key={`${userId ?? "signed-out"}:${getAuthSessionGeneration()}`}
+      key={`${userId ?? "signed-out"}:${generation}:${unlock}`}
       user={user}
       userId={userId}
       authLoading={authLoading}
@@ -254,7 +262,23 @@ function FeedPageSession({
   attentionCaseId?: string | null;
   onAttentionCaseClose?: () => void;
 }) {
-  const surfaceActive = useVoiceSurfaceActive();
+  const visible = useVoiceSurfaceActive() && !authLoading;
+  const [ready, setReady] = useState(visible);
+  // The parent deck starts its spring in a layout effect, after child layout effects.
+  useEffect(() => {
+    if (!visible) return;
+    let cancel: (() => void) | undefined;
+    const resume = () => {
+      if (isMotionActive()) cancel = afterMotion(resume);
+      else setReady(true);
+    };
+    resume();
+    return () => {
+      cancel?.();
+      setReady(false);
+    };
+  }, [visible]);
+  const surfaceActive = visible && ready;
   useDocumentFeedStream(surfaceActive ? user : null);
   useEffect(() => {
     if (userId) removeRetiredFeedSoundPreference(userId);
@@ -427,9 +451,9 @@ function FeedPageSession({
     clearSmsEmergencies,
     consentUnlockPrompt,
     documentPricePrompt = CLOSED_DOCUMENT_PRICE_PROMPT,
-  } = useFeedActionables({ enabled: surfaceActive, navigationOrigin: "/one/feed" });
+  } = useFeedActionables({ paused: !surfaceActive, navigationOrigin: "/one/feed" });
   const { pendingKycRequests, needsReplyCount } = useFeedBriefing({
-    enabled: surfaceActive,
+    paused: !surfaceActive,
     includeCalendar: false,
   });
   const openKycRequest = useCallback((workflowId: string) => {
@@ -532,7 +556,7 @@ function FeedPageSession({
   // Import the old per-device Clear once, then retire it. A failed request
   // leaves the old watermark in place for another attempt on the next visit.
   useEffect(() => {
-    if (!userId || !clearedIdStorageKey || shouldSkipReviewerBackgroundWritesForAutomation()) return;
+    if (!surfaceActive || !userId || !clearedIdStorageKey || shouldSkipReviewerBackgroundWritesForAutomation()) return;
     const oldWatermark = readFeedClearedThroughId(userId);
     if (!oldWatermark) return;
     let active = true;
@@ -557,7 +581,7 @@ function FeedPageSession({
       }
     })();
     return () => { active = false; };
-  }, [userId, clearedIdStorageKey, refresh, getSessionToken, isSessionCurrent]);
+  }, [surfaceActive, userId, clearedIdStorageKey, refresh, getSessionToken, isSessionCurrent]);
 
   // Keep the open list live. A direct authoritative read also detects an Undo
   // from another session after this session removed a row. The service seeds
@@ -601,7 +625,7 @@ function FeedPageSession({
   // the next known deadline so an open Feed stops showing a live instruction
   // without a manual refresh, even when no webhook event is emitted at expiry.
   useEffect(() => {
-    if (!userId) return;
+    if (!surfaceActive || !userId) return;
     const now = Date.now();
     const deadlines = (data?.items ?? [])
       .filter((item) => item.event_type === "document_share_payment_ready")
@@ -617,7 +641,7 @@ function FeedPageSession({
       void refresh({ force: true });
     }, Math.min(next - now + 50, 2_147_483_647));
     return () => window.clearTimeout(timer);
-  }, [data?.items, refresh, userId]);
+  }, [surfaceActive, data?.items, refresh, userId]);
 
   const latestIdRef = useRef<string | null>(null);
   const latestTimeRef = useRef<string | undefined>(undefined);
@@ -634,18 +658,19 @@ function FeedPageSession({
   }, [visiblePage]);
 
   const markSeen = useCallback(() => {
+    if (!surfaceActive || isMotionActive()) return;
     if (shouldSkipReviewerBackgroundWritesForAutomation()) return;
     // An opted-in capped view must never acknowledge its hidden legacy page.
     // Checking the switch first also prevents an initial mount race.
     if (attention.modeRef.current !== "legacy") return;
     if (!notificationsShownRef.current) return;
     const latestId = latestIdRef.current;
-    // Outcomes above the viewport remain unread until seen. Search never acknowledges hidden activity.
-    if ((getAppScrollRoot()?.scrollTop ?? 0) > 100) return;
     const throughTime = latestTimeRef.current;
     const snapshotFingerprint = latestFingerprintRef.current;
     const snapshot = latestSnapshotKeyRef.current;
     if (searchingActivityRef.current || !userId || !latestId || markedReadUpToRef.current === snapshot) return;
+    // Outcomes above the viewport remain unread until seen. Search never acknowledges hidden activity.
+    if ((getAppScrollRoot()?.scrollTop ?? 0) > 100) return;
     markedReadUpToRef.current = snapshot;
     CacheSyncService.onFeedReadStarted(userId, latestId);
     dispatchFeedStateChanged("read");
@@ -675,7 +700,7 @@ function FeedPageSession({
         console.warn("[FeedPage] Failed to mark notifications read:", error);
       }
     })();
-  }, [userId, getSessionToken, isSessionCurrent, attention.modeRef]);
+  }, [surfaceActive, userId, getSessionToken, isSessionCurrent, attention.modeRef]);
 
   // Mark the current watermark when the Feed is visible, and again for a truly
   // newer live row. Keep the hidden/unmount calls as a final settlement path
@@ -1031,21 +1056,23 @@ function FeedPageSession({
         ),
     [allActionables],
   );
+  // Requests wait above the history, undated ones first, then the newest.
+  const needsYou = useMemo(() => [...regularActionables].sort((a, b) =>
+    Number(b.displayTimestamp == null) - Number(a.displayTimestamp == null) ||
+    (b.displayTimestamp ?? b.sortAt) - (a.displayTimestamp ?? a.sortAt)), [regularActionables]);
   const dayGroups = useMemo(() => {
-    const timeline = [
-      ...historyItems.map(item=>({kind:"history" as const,item,created_at:feedItemPresentationTime(item)})),
-      ...regularActionables.map(item=>({kind:"action" as const,item,created_at:item.displayTimestamp ? new Date(item.displayTimestamp).toISOString() : ""})),
-    ].sort((a,b)=>{
-      const aPending = a.kind === "action" && !a.created_at;
-      const bPending = b.kind === "action" && !b.created_at;
-      if (aPending !== bPending) return aPending ? -1 : 1;
-      if (aPending && bPending) return b.item.sortAt - a.item.sortAt;
-      return (Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0);
-    });
-    const groups:Array<{label:string;items:typeof timeline}>=[];
-    for(const row of timeline){const label=dayLabel(row.created_at)||"Pending";const last=groups[groups.length-1];if(last?.label===label)last.items.push(row);else groups.push({label,items:[row]});}
-    return groups;
-  }, [historyItems,regularActionables]);
+    const timeline = historyItems
+      .map(item => ({ item, at: feedItemPresentationTime(item) }))
+      .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+    const days: Array<{ label: string; items: FeedItem[] }> = [];
+    for (const { item, at } of timeline) {
+      const label = dayLabel(at);
+      const last = days[days.length - 1];
+      if (last?.label === label) last.items.push(item);
+      else days.push({ label, items: [item] });
+    }
+    return days.map(({ label, items: dayItems }) => ({ label, repeats: groupRepeatedFeedItems(dayItems) }));
+  }, [historyItems]);
   const hasLiveActionables = liveActionables.length > 0 || serverLive.length > 0;
   const waiting = regularActionables.length;
   const tab: FeedTab = pickedTab ?? defaultFeedTab({
@@ -1055,8 +1082,8 @@ function FeedPageSession({
   // Settle the opening tab once requests have answered, so it does not flip while the owner reads.
   useEffect(() => {
     // Functional: a tab the owner picked in this same commit must win.
-    if (pickedTab === null && !actionablesLoading) setPickedTab(current => current ?? tab);
-  }, [pickedTab, actionablesLoading, tab]);
+    if (surfaceActive && pickedTab === null && !actionablesLoading) setPickedTab(current => current ?? tab);
+  }, [surfaceActive, pickedTab, actionablesLoading, tab]);
   // A linked case and an activity search always land on Notifications.
   useEffect(() => {
     if (attentionCaseId || searchingActivity) setPickedTab("notifications");
@@ -1090,7 +1117,7 @@ function FeedPageSession({
     const available = typeof IntersectionObserver !== "undefined";
     setAutomaticPaginationAvailable(available);
     const sentinel = loadMoreSentinelRef.current;
-    if (attention.mode !== "legacy" || searchingActivity || !available || !sentinel || !pagination.nextCursor || loadingMore ||
+    if (!surfaceActive || attention.mode !== "legacy" || searchingActivity || !available || !sentinel || !pagination.nextCursor || loadingMore ||
         loadMoreError || !clearWatermarkHydrated || !visiblePage || clearing) return;
     let active = true;
     const observer = new IntersectionObserver((entries) => {
@@ -1103,7 +1130,7 @@ function FeedPageSession({
     // Reobserve after each page: short/grouped pages may leave the end visible.
     // Errors deliberately stop automatic reads until the person chooses Retry.
     return () => { active = false; observer.disconnect(); };
-  }, [attention.mode, searchingActivity, pagination.nextCursor, loadingMore, loadMoreError, clearWatermarkHydrated, visiblePage, clearing, loadMore]);
+  }, [surfaceActive, attention.mode, searchingActivity, pagination.nextCursor, loadingMore, loadMoreError, clearWatermarkHydrated, visiblePage, clearing, loadMore]);
   const hasUsableContent = hasActionables || hasHistory || hasBankPayout;
   const beaconDataState = hasUsableContent ? "loaded" : contentLoading
     ? "loading"
@@ -1142,6 +1169,7 @@ function FeedPageSession({
               waiting={waiting}
               forYou={<FeedForYou active={surfaceActive} />}
               notifications={<>
+            {surfaceActive && tab === "notifications" ? <FeedPushPrompt /> : null}
             <FeedActivitySearch key={`${userId}:${sessionGeneration}`} ownerId={userId || "signed-out"} getToken={getSessionToken} isCurrent={isSessionCurrent} onOpen={openItem} onModeChange={setSearchingActivity} pinnedOperations={liveOperations} initial={restoredSearch} actionables={regularActionables} persona={persona} attentionProof={attention.mode === "attention"} onAttentionDisabled={attention.disable} />
             {hasLiveActionables ? (
               <section aria-label="Live">
@@ -1156,19 +1184,19 @@ function FeedPageSession({
                     <FeedActionableRow key={item.id} item={item} />
                   ))}
                 </SettingsGroup>
-                {liveCursor ? <Button variant="none" disabled={loadingLive} onClick={() => void loadLive()}>{loadingLive ? "Loading…" : liveError ? "Retry live alerts" : "More live alerts"}</Button> : null}
+                {liveCursor ? <Button variant="none" disabled={loadingLive} onClick={() => void loadLive()}>{loadingLive ? <span role="status">Loading</span> : liveError ? "Retry live alerts" : "More live alerts"}</Button> : null}
               </section>
             ) : null}
 
             {!searchingActivity && attention.mode === "attention" && userId ? <FeedAttentionView owner={userId} active={surfaceActive && tab === "notifications"} getToken={getSessionToken} isCurrent={isSessionCurrent} actions={regularActionables} onOpen={openItem} onDisabled={attention.disable} caseId={attentionCaseId} onCaseClose={onAttentionCaseClose} /> : null}
-            {!searchingActivity && attention.mode === "checking" ? <>
+            {!searchingActivity && attention.mode === "checking" && !hasUsableContent ? <>
               {!hasUsableContent && contentLoading && hasRefreshError ? <div role="status" className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
                 <span>Some activity could not load. Other updates are still loading.</span>
                 <Button type="button" variant="none" className="min-h-11 px-4" onClick={() => void retryFeed()}>Retry</Button>
               </div> : null}
               <FeedRowsSkeleton />
             </> : null}
-            {!searchingActivity && attention.mode === "legacy" ? <>
+            {!searchingActivity && (attention.mode === "legacy" || (attention.mode === "checking" && hasUsableContent)) ? <>
             {hasUsableContent ? <>
               <FeedLaneStatus label="Needs you" loading={actionablesLoading && !hasActionables} error={actionablesError} retry={retryActionables} />
               <FeedLaneStatus label="Recent activity" loading={loading && !hasHistory} error={resourceError} retry={() => refresh({ force: true })} />
@@ -1236,29 +1264,15 @@ function FeedPageSession({
             ) : null}
 
             {hasNew ? <div role="status"><Button type="button" variant="none" onClick={showNew}>New activity</Button></div> : null}
-            {!searchingActivity && dayGroups.length > 0
-              ? dayGroups.map((group) => (
-                  <section key={group.label} aria-label={group.label}>
-                    <SectionLabel>{group.label}</SectionLabel>
-                    <SettingsGroup separatorInset>
-                      {group.items.map(({kind,item}) => kind === "action" ? <FeedActionableRow key={item.id} item={item} /> : (
-                        <FeedRow
-                          key={feedItemIdentity(item)}
-                          item={item}
-                          openable
-                          unread={
-                            !item.read || visitUnreadIdsRef.current.has(item.id)
-                          }
-                          onOpen={openItem}
-                          onRemove={removeItem}
-                          onKeep={notifyItemKept}
-                          removing={removingItemId === item.id}
-                        />
-                      ))}
-                    </SettingsGroup>
-                  </section>
-                ))
-              : null}
+            <FeedNeedsYou items={needsYou} />
+            <FeedDays
+              days={dayGroups}
+              isUnread={(item) => !item.read || visitUnreadIdsRef.current.has(item.id)}
+              onOpen={openItem}
+              onRemove={removeItem}
+              onKeep={notifyItemKept}
+              removingItemId={removingItemId}
+            />
 
             {pagination.nextCursor ? (
               <div
@@ -1284,7 +1298,7 @@ function FeedPageSession({
                   disabled={loadingMore}
                 >
                   {loadingMore
-                    ? "Loading…"
+                    ? <span role="status">Loading</span>
                     : loadMoreError
                       ? "Retry"
                       : "Load more"}
@@ -1323,7 +1337,7 @@ function FeedPageSession({
                   }
                 >
                   {clearing
-                    ? "Clearing…"
+                    ? "Clearing"
                     : clearArmed
                       ? "Confirm clear"
                       : "Clear Feed"}
@@ -1387,23 +1401,9 @@ function FeedLaneStatus({ label, loading, error, retry }: { label: string; loadi
   </section>;
 }
 
-/** Day / section divider that follows the shared readable label scale. */
-function SectionLabel({ children }: { children: ReactNode }) {
-  return (
-    <AppSectionLabel
-      as="h2"
-      compact
-      data-profile-role="group-label"
-      className="px-1 pb-1.5 pt-5 text-[color:var(--app-section-label)]"
-    >
-      {children}
-    </AppSectionLabel>
-  );
-}
-
 /**
- * A FeedRow in waiting: the same 64px row, 30px icon well with a 26px circle,
- * text column, time and 14px chevron well, in the same inset group. The rows
+ * A FeedRow in waiting: the same 64px row, 36px lead, text column, time and
+ * 14px chevron well, in the same inset group. The rows
  * that arrive take its place without moving anything around them.
  */
 function FeedSkeletonGroup({ rows }: { rows: number }) {
@@ -1414,17 +1414,14 @@ function FeedSkeletonGroup({ rows }: { rows: number }) {
           key={index}
           data-feed-row-skeleton=""
           aria-hidden="true"
-          className="grid min-h-[64px] w-full grid-cols-[30px_minmax(0,1fr)_auto_14px] items-center gap-x-2 px-3 py-2.5 max-[360px]:gap-x-[7px] max-[360px]:px-[9px]"
+          className={`grid min-h-[64px] w-full items-center ${FEED_ROW_GRID_CLASSNAME}`}
         >
-          <span className="grid w-[30px] place-items-center">
-            <span className="size-[26px] rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
-          </span>
+          <span className="size-9 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
           <span className="min-w-0 space-y-1.5">
-            <span className="block h-3 w-1/4 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
             <span className="block h-3.5 w-2/3 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
+            <span className="block h-3 w-1/4 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
           </span>
-          <span className="h-3 w-9 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
-          <span className="size-[14px]" />
+          <span className="mr-5 h-3 w-9 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
         </div>
       ))}
     </SettingsGroup>

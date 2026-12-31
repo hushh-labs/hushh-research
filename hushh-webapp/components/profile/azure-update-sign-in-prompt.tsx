@@ -16,7 +16,7 @@ export function AzureUpdateSignInPrompt() {
         Your agent keeps its current version until you sign in with Microsoft to start this update.
       </p>
       <Button disabled={signIn.starting} onClick={() => void signIn.start("upgrade")}>
-        {signIn.starting ? "Opening Microsoft sign-in…" : "Continue to Microsoft sign-in"}
+        {signIn.starting ? "Opening Microsoft sign-in" : "Continue to Microsoft sign-in"}
       </Button>
       {signIn.error ? (
         <p role="alert" className="text-sm text-destructive">

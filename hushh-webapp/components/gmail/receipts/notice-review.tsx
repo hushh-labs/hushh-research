@@ -3,6 +3,9 @@
 import { Fragment, useEffect, useState } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
+import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { forgetUnlockedDisplay, keepUnlockedDisplay, peekUnlockedDisplay } from "@/lib/cache/use-sealed-display";
+import { accessEnded } from "@/lib/goals/planning-display";
 import { formatMinor } from "@/lib/mail/receipt-money";
 import { type NoticeEvidence, type NoticeFinding, type NoticeSource, ROLE_LABEL } from "@/lib/mail/receipt-notice";
 import { shortDate } from "@/lib/mail/receipt-tracking-present";
@@ -119,10 +122,17 @@ export function NoticeSourceSheet({ target, onClose }: { target: NoticeEvidence 
   useEffect(() => {
     if (!openKey || !notice) return;
     let current = true;
-    setState({ status: "loading" });
+    const owner = snapshotValidatedAuthSessionOwner()?.userId;
+    const copyKey = `receipt-email:${openKey}`;
+    const saved = peekUnlockedDisplay<NoticeSource>(owner, copyKey);
+    setState(saved ? { status: "ready", source: saved } : { status: "loading" });
     notice.openSource(openKey)
-      .then((source) => { if (current) setState({ status: "ready", source }); })
-      .catch(() => { if (current) setState({ status: "error", message: "Couldn’t open this email." }); });
+      .then((source) => { if (current) { keepUnlockedDisplay(owner, copyKey, source); setState({ status: "ready", source }); } })
+      .catch((error: unknown) => {
+        if (!current || (saved && !accessEnded(error))) return;
+        forgetUnlockedDisplay(owner, copyKey);
+        setState({ status: "error", message: "Couldn’t open this email." });
+      });
     return () => { current = false; };
   // `notice` is stable per mailbox; the key and the retry counter are what should reopen it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -139,9 +149,9 @@ export function NoticeSourceSheet({ target, onClose }: { target: NoticeEvidence 
       desktopMaxWidthClassName="sm:!max-w-[520px]"
     >
       {target ? (
-        <div className="space-y-3" data-testid="notice-source">
+        <div className="min-w-0 space-y-3 break-words" data-testid="notice-source">
           <p className={cn("rounded-xl bg-[color:var(--app-accent-surface)] px-4 py-3 text-[14px] leading-[21px] text-foreground")}>“{target.quote}”</p>
-          {state.status === "loading" ? <p className="text-[14px] text-muted-foreground" role="status">Opening the email…</p> : null}
+          {state.status === "loading" ? <p className="text-[14px] text-muted-foreground" role="status">Opening the email</p> : null}
           {state.status === "error" ? (
             <div className="space-y-2" role="alert">
               <p className="text-[14px] leading-[21px] text-muted-foreground">{state.message} Your saved receipts are unchanged.</p>
@@ -156,7 +166,6 @@ export function NoticeSourceSheet({ target, onClose }: { target: NoticeEvidence 
               </p>
               <p className="whitespace-pre-wrap break-words text-[14px] leading-[22px] text-foreground" data-testid="notice-source-excerpt">
                 <Highlighted text={state.source.excerpt} quote={target.quote} />
-                {state.source.truncated ? " …" : ""}
               </p>
             </>
           ) : null}

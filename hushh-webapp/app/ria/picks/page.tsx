@@ -17,6 +17,7 @@ import {
   Upload,
   X,
 } from "@/components/icons";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import {
@@ -475,7 +476,7 @@ function UploadPanel({
               disabled={submitting || !fileContent.trim()}
             >
               <Upload className="mr-2 h-4 w-4" />
-              {submitting ? "Uploading..." : "Upload and replace top picks"}
+              {submitting ? "Uploading" : "Upload and replace top picks"}
             </Button>
             <TemplatePreviewModal triggerLabel="Download template" />
           </div>
@@ -730,7 +731,7 @@ function TickerLookupField({
       value={value}
       displayValue={value}
       placeholder="Search SEC ticker"
-      searchPlaceholder="Search SEC-backed symbol..."
+      searchPlaceholder="Search SEC-backed symbol"
       emptyText="No valid SEC ticker matches this query."
       invalid={invalid}
       allowClear
@@ -749,7 +750,7 @@ function TickerLookupField({
                 {option.supportingLabel || "Unclassified"}
               </span>
             </div>
-            <p className="truncate text-xs text-muted-foreground">
+            <p className="break-words text-xs text-muted-foreground">
               {option.description}
             </p>
           </div>
@@ -924,7 +925,7 @@ function TopPicksEditor({
               className="w-full justify-center"
             >
               <Save className="mr-2 h-4 w-4" />
-              {packageSaving ? "Saving..." : "Save"}
+              {packageSaving ? "Saving" : "Save"}
             </Button>
           </div>
         </div>
@@ -1012,7 +1013,7 @@ function TopPicksEditor({
                       }
                       maxLength={RIA_PICK_THESIS_MAX_LENGTH}
                       triggerClassName="min-h-[56px] px-3 py-2.5"
-                      previewClassName="line-clamp-2 text-xs leading-5"
+                      previewClassName="break-words text-xs leading-5"
                     />
                   </MobileEditorField>
                 </div>
@@ -1097,7 +1098,7 @@ function TopPicksEditor({
                       }
                       maxLength={RIA_PICK_THESIS_MAX_LENGTH}
                       triggerClassName="min-h-[56px] px-3 py-2.5"
-                      previewClassName="line-clamp-2 text-xs leading-5"
+                      previewClassName="break-words text-xs leading-5"
                     />
                   </TableCell>
                   <TableCell className="px-3 py-2.5 align-top">
@@ -1223,7 +1224,7 @@ function AvoidEditor({
               className="w-full justify-center"
             >
               <Save className="mr-2 h-4 w-4" />
-              {packageSaving ? "Saving..." : "Save"}
+              {packageSaving ? "Saving" : "Save"}
             </Button>
           </div>
         </div>
@@ -1309,7 +1310,7 @@ function AvoidEditor({
                         onRowChange(row.id, "why_avoid", value)
                       }
                       triggerClassName="min-h-[56px] px-3 py-2.5"
-                      previewClassName="line-clamp-2 text-xs leading-5"
+                      previewClassName="break-words text-xs leading-5"
                     />
                   </MobileEditorField>
                 </div>
@@ -1322,7 +1323,7 @@ function AvoidEditor({
                     previewPlaceholder="Add an optional note"
                     onSave={(value) => onRowChange(row.id, "note", value)}
                     triggerClassName="min-h-[56px] px-3 py-2.5"
-                    previewClassName="line-clamp-2 text-xs leading-5"
+                    previewClassName="break-words text-xs leading-5"
                   />
                 </MobileEditorField>
               </SurfaceInset>
@@ -1407,7 +1408,7 @@ function AvoidEditor({
                         onRowChange(row.id, "why_avoid", value)
                       }
                       triggerClassName="min-h-[56px] px-3 py-2.5"
-                      previewClassName="line-clamp-2 text-xs leading-5"
+                      previewClassName="break-words text-xs leading-5"
                     />
                   </TableCell>
                   <TableCell className="px-3 py-2.5 align-top">
@@ -1419,7 +1420,7 @@ function AvoidEditor({
                       previewPlaceholder="Add an optional note"
                       onSave={(value) => onRowChange(row.id, "note", value)}
                       triggerClassName="min-h-[56px] px-3 py-2.5"
-                      previewClassName="line-clamp-2 text-xs leading-5"
+                      previewClassName="break-words text-xs leading-5"
                     />
                   </TableCell>
                   <TableCell className="px-3 py-2.5 align-top">
@@ -1500,7 +1501,7 @@ function ScreeningEditor({
               className="w-full justify-center sm:w-auto"
             >
               <Save className="mr-2 h-4 w-4" />
-              {packageSaving ? "Saving..." : "Save"}
+              {packageSaving ? "Saving" : "Save"}
             </Button>
           </div>
         </SurfaceCardContent>
@@ -1583,7 +1584,7 @@ function ScreeningEditor({
                             onRowChange(section.key, row.id, "detail", value)
                           }
                           triggerClassName="min-h-[56px] px-3 py-2.5"
-                          previewClassName="line-clamp-2 text-xs leading-5"
+                          previewClassName="break-words text-xs leading-5"
                         />
                         <DenseCellInput
                           value={row.value_text}
@@ -1656,11 +1657,14 @@ export default function RiaPicksPage() {
     rowErrors: {},
   });
 
-  const [kaiRows, setKaiRows] = useState<RiaPickRow[]>([]);
+  const [liveKaiRows, setKaiRows] = useState<RiaPickRow[]>([]);
+  const kaiRows = useSealedDisplay(userId, "suggested-top", liveKaiRows.length ? liveKaiRows : null) ?? liveKaiRows;
   const [kaiLoading, setKaiLoading] = useState(false);
-  const [avoidRows, setAvoidRows] = useState<RiaAvoidRow[]>([]);
+  const [liveAvoidRows, setAvoidRows] = useState<RiaAvoidRow[]>([]);
+  const avoidRows = useSealedDisplay(userId, "suggested-avoid", liveAvoidRows.length ? liveAvoidRows : null) ?? liveAvoidRows;
   const [avoidLoading, setAvoidLoading] = useState(false);
-  const [screeningRows, setScreeningRows] = useState<RiaScreeningRow[]>([]);
+  const [liveScreeningRows, setScreeningRows] = useState<RiaScreeningRow[]>([]);
+  const screeningRows = useSealedDisplay(userId, "suggested-screening", liveScreeningRows.length ? liveScreeningRows : null) ?? liveScreeningRows;
   const [screeningLoading, setScreeningLoading] = useState(false);
   // Without an explicit error + retry state a failed screening fetch silently
   // collapses into the "No rules yet" empty state (indistinguishable from a
@@ -1846,7 +1850,7 @@ export default function RiaPicksPage() {
   }, [editing, picksResource.data?.package]);
 
   useEffect(() => {
-    if (!user || kaiRows.length > 0) return;
+    if (!user || liveKaiRows.length > 0) return;
     let cancelled = false;
     void (async () => {
       setKaiLoading(true);
@@ -1861,10 +1865,10 @@ export default function RiaPicksPage() {
     return () => {
       cancelled = true;
     };
-  }, [kaiRows.length, user]);
+  }, [liveKaiRows.length, user]);
 
   useEffect(() => {
-    if (!user || (source !== "kai" && source !== "my") || avoidRows.length > 0)
+    if (!user || (source !== "kai" && source !== "my") || liveAvoidRows.length > 0)
       return;
     let cancelled = false;
     void (async () => {
@@ -1880,10 +1884,10 @@ export default function RiaPicksPage() {
     return () => {
       cancelled = true;
     };
-  }, [avoidRows.length, source, user]);
+  }, [liveAvoidRows.length, source, user]);
 
   useEffect(() => {
-    if (!user || screeningRows.length > 0) return;
+    if (!user || liveScreeningRows.length > 0) return;
     let cancelled = false;
     void (async () => {
       setScreeningLoading(true);
@@ -1905,11 +1909,11 @@ export default function RiaPicksPage() {
     return () => {
       cancelled = true;
     };
-  }, [screeningRows.length, user, screeningReloadToken]);
+  }, [liveScreeningRows.length, user, screeningReloadToken]);
 
   const sourceOptions = useMemo(
     () => [
-      { value: "kai", label: `Suggested list (${kaiRows.length || "..."})` },
+      { value: "kai", label: kaiRows.length ? `Suggested list (${kaiRows.length})` : "Suggested list" },
       { value: "my", label: `My list (${myTopPicks.length})` },
     ],
     [kaiRows.length, myTopPicks.length],
@@ -2338,7 +2342,7 @@ export default function RiaPicksPage() {
 
   async function ensureKaiRowsLoaded(): Promise<RiaPickRow[]> {
     if (!user) return [];
-    if (kaiRows.length > 0) return kaiRows;
+    if (liveKaiRows.length > 0) return liveKaiRows;
     const idToken = await user.getIdToken();
     const data = await RiaService.getRenaissanceUniverse(idToken);
     setKaiRows(data.items);
@@ -2347,7 +2351,7 @@ export default function RiaPicksPage() {
 
   async function ensureKaiAvoidRowsLoaded(): Promise<RiaAvoidRow[]> {
     if (!user) return [];
-    if (avoidRows.length > 0) return avoidRows;
+    if (liveAvoidRows.length > 0) return liveAvoidRows;
     const idToken = await user.getIdToken();
     const data = await RiaService.getRenaissanceAvoid(idToken);
     setAvoidRows(data.items);
@@ -2356,7 +2360,7 @@ export default function RiaPicksPage() {
 
   async function ensureKaiScreeningRowsLoaded(): Promise<RiaScreeningRow[]> {
     if (!user) return [];
-    if (screeningRows.length > 0) return screeningRows;
+    if (liveScreeningRows.length > 0) return liveScreeningRows;
     const idToken = await user.getIdToken();
     const data = await RiaService.getRenaissanceScreening(idToken);
     setScreeningRows(data.items);
@@ -2764,7 +2768,7 @@ export default function RiaPicksPage() {
                         className="w-full justify-center"
                       >
                         <Save className="mr-2 h-4 w-4" />
-                        {savingToMyList ? "Copying..." : "Copy suggested list"}
+                        {savingToMyList ? "Copying" : "Copy suggested list"}
                       </Button>
                       {!editing ? (
                         <Button
@@ -2900,17 +2904,17 @@ export default function RiaPicksPage() {
                 <div className="space-y-4">
                   <TierSummary rows={source === "kai" ? kaiRows : myTopPicks} />
 
-                  {source === "kai" && kaiLoading ? (
+                  {source === "kai" && kaiLoading && !kaiRows.length ? (
                     <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Loading suggested list...
+                      Loading suggested list
                     </div>
                   ) : null}
 
                   {source === "my" && picksResource.loading ? (
                     <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Loading My list...
+                      Loading My list
                     </div>
                   ) : null}
 
@@ -2961,7 +2965,7 @@ export default function RiaPicksPage() {
                     />
                   ) : null}
 
-                  {(source === "kai" && !kaiLoading && kaiRows.length > 0) ||
+                  {(source === "kai" && kaiRows.length > 0) ||
                   (source === "my" &&
                     !editing &&
                     !picksResource.loading &&
@@ -2996,10 +3000,10 @@ export default function RiaPicksPage() {
 
               {!iamUnavailable && category === "avoid" ? (
                 <div className="space-y-4">
-                  {source === "kai" && avoidLoading ? (
+                  {source === "kai" && avoidLoading && !avoidRows.length ? (
                     <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Loading avoid list...
+                      Loading avoid list
                     </div>
                   ) : null}
 
@@ -3117,10 +3121,10 @@ export default function RiaPicksPage() {
                     </SurfaceCard>
                   ) : null}
 
-                  {source === "kai" && screeningLoading ? (
+                  {source === "kai" && screeningLoading && !screeningRows.length ? (
                     <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Loading screening criteria...
+                      Loading screening criteria
                     </div>
                   ) : null}
 

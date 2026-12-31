@@ -3,10 +3,11 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
 import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
-import { ownsMeeting } from "@/lib/calendar/calendar-meeting-reply";
+import type { RemovalsOf } from "./calendar-overlap-cards";
 import { declineLabel } from "@/lib/calendar/calendar-decline-label";
+import { tellApart } from "@/lib/calendar/calendar-removal";
 import { meetingPhase, occurrenceKey, overlappingEvents, rangeLabel, type MeetingPhase } from "@/lib/calendar/calendar-schedule-model";
-import { ACCOUNT_DOTS, accountSlot, hourLabel, timelineFocusMinute, timelineScrollTop, type TimelineBlock, type TimelineLayout, type TimelineVariant } from "@/lib/calendar/calendar-timeline-model";
+import { hourLabel, timelineFocusMinute, timelineScrollTop, type TimelineBlock, type TimelineLayout, type TimelineVariant } from "@/lib/calendar/calendar-timeline-model";
 import type { CalendarBoardAccount, CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import styles from "./calendar-day-timeline.module.css";
 
@@ -20,7 +21,7 @@ function blockFacts({ event, events, account, now, zone, nextKey, multiAccount, 
 }): { label: string; status: string } {
   const interval = { start: Date.parse(event.start!.dateTime!), end: Date.parse(event.end!.dateTime!) };
   const email = account?.google_email || event.account_email || "";
-  const response = calendarResponse(event, email) ?? (event as { self_response?: string }).self_response;
+  const response = calendarResponse(event, email);
   const clashes = overlappingEvents(event, events);
   const sourceIncluded = account?.calendar_options?.find(calendar => calendar.id === (event.source_calendar_id || event.calendar_id))?.availability_default_included !== false;
   const timing = phase === "live" ? "Live now" : phase === "soon" ? `In ${Math.max(1, Math.ceil((interval.start - now) / 60_000))} min` : occurrenceKey(event) === nextKey ? "Up next" : "";
@@ -33,18 +34,21 @@ function blockFacts({ event, events, account, now, zone, nextKey, multiAccount, 
   return { label, status };
 }
 
-function Block({ block, startHour, hours, events, accounts, accountIds, now, zone, nextKey, multiAccount, selected, onOpen, onRemove, canRemove }: {
-  block: TimelineBlock; startHour: number; hours: number; events: CalendarEventSummary[]; accounts: CalendarBoardAccount[]; accountIds: string[]; now: number; zone: string;
+function Block({ block, startHour, hours, events, accounts, now, zone, nextKey, multiAccount, selected, onOpen, onRemove, onAskRemove, removalsOf }: {
+  block: TimelineBlock; startHour: number; hours: number; events: CalendarEventSummary[]; accounts: CalendarBoardAccount[]; now: number; zone: string;
   nextKey: string | null; multiAccount: boolean; selected: boolean;
   onOpen: (event: CalendarEventSummary, trigger: HTMLButtonElement) => void;
   onRemove?: (event: CalendarEventSummary) => Promise<void>;
-  canRemove?: (event: CalendarEventSummary) => boolean;
+  /** The question is opening: hold what it is about, so the answer covers only that. */
+  onAskRemove?: (event: CalendarEventSummary) => void;
+  /** What removing it would change. Empty when it can't be removed. */
+  removalsOf?: RemovalsOf;
 }) {
   const { event } = block;
   const phase = meetingPhase(event, now);
   const account = accounts.find(item => item.account_id === event.account_id);
   const email = account?.google_email || event.account_email || "";
-  const response = calendarResponse(event, email) ?? (event as { self_response?: string }).self_response;
+  const response = calendarResponse(event, email);
   const dimmed = Boolean(event.decline_view) || response === "declined" || event.status === "cancelled";
   const variant: TimelineVariant = selected || phase === "live" ? "solid" : block.variant;
   const range = rangeLabel(Date.parse(event.start!.dateTime!), Date.parse(event.end!.dateTime!), zone);
@@ -56,7 +60,6 @@ function Block({ block, startHour, hours, events, accounts, accountIds, now, zon
     style: {
       top: `${(block.startMinute - startHour * 60) / (hours * 60) * 100}%`, height: `${block.minutes / (hours * 60) * 100}%`,
       left: `calc(${block.lane * width}% + var(--tl-gutter))`, width: `calc(${width}% - var(--tl-gutter) - 2px)`,
-      "--dot": ACCOUNT_DOTS[accountSlot(accountIds, event.account_id)],
     } as React.CSSProperties,
   };
   const name = event.title?.trim() || "Untitled meeting";
@@ -64,16 +67,20 @@ function Block({ block, startHour, hours, events, accounts, accountIds, now, zon
   const content = <>
     <strong className={styles.title}>{name}</strong>
     <span className={styles.meta}><span className={styles.range}>{range}</span>{status ? <span className={styles.status}>{status}</span> : null}</span>
-    {multiAccount && <i className={styles.dot} aria-hidden="true" />}
   </>;
   // Swipe or hold, as in Feed: one way removes (after asking), the other keeps the meeting as it is.
-  if (onRemove && canRemove?.(event)) {
-    const own = ownsMeeting(event, email);
+  const removals = onRemove && removalsOf ? removalsOf(event) : [];
+  if (onRemove && removals.length) {
+    const own = removals[0]!.action === "cancel";
+    // The account it changes, always, and what tells it from another meeting of the same name.
+    const emails = removals.map(removal => removal.accountEmail).filter(Boolean);
+    const apart = tellApart(event, events, zone).filter(fact => fact !== range).map(fact => `, ${fact}`).join("");
+    const accounts = `${apart}${emails.length ? `, on ${emails.join(" and ")}` : ""}`;
     return <SwipeKeepRemoveRow className={styles.item} surfaceClassName={styles.block} rowProps={rowProps} label={label}
       surfaceProps={{ title: tooltip, "aria-haspopup": "dialog", "aria-pressed": selected }} onOpen={trigger => onOpen(event, trigger)}
       confirmOnSwipe
-      confirmTitle={own ? "Cancel this meeting?" : "Decline this meeting?"} confirmDetail={`${name}, ${range}`} confirmAction={own ? "Cancel meeting" : "Decline"}
-      onRemove={() => onRemove(event)} onKeep={() => {}}>{content}</SwipeKeepRemoveRow>;
+      confirmTitle={own ? "Cancel this meeting?" : "Decline this meeting?"} confirmDetail={`${name}, ${range}${accounts}`} confirmAction={own ? "Cancel meeting" : "Decline"}
+      onAskRemove={() => onAskRemove?.(event)} onRemove={() => onRemove(event)} onKeep={() => {}}>{content}</SwipeKeepRemoveRow>;
   }
   return <li className={styles.item} {...rowProps}>
     <button type="button" className={styles.block} aria-haspopup="dialog" aria-pressed={selected} title={tooltip}
@@ -85,7 +92,7 @@ function Block({ block, startHour, hours, events, accounts, accountIds, now, zon
  * The day as an hourly timeline inside a fixed-height card. The card scrolls inside itself, so the page
  * never grows to midnight, and it opens on the first meeting still ahead (or the clock, or 8 AM) so a late
  * meeting is in view without hunting. The red current-time line sits behind the meeting blocks, which carry
- * the meeting's tint and an identity dot for the account that owns it.
+ * the meeting's tint. The tooltip and accessible name identify its account.
  */
 /**
  * The day timeline while its meetings load: the same card, at the same height and radius, with the hour
@@ -103,12 +110,15 @@ export function CalendarDayTimelineSkeleton() {
   </div>;
 }
 
-export function CalendarDayTimeline({ layout, accounts, accountIds, now, zone, date, today, nextKey, multiAccount, selectedKey, onOpen, onRemove, canRemove, emptyText }: {
-  layout: TimelineLayout; accounts: CalendarBoardAccount[]; accountIds: string[]; now: number; zone: string; date: string; today: string; nextKey: string | null;
+export function CalendarDayTimeline({ layout, accounts, now, zone, date, today, nextKey, multiAccount, selectedKey, onOpen, onRemove, onAskRemove, removalsOf, emptyText }: {
+  layout: TimelineLayout; accounts: CalendarBoardAccount[]; now: number; zone: string; date: string; today: string; nextKey: string | null;
   multiAccount: boolean; selectedKey: string | null; emptyText: string;
   onOpen: (event: CalendarEventSummary, trigger: HTMLButtonElement) => void;
   onRemove?: (event: CalendarEventSummary) => Promise<void>;
-  canRemove?: (event: CalendarEventSummary) => boolean;
+  /** The question is opening: hold what it is about, so the answer covers only that. */
+  onAskRemove?: (event: CalendarEventSummary) => void;
+  /** What removing it would change. Empty when it can't be removed. */
+  removalsOf?: RemovalsOf;
 }) {
   const { startHour, endHour, blocks } = layout;
   const hours = endHour - startHour;
@@ -137,8 +147,8 @@ export function CalendarDayTimeline({ layout, accounts, accountIds, now, zone, d
           {Array.from({ length: hours + 1 }, (_, index) => <i key={index} className={styles.rule} style={{ top: `${index / hours * 100}%` }} />)}
           {layout.nowOffset !== null ? <div className={styles.now} style={{ top: `${layout.nowOffset}%` }} data-now-line aria-hidden="true"><i /></div> : null}
           <ol className={styles.blocks} aria-label="Meetings">
-            {blocks.map(block => <Block key={block.key} block={block} startHour={startHour} hours={hours} events={events} accounts={accounts} accountIds={accountIds} now={now} zone={zone}
-              nextKey={nextKey} multiAccount={multiAccount} selected={selectedKey === block.key} onOpen={onOpen} onRemove={onRemove} canRemove={canRemove} />)}
+            {blocks.map(block => <Block key={block.key} block={block} startHour={startHour} hours={hours} events={events} accounts={accounts} now={now} zone={zone}
+              nextKey={nextKey} multiAccount={multiAccount} selected={selectedKey === block.key} onOpen={onOpen} onRemove={onRemove} onAskRemove={onAskRemove} removalsOf={removalsOf} />)}
           </ol>
         </div>
       </div>

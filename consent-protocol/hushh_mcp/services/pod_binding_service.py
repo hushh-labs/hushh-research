@@ -40,7 +40,10 @@ from hushh_mcp.services.pod_access_audit import (
     PodAccessAuditService,
     PodAccessDenied,
 )
-from hushh_mcp.services.pod_binding_contract import make_pod_binding
+from hushh_mcp.services.pod_binding_contract import (
+    make_pod_binding,
+    pod_supports_device_platform,
+)
 from hushh_mcp.services.pod_session_authority import (
     APP_SCOPES,
     DEVICE_INFERENCE_SCOPES,
@@ -219,9 +222,16 @@ class PodBindingService:
         """Record the owner's explicit choice for this active device and pod."""
         row = await self._owner_row(user_id, request_id=f"puppy-access:{device_id}")
         device = self._devices.active_device(user_id=user_id, device_id=device_id)
-        if not device or role_for_platform(_clean(device.get("platform")).lower()) != ROLE_DEVICE:
+        platform = _clean(device.get("platform")).lower() if device else ""
+        if not device or role_for_platform(platform) != ROLE_DEVICE:
             raise PodBindingError(
                 "TRUSTED_DEVICE_NOT_ACTIVE", "An active Puppy device is required.", status=403
+            )
+        if enabled and not pod_supports_device_platform(row, platform):
+            raise PodBindingError(
+                "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM",
+                "This pod must be upgraded before enabling this desktop platform.",
+                status=409,
             )
         if (
             not (
@@ -308,7 +318,9 @@ class PodBindingService:
             )
         platform = _clean(device.get("platform")).lower()
         role = role_for_platform(platform)
-        if role is None:
+        if role is None or (
+            role == ROLE_DEVICE and not pod_supports_device_platform(row, platform)
+        ):
             raise PodBindingError(
                 "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM",
                 "This platform cannot hold a pod binding.",

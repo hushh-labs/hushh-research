@@ -25,7 +25,7 @@ export function KaiPrivateAgentGate({ children }: { children: ReactNode }) {
     ? accountPrincipal : null;
   const placement = useKaiPlacement(principal, attempt);
   if (placement === "available") return <>{children}</>;
-  if (placement === "checking") return <HushhLoader label="Opening Finance…" />;
+  if (placement === "checking") return <HushhLoader label="Opening Finance" />;
 
   const fallback = (
     <section

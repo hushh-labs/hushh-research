@@ -12,7 +12,6 @@ import { useState, type ReactNode } from "react";
 // Deeper than this is not a form a person can review row by row; it is shown
 // compactly, and the raw disclosure still carries the exact data.
 const MAX_DEPTH = 4;
-const COMPACT_TEXT_LIMIT = 300;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -67,7 +66,7 @@ function compact(value: unknown): string {
   } catch {
     text = String(value);
   }
-  return text.length > COMPACT_TEXT_LIMIT ? `${text.slice(0, COMPACT_TEXT_LIMIT)}…` : text;
+  return text;
 }
 
 function Rows({ value, depth }: { value: Record<string, unknown>; depth: number }) {

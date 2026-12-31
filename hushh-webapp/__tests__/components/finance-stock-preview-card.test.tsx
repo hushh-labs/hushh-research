@@ -78,7 +78,7 @@ describe("Finance stock analysis in chat", () => {
     expect(ports.start).not.toHaveBeenCalled();
     fireEvent.click(start);
     fireEvent.click(start);
-    await screen.findByText("Loading debate…");
+    await screen.findByText("Loading debate");
     await waitFor(() => expect(ports.subscribed).toHaveBeenCalled());
     expect(ports.start).toHaveBeenCalledTimes(1);
     expect(ports.start).toHaveBeenCalledWith(expect.objectContaining({
@@ -137,7 +137,7 @@ describe("Finance stock analysis in chat", () => {
     openCard();
     await waitFor(() => expect(ports.subscribed).toHaveBeenCalled());
     publish();
-    expect(screen.getByText("Starting research…")).toBeVisible();
+    expect(screen.getByText("Starting research")).toBeVisible();
     publish({ streamState: "paused" });
     fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
     expect(ports.reconnect).toHaveBeenCalledWith(expect.objectContaining({ runId: "run-1", userId: "owner" }));

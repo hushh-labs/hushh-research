@@ -558,14 +558,14 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
             aria-label="Verified website"
           >
             <Lock className="size-3 shrink-0" aria-hidden />
-            <span className="truncate font-mono">{activeTabUrl ?? `https://${domain}`}</span>
+            <span className="break-words font-mono">{activeTabUrl ?? `https://${domain}`}</span>
           </div>
         ) : (
-          <div className="min-w-0 flex-1 truncate px-1.5 text-xs text-muted-foreground">
+          <div className="min-w-0 flex-1 break-words px-1.5 text-xs text-muted-foreground">
             {!canPreview
               ? snapshot && isComputerUseTerminal(snapshot.phase)
                 ? "No active page"
-                : "Waiting for page…"
+                : "Waiting for page"
               : statusMessage}
           </div>
         )}
@@ -853,7 +853,7 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
               <p className="text-xs text-muted-foreground">Visited websites</p>
               <ul className="space-y-1 text-xs font-mono text-foreground">
                 {snapshot.approvedOrigins.map((origin) => (
-                  <li key={origin} className="truncate">
+                  <li key={origin} className="break-words">
                     {origin}
                   </li>
                 ))}
@@ -874,7 +874,7 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
             <div className="space-y-2">
               {snapshot.downloads.map((download) => (
                 <div key={download.id} className="flex flex-wrap items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-xs text-foreground">
+                  <span className="min-w-0 flex-1 break-words text-xs text-foreground">
                     {download.name}
                   </span>
                   <ShellActionSurface

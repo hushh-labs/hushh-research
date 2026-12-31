@@ -20465,7 +20465,7 @@
         "reset account",
         "start account over"
       ],
-      "meaning": "Resets the person's own Hussh account after a tap confirmation: keeps sign-in and vault, clears personal setup and data, and restarts onboarding. Not a deletion.",
+      "meaning": "Resets the person's own Hussh account after a tap confirmation: keeps sign-in and phone, erases the vault and everything else, and restarts onboarding. Not a deletion.",
       "speaker_persona": "one",
       "delegate_agent_id": null,
       "reachability": {

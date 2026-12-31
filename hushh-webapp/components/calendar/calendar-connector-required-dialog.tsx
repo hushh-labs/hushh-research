@@ -4,6 +4,7 @@ import { Mail, X } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { ProfileConnectorsLink } from "@/components/profile/profile-connectors-link";
+import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-connector-required-dialog.module.css";
 
 export type CalendarRequiredConnector = "mail";
@@ -51,7 +52,7 @@ export function CalendarConnectorRequiredDialog({
       <DialogContent
         showCloseButton={false}
         srDescription={spec.title}
-        className={`sm:max-w-[400px] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl ${connectTypography.surface}`}
+        className={`${presentationStyles.layer} sm:max-w-[400px] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl ${connectTypography.surface}`}
         data-one-type-scale="16-14-12"
         data-connect-type-scale="page"
         data-calendar-connector-dialog={connector}
@@ -91,7 +92,7 @@ export function CalendarConnectorRequiredDialog({
               disabled={secondaryBusy}
               onClick={onSecondaryAction ?? onClose}
             >
-              {secondaryBusy ? "Working…" : secondaryLabel ?? "Not now"}
+              {secondaryBusy ? "Working" : secondaryLabel ?? "Not now"}
             </button>
           </div>
         </div>

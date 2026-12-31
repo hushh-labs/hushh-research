@@ -1,0 +1,766 @@
+/* Styles of IntroDesktop. Every rule only works inside .intro-desktop */
+.one-ui.intro-desktop {
+  color-scheme: light;
+}
+.one-ui.intro-desktop {
+  margin: 0;
+  background: #faf6f0;
+}
+.one-ui.intro-desktop * {
+  box-sizing: border-box;
+}
+.one-ui.intro-desktop a {
+  color: #353432;
+}
+.one-ui.intro-desktop a:hover {
+  color: #1d1d1f;
+}
+.one-ui.intro-desktop .grid {
+  background-image:
+    linear-gradient(rgb(63 38 16/var(--a-009)) 1px, transparent 1px), linear-gradient(90deg, rgb(63 38 16/var(--a-009)) 1px, transparent 1px);
+  background-size: 26px 26px;
+  background-position: 50% 0;
+}
+.one-ui.intro-desktop .grain {
+  background-image: url('../../../assets/paper-grain.png');
+  background-size: 200px 200px;
+}
+.one-ui.intro-desktop .key .cap {
+  transition: translate 0.16s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+.one-ui.intro-desktop .key:hover .cap {
+  translate: 0 4px;
+}
+.one-ui.intro-desktop .key.main:hover .capface {
+  filter: brightness(0.88);
+}
+.one-ui.intro-desktop .key:active .cap {
+  translate: 0 10px;
+  transition-duration: 0.05s;
+}
+.one-ui.intro-desktop .key:focus-visible {
+  outline: 3px solid #353432;
+  outline-offset: -2px;
+  border-radius: 14px;
+}
+@keyframes come-right--intro-desktop {
+  from {
+    opacity: 0;
+    translate: -34px 22px;
+  }
+}
+@keyframes come-left--intro-desktop {
+  from {
+    opacity: 0;
+    translate: 34px 22px;
+  }
+}
+@keyframes breathe--intro-desktop {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.74;
+  }
+}
+@keyframes pen--intro-desktop {
+  from {
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes ink--intro-desktop {
+  from {
+    opacity: 0;
+  }
+}
+.one-ui.intro-desktop .pen {
+  animation: pen--intro-desktop 0.9s cubic-bezier(0.4, 0, 0.2, 1) backwards;
+}
+.one-ui.intro-desktop .p2 {
+  animation-delay: 0.15s;
+}
+.one-ui.intro-desktop .p3 {
+  animation-delay: 0.35s;
+}
+.one-ui.intro-desktop .p4 {
+  animation-delay: 0.6s;
+  animation-duration: 1.1s;
+}
+.one-ui.intro-desktop .hatch {
+  animation: ink--intro-desktop 0.6s ease-out 1.3s backwards;
+}
+@keyframes lid-up--intro-desktop {
+  0%,
+  30%,
+  37%,
+  70%,
+  76%,
+  79%,
+  86%,
+  100% {
+    top: -88%;
+  }
+  32.4%,
+  33.6%,
+  72.2%,
+  73.2%,
+  81.2%,
+  82.2% {
+    top: 0;
+  }
+}
+@keyframes lid-low--intro-desktop {
+  0%,
+  30%,
+  37%,
+  70%,
+  76%,
+  79%,
+  86%,
+  100% {
+    top: 100%;
+  }
+  32.4%,
+  33.6%,
+  72.2%,
+  73.2%,
+  81.2%,
+  82.2% {
+    top: 66%;
+  }
+}
+.one-ui.intro-desktop .lid-up {
+  animation: lid-up--intro-desktop 5.4s ease-in-out infinite;
+}
+.one-ui.intro-desktop .lid-low {
+  animation: lid-low--intro-desktop 5.4s ease-in-out infinite;
+}
+/* the swing: 11.4 degrees to each side, 6.8 s there and back, a true sine. Slow at the ends, fastest at the bottom */
+@keyframes swing--intro-desktop {
+  from {
+    rotate: -15.8deg;
+  }
+  to {
+    rotate: 7deg;
+  }
+}
+@keyframes roll--intro-desktop {
+  from {
+    rotate: 1508.7deg;
+  }
+  to {
+    rotate: -668.4deg;
+  }
+}
+@keyframes lean--intro-desktop {
+  from {
+    rotate: 4.74deg;
+  }
+  to {
+    rotate: -2.1deg;
+  }
+}
+@keyframes sway--intro-desktop {
+  from {
+    transform: skewX(-2.6deg);
+  }
+  to {
+    transform: skewX(2.6deg);
+  }
+}
+@keyframes puff--intro-desktop {
+  from {
+    scale: 0.994 1.008;
+  }
+  to {
+    scale: 1.01 0.984;
+  }
+}
+@keyframes come--intro-desktop {
+  0% {
+    rotate: 37deg;
+  }
+  1.56% {
+    rotate: 36.312deg;
+  }
+  3.12% {
+    rotate: 35.565deg;
+  }
+  4.69% {
+    rotate: 34.761deg;
+  }
+  6.25% {
+    rotate: 33.905deg;
+  }
+  7.81% {
+    rotate: 33deg;
+  }
+  9.38% {
+    rotate: 32.051deg;
+  }
+  10.94% {
+    rotate: 31.061deg;
+  }
+  12.5% {
+    rotate: 30.032deg;
+  }
+  14.06% {
+    rotate: 28.97deg;
+  }
+  15.62% {
+    rotate: 27.877deg;
+  }
+  17.19% {
+    rotate: 26.756deg;
+  }
+  18.75% {
+    rotate: 25.611deg;
+  }
+  20.31% {
+    rotate: 24.444deg;
+  }
+  21.88% {
+    rotate: 23.26deg;
+  }
+  23.44% {
+    rotate: 22.06deg;
+  }
+  25% {
+    rotate: 20.847deg;
+  }
+  26.56% {
+    rotate: 19.626deg;
+  }
+  28.12% {
+    rotate: 18.397deg;
+  }
+  29.69% {
+    rotate: 17.164deg;
+  }
+  31.25% {
+    rotate: 15.929deg;
+  }
+  32.81% {
+    rotate: 14.695deg;
+  }
+  34.38% {
+    rotate: 13.465deg;
+  }
+  35.94% {
+    rotate: 12.24deg;
+  }
+  37.5% {
+    rotate: 11.022deg;
+  }
+  39.06% {
+    rotate: 9.815deg;
+  }
+  40.62% {
+    rotate: 8.619deg;
+  }
+  42.19% {
+    rotate: 7.437deg;
+  }
+  43.75% {
+    rotate: 6.271deg;
+  }
+  45.31% {
+    rotate: 5.123deg;
+  }
+  46.88% {
+    rotate: 3.994deg;
+  }
+  48.44% {
+    rotate: 2.886deg;
+  }
+  50% {
+    rotate: 1.801deg;
+  }
+  51.56% {
+    rotate: 0.74deg;
+  }
+  53.12% {
+    rotate: -0.296deg;
+  }
+  54.69% {
+    rotate: -1.305deg;
+  }
+  56.25% {
+    rotate: -2.285deg;
+  }
+  57.81% {
+    rotate: -3.237deg;
+  }
+  59.38% {
+    rotate: -4.158deg;
+  }
+  60.94% {
+    rotate: -5.047deg;
+  }
+  62.5% {
+    rotate: -5.904deg;
+  }
+  64.06% {
+    rotate: -6.729deg;
+  }
+  65.62% {
+    rotate: -7.519deg;
+  }
+  67.19% {
+    rotate: -8.274deg;
+  }
+  68.75% {
+    rotate: -8.995deg;
+  }
+  70.31% {
+    rotate: -9.679deg;
+  }
+  71.88% {
+    rotate: -10.328deg;
+  }
+  73.44% {
+    rotate: -10.94deg;
+  }
+  75% {
+    rotate: -11.515deg;
+  }
+  76.56% {
+    rotate: -12.053deg;
+  }
+  78.12% {
+    rotate: -12.554deg;
+  }
+  79.69% {
+    rotate: -13.018deg;
+  }
+  81.25% {
+    rotate: -13.445deg;
+  }
+  82.81% {
+    rotate: -13.835deg;
+  }
+  84.38% {
+    rotate: -14.188deg;
+  }
+  85.94% {
+    rotate: -14.504deg;
+  }
+  87.5% {
+    rotate: -14.785deg;
+  }
+  89.06% {
+    rotate: -15.03deg;
+  }
+  90.62% {
+    rotate: -15.239deg;
+  }
+  92.19% {
+    rotate: -15.414deg;
+  }
+  93.75% {
+    rotate: -15.556deg;
+  }
+  95.31% {
+    rotate: -15.664deg;
+  }
+  96.88% {
+    rotate: -15.74deg;
+  }
+  98.44% {
+    rotate: -15.785deg;
+  }
+  100% {
+    rotate: -15.8deg;
+  }
+}
+@keyframes come-roll--intro-desktop {
+  0% {
+    rotate: -3533.1deg;
+  }
+  1.56% {
+    rotate: -3467.4deg;
+  }
+  3.12% {
+    rotate: -3396deg;
+  }
+  4.69% {
+    rotate: -3319.3deg;
+  }
+  6.25% {
+    rotate: -3237.5deg;
+  }
+  7.81% {
+    rotate: -3151.2deg;
+  }
+  9.38% {
+    rotate: -3060.5deg;
+  }
+  10.94% {
+    rotate: -2965.9deg;
+  }
+  12.5% {
+    rotate: -2867.7deg;
+  }
+  14.06% {
+    rotate: -2766.3deg;
+  }
+  15.62% {
+    rotate: -2661.9deg;
+  }
+  17.19% {
+    rotate: -2554.9deg;
+  }
+  18.75% {
+    rotate: -2445.5deg;
+  }
+  20.31% {
+    rotate: -2334.1deg;
+  }
+  21.88% {
+    rotate: -2221deg;
+  }
+  23.44% {
+    rotate: -2106.4deg;
+  }
+  25% {
+    rotate: -1990.7deg;
+  }
+  26.56% {
+    rotate: -1874deg;
+  }
+  28.12% {
+    rotate: -1756.7deg;
+  }
+  29.69% {
+    rotate: -1638.9deg;
+  }
+  31.25% {
+    rotate: -1521.1deg;
+  }
+  32.81% {
+    rotate: -1403.2deg;
+  }
+  34.38% {
+    rotate: -1285.7deg;
+  }
+  35.94% {
+    rotate: -1168.7deg;
+  }
+  37.5% {
+    rotate: -1052.5deg;
+  }
+  39.06% {
+    rotate: -937.2deg;
+  }
+  40.62% {
+    rotate: -823deg;
+  }
+  42.19% {
+    rotate: -710.2deg;
+  }
+  43.75% {
+    rotate: -598.8deg;
+  }
+  45.31% {
+    rotate: -489.2deg;
+  }
+  46.88% {
+    rotate: -381.4deg;
+  }
+  48.44% {
+    rotate: -275.6deg;
+  }
+  50% {
+    rotate: -172deg;
+  }
+  51.56% {
+    rotate: -70.6deg;
+  }
+  53.12% {
+    rotate: 28.2deg;
+  }
+  54.69% {
+    rotate: 124.6deg;
+  }
+  56.25% {
+    rotate: 218.2deg;
+  }
+  57.81% {
+    rotate: 309.1deg;
+  }
+  59.38% {
+    rotate: 397deg;
+  }
+  60.94% {
+    rotate: 481.9deg;
+  }
+  62.5% {
+    rotate: 563.8deg;
+  }
+  64.06% {
+    rotate: 642.5deg;
+  }
+  65.62% {
+    rotate: 718deg;
+  }
+  67.19% {
+    rotate: 790.1deg;
+  }
+  68.75% {
+    rotate: 858.9deg;
+  }
+  70.31% {
+    rotate: 924.3deg;
+  }
+  71.88% {
+    rotate: 986.2deg;
+  }
+  73.44% {
+    rotate: 1044.6deg;
+  }
+  75% {
+    rotate: 1099.6deg;
+  }
+  76.56% {
+    rotate: 1150.9deg;
+  }
+  78.12% {
+    rotate: 1198.8deg;
+  }
+  79.69% {
+    rotate: 1243.1deg;
+  }
+  81.25% {
+    rotate: 1283.8deg;
+  }
+  82.81% {
+    rotate: 1321.1deg;
+  }
+  84.38% {
+    rotate: 1354.8deg;
+  }
+  85.94% {
+    rotate: 1385deg;
+  }
+  87.5% {
+    rotate: 1411.8deg;
+  }
+  89.06% {
+    rotate: 1435.1deg;
+  }
+  90.62% {
+    rotate: 1455.2deg;
+  }
+  92.19% {
+    rotate: 1471.9deg;
+  }
+  93.75% {
+    rotate: 1485.4deg;
+  }
+  95.31% {
+    rotate: 1495.7deg;
+  }
+  96.88% {
+    rotate: 1503deg;
+  }
+  98.44% {
+    rotate: 1507.3deg;
+  }
+  100% {
+    rotate: 1508.7deg;
+  }
+}
+@keyframes come-lean--intro-desktop {
+  0% {
+    rotate: -7.2deg;
+  }
+  2.5% {
+    rotate: -7.2deg;
+  }
+  5% {
+    rotate: -7.2deg;
+  }
+  7.5% {
+    rotate: -7.2deg;
+  }
+  10% {
+    rotate: -7.2deg;
+  }
+  12.5% {
+    rotate: -7.2deg;
+  }
+  15% {
+    rotate: -7.2deg;
+  }
+  17.5% {
+    rotate: -7.2deg;
+  }
+  20% {
+    rotate: -7.2deg;
+  }
+  22.5% {
+    rotate: -6.83deg;
+  }
+  25% {
+    rotate: -6.25deg;
+  }
+  27.5% {
+    rotate: -5.67deg;
+  }
+  30% {
+    rotate: -5.08deg;
+  }
+  32.5% {
+    rotate: -4.48deg;
+  }
+  35% {
+    rotate: -3.89deg;
+  }
+  37.5% {
+    rotate: -3.31deg;
+  }
+  40% {
+    rotate: -2.73deg;
+  }
+  42.5% {
+    rotate: -2.16deg;
+  }
+  45% {
+    rotate: -1.61deg;
+  }
+  47.5% {
+    rotate: -1.06deg;
+  }
+  50% {
+    rotate: -0.54deg;
+  }
+  52.5% {
+    rotate: -0.03deg;
+  }
+  55% {
+    rotate: 0.45deg;
+  }
+  57.5% {
+    rotate: 0.91deg;
+  }
+  60% {
+    rotate: 1.36deg;
+  }
+  62.5% {
+    rotate: 1.77deg;
+  }
+  65% {
+    rotate: 2.16deg;
+  }
+  67.5% {
+    rotate: 2.53deg;
+  }
+  70% {
+    rotate: 2.86deg;
+  }
+  72.5% {
+    rotate: 3.17deg;
+  }
+  75% {
+    rotate: 3.45deg;
+  }
+  77.5% {
+    rotate: 3.71deg;
+  }
+  80% {
+    rotate: 3.93deg;
+  }
+  82.5% {
+    rotate: 4.13deg;
+  }
+  85% {
+    rotate: 4.3deg;
+  }
+  87.5% {
+    rotate: 4.44deg;
+  }
+  90% {
+    rotate: 4.55deg;
+  }
+  92.5% {
+    rotate: 4.63deg;
+  }
+  95% {
+    rotate: 4.69deg;
+  }
+  97.5% {
+    rotate: 4.73deg;
+  }
+  100% {
+    rotate: 4.74deg;
+  }
+}
+.one-ui.intro-desktop .one {
+  animation:
+    swing--intro-desktop 3.4s cubic-bezier(0.3642, 0, 0.6358, 1) 3.5s infinite alternate backwards,
+    come--intro-desktop 3.5s linear;
+}
+.one-ui.intro-desktop .spin {
+  animation:
+    roll--intro-desktop 3.4s cubic-bezier(0.3642, 0, 0.6358, 1) 3.5s infinite alternate backwards,
+    come-roll--intro-desktop 3.5s linear;
+}
+.one-ui.intro-desktop .lean {
+  animation:
+    lean--intro-desktop 3.4s cubic-bezier(0.3642, 0, 0.6358, 1) 3.5s infinite alternate backwards,
+    come-lean--intro-desktop 3.5s linear;
+}
+.one-ui.intro-desktop .sway {
+  animation: sway--intro-desktop 3.4s cubic-bezier(0.3642, 0, 0.6358, 1) 3.78s infinite alternate backwards;
+}
+.one-ui.intro-desktop .puff {
+  animation: puff--intro-desktop 1.7s cubic-bezier(0.3642, 0, 0.6358, 1) 3.5s infinite alternate backwards;
+}
+/* one rope behind the skateboard, with three flags; the code of the page draws it, in step with One */
+@keyframes clock--intro-desktop {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.one-ui.intro-desktop .wind canvas {
+  animation: clock--intro-desktop 60s linear infinite;
+}
+.one-ui.intro-desktop .one {
+  will-change: rotate, translate;
+}
+.one-ui.intro-desktop .draft {
+  background-image: repeating-linear-gradient(-45deg, transparent 0 2.2px, #4e4b47 2.2px 2.9px), linear-gradient(#1d1d1f, #1d1d1f);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 1.1px #1d1d1f;
+}
+.one-ui.intro-desktop .stamp {
+  background-image: repeating-linear-gradient(-45deg, #353432 0 2.4px, #353432 2.4px 3.6px);
+}
+/* a low or narrow window: the picture shrinks as one, so that the keys and the flags stay in sight */
+.one-ui.intro-desktop .fit {
+  width: calc(100% / var(--k, 1)) !important;
+  height: calc(100% / var(--k, 1)) !important;
+  transform-origin: 0 0;
+  top: var(--y, 0px) !important;
+  transform: scale(var(--k, 1)) translateX(-50%);
+}
+.one-ui.intro-desktop .words {
+  transform-origin: 50% 0;
+  scale: calc(max(var(--k, 1), 0.76) / var(--k, 1));
+  translate: 0 calc((max(var(--k, 1), 0.76) - var(--k, 1)) * -130px / var(--k, 1));
+}
+@media (prefers-reduced-motion: reduce) {
+  .one-ui.intro-desktop * {
+    animation: none !important;
+  }
+}

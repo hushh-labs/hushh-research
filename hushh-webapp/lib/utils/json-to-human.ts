@@ -267,7 +267,7 @@ export function formatCompleteJson(json: Record<string, unknown>): string {
           lines.push(line);
         }
         if (sectionValue.length > 10) {
-          lines.push(`  ... and ${sectionValue.length - 10} more holdings`);
+          lines.push(`  and ${sectionValue.length - 10} more holdings`);
         }
       } else if (sectionKey === "activity_and_transactions") {
         for (const item of sectionValue.slice(0, 5)) {
@@ -285,7 +285,7 @@ export function formatCompleteJson(json: Record<string, unknown>): string {
           lines.push(line);
         }
         if (sectionValue.length > 5) {
-          lines.push(`  ... and ${sectionValue.length - 5} more transactions`);
+          lines.push(`  and ${sectionValue.length - 5} more transactions`);
         }
       } else if (sectionKey === "asset_allocation") {
         for (const item of sectionValue) {
@@ -319,7 +319,7 @@ export function formatCompleteJson(json: Record<string, unknown>): string {
           }
         }
         if (sectionValue.length > 3) {
-          lines.push(`  ... and ${sectionValue.length - 3} more`);
+          lines.push(`  and ${sectionValue.length - 3} more`);
         }
       }
       continue;
@@ -389,7 +389,7 @@ export function formatJsonChunk(
   // Show current section being processed
   if (context.currentSection) {
     const label = SECTION_LABELS[context.currentSection] || context.currentSection;
-    lines.push(`Extracting: ${label}...`);
+    lines.push(`Extracting: ${label}`);
   }
   
   // Show counts
@@ -435,17 +435,14 @@ export function formatJsonChunk(
   // Always surface the latest readable fragment so users see active stream movement.
   const compactChunk = cleanMarkdown(chunk.replace(/\s+/g, " ").trim());
   if (compactChunk && /[A-Za-z0-9]/.test(compactChunk)) {
-    const preview =
-      compactChunk.length > 180 ? `${compactChunk.slice(0, 180)}...` : compactChunk;
     lines.push("");
-    lines.push(`Live chunk: ${preview}`);
+    lines.push(`Live chunk: ${compactChunk}`);
   }
   
   let text = lines.join("\n");
   if (!text.trim()) {
     const compact = chunk.replace(/\s+/g, " ").trim();
-    const preview = compact.length > 180 ? `${compact.slice(0, 180)}...` : compact;
-    text = preview ? `Streaming extract: ${preview}` : "Streaming extract in progress...";
+    text = compact ? `Streaming extract: ${compact}` : "Streaming extract in progress";
   }
   context.lastOutput = text;
   

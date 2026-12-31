@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { usePathname } from "next/navigation";
-import { AudioLines, Send, X, ChevronUp } from "@/components/icons";
+import { Send, X, ChevronUp } from "@/components/icons";
+import { AgentVoiceIcon } from "@/components/icons/agent-bar-icons";
 import {
   AGENT_DOCK_ROW_CLASSNAME,
   AgentBarSurface,
   useRetainedAgentBarFrame,
 } from "./agent-bar-surface";
+import { SiriVoiceNotice } from "@/components/agent/siri-voice-notice";
 import { useAgentDockSurface } from "./agent-dock";
 import { useNativeDockPort } from "./native-dock-port";
 import { AgentVoiceWaveform } from "@/components/agent/agent-voice-waveform";
@@ -91,7 +93,7 @@ export function CommandAgentBar({
   const working = view.phase === "working";
   const status =
     unavailableLabel ? unavailableLabel : recording === "starting"
-      ? "Preparing microphone…"
+      ? "Preparing microphone"
       : cancelArmed
         ? "Release to cancel"
         : recording
@@ -139,10 +141,11 @@ export function CommandAgentBar({
       }
     >
       <div data-agent-bar-extras className={cn("pointer-events-none", BOTTOM_CHROME_COLUMN_CLASSNAME)}>
+        {!dock?.composerVisible && !dock?.suppressed && <SiriVoiceNotice />}
         <LocationCommandCard />
         {working && view.transcript && !collapsed ? (
           <p
-            className="pointer-events-auto mb-1 line-clamp-2 px-3 text-xs text-muted-foreground"
+            className="pointer-events-auto mb-1 break-words px-3 text-xs text-muted-foreground"
             aria-label="Your request"
           >
             {view.transcript}
@@ -259,13 +262,13 @@ export function CommandAgentBar({
                     : "bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]",
                 )}
               >
-                <AudioLines className="size-4 shrink-0" />
+                <AgentVoiceIcon className="size-4 shrink-0" />
               </span>
             </span>
           )}
           <span
             className={cn(
-              "min-w-0 truncate",
+              "min-w-0 break-words",
               (recording || working) && "text-xs font-medium",
             )}
             role="status"

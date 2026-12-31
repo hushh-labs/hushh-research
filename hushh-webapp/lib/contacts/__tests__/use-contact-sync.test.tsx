@@ -576,7 +576,7 @@ describe("useContactSync — what it says when a read fails", () => {
 });
 
 describe("useContactSync — what it tells the surface", () => {
-  it("keeps the result toast to two clamped, concise lines", async () => {
+  it("shows both contact counts without clipping the result", async () => {
     mocks.syncSignals.mockResolvedValue({
       ...EMPTY_RESULT,
       totalContacts: 36,
@@ -592,13 +592,7 @@ describe("useContactSync — what it tells the surface", () => {
 
     expect(mocks.toastSuccess).toHaveBeenCalledWith(
       "3 contacts connected",
-      expect.objectContaining({
-        description: "33 contacts can be invited.",
-        classNames: {
-          title: "line-clamp-1",
-          description: "line-clamp-1",
-        },
-      }),
+      { description: "33 contacts can be invited." },
     );
     expect(mocks.toastSuccess.mock.calls.at(-1)?.[1]?.action).toBeUndefined();
   });

@@ -1,7 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
 import { PAYOUT_KINDS } from "@/lib/payouts/payout-events";
 import { invalidatePayoutResources, PAYOUT_FRESH_MS, usePayoutFreshness } from "@/lib/payouts/payout-live-store";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
@@ -9,10 +7,6 @@ import { cn } from "@/lib/utils";
 
 // The shared idle clock: one wake every 30 s while the page is visible.
 const TICK_MS = 30_000;
-// A read that lands sooner never flashes the line.
-const UPDATING_DELAY_MS = 400;
-// Data this recent is not worth an "Updating…".
-const UPDATING_MIN_AGE_MS = 10_000;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
@@ -28,29 +22,20 @@ export function payoutUpdatedLabel(lastSuccessAt: number, now: number): string {
 
 /**
  * CONTRACT (live-store lane): one short freshness line for the whole Payouts
- * screen ("Updating…", "Updated 2m ago", "Offline · Updated 5m ago",
+ * screen ("Updated 2m ago", "Offline · Updated 5m ago",
  * "Couldn't update" with Retry). Hidden while everything is fresh.
  *
  * Inline content only: it sits inside a group's description line. Assistive
  * tech hears only a move into "Couldn't update" or "Offline"; the minutes
- * ticking by and "Updating…" stay quiet.
+ * ticking by stay quiet. A read in progress is not shown: newer data lights
+ * the one line at the top of the app.
  */
 export function PayoutFreshness({ className }: { className?: string }) {
-  const { lastSuccessAt, refreshing, failures, online } = usePayoutFreshness();
+  const { lastSuccessAt, failures, online } = usePayoutFreshness();
   // The clock only re-renders the line; the age is read now.
   useCoarseClock(TICK_MS);
   const now = Date.now();
   const age = lastSuccessAt === null ? null : Math.max(0, now - lastSuccessAt);
-  const updatingWanted = online && refreshing && age !== null && (age > UPDATING_MIN_AGE_MS || failures > 0);
-  const [updatingShown, setUpdatingShown] = useState(false);
-  useEffect(() => {
-    if (!updatingWanted) {
-      setUpdatingShown(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setUpdatingShown(true), UPDATING_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [updatingWanted]);
 
   // Nothing on screen yet: each card shows its own loading or failure.
   const updated = lastSuccessAt === null ? null : payoutUpdatedLabel(lastSuccessAt, now);
@@ -63,8 +48,6 @@ export function PayoutFreshness({ className }: { className?: string }) {
     if (!online) {
       notice = "Offline";
       detail = updated;
-    } else if (updatingWanted && updatingShown) {
-      detail = "Updating…";
     } else if (failures >= 2) {
       notice = "Couldn't update";
       detail = sinceLastGood;

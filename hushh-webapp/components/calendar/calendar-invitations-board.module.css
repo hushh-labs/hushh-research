@@ -94,7 +94,6 @@
 .outcome > span { color: var(--iv-muted); font-size: var(--one-type-body-size); }
 .replyState { display: inline-flex; align-items: center; gap: .4rem; }
 .replyState svg { color: var(--iv-link); }
-.outcome .accept { border-color: var(--iv-action); background: var(--iv-action); color: var(--iv-on-action); }
 
 /* Compare times */
 .compare { margin: 0 var(--iv-inset); padding: 0; border-block-start: 1px solid var(--iv-line); }
@@ -149,6 +148,7 @@
 .primary { min-height: 44px; padding: .5rem 1.1rem; border: 1px solid var(--iv-action); border-radius: 9px; background: var(--iv-action); color: var(--iv-on-action); font-size: var(--one-type-label-size); font-weight: 600; }
 .primary:disabled { opacity: .6; }
 .replyFooter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .625rem; width: 100%; }
+.replyFooter .link { justify-content: center; }
 .replyFooter .primary { padding-inline: .5rem; text-wrap: balance; }
 .sheetFooter .link { min-height: 44px; padding: 0 .4rem; }
 /* The send is the last thing on the sheet, across its width. */
@@ -310,8 +310,8 @@
   line-height: 18px;
 }
 :global(.dark) .facts { color: var(--iv-muted); }
-.facts { flex-wrap: nowrap; min-width: 0; }
-.facts > .when { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.facts { min-width: 0; }
+.facts > .when { display: block; min-width: 0; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 
 .clash {
   display: inline-flex;
@@ -345,7 +345,8 @@
 .offerCopy {
   display: grid;
   gap: 1px;
-  max-width: 11.5rem;
+  /* Keep the offer aligned as each attendee's availability arrives. */
+  width: 11.5rem;
   min-width: 0;
 }
 .offerBtn {
@@ -416,7 +417,7 @@
 .card .rsvp .maybe { background: var(--app-neutral-fill, #f1f5f9); color: var(--iv-ink, #172534); border: 1px solid var(--iv-line, #dce4ea); }
 .card .rsvp .maybe:hover:not(:disabled) { filter: brightness(.96); }
 :global(.dark) .card .rsvp .maybe { background: rgb(255 255 255 / 0.08); color: #e2e8f0; border-color: #3d4854; }
-.organizer { margin: 2px 0 0; font-size: 12px; line-height: 16px; color: var(--iv-muted); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.organizer { margin: 2px 0 0; font-size: 12px; line-height: 16px; color: var(--iv-muted); font-weight: 500; white-space: normal; overflow-wrap: break-word; }
 .card .rsvp .accept { background: #0864be; color: #fff; }
 .card .rsvp .accept:hover:not(:disabled) { background: #0062c4; }
 .card .rsvp button:disabled { opacity: 0.55; cursor: not-allowed; }

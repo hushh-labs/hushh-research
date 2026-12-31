@@ -14,7 +14,8 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { ChevronDown, Siren } from "@/components/icons";
+import { ChevronDown } from "@/components/icons";
+import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 
 import { Button } from "@/components/ui/button";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
@@ -27,8 +28,6 @@ import {
 import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
 import {
   formatLocationPrecisionLabel,
-  formatShareEndsAt,
-  parseTimestamp,
   resolveEffectiveGrantPrecision,
 } from "@/lib/one-location/share-countdown";
 import type { OneLocationGrant } from "@/lib/one-location/types";
@@ -98,15 +97,13 @@ export function ShareLaneRow({
     effectivePrecision && effectivePrecision !== "unknown"
       ? formatLocationPrecisionLabel(effectivePrecision)
       : null;
-  const endsAtMs =
-    grant.durationMode === "until_stopped" ? null : parseTimestamp(grant.expiresAt);
   const removing = action === "remove";
   const comparison = layout === "comparison";
   const category = layout === "category";
   const stopLabel = removing
     ? "Stop viewing"
     : comparison || category
-      ? isSms ? "Stop SMS" : "Stop"
+      ? isSms ? "Stop alert" : "Stop"
       : "Stop";
   const changeTimeControl = !isSms && grant.shareKind !== "pin" && onChangeEndTime ? (
     <Button data-location-type-role="utility-action"
@@ -140,26 +137,18 @@ export function ShareLaneRow({
           comparison && isSms && "text-[color:var(--app-destructive)]",
         )}>
           {isSms && !category ? (
-            <Siren
-              className="h-3.5 w-3.5 shrink-0 text-[color:var(--app-destructive)]"
-              aria-hidden="true"
-            />
+            <SmsTextIcon size="xs" />
           ) : null}
           {category && grant.shareKind !== "pin" ? counterpartName : category
             ? `${counterpartName} · ${grantLaneLabel(grant)}` : comparison && isSms ? "SMS" : grantLaneLabel(grant)}
         </p>
-        <p data-location-type-role="row-description" className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, MUTED_TEXT, "[overflow-wrap:anywhere]", (comparison || category) && "ui-text-row-description-compact")}>
+        <p data-location-type-role="row-description" className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, MUTED_TEXT, (comparison || category) && "ui-text-row-description-compact")}>
           {grant.durationMode === "until_stopped" ? (
             "Until you stop"
           ) : formatEndsAt && grant.expiresAt ? (
-            `Access until ${formatEndsAt(grant.expiresAt)}`
+            <>Access until <span className="whitespace-nowrap">{formatEndsAt(grant.expiresAt)}</span></>
           ) : (
-            <>
-              <ShareCountdownText expiresAt={grant.expiresAt} />
-              {endsAtMs !== null ? (
-                <span>{` · Ends ${formatShareEndsAt(endsAtMs)}`}</span>
-              ) : null}
-            </>
+            <ShareCountdownText expiresAt={grant.expiresAt} className="whitespace-nowrap" />
           )}
           {rowPrecisionLabel ? (
             <span data-testid="one-location-share-lane-precision">{` · ${rowPrecisionLabel}`}</span>
@@ -187,7 +176,7 @@ export function ShareLaneRow({
                 : `Stop the location share with ${counterpartName}`
           }
         >
-          {stopping ? "Stopping…" : stopLabel}
+          {stopping ? "Stopping" : stopLabel}
         </Button>
         ) : null}
       </div>
@@ -239,7 +228,7 @@ export function ActiveShareComparison({
             <SettingsGroup
               key={channel}
               testId={isSms ? "one-location-sms-shares" : "one-location-ordinary-shares"}
-              title={isSms ? "SMS" : "Location shares"}
+              title={isSms ? "Save My Soul" : "Location shares"}
               titleAction={<span className={cn(TYPOGRAPHY_CLASSNAMES.rowDescription, MUTED_TEXT)}>{channelGroups.length}</span>}
               headingClassName="mt-0"
               density="compact"
@@ -275,7 +264,7 @@ export function ActiveShareComparison({
           ACTIVE_SHARE_COMPARISON_GRID_CLASSNAME,
           "hidden border-b border-[color:var(--app-separator)] px-[var(--settings-row-px)] py-3 ui-text-row-label-compact font-medium text-[color:var(--app-label)] @min-[46rem]:grid",
         )}>
-          <span>Person</span><span>Location share</span><span>SMS</span>
+          <span>Person</span><span>Location share</span><span>Save My Soul</span>
         </div>
         {groups.map((group) => {
           const name = recipientName(group.primaryGrant);

@@ -39,7 +39,7 @@ export function LocationActionGrid({ items }: { items: LocationActionGridItem[] 
             data-voice-label={item.ariaLabel}
             aria-label={item.ariaLabel}
             onClick={item.onClick}
-            className="group flex h-[88px] min-h-[88px] min-w-0 flex-col items-center justify-center gap-1.5 rounded-[14px] bg-[color:var(--app-primary-surface)] px-3 py-3 text-center shadow-none ring-1 ring-inset ring-[color:var(--app-separator)] transition-[background-color,transform] [-webkit-tap-highlight-color:transparent] hover:bg-[color:var(--app-secondary-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+            className="group flex min-h-[88px] min-w-0 flex-col items-center justify-center gap-1.5 rounded-[14px] bg-[color:var(--app-primary-surface)] px-3 py-3 text-center shadow-none ring-1 ring-inset ring-[color:var(--app-separator)] transition-[background-color,transform] [-webkit-tap-highlight-color:transparent] hover:bg-[color:var(--app-secondary-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
           >
             <span
               aria-hidden
@@ -49,7 +49,7 @@ export function LocationActionGrid({ items }: { items: LocationActionGridItem[] 
               {item.icon}
             </span>
             <span className="w-full min-w-0">
-              <RowLabel as="span" className="block min-w-0 truncate whitespace-nowrap">
+              <RowLabel as="span" className="block min-w-0 break-words">
                 {item.title}
               </RowLabel>
             </span>
@@ -74,7 +74,7 @@ export function LocationActionGrid({ items }: { items: LocationActionGridItem[] 
               <span
                 aria-hidden
                 data-one-location-action-icon=""
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive-tint)] text-[color:var(--app-destructive)] transition-transform"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)] text-[color:var(--app-destructive-fg)] transition-transform"
             >
               {emergencyItem.icon}
             </span>

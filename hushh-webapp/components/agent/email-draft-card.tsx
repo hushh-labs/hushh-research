@@ -408,10 +408,10 @@ function EmailDraftCardView({
             >
               <ConnectionPersonAvatar userId={conn.userId} personRef={conn.publicPersonRef} label={conn.displayName || "Connection"} photoUrl={conn.photoUrl} verified={conn.isRia} fromContacts={conn.connectedFromContacts} size="compact" />
               <div className="flex-1 min-w-0">
-                <div className="truncate font-medium text-foreground text-xs">
+                <div className="break-words font-medium text-foreground text-xs">
                   {conn.displayName || "Connected User"}
                 </div>
-                <div className="truncate text-[11px] text-muted-foreground">
+                <div className="break-words text-[11px] text-muted-foreground">
                   {hasEmail ? conn.email : "No mail on file (non-selectable)"}
                 </div>
               </div>
@@ -948,7 +948,7 @@ function EmailDraftCardView({
           >
             <Loader2 className="h-4 w-4 animate-spin" />
             <span className="sr-only">Drafting your mail. </span>
-            <span>One is preparing your mail draft...</span>
+            <span>One is preparing your mail draft</span>
           </div>
           <div className="space-y-3 pt-2">
             <div className="h-4 w-1/3 rounded bg-muted animate-pulse" />
@@ -1024,7 +1024,7 @@ function EmailDraftCardView({
                 setActiveDropdownField("to");
               }}
               disabled={disabled}
-              placeholder="Select connection or type mail..."
+              placeholder="Select connection or type mail"
               aria-label="To"
               className="h-9 rounded-none border-0 bg-transparent px-0 text-[15px] shadow-none focus-visible:ring-0"
             />
@@ -1059,7 +1059,7 @@ function EmailDraftCardView({
                       setActiveDropdownField(field);
                     }}
                     disabled={disabled}
-                    placeholder="Optional connection or mail..."
+                    placeholder="Optional connection or mail"
                     aria-label={field === "cc" ? "Cc" : "Bcc"}
                     className="h-9 rounded-none border-0 bg-transparent px-0 text-[15px] shadow-none focus-visible:ring-0"
                   />
@@ -1124,7 +1124,7 @@ function EmailDraftCardView({
                       ? "Scheduled email cancelled"
                       : `Scheduled for ${scheduledSummary.sendAtDisplay || initialScheduledSendDisplay || scheduledSummary.sendAt}`}
                 </p>
-                <p className="truncate text-xs text-muted-foreground">
+                <p className="break-words text-xs text-muted-foreground">
                   To: {scheduledSummary.recipientDisplay} · {scheduledSummary.subject || "(no subject)"}
                 </p>
               </div>
@@ -1137,7 +1137,7 @@ function EmailDraftCardView({
                   onClick={() => void cancelScheduled()}
                   data-testid="one-email-draft-schedule-cancel"
                 >
-                  {busy === "cancel_schedule" ? "Cancelling…" : "Cancel scheduled send"}
+                  {busy === "cancel_schedule" ? "Cancelling" : "Cancel scheduled send"}
                 </Button>
               ) : null}
             </div>
@@ -1171,7 +1171,7 @@ function EmailDraftCardView({
                 data-testid="one-email-draft-schedule-confirm"
                 className="ml-auto"
               >
-                {unsureSchedule ? (busy === "schedule" ? "Checking…" : "Check again") : busy === "schedule" ? "Scheduling…" : "Schedule send"}
+                {unsureSchedule ? (busy === "schedule" ? <span role="status">Checking</span> : "Check again") : busy === "schedule" ? "Scheduling" : "Schedule send"}
               </Button>
             </div>
           ) : null}
@@ -1216,7 +1216,7 @@ function EmailDraftCardView({
               <p className="mt-1 text-xs text-muted-foreground">This file is attached only after you press Send email.</p>
             </div>
           ) : null}
-          {busy === "attachment" ? <p role="status" className="text-sm text-muted-foreground">Checking the selected Drive file…</p> : null}
+          {busy === "attachment" ? <p role="status" className="text-sm text-muted-foreground">Checking the selected Drive file</p> : null}
           {error ? (
             <div className="flex flex-wrap items-center gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm leading-5 text-destructive" role="alert">
               <span>
@@ -1350,7 +1350,7 @@ function EmailDraftCardView({
               disabled={disabled || needsGeneratedDraft || saveStartedRef.current}
               data-testid="one-email-draft-save-gmail"
             >
-              {savedToGmail ? "Saved in Gmail Drafts" : busy === "save" ? "Saving…" : "Save to Gmail Drafts"}
+              {savedToGmail ? "Saved in Gmail Drafts" : busy === "save" ? "Saving" : "Save to Gmail Drafts"}
             </Button>
           )}
           {!scheduledSummary ? (

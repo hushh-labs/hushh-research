@@ -178,8 +178,11 @@ export function FileAttachmentPreview({ file, disabled, onRemove }: { file: File
 }
 
 /** Decrypt only on an explicit open/download; revoke the URL when the view closes. */
-export function ChatSharedFile({ session, message, type, name, onError }: {
-  session: CircleChatSession; message: ChatMessage; type: string; name: string; onError: (error: unknown) => void;
+export function ChatSharedFile({ session, message, visible, type, name, onError }: {
+  session: CircleChatSession;
+  /** Absent while the message is on its way. The card is already in place and opens once it is sent. */
+  message?: ChatMessage;
+  visible: boolean; type: string; name: string; onError: (error: unknown) => void;
 }) {
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -191,8 +194,18 @@ export function ChatSharedFile({ session, message, type, name, onError }: {
     const element = video.current;
     return () => { element?.pause(); };
   }, [url]);
-  useEffect(() => () => { request.current?.abort(); if (allocated.current) URL.revokeObjectURL(allocated.current); allocated.current = null; }, []);
+  useEffect(() => {
+    if (!visible) return;
+    // Leaving the chat ends the download and drops the opened file. The card stays, so nothing jumps on return.
+    return () => {
+      request.current?.abort(); request.current = null;
+      if (allocated.current) URL.revokeObjectURL(allocated.current);
+      allocated.current = null;
+      setUrl(null); setLoading(false);
+    };
+  }, [visible]);
   const open = async () => {
+    if (!message) return;
     if (request.current && !request.current.signal.aborted) return;
     const abort = new AbortController(); request.current = abort;
     setLoading(true); setError(false);
@@ -213,9 +226,9 @@ export function ChatSharedFile({ session, message, type, name, onError }: {
     finally { if (!abort.signal.aborted) { request.current = null; setLoading(false); } }
   };
   return <div className="max-w-full rounded-xl bg-muted/70 p-3">
-    <div className="flex min-w-0 items-center gap-2"><FileText aria-hidden="true" className="size-5 shrink-0" /><span className="min-w-0 flex-1 truncate text-[14px]">{name}</span></div>
+    <div className="flex min-w-0 items-center gap-2"><FileText aria-hidden="true" className="size-5 shrink-0" /><span className="min-w-0 flex-1 break-words text-[14px]">{name}</span></div>
     {type.startsWith("video/") && url ? <video ref={video} controls preload="metadata" src={url} className="mt-2 max-h-64 w-full rounded-lg" /> : null}
-    <button type="button" onClick={() => void open()} disabled={loading} className="mt-2 flex min-h-11 items-center gap-1 text-[12px] font-semibold text-[color:var(--chat-accent,var(--app-accent))]">
+    <button type="button" onClick={() => void open()} disabled={!message || !visible || loading} className="mt-2 flex min-h-11 items-center gap-1 text-[12px] font-semibold text-[color:var(--chat-accent,var(--app-accent))]">
       {loading ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Download aria-hidden="true" className="size-4" />}
       {type.startsWith("video/") ? url ? "Reload video" : "Open video" : "Download document"}
     </button>

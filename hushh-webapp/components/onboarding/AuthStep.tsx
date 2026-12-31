@@ -3,13 +3,11 @@
 import { canStartReviewerLogin, shouldAutoAuthenticateReviewer } from "@/lib/testing/reviewer-authentication-policy.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
-import { ArrowLeft, Shield } from "@/components/icons";
-import lightStyles from "./AuthStepLight.module.css";
+import { Shield } from "@/components/icons";
 import { AuthService, type AuthResult } from "@/lib/services/auth-service";
 import { EmailSignInSection } from "@/components/onboarding/EmailSignInSection";
 import { InitialContactsOnboardingService } from "@/lib/services/initial-contacts-onboarding-service";
-import { hasEnterpriseSsoCallbackParams } from "@/lib/auth/enterprise-sso";
+import { hasEnterpriseSsoCallbackParams, isEnterpriseSsoEnabled } from "@/lib/auth/enterprise-sso";
 import { preloadGoogleSignupAuth } from "@/lib/auth/google-signup-token";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ApiService } from "@/lib/services/api-service";
@@ -19,13 +17,10 @@ import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent }
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { SessionVerificationRecovery } from "@/components/auth/session-verification-recovery";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
-import { OneWelcomeArtwork } from "@/components/onboarding/OneWelcomeStory";
 import { useStepProgress } from "@/lib/progress/step-progress-context";
-import { isAndroid, isWeb } from "@/lib/capacitor/platform";
+import { isWeb } from "@/lib/capacitor/platform";
 import { Icon } from "@hushh/morphy/ui";
-import { AppleIcon, GoogleIcon } from "@hushh/morphy/ui/social-icons";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
-import { cn } from "@/lib/utils";
 import { AuthProviderButton } from "@/components/onboarding/AuthProviderButton";
 import { EnterpriseSsoSection } from "@/components/onboarding/EnterpriseSsoSection";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
@@ -57,6 +52,8 @@ import {
   useNativeTestConfig,
 } from "@/lib/testing/native-test";
 import { resolveLocalReviewerCredentials } from "@/lib/testing/local-reviewer-auth";
+import ScreenFrame from "@/components/one-ui/lib/ScreenFrame";
+import * as flow1Login from "@/components/one-ui/screens/onboarding/Flow1Login";
 
 const AUTH_CANCEL_CODES = new Set([
   "auth/popup-closed-by-user",
@@ -64,12 +61,8 @@ const AUTH_CANCEL_CODES = new Set([
   "auth/user-cancelled",
 ]);
 
-const APPLE_BTN_CLASS =
-  "!bg-white !text-zinc-900 border border-slate-200/90 shadow-sm hover:!bg-slate-50 h-[56px] sm:h-[60px] rounded-[20px] text-[17px] font-[650] whitespace-nowrap flex items-center justify-center dark:!bg-[#1C1C1E] dark:!text-white dark:border-white/10 dark:hover:!bg-[#26262a]";
-const GOOGLE_BTN_CLASS =
-  "!bg-white !text-zinc-900 border border-slate-200/90 shadow-sm hover:!bg-slate-50 h-[56px] sm:h-[60px] rounded-[20px] text-[17px] font-[650] whitespace-nowrap flex items-center justify-center dark:!bg-[#1C1C1E] dark:!text-white dark:border-white/10 dark:hover:!bg-[#26262a]";
 const REVIEWER_BTN_CLASS =
-  "!bg-transparent !text-[#6b6b70] border border-black/10 shadow-none hover:!bg-black/[0.03] dark:!text-white/60 dark:border-white/15 dark:hover:!bg-white/[0.05]";
+  "!bg-transparent !text-[#5b554d] border border-[#8c6a2b]/40 shadow-none hover:!bg-[#f3eee4]";
 
 type AuthProviderId = "google" | "apple" | "microsoft";
 type SignInMethodId = AuthProviderId | "email";
@@ -1129,70 +1122,54 @@ export function AuthStep({
     return (
       <HushhLoader
         stage={!hydrated || authLoading ? "session" : "workspace"}
-        label="Checking session..."
+        label="Checking session"
         holdThroughNavigation={hydrated && !authLoading && Boolean(user)}
       />
     );
   }
 
   // An existing SSO return still owns its single-use callback and URL cleanup.
-  const showSso = !browserHandoff || hasEnterpriseSsoCallbackParams(new URLSearchParams(window.location.search));
-  const authOptions = isAndroid()
-    ? [
-        {
-          id: "google",
-          label: "Continue with Google",
-          icon: <GoogleIcon className="size-6" />,
-          onClick: () => handleProviderLogin("google", { initiator: "tap" }),
-        },
-        {
-          id: "apple",
-          label: "Continue with Apple",
-          icon: <AppleIcon className={cn("size-6", lightStyles.appleProviderIcon)} />,
-          onClick: () => handleProviderLogin("apple", { initiator: "tap" }),
-        },
-      ]
-    : [
-        {
-          id: "apple",
-          label: "Continue with Apple",
-          icon: <AppleIcon className={cn("size-6", lightStyles.appleProviderIcon)} />,
-          onClick: () => handleProviderLogin("apple", { initiator: "tap" }),
-        },
-        {
-          id: "google",
-          label: "Continue with Google",
-          icon: <GoogleIcon className="size-6" />,
-          onClick: () => handleProviderLogin("google", { initiator: "tap" }),
-        },
-      ];
-
+  const showSso =
+    isEnterpriseSsoEnabled() &&
+    isWeb() &&
+    (!browserHandoff || hasEnterpriseSsoCallbackParams(new URLSearchParams(window.location.search)));
   const showReviewer = shouldAutoAuthenticateReviewer(nativeTestConfig) && nativeReviewerVisible;
-
-  if (microsoftOffered) {
-    authOptions.push({
-      id: "microsoft", label: "Continue with Microsoft",
-      icon: <span aria-hidden="true" className={cn("grid size-6 grid-cols-2 gap-[2px]", lightStyles.microsoftProviderIcon)}>
-        {["#f25022", "#7fba00", "#00a4ef", "#ffb900"].map((color) => <span key={color} style={{ backgroundColor: color }} />)}
-      </span>,
-      onClick: () => handleProviderLogin("microsoft", { initiator: "tap" }),
-    });
-  }
-
-  const recoveryOption =
-    !browserHandoff && providerRecovery?.actionProvider
-      ? (authOptions.find((option) => option.id === providerRecovery.actionProvider) ?? null)
+  const recoveryProvider =
+    !browserHandoff &&
+    !providerAttempt &&
+    providerRecovery?.actionProvider &&
+    (providerRecovery.actionProvider !== "microsoft" || microsoftOffered)
+      ? providerRecovery.actionProvider
       : null;
 
+  const initialContactsNode =
+    initialContactsEnabled && !emailExpanded ? (
+      <div style={{ display: "flex", flexDirection: "column", gap: "6px", textAlign: "left", fontSize: "14px", lineHeight: "20px", color: "#5b554d" }}>
+        <label style={{ display: "flex", minHeight: "44px", alignItems: "center", gap: "10px", fontWeight: 600, color: "#1d1d1f" }}>
+          <Checkbox
+            checked={findInitialContacts}
+            disabled={providerBusy}
+            onCheckedChange={(checked) => setFindInitialContacts(checked === true)}
+          />
+          <span>Find people I know</span>
+        </label>
+        <p style={{ margin: 0 }}>Use my contacts to make a shared circle. Members can see who’s in it.</p>
+      </div>
+    ) : null;
+
+  const reviewerNode =
+    showReviewer && !emailExpanded ? (
+      <AuthProviderButton
+        label="Continue as Reviewer"
+        icon={<Icon icon={Shield} size="md" />}
+        onClick={() => void handleReviewerLogin(true)}
+        disabled={providerBusy || shouldUseNativeTestBootstrap}
+        className={REVIEWER_BTN_CLASS}
+      />
+    ) : null;
+
   return (
-    <main
-      className={lightStyles.shell}
-      style={{
-        height: "calc(100dvh - var(--app-scroll-bottom-pad, 0px))",
-        minHeight: "calc(100svh - var(--app-scroll-bottom-pad, 0px))",
-      }}
-      data-testid="auth-step-primary"
-    >
+    <>
       <NativeTestBeacon
         routeId="/login"
         marker="native-route-login"
@@ -1220,181 +1197,48 @@ export function AuthStep({
           `cfg_${nativeTestConfig.enabled ? "1" : "0"}_${nativeTestConfig.autoReviewerLogin ? "1" : "0"}`
         }
       />
-
-      <div className={lightStyles.frame}>
-        <button
-          type="button"
-          onClick={handleBack}
-          disabled={providerBusy}
-          aria-label={providerBusy ? "Sign-in in progress" : "Go back"}
-          data-voice-control-id={providerBusy ? undefined : "auth_back"}
-          className={lightStyles.back}
-        >
-          <ArrowLeft className="h-[18px] w-[18px]" strokeWidth={2} />
-        </button>
-
-        {signInStarted ? null : notice}
-
-        <div className={lightStyles.artwork} data-auth-illustration>
-          <OneWelcomeArtwork />
-        </div>
-
-        <div
-          className={lightStyles.content}
-          data-auth-content-block
-        >
-          <div
-            className={cn("flex w-full flex-none flex-col items-center gap-5 px-2 text-center", lightStyles.clusters)}
-            data-auth-signin-clusters
-          >
-            <div className={cn("flex w-full flex-col items-center gap-3", lightStyles.hero)}>
-              <h1
-                role="heading"
-                aria-level={1}
-                aria-label="Welcome to One"
-                className={lightStyles.title}
-              >
-                Welcome to One
-                <span className="text-[#387BF5]">.</span>
-              </h1>
-              {signInDestination ? (
-                <p
-                  data-testid="auth-sign-in-destination"
-                  className="mt-2 text-sm text-[color:var(--app-secondary-label)]"
-                >
-                  Sign in to open {signInDestination}.
-                </p>
-              ) : null}
-            </div>
-
-            <div className={cn("relative mx-auto w-full max-w-[344px] space-y-3.5", lightStyles.actions)}>
-              {initialContactsEnabled && !emailExpanded ? (
-                <div className={cn("space-y-2 text-start text-sm text-muted-foreground", lightStyles.contacts)}>
-                  <label className="flex min-h-11 items-center gap-3 font-semibold">
-                    <Checkbox checked={findInitialContacts} disabled={providerBusy}
-                      onCheckedChange={(checked) => setFindInitialContacts(checked === true)} />
-                    <span>Find people I know</span>
-                  </label>
-                  <p>Use my contacts to make a shared circle. Members can see who’s in it.</p>
-                </div>
-              ) : null}
-              <div className="space-y-3" data-auth-provider-actions>
-                {!emailExpanded && providerRecovery && !providerAttempt ? (
-                  <p
-                    role="status"
-                    data-testid="auth-provider-recovery"
-                    className="text-center text-sm text-muted-foreground"
-                  >
-                    {providerRecovery.message}
-                  </p>
-                ) : null}
-                {!emailExpanded && providerAttempt?.phase === "attention_required" ? (
-                  <p
-                    role="status"
-                    className="rounded-2xl bg-[color:var(--app-accent-tint)] px-4 py-3 text-center text-sm leading-relaxed text-[color:var(--app-accent-deep)] dark:bg-white/[0.08]"
-                  >
-                    The provider window needs attention. You can retry the same
-                    sign-in option securely.
-                  </p>
-                ) : null}
-                {!emailExpanded && recoveryOption && !providerAttempt ? (
-                  <>
-                    <AuthProviderButton
-                      key={recoveryOption.id}
-                      label={recoveryOption.label}
-                      icon={recoveryOption.icon}
-                      onClick={() => {
-                        void recoveryOption.onClick();
-                      }}
-                      disabled={providerBusy}
-                      voiceControlId={`auth_${recoveryOption.id}`}
-                      className={cn(
-                        recoveryOption.id === "apple" ? APPLE_BTN_CLASS : GOOGLE_BTN_CLASS,
-                        lightStyles.providerButton,
-                      )}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setProviderRecovery(null)}
-                      disabled={providerBusy}
-                      className="w-full text-center text-sm font-semibold text-[#387BF5] transition-opacity hover:opacity-75 disabled:opacity-40"
-                    >
-                      Use another sign-in method
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {!emailExpanded && (browserHandoff ?? authOptions.map((option) => (
-                      <AuthProviderButton
-                        key={option.id}
-                        label={option.label}
-                        icon={option.icon}
-                        onClick={() => {
-                          void option.onClick();
-                        }}
-                        disabled={providerBusy}
-                        voiceControlId={`auth_${option.id}`}
-                        className={cn(
-                          option.id === "apple" ? APPLE_BTN_CLASS : GOOGLE_BTN_CLASS,
-                          lightStyles.providerButton,
-                        )}
-                      />
-                    )))}
-                    {!emailExpanded && showSso ? <EnterpriseSsoSection
-                      redirectPath={redirectPath}
-                      disabled={providerBusy}
-                    /> : null}
-
-                    {isWeb() ? <EmailSignInSection
-                      disabled={Boolean(providerAttempt)}
-                      onBusyChange={setEmailOperationBusy}
-                      onExpandedChange={handleEmailExpanded}
-                      onAuthenticated={handleEmailAuthenticated}
-                    /> : null}
-
-                    {showReviewer && !emailExpanded ? (
-                      <AuthProviderButton
-                        label="Continue as Reviewer"
-                        icon={<Icon icon={Shield} size="md" />}
-                        onClick={() => void handleReviewerLogin(true)}
-                        disabled={providerBusy || shouldUseNativeTestBootstrap}
-                        className={REVIEWER_BTN_CLASS}
-                      />
-                    ) : null}
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className={lightStyles.footer}>
-          <div
-            className={cn("flex items-center gap-3.5 text-left max-w-[24rem]", lightStyles.legalRow)}
-            data-auth-supporting-content
-          >
-            <p className="text-xs sm:text-[13px] leading-[1.35] text-[#8E8E93] dark:text-white/90">
-              By continuing you agree to our{" "}
-              <Link
-                href={ROUTES.TERMS}
-                data-voice-control-id="auth_terms"
-                className="font-semibold text-[#387BF5] transition-opacity hover:opacity-75"
-              >
-                Terms
-              </Link>
-              <span aria-hidden="true"> and </span>
-              <Link
-                href={ROUTES.PRIVACY}
-                data-voice-control-id="auth_privacy"
-                className="font-semibold text-[#387BF5] transition-opacity hover:opacity-75"
-              >
-                Privacy Policy
-              </Link>
-              .
-            </p>
-          </div>
-        </div>
+      <div className="fixed inset-0 z-10 overflow-y-auto overflow-x-hidden bg-[#faf6f0]">
+        <ScreenFrame
+          name="Flow1Login"
+          screen={flow1Login}
+          device={undefined}
+          busy={providerBusy}
+          microsoftOffered={microsoftOffered}
+          termsHref={ROUTES.TERMS}
+          privacyHref={ROUTES.PRIVACY}
+          signInDestination={signInDestination}
+          notice={signInStarted ? null : notice}
+          recoveryMessage={!emailExpanded && providerRecovery && !providerAttempt ? providerRecovery.message : null}
+          recoveryProvider={recoveryProvider}
+          attentionRequired={!emailExpanded && providerAttempt?.phase === "attention_required"}
+          initialContacts={initialContactsNode}
+          browserHandoff={browserHandoff ?? null}
+          ssoSlot={
+            !emailExpanded && showSso ? (
+              <EnterpriseSsoSection redirectPath={redirectPath} disabled={providerBusy} />
+            ) : null
+          }
+          emailSlot={
+            isWeb() ? (
+              <EmailSignInSection
+                disabled={Boolean(providerAttempt)}
+                onBusyChange={setEmailOperationBusy}
+                onExpandedChange={handleEmailExpanded}
+                onAuthenticated={handleEmailAuthenticated}
+              />
+            ) : null
+          }
+          emailExpanded={emailExpanded}
+          reviewerSlot={reviewerNode}
+          onBack={handleBack}
+          onGoogle={() => void handleProviderLogin("google", { initiator: "tap" })}
+          onMicrosoft={() => void handleProviderLogin("microsoft", { initiator: "tap" })}
+          onApple={() => void handleProviderLogin("apple", { initiator: "tap" })}
+          onTerms={() => router.push(ROUTES.TERMS)}
+          onPrivacy={() => router.push(ROUTES.PRIVACY)}
+          onClearRecovery={() => setProviderRecovery(null)}
+        />
       </div>
-    </main>
+    </>
   );
 }

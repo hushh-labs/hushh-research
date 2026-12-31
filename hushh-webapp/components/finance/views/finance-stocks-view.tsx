@@ -45,6 +45,8 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
   const { payload, loading, refreshing, error, activePickSource, handlePickSourceChange, loadInsights, loadCompanyNews } = useKaiMarketHome();
   const rows = useMemo(() => (payload?.renaissance_list ?? payload?.pick_rows ?? []).filter(row => Boolean(row?.symbol)), [payload]);
   const busy = loading || refreshing;
+  // With rows on screen a refresh is quiet: the line at the top shows newer data.
+  const firstLoad = busy && !rows.length;
   const loadCompanyFacts = useCallback((symbols: string[], signal?: AbortSignal) => {
     if (!userId) return Promise.resolve({});
     return ApiService.getKaiMarketCompanyFacts({ userId, symbols, signal });
@@ -53,21 +55,21 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
   const historyButton = history ? <ShellActionSurface variant="pill" className="h-11 text-xs sm:text-xs" onClick={() => setHistoryOpen(true)}><History className="h-4 w-4" />History</ShellActionSurface> : null;
 
   const nativeStatus: NativeWorkspaceSurfaceRow[] = [
-    ...(busy || error ? [{ key: "stock-status", label: busy ? rows.length ? "Updating stocks…" : "Loading stocks…" : rows.length ? "Some updates are temporarily unavailable." : "Stocks are temporarily unavailable.", pending: busy }] : []),
+    ...(firstLoad || error ? [{ key: "stock-status", label: firstLoad ? "Loading stocks" : rows.length ? "Some updates are temporarily unavailable." : "Stocks are temporarily unavailable.", pending: busy }] : []),
     ...(error ? [{ key: "retry", label: "Retry loading stocks", enabled: !busy, run: () => loadInsights({ manual: true }) }] : []),
   ];
   const content = <section aria-label="US Stocks" className={`${marketSurfaceVariablesClassName} pb-[calc(var(--bottom-chrome-stack-height,148px)+40px)]`} data-testid="kai-stocks-browser">
-    {browseStocks && (busy || error) ? <div className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm text-muted-foreground">
+    {browseStocks && (firstLoad || error) ? <div className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm text-muted-foreground">
       <p role="status" className="flex min-w-0 flex-1 items-center gap-2">
-        {busy ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : null}
-        {busy
-          ? rows.length ? "Updating stocks…" : "Loading stocks…"
+        {firstLoad ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : null}
+        {firstLoad
+          ? "Loading stocks"
           : rows.length ? "Some updates are temporarily unavailable." : "Stocks are temporarily unavailable."}
       </p>
       {error ? <ShellActionSurface variant="pill" className="h-11 text-sm sm:text-sm"
         aria-label="Retry loading stocks" data-voice-control-id="kai_stocks_retry"
         disabled={busy} onClick={() => void loadInsights({ manual: true })}>
-        {busy ? "Retrying…" : "Retry"}
+        {busy ? "Retrying" : "Retry"}
       </ShellActionSurface> : null}
     </div> : null}
     {browseStocks && payload ? <RiaPicksList userId={userId} isVaultUnlocked={Boolean(vault?.isVaultUnlocked)} savedDecisions={savedDecisions} rows={rows} sources={payload.pick_sources ?? []} news={payload.news_tape ?? []}

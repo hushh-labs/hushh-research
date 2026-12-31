@@ -17,6 +17,13 @@ function matching(pathname: string, query: { get(name: string): string | null } 
 export function hasBackLayer(pathname: string, query?: { get(name: string): string | null } | null): boolean {
   return matching(pathname, query).length > 0;
 }
+export function highestBackLayerDepth(pathname: string, query?: { get(name: string): string | null } | null): number {
+  let maxDepth = 0;
+  for (const layer of matching(pathname, query)) {
+    if (layer.depth > maxDepth) maxDepth = layer.depth;
+  }
+  return maxDepth;
+}
 export function useBackLayerAvailable(pathname: string, query?: { get(name: string): string | null }): boolean {
   useSyncExternalStore(subscribe, () => revision, () => 0);
   return matching(pathname, query).length > 0;

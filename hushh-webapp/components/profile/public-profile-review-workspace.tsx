@@ -306,7 +306,7 @@ export function PublicProfileReviewWorkspace() {
     }
   };
 
-  if (loading) return <p className="py-8 text-sm text-muted-foreground" role="status">Opening your profile review…</p>;
+  if (loading) return <p className="py-8 text-sm text-muted-foreground" role="status">Opening your profile review</p>;
   if (!profile || !job) return (
     <section className="rounded-[var(--app-card-radius)] border border-border/70 bg-card p-5">
       <h1 className="text-xl font-semibold">Your public profile</h1>
@@ -321,10 +321,10 @@ export function PublicProfileReviewWorkspace() {
       <Link className="mt-4 inline-flex min-h-11 items-center text-sm underline underline-offset-4" href={ROUTES.ONE_HOME}>Return to One</Link>
     </section>
   );
-  if (!draft) return <p className="py-8 text-sm text-muted-foreground" role="status">Preparing your private review…</p>;
+  if (!draft) return <p className="py-8 text-sm text-muted-foreground" role="status">Preparing your private review</p>;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 break-words">
       <header>
         <p className="text-sm text-muted-foreground">One-time public profile review</p>
         <h1 className="mt-1 text-2xl font-semibold">{profile.display_name}</h1>
@@ -353,7 +353,7 @@ export function PublicProfileReviewWorkspace() {
 
       <section className="space-y-3" aria-labelledby="draft-title">
         <div><h2 id="draft-title" className="text-lg font-semibold">Draft for your private knowledge model</h2><p className="mt-1 text-sm text-muted-foreground">The AI prepared these suggestions. Select only what you want to save. Changes and corrections are encrypted with your vault key.</p></div>
-        {preparing ? <p className="text-sm text-muted-foreground" role="status">Preparing an updated draft…</p> : null}
+        {preparing ? <p className="text-sm text-muted-foreground" role="status">Preparing an updated draft</p> : null}
         {draft.cards.map((card) => {
           const selectable = card.write_mode === "can_save" || card.write_mode === "confirm_first";
           return <article key={card.card_id} className="rounded-[var(--app-card-radius-compact)] border border-border/70 bg-card p-4">
@@ -371,19 +371,19 @@ export function PublicProfileReviewWorkspace() {
         <div className="rounded-[var(--app-card-radius-compact)] border border-border/70 p-4">
           <label htmlFor="profile-owner-correction" className="text-sm font-medium">Correct or add something</label>
           <p className="mt-1 text-xs text-muted-foreground">Your correction is marked as owner-provided, not attributed to a public source.</p>
-          <Textarea id="profile-owner-correction" className="mt-3" value={correction} onChange={(event) => setCorrection(event.target.value)} placeholder="For example: I no longer work there; I joined…" maxLength={2000} />
+          <Textarea id="profile-owner-correction" className="mt-3" value={correction} onChange={(event) => setCorrection(event.target.value)} placeholder="I no longer work there." maxLength={2000} />
           <Button className="mt-3" type="button" variant="none" effect="fade" disabled={draft.claim_started || !correction.trim() || preparing || saving || savingToPkm} onClick={() => void revise()}>Redraft with correction</Button>
           {draft.owner_corrections.length ? <div className="mt-3 space-y-2"><p className="text-xs font-medium">Owner-provided corrections</p>{draft.owner_corrections.map((item, index) => <p key={index} className="text-sm">{item}</p>)}</div> : null}
         </div>
         {hasSharingImpact ? <label className="flex min-h-11 items-start gap-3 py-2 text-sm leading-5"><input className="mt-1 size-4 accent-primary" type="checkbox" checked={draft.sharing_impact_acknowledged} onChange={(event) => void updateDraft({ ...draft, sharing_impact_acknowledged: event.target.checked })} /><span>I understand selected information may change the encrypted records already shared with the recipients shown above.</span></label> : null}
-        <p className="text-xs text-muted-foreground" role="status">{saving ? "Saving encrypted review changes…" : savedAt ? "Encrypted review saved." : "Review changes are kept in your private vault."}</p>
+        <p className="text-xs text-muted-foreground" role="status">{saving ? "Saving encrypted review changes" : savedAt ? "Encrypted review saved." : "Review changes are kept in your private vault."}</p>
       </section>
 
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {writeErrors.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-destructive" role="alert">{writeErrors.map((item, index) => <li key={index}>{item}</li>)}</ul> : null}
-      {confirmDiscard ? <div className="rounded-[var(--app-card-radius-compact)] border border-border p-4" role="group" aria-label="Confirm profile discard"><p className="text-sm">Discard all public findings from this one-time handoff? This will add nothing to your private knowledge model.</p><div className="mt-3 flex gap-2"><Button type="button" variant="blue" effect="fill" disabled={savingToPkm} onClick={() => void completeClaim(true)}>Confirm discard</Button><Button type="button" variant="none" effect="fade" onClick={() => setConfirmDiscard(false)}>Keep reviewing</Button></div></div> : null}
+      {confirmDiscard ? <div className="rounded-[var(--app-card-radius-compact)] border border-border p-4" role="group" aria-label="Confirm profile discard"><p className="text-sm">Discard all public findings from this one-time handoff? This will add nothing to your private knowledge model.</p><div className="mt-3 flex flex-wrap gap-2"><Button type="button" variant="blue" effect="fill" disabled={savingToPkm} onClick={() => void completeClaim(true)}>Confirm discard</Button><Button type="button" variant="none" effect="fade" onClick={() => setConfirmDiscard(false)}>Keep reviewing</Button></div></div> : null}
       <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
-        <Button type="button" variant="blue" effect="fill" disabled={savingToPkm || saving || preparing || draft.selected_card_ids.length === 0 || (hasSharingImpact && !draft.sharing_impact_acknowledged)} onClick={() => void completeClaim(false)}>{savingToPkm ? "Saving selected information…" : "Save selected information"}</Button>
+        <Button type="button" variant="blue" effect="fill" disabled={savingToPkm || saving || preparing || draft.selected_card_ids.length === 0 || (hasSharingImpact && !draft.sharing_impact_acknowledged)} onClick={() => void completeClaim(false)}>{savingToPkm ? "Saving" : "Save selected information"}</Button>
         {!confirmDiscard ? <Button type="button" variant="none" effect="fade" disabled={draft.claim_started || savingToPkm} onClick={() => setConfirmDiscard(true)}>Discard this profile</Button> : null}
         <span className="text-xs text-muted-foreground">After either choice, this flow ends and will not re-import later.</span>
       </div>

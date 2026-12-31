@@ -1,5 +1,9 @@
 import { readOnlyReviewerBridge } from '@/lib/testing/native-test';
 import { ApiService } from './api-service';
+import {
+  CALENDAR_WRITE_FAILURE_BY_REASON,
+  GoogleCalendarError,
+} from './google-calendar-transport';
 import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from '@/lib/auth/session-owner';
 import { isFilesWakingError } from '@/lib/files/local-error';
 import type { GoogleConnector } from '@/lib/one/connector-credential-seal';
@@ -379,26 +383,49 @@ export async function disconnectPrivateGoogle(connector: GoogleConnector): Promi
   notifyPrivateGoogleConnectorChanged(connector);
 }
 
-export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1, accountId?: string): Promise<Record<string, unknown>> {
+const PRIVATE_CALENDAR_ACTION_TIMEOUT_MS = 100_000;
+const KNOWN_CALENDAR_409_REFUSAL_CODES = new Set([
+  'calendar_accounts_changed',
+  'calendar_availability_changed',
+  'calendar_selection_changed',
+  'calendar_review_version_required',
+  'calendar_cancelled_requires_review',
+  'calendar_diverged_requires_review',
+  'calendar_undo_out_of_date',
+]);
+
+export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1, accountId?: string, isCurrent?: () => boolean): Promise<Record<string, unknown>> {
   const prefix = kind === 'calendar' ? 'gcal' : 'gmod';
   const serviceLabel = kind === 'calendar' ? 'Google Calendar' : 'Gmail';
   if (!new RegExp(`^${prefix}_[A-Za-z0-9_-]{16,64}$`).test(proposalId)) {
     throw new Error('This confirmation is no longer valid. Ask One to prepare it again.');
   }
-  const response = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, {
+  const request: RequestInit = {
     method: 'POST',
+    ...(kind === 'calendar' && typeof AbortSignal.timeout === 'function'
+      ? { signal: AbortSignal.timeout(PRIVATE_CALENDAR_ACTION_TIMEOUT_MS) }
+      : {}),
     ...(kind === 'calendar' && (reviewContract === 1 || accountId !== undefined) ? {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ review_contract: reviewContract, account_id: accountId }),
     } : {}),
-  });
+  };
+  const path = `actions/${proposalId}/confirm`;
+  // `isCurrent` is asked by the transport in the same step that sends. False means nothing is sent.
+  const response = await (isCurrent ? ApiService.ownerPodRequest(path, request, false, undefined, undefined, isCurrent)
+    : ApiService.ownerPodRequest(path, request));
+  if (kind === 'calendar' && (response.status === 413 || response.status === 422)) {
+    const code = (await response.json().catch(() => null))?.detail?.code;
+    if (code === 'ACTION_CONFIRMATION_INVALID' || code === 'ACTION_CONFIRMATION_TOO_LARGE') {
+      throw Object.assign(new Error('Could not confirm this event.'), { beforeExecution: true });
+    }
+  }
   if (kind === 'calendar' && response.status === 409) {
     const code = (await response.json().catch(() => null))?.detail?.code;
-    if (code === 'calendar_cancelled_requires_review' || code === 'calendar_diverged_requires_review') {
-      throw Object.assign(new Error('The existing booking changed or was cancelled. Review it again.'), { reasonCode: code });
-    }
-    if (code === 'calendar_undo_out_of_date') {
-      throw Object.assign(new Error('This event changed after that, so nothing was undone.'), { reasonCode: code });
+    if (typeof code === 'string' && KNOWN_CALENDAR_409_REFUSAL_CODES.has(code)) {
+      const message = CALENDAR_WRITE_FAILURE_BY_REASON[code]
+        ?? 'Your Calendar changed after this review, so nothing was added. Ask One to prepare the meeting again.';
+      throw Object.assign(new GoogleCalendarError(message, code, 409), { calendarRefusal: true });
     }
   }
   if (!response.ok) {
@@ -429,7 +456,12 @@ export function requireCalendarReviewCancelled(status: unknown): void {
 /** Expire a rejected Calendar review on the owner's agent, so nothing can confirm it later. */
 export async function cancelPrivateCalendarAction(proposalId: string): Promise<void> {
   if (!/^gcal_[A-Za-z0-9_-]{16,64}$/.test(proposalId)) return requireCalendarReviewCancelled(null);
-  const response = await ApiService.ownerPodRequest(`actions/${proposalId}/cancel`, { method: 'POST' });
+  const response = await ApiService.ownerPodRequest(`actions/${proposalId}/cancel`, {
+    method: 'POST',
+    ...(typeof AbortSignal.timeout === 'function'
+      ? { signal: AbortSignal.timeout(PRIVATE_CALENDAR_ACTION_TIMEOUT_MS) }
+      : {}),
+  });
   const value = response.ok ? await response.json().catch(() => null) : null;
   requireCalendarReviewCancelled(value?.proposalId === proposalId ? value.status : null);
 }

@@ -69,7 +69,7 @@ function UnlockedFinanceSearch({ capture, initialRecords, onRecords, scope, quer
     if (!context?.isCurrent() || (!terms && suppliedQuery === undefined)) return;
     const { userId, vaultKey, vaultOwnerToken } = context;
     setResult(null);
-    setStatus("Searching…");
+    setStatus("Searching");
     const fundingQuery = historicalFundingTerms(terms);
     const values = await Promise.allSettled([
       PersonalKnowledgeModelService.loadDomainData({ userId, vaultKey, vaultOwnerToken, domain: "financial" }),

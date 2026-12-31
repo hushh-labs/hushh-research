@@ -1,5 +1,5 @@
 import { readBrowserFixtureModule, serveBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -622,7 +622,7 @@ for (const nested of [false, true]) {
     const beforeHeight = await overview.locator("..").evaluate(element => element.getBoundingClientRect().height);
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
     await expect(toolbar).toHaveAttribute("aria-busy", "true");
-    await expect(page.getByText("Checking Mail for receipts…")).toBeVisible();
+    await expect(page.getByText("Checking Mail for receipts")).toBeVisible();
     const search = page.getByRole("searchbox", { name: "Search receipts" });
     await search.evaluate(element => element.focus({ preventScroll: true }));
     await expect(search).toBeFocused();

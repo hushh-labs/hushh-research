@@ -9,7 +9,16 @@ from zoneinfo import ZoneInfo
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 
 RESPONSES = frozenset({"needsAction", "accepted", "declined", "tentative"})
+ANSWERABLE = ("needsAction", "tentative")
 READABLE_ROLES = frozenset({"reader", "writer", "owner", "writerWithoutPrivateAccess"})
+
+
+def can_reply(current: str | None, requested: str) -> bool:
+    """Only an unanswered invitation or a Maybe can move to a new answer."""
+    return current in ANSWERABLE and (
+        requested in ("accepted", "declined")
+        or (current == "needsAction" and requested == "tentative")
+    )
 
 
 def attendee_status(event, email, *, raw=False):

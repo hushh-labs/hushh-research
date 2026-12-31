@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { CHAT_JUMP_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { CHAT_COLUMN_CLASSNAME, CHAT_JUMP_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME } from "@/components/agent/chat-message-styles";
 import {
   LATEST_RESPONSE_CONTROLS_SELECTOR,
   TRANSCRIPT_JUMP_SLOT_PX,
@@ -101,6 +101,15 @@ describe("transcript bottom inset: one canonical reserve for dock plus pill", ()
     // height and native occlusion inherit; a :root declaration would freeze
     // them at their fallbacks.
     expect(read("app/globals.css")).not.toContain("--agent-chat-transcript-bottom-inset:");
+  });
+
+  it("ends the dock variables below the scrollport, before the message rows", () => {
+    for (const name of [
+      "agent-chat-composer-stack-height", "agent-chat-native-occlusion", "agent-chat-transcript-bottom-inset",
+    ]) {
+      expect(CHAT_COLUMN_CLASSNAME).toContain(`[--${name}:initial]`);
+      expect(CHAT_TRANSCRIPT_CLASSNAME).not.toContain(`[--${name}:initial]`);
+    }
   });
 
   it("adds the pill slot outside the native-occlusion max, so the native dock reserves it too", () => {

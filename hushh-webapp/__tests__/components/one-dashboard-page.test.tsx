@@ -9,6 +9,7 @@ import { formatLocalScheduleDateTime } from "@/lib/services/pod-scheduled-tasks"
 import { nativeLauncherAgent, nativeScheduledTaskDetail, useNativeLauncherPrefetch } from "@/components/dashboard/native-one-dashboard";
 import { validNativeWorkspace, type NativeWorkspaceProjection } from "@/lib/capacitor/native-workspace";
 import type { OneAgentMode } from "@/components/dashboard/one-agent-roster";
+import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { OneDashboardPage } from "@/components/dashboard/one-dashboard-page";
 import { ScheduledTasksPanel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
@@ -285,7 +286,7 @@ describe("OneDashboardPage", () => {
     const tile = screen.getByRole("link", { name: "Open Messages" });
     const label = tile.querySelector('[data-ui-role="trailing-value"]');
     expect(label?.previousElementSibling).toHaveTextContent(count === null ? "—" : String(count));
-    expect(label).toHaveTextContent(count === null ? "checking" : count === 1 ? "action" : "actions");
+    expect(label).toHaveTextContent(count === 1 ? "action" : "actions");
   });
 
   it("opens Finance directly in one tap after root onboarding is dismissed or skipped", () => {
@@ -320,6 +321,36 @@ describe("OneDashboardPage", () => {
     expect(
       screen.getByRole("link", { name: "Open Finance" }).getAttribute("href"),
     ).toBe(ROUTES.KAI_HOME);
+  });
+
+  it("starts each feature with its own setup on a new or reset account", () => {
+    const userId = "dashboard-fresh-user";
+    // Creating the vault already finished root setup for this account.
+    OneSetupCompletionHintService.markResolved(userId);
+    const cached = vi.spyOn(PreVaultUserStateService, "getCachedBootstrapState").mockReturnValue({
+      setupCompleted: true,
+      oneChatOnboarding: { firstChat: true },
+    } as ReturnType<typeof PreVaultUserStateService.getCachedBootstrapState>);
+    const href = (name: string) => screen.getByRole("link", { name }).getAttribute("href");
+    const page = (state: "not-started" | "in-progress" | "skipped" | "completed") => (
+      <OneDashboardPage
+        userId={userId}
+        capabilityStatusById={buildStatusMap({ finance: { state }, calendar: { state } })}
+      />
+    );
+    try {
+      const { rerender } = render(page("not-started"));
+      expect(href("Open Finance")).toBe(financeSetupFromOne);
+      expect(href("Open Calendar")).toBe("/one/setup/calendar");
+      // Connected, finished or skipped: never sent back to setup.
+      for (const state of ["in-progress", "completed", "skipped"] as const) {
+        rerender(page(state));
+        expect(href("Open Finance")).toBe(ROUTES.KAI_HOME);
+        expect(href("Open Calendar")).toBe(ROUTES.CALENDAR);
+      }
+    } finally {
+      cached.mockRestore();
+    }
   });
 
   it("does not put a setup progress tile above the roster", () => {
@@ -444,10 +475,9 @@ describe("OneDashboardPage", () => {
       screen.getByRole("link", { name: "Open Messages" }).getAttribute("href"),
     ).toBe(ROUTES.ONE_MESSAGES);
 
-    // The roster shows a concise, numeric action KPI rather than generic
-    // progress words such as Ready, Open, or Explore.
-    expect(countRosterMetrics(container, "0", "actions")).toBe(1);
-    expect(countRosterMetrics(container, "—", "checking")).toBeGreaterThan(0);
+    expect(screen.getByTestId("one-agent-tile-location")).toHaveTextContent("No data");
+    expect(countRosterMetrics(container, "0", "actions")).toBe(0);
+    expect(countRosterMetrics(container, "—", "actions")).toBeGreaterThan(0);
     expect(screen.queryByText("Ready")).toBeNull();
     expect(screen.queryByText("Explore")).toBeNull();
     // Gmail and Calendar are first-class setup capabilities; Wallet, Memory,
@@ -483,7 +513,7 @@ describe("OneDashboardPage", () => {
 
     // Completed workspace setup is represented as an operational KPI rather
     // than the generic Ready label.
-    expect(countRosterMetrics(container, "0", "actions")).toBe(5);
+    expect(countRosterMetrics(container, "0", "actions")).toBe(4);
     expect(screen.getByRole("heading", { name: "Agents (12)" })).toBeTruthy();
     expect(screen.queryByText("Finish setup")).toBeNull();
 
@@ -516,7 +546,7 @@ describe("OneDashboardPage", () => {
     render(<OneDashboardPage displayName="Kushal Trivedi" />);
     expect(screen.queryAllByText("Checking...")).toHaveLength(0);
     expect(screen.queryByText("Connect Mail")).toBeNull();
-    expect(countRosterMetrics(document.body, "—", "checking")).toBeGreaterThan(
+    expect(countRosterMetrics(document.body, "—", "actions")).toBeGreaterThan(
       0,
     );
   });

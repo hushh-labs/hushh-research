@@ -275,13 +275,13 @@ describe("network permission and journey return @feature_connected_profiles", ()
     }));
     act(() => dispatchConnectionGraphChanged(owner, { reason: "reconcile", broadcast: false }));
     expect(screen.getByText("Third before")).toBeVisible();
-    expect(screen.queryByText("Loading connections…")).toBeNull();
+    expect(screen.queryByText("Loading connections")).toBeNull();
     expect(cache.peek(allRead)).toBeUndefined();
     expect(cache.peekDiscoverySnapshot(allRead)).toBeDefined();
     await waitFor(() => expect(pending.has("3")).toBe(true));
     fireEvent.click(screen.getByRole("button", { name: "All" }));
     expect(screen.getByText("All before")).toBeVisible();
-    expect(screen.queryByText("Loading connections…")).toBeNull();
+    expect(screen.queryByText("Loading connections")).toBeNull();
     await waitFor(() => expect(pending.has("undefined")).toBe(true));
     await act(async () => pending.get("3")!.resolve({ ...page(), hasMore: false,
       items: [{ ...row("Third after"), networkDegree: 3 }],
@@ -326,7 +326,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
     state.list.mockImplementation(() => new Promise((_, reject) => { deny = reject; }));
     act(() => dispatchConnectionGraphChanged("acct_recreated_owner", { reason: "reconcile", broadcast: false }));
     expect(screen.queryByText("Person 1")).toBeNull();
-    expect(screen.getByText("Loading connections…")).toBeVisible();
+    expect(screen.getByText("Loading connections")).toBeVisible();
     await waitFor(() => expect(deny).toBeDefined());
     await act(async () => deny(new state.Error(403)));
   });
@@ -353,7 +353,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
       const ready = vi.fn();
       render(view(ready));
       expect(screen.getByRole("button", { name: "Open Person 2's profile" })).toBeVisible();
-      expect(screen.queryByText("Loading connections…")).toBeNull();
+      expect(screen.queryByText("Loading connections")).toBeNull();
       expect(screen.getByRole("list", { name: "Extended network people" })).toHaveAttribute("aria-busy", "true");
       expect(ready).not.toHaveBeenCalled();
       await waitFor(() => expect(finish[1]).toBeDefined());
@@ -375,7 +375,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
       clock.mockReturnValue(now + 240_002);
       fireEvent.click(screen.getByRole("button", { name: "Extended network" }));
       expect(screen.getByRole("button", { name: "Open Refreshed's profile" })).toBeVisible();
-      expect(screen.queryByText("Loading connections…")).toBeNull();
+      expect(screen.queryByText("Loading connections")).toBeNull();
       await waitFor(() => expect(deny).toBeDefined());
       await act(async () => deny(new state.Error(403)));
       await screen.findByRole("alert");
@@ -407,7 +407,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
       window.dispatchEvent(new Event("focus"));
     });
     await waitFor(() => expect(screen.getByRole("button", { name: "Open Person 2's profile" })).toHaveFocus());
-    expect(screen.queryByText("Loading connections…")).toBeNull();
+    expect(screen.queryByText("Loading connections")).toBeNull();
     expect(state.list).not.toHaveBeenCalled();
   });
 

@@ -67,12 +67,12 @@ export function DocumentEarningsHistory() {
             </dl>
           </details>
         ))}
-        {resource.loading ? <HelperText role="status" className="p-4">Loading transactions…</HelperText> : null}
+        {resource.loading ? <HelperText role="status" className="p-4">Loading transactions</HelperText> : null}
         {history?.transactions.length === 0 ? <HelperText className="p-4">No earnings yet.</HelperText> : null}
       </SettingsGroup>
       {resource.failed ? <div><HelperText role="alert">Couldn't load transactions.</HelperText>
         <Button data-consent-quiet-action="true" data-consent-role="compact-action" type="button" size="sm" effect="fade" variant="none" onClick={resource.retry}>Retry</Button></div> : null}
-      {history?.nextCursor ? <Button data-consent-role="compact-action" type="button" size="sm" effect="fade" variant="none" disabled={moreBusy} onClick={() => void more()}>{moreBusy ? "Loading…" : "More transactions"}</Button> : null}
+      {history?.nextCursor ? <Button data-consent-role="compact-action" type="button" size="sm" effect="fade" variant="none" disabled={moreBusy} onClick={() => void more()}>{moreBusy ? <span role="status">Loading</span> : "More transactions"}</Button> : null}
       {moreError ? <HelperText role="alert">Couldn't load more. Try again.</HelperText> : null}
       <HelperText className="profile-account-note">Stripe transfers and bank deposits update separately.</HelperText>
     </section>

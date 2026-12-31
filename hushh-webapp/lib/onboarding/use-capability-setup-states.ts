@@ -1,16 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useState, useSyncExternalStore } from "react";
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 
+import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useVault } from "@/lib/vault/vault-context";
-import { useConsentPendingSummaryCount } from "@/lib/consent/use-consent-pending-summary-count";
+import type { ConsentCenterPageSummary } from "@/lib/services/consent-center-service";
 import {
   resolveAllCapabilitySetupStates,
   type CapabilityStatus,
   type CapabilitySetupInputs,
 } from "@/lib/services/capability-setup-state-service";
 import { GmailReceiptsService } from "@/lib/services/gmail-receipts-service";
+import {
+  PRIVATE_MAIL_GRANTS_CHANGED,
+  PRIVATE_GOOGLE_CONNECTOR_CHANGED,
+  type PrivateGoogleConnectorChangedDetail,
+} from "@/lib/services/private-google-connections";
+import { subscribeCalendarConnectionChanged } from "@/lib/calendar/use-calendar-connection-status";
 import { calendarConnection } from "@/lib/calendar/calendar-account-status";
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
 import { KaiProfileService, type KaiProfileV2 } from "@/lib/services/finance-profile-service";
@@ -27,22 +35,58 @@ import { RiaService } from "@/lib/services/ria-service";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 import { isOneCapabilityEnabled } from "@/lib/onboarding/one-capabilities";
 
+// Activity disconnects effects while hidden. Keep just a revision so a grant
+// change during that gap invalidates the old indicators before the next paint.
+let grantRevision = 0;
+let watchingGrants = false;
+const grantListeners = new Set<() => void>();
+
+function grantsChanged() {
+  grantRevision++;
+  for (const listener of grantListeners) listener();
+}
+
+function subscribeGrants(listener: () => void) {
+  if (!watchingGrants) {
+    watchingGrants = true;
+    window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED, grantsChanged);
+    window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, event => {
+      const { detail } = event as CustomEvent<PrivateGoogleConnectorChangedDetail>;
+      if (detail?.connector === "calendar") grantsChanged();
+    });
+    subscribeCalendarConnectionChanged(owner => {
+      if (!owner || owner === snapshotValidatedAuthSessionOwner()?.userId) grantsChanged();
+    });
+    CacheService.getInstance().subscribeRemoval?.(matches => {
+      const owner = snapshotValidatedAuthSessionOwner()?.userId;
+      if (owner && matches(`gmail_connection_status_${owner}`)) grantsChanged();
+    });
+  }
+  grantListeners.add(listener);
+  return () => { grantListeners.delete(listener); };
+}
+
+function refreshWhenStill(refresh: () => void) {
+  let cancel: (() => void) | undefined;
+  const start = () => {
+    if (isMotionActive()) cancel = afterMotion(start);
+    else refresh();
+  };
+  start();
+  return () => cancel?.();
+}
+
+function retainExplored(previous: ReadonlySet<string>, ids: readonly string[]) {
+  return previous.size === ids.length && ids.every(id => previous.has(id))
+    ? previous : new Set(ids);
+}
+
 /**
- * useCapabilitySetupStates — the single hook that feeds the resolver from live
- * app state.
+ * Read the bootstrap mirror and consent count by default. Only callers that
+ * need exact setup indicators pay for profile, OAuth or RIA enrichment.
  *
- * TIERED ACQUISITION (deliberate, to avoid over-fetching)
- * - ALWAYS (cheap, coarse): auth, vault-unlocked flag, the pre-vault bootstrap
- *   mirror, and the live pending-consent count. This is all the `/one`
- *   dashboard needs and costs at most one already-cached bootstrap call.
- * - OPT-IN (expensive, accurate): the decrypted Kai profile and OAuth
- *   connection status (Gmail and Calendar). The `/one/setup` flow opts
- *   into these via `enrichVault` / `enrichOauth` so it can make honest
- *   skip-vs-continue decisions; the dashboard does not pay that cost.
- *
- * SECURITY: the decrypted Kai profile is held only in this hook's state
- * (memory) and passed straight into the pure resolver. It is never written to
- * the unencrypted pre-vault mirror.
+ * A decrypted Kai profile stays in hook memory only. Never copy it to the
+ * unencrypted bootstrap mirror.
  */
 export interface UseCapabilitySetupStatesOptions {
   /** Resolve real vault-backed state (decrypts the Kai profile). Default false. */
@@ -73,26 +117,30 @@ export function useCapabilitySetupStates(
 ): UseCapabilitySetupStatesResult {
   const { enrichVault = false, enrichOauth = false, enrichRia = false } = options;
 
-  const { userId } = useAuth();
+  const { userId: owner, loading, sessionVerificationRequired } = useAuth();
   const { isVaultUnlocked, getVaultKey, getVaultOwnerToken } = useVault();
-  const pendingConsents = useConsentPendingSummaryCount();
+  const userId = isVaultUnlocked ? owner : null;
+  const paused = Boolean(userId && (loading || sessionVerificationRequired));
+  // The roster owns refreshes. Keep only the last count in this keyed Dashboard session.
+  const summaryKey = userId && !paused ? CACHE_KEYS.CONSENT_CENTER_SUMMARY(userId, "one:consents") : null;
+  const [pendingConsents, setPendingConsents] = useState(() =>
+    summaryKey ? CacheService.getInstance().peek<ConsentCenterPageSummary>(summaryKey)?.data?.counts?.pending ?? 0 : 0,
+  );
+  const revision = useSyncExternalStore(subscribeGrants, () => grantRevision, () => 0);
 
-  const cachedPreVaultState = userId
-    ? PreVaultUserStateService.getCachedBootstrapState?.(userId) ?? null
-    : null;
   const [preVaultState, setPreVaultState] = useState<PreVaultUserState | null>(
-    () => cachedPreVaultState,
+    () => userId && !paused ? PreVaultUserStateService.getCachedBootstrapState?.(userId) ?? null : null,
   );
-  const [bootstrapResolved, setBootstrapResolved] = useState(
-    () => cachedPreVaultState !== null,
-  );
+  const [bootstrapResolved, setBootstrapResolved] = useState(preVaultState !== null);
   const [bootstrapOwnerId, setBootstrapOwnerId] = useState<string | null>(
-    () => (cachedPreVaultState ? userId : null),
+    () => (preVaultState ? userId : null),
   );
   const [kaiProfile, setKaiProfile] = useState<KaiProfileV2 | null>(null);
-  const [oauthConnections, setOauthConnections] = useState<
-    Partial<Record<string, boolean>>
-  >({});
+  const [oauth, setOauth] = useState<{
+    revision: number;
+    connections: Partial<Record<string, boolean>>;
+  } | null>(null);
+  const oauthConnections = oauth?.revision === revision ? oauth.connections : undefined;
   // Opted-in enrichment starts unresolved. Initializing these to `false`
   // briefly published coarse statuses as final, which made completed setup
   // tiles jump from Remaining to Complete after the first effects ran.
@@ -115,7 +163,9 @@ export function useCapabilitySetupStates(
 
   // ---- ALWAYS: coarse pre-vault mirror ------------------------------------
   useEffect(() => {
+    if (paused) return;
     if (!userId) {
+      setPendingConsents(0);
       setPreVaultState(null);
       setBootstrapResolved(false);
       setBootstrapOwnerId(null);
@@ -124,6 +174,12 @@ export function useCapabilitySetupStates(
     let cancelled = false;
     const cache = CacheService.getInstance();
     const cacheKey = CACHE_KEYS.PRE_VAULT_BOOTSTRAP(userId);
+    const readCount = () => {
+      if (!summaryKey) return;
+      const count = cache.peek<ConsentCenterPageSummary>(summaryKey)?.data?.counts?.pending;
+      if (typeof count === "number") setPendingConsents(count);
+    };
+    readCount();
     const cached =
       PreVaultUserStateService.getCachedBootstrapState?.(userId) ?? null;
     if (cached) {
@@ -135,7 +191,7 @@ export function useCapabilitySetupStates(
       setBootstrapResolved(false);
       setBootstrapOwnerId(null);
     }
-    PreVaultUserStateService.bootstrapState(userId)
+    const cancel = refreshWhenStill(() => PreVaultUserStateService.bootstrapState(userId)
       .then((state) => {
         if (!cancelled) {
           setPreVaultState(state);
@@ -155,8 +211,9 @@ export function useCapabilitySetupStates(
           setBootstrapOwnerId(userId);
           setBootstrapResolved(true);
         }
-      });
+      }));
     const unsubscribe = cache.subscribe((event) => {
+      if (event.type === "set" && event.key === summaryKey) readCount();
       if (event.type === "set" && event.key === cacheKey) {
         const next =
           PreVaultUserStateService.getCachedBootstrapState?.(userId) ?? null;
@@ -169,32 +226,35 @@ export function useCapabilitySetupStates(
     });
     return () => {
       cancelled = true;
+      cancel();
       unsubscribe();
     };
-  }, [userId]);
+  }, [paused, summaryKey, userId]);
 
   // ---- ALWAYS: explore-only tour set (local-first, cheap) -----------------
   // Local store is the source of truth; load it immediately so explore-only
   // tiles resolve correctly on first paint. Cost is a single Preferences read.
   useEffect(() => {
+    if (paused) return;
     if (!userId) {
       setExploredIds(new Set<string>());
       return;
     }
     let cancelled = false;
-    CapabilityTourService.loadExploredIds(userId)
+    const cancel = refreshWhenStill(() => CapabilityTourService.loadExploredIds(userId)
       .then((ids) => {
-        if (!cancelled) setExploredIds(new Set(ids));
+        if (!cancelled) setExploredIds(prev => retainExplored(prev, ids));
       })
       .catch(() => {
         // Read failure → treat as nothing explored (tiles stay "Explore"),
         // never crash the resolver.
-        if (!cancelled) setExploredIds(new Set<string>());
-      });
+        if (!cancelled) setExploredIds(prev => retainExplored(prev, []));
+      }));
     return () => {
+      cancel();
       cancelled = true;
     };
-  }, [userId]);
+  }, [paused, userId]);
 
   // ---- ALWAYS: fold the durable backend mirror into the explored set ------
   // Once the bootstrap mirror resolves, union any server-recorded explored ids
@@ -202,24 +262,27 @@ export function useCapabilitySetupStates(
   // device shows as "Explored" here too. Union semantics: never drop a locally
   // explored id because of a stale server snapshot.
   useEffect(() => {
+    if (paused) return;
     if (!userId) return;
     const serverIds = preVaultState?.setupCapabilityIds;
     if (!serverIds || serverIds.length === 0) return;
     let cancelled = false;
-    CapabilityTourService.mergeFromServer(userId, serverIds)
+    const cancel = refreshWhenStill(() => CapabilityTourService.mergeFromServer(userId, serverIds)
       .then((state) => {
-        if (!cancelled) setExploredIds(new Set(state.exploredIds));
+        if (!cancelled) setExploredIds(prev => retainExplored(prev, state.exploredIds));
       })
       .catch(() => {
         // Local set remains authoritative on this device.
-      });
+      }));
     return () => {
+      cancel();
       cancelled = true;
     };
-  }, [userId, preVaultState?.setupCapabilityIds]);
+  }, [paused, userId, preVaultState?.setupCapabilityIds]);
 
   // ---- OPT-IN: decrypted Kai profile (vault-backed) -----------------------
   useEffect(() => {
+    if (paused) return;
     if (!enrichVault || !userId || !isVaultUnlocked) {
       setKaiProfile(null);
       setEnrichingVault(false);
@@ -251,27 +314,29 @@ export function useCapabilitySetupStates(
     return () => {
       cancelled = true;
     };
-  }, [enrichVault, userId, isVaultUnlocked, getVaultKey, getVaultOwnerToken]);
+  }, [paused, enrichVault, userId, isVaultUnlocked, getVaultKey, getVaultOwnerToken]);
 
   // ---- OPT-IN: OAuth connection status ------------------------------------
   useEffect(() => {
+    if (paused) return;
     if (!enrichOauth || !userId) {
-      setOauthConnections({});
+      setOauth(null);
       setEnrichingOauth(false);
       return;
     }
     let cancelled = false;
-    setEnrichingOauth(true);
-    (async () => {
+    const cancel = refreshWhenStill(async () => {
       const next: Partial<Record<string, boolean>> = {};
       try {
         const idToken = await AuthService.getIdToken();
+        if (cancelled || revision !== grantRevision) return;
         if (idToken && isOneCapabilityEnabled("gmail")) {
           const gmail = await GmailReceiptsService.getStatus({ idToken, userId }).catch(
             () => null
           );
           if (gmail) next.gmail = gmail.connected === true && gmail.revoked !== true;
         }
+        if (cancelled || revision !== grantRevision) return;
         if (idToken && isOneCapabilityEnabled("calendar")) {
           const calendar = await GoogleCalendarService.status(idToken, userId).catch(
             () => null,
@@ -283,19 +348,26 @@ export function useCapabilitySetupStates(
       } catch {
         // Absent key → resolver reports `blocked` on oauth (honest, actionable).
       }
-      if (!cancelled) setOauthConnections(next);
-      if (!cancelled) setEnrichingOauth(false);
-    })();
+      if (cancelled || revision !== grantRevision) return;
+      setOauth(previous => previous?.revision === revision &&
+        previous.connections.gmail === next.gmail && previous.connections.calendar === next.calendar
+        ? previous : { revision, connections: next });
+      setEnrichingOauth(false);
+    });
     return () => {
       cancelled = true;
+      cancel();
     };
-  }, [enrichOauth, userId]);
+  }, [paused, enrichOauth, userId, revision]);
 
   // ---- WHEN UNLOCKED: location recipient-key readiness --------------------
   // Join the same post-unlock key provisioning as the global warm path. A
   // state read racing that write must not permanently report missing setup.
-  // Locked → leave undefined so the resolver keeps the honest "Unlock to view".
+  const locationResolved = useEffectEvent(() =>
+    locationReadinessOwner === userId && locationRecipientKeyReady !== undefined
+  );
   useEffect(() => {
+    if (paused) return;
     if (!userId || !isVaultUnlocked) {
       setLocationRecipientKeyReady(undefined);
       setEnrichingLocation(false);
@@ -311,8 +383,8 @@ export function useCapabilitySetupStates(
     let complete = false;
     let attempt = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    if (!locationResolved()) setLocationRecipientKeyReady(undefined);
     setLocationReadinessOwner(userId);
-    setLocationRecipientKeyReady(undefined);
     const delays = [1_000, 3_000, 10_000];
     const check = async () => {
       if (cancelled || pending || complete) return;
@@ -320,7 +392,7 @@ export function useCapabilitySetupStates(
       const vaultKey = getVaultKey();
       if (!token || !vaultKey) return;
       pending = true;
-      setEnrichingLocation(true);
+      if (!locationResolved()) setEnrichingLocation(true);
       try {
         if (shouldSkipReviewerBackgroundWritesForAutomation()) {
           const state = await OneLocationService.getState(token);
@@ -342,16 +414,17 @@ export function useCapabilitySetupStates(
       }
     };
     const resume = () => { if (document.visibilityState === "visible") void check(); };
-    void check();
+    const cancel = refreshWhenStill(check);
     window.addEventListener("online", resume);
     document.addEventListener("visibilitychange", resume);
     return () => {
       cancelled = true;
+      cancel();
       clearTimeout(retryTimer);
       window.removeEventListener("online", resume);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [userId, isVaultUnlocked, getVaultOwnerToken, getVaultKey]);
+  }, [paused, userId, isVaultUnlocked, getVaultOwnerToken, getVaultKey]);
 
   // ---- OPT-IN: RIA onboarded status ---------------------------------------
   // One lightweight, cached `getOnboardingStatus` so the RIA tile reads "Ready"
@@ -360,18 +433,19 @@ export function useCapabilitySetupStates(
   // regardless of unlock). Any failure leaves `undefined` so the resolver falls
   // back to the honest vault-gated state instead of fabricating one.
   useEffect(() => {
+    if (paused) return;
     if (!enrichRia || !userId) {
       setRiaOnboarded(undefined);
       setEnrichingRia(false);
       return;
     }
     let cancelled = false;
-    setEnrichingRia(true);
-    (async () => {
+    const cancel = refreshWhenStill(async () => {
       try {
         const idToken = await AuthService.getIdToken();
+        if (cancelled) return;
         if (!idToken) {
-          if (!cancelled) setRiaOnboarded(undefined);
+          setRiaOnboarded(undefined);
           return;
         }
         const status = await RiaService.getOnboardingStatus(idToken, {
@@ -385,16 +459,17 @@ export function useCapabilitySetupStates(
       } finally {
         if (!cancelled) setEnrichingRia(false);
       }
-    })();
+    });
     return () => {
       cancelled = true;
+      cancel();
     };
-  }, [enrichRia, userId]);
+  }, [paused, enrichRia, userId]);
 
   const markExplored = useCallback(
     async (capabilityId: string) => {
       const id = capabilityId.trim();
-      if (!userId || id.length === 0) return;
+      if (paused || !userId || id.length === 0) return;
       // Optimistic: flip the in-memory status immediately so the tile reads
       // "Explored" without waiting on storage.
       setExploredIds((prev) => {
@@ -414,29 +489,31 @@ export function useCapabilitySetupStates(
         // swallow — local copy already recorded the exploration.
       });
     },
-    [userId]
+    [paused, userId]
   );
 
   const inputs = useMemo<CapabilitySetupInputs>(
-    () => ({
+    () => !userId ? {
+      isAuthenticated: Boolean(owner),
+      isVaultUnlocked: false,
+      preVaultState: null,
+      pendingConsents: 0,
+    } : ({
       isAuthenticated: Boolean(userId),
       isVaultUnlocked,
-      preVaultState: preVaultState ?? cachedPreVaultState,
+      preVaultState,
       kaiProfile,
-      // A cold consent summary is unknown, not zero. The setup-state resolver
-      // intentionally accepts only a number, so retain its conservative
-      // no-attention fallback until the shared summary resolves.
-      pendingConsents: pendingConsents ?? 0,
+      pendingConsents,
       oauthConnections,
       exploredCapabilityIds: exploredIds,
       locationRecipientKeyReady: locationReadinessOwner === userId ? locationRecipientKeyReady : undefined,
       riaOnboarded,
     }),
     [
+      owner,
       userId,
       isVaultUnlocked,
       preVaultState,
-      cachedPreVaultState,
       kaiProfile,
       pendingConsents,
       oauthConnections,
@@ -458,10 +535,7 @@ export function useCapabilitySetupStates(
   return {
     statuses,
     byId,
-    isLoading:
-      Boolean(userId) &&
-      (bootstrapOwnerId !== userId ||
-        (!bootstrapResolved && !cachedPreVaultState)),
+    isLoading: Boolean(userId) && (bootstrapOwnerId !== userId || !bootstrapResolved),
     isEnriching:
       enrichingVault || enrichingOauth || enrichingRia || enrichingLocation,
     markExplored,

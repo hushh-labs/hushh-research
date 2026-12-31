@@ -248,11 +248,11 @@ export function registerHoldingEntryChecks(mount: (page: Page, width?: number) =
       expect(await holding.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     });
 
-    test("Import review shows four columns and opens the selected holding at " + width + "px", async ({ page }) => {
+    test("Import review shows five columns and opens the selected holding at " + width + "px", async ({ page }) => {
       await mount(page, width);
       const review = page.getByTestId("import-holdings-review-fixture");
       const table = review.getByRole("table");
-      await expect(table.locator("thead th")).toHaveText(["Holdings", "Share Price", "Market Value", "Gain / Loss"]);
+      await expect(table.locator("thead th")).toHaveText(["Holdings", "Share Price", "Market Value", "Gain / Loss", "Actions"]);
       const row = table.getByRole("row").filter({ hasText: "VTI" });
       await expect(row.getByRole("cell").nth(1)).toContainText("36 shares");
       const trigger = row.getByRole("button", { name: "Manage entries for VTI" });
@@ -370,7 +370,7 @@ export function registerStockQuoteRecoveryChecks(mount: (page: Page, width?: num
       }, theme);
       expect(await page.evaluate(() => document.body.dataset.quoteReads)).toBeUndefined();
       const stocks = page.getByTestId("market-iphone-fixture");
-      await stocks.getByRole("searchbox", { name: "Search stocks" }).fill("Berkshire");
+      await stocks.getByRole("searchbox", { name: "Search US stocks" }).fill("Berkshire");
       await stocks.getByTestId("market-pick-row").click();
       const detail = page.getByRole("dialog", { name: "Berkshire Hathaway Inc. Class B", exact: true });
       const quote = detail.getByRole("region", { name: "Stock quote", exact: true });
@@ -424,7 +424,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       expect(await portfolio.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       await page.screenshot({ path: test.info().outputPath(`portfolio-${width}-${theme}.png`) });
       const stocks = page.getByTestId("market-iphone-fixture");
-      const search = stocks.getByRole("searchbox", { name: "Search stocks" });
+      const search = stocks.getByRole("searchbox", { name: "Search US stocks" });
       await search.fill("Berkshire");
       await expect(stocks.getByTestId("market-pick-row")).toHaveCount(1);
       const row = stocks.getByTestId("market-pick-row").first();

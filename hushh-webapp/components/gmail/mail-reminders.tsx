@@ -103,7 +103,7 @@ function ReminderLine({ row, now, onRemind, onCalendar, onDismiss, onOpen }: { r
             ) : null}
             {set ? <p>Reminder set for {set}</p> : null}
             {!when && !row.manual ? <p data-testid="reminder-suggested-time">Suggested reminder {whenLabel(row.effectiveAt, now)}</p> : null}
-            <MailOriginTag origin={row.origin} wrap />
+            <MailOriginTag origin={row.origin} />
             <div className={rowStyles.actions}>
               {row.source ? (
                 <button type="button" className={briefStyles.link} onClick={onOpen} data-testid="reminder-view-email">View conversation</button>

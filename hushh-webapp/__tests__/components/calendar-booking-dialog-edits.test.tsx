@@ -160,7 +160,7 @@ describe("cancelling", () => {
 
   it.each([["", "No reason given"], ["Sick today", "Sick today"]])("offers one optional reason when nobody asked yet (%s)", async (typed, sent) => {
     show(cancel);
-    expect(screen.getByText("Google tells any guests it is cancelled. Your reason is not sent to them unless you email them.")).toBeInTheDocument();
+    expect(screen.getByText("Google will email any guests. They won't see your reason.")).toBeInTheDocument();
     if (typed) fireEvent.change(screen.getByRole("textbox", { name: "Reason (optional)" }), { target: { value: typed } });
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
     await waitFor(() => expect(state.review).toHaveBeenCalledWith(expect.objectContaining({ cancelReason: sent })));

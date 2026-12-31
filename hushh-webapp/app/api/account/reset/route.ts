@@ -1,51 +1,53 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getPythonApiUrl } from "@/app/api/_utils/backend";
 
+import { NextRequest } from "next/server";
+import { getPythonApiUrl } from "@/app/api/_utils/backend";
+import { createUpstreamHeaders, resolveRequestId, withRequestIdJson } from "@/app/api/_utils/request-id";
+
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function POST(request: NextRequest) {
+  const requestId = resolveRequestId(request);
   try {
-    const authHeader = request.headers.get("authorization") || request.headers.get("Authorization");
-
+    const authHeader = request.headers.get("authorization");
     if (!authHeader) {
-      return NextResponse.json(
-        { error: "Missing Authorization header" },
-        { status: 401 }
-      );
+      return withRequestIdJson(requestId, { error: "Missing Authorization header" }, { status: 401 });
     }
-
-    const backendUrl = `${getPythonApiUrl(request)}/api/account/reset`;
-    console.log(`[API] Proxying account reset to: ${backendUrl}`);
-
-    const response = await fetch(backendUrl, {
+    // Forwarded as sent: the backend refuses a reset without its confirmation.
+    const requestBody = await request.text();
+    const response = await fetch(`${getPythonApiUrl(request)}/api/account/reset`, {
       method: "POST",
-      headers: {
+      headers: createUpstreamHeaders(requestId, {
         "Content-Type": "application/json",
         Authorization: authHeader,
-      },
+      }),
+      body: requestBody || undefined,
     });
-
-    const responseText = await response.text();
-    console.log(`[API] Backend response status: ${response.status}`);
-
     if (!response.ok) {
-      console.error("[API] Backend error:", responseText);
-      return NextResponse.json(
-        { error: responseText || "Failed to reset account" },
-        { status: response.status }
-      );
+      console.warn("[API] Account reset refused", { requestId, status: response.status });
     }
-
-    try {
-      const data = JSON.parse(responseText);
-      return NextResponse.json(data);
-    } catch {
-      return NextResponse.json({ success: true, raw: responseText });
-    }
+    // The error object stays an object, so the app can act on its code.
+    const payload = parseJsonObject(await response.text()) ?? {
+      error: "Failed to reset account",
+    };
+    return withRequestIdJson(requestId, payload, {
+      status: response.status,
+      headers: { "Cache-Control": "private, no-store" },
+    });
   } catch (error) {
-    console.error("[API] Reset account proxy error:", error);
-    return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 }
-    );
+    console.error("[API] Reset account proxy error", {
+      requestId,
+      errorType: error instanceof Error ? error.name : "unknown",
+    });
+    return withRequestIdJson(requestId, { error: "Internal server error" }, { status: 500 });
   }
 }

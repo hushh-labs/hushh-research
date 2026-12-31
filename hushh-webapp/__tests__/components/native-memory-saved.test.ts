@@ -34,9 +34,9 @@ describe("native Memory Saved projection", () => {
     const category = rows.find(row => row.label === "Financial")!;
     await result.actions.get(category.id)?.(choice);
     expect(model.setSelectedDomainKey).toHaveBeenCalledWith("financial");
-    expect(rows.some(row => row.label === "Opening Memory…")).toBe(false);
+    expect(rows.some(row => /^Opening Memory…?$/.test(row.label))).toBe(false);
     model.categories = [];
-    expect(project().sections.flatMap(section => section.rows).some(row => row.label === "Opening Memory…")).toBe(true);
+    expect(project().sections.flatMap(section => section.rows).some(row => row.label === "Opening Memory")).toBe(true);
   });
 
   it("organizes Wiki and Core files cleanly and navigates directly into /one/files", async () => {

@@ -1,7 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Pencil, ShieldCheck } from "@/components/icons";
+import { Pencil, ShieldCheck } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { RiaChip } from "@/components/ria/ui/ria-primitives";
 
@@ -164,24 +163,6 @@ function ChipRow({ label, items }: { label: string; items: string[] }) {
 }
 
 function BioReviewRow({ bio }: { bio: string }) {
-  const [open, setOpen] = useState(false);
-  const [truncated, setTruncated] = useState(false);
-  const paragraphRef = useRef<HTMLParagraphElement | null>(null);
-  const hasValue = Boolean(bio?.trim());
-
-  // The clamp is CSS-only, so whether it actually cut anything off has to be
-  // measured, not assumed -- a short bio never overflows 3 lines, and a
-  // control with nothing to expand is worse than no control at all.
-  useLayoutEffect(() => {
-    if (!hasValue) {
-      setTruncated(false);
-      return;
-    }
-    const node = paragraphRef.current;
-    if (!node) return;
-    setTruncated(node.scrollHeight > node.clientHeight + 1);
-  }, [bio, hasValue]);
-
   return (
     <div
       className={cn(
@@ -200,14 +181,8 @@ function BioReviewRow({ bio }: { bio: string }) {
         className="flex min-w-0 flex-col items-start"
         data-slot="review-value"
       >
-        {hasValue ? (
-          <p
-            ref={paragraphRef}
-            className={cn(
-              "whitespace-normal break-words text-left text-[14px] leading-[1.5] text-[color:var(--ria-ink)] [overflow-wrap:anywhere]",
-              !open && "line-clamp-3",
-            )}
-          >
+        {bio?.trim() ? (
+          <p className="break-words text-left text-[14px] leading-[1.5] text-[color:var(--ria-ink)]">
             {bio}
           </p>
         ) : (
@@ -215,26 +190,6 @@ function BioReviewRow({ bio }: { bio: string }) {
             Not provided
           </span>
         )}
-        {hasValue && truncated ? (
-          <button
-            type="button"
-            onClick={() => setOpen((o) => !o)}
-            className="mt-[7px] flex items-center justify-center"
-            aria-label={open ? "Collapse bio" : "Expand bio"}
-          >
-            {open ? (
-              <ChevronUp
-                className="h-[18px] w-[18px] text-[color:var(--ria-gold)]"
-                strokeWidth={2}
-              />
-            ) : (
-              <ChevronDown
-                className="h-[18px] w-[18px] text-[color:var(--ria-gold)]"
-                strokeWidth={2}
-              />
-            )}
-          </button>
-        ) : null}
       </div>
     </div>
   );

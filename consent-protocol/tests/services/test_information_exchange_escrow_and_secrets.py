@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -34,13 +34,15 @@ class _FakeConn:
         self.envelopes: dict[str, dict[str, Any]] = {}
         self.shares: dict[str, dict[str, Any]] = {}
         self.audit: list[dict[str, Any]] = []
+        # Accepted, unblocked connections as unordered pairs.
+        self.connections: set[frozenset[str]] = {frozenset({"manish", "chris"})}
 
     def transaction(self) -> _FakeTx:
         return _FakeTx()
 
-    async def execute(self, sql: str, *args: Any) -> str:
+    async def execute(self, sql: str, *args: Any, timeout: float | None = None) -> str:
         norm = " ".join(sql.split())
-        if norm.startswith("SELECT pg_advisory_xact_lock"):
+        if "pg_advisory_xact_lock(" in norm:
             return "OK"
         if norm.startswith("INSERT INTO information_exchange_secret_share_audit"):
             self.audit.append(
@@ -111,6 +113,8 @@ class _FakeConn:
             row["wrapped_key_b64"] = ""
             row["artifacts_json"] = "[]"
             return dict(row)
+        if norm.startswith("SELECT id FROM connections WHERE status = 'active'"):
+            return {"id": "conn_1"} if frozenset({args[0], args[1]}) in self.connections else None
         if norm.startswith("INSERT INTO information_exchange_secret_shares"):
             row = {
                 "share_id": args[0],
@@ -224,6 +228,7 @@ async def test_allow_retry_preserves_original_expiry_and_every_sealed_term(monke
     service = EnvelopeEscrowService()
     now = datetime.now(UTC)
     monkeypatch.setattr(envelope_escrow, "_now", lambda: now)
+    conn.connections.add(frozenset({"owner", "recipient"}))
     payload = EnvelopeAllowRequest(
         request_id="test_request",
         recipient_user_id="recipient",
@@ -263,6 +268,19 @@ async def test_allow_retry_preserves_original_expiry_and_every_sealed_term(monke
     expired = await seal()
     assert expired["status"] == "expired"
     assert expired["expires_at"] == first["expires_at"]
+
+    # Unconnected recipient is refused before inserting an envelope.
+    with pytest.raises(ExchangeError) as unconnected:
+        await service.allow_and_seal(
+            owner_user_id="owner",
+            conn=conn,
+            payload=payload.model_copy(
+                update={"request_id": "test_request_stranger", "recipient_user_id": "stranger"}
+            ),
+        )
+    assert unconnected.value.code == "envelope_connection_required"
+    assert unconnected.value.status == 403
+    assert len(conn.envelopes) == 1
 
 
 @pytest.mark.asyncio
@@ -375,6 +393,12 @@ async def test_secret_share_authority_fragment_link_hash_chain_and_cascade_wipe(
         max_views=2,
         label_hint="Schwab API key",
     )
+    with pytest.raises(ExchangeError, match="fragment_link_recipient_refused"):
+        await authority.create_share(
+            owner_user_id="manish",
+            payload=link_req.model_copy(update={"recipient_user_id": "viewer"}),
+            conn=conn,
+        )
     created = await authority.create_share(owner_user_id="manish", payload=link_req, conn=conn)
     share_id = created["share_id"]
     assert created["scope"] == f"attr.secrets.items.{item_identifier}"
@@ -389,6 +413,8 @@ async def test_secret_share_authority_fragment_link_hash_chain_and_cascade_wipe(
         share_id=share_id, actor_user_id="chris", action="copied", conn=conn
     )
     assert "ciphertext_b64" not in copied
+    assert rev1["audit_entry"]["actor_user_id"] == "fragment_link_recipient"
+    assert copied["audit_entry"]["actor_user_id"] == "fragment_link_recipient"
 
     verify_ok = await authority.verify_audit_chain(
         share_id=share_id, owner_user_id="manish", conn=conn
@@ -493,6 +519,131 @@ async def test_secret_share_authority_supports_search_console_cs_id_and_unauth_f
         )
     assert wrong_exc.value.status == 403
     assert wrong_exc.value.code == "secret_share_recipient_refused"
+
+
+def _named_login_share(**overrides: Any) -> SecretShareCreateRequest:
+    import base64
+
+    fields: dict[str, Any] = {
+        "share_id": "secsh_" + "c" * 24,
+        "secret_id": "sec_" + "d" * 16,
+        "share_mode": "named_connection",
+        "recipient_user_id": "chris",
+        "recipient_key_id": "rk_chris_1",
+        "recipient_key_fingerprint": "f" * 64,
+        "wrapped_key_b64": base64.b64encode(b"fixture-wrapped-secret-key").decode(),
+        "ciphertext_b64": "ZW5jcnlwdGVkX3NlY3JldF9wYXlsb2Fk",
+        "iv_b64": "MTIzNDU2Nzg5MDEy",
+        "aad_b64": "c2VjX2FhZA==",
+        "ciphertext_sha256": "e" * 64,
+        "max_views": 1,
+        "expires_in_minutes": 10,
+        "label_hint": "netflix.com",
+    }
+    fields.update(overrides)
+    return SecretShareCreateRequest(**fields)
+
+
+@pytest.mark.asyncio
+async def test_login_share_to_a_connection_lasts_minutes_and_opens_once():
+    conn = _FakeConn()
+    authority = SecretShareAuthority(hmac_key=b"test-secret-audit-hmac-key-2026")
+    before = datetime.now(UTC)
+    created = await authority.create_share(
+        owner_user_id="manish", payload=_named_login_share(), conn=conn
+    )
+    expires_at = datetime.fromisoformat(created["expires_at"])
+    assert timedelta(minutes=9) < expires_at - before <= timedelta(minutes=10, seconds=5)
+    assert created["max_views"] == 1
+
+    opened = await authority.access_share(
+        share_id=created["share_id"], actor_user_id="chris", action="revealed", conn=conn
+    )
+    assert opened["wrapped_key_b64"] and opened["ciphertext_b64"]
+    with pytest.raises(ExchangeError) as again:
+        await authority.access_share(
+            share_id=created["share_id"], actor_user_id="chris", action="revealed", conn=conn
+        )
+    assert again.value.code == "secret_share_view_limit_reached"
+
+    conn.shares[created["share_id"]]["view_count"] = 0
+    conn.shares[created["share_id"]]["expires_at"] = datetime.now(UTC) - timedelta(seconds=1)
+    with pytest.raises(ExchangeError) as late:
+        await authority.access_share(
+            share_id=created["share_id"], actor_user_id="chris", action="revealed", conn=conn
+        )
+    assert late.value.code == "secret_share_expired"
+
+
+@pytest.mark.asyncio
+async def test_login_share_goes_only_to_an_active_connection():
+    conn = _FakeConn()
+    authority = SecretShareAuthority(hmac_key=b"test-secret-audit-hmac-key-2026")
+    with pytest.raises(ExchangeError) as refused:
+        await authority.create_share(
+            owner_user_id="manish",
+            payload=_named_login_share(recipient_user_id="stranger"),
+            conn=conn,
+        )
+    assert refused.value.status == 403
+    assert refused.value.code == "secret_share_connection_required"
+    assert conn.shares == {}
+
+
+def test_login_share_timer_bounds():
+    from pydantic import ValidationError
+
+    assert _named_login_share(expires_in_minutes=5).expires_in_minutes == 5
+    for bad in (0, 4, 525_601):
+        with pytest.raises(ValidationError):
+            _named_login_share(expires_in_minutes=bad)
+    # Older clients that send hours only keep working.
+    assert _named_login_share(expires_in_minutes=None).expires_in_hours == 24
+
+
+@pytest.mark.asyncio
+async def test_received_list_shows_only_named_shares_sent_to_me():
+    from hushh_mcp.services.information_exchange.read_queries import (
+        InformationExchangeReadQueries,
+    )
+
+    now = datetime.now(UTC)
+    rows: list[dict[str, Any]] = [
+        {
+            "share_id": "secsh_" + "1" * 24,
+            "secret_id": "sec_" + "d" * 16,
+            "owner_user_id": "manish",
+            "share_mode": "named_connection",
+            "recipient_user_id": "chris",
+            "status": "active",
+            "ciphertext_sha256": "e" * 64,
+            "ciphertext_b64": "should-never-leave",
+            "wrapped_key_b64": "should-never-leave",
+            "label_hint": "netflix.com",
+            "view_count": 0,
+            "max_views": 1,
+            "created_at": now,
+            "expires_at": now + timedelta(minutes=10),
+        }
+    ]
+    seen: dict[str, Any] = {}
+
+    class _ReadConn:
+        async def fetchval(self, sql: str, *args: Any) -> bool:
+            return True
+
+        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            seen["sql"] = " ".join(sql.split())
+            seen["args"] = args
+            return rows
+
+    reads = InformationExchangeReadQueries()
+    result = await reads.list_received_secret_shares(recipient_user_id="chris", conn=_ReadConn())
+    assert "WHERE recipient_user_id = $1 AND share_mode = 'named_connection'" in seen["sql"]
+    assert seen["args"][0] == "chris"
+    [share] = result["shares"]
+    assert share["views_left"] == 1 and share["status"] == "active"
+    assert "ciphertext_b64" not in share and "wrapped_key_b64" not in share
 
 
 def test_provider_funding_settlement_wires_information_exchange_escrow_release():

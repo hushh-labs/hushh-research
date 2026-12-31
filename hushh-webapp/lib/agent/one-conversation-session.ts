@@ -312,6 +312,9 @@ export function useOneComposerDraft(
       return;
     }
     setLocal(emptyComposerDraft("embedded"));
+  }, [canonical, unlockedOwnerId]);
+  useLayoutEffect(() => {
+    if (!canonical) return;
     const session = useOneConversationSession.getState();
     if (unlockedOwnerId) session.ensureComposerDraft(unlockedOwnerId, conversationId);
     else session.clearComposerDraft();

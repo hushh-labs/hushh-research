@@ -1,17 +1,7 @@
-/**
- * The state the One identity pill's border carries in the chat header.
- *
- * The border is the only status mark beside the agent's name: a warm trail
- * while a confirmed start runs, a still green edge once the agent answers, and
- * a still error edge when the agent cannot be reached or its setup failed. The
- * subtitle under the name always says the same thing in words, so the state is
- * never carried by colour alone.
- *
- * Every input is an observation the workspace already holds. Nothing here
- * starts a timer or guesses: an error is shown only when the wake route said
- * the agent is gone, or the deployment itself reported a failed setup, and it
- * clears as soon as a fresh observation replaces that verdict.
- */
+import { use, useSyncExternalStore } from "react";
+import { StepLoadingContext } from "@/lib/progress/step-progress-context";
+import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
+import { isRefreshing, subscribeRefreshing } from "@/lib/progress/refresh-activity";
 
 export type AgentEdgeState = "starting" | "online" | "error";
 
@@ -41,6 +31,7 @@ export function resolveAgentFault(input: {
   return null;
 }
 
+/** Connection verdict. A streaming pod is online even while the rim shows work. */
 export function resolveAgentEdgeState(input: {
   /** Puppy One has its own surface and never draws this edge. */
   isPuppySurface: boolean;
@@ -66,4 +57,56 @@ export function resolveAgentEdgeState(input: {
   if (input.isStreaming) return "online";
   if (input.livePresence === "unknown") return "starting";
   return input.isBusy ? null : "online";
+}
+
+/** Shell screens whose title has no pill behind it. This is a look, not a refresh sign. */
+export function hasPlainTopTitle(pathname: string): boolean {
+  return pathname === ROUTES.ONE_HOME || pathname === ROUTES.CONNECT || pathname === ROUTES.ONE_FEED;
+}
+
+/** Only Chat shows a refresh on its header. Every other screen uses the line at the top. */
+export function hasHeaderRim(pathname: string | null): boolean {
+  const path = normalizeStaticExportPathname(pathname ?? "");
+  return path === ROUTES.HOME || path === ROUTES.AGENT;
+}
+
+const inactive = () => false;
+const noSubscription = () => () => {};
+const hidden = () => document.hidden;
+function subscribeVisibility(change: () => void) {
+  document.addEventListener("visibilitychange", change);
+  return () => document.removeEventListener("visibilitychange", change);
+}
+
+export function useAgentRimState({
+  active = false,
+  fault = false,
+  enabled = true,
+  includeRefresh = false,
+  connection,
+}: {
+  active?: boolean;
+  fault?: boolean;
+  enabled?: boolean;
+  includeRefresh?: boolean;
+  connection?: AgentEdgeState | null;
+}): AgentEdgeState | "settled" | null {
+  const watchRefresh = enabled && includeRefresh;
+  const refreshing = useSyncExternalStore(
+    watchRefresh ? subscribeRefreshing : noSubscription,
+    watchRefresh ? isRefreshing : inactive,
+    inactive,
+  );
+  const taskActive = watchRefresh && use(StepLoadingContext);
+  const working = enabled && (active || refreshing || taskActive || connection === "starting");
+  const paused = useSyncExternalStore(
+    working ? subscribeVisibility : noSubscription,
+    working ? hidden : inactive,
+    inactive,
+  );
+  if (!enabled || paused) return null;
+  if (fault || connection === "error") return "error";
+  if (working) return "starting";
+  // The settled edge fades via CSS. Reopened rows start transparent without a timer.
+  return connection ?? "settled";
 }

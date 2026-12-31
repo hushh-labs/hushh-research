@@ -93,7 +93,7 @@ export function useNativeVoiceProfile({ enabled, userId, vaultOwnerToken, getIdT
   } else if (owner && vaultOwnerToken) {
     action("voice-location-retry", location.reload);
     sections.push({ id: "voice-location", title: "Location", rows: [{ id: "voice-location-retry",
-      label: location.status === "loading" ? "Loading defaults…" : "Couldn’t load defaults", trailing: location.status === "loading" ? undefined : "Try again",
+      label: location.status === "loading" ? "Loading defaults" : "Couldn’t load defaults", trailing: location.status === "loading" ? undefined : "Try again",
       enabled: location.status === "unavailable", pending: location.status === "loading" }] });
   }
   if (connect.shareScopes !== null) {
@@ -102,7 +102,7 @@ export function useNativeVoiceProfile({ enabled, userId, vaultOwnerToken, getIdT
   } else if (owner && getIdToken) {
     action("voice-connect-retry", connect.reload);
     sections.push({ id: "voice-connect", title: "Connect", rows: [{ id: "voice-connect-retry",
-      label: connect.status === "loading" ? "Loading defaults…" : "Couldn’t load defaults", trailing: connect.status === "loading" ? undefined : "Try again",
+      label: connect.status === "loading" ? "Loading defaults" : "Couldn’t load defaults", trailing: connect.status === "loading" ? undefined : "Try again",
       enabled: connect.status === "unavailable", pending: connect.status === "loading" }] });
   }
   sections.push({ id: "voice-domains", title: "What voice can control", rows: VOICE_ENGINE_DOMAINS.map(domain => domain.enforced

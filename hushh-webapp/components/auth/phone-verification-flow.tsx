@@ -984,6 +984,7 @@ export function usePhoneVerificationFlow({
     reviewTransfer: () => { if (current() && visit.entryRevision === entryRevision && conflict === "choices" && transferEligible && !busy && !phoneFlowInFlightRef.current) { advanceEntryRevision(); setConflict("review"); setOperationError(null); } },
     countries: PHONE_COUNTRY_OPTIONS,
     selectedCountry, selectedCountryOption, selectedCountryDisplayLabel, countryQuery, countryInputValue, countryComboboxOpen,
+    openCountryOnFocus: pathname === ROUTES.PHONE_MANDATE,
     filteredCountryOptions, localPhoneNumber, mobileNumberLengthRange, suppressNextCountryFocusOpenRef,
     setCountryComboboxOpen, setCountryQuery, handleCountrySelection, handlePhoneNumberChange, handlePhoneNumberPaste,
     handleStartVerification, handleContinueExisting, handleConfirmVerification, submitVerificationCode,
@@ -1013,6 +1014,11 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
     filteredCountryOptions, localPhoneNumber, mobileNumberLengthRange, suppressNextCountryFocusOpenRef,
     setCountryComboboxOpen, setCountryQuery, handleCountrySelection, handlePhoneNumberChange, handlePhoneNumberPaste,
     handleStartVerification, handleContinueExisting, returnToPhoneNumber, handleSubmit, changeCode } = model;
+  const openCountryPicker = () => {
+    if (countryComboboxOpen) return;
+    setCountryQuery("");
+    setCountryComboboxOpen(true);
+  };
   if (model.conflict) return <PhoneConflictRecovery {...model} conflict={model.conflict}
     className={className} style={style} submissionBlocked={submissionBlocked} />;
   const justVerified = model.justVerified || Boolean(verifiedHandoff);
@@ -1026,7 +1032,7 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
             <p role={retry ? "alert" : "status"} className={cn(kaiAppHelperClassName, "mt-2 text-muted-foreground")}>
               {retry
                 ? operationError ?? CONTINUATION_ERROR
-                : codePresentation === "onboarding" ? "Continuing to One..." : "Continuing..."}
+                : codePresentation === "onboarding" ? "Continuing to One" : "Continuing"}
             </p>
           </>
         ) : (
@@ -1104,15 +1110,9 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
               ) : (
               <Combobox
                 open={countryComboboxOpen}
-                onOpenChange={(open) => {
+                onOpenChange={(open, details) => {
+                  if (open && details.reason !== "input-change") setCountryQuery("");
                   setCountryComboboxOpen(open);
-                  // Base UI owns keyboard/input events at the root. Reset the
-                  // query only while opening so the selected country restores
-                  // after a close, rather than competing with the nested
-                  // input's own value on mobile WebViews.
-                  if (open) {
-                    setCountryQuery("");
-                  }
                 }}
                 value={selectedCountry}
                 onValueChange={handleCountrySelection}
@@ -1149,15 +1149,22 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
                       suppressNextCountryFocusOpenRef.current = false;
                       return;
                     }
-                    setCountryComboboxOpen(true);
-                    setCountryQuery("");
+                    if (model.openCountryOnFocus) openCountryPicker();
                     event.currentTarget.select();
+                  }}
+                  onMouseDown={(event) => event.preventBaseUIHandler()}
+                  onClick={openCountryPicker}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !countryComboboxOpen) {
+                      event.preventDefault();
+                      openCountryPicker();
+                    }
                   }}
                   className={cn(
                     FLOW_CONTROL_SHELL_CLASS_NAME,
                     "relative w-full",
                     !countryComboboxOpen &&
-                      "[&_input]:min-w-0 [&_input]:truncate [&_input]:whitespace-nowrap [&_input]:!text-transparent [&_input]:!caret-transparent",
+                      "[&_input]:min-w-0 [&_input]:whitespace-nowrap [&_input]:!text-transparent [&_input]:!caret-transparent",
                   )}
                   autoComplete="off"
                   autoCorrect="off"
@@ -1175,7 +1182,7 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
                           DEFAULT_PHONE_COUNTRY_OPTION.value
                         }
                       />
-                      <span className="min-w-0 truncate">
+                      <span className="min-w-0 break-words">
                         {selectedCountryDisplayLabel}
                       </span>
                     </span>
@@ -1196,7 +1203,7 @@ export function PhoneVerificationForm({ model, verifiedHandoff, className, style
                             onClick={() => handleCountrySelection(item.value)}
                           >
                             <div className="flex w-full items-center justify-between gap-3">
-                              <span className="truncate">{item.label}</span>
+                              <span className="break-words">{item.label}</span>
                               <span className="shrink-0 text-current">
                                 {item.dialCode}
                               </span>

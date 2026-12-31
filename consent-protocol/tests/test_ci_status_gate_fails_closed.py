@@ -491,7 +491,7 @@ def test_changed_dependency_review_compares_all_pages_without_blocking_existing_
     assert "needs['preflight-checks'].outputs.dependencies != 'false' ||" in step["if"]
     assert "github.event.pull_request.changed_files || 3000) >= 3000" in step["if"]
     assert step["env"]["DEPENDENCY_BASE"] == (
-        "${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}"
+        "${{ needs['preflight-checks'].outputs.queue_base || github.event.pull_request.base.sha }}"
     )
     assert step["env"]["DEPENDENCY_HEAD"] == "${{ github.sha }}"
     gh = tmp_path / "gh"
@@ -839,7 +839,16 @@ def test_operator_preflight_binds_gate_to_current_canonical_attempt(monkeypatch,
             }
         path = args[1]
         if path.endswith("/protection"):
-            return {"required_status_checks": {"contexts": ["CI Status Gate"]}}
+            return {"required_status_checks": {"contexts": [], "checks": []}}
+        if "/rules/branches/" in path:
+            # The emergency override keeps this check in a ruleset only.
+            return [
+                {"type": "merge_queue", "parameters": {}},
+                {
+                    "type": "required_status_checks",
+                    "parameters": {"required_status_checks": [{"context": "CI Status Gate"}]},
+                },
+            ]
         if path == prefix:
             return source["repository"]
         if path.endswith("/workflows/ci.yml"):

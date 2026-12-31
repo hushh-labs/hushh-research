@@ -37,7 +37,7 @@ describe("@feature_drive_packets @trace_loop public summaries and private reques
     view.unmount();
     view = render(<FinancialPacketSummaries {...props} />);
     expect(screen.getByRole("button", { name: /Jul–Aug 2026/ })).toBeInTheDocument();
-    expect(screen.queryByText("Loading financial documents…")).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading financial documents")).not.toBeInTheDocument();
     await act(async () => {});
     expect(state.list).toHaveBeenCalledTimes(1);
     view.unmount();

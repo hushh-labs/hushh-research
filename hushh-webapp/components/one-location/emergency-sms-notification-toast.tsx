@@ -1,6 +1,7 @@
 "use client";
 
-import { ChevronRight, MapPin, Siren } from "@/components/icons";
+import { ChevronRight, MapPin } from "@/components/icons";
+import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 
 import { Icon } from "@hushh/morphy/ui";
 
@@ -31,17 +32,12 @@ export function EmergencySmsNotificationToast({
       role="alert"
       aria-live="assertive"
       data-one-location-emergency-sms-alert
-      className="flex w-full flex-col gap-3 text-left text-white"
+      className="flex w-full flex-col gap-3 text-left text-white break-words"
     >
       <div className="flex items-start gap-3">
-        <span className="relative mt-0.5 grid size-10 shrink-0 place-items-center rounded-full bg-white/15 ring-1 ring-inset ring-white/30">
+        <span className="relative mt-0.5 grid size-10 shrink-0 place-items-center rounded-full bg-[color:var(--app-destructive)] ring-2 ring-inset ring-white/80">
           <span className="absolute inset-0 animate-ping rounded-full bg-white/25 motion-reduce:animate-none" />
-          <Icon
-            icon={Siren}
-            size="md"
-            className="relative text-white"
-            aria-hidden="true"
-          />
+          <SmsTextIcon bare className="relative text-[11px] text-white" />
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-white">
@@ -50,15 +46,12 @@ export function EmergencySmsNotificationToast({
           <p className="mt-0.5 text-[15px] font-bold leading-5 text-white">
             {title}
           </p>
-          <p className="mt-1 line-clamp-3 text-[13px] leading-5 text-white">
+          <p className="mt-1 text-[13px] leading-5 text-white">
             {description}
           </p>
         </div>
       </div>
 
-      {/* Last-known location of the sender. Falls back to "Locating…" while a
-          reverse-geocode is pending and to raw coordinates when no street
-          address is available, so the card never depends on the lookup. */}
       {hasLocationLine ? (
         <div className="flex items-start gap-1.5 text-white/90">
           <Icon
@@ -74,7 +67,7 @@ export function EmergencySmsNotificationToast({
               aria-hidden="true"
             />
           ) : (
-            <p className="min-w-0 break-words text-[13px] leading-5 text-white/90">
+            <p className="min-w-0 text-[13px] leading-5 text-white/90">
               {address ?? coordinatesFallback}
             </p>
           )}

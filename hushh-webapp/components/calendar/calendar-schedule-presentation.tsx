@@ -7,7 +7,7 @@ import { CalendarDays, MapPin, MoreHorizontal } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { CalendarJoinLink } from "./calendar-join-link";
-import { isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
+import { calendarResponse, isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import styles from "./calendar-schedule.module.css";
 
@@ -125,11 +125,7 @@ export function CalendarMeetingIcon({ provider }: { provider: string }) {
   return <CalendarDays aria-hidden className={styles.meetingIcon} />;
 }
 
-export function calendarResponse(event: CalendarEventSummary, accountEmail?: string | null) {
-  return event.attendees?.find(attendee => accountEmail
-    ? attendee.email?.toLowerCase() === accountEmail.toLowerCase()
-    : attendee.self)?.response_status;
-}
+export { calendarResponse };
 
 export function CalendarTimelineRow({ event, accountEmail, zone, active, ongoing, now, onOpen }: {
   event: CalendarEventSummary; accountEmail?: string | null; zone: string; active: boolean; ongoing: boolean; now: number;

@@ -42,6 +42,7 @@ import {
   acknowledgeAgentConversation,
   markAgentConversationOwnerReady,
   type AgentConversationCancellation,
+  type AgentConversationOutcome,
   type AgentConversationRequest,
 } from "@/lib/agent/agent-voice-settings";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
@@ -99,6 +100,7 @@ import {
   isStaleNavigation,
   localCloseReason,
 } from "@/lib/one-voice/session-reducer";
+import { dispatchOneUsageNotice } from "@/lib/agent/use-one-usage-allowance";
 import {
   dispatchServerFrame,
   useVoiceSessionState,
@@ -1306,6 +1308,14 @@ export function VoiceSessionProvider({
             session.playback.fenceTurn(frame.turn_id);
           }
           return;
+        case "usage.notice":
+          dispatchOneUsageNotice({
+            remainingPct: frame.remaining_pct,
+            rapidVoiceDrain: frame.rapid_voice_drain,
+            highDemand: Boolean(frame.high_demand),
+            message: frame.message,
+          });
+          return;
         case "error":
           if (frame.code === "turn_busy") {
             session.awaitingTypedRequestId = null;
@@ -2053,7 +2063,8 @@ export function VoiceSessionProvider({
       const value =
         (event as CustomEvent<AgentConversationRequest>).detail || {};
       const source = value.source || "agent_chat";
-      const settle = (outcome: "accepted" | "failed") => {
+      const siriStart = source === "siri_app_shortcut" && !value.initialRequestText;
+      const settle = (outcome: "accepted" | "failed", reason?: AgentConversationOutcome["reason"]) => {
         if (value.requestId && pendingExternalRequest.current !== value) return;
         pendingExternalRequest.current = null;
         if (value.requestId)
@@ -2061,6 +2072,7 @@ export function VoiceSessionProvider({
             source,
             requestId: value.requestId,
             outcome,
+            ...(reason && { reason }),
           });
       };
       if (pendingExternalRequest.current) {
@@ -2069,12 +2081,20 @@ export function VoiceSessionProvider({
             source,
             requestId: value.requestId,
             outcome: "failed",
+            ...(siriStart && { reason: "busy" as const }),
           });
         return; // One owner, one request at a time.
       }
       if (value.requestId) pendingExternalRequest.current = value;
       const running = sessionRef.current;
-      let work: Promise<boolean>;
+      const confirmListening = () => {
+        const session = sessionRef.current;
+        if (mutedRef.current) return settle("failed", "muted");
+        if (!session?.captureReady || session.paused || session.capture?.isTrackLive?.() === false)
+          return settle("failed", "busy");
+        settle("accepted");
+      };
+      let work: Promise<boolean | BeginOutcome>;
       if (value.initialRequestText) {
         // A trusted native handoff: typed into the live session, never spoken by the app.
         const text = value.initialRequestText;
@@ -2089,18 +2109,22 @@ export function VoiceSessionProvider({
           return submitText(session, text);
         });
       } else if (running && !running.paused) {
-        // The shared request is a toggle: a second one ends the session.
+        if (siriStart) return confirmListening();
         stopRef.current("conversation_request");
         work = Promise.resolve(true);
       } else {
         // The unlock dialog owning the gesture counts as accepted, as with the
         // bounded owner: the person is now inside the flow.
-        work = beginRef.current().then((outcome) => outcome !== "refused");
+        work = beginRef.current();
       }
       void work.then(
-        (started) => settle(started ? "accepted" : "failed"),
+        (result) => {
+          if (siriStart && result === "started") return confirmListening();
+          if (result && result !== "refused") settle("accepted");
+          else settle("failed", siriStart && readState().error ? "shown" : undefined);
+        },
         (error) => {
-          settle("failed");
+          settle("failed", siriStart ? "shown" : undefined);
           dispatch({ type: "local_error", error: toVoiceError(error, latest.current) });
         },
       );
@@ -2138,7 +2162,7 @@ export function VoiceSessionProvider({
         cancelPendingRequest,
       );
     };
-  }, [dispatch, enabled, submitText]);
+  }, [dispatch, enabled, readState, submitText]);
 
   // Ownership handed away, vault locked, or unmount: the session ends.
   useEffect(() => {

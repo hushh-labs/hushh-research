@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { nativeServerLabel } from "@/lib/runtime/environment-boundary";
+import { resolveClientVersion } from "@/lib/observability/client-version";
 import { useRouter } from "next/navigation";
 import { useBrowserActivationModel } from "@/components/computer-use/browser-activation-panel";
 import { useAzureHostingNoticeModel } from "./azure-hosting-notice";
@@ -46,7 +48,7 @@ export function agentSettingsSummary(model: Pick<AgentSettingsController, "statu
   const { status, mode, update, awaitingMicrosoft, isPod } = model;
   const isPersonalSandbox = mode === "hussh_pods" && status?.deploymentTarget === "ace";
   const activity = awaitingMicrosoft ? AZURE_UPDATE_AWAITING_LABEL : updateActivityLabel(update);
-  const stateLabel = !status ? "Checking update status…" :
+  const stateLabel = !status ? "Checking update status" :
     isPersonalSandbox ? "Managed automatically" :
     mode === "pending" || mode === "unplaced" ? "Available after setup finishes" : mode === "unknown" ? "Hosting status unavailable" :
     activity ?? (update.presentationState === "deferred" && !canInstallUpdate(status) ? "Update reminder saved" :
@@ -61,7 +63,9 @@ export function agentSettingsSummary(model: Pick<AgentSettingsController, "statu
     : version
       ? (isRawBuildIdentifier(version) ? "Current build" : releaseLabel(version, releasedAt))
       : null;
-  return { stateLabel, release, versionLabel, rawBuildLabel, isPersonalSandbox };
+  const appServer = nativeServerLabel();
+  const appVersion = appServer ? resolveClientVersion() : null;
+  return { stateLabel, release, versionLabel, rawBuildLabel, isPersonalSandbox, appVersion, appServer };
 }
 
 function isHostingMode(value: unknown): value is HostingMode {
@@ -176,7 +180,7 @@ export function useAgentSettingsController({
     try {
       await notify(request, {
           loading:
-            kind === "hosting" ? "Checking hosting…" : "Checking for updates…",
+            kind === "hosting" ? "Checking hosting" : "Checking for updates",
           success: (next) =>
             kind === "hosting"
               ? inspectedHealth
@@ -222,7 +226,7 @@ export function useAgentSettingsController({
           }).then(() => undefined);
     try {
       await notify(request, action === "approve" ? agentUpdateApprovalToast(status?.deploymentTarget) : {
-          loading: "Saving your reminder…",
+          loading: "Saving your reminder",
           success: "We’ll remind you later.",
           error: "We couldn’t complete that request. Try again.",
         })
@@ -241,7 +245,7 @@ export function useAgentSettingsController({
     setBusy(true);
     try {
       await notify(ApiService.reconnectOwnerPod(), {
-          loading: "Reconnecting your pod…",
+          loading: "Reconnecting your pod",
           success: "Pod connection checked.",
           error:
             "Your pod could not be reached. Check its connection and try again.",
@@ -263,7 +267,7 @@ export function useAgentSettingsController({
       await notify(
         ApiService.reportPersonalAgentUpdateFailure({ operationId: update.operationId }),
         {
-          loading: "Sending update report…",
+          loading: "Sending update report",
           success: "Report sent. Private files and conversations were not included.",
           error: "The report could not be sent. Your pod is unchanged; try again later.",
         },
@@ -293,8 +297,8 @@ export function useAgentSettingsController({
           if (!result.adopted) throw new Error("POD_RECOVERY_UNAVAILABLE");
         }),
         {
-          loading: "Finding your existing pod…",
-          success: () => isEffectCurrent() ? "Existing pod linked. Checking its status…" : null,
+          loading: "Finding your existing pod",
+          success: () => isEffectCurrent() ? "Existing pod linked. Checking its status" : null,
           error: () => isEffectCurrent() ? "Your existing pod could not be linked. It needs attention before setup or updates can continue." : null,
         }, isEffectCurrent,
       );
@@ -369,7 +373,7 @@ export function useAgentSettingsController({
       await notify(
         ApiService.switchHostingMode({ target: "own_cloud", isEffectCurrent }),
         {
-          loading: "Preparing cloud setup…",
+          loading: "Preparing cloud setup",
           success: "Ready to connect your cloud.",
           error: (err) =>
             err instanceof Error && err.message
@@ -419,8 +423,8 @@ export function useAgentSettingsController({
         }),
         {
           loading: isPod
-            ? "Switching to Hussh Private Sandbox…"
-            : "Starting Hussh Private Sandbox…",
+            ? "Switching to Hussh Private Sandbox"
+            : "Starting Hussh Private Sandbox",
           success: "Your Hussh Private Sandbox is ready.",
           error: (err) =>
             err instanceof Error && err.message

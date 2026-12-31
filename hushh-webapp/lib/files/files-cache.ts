@@ -6,7 +6,8 @@ import {
   snapshotValidatedAuthSessionOwner,
   type AuthSessionOwnerSnapshot,
 } from "@/lib/auth/session-owner";
-import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
+import { noteNewData, showsTheSame } from "@/lib/progress/refresh-activity";
 import {
   canSealOwnerUiCache,
   deleteEncryptedOwnerUiRecords,
@@ -63,7 +64,7 @@ function activeVaultKeyForOwner(ownerKey: string): string | null {
   const entry = HOSTING_CACHE.get(ownerKey);
   if (
     !entry ||
-    !isVaultSessionEpochCurrent(entry.vaultEpoch) ||
+    !isVaultUnlockGenerationCurrent(entry.vaultEpoch) ||
     entry.identity.userId !== ownerKey ||
     !isValidatedAuthSessionOwnerCurrent(entry.identity)
   ) {
@@ -74,7 +75,7 @@ function activeVaultKeyForOwner(ownerKey: string): string | null {
 
 function readSlot<T>(store: Map<string, CachedSlot<T>>, key: string): T | null {
   const entry = store.get(key);
-  if (!entry || !isVaultSessionEpochCurrent(entry.vaultEpoch)) {
+  if (!entry || !isVaultUnlockGenerationCurrent(entry.vaultEpoch)) {
     store.delete(key);
     return null;
   }
@@ -82,7 +83,7 @@ function readSlot<T>(store: Map<string, CachedSlot<T>>, key: string): T | null {
 }
 
 function writeSlot<T>(store: Map<string, CachedSlot<T>>, key: string, ownerKey: string, value: T): void {
-  const vaultEpoch = snapshotVaultSessionEpoch();
+  const vaultEpoch = snapshotVaultUnlockGeneration();
   store.set(key, { ownerKey, vaultEpoch, value });
 }
 
@@ -95,7 +96,12 @@ export function peekFilesListCache(ownerKey: string, parent: string, cursor = ""
 }
 
 export function setFilesListCache(ownerKey: string, parent: string, cursor: string, trash: boolean, value: FilesPage): void {
-  writeSlot(LIST_CACHE, listKey(ownerKey, parent, cursor, trash), ownerKey, value);
+  const key = listKey(ownerKey, parent, cursor, trash);
+  const previous = readSlot(LIST_CACHE, key);
+  writeSlot(LIST_CACHE, key, ownerKey, value);
+  if (previous && !showsTheSame(previous, value)) {
+    noteNewData();
+  }
   if (!cursor && !trash && parent.length <= 128) {
     const vaultKey = activeVaultKeyForOwner(ownerKey);
     if (vaultKey && canSealOwnerUiCache(vaultKey)) {
@@ -188,7 +194,7 @@ export function peekFilesHostingCache(
   if (
     !entry ||
     entry.vaultKey !== vaultKey ||
-    !isVaultSessionEpochCurrent(entry.vaultEpoch) ||
+    !isVaultUnlockGenerationCurrent(entry.vaultEpoch) ||
     entry.identity.userId !== ownerKey ||
     !isValidatedAuthSessionOwnerCurrent(entry.identity)
   ) {
@@ -208,7 +214,7 @@ export function setFilesHostingCache(
   HOSTING_CACHE.set(ownerKey, {
     ownerKey,
     vaultKey,
-    vaultEpoch: snapshotVaultSessionEpoch(),
+    vaultEpoch: snapshotVaultUnlockGeneration(),
     identity,
     hosting,
   });
@@ -243,7 +249,7 @@ export function hydrateFilesCacheFromEncryptedCache(
   if (existingTask) return existingTask;
 
   const identity = snapshotValidatedAuthSessionOwner();
-  const vaultEpoch = snapshotVaultSessionEpoch();
+  const vaultEpoch = snapshotVaultUnlockGeneration();
   const task = Promise.all([
     readEncryptedOwnerUiRecord<{ hosting?: unknown }>({
       ownerId: ownerKey,
@@ -271,7 +277,7 @@ export function hydrateFilesCacheFromEncryptedCache(
         !identity ||
         identity.userId !== ownerKey ||
         !isValidatedAuthSessionOwnerCurrent(identity) ||
-        !isVaultSessionEpochCurrent(vaultEpoch)
+        !isVaultUnlockGenerationCurrent(vaultEpoch)
       ) {
         return { hosting: null, rootList: null, settings: null, wikiOverview: null };
       }
@@ -343,7 +349,7 @@ export function hydrateFilesListFolderFromEncryptedCache(
   if (existingTask) return existingTask;
 
   const identity = snapshotValidatedAuthSessionOwner();
-  const vaultEpoch = snapshotVaultSessionEpoch();
+  const vaultEpoch = snapshotVaultUnlockGeneration();
   const task = readEncryptedOwnerUiRecord<FilesPage>({
     ownerId: ownerKey,
     vaultKey,
@@ -354,7 +360,7 @@ export function hydrateFilesListFolderFromEncryptedCache(
         !identity ||
         identity.userId !== ownerKey ||
         !isValidatedAuthSessionOwnerCurrent(identity) ||
-        !isVaultSessionEpochCurrent(vaultEpoch)
+        !isVaultUnlockGenerationCurrent(vaultEpoch)
       ) {
         return null;
       }
@@ -392,7 +398,7 @@ export function hydrateFilesWikiPageFromEncryptedCache(
   if (existingTask) return existingTask;
 
   const identity = snapshotValidatedAuthSessionOwner();
-  const vaultEpoch = snapshotVaultSessionEpoch();
+  const vaultEpoch = snapshotVaultUnlockGeneration();
   const task = readEncryptedOwnerUiRecord<WikiPageDetail>({
     ownerId: ownerKey,
     vaultKey,
@@ -403,7 +409,7 @@ export function hydrateFilesWikiPageFromEncryptedCache(
         !identity ||
         identity.userId !== ownerKey ||
         !isValidatedAuthSessionOwnerCurrent(identity) ||
-        !isVaultSessionEpochCurrent(vaultEpoch)
+        !isVaultUnlockGenerationCurrent(vaultEpoch)
       ) {
         return null;
       }
@@ -455,7 +461,7 @@ export function invalidateFilesMutationCache(
       return;
     }
     for (const [key, entry] of store.entries()) {
-      if (entry.ownerKey === ownerKey || !isVaultSessionEpochCurrent(entry.vaultEpoch)) {
+      if (entry.ownerKey === ownerKey || !isVaultUnlockGenerationCurrent(entry.vaultEpoch)) {
         store.delete(key);
       }
     }

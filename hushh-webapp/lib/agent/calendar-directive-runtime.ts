@@ -7,7 +7,10 @@ import type {
   SpecialistDirective,
 } from "@/lib/agent/specialist-directive-runtime";
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
-import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
+import {
+  CALENDAR_WRITE_FAILURE_BY_REASON as WRITE_FAILURE_BY_REASON,
+  GoogleCalendarError,
+} from "@/lib/services/google-calendar-transport";
 import { readPrivateCalendarReplyStatus } from "@/lib/services/private-google-connections";
 import {
   calendarTodoInput,
@@ -20,23 +23,10 @@ function gmailReplyDetail(status?: string): string {
   return " Gmail delivery could not be confirmed. Check the thread before sending another reply.";
 }
 
-const WRITE_FAILURE_BY_REASON: Readonly<Record<string, string>> = {
-  calendar_reauthorization_required: "Google Calendar needs to be reconnected, so nothing was added. Reconnect Google Calendar, then try again.",
-  calendar_not_connected: "Google Calendar isn’t connected, so nothing was added. Connect Google Calendar, then try again.",
-  calendar_permission_required: "One doesn’t have permission to add events to this Google Calendar. Allow Calendar scheduling, then try again.",
-  calendar_destination_read_only: "This calendar is read-only, so nothing was added. Ask One to use a calendar you can edit.",
-  calendar_rate_limited: "Google Calendar is busy right now, so nothing was added. Try again in a minute.",
-  calendar_not_found: "That event no longer exists in Google Calendar.",
-  calendar_availability_changed: "That time became busy, so nothing was added. Ask One for newly available times.",
-  calendar_event_exists: "This meeting is already in your Calendar.",
-  calendar_invalid_request: "Google Calendar didn’t accept these meeting details. Ask One to prepare the meeting again.",
-  calendar_mutation_unconfirmed: "Google Calendar didn’t confirm the change. Check Calendar before trying again.",
-};
-
 export const CALENDAR_PENDING_TEXT: Readonly<Record<string, string>> = {
-  create: "Scheduling…",
-  reschedule: "Updating…",
-  cancel: "Cancelling…",
+  create: "Scheduling",
+  reschedule: "Updating",
+  cancel: "Cancelling",
 };
 
 /**

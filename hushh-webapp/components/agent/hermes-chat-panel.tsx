@@ -390,7 +390,7 @@ export function HermesChatPanel({
   }
   useNativeDockPort("text", sharedDock && active ? {
     projection: { context: nativeContext.current, mode: "text", text: draft,
-      placeholder: connected ? "Message Puppy…" : checking ? "Checking Puppy…" : composerPlaceholder(link),
+      placeholder: connected ? "Message Puppy" : checking ? "Checking Puppy" : composerPlaceholder(link),
       editorLabel: "Message Puppy",
       expanded: false, editable: !composerDisabled && connected && !sending,
       sendEnabled: !composerDisabled && connected && !sending && !!draft.trim(),
@@ -404,7 +404,7 @@ export function HermesChatPanel({
   const pill = connected
     ? { live: true, label: status?.model ?? "connected", pending: false }
     : checking
-      ? { live: false, label: "checking…", pending: true }
+      ? { live: false, label: "checking", pending: true }
       : { ...describeLinkPill(link), pending: false };
 
   return (
@@ -427,7 +427,7 @@ export function HermesChatPanel({
         {checking ? (
           <p className={cn("flex items-center justify-center gap-2 rounded-xl border border-dashed p-6 text-center", CHAT_WELCOME_COPY_CLASSNAME)}>
             <Loader2 className="size-3.5 animate-spin" aria-hidden />
-            Checking Puppy One…
+            Checking Puppy One
           </p>
         ) : !connected && (status || link) ? (
           <PuppyLinkEmptyState
@@ -496,9 +496,9 @@ export function HermesChatPanel({
           rows={1}
           placeholder={
             connected
-              ? "Ask Puppy One…"
+              ? "Ask Puppy One"
               : checking
-                ? "Checking Puppy One…"
+                ? "Checking Puppy One"
                 : composerPlaceholder(link)
           }
           aria-label="Message Puppy One"

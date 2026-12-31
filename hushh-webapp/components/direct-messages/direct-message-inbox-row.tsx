@@ -5,7 +5,7 @@ import { useRef, useState, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
-  MoreHorizontal,
+  ChevronDown,
   Pin,
   PinOff,
   Trash2,
@@ -18,6 +18,7 @@ export function DirectMessageInboxRow({
   label,
   active,
   disabled,
+  previewOnly = false,
   pinned = false,
   archived = false,
   onOpen,
@@ -31,6 +32,7 @@ export function DirectMessageInboxRow({
   label: string;
   active: boolean;
   disabled: boolean;
+  previewOnly?: boolean;
   pinned?: boolean;
   archived?: boolean;
   onOpen: () => void;
@@ -43,8 +45,9 @@ export function DirectMessageInboxRow({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const held = useRef(false);
-  const hold = useLongPress(disabled || menuOpen, true);
-  return <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+  const menuDisabled = disabled || previewOnly;
+  const hold = useLongPress(menuDisabled || menuOpen, true);
+  return <DropdownMenu open={!menuDisabled && menuOpen} onOpenChange={setMenuOpen}>
     <div className={styles.conversationItem} role="group" aria-label={`${label} chat`}>
       <PersonSelectionSurface type="button" className={styles.conversationRow} aria-label={label} data-active={active ? "true" : undefined}
         aria-current={active ? "true" : undefined}
@@ -56,7 +59,7 @@ export function DirectMessageInboxRow({
           hold.start(event, () => { held.current = true; setMenuOpen(true); });
         }}
         onPointerMove={hold.move} onPointerUp={hold.cancel} onPointerCancel={hold.cancel} onPointerLeave={hold.cancel}
-        onContextMenu={(event) => { event.preventDefault(); hold.cancel(); if (!disabled) { held.current = true; setMenuOpen(true); } }}
+        onContextMenu={(event) => { event.preventDefault(); hold.cancel(); if (!menuDisabled) { held.current = true; setMenuOpen(true); } }}
         onClick={(event) => {
           if (held.current && event.detail !== 0) { event.preventDefault(); held.current = false; return; }
           onOpen();
@@ -64,8 +67,8 @@ export function DirectMessageInboxRow({
         {children}
       </PersonSelectionSurface>
       <DropdownMenuTrigger asChild>
-        <button type="button" className={styles.conversationOptions} aria-label="Chat options" disabled={disabled}>
-          <MoreHorizontal className="size-5" aria-hidden="true" />
+        <button type="button" className={styles.conversationOptions} aria-label="Chat options" disabled={menuDisabled}>
+          <ChevronDown className="size-[18px]" aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
     </div>

@@ -67,7 +67,7 @@ export function AzureSubscriptionPicker({
             disabled={busy}
             onClick={() => void onContinue()}
           >
-            {busy ? "Opening Microsoft sign-in…" : "Sign in again"}
+            {busy ? "Opening Microsoft sign-in" : "Sign in again"}
           </Button>
         </div>
       </SettingsGroup>
@@ -99,7 +99,7 @@ export function AzureSubscriptionPicker({
                 <Label htmlFor={inputId} className="text-sm font-medium">
                   {subscription.displayName || subscription.subscriptionId}
                 </Label>
-                <span className="col-start-2 truncate font-mono text-xs text-muted-foreground">
+                <span className="col-start-2 break-words font-mono text-xs text-muted-foreground">
                   {subscription.subscriptionId}
                   {enabled ? "" : ` · ${subscription.state}`}
                 </span>
@@ -123,7 +123,7 @@ export function AzureSubscriptionPicker({
           onClick={() => void onContinue(selected)}
           data-testid="azure-subscription-continue"
         >
-          {busy ? "Opening Microsoft sign-in…" : "Continue with this subscription"}
+          {busy ? "Opening Microsoft sign-in" : "Continue with this subscription"}
         </Button>
       </div>
     </SettingsGroup>

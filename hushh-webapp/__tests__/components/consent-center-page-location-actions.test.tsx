@@ -108,11 +108,13 @@ vi.mock("@/lib/cache/request-audit-log", () => ({
 vi.mock("@/lib/services/cache-service", () => ({
   CacheService: {
     getInstance: () => ({
+      invalidatePattern: vi.fn(),
       peek: vi.fn(() => null),
       subscribe: vi.fn(() => () => {}),
     }),
   },
   CACHE_KEYS: {
+    PKM_METADATA: (userId: string) => `pkm_metadata_${userId}`,
     CONSENT_CENTER_LIST: (...parts: unknown[]) => `list:${parts.join(":")}`,
     CONSENT_CENTER_SUMMARY: (...parts: unknown[]) =>
       `summary:${parts.join(":")}`,

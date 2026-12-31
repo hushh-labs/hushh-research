@@ -22,8 +22,8 @@ import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
 import type { OneLocationPublicInvite, OneLocationState, PlainLocationPoint } from "@/lib/one-location/types";
 
-const PUBLIC_MINUTES = [15, 30, 60, 120, 180];
-const PUBLIC_LINK_MAX_HOURS = 3;
+const PUBLIC_MINUTES = [15, 30, 60, 120];
+const PUBLIC_LINK_MAX_HOURS = 2;
 const PUBLIC_LINK_MAX_MINUTES = PUBLIC_LINK_MAX_HOURS * 60;
 
 function activeLink(state: OneLocationState, ownerId: string) {
@@ -206,7 +206,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
   const text = cancelled ? "Cancelled. No public link was created."
     : active ? `Your public location link${labelBit}${audienceBit} is active${expiryClockLabel ? ` until ${expiryClockLabel}` : ""}. Anyone with the link can see your location until it expires.`
       : settledReceipt ? settledReceipt.status
-        : error ? `${error}${validHours ? " Tap Try again to retry." : ""}` : busy ? "Preparing your public location link…" : !loaded ? "Checking your public links…"
+        : error ? `${error}${validHours ? " Tap Try again to retry." : ""}` : busy ? "Preparing your public location link" : !loaded ? "Checking your public links"
           : validHours ? `${durationCapNotice ? `${durationCapNotice} ` : ""}Create a public link${labelBit}${audienceBit} to your location for ${formatLocationDurationLabel(hours)}? Anyone who has it can see your location. Tap Create public link to confirm, or Cancel.`
             : `How long should the public link last? Choose between 15 minutes and ${PUBLIC_LINK_MAX_HOURS} hours.`;
   useLocationConversationTurn({ onConversationReply, onConversationText }, text, (reply) => {
@@ -241,7 +241,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
       <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-xs">
         <a
           aria-label="Open your location link"
-          className="min-w-0 flex-1 truncate font-mono text-primary underline"
+          className="min-w-0 flex-1 break-words font-mono text-primary underline"
           href={url}
           title={displayUrl}
           target="_blank"
@@ -385,7 +385,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
     }} />;
   }
   if (!loaded) return <LocationChatActionCard model={{
-    phase: "recovery", title: "Public location link", description: error ?? "Checking your public links…",
+    phase: "recovery", title: "Public location link", description: error ?? "Checking your public links",
     actions: error ? [{ id: "retry", label: "Try again", variant: "primary" }, { id: "back", label: "Back" }] : [],
   }} busy={busy} onRecover={(action) => {
     if (action === "back") { onBack(); return; }

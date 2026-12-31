@@ -32,7 +32,7 @@ export type MailRowHandlers = {
   /** Asks until when. Absent where a snooze cannot be saved. */
   onSnooze?: (item: InboxItem) => void;
   /** Answers the invitation in an email, or takes the answer back. */
-  onInvitation?: (item: InboxItem, wants: InvitationAnswer | "undo") => void;
+  onInvitation?: (item: InboxItem, wants: InvitationAnswer) => void;
 };
 
 /** Why each row is in the results of a search. */
@@ -61,7 +61,7 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
   foundBy: MailFoundBy;
   /** Whether the first words of the email are shown. */
   previews: boolean;
-  on: MailRowHandlers;
+  on: MailRowHandlers | null;
 }) {
   // A search lists drafts between other mail.
   const kind = item.draft ? "draft" : listed;
@@ -78,10 +78,11 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
     item.message_count > 1 ? `${item.message_count} messages` : null,
     item.has_attachment ? "has attachment" : null, item.starred ? "starred" : null, mailbox,
   ].filter(Boolean).join(", ");
-  const archive = () => on.onChange("archive", [item]);
-  const remove = () => (kind === "draft" ? on.onDeleteDraft(item) : on.onChange("trash", [item]));
+  const archive = () => on?.onChange("archive", [item]);
+  const remove = () => (kind === "draft" ? on?.onDeleteDraft(item) : on?.onChange("trash", [item]));
   const open = (
     <button
+      disabled={!on}
       type="button"
       className={styles.open}
       data-mail-open=""
@@ -89,8 +90,8 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
       aria-describedby={why || (previews && item.preview) ? describedBy : undefined}
       aria-pressed={locked ? undefined : selected ?? undefined}
       aria-disabled={locked || undefined}
-      onClick={() => (selected === null ? on.onOpen(item) : locked ? undefined : on.onSelect(item))}
-      {...openIntent(selected === null && kind !== "draft" ? () => MailFollowupsService.conversationAhead(item.box, item.source) : undefined)}
+      onClick={() => (selected === null ? on?.onOpen(item) : locked ? undefined : on?.onSelect(item))}
+      {...openIntent(on && selected === null && kind !== "draft" ? () => MailFollowupsService.conversationAhead(item.box, item.source) : undefined)}
     >
       <span aria-hidden="true" className={styles.lead}>
         {selected === null ? (item.unread ? <i className={styles.unreadDot} title="Unread" /> : null) : locked ? null : <i className={styles.check} data-on={selected || undefined} />}
@@ -116,33 +117,33 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
     </button>
   );
   const star = (
-    <button type="button" className={styles.star} aria-pressed={item.starred} aria-label={`Star ${subject}`}
-      title={item.starred ? "Remove star" : "Star"} onClick={() => on.onChange(item.starred ? "unstar" : "star", [item])}>
+    <button disabled={!on} type="button" className={styles.star} aria-pressed={item.starred} aria-label={`Star ${subject}`}
+      title={item.starred ? "Remove star" : "Star"} onClick={() => on?.onChange(item.starred ? "unstar" : "star", [item])}>
       <Star aria-hidden="true" weight={item.starred ? "fill" : "regular"} />
     </button>
   );
   return (
     <li className={styles.row} data-source={item.source} data-view={view} data-unread={item.unread || undefined} data-selected={selected || undefined} data-choosing={selected !== null || undefined}>
       <MailSwipeRow
-        disabled={selected !== null || kind === "sent" || kind === "trash"}
+        disabled={!on || selected !== null || kind === "sent" || kind === "trash"}
         right={kind !== "mail" ? undefined : { label: "Archive", icon: <Archive />, tone: "accent", run: archive }}
-        left={on.onSnooze && kind === "mail" ? { label: "Snooze", icon: <Clock3 />, tone: "accent", run: () => on.onSnooze?.(item) } : { label: "Delete", icon: <Trash2 />, tone: "danger", run: remove }}
+        left={on?.onSnooze && kind === "mail" ? { label: "Snooze", icon: <Clock3 />, tone: "accent", run: () => on?.onSnooze?.(item) } : { label: "Delete", icon: <Trash2 />, tone: "danger", run: remove }}
       >
         {open}
-        {on.onInvitation && item.invitation && kind === "mail"
-          ? <MailInvitation invitation={invitation} subject={subject} inert={selected !== null} onAct={(wants) => on.onInvitation?.(item, wants)} /> : null}
+        {on?.onInvitation && item.invitation && kind === "mail"
+          ? <MailInvitation compact invitation={invitation} subject={subject} inert={selected !== null} onAct={(wants) => on?.onInvitation?.(item, wants)} /> : null}
         {selected === null ? (
             <div className={styles.actions} role="group" aria-label={`Actions for ${subject}`}>
-              {kind === "mail" || kind === "sent" ? <button type="button" aria-label="Reply" title="Reply" onClick={() => on.onReply(item)}><ArrowBendUpLeft aria-hidden="true" /><span>Reply</span></button> : null}
-              {kind === "mail" ? <button type="button" aria-label="Archive" title="Archive" onClick={archive}><Archive aria-hidden="true" /><span>Archive</span></button> : null}
-              {kind === "mail" && on.onSnooze ? <button type="button" aria-label="Snooze" title="Snooze" onClick={() => on.onSnooze?.(item)}><Clock3 aria-hidden="true" /><span>Snooze</span></button> : null}
-              {kind === "mail" || kind === "spam" ? <button type="button" aria-label={item.unread ? "Mark read" : "Mark unread"} title={item.unread ? "Mark read" : "Mark unread"}
-                onClick={() => on.onChange(item.unread ? "mark_read" : "mark_unread", [item])}>
+              {kind === "mail" || kind === "sent" ? <button disabled={!on} type="button" aria-label="Reply" title="Reply" onClick={() => on?.onReply(item)}><ArrowBendUpLeft aria-hidden="true" /><span>Reply</span></button> : null}
+              {kind === "mail" ? <button disabled={!on} type="button" aria-label="Archive" title="Archive" onClick={archive}><Archive aria-hidden="true" /><span>Archive</span></button> : null}
+              {kind === "mail" && on?.onSnooze ? <button disabled={!on} type="button" aria-label="Snooze" title="Snooze" onClick={() => on?.onSnooze?.(item)}><Clock3 aria-hidden="true" /><span>Snooze</span></button> : null}
+              {kind === "mail" || kind === "spam" ? <button disabled={!on} type="button" aria-label={item.unread ? "Mark read" : "Mark unread"} title={item.unread ? "Mark read" : "Mark unread"}
+                onClick={() => on?.onChange(item.unread ? "mark_read" : "mark_unread", [item])}>
                 {item.unread ? <MailOpen aria-hidden="true" /> : <Mail aria-hidden="true" />}<span>{item.unread ? "Mark read" : "Mark unread"}</span>
               </button> : null}
               {kind === "trash"
-                ? <button type="button" aria-label="Restore" title="Restore" onClick={() => on.onChange("untrash", [item])}><ArchiveRestore aria-hidden="true" /><span>Restore</span></button>
-                : <button type="button" aria-label="Delete" title="Delete" onClick={remove}><Trash2 aria-hidden="true" /><span>Delete</span></button>}
+                ? <button disabled={!on} type="button" aria-label="Restore" title="Restore" onClick={() => on?.onChange("untrash", [item])}><ArchiveRestore aria-hidden="true" /><span>Restore</span></button>
+                : <button disabled={!on} type="button" aria-label="Delete" title="Delete" onClick={remove}><Trash2 aria-hidden="true" /><span>Delete</span></button>}
             </div>
         ) : null}
         {star}
@@ -222,7 +223,7 @@ export function MailMessageList({ items, label, view, now, multiple, kind = "mai
   foundBy?: MailFoundBy;
   previews?: boolean;
   /** The same object while its handlers are the same, so only a changed row draws again. */
-  on: MailRowHandlers;
+  on: MailRowHandlers | null;
 }) {
   const { nameOf } = useMailboxNames();
   const row = (item: InboxItem) => (

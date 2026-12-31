@@ -88,8 +88,8 @@ const ONE_LOCATION_ACTION_LABELS: Record<string, string> = {
   "active-shares": "Active shares",
   "shared-with-me": "Shared with me",
   "needs-review": "Needs review",
-  sos: "SMS",
-  sms: "SMS",
+  sos: "Save My Soul",
+  sms: "Save My Soul",
   "sms-contacts": "Emergency contacts",
   settings: "Settings",
   privacy: "Settings",
@@ -604,13 +604,13 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         return undefined;
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
-        backHref: originHref || ROUTES.ONE_SETUP,
+        backHref: originHref || ROUTES.ONE_SETUP_FINANCE,
         width: "agent",
         align: "center",
         hideBack: false,
         items: [
           { label: "Dashboard", href: ROUTES.ONE_HOME },
-          { label: "Setup", href: ROUTES.ONE_SETUP },
+          { label: "Setup", href: ROUTES.ONE_SETUP_FINANCE },
           { label: "Portfolio" },
         ],
       };
@@ -867,7 +867,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
               href: `${ROUTES.ONE_LOCATION}?view=${encodeURIComponent(hubView || "now")}`,
             },
               {
-                label: smsContactsSource === "sos" ? "SMS" : "Settings",
+                label: smsContactsSource === "sos" ? "Save My Soul" : "Settings",
                 href: `${ROUTES.ONE_LOCATION}?action=${resolveSmsContactsBackAction(smsContactsSource)}`,
               },
               { label: "Emergency contacts" },

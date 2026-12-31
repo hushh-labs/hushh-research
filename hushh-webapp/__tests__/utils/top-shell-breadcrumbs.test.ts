@@ -461,19 +461,19 @@ describe("top shell breadcrumbs", () => {
       hideBack: false,
       items: [
         { label: "Dashboard", href: "/one" },
-        { label: "Setup", href: "/one/setup" },
+        { label: "Setup", href: "/one/setup/finance" },
         { label: "Portfolio" },
       ],
     });
 
     expect(resolveTopShellBreadcrumb("/one/finance/import")).toEqual({
-      backHref: "/one/setup",
+      backHref: "/one/setup/finance",
       width: "agent",
       align: "center",
       hideBack: false,
       items: [
         { label: "Dashboard", href: "/one" },
-        { label: "Setup", href: "/one/setup" },
+        { label: "Setup", href: "/one/setup/finance" },
         { label: "Portfolio" },
       ],
     });
@@ -483,7 +483,7 @@ describe("top shell breadcrumbs", () => {
 
     expect(
       resolveTopShellBreadcrumb("/one/finance/import", unsafeParams)?.backHref,
-    ).toBe("/one/setup");
+    ).toBe("/one/setup/finance");
   });
 
   it("treats the PKM agent lab as a Memory surface", () => {
@@ -756,8 +756,8 @@ describe("top shell breadcrumbs", () => {
       // where you are.
       ["places-visited", "Place ratings"],
       ["private-check-in", "Private Check-In"],
-      // The implementation action id stays sos; the visible product name is SMS.
-      ["sos", "SMS"],
+      // The implementation action id stays sos; the visible product name is Save My Soul.
+      ["sos", "Save My Soul"],
       // NOTE: sms-contacts is deliberately absent from this table — it is the
       // one flow whose back target is not the hub (it retraces to whoever
       // opened it), so its label and back href are asserted separately below.
@@ -892,7 +892,7 @@ describe("top shell breadcrumbs", () => {
     expect(sosTrail?.items.map((item) => item.label)).toEqual([
       "Dashboard",
       "Location",
-      "SMS",
+      "Save My Soul",
       "Emergency contacts",
     ]);
 
@@ -930,7 +930,7 @@ describe("top shell breadcrumbs", () => {
     expect(sosRedirectedTrail?.items.map((item) => item.label)).toEqual([
       "Dashboard",
       "Location",
-      "SMS",
+      "Save My Soul",
       "Emergency contacts",
     ]);
 

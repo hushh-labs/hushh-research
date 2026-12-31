@@ -221,6 +221,16 @@ export function joinInformationLabels(labels: string[], max = 3): string {
 }
 
 /**
+ * Joined labels as they read after a verb: "your Food preferences", but
+ * "everything in your memory", which already says whose it is.
+ */
+export function ownerInformationPhrase(joined: string): string {
+  return /^(?:Everything in|Updates to) your memory\b/.test(joined)
+    ? `${joined[0]!.toLowerCase()}${joined.slice(1)}`
+    : `your ${joined}`;
+}
+
+/**
  * The name a headline opens with. A person's first name ("Kushal"), or the
  * whole label for an app, an advisor or an email address, which have no first
  * name to take.
@@ -254,7 +264,7 @@ export function consentRequestHeadline(input: {
   requesterShortName: string;
   labels: string[];
 }): string {
-  return `${input.requesterShortName} wants your ${joinInformationLabels(input.labels, 2)}`;
+  return `${input.requesterShortName} wants ${ownerInformationPhrase(joinInformationLabels(input.labels, 2))}`;
 }
 
 /**

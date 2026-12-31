@@ -204,7 +204,7 @@ function OwnedFinanceImportSetup({
   }
 
   if (loading || !user || !userId || !coordinator.isReady) {
-    return <SetupCapabilityLoading label="Preparing Finance setup…" />;
+    return <SetupCapabilityLoading label="Preparing Finance setup" />;
   }
 
   return (

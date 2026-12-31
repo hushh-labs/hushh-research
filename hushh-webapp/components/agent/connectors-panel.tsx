@@ -242,8 +242,8 @@ function connectorAccountDetail(
 const DRIVE_SIGN_IN_OFF = "Google Drive sign-in isn’t available right now.";
 
 function connectorRowStatus(entry: ConnectorListEntry): string | undefined {
-  if (entry.pending === "disconnect") return "Disconnecting…";
-  if (entry.pending === "connect") return "Connecting…";
+  if (entry.pending === "disconnect") return "Disconnecting";
+  if (entry.pending === "connect") return "Connecting";
   if (entry.failure) return entry.failure;
   return undefined;
 }
@@ -320,7 +320,6 @@ function ProfileConnectorRow({
           description
         )
       }
-      textOverflow={showAccessDetails ? undefined : "truncate"}
       onClick={entry.onOpen}
       chevron={Boolean(entry.onOpen) && !entry.action && !entry.trailingText}
       trailingInteractive={Boolean(entry.action)}
@@ -339,7 +338,7 @@ function ProfileConnectorRow({
           >
             <ConnectorActionLabel entry={entry} />
           </Button>
-        ) : entry.trailingText
+        ) : entry.trailingText ? <span role="status">{entry.trailingText}</span> : null
       }
     />
   );
@@ -468,7 +467,7 @@ export function ConnectorsPanel(props: Props) {
     if (placement === null || placement === 'unavailable') {
       const webBody = placement === null ? (
         <ConnectorsCatalogSkeleton
-          statusText="Checking where your agent runs…"
+          statusText="Checking where your agent runs"
           inProfile={props.surface === "profile"}
         />
       ) : (
@@ -2274,7 +2273,7 @@ function OwnerConnectorsPanel({
   const calendarStatusLabel = calendar.error
     ? "Status unavailable"
     : !calendar.loaded || calendar.loading
-      ? "Checking Google Calendar connection…"
+      ? "Checking Google Calendar connection"
       : calendarConnected
         ? calendarState.lapsedNote ? `Connected · ${calendarState.lapsedNote}` : "Connected"
         : calendarNeedsReconnect
@@ -2380,7 +2379,7 @@ function OwnerConnectorsPanel({
             },
             disabled: driveBusy || loading || !canConnectDrive,
           },
-      trailingText: !driveConnected && !canConnectDrive && loading ? "Checking…" : undefined,
+      trailingText: !driveConnected && !canConnectDrive && loading ? "Checking" : undefined,
     },
     {
       id: "calendar",
@@ -2393,7 +2392,7 @@ function OwnerConnectorsPanel({
       detail: calendar.error
         ? "Status unavailable"
         : !calendar.loaded || calendar.loading
-          ? "Checking connection…"
+          ? "Checking connection"
           : calendarConnected
             ? "Connected"
             : calendarNeedsReconnect
@@ -2412,7 +2411,7 @@ function OwnerConnectorsPanel({
         },
         disabled: calendarBusy,
       },
-      trailingText: !calendar.loaded ? "Checking…" : undefined,
+      trailingText: !calendar.loaded ? "Checking" : undefined,
     },
     {
       id: "plaid",
@@ -2427,7 +2426,7 @@ function OwnerConnectorsPanel({
       detail: financial.error
         ? "Status unavailable"
         : financial.loading
-          ? "Checking connection…"
+          ? "Checking connection"
           : plaidConnections.some((item) => item.status === "needs_relink")
             ? "Reconnect needed"
             : plaidConnections.length
@@ -2444,7 +2443,7 @@ function OwnerConnectorsPanel({
               },
               disabled: plaidBusy,
             },
-      trailingText: financial.loading ? "Checking…" : undefined,
+      trailingText: financial.loading ? "Checking" : undefined,
     },
     ...(surface === "profile" ? ["instagram", "linkedin"].map((id): ConnectorListEntry => ({
       id,
@@ -2638,15 +2637,15 @@ function OwnerConnectorsPanel({
     await ExternalConnectorService.syncDocument(token, item.documentId);
     await refreshDocuments(signal);
   }); };
-  const driveBackgroundDescription = liveBackgroundChange === "saving" ? "Saving…" : liveBackground === null ?
-    liveBackgroundError ? "Couldn’t check background access." : "Checking background access…" : liveBackgroundChange ?
+  const driveBackgroundDescription = liveBackgroundChange === "saving" ? "Saving" : liveBackground === null ?
+    liveBackgroundError ? "Couldn’t check background access." : "Checking background access" : liveBackgroundChange ?
       `Couldn’t turn ${liveBackgroundChange}. Try again.` : liveBackground ? "Agent One works while you’re away." : "Paused while you’re away.";
   const showGoogleClearanceNote = isProductionVisitorPostureEnabled();
   const driveDetail: Extract<ConnectorDetailPresentation, { kind: "drive" }> = {
     kind: "drive", account: drive?.accountLabel || "Search and read files",
-    status: loading ? "Checking Google Drive…" : !statusChecked ? "Connection status unavailable" : drive ?
+    status: loading ? "Checking Google Drive" : !statusChecked ? "Connection status unavailable" : drive ?
       drive.status === "verifying" && drive.profile === "live" ? "Authorized · connection check needed" : labels[drive.status] ?? "Status unavailable" : "Not connected",
-    message: drivePopupPending ? "Preparing secure Google sign-in…" : driveBusy ? "Updating Google Drive…" : driveMessage,
+    message: drivePopupPending ? "Preparing secure Google sign-in" : driveBusy ? "Updating Google Drive" : driveMessage,
     connected: drive?.status === "connected", busy: driveBusy, mutationPending: () => driveLock.current || drivePublications.mutationPending(),
     notes: [
       ...(showGoogleClearanceNote ? [GOOGLE_APPS_CLEARANCE_NOTE] : []),
@@ -2696,8 +2695,8 @@ function OwnerConnectorsPanel({
     : 0;
   const mailDetail: Extract<ConnectorDetailPresentation, { kind: "gmail" }> = {
     kind: "gmail", account: gmail.status?.google_email || "Gmail",
-    status: gmail.loadingStatus ? "Checking Gmail…" : gmail.statusError ? "Status unavailable" : gmail.status?.needs_reauth ? "Reconnect needed" : gmail.status?.connected ? "Connected" : "Not connected",
-    message: mailBusy ? "Updating Gmail…" : mailMessage,
+    status: gmail.loadingStatus ? "Checking Gmail" : gmail.statusError ? "Status unavailable" : gmail.status?.needs_reauth ? "Reconnect needed" : gmail.status?.connected ? "Connected" : "Not connected",
+    message: mailBusy ? "Updating Gmail" : mailMessage,
     ...(showGoogleClearanceNote ? { note: GOOGLE_APPS_CLEARANCE_NOTE } : {}),
     connected: gmail.status?.connected === true,
     sendAllowed: gmail.status?.send_permission_granted === true,
@@ -2714,7 +2713,7 @@ function OwnerConnectorsPanel({
   };
   const calendarDetail: Extract<ConnectorDetailPresentation, { kind: "calendar" }> = {
     kind: "calendar", description: calendarDescription, status: calendarStatusLabel,
-    message: calendarPopupPending ? "Finish signing in with Google in the window that opened." : calendarBusy ? "Updating Google Calendar…" : calendarMessage,
+    message: calendarPopupPending ? "Finish signing in with Google in the window that opened." : calendarBusy ? "Updating Google Calendar" : calendarMessage,
     helper: showGoogleClearanceNote ? GOOGLE_APPS_CLEARANCE_NOTE : null,
     connection: calendar.connected ? detailAction("Disconnect Google Calendar", calendarBusy, () => setConfirm("calendar"), true) :
       detailAction(calendarConnectLabel, calendarBusy, () => { void connectCalendar(); }),
@@ -2735,7 +2734,7 @@ function OwnerConnectorsPanel({
         liveUnlockOwner.current !== unlockOwner || changesInFlight.current.has("plaid:connect")) return;
     changesInFlight.current.add("plaid:connect");
     setPlaidBusy(true);
-    setPlaidMessage("Connecting bank…");
+    setPlaidMessage("Connecting bank");
     try {
       const result = await connectVaultPlaid({
         userId: applicationOwnerId,
@@ -2773,7 +2772,7 @@ function OwnerConnectorsPanel({
         liveUnlockOwner.current !== unlockOwner || changesInFlight.current.has("plaid:refresh")) return;
     changesInFlight.current.add("plaid:refresh");
     setPlaidBusy(true);
-    setPlaidMessage("Refreshing live bank data…");
+    setPlaidMessage("Refreshing live bank data");
     try {
       const outcome = await refreshVaultConnections({
         userId: applicationOwnerId,
@@ -2816,12 +2815,12 @@ function OwnerConnectorsPanel({
   }
 
   const plaidDetail: Extract<ConnectorDetailPresentation, { kind: "plaid" }> = {
-    kind: "plaid", status: financial.error ? "Could not check bank connections." : financial.loading ? "Checking bank connections…" : plaidConnections.length ? `${plaidConnections.length} connected ${plaidConnections.length === 1 ? "bank" : "banks"}` : "No banks connected",
+    kind: "plaid", status: financial.error ? "Could not check bank connections." : financial.loading ? "Checking bank connections" : plaidConnections.length ? `${plaidConnections.length} connected ${plaidConnections.length === 1 ? "bank" : "banks"}` : "No banks connected",
     message:
       plaidBusy && changesInFlight.current.has("plaid:refresh")
-        ? "Refreshing live bank data…"
+        ? "Refreshing live bank data"
         : plaidBusy && !changesInFlight.current.has("plaid:connect")
-          ? "Disconnecting bank…"
+          ? "Disconnecting bank"
           : plaidMessage,
     banks: Object.entries(vaultConnections(financial.data?.data)).map(([itemId, connection]) => ({
       key: itemId, name: connection.institution_name || "Bank connection",
@@ -2848,7 +2847,7 @@ function OwnerConnectorsPanel({
     ...(selectedCatalog.accountLabel ? { account: selectedCatalog.accountLabel } : {}),
     status: selectedCatalog.curatedOAuth === true && !canStartSelectedCurated && !["not_connected", "revoked"].includes(selectedCatalog.status) ? CURATED_UNAVAILABLE_STATUS :
       selectedCatalog.curatedOAuth === true && selectedCatalog.status === "verifying" ? CURATED_RECONNECT_STATUS : labels[selectedCatalog.status] ?? "Status unavailable",
-    message: selectedCatalog.curatedOAuth === true ? curatedBusy ? "Working…" : curatedMessage : "",
+    message: selectedCatalog.curatedOAuth === true ? curatedBusy ? "Working" : curatedMessage : "",
     ...(selectedCatalog.curatedOAuth === true && canStartSelectedCurated && ["not_connected", "revoked", "needs_reauth", "verifying"].includes(selectedCatalog.status) ? {
       connect: detailAction(["needs_reauth", "verifying"].includes(selectedCatalog.status) ? "Reconnect" : "Connect", curatedBusy || loading, () => { void connectCurated(selectedCatalog.connectorId, selectedCatalog.displayName); }),
     } : {}),
@@ -2867,7 +2866,7 @@ function OwnerConnectorsPanel({
   const initialCatalogLoading = !overview && loading && !catalogLoadFailed;
   const catalogState = initialCatalogLoading ? (
     <ConnectorsCatalogSkeleton
-      statusText="Loading connector catalog…"
+      statusText="Loading connector catalog"
       inProfile={inProfile}
     />
   ) : catalogLoadFailed ? (
@@ -2919,7 +2918,7 @@ function OwnerConnectorsPanel({
           </ShellActionSurface>
         ) : null}
         {activeConnector ? <ConnectorGlyph id={activeConnector} /> : null}
-        <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">
+        <h2 className="min-w-0 flex-1 break-words text-lg font-semibold">
           {activeConnector
             ? entries.find((entry) => entry.id === activeConnector)?.name || "Connector"
             : "Connectors"}
@@ -3152,7 +3151,7 @@ function OwnerConnectorsPanel({
                     {mailAccountDetail || "Reconnect needed"}
                   </p>
                 ) : signedInEmail ? (
-                  <p className="truncate text-sm text-muted-foreground">
+                  <p className="break-words text-sm text-muted-foreground">
                     Signed in as <span className="font-medium text-foreground">{signedInEmail}</span>
                   </p>
                 ) : gmail.loadingStatus || gmail.statusError ? (
@@ -3304,7 +3303,7 @@ function OwnerConnectorsPanel({
                   </p>
                   <p role="status" className="text-sm">
                     {loading
-                      ? "Checking Google Drive…"
+                      ? "Checking Google Drive"
                       : !statusChecked
                         ? "Connection status unavailable"
                         : drive
@@ -3417,9 +3416,9 @@ function OwnerConnectorsPanel({
                 className="text-sm text-muted-foreground"
               >
                 {drivePopupPending
-                  ? "Preparing secure Google sign-in…"
+                  ? "Preparing secure Google sign-in"
                   : driveBusy
-                    ? "Updating Google Drive…"
+                    ? "Updating Google Drive"
                     : driveMessage}
               </p>
               {pending && (
@@ -3630,7 +3629,7 @@ function OwnerConnectorsPanel({
                       {calendarDetail.status}
                     </p>
                   ) : signedInEmail ? (
-                    <p className="truncate text-sm text-muted-foreground">
+                    <p className="break-words text-sm text-muted-foreground">
                       Signed in as <span className="font-medium text-foreground">{signedInEmail}</span>
                     </p>
                   ) : null}
@@ -3729,7 +3728,7 @@ function OwnerConnectorsPanel({
                 {Object.entries(vaultConnections(financial.data?.data)).map(([itemId, connection]) => (
                   <div key={itemId} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border bg-background/60 p-3">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-normal">{connection.institution_name || "Bank connection"}</p>
+                      <p className="break-words text-sm font-normal">{connection.institution_name || "Bank connection"}</p>
                       <p className="text-xs text-muted-foreground">
                         {[
                           connection.status === "needs_relink" ? "Reconnect needed" : "Connected",

@@ -87,8 +87,8 @@ describe("One Location — link durations stay inside the server's ceiling", () 
     expect(HUB_SOURCE).not.toMatch(/up to 1 hour for a location link/i);
 
     // The public-link picker. Anyone holding the URL can watch, so its ceiling
-    // is three hours — deliberately below the private-share ceiling the invite
-    // picker is bound by.
+    // is two hours — matching the backend `le=2` ceiling and deliberately below
+    // the private-share ceiling.
     const start = HUB_SOURCE.indexOf("PUBLIC_LINK_DURATION_OPTIONS");
     expect(start).toBeGreaterThan(-1);
     const publicLinkSection = HUB_SOURCE.slice(start, start + 1200);
@@ -98,7 +98,7 @@ describe("One Location — link durations stay inside the server's ceiling", () 
 
     expect(publicHours.length).toBeGreaterThan(0);
     for (const hours of publicHours) {
-      expect(hours).toBeLessThanOrEqual(3);
+      expect(hours).toBeLessThanOrEqual(2);
     }
   });
 
@@ -176,7 +176,7 @@ describe("One Location — People actions stay reachable and single-flight", () 
     // mid-action is not a disabled control, it is a missing one.
     expect(findContactsControl).toContain('disabled={vm.busy === "contactSync"}');
     expect(findContactsControl).toContain('aria-busy={vm.busy === "contactSync" || undefined}');
-    expect(findContactsControl).toContain('"Finding contacts…"');
+    expect(findContactsControl).toContain('"Finding contacts"');
   });
 
   it("refuses a second tap rather than queueing it, in both presentations", () => {
@@ -216,12 +216,12 @@ describe("One Location — the Ask for location trail agrees with the screen", (
     );
     // …and the hub row that opens it names the same thing.
     expect(HUB_SOURCE).toContain(`title="${last}"`);
-    // Ask Step 2 drops the competing "Request Location" label on the recipient
-    // rail while Share Step 2 labels its rail "Sharing with" so Edit never floats.
+    // Share is a single merged screen without a separate "Sharing with" rail;
+    // Ask Step 2 drops the competing "Request Location" label on the recipient rail.
     expect(HUB_SOURCE).not.toMatch(
       /<SelectedRecipientsRail\s+title="Request Location"/,
     );
-    expect(HUB_SOURCE).toMatch(
+    expect(HUB_SOURCE).not.toMatch(
       /<SelectedRecipientsRail\s+title="Sharing with"/,
     );
   });
@@ -233,7 +233,7 @@ describe("Connect — no dead Scopes viewer", () => {
     // disabled: nothing to act on, and mostly the internal handle string.
     // Match the rendered label expression, not the bare word — the source
     // still explains in a comment why the control is gone.
-    expect(CONNECT_SOURCE).not.toMatch(/\?\s*"Loading…"\s*:\s*"Scopes"/);
+    expect(CONNECT_SOURCE).not.toMatch(/\?\s*"Loading"\s*:\s*"Scopes"/);
     expect(CONNECT_SOURCE).not.toMatch(/>\s*Scopes\s*</);
     expect(CONNECT_SOURCE).not.toContain("viewInformationScopes");
     expect(CONNECT_SOURCE).not.toContain("informationScopeDraft");

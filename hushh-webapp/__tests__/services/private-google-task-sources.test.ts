@@ -36,8 +36,8 @@ describe("bounded private Google task reads", () => {
       ...(reviewContract === 1 ? { reviewContract } : {}),
     });
     expect(pod).toHaveBeenCalledExactlyOnceWith(`actions/${proposalId}/confirm`, reviewContract === 1 ? {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ review_contract: 1 }),
-    } : { method: "POST" });
+      method: "POST", signal: expect.any(AbortSignal), headers: { "Content-Type": "application/json" }, body: JSON.stringify({ review_contract: 1 }),
+    } : { method: "POST", signal: expect.any(AbortSignal) });
     expect(ApiService.apiFetch).not.toHaveBeenCalled();
   });
   it("routes Calendar content only to the owner's pod without sending a hub/vault token", async () => {

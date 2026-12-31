@@ -1,11 +1,17 @@
 "use client";
 
+import { beginDeviceKeyRemoval, type DeviceKeyRemoval } from "@/lib/services/device-key-fence";
 import { forgetChatCardLedger } from "@/lib/agent/chat-card-ledger";
 import { forgetMailAttentionDismissals } from "@/lib/agent/mail-attention-dismissals";
+import { forgetAttendingAll } from "@/lib/calendar/calendar-attend-both";
 import { forgetKeptReminderChoices } from "@/lib/calendar/calendar-reminders";
 import { forgetSends } from "@/lib/mail/mail-send-attempts";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { forgetFeedDeviceState } from "@/lib/feed/feed-clear-watermark";
+import { forgetFeedPageBackfillState } from "@/lib/feed/feed-page-backfill";
+import { forgetVaultLoginCards } from "@/lib/secrets/login-card-memory";
+import { forgetLoginCardPrefills } from "@/lib/secrets/login-chat-offer";
+import { forgetLocationOnboarding } from "@/lib/one-location/onboarding-storage";
 import { forgetLocationMemory } from "@/lib/one-location/location-grant-memory";
 import { KaiNavTourLocalService } from "@/lib/services/finance-nav-tour-local-service";
 import { CapabilityTourService } from "@/lib/services/capability-tour-service";
@@ -31,13 +37,17 @@ import { VaultQuickUnlockTrustLocalService } from "@/lib/services/vault-quick-un
  */
 export class UserLocalStateService {
   /**
-   * Remove device-held key material that only a deleted account may lose: the
-   * One Location private key and the native vault quick-unlock secret. Never
-   * called on sign-out, where both must survive for the next unlock. Never
-   * throws, because the account deletion it follows has already committed.
+   * Remove device-held key material that only a deleted or reset account may
+   * lose: the One Location private key and the native vault quick-unlock secret.
+   * Never called on sign-out, where both must survive for the next unlock. Never
+   * throws, because the erasure it follows has already committed. Returns false
+   * when something is still on the device.
    */
-  static async clearDeviceSecretsForDeletedAccount(userId: string): Promise<void> {
-    if (!userId) return;
+  static async clearDeviceSecretsForDeletedAccount(
+    userId: string,
+    removal: DeviceKeyRemoval = beginDeviceKeyRemoval(userId),
+  ): Promise<boolean> {
+    if (!userId) return true;
     const results = await Promise.allSettled([
       import("@/lib/one-location/sms-alarm-state").then(({ forgetSmsAlarms }) => forgetSmsAlarms(userId)),
       import("@capacitor/core").then(async ({ Capacitor }) => {
@@ -49,10 +59,10 @@ export class UserLocalStateService {
         OnboardingLocalService.clearReleaseNotices(userId),
       ),
       import("@/lib/one-location/encryption").then(({ forgetLocationRecipientKey }) =>
-        forgetLocationRecipientKey(userId),
+        forgetLocationRecipientKey(userId, removal),
       ),
       import("@/lib/services/vault-bootstrap-service").then(({ VaultBootstrapService }) =>
-        VaultBootstrapService.clearDeviceVaultSecretsForDeletedAccount(userId),
+        VaultBootstrapService.clearDeviceVaultSecretsForDeletedAccount(userId, removal),
       ),
     ]);
     for (const result of results) {
@@ -60,12 +70,17 @@ export class UserLocalStateService {
         console.warn("[UserLocalStateService] Failed clearing deleted-account device secrets:", result.reason);
       }
     }
+    return results.every((result) => result.status === "fulfilled");
   }
 
   static async clearForUser(userId: string, options: { deleteDurableReceipts?: boolean } = {}): Promise<void> {
     if (!userId) return;
     // The encrypted chat keeps the record, so the next sign-in still knows.
     forgetChatCardLedger(userId);
+    forgetFeedPageBackfillState(userId);
+    // Login chat cards keep outcomes only, and even those leave with the account.
+    forgetVaultLoginCards(userId);
+    forgetLoginCardPrefills();
     forgetSends(userId, { deleted: options.deleteDurableReceipts });
     const messageDraftCleanup = MessagesDraftService.clearForUser(userId);
     void messageDraftCleanup.catch(() => undefined);
@@ -78,7 +93,7 @@ export class UserLocalStateService {
     const { clearAgentActionLog } = await import("@/lib/agent/agent-action-log-store");
     const { clearAgentChatHistoryCache } = await import("@/lib/agent/agent-chat-history-cache");
     const { clearFilesCache } = await import("@/lib/files/files-cache");
-    const { deleteEncryptedOwnerUiRecords } = await import("@/lib/storage/encrypted-owner-ui-cache");
+    const { purgeEncryptedOwnerUiRecords } = await import("@/lib/storage/encrypted-owner-ui-cache");
     clearMarkdownMemory(userId);
     clearCachedGmailReceipts(userId);
     clearLiveActivity(userId);
@@ -96,8 +111,11 @@ export class UserLocalStateService {
       // survive sign-out and leave with Reset or deletion.
       forgetMailAttentionDismissals(userId);
       forgetKeptReminderChoices(userId);
+      forgetAttendingAll(userId);
       // The deleted owner's id must not stay on the device; sign-out keeps the seen notice.
       clearLiveActivityNotice(userId);
+      // Sign-out keeps the seen introduction; a fresh account starts with it.
+      forgetLocationOnboarding(userId);
     }
 
     OneSetupCompletionHintService.clear(userId);
@@ -113,7 +131,7 @@ export class UserLocalStateService {
 
     const tasks: [Promise<unknown>, ...Promise<unknown>[]] = [
       messageDraftCleanup,
-      deleteEncryptedOwnerUiRecords(userId),
+      purgeEncryptedOwnerUiRecords(userId),
       DeviceResourceCacheService.invalidateResourcePrefix(userId, ""),
       deleteOwnerPodRecords(userId),
       PreVaultOnboardingService.clear(userId),

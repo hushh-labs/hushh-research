@@ -9,7 +9,6 @@
 .plain > button:disabled { color: var(--app-secondary-label); cursor: default; }
 .plain .chip button { min-height: 44px; color: var(--app-secondary-label); font-size: 12px; cursor: pointer; }
 .plain .chip button > span { border: 0; background: none; box-shadow: none; padding-inline-end: 0; }
-.plain .chip button > span > span { min-width: 0; }
 /* The other tabs: the same words with no picture, as tall as one control. */
 .line { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 12px; }
 .line > div { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; column-gap: 12px; }
@@ -22,13 +21,12 @@
 .note { min-height: 18px; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }
 .note p { margin: 0; }
 @media (width < 768px) { .line > div { flex-flow: column nowrap; align-items: flex-start; } }
-/* Words wrap to two lines or shorten; they never grow the banner. */
 .hero {
   position: relative;
   container-type: inline-size;
   display: flex;
   align-items: center;
-  height: 96px;
+  min-height: 96px;
   gap: 12px;
   padding-inline-end: 12px;
   overflow: hidden;
@@ -56,24 +54,16 @@
   z-index: 1;
   overflow-wrap: anywhere;
 }
-/* Two title lines and one 44px action fill the banner; a one-line title sits on the action. */
-.content:has(> button) {
-  grid-template-rows: 44px 44px;
-}
 .content h2 {
   --foundation-title2-size: 16px;
   --foundation-title3-size: 16px;
   --foundation-title2-line: 22px;
   align-self: end;
-  display: -webkit-box;
-  max-height: 44px;
   margin: 0;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
   font-size: 16px;
   line-height: 22px;
   font-weight: 600;
+  overflow-wrap: break-word;
 }
 .content button {
   display: inline-flex;
@@ -94,10 +84,6 @@
 .content button:disabled {
   color: inherit;
   cursor: default;
-}
-.content > button,
-.chip button {
-  white-space: nowrap;
 }
 .content > button {
   grid-column: 1;
@@ -137,18 +123,13 @@
 /* Words that are not a button have no box. */
 .chip p {
   margin: 0;
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
   color: #344258;
+  overflow-wrap: break-word;
 }
 .chip button > span > span {
-  /* "Last 7 days synced", so the chip is the same size from the first check to the last. */
-  min-width: 114px;
+  min-width: 0;
   text-align: start;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .chip i {
   flex: none;
@@ -195,6 +176,7 @@
   }
 }
 @container (max-width: 340px) {
+  .content .chip { grid-row: 3; grid-column: 1 / -1; justify-self: start; }
   .chip svg {
     display: none;
   }

@@ -106,7 +106,7 @@ export function NativePrivateGoogleConnectorHandoff() {
       <DialogDescription>{includeOtherContacts ? 'Allow Agent One to look up people Google saved in Other Contacts for scheduling.' : includeCalendarList ? 'Allow Agent One to list your subscribed Google calendars.' : 'This phone connects Google to the private agent of the account signed in here.'}</DialogDescription>
       {!Capacitor.isNativePlatform() && connector ? <GoogleConnectorPhoneHandoff handoff={phoneHandoff(connector, includeOtherContacts, includeCalendarList, addMailbox)} calendar={calendar} /> : !loading && !user ? <Button onClick={() => { setPaused(true); router.push(ROUTES.LOGIN); }}>Sign in on this phone</Button> :
         !vaultKey || !vaultOwnerToken ? <Button disabled={loading} onClick={() => { setPaused(true); router.push(ROUTES.PROFILE_CONNECTORS); }}>Unlock your vault</Button> :
-          <Button disabled={busy} onClick={() => void connect()}>{busy ? 'Connecting…' : 'Continue with Google'}</Button>}
+          <Button disabled={busy} onClick={() => void connect()}>{busy ? 'Connecting' : 'Continue with Google'}</Button>}
       {message && <p role="status" className={calendar ? calendarPresentation.support : "text-sm"}>{message}</p>}
     </DialogContent>
   </Dialog>{transitionDialog}</>;

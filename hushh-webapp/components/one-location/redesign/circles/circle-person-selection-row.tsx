@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { Check } from "@/components/icons";
 import { SettingsRow } from "@/components/app-ui/settings-ui";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
@@ -30,6 +31,7 @@ export function CirclePersonSelectionRow({
   disabled,
   onToggle,
   ariaLabel,
+  description,
   testId,
 }: {
   person: OneLocationCircleEligibleConnection;
@@ -37,6 +39,7 @@ export function CirclePersonSelectionRow({
   disabled: boolean;
   onToggle: () => void;
   ariaLabel?: string;
+  description?: ReactNode;
   testId?: string;
 }) {
   const name = connectPersonName(person);
@@ -44,10 +47,12 @@ export function CirclePersonSelectionRow({
     <SettingsRow
       layout="person"
       leadingInteractive
+      className="[&>.grid]:!min-h-[48px] [&>.grid]:!px-3.5 [&>.grid]:!py-1.5 after:!left-[62px]"
       leading={
         <ConnectionPersonAvatar
           userId={person.userId}
           size="list"
+          className="!size-9"
           photoUrl={person.photoUrl}
           label={name}
           verified={Boolean(person.isRia)}
@@ -55,7 +60,13 @@ export function CirclePersonSelectionRow({
         />
       }
       title={name}
-      description={<CirclePersonSelectionDetail person={person} />}
+      description={
+        description !== undefined ? (
+          description
+        ) : (
+          <CirclePersonSelectionDetail person={person} />
+        )
+      }
       ariaPressed={selected}
       ariaLabel={ariaLabel ?? `${selected ? "Deselect" : "Select"} ${name}`}
       describeContent
@@ -64,13 +75,13 @@ export function CirclePersonSelectionRow({
         <span
           aria-hidden="true"
           className={cn(
-            "flex size-6 shrink-0 items-center justify-center rounded-full border",
+            "flex size-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px]",
             selected
               ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)]"
               : "border-border bg-transparent",
           )}
         >
-          {selected ? <Check className="size-4" weight="bold" /> : null}
+          {selected ? <Check className="size-2.5" weight="bold" /> : null}
         </span>
       }
       onClick={onToggle}

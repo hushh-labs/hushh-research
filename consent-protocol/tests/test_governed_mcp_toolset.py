@@ -23,6 +23,7 @@ from hushh_mcp.one_adk.governed_mcp_toolset import (
 )
 from hushh_mcp.services.external_mcp_client import ExternalMcpError
 from hushh_mcp.services.mcp_public_http import create_bounded_mcp_http_client
+from tests.helpers.adk_test_clock import adk_test_clock
 
 
 @pytest.fixture(autouse=True)
@@ -2251,11 +2252,11 @@ async def test_curated_failures_are_mapped_by_cause_not_lumped_into_reconnect(
     assert f"cause={failure[0].replace('_', '.')}" in line and "connector=hubspot" in line
 
 
+@adk_test_clock()
 async def test_a_token_refresh_is_never_abandoned_when_the_callers_budget_lapses(
     registry_harness, monkeypatch
 ):
     """The provider may rotate a single-use refresh token; losing the new one forces a reconnect."""
-    import asyncio
 
     row = dict(
         status="connected", connection_generation=1, credential_version=1, verified_policy_hash=None

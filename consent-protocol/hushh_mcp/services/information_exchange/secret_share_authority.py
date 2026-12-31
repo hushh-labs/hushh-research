@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from hushh_mcp.consent.pkm_scope_policy import is_owner_item_grant_scope
+from hushh_mcp.services.connection_graph_service import lock_connection_graph_users_async
 from hushh_mcp.services.domain_contracts import get_domain_sharing_policy
 
 from .contracts import ExchangeError, SecretShareCreateRequest
@@ -26,6 +27,7 @@ from .secret_audit_ledger import (
     resolve_audit_hmac_key,
     verify_secret_audit_rows,
 )
+from .secret_share_connections import require_active_connection
 
 logger = logging.getLogger(__name__)
 
@@ -132,12 +134,17 @@ class SecretShareAuthority:
     ) -> dict[str, Any]:
         """Create an owner-started single-item zero-knowledge secret share."""
         scope = _assert_secret_item_policy(payload.secret_id)
+        if payload.share_mode == "fragment_link" and payload.recipient_user_id is not None:
+            raise ExchangeError("fragment_link_recipient_refused", status=400)
         if payload.recipient_user_id and payload.recipient_user_id == owner_user_id:
             raise ExchangeError("self_secret_share_refused", status=400)
 
         share_id = payload.share_id or f"secsh_{uuid.uuid4().hex[:24]}"
         now = _now()
-        expires_at = now + timedelta(hours=payload.expires_in_hours)
+        minutes = payload.expires_in_minutes  # person-to-person login timers win over hours
+        expires_at = now + timedelta(
+            minutes=minutes if minutes is not None else payload.expires_in_hours * 60
+        )
 
         async def _op(c: Any) -> dict[str, Any]:
             existing = await c.fetchrow(
@@ -146,6 +153,10 @@ class SecretShareAuthority:
             )
             if existing is not None:
                 raise ExchangeError("secret_share_already_exists", status=409)
+            if payload.share_mode == "named_connection":
+                recipient = str(payload.recipient_user_id)
+                await lock_connection_graph_users_async(c, user_ids=(owner_user_id, recipient))
+                await require_active_connection(c, owner_user_id, recipient)
             row = await c.fetchrow(
                 """INSERT INTO information_exchange_secret_shares (
                     share_id, owner_user_id, secret_id, scope, share_mode, status,
@@ -219,7 +230,9 @@ class SecretShareAuthority:
                     raise ExchangeError("secret_share_auth_required", status=401)
                 if actor_user_id != data["recipient_user_id"]:
                     raise ExchangeError("secret_share_recipient_refused", status=403)
-            audit_actor = actor_user_id or "fragment_link_recipient"
+                audit_actor = actor_user_id
+            else:
+                audit_actor = "fragment_link_recipient"
             if action == "revealed":
                 if int(data["view_count"]) >= int(data["max_views"]):
                     raise ExchangeError("secret_share_view_limit_reached", status=410)

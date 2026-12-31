@@ -35,11 +35,22 @@ from starlette.types import Receive, Scope, Send
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
+    DEFAULT_SENTINEL_CONTROL_PORT,
+    DEFAULT_SENTINEL_NAMESPACE,
+    DEFAULT_SENTINEL_SERVICE_NAME,
     ClaimedSandboxEndpoint,
     LiveK8sSandboxClaimClient,
+    SandboxClaimAlreadyExistsError,
     SandboxClaimCleanupPending,
     SandboxClaimPort,
     SentinelControlClient,
+)
+from hushh_mcp.services.agent_sandbox.lease_store import (
+    InMemorySandboxLeaseStore,
+    LeaseGenerationFencedError,
+    SandboxLeaseStore,
+    StoredOwnerLease,
+    create_sandbox_lease_store_from_env,
 )
 from hushh_mcp.services.http_security_headers import create_hardened_edge_gateway
 from hushh_mcp.services.sandbox_timing import (
@@ -97,8 +108,24 @@ OWNER_SLOT_WAITERS_LIMIT = 4
 BACKGROUND_READ_TIMEOUT_S = 20.0
 SANDBOX_OWNER_BUSY_CODE = "SANDBOX_OWNER_BUSY"
 SANDBOX_NOT_RUNNING_CODE = "SANDBOX_NOT_RUNNING"
+ONE_HIGH_DEMAND_CODE = "ONE_HIGH_DEMAND"
 _OWNER_BUSY_RETRY_AFTER_S = 2
 _NOT_RUNNING_RETRY_AFTER_S = 10
+DEFAULT_HIGH_DEMAND_RETRY_AFTER_S = 5
+ONE_HIGH_DEMAND_MESSAGE = (
+    "One is helping a lot of people right now. Your workspace is safe, "
+    "and you can try again in a few seconds."
+)
+
+# Decoupled K8s SandboxClaim safety TTL floor: always strictly greater than the
+# 1000s Cloud Run / scheduled-worker socket deadline even when idle_timeout_s is 300s.
+DEFAULT_CLAIM_SAFETY_TTL_S = 1800
+MIN_CLAIM_SAFETY_TTL_S = 1200
+
+# Gateway-wide concurrency ceiling (leaves safe headroom below Cloud Run --concurrency=80
+# for health checks, admin teardown, and graceful draining).
+DEFAULT_GATEWAY_MAX_CONCURRENT_REQUESTS = 72
+DEFAULT_GATEWAY_MAX_CONCURRENT_WAKES = 48
 
 
 @dataclass(frozen=True)
@@ -127,6 +154,7 @@ class BackgroundRoute:
 BACKGROUND_ROUTES: tuple[BackgroundRoute, ...] = (
     BackgroundRoute("GET", re.compile(r"api/one/pod/live/readiness"), BACKGROUND_READ_TIMEOUT_S),
     BackgroundRoute("GET", re.compile(r"api/one/pod/goals-plan"), BACKGROUND_READ_TIMEOUT_S),
+    BackgroundRoute("GET", re.compile(r"api/one/pod/feed/for-you"), BACKGROUND_READ_TIMEOUT_S),
     BackgroundRoute(
         "GET",
         re.compile(r"api/one/pod/connectors/(?:gmail|drive|contacts)(?:/accounts)?"),
@@ -171,6 +199,39 @@ class OwnerSlot:
             return
         self._released = True
         self._manager._release_owner_slot(self._owner)
+
+
+class GatewayAdmissionSlot:
+    """One admitted request against the gateway replica's global concurrency ceiling."""
+
+    __slots__ = ("_manager", "_released")
+
+    def __init__(self, manager: SandboxEdgeGatewayManager) -> None:
+        self._manager = manager
+        self._released = False
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._manager._release_gateway_slot()
+
+
+class GatewayHighDemandError(RuntimeError):
+    """Typed admission refusal when gateway concurrency or wake backlog hits ceiling."""
+
+    def __init__(
+        self,
+        *,
+        retry_after_seconds: int = DEFAULT_HIGH_DEMAND_RETRY_AFTER_S,
+        queue_hint: dict[str, Any] | None = None,
+        message: str = ONE_HIGH_DEMAND_MESSAGE,
+    ) -> None:
+        self.code = ONE_HIGH_DEMAND_CODE
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+        self.queue_hint = dict(queue_hint or {"state": "high_demand", "retryable": True})
+        self.user_message = message
+        super().__init__(message)
 
 
 class SandboxActivationError(RuntimeError):
@@ -303,6 +364,10 @@ class ActiveOwnerLease:
     last_sentinel_sync_s: float = 0.0
     active_ws_count: int = 0
     active_http_count: int = 0
+    generation: int = 0
+    gateway_instance_id: str = ""
+    claim_uid: str | None = None
+    last_store_renew_s: float = 0.0
 
 
 def _endpoint_scheme(endpoint: ClaimedSandboxEndpoint) -> str:
@@ -344,6 +409,16 @@ class _Retirement:
     # Cleared independently as each idempotent operation is acknowledged.
     lease_id: str | None
     claim_name: str | None
+    generation: int = 0
+    store_lease_id: str | None = None
+
+
+def _default_gateway_instance_id() -> str:
+    explicit = (os.environ.get("HUSSH_SANDBOX_GATEWAY_INSTANCE_ID") or "").strip()
+    if explicit:
+        return explicit[:96]
+    rev = (os.environ.get("K_REVISION") or "gw").strip()
+    return f"{rev}-{secrets.token_hex(4)}"[:96]
 
 
 class SandboxEdgeGatewayManager:
@@ -379,6 +454,16 @@ class SandboxEdgeGatewayManager:
         proxy_connect_timeout_s: float = 2.5,
         proxy_read_timeout_s: float = 240.0,
         clock_s: Callable[[], float] | None = None,
+        lease_store: SandboxLeaseStore | None = None,
+        owns_lease_store: bool | None = None,
+        gateway_instance_id: str | None = None,
+        claim_safety_ttl_s: int | None = None,
+        claiming_lease_ttl_s: float | None = None,
+        peer_claim_wait_timeout_s: float = 30.0,
+        peer_claim_poll_interval_s: float = 0.05,
+        max_concurrent_requests: int = DEFAULT_GATEWAY_MAX_CONCURRENT_REQUESTS,
+        max_concurrent_wakes: int = DEFAULT_GATEWAY_MAX_CONCURRENT_WAKES,
+        gateway_reserved_interactive_slots: int | None = None,
     ) -> None:
         if len(master_seed) < 32:
             raise ValueError("Edge gateway master_seed must be at least 32 bytes")
@@ -387,6 +472,13 @@ class SandboxEdgeGatewayManager:
         self.sentinel_control = sentinel_control
         self.warm_pool_name = warm_pool_name
         self.idle_timeout_s = max(1.0, float(idle_timeout_s))
+        if claim_safety_ttl_s is not None:
+            self.claim_safety_ttl_s = max(60, min(3600, int(claim_safety_ttl_s)))
+        else:
+            self.claim_safety_ttl_s = max(
+                MIN_CLAIM_SAFETY_TTL_S,
+                min(3600, max(DEFAULT_CLAIM_SAFETY_TTL_S, int(self.idle_timeout_s) + 600)),
+            )
         self._activation_guard = (activation_header_value or "").strip()
         self.admin_header_value = (admin_header_value or "").strip()
         self.pod_url_base = (pod_url_base or "").strip().rstrip("/")
@@ -412,11 +504,41 @@ class SandboxEdgeGatewayManager:
         self.proxy_connect_timeout_s = max(0.1, float(proxy_connect_timeout_s))
         self.proxy_read_timeout_s = max(1.0, float(proxy_read_timeout_s))
         self._clock_s = clock_s or time.monotonic
+        self.gateway_instance_id = (
+            gateway_instance_id or ""
+        ).strip() or _default_gateway_instance_id()
+        if lease_store is None:
+            self.lease_store: SandboxLeaseStore = InMemorySandboxLeaseStore(clock_s=self._clock_s)
+            self._owns_lease_store = True if owns_lease_store is None else bool(owns_lease_store)
+        else:
+            self.lease_store = lease_store
+            self._owns_lease_store = False if owns_lease_store is None else bool(owns_lease_store)
+        self.claiming_lease_ttl_s = (
+            max(1.0, float(claiming_lease_ttl_s))
+            if claiming_lease_ttl_s is not None
+            else max(60.0, min(300.0, self.claim_timeout_s + self.health_poll_timeout_s))
+        )
+        self.peer_claim_wait_timeout_s = max(0.1, float(peer_claim_wait_timeout_s))
+        self.peer_claim_poll_interval_s = max(0.01, float(peer_claim_poll_interval_s))
+        self.max_concurrent_requests = max(1, int(max_concurrent_requests))
+        self.max_concurrent_wakes = max(1, int(max_concurrent_wakes))
+        if gateway_reserved_interactive_slots is not None:
+            self.gateway_reserved_interactive_slots = max(
+                0, min(self.max_concurrent_requests - 1, int(gateway_reserved_interactive_slots))
+            )
+        else:
+            self.gateway_reserved_interactive_slots = (
+                min(8, self.max_concurrent_requests // 10)
+                if self.max_concurrent_requests >= 10
+                else 0
+            )
         self._leases: dict[str, ActiveOwnerLease] = {}
         self._retiring: dict[str, _Retirement] = {}
         self._owner_locks: dict[str, asyncio.Lock] = {}
         self._owner_inflight: dict[str, int] = {}
         self._owner_slot_waiters: dict[str, list[tuple[bool, asyncio.Future[OwnerSlot]]]] = {}
+        self._global_inflight: int = 0
+        self._global_wakes_inflight: int = 0
         self._hub_http_client: httpx.AsyncClient | None = None
         self._hub_http_loop: asyncio.AbstractEventLoop | None = None
         self._proxy_http_client: httpx.AsyncClient | None = None
@@ -459,12 +581,14 @@ class SandboxEdgeGatewayManager:
         return self._proxy_http_client
 
     def _claim_shutdown_seconds(self) -> int:
-        # Give K8s lifecycle.shutdownTime a safety margin beyond the Edge's sliding
-        # idle reaper so active users do not hit a fixed wall-clock pod deletion
-        # while the Edge still caches the pod IP. Truly idle leases are still reaped
-        # on schedule at `idle_timeout_s` by `reap_idle_leases()`.
-        base_idle = int(self.idle_timeout_s)
-        return max(60, min(3600, max(base_idle * 2, base_idle + 300)))
+        # Decoupled K8s SandboxClaim safety TTL: never drops below the configured safety
+        # floor (1800s default, > 1000s Edge socket timeout) even when idle_timeout_s is 300s.
+        # Active streams/voice/scheduled runs renew this independently while truly idle
+        # leases are still reaped on schedule at `idle_timeout_s` by `reap_idle_leases()`.
+        return max(60, min(3600, int(self.claim_safety_ttl_s)))
+
+    def _store_lease_ttl_seconds(self) -> float:
+        return float(max(self._claim_shutdown_seconds(), int(self.idle_timeout_s) + 300))
 
     async def aclose(self) -> None:
         if self._hub_http_client is not None and not self._hub_http_client.is_closed:
@@ -475,6 +599,17 @@ class SandboxEdgeGatewayManager:
             await self._proxy_http_client.aclose()
         self._proxy_http_client = None
         self._proxy_http_loop = None
+        claim_aclose = getattr(self.claim_client, "aclose", None)
+        if callable(claim_aclose):
+            with contextlib.suppress(Exception):
+                await claim_aclose()
+        sentinel_aclose = getattr(self.sentinel_control, "aclose", None)
+        if callable(sentinel_aclose):
+            with contextlib.suppress(Exception):
+                await sentinel_aclose()
+        if self._owns_lease_store:
+            with contextlib.suppress(Exception):
+                await self.lease_store.aclose()
 
     def _lock_for(self, hushh_id: str) -> asyncio.Lock:
         lock = self._owner_locks.get(hushh_id)
@@ -486,8 +621,270 @@ class SandboxEdgeGatewayManager:
     def active_count(self) -> int:
         return len(self._leases)
 
+    def global_inflight(self) -> int:
+        return self._global_inflight
+
+    def global_wakes_inflight(self) -> int:
+        return self._global_wakes_inflight
+
     def owner_inflight(self, hushh_id: str) -> int:
         return self._owner_inflight.get(hushh_id, 0)
+
+    def build_high_demand_hint(self, *, wake_saturated: bool = False) -> tuple[int, dict[str, Any]]:
+        """Build calm retry-after seconds and structured queue hint for ONE_HIGH_DEMAND."""
+        if wake_saturated:
+            retry_after = min(
+                15, max(DEFAULT_HIGH_DEMAND_RETRY_AFTER_S, 5 + (self._global_wakes_inflight // 8))
+            )
+            return retry_after, {
+                "state": "warming_capacity",
+                "retryable": True,
+                "estimated_wait_seconds": retry_after,
+                "active_wakes": self._global_wakes_inflight,
+                "wake_capacity": self.max_concurrent_wakes,
+            }
+        retry_after = min(
+            15, max(DEFAULT_HIGH_DEMAND_RETRY_AFTER_S, 5 + (self._global_inflight // 20))
+        )
+        return retry_after, {
+            "state": "high_demand",
+            "retryable": True,
+            "estimated_wait_seconds": retry_after,
+            "active_requests": self._global_inflight,
+            "capacity": self.max_concurrent_requests,
+        }
+
+    def try_acquire_gateway_slot(self, *, background: bool) -> GatewayAdmissionSlot | None:
+        """Admit one request into the gateway replica's concurrency ceiling (event-loop atomic)."""
+        reserved = self.gateway_reserved_interactive_slots if background else 0
+        limit = max(1, self.max_concurrent_requests - reserved)
+        if self._global_inflight >= limit:
+            return None
+        self._global_inflight += 1
+        return GatewayAdmissionSlot(self)
+
+    def _release_gateway_slot(self) -> None:
+        self._global_inflight = max(0, self._global_inflight - 1)
+
+    def _try_enter_wake(self) -> bool:
+        if self._global_wakes_inflight >= self.max_concurrent_wakes:
+            return False
+        self._global_wakes_inflight += 1
+        return True
+
+    def _leave_wake(self) -> None:
+        self._global_wakes_inflight = max(0, self._global_wakes_inflight - 1)
+
+    async def _claim_create(
+        self,
+        *,
+        claim_name: str,
+        billing_space_id: str,
+        warm_pool_name: str,
+        idle_shutdown_seconds: int,
+        timeout_s: float,
+    ) -> ClaimedSandboxEndpoint:
+        acreate = getattr(self.claim_client, "acreate_and_wait_claim", None)
+        if callable(acreate) and "create_and_wait_claim" not in getattr(
+            self.claim_client, "__dict__", {}
+        ):
+            endpoint: ClaimedSandboxEndpoint = await acreate(
+                claim_name=claim_name,
+                billing_space_id=billing_space_id,
+                warm_pool_name=warm_pool_name,
+                idle_shutdown_seconds=idle_shutdown_seconds,
+                timeout_s=timeout_s,
+            )
+            return endpoint
+        return await asyncio.to_thread(
+            self.claim_client.create_and_wait_claim,
+            claim_name=claim_name,
+            billing_space_id=billing_space_id,
+            warm_pool_name=warm_pool_name,
+            idle_shutdown_seconds=idle_shutdown_seconds,
+            timeout_s=timeout_s,
+        )
+
+    async def _claim_delete(self, claim_name: str) -> None:
+        adelete = getattr(self.claim_client, "adelete_claim", None)
+        if callable(adelete) and "delete_claim" not in getattr(self.claim_client, "__dict__", {}):
+            await adelete(claim_name)
+            return
+        await asyncio.to_thread(self.claim_client.delete_claim, claim_name)
+
+    async def _claim_extend(self, claim_name: str, *, idle_shutdown_seconds: int) -> bool:
+        aextend = getattr(self.claim_client, "aextend_claim_shutdown", None)
+        if callable(aextend) and "extend_claim_shutdown" not in getattr(
+            self.claim_client, "__dict__", {}
+        ):
+            return bool(await aextend(claim_name, idle_shutdown_seconds=idle_shutdown_seconds))
+        extend = getattr(self.claim_client, "extend_claim_shutdown", None)
+        if callable(extend):
+            return bool(
+                await asyncio.to_thread(
+                    extend, claim_name, idle_shutdown_seconds=idle_shutdown_seconds
+                )
+            )
+        return False
+
+    async def _inspect_pod_termination(self, sandbox_name: str) -> str | None:
+        ainspect = getattr(self.claim_client, "ainspect_pod_termination", None)
+        if callable(ainspect) and "inspect_pod_termination" not in getattr(
+            self.claim_client, "__dict__", {}
+        ):
+            reason: str | None = await ainspect(sandbox_name)
+            return reason
+        inspect_fn = getattr(self.claim_client, "inspect_pod_termination", None)
+        if callable(inspect_fn):
+            sync_reason: str | None = await asyncio.to_thread(inspect_fn, sandbox_name)
+            return sync_reason
+        return None
+
+    async def _sentinel_set_policy(self, **kwargs: Any) -> Any:
+        control = self.sentinel_control
+        if control is None:
+            raise RuntimeError("Sentinel control client is not configured")
+        aset = getattr(control, "aset_lease_policy_with_ip", None)
+        if callable(aset) and "set_lease_policy_with_ip" not in getattr(control, "__dict__", {}):
+            return await aset(**kwargs)
+        return await asyncio.to_thread(control.set_lease_policy_with_ip, **kwargs)
+
+    async def _sentinel_mint_surrogate(self, **kwargs: Any) -> str:
+        control = self.sentinel_control
+        if control is None:
+            raise RuntimeError("Sentinel control client is not configured")
+        amint = getattr(control, "amint_model_surrogate", None)
+        if callable(amint) and "mint_model_surrogate" not in getattr(control, "__dict__", {}):
+            return str(await amint(**kwargs))
+        return str(await asyncio.to_thread(control.mint_model_surrogate, **kwargs))
+
+    async def _sentinel_delete_lease(self, lease_id: str) -> None:
+        control = self.sentinel_control
+        if control is None:
+            return
+        adelete = getattr(control, "adelete_lease", None)
+        if callable(adelete) and "delete_lease" not in getattr(control, "__dict__", {}):
+            if await adelete(lease_id) is False:
+                raise RuntimeError("Sentinel retirement unconfirmed")
+            return
+        if hasattr(control, "delete_lease"):
+            if await asyncio.to_thread(control.delete_lease, lease_id) is False:
+                raise RuntimeError("Sentinel retirement unconfirmed")
+            return
+        arevoke = getattr(control, "arevoke_lease", None)
+        if callable(arevoke) and "revoke_lease" not in getattr(control, "__dict__", {}):
+            await arevoke(lease_id)
+            return
+        await asyncio.to_thread(control.revoke_lease, lease_id)
+
+    def _hydrate_local_lease(
+        self,
+        stored: StoredOwnerLease,
+        *,
+        existing: ActiveOwnerLease | None = None,
+        local_claim_expires_at_s: float | None = None,
+        local_surrogate_expires_at_s: float | None = None,
+    ) -> ActiveOwnerLease:
+        now_local = self._clock_s()
+        now_store = self.lease_store.now_s()
+        idle_elapsed = max(0.0, now_store - stored.last_activity_at_s)
+        mapped_last_activity = now_local - idle_elapsed
+        if local_claim_expires_at_s is not None:
+            mapped_claim_exp = local_claim_expires_at_s
+        elif stored.claim_expires_at_s is not None:
+            mapped_claim_exp = now_local + (stored.claim_expires_at_s - now_store)
+        else:
+            mapped_claim_exp = now_local + float(self._claim_shutdown_seconds())
+        if local_surrogate_expires_at_s is not None:
+            mapped_surrogate_exp = local_surrogate_expires_at_s
+        elif stored.surrogate_expires_at_s is not None:
+            mapped_surrogate_exp = now_local + (stored.surrogate_expires_at_s - now_store)
+        else:
+            mapped_surrogate_exp = 0.0
+
+        if (
+            existing is not None
+            and existing.generation == stored.generation
+            and existing.lease_id == stored.lease_id
+        ):
+            existing.pod_ip = stored.pod_ip
+            existing.port = stored.pod_port
+            existing.sandbox_name = stored.sandbox_name
+            existing.claim_name = stored.claim_name
+            existing.pod_key_id = stored.pod_key_id
+            existing.pod_public_key = stored.pod_public_key
+            existing.claim_uid = stored.claim_uid
+            existing.gateway_instance_id = stored.gateway_instance_id
+            existing.last_activity_s = max(existing.last_activity_s, mapped_last_activity)
+            if stored.claim_expires_at_s is not None:
+                existing.claim_expires_at_s = max(existing.claim_expires_at_s, mapped_claim_exp)
+            if stored.surrogate_expires_at_s is not None:
+                existing.surrogate_expires_at_s = mapped_surrogate_exp
+            return existing
+
+        pod_key_id = stored.pod_key_id
+        pod_public_key = stored.pod_public_key
+        if not pod_key_id or not pod_public_key:
+            _, derived_pub, derived_kid = derive_owner_pod_identity(
+                bytes(self._master_seed), stored.hushh_id
+            )
+            pod_key_id = pod_key_id or derived_kid
+            pod_public_key = pod_public_key or derived_pub
+
+        return ActiveOwnerLease(
+            hushh_id=stored.hushh_id,
+            lease_id=stored.lease_id,
+            claim_name=stored.claim_name,
+            sandbox_name=stored.sandbox_name,
+            pod_ip=stored.pod_ip,
+            port=stored.pod_port,
+            pod_key_id=pod_key_id,
+            pod_public_key=pod_public_key,
+            last_activity_s=mapped_last_activity,
+            surrogate_expires_at_s=mapped_surrogate_exp,
+            claim_expires_at_s=mapped_claim_exp,
+            last_sentinel_sync_s=now_local,
+            generation=stored.generation,
+            gateway_instance_id=stored.gateway_instance_id,
+            claim_uid=stored.claim_uid,
+            last_store_renew_s=now_local,
+        )
+
+    async def hydrate_from_store(self) -> list[str]:
+        """Hydrate active leases from authoritative store on startup / crash recovery."""
+        active_rows = await self.lease_store.list_active_leases()
+        hydrated: list[str] = []
+        for row in active_rows:
+            if not row.pod_ip or not row.sandbox_name:
+                continue
+            existing = self._leases.get(row.hushh_id)
+            if existing is not None and existing.generation > row.generation:
+                continue
+            self._leases[row.hushh_id] = self._hydrate_local_lease(row, existing=existing)
+            hydrated.append(row.hushh_id)
+        return hydrated
+
+    async def resolve_running_lease(self, hushh_id: str) -> ActiveOwnerLease | None:
+        """Authoritative lookup for background routes: never claims, never renews, hydrates peers."""
+        clean_id = str(hushh_id or "").strip()
+        if clean_id in self._retiring:
+            return None
+        existing = self._leases.get(clean_id)
+        stored = await self.lease_store.get_lease(clean_id)
+        if stored is not None:
+            now_store = self.lease_store.now_s()
+            if stored.state == "active" and stored.expires_at_s > now_store and stored.pod_ip:
+                hydrated = self._hydrate_local_lease(stored, existing=existing)
+                self._leases[clean_id] = hydrated
+                return hydrated
+            if existing is not None and existing.generation > 0:
+                self._leases.pop(clean_id, None)
+            return None
+        if existing is not None and existing.generation == 0:
+            return existing
+        if existing is not None and existing.generation > 0:
+            self._leases.pop(clean_id, None)
+        return None
 
     def try_acquire_owner_slot(self, hushh_id: str, *, background: bool) -> OwnerSlot | None:
         """Admit one request into the owner's bulkhead, or refuse it when the owner is full.
@@ -664,12 +1061,7 @@ class SandboxEdgeGatewayManager:
                     in inspect.signature(self.sentinel_control.set_lease_policy_with_ip).parameters
                 ):
                     policy_kwargs["domain_rules"] = self._build_lease_domain_rules()
-                sentinel_tasks.append(
-                    asyncio.to_thread(
-                        self.sentinel_control.set_lease_policy_with_ip,
-                        **policy_kwargs,
-                    )
-                )
+                sentinel_tasks.append(self._sentinel_set_policy(**policy_kwargs))
             if has_surrogate:
                 ttl = max(14400, min(28800, int(self.idle_timeout_s * 8)))
                 surrogate_kwargs: dict[str, Any] = {
@@ -683,12 +1075,7 @@ class SandboxEdgeGatewayManager:
                     in inspect.signature(self.sentinel_control.mint_model_surrogate).parameters
                 ):
                     surrogate_kwargs["pod_ip"] = endpoint.pod_ip
-                sentinel_tasks.append(
-                    asyncio.to_thread(
-                        self.sentinel_control.mint_model_surrogate,
-                        **surrogate_kwargs,
-                    )
-                )
+                sentinel_tasks.append(self._sentinel_mint_surrogate(**surrogate_kwargs))
             if sentinel_tasks:
                 sentinel_results = await _settle_operations(*sentinel_tasks)
                 if has_surrogate:
@@ -712,7 +1099,9 @@ class SandboxEdgeGatewayManager:
             "publicKey": pub_b64,
         }
         optional_identity = {"owner_id": hushh_id, "hushhId": hushh_id, "podPublicKey": pub_b64}
-        inspect_termination = getattr(self.claim_client, "inspect_pod_termination", None)
+        has_inspect = callable(
+            getattr(self.claim_client, "ainspect_pod_termination", None)
+        ) or callable(getattr(self.claim_client, "inspect_pod_termination", None))
         async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
             last_exc: Exception | None = None
             for act_attempt in range(30):
@@ -751,10 +1140,8 @@ class SandboxEdgeGatewayManager:
                     raise
                 except httpx.HTTPError as exc:
                     last_exc = exc
-                    if callable(inspect_termination) and act_attempt >= 1:
-                        pre_term = await asyncio.to_thread(
-                            inspect_termination, endpoint.sandbox_name
-                        )
+                    if has_inspect and act_attempt >= 1:
+                        pre_term = await self._inspect_pod_termination(endpoint.sandbox_name)
                         if pre_term:
                             raise SandboxStandbyUnreachableError(pre_term) from exc
                 await asyncio.sleep(0.15)
@@ -817,14 +1204,12 @@ class SandboxEdgeGatewayManager:
                     health_connect_failed = True
 
                 now_mono = time.monotonic()
-                if callable(inspect_termination) and (
+                if has_inspect and (
                     (health_connect_failed and (now_mono - last_pod_check_s) >= 0.30)
                     or (now_mono - last_pod_check_s) >= 0.75
                 ):
                     last_pod_check_s = now_mono
-                    term_reason = await asyncio.to_thread(
-                        inspect_termination, endpoint.sandbox_name
-                    )
+                    term_reason = await self._inspect_pod_termination(endpoint.sandbox_name)
                     if term_reason:
                         raise SandboxActivationError(
                             f"Sandbox exited during startup ({term_reason})",
@@ -834,6 +1219,17 @@ class SandboxEdgeGatewayManager:
                 await asyncio.sleep(0.03)
         raise TimeoutError(f"Sandbox {endpoint.sandbox_name} /health did not turn Ready after bind")
 
+    async def _cleanup_untracked_claim(
+        self, *, lease_id: str | None, claim_name: str | None
+    ) -> None:
+        """Best-effort cleanup of a superseded/fenced claim without mutating the store."""
+        if lease_id and self.sentinel_control is not None:
+            with contextlib.suppress(Exception):
+                await self._sentinel_delete_lease(lease_id)
+        if claim_name:
+            with contextlib.suppress(Exception):
+                await self._claim_delete(claim_name)
+
     async def _finish_retirement(self, owner: str) -> None:
         """Called under the owner lock. A failed leg remains fenced from new admission."""
         pending = self._retiring.get(owner)
@@ -841,26 +1237,50 @@ class SandboxEdgeGatewayManager:
             return
         try:
             if pending.lease_id and self.sentinel_control is not None:
-                control = self.sentinel_control
-                if hasattr(control, "delete_lease"):
-                    if await asyncio.to_thread(control.delete_lease, pending.lease_id) is False:
-                        raise RuntimeError("Sentinel retirement unconfirmed")
-                else:
-                    await asyncio.to_thread(control.revoke_lease, pending.lease_id)
+                await self._sentinel_delete_lease(pending.lease_id)
                 pending.lease_id = None
         finally:
             if pending.claim_name:
-                await asyncio.to_thread(self.claim_client.delete_claim, pending.claim_name)
+                await self._claim_delete(pending.claim_name)
                 pending.claim_name = None
+        if pending.generation > 0:
+            await self.lease_store.complete_retirement(
+                owner,
+                generation=pending.generation,
+                lease_id=pending.store_lease_id,
+            )
         del self._retiring[owner]
 
-    async def _retire_locked(self, lease: ActiveOwnerLease) -> None:
+    async def _retire_locked(self, lease: ActiveOwnerLease) -> bool:
+        """Retire a lease under the owner lock. Returns False if fenced by a newer generation."""
         owner = lease.hushh_id
-        del self._leases[owner]
-        self._retiring[owner] = _Retirement(lease.lease_id, lease.claim_name)
+        if lease.generation > 0:
+            fenced_row = await self.lease_store.begin_retirement(
+                owner,
+                generation=lease.generation,
+                lease_id=lease.lease_id,
+            )
+            if fenced_row is None:
+                if self._leases.get(owner) is lease:
+                    del self._leases[owner]
+                return False
+        if self._leases.get(owner) is lease:
+            del self._leases[owner]
+        self._retiring[owner] = _Retirement(
+            lease.lease_id,
+            lease.claim_name,
+            generation=lease.generation,
+            store_lease_id=lease.lease_id if lease.generation > 0 else None,
+        )
         await self._finish_retirement(owner)
+        return True
 
-    async def invalidate_lease(self, hushh_id: str, expected_lease_id: str | None = None) -> None:
+    async def invalidate_lease(
+        self,
+        hushh_id: str,
+        expected_lease_id: str | None = None,
+        expected_generation: int | None = None,
+    ) -> None:
         clean_id = str(hushh_id or "").strip()
         async with self._lock_for(clean_id):
             current = self._leases.get(clean_id)
@@ -868,7 +1288,114 @@ class SandboxEdgeGatewayManager:
                 return
             if expected_lease_id is not None and current.lease_id != expected_lease_id:
                 return
+            if (
+                expected_generation is not None
+                and current.generation > 0
+                and current.generation != expected_generation
+            ):
+                return
             await self._retire_locked(current)
+
+    async def maybe_renew_active_lease(
+        self,
+        lease: ActiveOwnerLease,
+        *,
+        keeps_awake: bool = True,
+        force: bool = False,
+    ) -> bool:
+        """Renew K8s SandboxClaim shutdownTime and authoritative store TTL independently.
+
+        Called during long-lived SSE streams, Voice/Puppy WebSockets, scheduled tasks, and
+        the periodic maintenance loop so active work is never evicted by claim TTL or cross-
+        replica idle expiry.
+        """
+        now_s = self._clock_s()
+        claim_shutdown_s = self._claim_shutdown_seconds()
+        renew_margin_s = min(600.0, max(300.0, float(claim_shutdown_s) * 0.35))
+        claim_extended = False
+        new_store_claim_exp: float | None = None
+        if lease.claim_expires_at_s > 0 and (lease.claim_expires_at_s - now_s) <= renew_margin_s:
+            with contextlib.suppress(Exception):
+                if await self._claim_extend(
+                    lease.claim_name,
+                    idle_shutdown_seconds=claim_shutdown_s,
+                ):
+                    lease.claim_expires_at_s = self._clock_s() + float(claim_shutdown_s)
+                    new_store_claim_exp = self.lease_store.now_s() + float(claim_shutdown_s)
+                    claim_extended = True
+        if lease.generation <= 0:
+            return claim_extended
+        if not (force or claim_extended or (now_s - lease.last_store_renew_s) >= 30.0):
+            return False
+        renewed = await self.lease_store.renew_lease(
+            lease.hushh_id,
+            generation=lease.generation,
+            lease_id=lease.lease_id,
+            lease_ttl_seconds=self._store_lease_ttl_seconds(),
+            keeps_awake=keeps_awake,
+            claim_expires_at_s=new_store_claim_exp,
+        )
+        if renewed is None:
+            # Generation fenced by another replica; drop stale local pointer.
+            if self._leases.get(lease.hushh_id) is lease:
+                self._leases.pop(lease.hushh_id, None)
+            return False
+        lease.last_store_renew_s = self._clock_s()
+        return True
+
+    async def renew_active_leases(self) -> list[str]:
+        """Extend claim TTL and store heartbeats for every lease with in-flight work."""
+        renewed_owners: list[str] = []
+        for owner, lease in list(self._leases.items()):
+            if lease.active_http_count <= 0 and lease.active_ws_count <= 0:
+                continue
+            try:
+                if await self.maybe_renew_active_lease(lease, keeps_awake=True):
+                    renewed_owners.append(owner)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "sandbox_edge.active_renewal_failed error_type=%s", type(exc).__name__
+                )
+        return renewed_owners
+
+    async def _reconcile_local_with_store(self, clean_id: str) -> ActiveOwnerLease | None:
+        existing = self._leases.get(clean_id)
+        stored = await self.lease_store.get_lease(clean_id)
+        if stored is not None:
+            now_store = self.lease_store.now_s()
+            if stored.state == "active" and stored.expires_at_s > now_store and stored.pod_ip:
+                hydrated = self._hydrate_local_lease(stored, existing=existing)
+                self._leases[clean_id] = hydrated
+                return hydrated
+            if existing is not None and existing.generation > 0:
+                if (
+                    stored.generation > existing.generation
+                    or stored.state in {"retiring", "released"}
+                    or stored.expires_at_s <= now_store
+                ):
+                    self._leases.pop(clean_id, None)
+                    return None
+                return existing
+            return existing if (existing is not None and existing.generation == 0) else None
+        if existing is not None and existing.generation > 0:
+            self._leases.pop(clean_id, None)
+            return None
+        return existing
+
+    async def _wait_for_peer_claim(self, clean_id: str) -> StoredOwnerLease | None:
+        """Poll authoritative store while a peer replica finishes activating the owner's pod."""
+        deadline = time.monotonic() + self.peer_claim_wait_timeout_s
+        while time.monotonic() < deadline:
+            await asyncio.sleep(self.peer_claim_poll_interval_s)
+            current = await self.lease_store.get_lease(clean_id)
+            if current is None:
+                return None
+            now_store = self.lease_store.now_s()
+            if current.state == "active" and current.expires_at_s > now_store and current.pod_ip:
+                return current
+            if current.state == "released" or current.expires_at_s <= now_store:
+                return None
+        raise TimeoutError(f"Peer gateway claim for {clean_id} did not become ready in time")
 
     async def ensure_owner_lease(self, hushh_id: str) -> ActiveOwnerLease:
         clean_id = str(hushh_id or "").strip()
@@ -881,23 +1408,24 @@ class SandboxEdgeGatewayManager:
             await self._finish_retirement(clean_id)
             now_s = self._clock_s()
             edge_phase("lease_check")
-            existing = self._leases.get(clean_id)
+            existing = await self._reconcile_local_with_store(clean_id)
             if existing is not None:
                 claim_shutdown_s = self._claim_shutdown_seconds()
-                claim_margin_s = min(180.0, max(15.0, float(claim_shutdown_s) * 0.25))
+                claim_margin_s = min(300.0, max(60.0, float(claim_shutdown_s) * 0.25))
                 claim_expiring_soon = (
                     existing.claim_expires_at_s > 0
                     and (existing.claim_expires_at_s - now_s) <= claim_margin_s
                 )
                 claim_extended = False
-                if claim_expiring_soon and hasattr(self.claim_client, "extend_claim_shutdown"):
+                new_store_claim_exp: float | None = None
+                if claim_expiring_soon:
                     with contextlib.suppress(Exception):
-                        if await asyncio.to_thread(
-                            self.claim_client.extend_claim_shutdown,
+                        if await self._claim_extend(
                             existing.claim_name,
                             idle_shutdown_seconds=claim_shutdown_s,
                         ):
                             existing.claim_expires_at_s = self._clock_s() + float(claim_shutdown_s)
+                            new_store_claim_exp = self.lease_store.now_s() + float(claim_shutdown_s)
                             claim_extended = True
                 claim_hard_expired = (
                     existing.claim_expires_at_s > 0
@@ -907,10 +1435,9 @@ class SandboxEdgeGatewayManager:
 
                 # The pod holds one signed model token for the life of its lease. Sentinel runs
                 # as several stateless replicas and each verifies that token from its signed
-                # expiry; a renewal minted through the control balancer only extends the replica
-                # that happened to receive it. A "renewed" lease therefore kept 401-ing on the
-                # other replicas once the original hour passed. The signed expiry is the real
-                # deadline: move the owner to a fresh lease and token before it, never extend it.
+                # expiry; move idle owners to a fresh lease before expiry without interrupting
+                # active streams in the 300s window, and still rotate once hard-expired (<=30s)
+                # because the signed token dies on every Sentinel replica at expiry.
                 expiring_soon = (
                     existing.surrogate_expires_at_s > 0
                     and (existing.surrogate_expires_at_s - now_s) <= 300.0
@@ -919,17 +1446,11 @@ class SandboxEdgeGatewayManager:
                     existing.surrogate_expires_at_s > 0
                     and now_s >= existing.surrogate_expires_at_s - 30.0
                 )
-                should_rotate_claim = claim_hard_expired or (
-                    claim_expiring_soon
-                    and not claim_extended
-                    and existing.active_http_count <= 0
-                    and existing.active_ws_count <= 0
+                has_inflight = existing.active_http_count > 0 or existing.active_ws_count > 0
+                should_rotate_claim = (not has_inflight) and (
+                    claim_hard_expired or (claim_expiring_soon and not claim_extended)
                 )
-                should_rotate_surrogate = hard_expired or (
-                    expiring_soon
-                    and existing.active_http_count <= 0
-                    and existing.active_ws_count <= 0
-                )
+                should_rotate_surrogate = hard_expired or (expiring_soon and not has_inflight)
                 if should_rotate_claim or should_rotate_surrogate:
                     await self._retire_locked(existing)
                 else:
@@ -956,15 +1477,27 @@ class SandboxEdgeGatewayManager:
                                 60, int(existing.surrogate_expires_at_s - now_s)
                             )
                         with contextlib.suppress(Exception):
-                            await _settle_operations(
-                                asyncio.to_thread(
-                                    self.sentinel_control.set_lease_policy_with_ip,
-                                    **sync_kwargs,
-                                )
-                            )
+                            await _settle_operations(self._sentinel_set_policy(**sync_kwargs))
                             existing.last_sentinel_sync_s = now_s
-                    existing.last_activity_s = now_s
-                    return existing
+                    if existing.generation > 0:
+                        renewed = await self.lease_store.renew_lease(
+                            clean_id,
+                            generation=existing.generation,
+                            lease_id=existing.lease_id,
+                            lease_ttl_seconds=self._store_lease_ttl_seconds(),
+                            keeps_awake=True,
+                            claim_expires_at_s=new_store_claim_exp,
+                        )
+                        if renewed is None:
+                            # Superseded by another gateway replica; drop stale local cache
+                            # and re-acquire/hydrate below.
+                            self._leases.pop(clean_id, None)
+                            existing = None
+                        else:
+                            existing.last_store_renew_s = self._clock_s()
+                    if existing is not None:
+                        existing.last_activity_s = now_s
+                        return existing
 
             claim_shutdown_s = self._claim_shutdown_seconds()
             edge_phase("claim")
@@ -974,28 +1507,60 @@ class SandboxEdgeGatewayManager:
                 and hasattr(self.sentinel_control, "mint_model_surrogate")
                 else 0
             )
-            claim_name = ""
-            lease_id = ""
-            claim_created_at_s = 0.0
-            endpoint: ClaimedSandboxEndpoint | None = None
-            placement_epoch: int = 0
-            pub_b64 = ""
-            pod_key_id = ""
-            for claim_attempt in range(2):
-                claim_name = f"claim-{secrets.token_hex(6)}"
+            for claim_attempt in range(3):
                 lease_id = f"lease_{secrets.token_hex(12)}"
-                claim_created_at_s = self._clock_s()
-                claim = asyncio.create_task(
-                    asyncio.to_thread(
-                        self.claim_client.create_and_wait_claim,
-                        claim_name=claim_name,
-                        billing_space_id=clean_id,
-                        warm_pool_name=self.warm_pool_name,
-                        idle_shutdown_seconds=claim_shutdown_s,
-                        timeout_s=self.claim_timeout_s,
-                    ),
+                acquire = await self.lease_store.try_acquire_claim(
+                    clean_id,
+                    gateway_instance_id=self.gateway_instance_id,
+                    warm_pool_name=self.warm_pool_name,
+                    lease_id=lease_id,
+                    idle_timeout_seconds=int(self.idle_timeout_s),
+                    claiming_ttl_seconds=self.claiming_lease_ttl_s,
                 )
+                if not acquire.acquired:
+                    peer = acquire.lease
+                    if peer.state == "active" and peer.pod_ip:
+                        hydrated = self._hydrate_local_lease(peer)
+                        self._leases[clean_id] = hydrated
+                        return hydrated
+                    awaited_peer = await self._wait_for_peer_claim(clean_id)
+                    if awaited_peer is not None:
+                        hydrated = self._hydrate_local_lease(awaited_peer)
+                        self._leases[clean_id] = hydrated
+                        return hydrated
+                    continue
+
+                generation = acquire.lease.generation
+                claim_name = acquire.lease.claim_name
+                if acquire.superseded is not None:
+                    await self._cleanup_untracked_claim(
+                        lease_id=acquire.superseded.lease_id,
+                        claim_name=acquire.superseded.claim_name,
+                    )
+
+                if not self._try_enter_wake():
+                    await self.lease_store.complete_retirement(
+                        clean_id, generation=generation, lease_id=lease_id
+                    )
+                    retry_after, queue_hint = self.build_high_demand_hint(wake_saturated=True)
+                    raise GatewayHighDemandError(
+                        retry_after_seconds=retry_after,
+                        queue_hint=queue_hint,
+                    )
+
+                claim_created_at_s = self._clock_s()
+                store_claim_created_at_s = self.lease_store.now_s()
+                claim: asyncio.Task[ClaimedSandboxEndpoint] | None = None
                 try:
+                    claim = asyncio.create_task(
+                        self._claim_create(
+                            claim_name=claim_name,
+                            billing_space_id=clean_id,
+                            warm_pool_name=self.warm_pool_name,
+                            idle_shutdown_seconds=claim_shutdown_s,
+                            timeout_s=self.claim_timeout_s,
+                        )
+                    )
                     endpoint, placement_epoch = await _settle_operations(
                         claim, self._resolve_owner_placement_epoch(clean_id)
                     )
@@ -1005,43 +1570,111 @@ class SandboxEdgeGatewayManager:
                         endpoint=endpoint,
                         placement_epoch=placement_epoch,
                     )
-                    break
+                    activated_at_s = self._clock_s()
+                    store_activated_at_s = self.lease_store.now_s()
+                    store_claim_exp_s = store_claim_created_at_s + float(claim_shutdown_s)
+                    store_surrogate_exp_s = (
+                        store_activated_at_s + float(surrogate_ttl) if surrogate_ttl > 0 else None
+                    )
+                    stored_active = await self.lease_store.activate_lease(
+                        clean_id,
+                        generation=generation,
+                        lease_id=lease_id,
+                        gateway_instance_id=self.gateway_instance_id,
+                        sandbox_name=endpoint.sandbox_name,
+                        pod_ip=endpoint.pod_ip,
+                        pod_port=endpoint.port,
+                        pod_key_id=pod_key_id,
+                        pod_public_key=pub_b64,
+                        claim_uid=endpoint.claim_uid,
+                        lease_ttl_seconds=self._store_lease_ttl_seconds(),
+                        claim_expires_at_s=store_claim_exp_s,
+                        surrogate_expires_at_s=store_surrogate_exp_s,
+                    )
+                    lease = self._hydrate_local_lease(
+                        stored_active,
+                        local_claim_expires_at_s=claim_created_at_s + float(claim_shutdown_s),
+                        local_surrogate_expires_at_s=(
+                            activated_at_s + float(surrogate_ttl) if surrogate_ttl > 0 else 0.0
+                        ),
+                    )
+                    lease.last_activity_s = activated_at_s
+                    lease.last_sentinel_sync_s = activated_at_s
+                    self._leases[clean_id] = lease
+                    return lease
+                except LeaseGenerationFencedError:
+                    # Another gateway superseded our generation while we activated; retire ONLY
+                    # our own superseded claim/Sentinel lease and route to the winner if active.
+                    await self._cleanup_untracked_claim(lease_id=lease_id, claim_name=claim_name)
+                    latest = await self.lease_store.get_lease(clean_id)
+                    if (
+                        latest is not None
+                        and latest.state == "active"
+                        and latest.expires_at_s > self.lease_store.now_s()
+                        and latest.pod_ip
+                    ):
+                        hydrated = self._hydrate_local_lease(latest)
+                        self._leases[clean_id] = hydrated
+                        return hydrated
+                    raise
+                except SandboxClaimAlreadyExistsError:
+                    # Kubernetes itself rejected a duplicate deterministic claim name (409).
+                    # Never delete that claim; release our store attempt only if still ours.
+                    await self.lease_store.complete_retirement(
+                        clean_id, generation=generation, lease_id=lease_id
+                    )
+                    latest = await self.lease_store.get_lease(clean_id)
+                    if (
+                        latest is not None
+                        and latest.state == "active"
+                        and latest.expires_at_s > self.lease_store.now_s()
+                        and latest.pod_ip
+                    ):
+                        hydrated = self._hydrate_local_lease(latest)
+                        self._leases[clean_id] = hydrated
+                        return hydrated
+                    raise
                 except (Exception, asyncio.CancelledError) as exc:
-                    # The allocation thread is settled, even if its caller was cancelled.
+                    # The allocation task is settled, even if its caller was cancelled.
                     # A failed POST (including 409) never authorizes deleting that name.
-                    if not claim.cancelled():
+                    if claim is not None and not claim.cancelled():
                         error = claim.exception()
                         if error is None:
-                            self._retiring[clean_id] = _Retirement(lease_id, claim_name)
+                            await self.lease_store.begin_retirement(
+                                clean_id, generation=generation, lease_id=lease_id
+                            )
+                            self._retiring[clean_id] = _Retirement(
+                                lease_id,
+                                claim_name,
+                                generation=generation,
+                                store_lease_id=lease_id,
+                            )
                             await self._finish_retirement(clean_id)
                         elif isinstance(error, SandboxClaimCleanupPending):
-                            self._retiring[clean_id] = _Retirement(None, claim_name)
+                            await self.lease_store.begin_retirement(
+                                clean_id, generation=generation, lease_id=lease_id
+                            )
+                            self._retiring[clean_id] = _Retirement(
+                                None,
+                                claim_name,
+                                generation=generation,
+                                store_lease_id=lease_id,
+                            )
+                        else:
+                            await self.lease_store.complete_retirement(
+                                clean_id, generation=generation, lease_id=lease_id
+                            )
+                    else:
+                        await self.lease_store.complete_retirement(
+                            clean_id, generation=generation, lease_id=lease_id
+                        )
                     if claim_attempt == 0 and isinstance(exc, SandboxStandbyUnreachableError):
                         continue
                     raise
+                finally:
+                    self._leave_wake()
 
-            if endpoint is None:
-                raise RuntimeError("Sandbox claim failed to resolve endpoint")
-
-            activated_at_s = self._clock_s()
-            lease = ActiveOwnerLease(
-                hushh_id=clean_id,
-                lease_id=lease_id,
-                claim_name=claim_name,
-                sandbox_name=endpoint.sandbox_name,
-                pod_ip=endpoint.pod_ip,
-                port=endpoint.port,
-                pod_key_id=pod_key_id,
-                pod_public_key=pub_b64,
-                last_activity_s=activated_at_s,
-                surrogate_expires_at_s=(
-                    activated_at_s + float(surrogate_ttl) if surrogate_ttl > 0 else 0.0
-                ),
-                claim_expires_at_s=claim_created_at_s + float(claim_shutdown_s),
-                last_sentinel_sync_s=activated_at_s,
-            )
-            self._leases[clean_id] = lease
-            return lease
+            raise RuntimeError("Sandbox claim failed to resolve endpoint")
 
     async def release_owner_lease(
         self, hushh_id: str, *, drain_timeout_s: float = 15.0
@@ -1049,7 +1682,7 @@ class SandboxEdgeGatewayManager:
         clean_id = str(hushh_id or "").strip()
         async with self._lock_for(clean_id):
             await self._finish_retirement(clean_id)
-            lease = self._leases.get(clean_id)
+            lease = await self._reconcile_local_with_store(clean_id)
             if lease is None:
                 return None
             if drain_timeout_s > 0 and lease.active_http_count > 0:
@@ -1062,6 +1695,7 @@ class SandboxEdgeGatewayManager:
                 "lease_id": lease.lease_id,
                 "claim_name": lease.claim_name,
                 "sandbox_name": lease.sandbox_name,
+                "generation": lease.generation,
                 "released": True,
             }
 
@@ -1082,8 +1716,23 @@ class SandboxEdgeGatewayManager:
                     await self._finish_retirement(owner)
                     lease = candidates.get(owner)
                     if lease is not None and self._leases.get(owner) is lease and self._idle(lease):
-                        await self._retire_locked(lease)
-                        reaped.append(owner)
+                        if lease.generation > 0:
+                            authoritative = await self.lease_store.get_lease(owner)
+                            if (
+                                authoritative is None
+                                or authoritative.generation != lease.generation
+                                or authoritative.lease_id != lease.lease_id
+                                or authoritative.state != "active"
+                            ):
+                                self._leases.pop(owner, None)
+                                continue
+                            store_idle = self.lease_store.now_s() - authoritative.last_activity_at_s
+                            if store_idle < self.idle_timeout_s:
+                                # Peer replica recently routed active traffic; keep alive.
+                                lease.last_activity_s = self._clock_s() - max(0.0, store_idle)
+                                continue
+                        if await self._retire_locked(lease):
+                            reaped.append(owner)
             except Exception as exc:
                 # One failed dependency must not terminate the periodic sweep.
                 logger.warning("sandbox_edge.retirement_pending error_type=%s", type(exc).__name__)
@@ -1362,6 +2011,10 @@ def create_sandbox_edge_gateway_app(
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
+        try:
+            await manager.hydrate_from_store()
+        except Exception as exc:  # noqa: BLE001 - startup hydration is best-effort; on-demand pickup heals
+            logger.warning("sandbox_edge.startup_hydrate_failed error_type=%s", type(exc).__name__)
         task: asyncio.Task[None] | None = None
         if enable_reaper:
             interval = min(30.0, max(0.05, manager.idle_timeout_s / 3.0))
@@ -1369,6 +2022,7 @@ def create_sandbox_edge_gateway_app(
             async def _reap_loop() -> None:
                 while True:
                     await asyncio.sleep(interval)
+                    await manager.renew_active_leases()
                     await manager.reap_idle_leases()
 
             task = asyncio.create_task(_reap_loop())
@@ -1381,7 +2035,7 @@ def create_sandbox_edge_gateway_app(
                     await task
             await manager.aclose()
 
-    gateway = create_hardened_edge_gateway(
+    gateway: FastAPI = create_hardened_edge_gateway(
         title="Hussh Sandbox Edge Gateway", lifespan=_lifespan, deploy_env=manager.deploy_env
     )
     gateway.add_middleware(EdgeRequestTiming)
@@ -1392,14 +2046,18 @@ def create_sandbox_edge_gateway_app(
     async def healthz() -> dict[str, Any]:
         return {
             "status": "edge_gateway_ready",
+            "gateway_instance_id": manager.gateway_instance_id,
             "active_leases": manager.active_count(),
+            "inflight_requests": manager.global_inflight(),
+            "max_concurrent_requests": manager.max_concurrent_requests,
             "idle_timeout_s": manager.idle_timeout_s,
+            "claim_safety_ttl_s": manager.claim_safety_ttl_s,
         }
 
     @gateway.get("/internal/leases/{hushh_id}")
     async def inspect_lease(hushh_id: str, request: Request) -> dict[str, Any]:
         _authorize_admin(request, manager)
-        lease = manager.get_lease(hushh_id)
+        lease = await manager.resolve_running_lease(hushh_id)
         if lease is None:
             raise HTTPException(status_code=404, detail={"code": "LEASE_NOT_FOUND"})
         return {
@@ -1411,6 +2069,8 @@ def create_sandbox_edge_gateway_app(
             "pod_key_id": lease.pod_key_id,
             "pod_public_key": lease.pod_public_key,
             "active_ws_count": lease.active_ws_count,
+            "generation": lease.generation,
+            "gateway_instance_id": lease.gateway_instance_id,
         }
 
     @gateway.delete("/internal/leases/{hushh_id}")
@@ -1431,7 +2091,25 @@ def create_sandbox_edge_gateway_app(
         if not _OWNER_ID_RE.fullmatch(hushh_id):
             await websocket.close(code=1008, reason="Invalid owner identifier")
             return
-        lease = await manager.ensure_owner_lease(hushh_id)
+        gateway_slot = manager.try_acquire_gateway_slot(background=False)
+        if gateway_slot is None:
+            await websocket.close(
+                code=1013,
+                reason="One is helping a lot of people right now. Please try again shortly.",
+            )
+            return
+        try:
+            lease = await manager.ensure_owner_lease(hushh_id)
+        except GatewayHighDemandError:
+            gateway_slot.release()
+            await websocket.close(
+                code=1013,
+                reason="One is helping a lot of people right now. Please try again shortly.",
+            )
+            return
+        except Exception:
+            gateway_slot.release()
+            raise
         query_string = str(websocket.url.query or "").strip()
         upstream_url = f"ws://{lease.pod_ip}:{lease.port}{upstream_path}" + (
             f"?{query_string}" if query_string else ""
@@ -1479,6 +2157,8 @@ def create_sandbox_edge_gateway_app(
                             await upstream_ws.close()
                             return
                         lease.last_activity_s = manager._clock_s()
+                        with contextlib.suppress(Exception):
+                            await manager.maybe_renew_active_lease(lease, keeps_awake=True)
                         if msg.get("text") is not None:
                             await upstream_ws.send(str(msg["text"]))
                         elif msg.get("bytes") is not None:
@@ -1488,6 +2168,8 @@ def create_sandbox_edge_gateway_app(
                     try:
                         async for payload in upstream_ws:
                             lease.last_activity_s = manager._clock_s()
+                            with contextlib.suppress(Exception):
+                                await manager.maybe_renew_active_lease(lease, keeps_awake=True)
                             if isinstance(payload, bytes):
                                 await websocket.send_bytes(payload)
                             else:
@@ -1541,6 +2223,7 @@ def create_sandbox_edge_gateway_app(
         finally:
             lease.active_ws_count = max(0, lease.active_ws_count - 1)
             lease.last_activity_s = manager._clock_s()
+            gateway_slot.release()
 
     @gateway.websocket("/u/{hushh_id}/api/one/puppy/relay")
     async def puppy_relay_bridge(websocket: WebSocket, hushh_id: str) -> None:
@@ -1621,6 +2304,42 @@ def create_sandbox_edge_gateway_app(
             ),
             "Access-Control-Max-Age": "86400",
         }
+
+    def _high_demand_response(
+        request: Request,
+        *,
+        retry_after_seconds: int | None = None,
+        queue_hint: dict[str, Any] | None = None,
+        message: str = ONE_HIGH_DEMAND_MESSAGE,
+        wake_saturated: bool = False,
+    ) -> JSONResponse:
+        edge_refused("gateway_high_demand")
+        if retry_after_seconds is None or queue_hint is None:
+            computed_retry, computed_hint = manager.build_high_demand_hint(
+                wake_saturated=wake_saturated
+            )
+            retry_after = retry_after_seconds if retry_after_seconds is not None else computed_retry
+            hint = queue_hint if queue_hint is not None else computed_hint
+        else:
+            retry_after = retry_after_seconds
+            hint = queue_hint
+        retry_after = max(1, int(retry_after))
+        headers = {
+            "X-Hussh-Pod-State": "waking",
+            "Retry-After": str(retry_after),
+            "Cache-Control": "no-store",
+            **_cors_headers(request),
+        }
+        return JSONResponse(
+            status_code=503,
+            content={
+                "code": ONE_HIGH_DEMAND_CODE,
+                "retry_after_seconds": retry_after,
+                "queue_hint": hint,
+                "message": message,
+            },
+            headers=headers,
+        )
 
     def _waking_response(request: Request) -> JSONResponse:
         edge_refused("pod_waking")
@@ -1939,11 +2658,11 @@ def create_sandbox_edge_gateway_app(
 
         from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
             DISPATCH_DEADLINE_SECONDS,
-            WORKER_PATH,
+            SANDBOX_WORKER_PATHS,
             sandbox_scheduled_delivery_enabled,
         )
 
-        scheduled_worker = clean_sub.rstrip("/") == WORKER_PATH.lstrip("/")
+        scheduled_worker = clean_sub.rstrip("/") in {p.lstrip("/") for p in SANDBOX_WORKER_PATHS}
         if scheduled_worker:
             from hushh_mcp.services.scheduler_identity import (
                 SchedulerIdentityError,
@@ -2001,8 +2720,12 @@ def create_sandbox_edge_gateway_app(
         if refused is not None:
             return refused
         background = background_route(request.method, clean_sub)
+        gateway_slot = manager.try_acquire_gateway_slot(background=background is not None)
+        if gateway_slot is None:
+            return _high_demand_response(request)
         slot = await manager.acquire_owner_slot(owner, background=background is not None)
         if slot is None:
+            gateway_slot.release()
             return _owner_busy_response(request)
         handed_over = False
         try:
@@ -2014,13 +2737,15 @@ def create_sandbox_edge_gateway_app(
                 scheduled_worker=scheduled_worker,
                 dispatch_deadline_s=float(DISPATCH_DEADLINE_SECONDS),
                 slot=slot,
+                gateway_slot=gateway_slot,
             )
-            # A stream keeps its slot until the person's connection closes.
+            # A stream keeps both slots until the person's connection closes.
             handed_over = isinstance(response, _GuardedStreamingResponse)
             return response
         finally:
             if not handed_over:
                 slot.release()
+                gateway_slot.release()
 
     async def _forward_owner_http(
         request: Request,
@@ -2031,6 +2756,7 @@ def create_sandbox_edge_gateway_app(
         scheduled_worker: bool,
         dispatch_deadline_s: float,
         slot: OwnerSlot,
+        gateway_slot: GatewayAdmissionSlot,
     ) -> Response:
         body = await request.body()
         req_headers = _filter_headers(request.headers)
@@ -2042,7 +2768,7 @@ def create_sandbox_edge_gateway_app(
 
         for attempt in range(2):
             if background is not None:
-                running = manager.running_lease(hushh_id)
+                running = await manager.resolve_running_lease(hushh_id)
                 if running is None:
                     return _not_running_response(request)
                 lease = running
@@ -2052,6 +2778,14 @@ def create_sandbox_edge_gateway_app(
                     lease = await manager.ensure_owner_lease(hushh_id)
                 except HTTPException:
                     raise
+                except GatewayHighDemandError as exc:
+                    edge_failure(exc)
+                    return _high_demand_response(
+                        request,
+                        retry_after_seconds=exc.retry_after_seconds,
+                        queue_hint=exc.queue_hint,
+                        message=exc.user_message,
+                    )
                 except SandboxActivationError as exc:
                     edge_failure(exc)
                     return _unavailable_response(
@@ -2093,7 +2827,11 @@ def create_sandbox_edge_gateway_app(
                 edge_phase("body")
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 lease.active_http_count = max(0, lease.active_http_count - 1)
-                await manager.invalidate_lease(hushh_id, expected_lease_id=lease.lease_id)
+                await manager.invalidate_lease(
+                    hushh_id,
+                    expected_lease_id=lease.lease_id,
+                    expected_generation=lease.generation or None,
+                )
                 if attempt == 0:
                     continue
                 edge_failure(exc)
@@ -2102,7 +2840,11 @@ def create_sandbox_edge_gateway_app(
                 edge_failure(exc)
                 lease.active_http_count = max(0, lease.active_http_count - 1)
                 if attempt == 0 and request.method.upper() in {"GET", "HEAD", "OPTIONS"}:
-                    await manager.invalidate_lease(hushh_id, expected_lease_id=lease.lease_id)
+                    await manager.invalidate_lease(
+                        hushh_id,
+                        expected_lease_id=lease.lease_id,
+                        expected_generation=lease.generation or None,
+                    )
                     continue
                 return _waking_response(request)
             except httpx.HTTPError as exc:
@@ -2143,6 +2885,7 @@ def create_sandbox_edge_gateway_app(
                     if keeps_awake:
                         active_lease.last_activity_s = manager._clock_s()
                     slot.release()
+                    gateway_slot.release()
                     with contextlib.suppress(Exception):
                         await upstream_resp.aclose()
 
@@ -2162,6 +2905,10 @@ def create_sandbox_edge_gateway_app(
                         async for chunk in upstream_resp.aiter_raw():
                             if keeps_awake:
                                 active_lease.last_activity_s = manager._clock_s()
+                                with contextlib.suppress(Exception):
+                                    await manager.maybe_renew_active_lease(
+                                        active_lease, keeps_awake=True
+                                    )
                             if chunk:
                                 if watch is not None:
                                     watch.feed(chunk)
@@ -2216,11 +2963,114 @@ def create_sandbox_edge_gateway_app(
     return gateway
 
 
-def create_edge_gateway_from_env() -> FastAPI:
+def _parse_env_bool(name: str, *, default: bool = False) -> bool:
+    raw = (os.environ.get(name) or "").strip().lower()
+    if not raw:
+        return default
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be a boolean value (0/1/true/false), got {raw!r}")
+
+
+def _parse_env_positive_int(name: str, *, default: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a positive integer, got {raw!r}") from exc
+    if value < 1:
+        raise ValueError(f"{name} must be >= 1, got {value}")
+    return value
+
+
+def create_edge_gateway_from_env(
+    *,
+    lease_store: SandboxLeaseStore | None = None,
+) -> FastAPI:
     """Build production/Dev Cloud Run Sandbox Edge Gateway from environment configuration."""
     seed_raw = (os.environ.get("HUSSH_SANDBOX_IDENTITY_MASTER_KEY") or "").strip().encode("utf-8")
     if len(seed_raw) < 32:
         raise ValueError("HUSSH_SANDBOX_IDENTITY_MASTER_KEY must be at least 32 bytes")
+
+    require_shared_leases = _parse_env_bool(
+        "HUSSH_SANDBOX_GATEWAY_REQUIRE_SHARED_LEASES",
+        default=False,
+    )
+    max_instances = _parse_env_positive_int(
+        "HUSSH_SANDBOX_GATEWAY_MAX_INSTANCES",
+        default=1,
+    )
+    multi_replica_required = require_shared_leases or max_instances > 1
+    if lease_store is not None:
+        resolved_lease_store = lease_store
+        owns_lease_store = False
+    else:
+        try:
+            resolved_lease_store = create_sandbox_lease_store_from_env(
+                require_shared=multi_replica_required
+            )
+        except RuntimeError as exc:
+            raise RuntimeError(
+                "Refusing multi-replica sandbox edge gateway startup without "
+                "SANDBOX_LEASE_STORE_DSN "
+                f"(HUSSH_SANDBOX_GATEWAY_MAX_INSTANCES={max_instances}, "
+                "HUSSH_SANDBOX_GATEWAY_REQUIRE_SHARED_LEASES="
+                f"{'1' if require_shared_leases else '0'}): "
+                "process-local in-memory leases are unsafe across multiple instances."
+            ) from exc
+        owns_lease_store = True
+
+    sentinel_url = (os.environ.get("SENTINEL_CONTROL_URL") or "").strip()
+    sentinel_auth = (os.environ.get("SENTINEL_CONTROL_TOKEN") or "").strip()
+    sentinel_expected_replicas = _parse_env_positive_int(
+        "HUSSH_SENTINEL_EXPECTED_REPLICAS",
+        default=SentinelControlClient.DEFAULT_EXPECTED_REPLICAS,
+    )
+    # Safe rollout gate: Kubernetes EndpointSlice/Endpoints discovery requires read-only
+    # RBAC in hussh-sandbox-system and is therefore opt-in (default "0") at <=2 replicas.
+    # Scaling Sentinel past 2 replicas ALWAYS requires dynamic discovery or explicit static
+    # replica endpoints so retirement can never silently fall back to 2-replica ILB spread.
+    sentinel_dynamic_discovery = _parse_env_bool(
+        "HUSSH_SENTINEL_DYNAMIC_DISCOVERY",
+        default=False,
+    )
+    raw_static_endpoints = (os.environ.get("HUSSH_SENTINEL_CONTROL_ENDPOINTS") or "").strip()
+    sentinel_static_endpoints: tuple[str, ...] | None = (
+        tuple(
+            dict.fromkeys(
+                part.strip().rstrip("/") for part in raw_static_endpoints.split(",") if part.strip()
+            )
+        )
+        if raw_static_endpoints
+        else None
+    )
+    if sentinel_static_endpoints is not None and len(sentinel_static_endpoints) == 0:
+        sentinel_static_endpoints = None
+
+    if (
+        sentinel_url
+        and sentinel_auth
+        and sentinel_expected_replicas > SentinelControlClient.MAX_LEGACY_SPREAD_REPLICAS
+        and not sentinel_dynamic_discovery
+    ):
+        if not sentinel_static_endpoints:
+            raise RuntimeError(
+                f"Sentinel expected_replicas={sentinel_expected_replicas} "
+                f"(> {SentinelControlClient.MAX_LEGACY_SPREAD_REPLICAS}) requires "
+                "HUSSH_SENTINEL_DYNAMIC_DISCOVERY=1 (with EndpointSlice RBAC) or explicit "
+                "HUSSH_SENTINEL_CONTROL_ENDPOINTS; refusing legacy 2-replica retirement fallback."
+            )
+        if len(sentinel_static_endpoints) < sentinel_expected_replicas:
+            raise RuntimeError(
+                f"Sentinel expected_replicas={sentinel_expected_replicas} requires at least "
+                f"{sentinel_expected_replicas} explicit HUSSH_SENTINEL_CONTROL_ENDPOINTS "
+                f"(got {len(sentinel_static_endpoints)}) or HUSSH_SENTINEL_DYNAMIC_DISCOVERY=1."
+            )
+
     namespace = (os.environ.get("HUSSH_SANDBOX_NAMESPACE") or "hussh-agents").strip()
     warm_pool = (os.environ.get("HUSSH_SANDBOX_POOL") or "hussh-one-warm-pool").strip()
     api_server = (os.environ.get("HUSSH_K8S_API_SERVER") or "").strip()
@@ -2242,22 +3092,84 @@ def create_edge_gateway_from_env() -> FastAPI:
             namespace=namespace,
             on_demand_scale_pool=True,
         )
-    sentinel_url = (os.environ.get("SENTINEL_CONTROL_URL") or "").strip()
-    sentinel_auth = (os.environ.get("SENTINEL_CONTROL_TOKEN") or "").strip()
+    sentinel_namespace = (
+        os.environ.get("HUSSH_SENTINEL_NAMESPACE") or DEFAULT_SENTINEL_NAMESPACE
+    ).strip()
+    sentinel_service = (
+        os.environ.get("HUSSH_SENTINEL_SERVICE_NAME") or DEFAULT_SENTINEL_SERVICE_NAME
+    ).strip()
+    parsed_sentinel = urllib.parse.urlsplit(sentinel_url) if sentinel_url else None
+    sentinel_scheme = (
+        parsed_sentinel.scheme
+        if parsed_sentinel is not None and parsed_sentinel.scheme in {"http", "https"}
+        else "http"
+    )
+    sentinel_port = int(
+        os.environ.get("HUSSH_SENTINEL_CONTROL_PORT")
+        or (
+            str(parsed_sentinel.port)
+            if parsed_sentinel is not None and parsed_sentinel.port
+            else str(DEFAULT_SENTINEL_CONTROL_PORT)
+        )
+    )
     sentinel = (
-        SentinelControlClient(base_url=sentinel_url, control_token=sentinel_auth)
+        SentinelControlClient(
+            base_url=sentinel_url,
+            control_token=sentinel_auth,
+            expected_replicas=sentinel_expected_replicas,
+            replica_endpoints=sentinel_static_endpoints,
+            endpoint_provider=(
+                (
+                    lambda: claim_client.list_sentinel_control_urls(
+                        namespace=sentinel_namespace,
+                        service_name=sentinel_service,
+                        control_port=sentinel_port,
+                        scheme=sentinel_scheme,
+                    )
+                )
+                if sentinel_dynamic_discovery
+                else None
+            ),
+            async_endpoint_provider=(
+                (
+                    lambda: claim_client.alist_sentinel_control_urls(
+                        namespace=sentinel_namespace,
+                        service_name=sentinel_service,
+                        control_port=sentinel_port,
+                        scheme=sentinel_scheme,
+                    )
+                )
+                if sentinel_dynamic_discovery
+                else None
+            ),
+        )
         if sentinel_url and sentinel_auth
         else None
     )
     hub_url = (os.environ.get("HUSSH_HUB_URL") or "").strip()
     prefix_flag = (os.environ.get("HUSSH_SANDBOX_PREFIX_STORAGE_ENABLED") or "").strip().lower()
     enable_prefix_storage = prefix_flag in {"1", "true", "yes"} if prefix_flag else bool(hub_url)
+    raw_safety_ttl = (os.environ.get("HUSSH_SANDBOX_CLAIM_SAFETY_TTL_SECONDS") or "").strip()
+    claim_safety_ttl_s = int(raw_safety_ttl) if raw_safety_ttl else None
+    max_concurrent_requests = int(
+        os.environ.get("HUSSH_SANDBOX_GATEWAY_MAX_CONCURRENT_REQUESTS")
+        or str(DEFAULT_GATEWAY_MAX_CONCURRENT_REQUESTS)
+    )
+    max_concurrent_wakes = int(
+        os.environ.get("HUSSH_SANDBOX_GATEWAY_MAX_CONCURRENT_WAKES")
+        or str(DEFAULT_GATEWAY_MAX_CONCURRENT_WAKES)
+    )
     manager = SandboxEdgeGatewayManager(
         claim_client=claim_client,
         master_seed=seed_raw,
         sentinel_control=sentinel,
         warm_pool_name=warm_pool,
         idle_timeout_s=float(os.environ.get("HUSSH_SANDBOX_IDLE_TIMEOUT_SECONDS") or "600"),
+        claim_safety_ttl_s=claim_safety_ttl_s,
+        lease_store=resolved_lease_store,
+        owns_lease_store=owns_lease_store,
+        max_concurrent_requests=max_concurrent_requests,
+        max_concurrent_wakes=max_concurrent_wakes,
         health_poll_timeout_s=max(
             120.0,
             float(os.environ.get("HUSSH_SANDBOX_HEALTH_POLL_TIMEOUT_SECONDS") or "120"),

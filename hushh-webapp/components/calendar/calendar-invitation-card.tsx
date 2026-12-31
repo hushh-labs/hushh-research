@@ -1,7 +1,6 @@
 "use client";
 
 import { useId } from "react";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import {
@@ -13,6 +12,7 @@ import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitatio
 import type { Availability } from "@/lib/calendar/calendar-invitation-availability";
 
 import { Clock, X } from "@/components/icons";
+import { CalendarGuestAvatar } from "./calendar-guest-avatar";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
 import styles from "./calendar-invitations-board.module.css";
 
@@ -41,20 +41,13 @@ export type InvitationCardProps = {
 
 const OUTCOME: Partial<Record<InvitationStatus, string>> = { accepted: "Accepted", tentative: "Maybe", declined: "Declined" };
 
-/** The civil day the invitation falls on; an all-day one carries it as a plain date. */
-function eventDay(event: CalendarInvitation, zone: string): string | null {
-  const instant = event.start?.dateTime ? Date.parse(event.start.dateTime) : event.start?.date ? Date.parse(`${event.start.date}T12:00:00Z`) : NaN;
-  if (!Number.isFinite(instant)) return null;
-  return new Intl.DateTimeFormat("en-CA", { timeZone: event.start?.dateTime ? zone : "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(instant);
-}
-
 function upperRange(text: string): string {
   return text.replace(/\b(am|pm)\b/gi, m => m.toUpperCase());
 }
 
 /** Strict Unknown-is-never-Free availability status line matching Screenshot 9. */
 function availabilitySummary(availability: InvitationCardProps["availability"]): { text: string; tone: "all" | "muted" } {
-  if (availability === "loading") return { text: "Checking availability…", tone: "muted" };
+  if (availability === "loading") return { text: "Checking availability", tone: "muted" };
   if (availability === "failed" || !availability) return { text: "Availability not yet checked", tone: "muted" };
   const unknown = availability.rows.filter(row => row.state === "unknown");
   const busy = availability.rows.filter(row => row.state === "busy");
@@ -79,7 +72,6 @@ export function InvitationCard(props: InvitationCardProps) {
   const { event, zone, status, check, hold, canOffer, busy } = props;
   const titleId = useId();
   const interval = intervalOf(event.start, event.end);
-  const day = eventDay(event, zone);
   const first = organizerFirstName(event.organizer);
   const name = friendlyName(event.organizer?.email, event.organizer?.displayName);
   const reply = status && !(status in OUTCOME) ? "needs" : status ? "done" : interval ? "checking" : "needs";
@@ -107,16 +99,13 @@ export function InvitationCard(props: InvitationCardProps) {
     </div>
   ) : reply === "done" ? (
     <div className={styles.outcome} data-response={status}>
+      {status === "tentative" && canRespond ? <div className={styles.rsvp}>
+        <button type="button" className={styles.maybe} disabled={busy} aria-haspopup="dialog" onClick={props.onDetail}>Change</button>
+      </div> : null}
       <span className={styles.replyState}>
         {status === "declined" ? <X aria-hidden size={15} /> : status === "tentative" ? <Clock aria-hidden size={15} /> : <InvitationGlyph name="check" size={16} />}
         {OUTCOME[status!]}
       </span>
-      <div className={styles.rsvp}>
-        {status === "accepted" && day ? (
-          <button type="button" className={styles.accept} onClick={() => props.onSchedule(day)}>View in Schedule</button>
-        ) : null}
-        <button type="button" className={styles.maybe} disabled={busy} onClick={props.onDetail}>Change</button>
-      </div>
     </div>
   ) : canRespond ? (
     <div className={styles.rsvp} role="group" aria-label="Invitation response">
@@ -150,7 +139,7 @@ export function InvitationCard(props: InvitationCardProps) {
           className={styles.accept}
           disabled={busy || (reply === "checking" && !unchecked)}
           aria-busy={reply === "checking" && !unchecked ? true : undefined}
-          title={reply === "checking" && !unchecked ? "Checking calendar availability..." : undefined}
+          title={reply === "checking" && !unchecked ? "Checking calendar availability" : undefined}
           aria-haspopup="dialog"
           onClick={props.onAccept}
         >
@@ -176,7 +165,7 @@ export function InvitationCard(props: InvitationCardProps) {
         <div className={styles.rowGrid} data-reply={reply}>
           {/* Who and when. The title's button covers the whole card, so a click anywhere opens it. */}
           <header className={styles.zoneInfo}>
-            <PersonAvatar fallback="initials" className={styles.avatar} name={props.organizerName || name || event.title} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
+            <CalendarGuestAvatar className={styles.avatar} name={props.organizerName || name || event.title} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
             <div className={styles.infoCopy}>
               <div className={styles.infoTitleRow}>
                 <h3 id={titleId}>

@@ -1,5 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 import path from "node:path";
+import { calendarBoardDayFixture } from "./fixtures/calendar-board-day";
 import {
   registerCalendarConnectedFixture,
   openFixture,
@@ -16,7 +17,7 @@ import {
 registerCalendarConnectedFixture();
 
 /** The Invitations hero's headline: the count and what it asks, or the all-clear. It is on screen before any read lands. */
-const invitationsHeadline = (page: Page) => page.locator('[data-calendar-hero-banner="invitations"]').getByRole("heading", { level: 2, name: /invitations?$/ });
+const invitationsHeadline = (page: Page) => page.locator('[data-calendar-hero-banner="invitations"]').getByRole("heading", { level: 2, name: /invitations?$/i });
 
 test("Calendar product font and real action targets survive responsive boundaries", async ({ page }) => {
   test.setTimeout(60_000);
@@ -120,10 +121,15 @@ test("the Calendar navigation strip keeps its height on every tab", async ({ pag
 });
 
 for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, theme: "dark" }, { width: 1280, theme: "light" }, { width: 1280, theme: "dark" }]) {
-  test(`Keep asks first and free time starts with weekday hours at ${width}px ${theme}`, async ({ page }, testInfo) => {
+  test(`Attend both is remembered, Keep only this asks first, and free time starts with weekday hours at ${width}px ${theme}`, async ({ page }, testInfo) => {
     const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, true);
     if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
-    const keep = page.locator("[data-calendar-clash] li").getByRole("button", { name: /^Keep / }).first();
+    const clash = page.locator("[data-calendar-clash]").first();
+    await clash.getByRole("button", { name: /^(Attend both|Keep both|Keep all)$/ }).click();
+    await expect(clash.getByRole("button", { name: "Undo" })).toBeFocused();
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`attending-${width}-${theme}.png`) });
+    await clash.getByRole("button", { name: "Undo" }).click();
+    const keep = page.locator("[data-calendar-clash] li").getByRole("button", { name: /^Keep only this/ }).first();
     await keep.click();
     const question = page.getByRole("alertdialog");
     await expect(question).toContainText(/will be (declined|cancelled)/);
@@ -135,26 +141,185 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
     await expect(question).toBeHidden();
     await expect(keep).toBeEnabled();
 
-    // A Saturday: its afternoon opening is outside weekday hours, so it is one tap away.
+    // Saturday is outside weekday hours. Changing the filter must keep the selected day.
     await page.locator('[data-date="2026-10-17"]').first().click();
     await expect(page.locator('[data-date="2026-10-17"]').first()).toHaveAttribute("aria-pressed", "true");
-    await page.getByRole("button", { name: "Find free time" }).click();
+    const artDay = page.locator('svg[data-calendar-art="pencil-in"] [data-art-day]');
+    await expect(artDay).toHaveText("17");
+    const toggle = page.getByRole("button", { name: "Find free time" });
+    await toggle.click();
     const free = page.getByRole("region", { name: "Free time" });
-    await free.getByRole("button", { name: "Weekday hours" }).click();
-    const all = free.getByRole("button", { name: "All hours" });
+    const duration = free.getByRole("combobox", { name: "Duration", exact: true });
+    const availability = free.getByRole("combobox", { name: "Availability", exact: true });
+    await expect(duration).toContainText("30 min");
+    await expect(availability).toContainText("Weekday hours");
+    await expect(free.locator("select")).toHaveCount(0);
     await expect(free.getByText("No openings in weekday hours, 9 am to 6 pm.")).toBeVisible();
+    const centered = await free.evaluate(card => {
+      const center = (el: Element) => {
+        const rect = el.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      };
+      const count = [...card.querySelectorAll("h3")].find(heading => heading.textContent?.includes("openings"))!;
+      return Math.abs(center(count) - center(card.querySelector("summary")!));
+    });
+    expect(centered).toBeLessThanOrEqual(1);
     await expect(free.locator("[data-opening]")).toHaveCount(0);
-    await all.scrollIntoViewIfNeeded();
-    expect((await all.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`free-weekday-${width}-${theme}.png`) });
-    await all.click();
-    await expect(free.locator("[data-opening]")).toHaveCount(2);
-    await expect(free.getByRole("button", { name: "Weekday hours" })).toBeVisible();
+    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`free-weekday-${width}-${theme}.png`) });
+    for (const control of [availability, duration]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await availability.click();
+    await expect(page.getByRole("option")).toHaveCount(3);
+    await expect(page.getByRole("searchbox")).toHaveCount(0);
+    await page.getByRole("option", { name: "All hours", exact: true }).click();
+    const openings = free.locator("button[data-opening]");
+    await expect(openings).toHaveCount(2);
+    await expect(free.locator("[data-opening-list]")).toBeVisible();
+    await expect(free.getByRole("slider")).toHaveCount(0);
+    await expect(free.getByRole("button", { name: /Orbit|View list/i })).toHaveCount(0);
+    const clock = free.locator('svg[data-calendar-art="quick-pick"]');
+    await expect(clock).toBeVisible();
+    await expect(clock).toHaveAttribute("aria-hidden", "true");
+    // Check the clock hands against the civil time, including the hour hand at half past.
+    const angles = () => clock.locator('path[transform^="rotate("]').evaluateAll(hands =>
+      hands.map(hand => Number(hand.getAttribute("transform")!.slice(7, -1)) % 360));
+    await expect.poll(angles).toEqual([90, 0]);
+    await openings.last().click();
+    const start = (await openings.last().getAttribute("data-opening"))!;
+    const book = free.getByRole("button", { name: "Schedule meeting" });
+    await expect(book).toHaveAttribute("data-book-start", start);
+    await expect.poll(angles).toEqual([105, 180]);
+    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`quick-pick-${width}-${theme}.png`) });
+    await openings.last().press("ArrowLeft");
+    await expect(openings.first()).toBeFocused();
+    await expect(openings.first()).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(angles).toEqual([90, 0]);
+    const first = Number(await openings.first().getAttribute("data-opening"));
+    await expect(book).toHaveAttribute("data-book-start", String(first));
+    await book.click();
+    const booking = page.getByRole("dialog", { name: "Schedule meeting", exact: true });
+    const local = (ms: number) => page.evaluate(value => {
+      const time = new Date(value);
+      return [time.getHours(), time.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
+    }, ms);
+    await expect(booking.getByLabel("Start", { exact: true })).toHaveValue(await local(first));
+    await expect(booking.getByLabel("End", { exact: true })).toHaveValue(await local(first + 30 * 60_000));
+    await booking.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(booking).toBeHidden();
+    await free.getByRole("button", { name: "Next day" }).click();
+    await expect(page.locator('[data-calendar-day-strip] [data-date="2026-10-18"]').first()).toHaveAttribute("aria-pressed", "true");
+    await expect(artDay).toHaveText("18");
+    await expect(free.getByRole("heading", { name: /Sunday.*18 Oct/ })).toBeVisible();
+    await expect(availability).toContainText("All hours");
+    await free.getByRole("button", { name: "Previous day" }).click();
+    await expect(artDay).toHaveText("17");
+    await expect(openings).toHaveCount(2);
+    await free.getByRole("button", { name: "Back to schedule" }).click();
+    await expect(toggle).toBeFocused();
+    await toggle.click();
+    await expect(availability).toContainText("Weekday hours");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    const home = page.locator("[data-calendar-today]");
+    await expect(home).toContainText("14");
+    await home.scrollIntoViewIfNeeded();
+    expect((await home.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const dayStrip = page.locator("[data-calendar-day-strip]");
+    expect(await dayStrip.locator("button[data-date] span").evaluateAll(nodes =>
+      nodes.some(node => getComputedStyle(node, "::after").content === '""'))).toBe(false);
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`today-${width}-${theme}.png`) });
+    await home.click();
+    await expect(artDay).toHaveText("14");
+    await expect(page.getByRole("heading", { name: "Today's schedule" })).toBeVisible();
+    await expect(home).toHaveCount(0);
+    await expect(free).toHaveCount(0);
     expect(unexpectedRequests).toEqual([]);
     expect(errors).toEqual([]);
   });
 }
+
+test("Free time follows the visible columns for keyboard movement and filters the same day", async ({ page }, testInfo) => {
+  // Six half-hour openings in a single afternoon, with all three accounts checked.
+  const beforeOpen = () => page.route(/\/api\/one\/calendar\/board\/day(\?.*)?$/, route => {
+    const { date, time_zone: zone, duration_minutes: durationMinutes } = route.request().postDataJSON();
+    const instant = (day: string, clock: string) => Date.parse(`${day}T${clock}:00+05:30`);
+    const board = calendarBoardDayFixture({ day: date, zone, durationMinutes, now: qaNow, busy: false, instant });
+    const windowAt = (from: string, to: string) => ({
+      start_at: new Date(instant(date, from)).toISOString(), end_at: new Date(instant(date, to)).toISOString(),
+    });
+    const opening = date === "2026-10-15"
+      ? [windowAt("09:00", "10:00"), windowAt("11:30", "12:00"), windowAt("14:00", "18:00")]
+      : [windowAt("14:00", "17:00")];
+    board.shared_free_windows = opening;
+    for (const account of board.accounts) account.free_windows = opening;
+    return route.fulfill({ json: board });
+  });
+  const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true, { beforeOpen });
+  await page.getByRole("button", { name: "Find free time" }).click();
+  const free = page.getByRole("region", { name: "Free time" });
+  const times = free.locator("button[data-opening]");
+  const book = free.getByRole("button", { name: "Schedule meeting", exact: true });
+  const duration = free.getByRole("combobox", { name: "Duration", exact: true });
+  const availability = free.getByRole("combobox", { name: "Availability", exact: true });
+  const columns = () => times.evaluateAll(items => {
+    const top = items[0]!.getBoundingClientRect().top;
+    return items.filter(item => Math.abs(item.getBoundingClientRect().top - top) < 1).length;
+  });
+  await expect(times).toHaveCount(6);
+  for (const [width, count] of [[390, 3], [1280, 5]] as const) {
+    await page.setViewportSize({ width, height: 950 });
+    await expect.poll(columns).toBe(count);
+    await times.first().press("ArrowDown");
+    await expect(times.nth(count)).toBeFocused();
+    await expect(times.nth(count)).toHaveAttribute("aria-pressed", "true");
+    await expect(book).toHaveAttribute("data-book-start", (await times.nth(count).getAttribute("data-opening"))!);
+    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`quick-pick-grid-${width}.png`) });
+    await times.nth(count).press("ArrowUp");
+    await expect(times.first()).toBeFocused();
+    await expect(times.first()).toHaveAttribute("aria-pressed", "true");
+    expect(await free.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  }
+  await availability.click();
+  await page.getByRole("option", { name: "Next openings", exact: true }).click();
+  await expect(times).toHaveCount(3);
+  await expect.poll(columns).toBe(3);
+  await availability.click();
+  await page.getByRole("option", { name: "Weekday hours", exact: true }).click();
+  await expect(times).toHaveCount(6);
+  // Wait for the closing popover to release focus before opening the next one.
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  for (const [label, count] of [["1 hr", 5], ["2 hr", 3], ["30 min", 6]] as const) {
+    await duration.click();
+    const search = page.getByRole("searchbox", { name: "Search durations", exact: true });
+    await expect(search).toBeFocused();
+    await search.fill(label);
+    await expect(page.getByRole("option", { name: label, exact: true })).toBeVisible();
+    await search.press("Enter");
+    await expect(search).toHaveCount(0);
+    await expect(duration).toBeFocused();
+    await expect(duration).toContainText(label);
+    await expect(times).toHaveCount(count);
+  }
+  // The following day has openings on both sides of the afternoon.
+  await free.getByRole("button", { name: "Next day" }).click();
+  const dayparts = free.getByRole("group", { name: "Time of day" });
+  await expect(dayparts.getByRole("button", { name: "Morning" })).toHaveAttribute("aria-pressed", "true");
+  await expect(times).toHaveCount(3);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 950 });
+    await dayparts.getByRole("button", { name: "Afternoon" }).click();
+    await expect(times).toHaveCount(6);
+    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`quick-pick-periods-${width}.png`) });
+    await dayparts.getByRole("button", { name: "Evening" }).click();
+    await expect(times).toHaveCount(2);
+    await expect(book).toHaveAttribute("data-book-start", (await times.first().getAttribute("data-opening"))!);
+    await free.getByText("Busy times", { exact: true }).click();
+    await expect(free.getByRole("button", { name: /^QA Design Review/ })).toBeVisible();
+    await free.getByText("Busy times", { exact: true }).click();
+    await expect(free.getByRole("button", { name: /^QA Design Review/ })).toBeHidden();
+  }
+  await expect(page.getByRole("dialog", { name: "Schedule meeting" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(unexpectedRequests).toEqual([]);
+});
 
 for (const width of [390, 1440]) {
   test(`cross-account overlap review resolves inline from the Schedule at ${width}px`, async ({ page }) => {
@@ -483,6 +648,10 @@ for (const width of [320, 375, 390, 1440]) {
     expect(Math.abs(windowBox.y + windowBox.height / 2 - page.viewportSize()!.height / 2)).toBeLessThanOrEqual(2);
     await expect(detail.getByText(/^\d+ guests?$/)).toBeVisible();
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-window-${testInfo.project.name}-${width}.png`) });
+    const guests = detail.getByRole("button", { name: /^\d+ guests?/ });
+    await guests.click();
+    await expect(guests).toHaveAttribute("aria-expanded", "true");
+    await expect(detail.getByText("Organizer", { exact: true })).toBeVisible();
     await detail.getByRole("button", { name: "Close", exact: true }).click();
     // Offer another time is one screen: suggested times, date and time, who is free, the day, and one button at the bottom.
     await card.getByRole("button", { name: /^Offer / }).click();
@@ -496,19 +665,180 @@ for (const width of [320, 375, 390, 1440]) {
     await card.getByRole("button", { name: "Accept", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: "Accept this invitation?" });
     await expect(sheet.getByText("QA Existing meeting")).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Cancel", exact: true })).toHaveCSS("justify-content", "center");
     expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(0);
     await sheet.getByRole("button", { name: "Accept anyway" }).click();
     await expect(sheet).toBeHidden();
     expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(1);
     await expect(page.getByRole("heading", { name: "Responded" })).toBeVisible();
     const accepted = page.getByRole("article", { name: "QA Product Sync" });
-    await expect(accepted.getByText("Accepted", { exact: true })).toHaveCSS("color", "rgb(8, 115, 77)");
-    const view = accepted.getByRole("button", { name: "View in Schedule" });
-    await expect(view).toHaveCSS("border-radius", "9px");
-    await expect(view).toHaveCSS("background-color", "rgb(8, 100, 190)");
+    const state = accepted.getByText("Accepted", { exact: true });
+    await expect(state).toHaveCSS("color", "rgb(8, 115, 77)");
+    await expect(page.getByRole("button", { name: "View in Schedule" })).toHaveCount(0);
+    await expect(accepted.getByRole("button", { name: "Change", exact: true })).toHaveCount(0);
+    await accepted.getByRole("button", { name: "QA Product Sync", exact: true }).click();
+    await expect(detail).toBeVisible();
+    await expect(detail.locator("[data-meeting-day]")).toHaveAttribute("data-meeting-day", "14");
+    await expect(detail.locator('[role="radio"]:enabled')).toHaveCount(0);
+    await expect(detail.getByRole("button", { name: "Decline invitation" })).toHaveCount(0);
+    expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(1);
     expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
   });
 }
+
+// Only the first fixture event overlaps, so leave it pending only in the two-invitation case.
+for (const { pending, headline, badge, complete } of [
+  { pending: 0, headline: "No pending invitations", badge: "check", complete: true },
+  { pending: 1, headline: "1 invitation", badge: "clock", complete: true },
+  { pending: 2, headline: "2 invitations", badge: "overlap", complete: true },
+  { pending: 0, headline: "Invitations", badge: "clock", complete: false },
+] as const) {
+  test(`Invitations banner shows ${headline} across accounts`, async ({ page }, testInfo) => {
+    const beforeOpen = () => page.route("**/api/one/calendar/invitations", route => {
+      const { account_id, time_zone } = route.request().postDataJSON();
+      const events = account_id ? [] : dayEvents("2026-10-14").slice(0, 2).map((event, index) => ({
+        ...event, response_status: index >= 2 - pending ? "needsAction" : "accepted", can_respond: true, conflicts: [],
+      }));
+      return route.fulfill({ json: {
+        events, pending_count: account_id ? 0 : pending, complete: complete || !account_id, unreadable_calendars: [], time_zone,
+        start_at: "2026-10-14T00:00:00Z", end_at: "2027-01-12T00:00:00Z",
+      } });
+    });
+    await openFixture(page, 390, false, "standard", false, true, { beforeOpen });
+    await page.getByRole("tab", { name: "Invitations", exact: true }).click();
+    await expect(invitationsHeadline(page)).toHaveText(headline);
+    const banner = page.locator('[data-calendar-hero-banner="invitations"]');
+    await expect(banner.locator("[data-invitation-art]")).toHaveAttribute("data-invitation-art", badge);
+    if (!complete) await expect(banner).toContainText("Some invitations unavailable");
+    await banner.screenshot({ animations: "disabled", path: testInfo.outputPath(`invitation-${complete ? badge : "partial"}.png`) });
+    if (!pending) await expect(page.getByRole("heading", { name: "Responded" })).toBeVisible();
+  });
+}
+
+for (const coverage of ["fourth", "over-limit", "unsupported", "unavailable"] as const) {
+  test(`Invitations requires full coverage for All calendars (${coverage})`, async ({ page }) => {
+    const checked = new Set<string>();
+    const beforeOpen = () => page.route("**/api/one/calendar/invitations", route => {
+      const { account_id, time_zone } = route.request().postDataJSON();
+      checked.add(account_id || "default");
+      return route.fulfill({ json: {
+        events: [], pending_count: 0, complete: true, unreadable_calendars: [], time_zone,
+        start_at: "2026-10-14T00:00:00Z", end_at: "2027-01-12T00:00:00Z",
+      } });
+    });
+    const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true, { coverage, beforeOpen });
+    await page.getByRole("tab", { name: "Invitations", exact: true }).click();
+    const banner = page.locator('[data-calendar-hero-banner="invitations"]');
+    const badge = banner.locator("[data-invitation-art]");
+    await expect(banner.locator("[data-calendar-summary]")).not.toHaveAttribute("aria-busy", "true");
+    expect([...checked].sort()).toEqual(["default", "projects", "work"]);
+    await expect(invitationsHeadline(page)).toHaveText("Invitations");
+    await expect(badge).toHaveAttribute("data-invitation-art", "clock");
+    await expect(page.getByText(/No invitations today/)).toHaveCount(0);
+
+    await page.getByTestId("calendar-account-chip").press("Enter");
+    await page.getByRole("menuitemradio", { name: /qa-work@example.com/ }).click();
+    await expect(invitationsHeadline(page)).toHaveText("No pending invitations");
+    await expect(badge).toHaveAttribute("data-invitation-art", "check");
+    expect(errors).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
+  });
+}
+
+test("Booking link durations stay in one row and page without changing the selection", async ({ page }) => {
+  await openFixture(page, 390, false, "standard", false, true);
+  await page.getByRole("tab", { name: "Invitations", exact: true }).click();
+  await page.getByRole("button", { name: "Booking links", exact: true }).click();
+  const durations = page.getByRole("dialog", { name: "New booking link" }).getByRole("group", { name: "Duration" });
+  const options = durations.getByRole("radio");
+  await expect(options).toHaveCount(8);
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => options.evaluateAll(nodes => {
+      const labels = nodes.map(node => node.parentElement!);
+      const row = labels[0]!.parentElement!;
+      return new Set(labels.map(label => label.offsetTop)).size === 1 && row.scrollWidth > row.clientWidth &&
+        labels.every(label => {
+          const text = label.querySelector("span")!;
+          return text.scrollWidth <= text.clientWidth + 1;
+        });
+    })).toBe(true);
+    await expect(durations.getByRole("button", { name: "Shorter durations" })).toBeDisabled();
+    await durations.getByRole("button", { name: "Longer durations" }).click();
+    await expect(durations.getByRole("button", { name: "Shorter durations" })).toBeEnabled();
+    await expect(options.nth(1)).toBeChecked();
+    await options.last().focus();
+    await expect(options.last()).toBeInViewport({ ratio: .99 });
+    // The checked duration is still 30 min. Resizing must not scroll a
+    // different, keyboard-focused choice out of view.
+    await page.setViewportSize({ width: width === 320 ? 1280 : 320, height: 900 });
+    await expect(durations.getByRole("button", { name: "Longer durations" })).toBeDisabled();
+    await expect(options.last()).toBeFocused();
+    await expect(options.last()).toBeInViewport({ ratio: .99 });
+    await expect(options.nth(1)).toBeChecked();
+    await options.last().press("ArrowRight");
+    await expect(options.first()).toBeChecked();
+    await expect(options.first()).toBeInViewport({ ratio: .99 });
+    await options.first().press("ArrowLeft");
+    await expect(options.last()).toBeChecked();
+    await expect(options.last()).toBeInViewport({ ratio: .99 });
+    await options.last().press("ArrowRight");
+    await options.first().press("ArrowRight");
+    await expect(options.nth(1)).toBeChecked();
+  }
+});
+
+test("Booking link durations glide on paging and scroll independently of the Calendar tab", async ({ page, browserName }) => {
+  const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true);
+  const tab = page.getByRole("tab", { name: "Invitations", exact: true });
+  await tab.click();
+  await page.getByRole("button", { name: "Booking links", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New booking link" });
+  const group = dialog.getByRole("group", { name: "Duration" });
+  const rail = group.locator("div[data-swipe-views-horizontal-scroll] > div[data-swipe-views-horizontal-scroll]");
+  const shorter = group.getByRole("button", { name: "Shorter durations" });
+  const longer = group.getByRole("button", { name: "Longer durations" });
+  await expect(rail).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  // Sample the browser's scroll position without driving its motion.
+  await rail.evaluate(row => {
+    row.addEventListener("scroll", () => {
+      if (row.scrollLeft > 1 && row.scrollLeft < row.clientWidth - 1) row.dataset.glided = "true";
+    }, { passive: true });
+  });
+  await longer.click();
+  await expect(rail).toHaveAttribute("data-glided", "true");
+  await expect.poll(() => rail.evaluate(row => Math.abs(row.clientWidth - row.scrollLeft))).toBeLessThan(2);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await shorter.click();
+  await expect(shorter).toBeDisabled();
+  if (browserName === "chromium") {
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      const rect = (await rail.boundingBox())!;
+      const point = (progress: number) => [{ x: rect.x + rect.width * (.9 - .8 * progress), y: rect.y + rect.height / 2 }];
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(0) });
+      for (let step = 1; step <= 8; step++) {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(step / 8) });
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } finally {
+      await cdp.detach();
+    }
+  } else {
+    await rail.hover();
+    await page.mouse.wheel(185, 0);
+  }
+  await expect(shorter).toBeEnabled();
+  await expect(group.getByRole("radio", { name: "30 min" })).toBeChecked();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  expect(errors).toEqual([]);
+  expect(unexpectedRequests).toEqual([]);
+});
 
 test("invitation titles retain source spacing and wrap within the card", async ({ page }) => {
   const { errors, unexpectedRequests } = await openFixture(page, 390, false, "long", false, true);
@@ -533,7 +863,7 @@ test("invitation titles retain source spacing and wrap within the card", async (
 });
 
 for (const width of [390, 820, 1200]) {
-  test(`Calendar canvas, free time and meeting brief at ${width}px`, async ({ page }) => {
+  test(`Calendar canvas, free time and meeting brief at ${width}px`, async ({ page }, testInfo) => {
     const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, true);
     for (const dark of [false, true]) {
       await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
@@ -544,14 +874,41 @@ for (const width of [390, 820, 1200]) {
         const banner = heroBanner.locator("[data-calendar-summary]");
         await expect(page.locator('[role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"]').first())
           .toHaveCSS("color", dark ? "rgb(145, 201, 255)" : "rgb(7, 85, 168)");
-        await expect(banner.locator("h2")).toHaveCSS("font-size", "14px");
-        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(235, 250, 244)" : "rgb(23, 56, 43)");
-        await expect(banner.locator("p")).toHaveCSS("font-size", "12px");
+        const schedule = tab === "Schedule";
+        await expect(banner.locator("h2")).toHaveCSS("font-size", "16px");
+        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(248, 248, 251)" : "rgb(28, 35, 47)");
+        await expect(heroBanner.locator(":scope > div")).toHaveCSS("background-color", dark ? "rgb(27, 52, 43)" : "rgb(222, 244, 228)");
+        await expect(banner.locator("p")).toHaveCSS("font-size", "14px");
         for (const line of ["h2", "p"]) await expect(banner.locator(line)).toHaveCSS("font-family", /Jakarta|Google Sans|sans-serif/i);
         const canvas = await page.locator("body").evaluate(body => getComputedStyle(body).backgroundColor);
         await expect(page.locator("[data-app-top-bar]")).toHaveCSS("background-color", canvas);
         await expect(page.locator("[data-app-shell-root]")).toHaveCSS("background-color", canvas);
         expect((await heroBanner.boundingBox())!.width).toBeLessThanOrEqual(880);
+        const artwork = heroBanner.locator(':scope > div > [aria-hidden="true"] > svg[focusable="false"]');
+        await expect(artwork).toBeVisible();
+        await expect(artwork).toHaveCSS("pointer-events", "none");
+        if (schedule) await expect(artwork.locator("[data-art-day]")).toHaveText("14");
+        await expect(heroBanner.locator("img, image")).toHaveCount(0);
+        // Measure in a single frame while the tab slides into place.
+        const { gaps, periodGap, alignment } = await artwork.evaluate(svg => {
+          const banner = svg.closest("[data-calendar-hero-banner]")!;
+          const frame = banner.getBoundingClientRect();
+          const art = svg.getBoundingClientRect();
+          const summary = banner.querySelector("[data-calendar-summary]")!;
+          const text = summary.getBoundingClientRect();
+          const period = summary.nextElementSibling?.getBoundingClientRect();
+          const compact = frame.width <= 540;
+          return {
+            gaps: [art.left - frame.left, frame.right - art.right, art.top - frame.top, frame.bottom - art.bottom, text.left - art.right],
+            periodGap: period && (compact ? period.top - text.bottom : period.left - text.right),
+            alignment: compact && period ? Math.abs(period.left - text.left) : 0,
+          };
+        });
+        expect(Math.min(...gaps), "Full drawing fits to the left of the summary").toBeGreaterThan(0);
+        if (tab !== "Insights") expect(periodGap).toBeDefined();
+        if (periodGap !== undefined) expect(periodGap).toBeGreaterThanOrEqual(-1);
+        expect(alignment, "Compact period aligns below the summary").toBeLessThanOrEqual(2);
+        await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`banner-${tab}-${width}-${dark}.png`) });
         if (tab !== "Schedule") continue;
         const hero = (await heroBanner.boundingBox())!;
         const selected = (await page.locator("button[data-date][aria-pressed=true]").boundingBox())!;
@@ -560,12 +917,25 @@ for (const width of [390, 820, 1200]) {
         const toggle = page.getByRole("button", { name: "Find free time" });
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
         await toggle.click();
-        await expect(page.getByRole("group", { name: "Meeting length" })).toBeVisible();
+        const free = panel.getByRole("region", { name: "Free time" });
+        await expect(free.getByRole("combobox", { name: "Duration", exact: true })).toBeVisible();
+        await expect(free.getByRole("combobox", { name: "Availability", exact: true })).toBeVisible();
+        const clock = free.locator('svg[data-calendar-art="quick-pick"]');
+        await expect(clock).toBeVisible();
+        const date = free.getByRole("heading", { name: /Wednesday.*14 Oct/ });
+        const right = free.getByRole("button", { name: "Next day" });
+        const artBox = (await clock.boundingBox())!;
+        for (const control of [date, right]) {
+          const bounds = (await control.boundingBox())!;
+          expect(bounds.x + bounds.width).toBeLessThanOrEqual(artBox.x);
+        }
+        await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`free-time-${width}-${dark}.png`) });
         await page.getByRole("button", { name: /^QA Design Review/ }).click();
         const dialog = page.getByRole("dialog");
-        await dialog.getByRole("button", { name: "View brief" }).click();
-        await expect(dialog.getByLabel("Meeting brief")).toBeVisible();
+        await expect(dialog).toHaveCount(1);
+        await expect(dialog.locator("[data-meeting-day]")).toHaveAttribute("data-meeting-day", "14");
         await expect(dialog.getByRole("button", { name: /connect|allow access/i })).toHaveCount(0);
+        await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath(`details-${width}-${dark}.png`) });
         await dialog.getByRole("button", { name: "Close meeting details" }).click();
         await expect(dialog).toHaveCount(0);
         // SwipeViews retains the Schedule pane between theme passes.
@@ -793,19 +1163,29 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
     }
     expect(answers[2]!.x + answers[2]!.width).toBeLessThanOrEqual(panelBounds.x + panelBounds.width + 1);
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `calendar-meeting-inspector-${testInfo.project.name}-${width}.png`) });
-    // Nothing is answered until a choice is made, and a choice is saved once.
+    // Nothing is answered until Send, and it is answered once.
     const confirmed = () => calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm")).length;
     expect(confirmed()).toBe(0);
     const no = going.getByRole("radio", { name: "No", exact: true });
+    await going.getByRole("radio", { name: "Yes" }).press("ArrowRight");
+    await expect(no).toBeFocused();
+    expect(confirmed()).toBe(0);
     await no.click();
     await expect(no).toHaveAttribute("aria-checked", "true");
-    await expect(no).toBeEnabled();
-    expect(confirmed()).toBe(1);
-    // The note to the organiser is offered under it and can be put away without sending.
+    const send = panel.getByRole("button", { name: "Send", exact: true });
+    await expect(send).toBeEnabled();
+    // A choice can be put away: Not now sends nothing and every answer stays open.
     await expect(panel.getByLabel("Note to the organiser")).toBeVisible();
     expect((await join.boundingBox())!.x).toBe(joinBounds.x);
     await panel.getByRole("button", { name: "Not now", exact: true }).click();
     await expect(panel.getByLabel("Note to the organiser")).toHaveCount(0);
+    await expect(going.locator('[role="radio"]:enabled')).toHaveCount(3);
+    expect(confirmed()).toBe(0);
+    await no.click();
+    await panel.getByLabel("Note to the organiser").fill("");
+    await send.click();
+    await expect(going.locator('[role="radio"]:enabled')).toHaveCount(0);
+    await expect.poll(confirmed).toBe(1);
     expect(calls.some(call => call.path.endsWith("/attendance/workspace/confirm"))).toBe(false);
     expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -930,7 +1310,7 @@ test("Schedule marks today and returns to a remembered day without a loading sta
 });
 
 test("Insights keeps both libraries below From One and filters notes by participant", async ({ page }) => {
-  const beforeOpen = () => page.route("**/api/one/calendar/meetings", route => {
+  const meetings = () => page.route("**/api/one/calendar/meetings", route => {
     const { account_id, date, time_zone, mode, days } = route.request().postDataJSON();
     const event = {
       id: "review", calendar_id: "primary", title: "QA review", status: "confirmed",
@@ -949,6 +1329,18 @@ test("Insights keeps both libraries below From One and filters notes by particip
       }] : [],
     } });
   });
+  // From One is hidden when Mail is disconnected. Keep this layout fixture
+  // connected without starting any monitoring or issuing real requests.
+  const beforeOpen = async () => {
+    await page.route("**/api/one/calendar/followups/status", route => route.fulfill({ json: {
+      account_id: route.request().postDataJSON().account_id, mail_connected: true, monitoring_enabled: false,
+      background_available: false, scan_state: "off", incomplete_source_count: 0,
+      notifications_enabled: false, historical_start_at: null, time_zone: null,
+    } }));
+    await page.route("**/api/one/calendar/followups/preferences", route =>
+      route.fulfill({ json: { monitoring_enabled: false } }));
+    await meetings();
+  };
   await openFixture(page, 1280, false, "standard", false, true, { beforeOpen });
   await page.getByRole("tab", { name: "Insights" }).click();
   const notes = page.getByRole("button", { name: "Notes, 1 meeting" });
@@ -971,3 +1363,62 @@ test("Insights keeps both libraries below From One and filters notes by particip
   await dialog.getByRole("searchbox").fill("Ari");
   await expect(row).toBeVisible();
 });
+
+for (const width of [390, 1280]) {
+  test(`Schedule time opens the matching meeting at ${width}px`, async ({ page }) => {
+    const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, true);
+    const time = page.locator("[data-calendar-summary]").getByRole("button", { name: /First at|Next at/ });
+    for (const dark of [false, true]) {
+      await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
+      await expect(time).toBeVisible();
+      await time.click();
+      const details = page.getByRole("dialog");
+      await expect(details).toContainText("QA Design Review");
+      await details.getByRole("button", { name: "Close meeting details" }).click();
+      await expect(details).toBeHidden();
+    }
+    expect(errors).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test(`Team sync keeps a final Yes through a fresh Schedule read at ${width}px`, async ({ page }, testInfo) => {
+    const { errors, unexpectedRequests, calls } = await openFixture(page, width, false, "busy", false, true);
+    const open = () => page.getByRole("button", { name: /^QA Client Call 1,/ }).click();
+    const panel = page.getByRole("dialog");
+    const choice = (name: string) => panel.getByRole("radio", { name, exact: true });
+    await open();
+    await expect(panel.locator("[data-meeting-day]")).toHaveAttribute("data-meeting-day", "14");
+    const send = async () => {
+      await panel.getByLabel("Note to the organiser").fill("");
+      await panel.getByRole("button", { name: "Send", exact: true }).click();
+    };
+    await choice("Maybe").click();
+    await send();
+    await expect(choice("Maybe")).toBeDisabled();
+    await expect(choice("No")).toBeEnabled();
+    await choice("Yes").click();
+    await send();
+    await expect(choice("Yes")).toBeChecked();
+    await expect(panel.locator('[role="radio"]:enabled')).toHaveCount(0);
+    const reads = () => calls.filter(c => c.path.endsWith("/board/day")).length;
+    const before = reads();
+    await panel.getByRole("button", { name: "Close meeting details" }).click();
+    await expect.poll(reads).toBeGreaterThan(before);
+    await open();
+    await expect(choice("Yes")).toBeChecked();
+    await expect(panel.locator('[role="radio"]:enabled')).toHaveCount(0);
+    await expect(panel.getByText(/^(Cancelled|Declined)$/)).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
+    for (const dark of [false, true]) {
+      await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
+      await panel.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `sync-${testInfo.project.name}-${width}-${dark}.png`) });
+    }
+    expect(calls.filter(c => c.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(2);
+    expect(calls.some(c => c.path.includes("/cancel") || c.path.endsWith("/attendance/workspace/confirm"))).toBe(false);
+    await expect(page.locator("select")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
+  });
+}

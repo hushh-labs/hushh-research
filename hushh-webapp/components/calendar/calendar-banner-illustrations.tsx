@@ -1,96 +1,174 @@
-type Props = { className?: string };
+import { memo, useId, type ReactNode } from "react";
+import styles from "./calendar-hero-banner.module.css";
 
-const SIZE = { width: 168, height: 92, viewBox: "0 0 180 100", fill: "none", xmlns: "http://www.w3.org/2000/svg", "aria-hidden": true, focusable: false } as const;
-
-function Backdrop() {
-  return <>
-    <ellipse cx="88" cy="89" rx="51" ry="4" fill="#417c7d" opacity=".12" />
-    <circle cx="124" cy="27" r="14" fill="#ffd481" />
-    <path d="M24 28Q34 11 61 17T127 21" stroke="#37867f" strokeDasharray="2 4" strokeLinecap="round" />
-    <path d="M124 20L154 9L139 21L134 29L133 23Z" fill="#70b9fc" />
-    <path d="M154 9L144 29L136 23L134 29L134 21Z" fill="#175fc1" />
-  </>;
+// Inline on the first render. Each retained tab owns its gradient.
+function BannerDrawing({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <div className={styles.art} aria-hidden="true">
+      <svg viewBox="0 0 360 200" width="360" height="200" focusable="false">
+        <defs>
+          <linearGradient id={id} x1="5%" y1="64%" x2="98%" y2="38%">
+            <stop stopColor="#ffda0b" />
+            <stop offset=".33" stopColor="#ffdf39" />
+            <stop offset=".78" stopColor="#ffc4d1" />
+            <stop offset="1" stopColor="#ffc4ec" />
+          </linearGradient>
+        </defs>
+        <g fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+          {children}
+        </g>
+      </svg>
+    </div>
+  );
 }
 
-/** Tilted calendar and an overlapping round clock. */
-export function ScheduleBannerIllustration({ className }: Props) {
-  return <svg {...SIZE} className={className} data-calendar-banner-art="schedule">
-    <Backdrop />
-    <g transform="translate(12 -1) scale(1.12)">
-    <g transform="rotate(-11 58 56)">
-      <rect x="27" y="30" width="58" height="54" rx="8" fill="#8FB8A4" />
-      <rect x="25" y="26" width="58" height="54" rx="8" fill="#FFFFFF" />
-      <path d="M25 34C25 29.58 28.58 26 33 26H75C79.42 26 83 29.58 83 34V40H25V34Z" fill="#337fcf" />
-      <rect x="37" y="20" width="5.5" height="12" rx="2.75" fill="#1E3C72" />
-      <rect x="65" y="20" width="5.5" height="12" rx="2.75" fill="#1E3C72" />
-      <rect x="33" y="46" width="8.5" height="8.5" rx="2" fill="#A6C4B8" />
-      <rect x="46" y="46" width="8.5" height="8.5" rx="2" fill="#A6C4B8" />
-      <rect x="59" y="46" width="8.5" height="8.5" rx="2" fill="#A6C4B8" />
-      <rect x="70" y="46" width="6.5" height="8.5" rx="2" fill="#C9DDD5" />
-      <rect x="33" y="59" width="8.5" height="8.5" rx="2" fill="#A6C4B8" />
-      <rect x="45.5" y="58.5" width="9.5" height="9.5" rx="2.2" fill="#F5A65B" />
-      <path d="M48 63.3L49.7 65L53 61.5" stroke="#FFFFFF" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-      <rect x="59" y="59" width="8.5" height="8.5" rx="2" fill="#A6C4B8" />
-      <rect x="33" y="70" width="8.5" height="5.5" rx="1.8" fill="#C9DDD5" />
-      <rect x="46" y="70" width="8.5" height="5.5" rx="1.8" fill="#C9DDD5" />
-    </g>
-    <g transform="translate(88 64)">
-      <circle cx="2" cy="3" r="19" fill="#92BAA6" fillOpacity="0.6" />
-      <circle cx="0" cy="0" r="19" fill="#2E448E" />
-      <circle cx="0" cy="0" r="14.5" fill="#FFFFFF" />
-      <circle cx="0" cy="-10.5" r="1.3" fill="#94A3B8" />
-      <circle cx="10.5" cy="0" r="1.3" fill="#94A3B8" />
-      <circle cx="0" cy="10.5" r="1.3" fill="#94A3B8" />
-      <circle cx="-10.5" cy="0" r="1.3" fill="#94A3B8" />
-      <path d="M-5.5 -4.5L0 0L6.5 -6" stroke="#2E448E" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="0" cy="0" r="2.2" fill="#F5A65B" />
-    </g>
-    </g>
-  </svg>;
-}
+// Pencil in. The selected calendar date is already local to the active time zone.
+export const ScheduleBannerIllustration = memo(function ScheduleBannerIllustration({ date }: { date: string }) {
+  const sun = useId();
+  const top = useId();
+  return (
+    <div className={styles.art} aria-hidden="true">
+      <svg data-calendar-art="pencil-in" focusable="false" viewBox="0 0 250 148" aria-hidden="true">
+      <defs>
+       <linearGradient id={sun} x1="0" y1=".25" x2=".8" y2=".7"><stop stopColor="#ffda04"/><stop offset=".52" stopColor="#ffe978"/><stop offset="1" stopColor="#ffb2d9"/></linearGradient>
+       <linearGradient id={top}><stop stopColor="#ffb2d9"/><stop offset=".48" stopColor="#ffd4dc"/><stop offset="1" stopColor="#ffed8a"/></linearGradient>
+      </defs>
+      <g fill="none" stroke="#232728" strokeWidth="1.85" strokeLinejoin="round" strokeLinecap="round">
+       <path d="M10 132h228M22 58l-9-5m19-5-7-11m22 5-2-10" stroke="currentColor"/>
+       <path d="M25 132A42 42 0 0 1 82 71L98 132Z" fill={`url(#${sun})`}/>
+       <path d="M179 26q7 0 9 9l19 89q2 8-5 8h-56Z" fill="#ffafd4"/>
+       <path d="m179 26-14 102h27l-4-93q0-8-9-9Z" fill="#292433"/>
+       <g transform="translate(72 22) skewX(-12)">
+        <rect x="10" y="4" width="119" height="106" rx="9" fill="#ff9cc9"/>
+        <rect x="5" y="2" width="119" height="108" rx="9" fill="#fff"/>
+        <rect width="119" height="110" rx="9" fill="#fffefa"/>
+        <path d="M0 26V9Q0 0 9 0H110Q119 0 119 9V26Z" fill={`url(#${top})`}/>
+        <g fill="#242728" stroke="none"><circle cx="20" cy="13" r="5.5"/><circle cx="59" cy="13" r="5.5"/><circle cx="98" cy="13" r="5.5"/></g>
+        <g fill="#fffef8"><rect x="16.5" y="-11" width="7" height="26" rx="3.5"/><rect x="55.5" y="-11" width="7" height="26" rx="3.5"/><rect x="94.5" y="-11" width="7" height="26" rx="3.5"/></g>
+        <text data-art-day="" x="36" y="80" fontSize="47" fontWeight="800" letterSpacing="-2" stroke="none" textAnchor="middle" fill="#16232c">{Number(date.slice(-2))}</text>
+        <path d="M13 90q14-5 42-2" stroke="#ffda14" strokeWidth="5"/>
+        <rect x="69" y="40" width="38" height="14" rx="4.5" fill="#ffe03d"/><rect x="69" y="64" width="28" height="14" rx="4.5" fill="#ffbfdf"/>
+        <path d="M67 94q7-7 9-3t10 0q4-2 5 3t12-3" strokeWidth="1.6"/>
+       </g>
+       <g transform="translate(155 113) rotate(-51)">
+        <path d="M0 0 20-8h87q6 0 6 6v4q0 6-6 6H20Z" fill="#fff9e0"/>
+        <path d="M9-3.6v7.2L0 0Z" fill="#232728"/>
+        <path d="M20-8h69V8H20q5-8 0-16Z" fill="#ffda10"/>
+        <path d="M24-3h65" stroke="#fff1a5" strokeWidth="3"/>
+        <path d="M89-8h8V8h-8Z" fill="#fff"/>
+        <path d="M97-8h11q5 0 5 5v6q0 5-5 5H97Z" fill="#ffb6d1"/>
+       </g>
+      </g></svg>
+    </div>
+  );
+});
 
-export function InvitationsBannerIllustration({ className }: Props) {
-  return <svg {...SIZE} className={className} data-calendar-banner-art="invitations">
-    <ellipse cx="88" cy="87" rx="51" ry="4" fill="#417c7d" opacity=".12" />
-    <circle cx="128" cy="32" r="14" fill="#ffd481" />
-    <path d="M26 35h10m-5-5v10m108 6h7m-3.5-3.5v7" stroke="white" strokeWidth="3" strokeLinecap="round" />
-    <g transform="rotate(-8 80 52)">
-      <rect x="44" y="25" width="76" height="60" rx="8" fill="#72ada6" />
-      <rect x="44" y="20" width="76" height="60" rx="8" fill="#fffdf6" />
-      <path d="M44 40V28Q44 20 52 20H112Q120 20 120 28V40Z" fill="#337fcf" />
-      <path d="M59 15v10m44-10v10" stroke="#345586" strokeWidth="4" strokeLinecap="round" />
-      <circle cx="73" cy="53" r="7.5" fill="#579cd9" /><circle cx="93" cy="53" r="7" fill="#77b4ee" />
-      <path d="M59 72Q60 62 73 62T87 72Z" fill="#579cd9" /><path d="M84 64Q97 57 106 72H90Z" fill="#77b4ee" />
-    </g>
-    <circle cx="119" cy="67" r="19" stroke="white" strokeWidth="3" fill="#339e88" />
-    <path d="M111 67l6 6 11-12" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>;
-}
+export type InvitationBadge = "clock" | "overlap" | "check";
 
-/** Tilted spiral notepad and a blue audio waveform. */
-export function InsightsBannerIllustration({ className }: Props) {
-  return <svg {...SIZE} className={className} data-calendar-banner-art="insights">
-    <Backdrop />
-    <g transform="translate(7 -4) scale(1.15)">
-    <g transform="rotate(-10 56 54)">
-      <rect x="28" y="25" width="52" height="60" rx="8" fill="#579c9c" />
-      <rect x="31" y="22" width="52" height="60" rx="8" fill="#FFFFFF" />
-      <rect x="36" y="16" width="4.2" height="11" rx="2.1" fill="#23407B" />
-      <rect x="44.5" y="16" width="4.2" height="11" rx="2.1" fill="#23407B" />
-      <rect x="53" y="16" width="4.2" height="11" rx="2.1" fill="#23407B" />
-      <rect x="61.5" y="16" width="4.2" height="11" rx="2.1" fill="#23407B" />
-      <rect x="70" y="16" width="4.2" height="11" rx="2.1" fill="#23407B" />
-      <rect x="39" y="34" width="22" height="4.5" rx="2.25" fill="#F5A65B" />
-      <rect x="39" y="44" width="35" height="3.2" rx="1.6" fill="#92B8AA" />
-      <rect x="39" y="51.5" width="32" height="3.2" rx="1.6" fill="#92B8AA" />
-      <rect x="39" y="59" width="24" height="3.2" rx="1.6" fill="#A9C7BC" />
-      <rect x="39" y="66.5" width="20" height="3.2" rx="1.6" fill="#C2D8D0" />
-    </g>
-    <g transform="translate(92 64) rotate(8)">
-      <rect x="-24" y="-14" width="48" height="32" rx="9" fill="#134DB0" />
-      <rect x="-24" y="-16" width="48" height="31" rx="9" fill="#337fcf" />
-      <path d="M-15 -3V2M-10 -8V7M-5 -5V4M0 -10V9M5 -6V5M10 -8V7M15 -3V2" stroke="#FFFFFF" strokeWidth="2.6" strokeLinecap="round" />
-    </g>
-    </g>
-  </svg>;
-}
+// Your invitation
+export const InvitationsBannerIllustration = memo(function InvitationsBannerIllustration({ badge }: { badge: InvitationBadge }) {
+  const id = useId();
+  return (
+    <div className={styles.art} aria-hidden="true">
+      <svg data-calendar-art="your-invitation" focusable="false" viewBox="0 0 250 148">
+        <defs>
+          <linearGradient id={`${id}-tab`} x2="1" y2=".08">
+            <stop stopColor="#ffb2d9"/>
+            <stop offset=".48" stopColor="#ffd4dc"/>
+            <stop offset="1" stopColor="#ffed8a"/>
+          </linearGradient>
+          <linearGradient id={`${id}-fold`} x1=".1" y1=".4" x2=".92" y2=".6">
+            <stop stopColor="#fff0d4"/>
+            <stop offset=".56" stopColor="#ffcfdb"/>
+            <stop offset="1" stopColor="#ffabd3"/>
+          </linearGradient>
+          <linearGradient id={`${id}-gold`} x1=".17" y1=".09" x2=".86" y2=".91">
+            <stop stopColor="#ffda04"/>
+            <stop offset=".55" stopColor="#ffea73"/>
+            <stop offset="1" stopColor="#ffb38c"/>
+          </linearGradient>
+        </defs>
+        <g fill="none" stroke="#232728" strokeWidth="1.85" strokeLinejoin="round" strokeLinecap="round">
+          <path d="M10 132h228M25 54l-10-4m19-6-8-10m21 5-2-12" stroke="currentColor"/>
+          <path d="M34 64 108 21q6-4 13 0l74 43v59q0 9-9 9H43q-9 0-9-9Z" fill="#ff97bc"/>
+          <path d="m34 64 80 51 81-51" fill="#dc7997" stroke="none"/>
+          <g transform="rotate(-7 111 68)">
+            <rect x="57" y="26" width="118" height="88" rx="9" fill="#ffca76"/>
+            <rect x="53" y="23" width="118" height="88" rx="9" fill="#fffefa"/>
+            <path d="M53 44V32q0-9 9-9h100q9 0 9 9v12Z" fill={`url(#${id}-tab)`}/>
+            <g fill="#232728" stroke="none">
+              <circle cx="73" cy="33" r="5"/>
+              <circle cx="112" cy="33" r="5"/>
+              <circle cx="151" cy="33" r="5"/>
+            </g>
+            <g fill="#fffefa">
+              <rect x="69.5" y="12" width="7" height="23" rx="3.5"/>
+              <rect x="108.5" y="12" width="7" height="23" rx="3.5"/>
+              <rect x="147.5" y="12" width="7" height="23" rx="3.5"/>
+            </g>
+            <circle cx="126" cy="61" r="8.2" fill="#ffb2d9"/>
+            <path d="M111 83c0-18 29-18 30 0Z" fill="#ffb2d9"/>
+            <circle cx="102" cy="59" r="9.3" fill="#ffdf41"/>
+            <path d="M85 83c1-19 33-19 34 0Z" fill="#ffdf41"/>
+          </g>
+          <path d="M34 64l80 48 81-48v59q0 9-9 9H43q-9 0-9-9Z" fill="#ffb4d6"/>
+          <path d="m40 74 52 31-52 22Z" fill="#fff2df" opacity=".38" stroke="none"/>
+          <path d="m40 129 65-36q9-5 18 0l67 36" stroke="#df819e" strokeWidth="5"/>
+          <path d="m35 127 70-31q9-4 18 0l70 31q-2 5-8 5H44q-7 0-9-5Z" fill={`url(#${id}-fold)`}/>
+          <path d="m62 120 38-17" stroke="#fff8eb" strokeWidth="2.5"/>
+          {badge === "check" ? (
+            <g transform="translate(191 100)" data-invitation-art="check">
+              <circle cx="3" cy="1" r="30" fill="#6cad95" />
+              <circle r="30" fill="#93e3c3" />
+              <circle r="23" fill="#fffef9" />
+              <path d="M-11 0l8 8L12-9" strokeWidth="5" stroke="#236958" />
+            </g>
+          ) : (
+            <g data-invitation-art={badge} transform="translate(191 100) rotate(13)">
+              <circle cx="3" cy="1" r="30" fill="#ef997d"/>
+              <circle r="30" fill={`url(#${id}-gold)`}/>
+              <circle r="23" fill="#fffef9"/>
+              <path d="M0-19v2m19 17h-2M0 19v-2m-19-17h2"/>
+              <path d="m-11-4 11 4 6-13" strokeWidth="2.6"/>
+              <circle r="2.8" fill="#ffda04"/>
+            </g>
+          )}
+          {badge === "overlap" && (
+            <g transform="translate(218 82)">
+              <circle r="13" fill="#ff966d" />
+              <path d="M0-6v7m0 5v.1" strokeWidth="3.4" />
+            </g>
+          )}
+          <path d="m208 61 7-11m4 20 11-5" stroke="currentColor"/>
+        </g>
+      </svg>
+    </div>
+  );
+});
+
+// Bright idea
+export const InsightsBannerIllustration = memo(function InsightsBannerIllustration() {
+  const id = useId();
+  return (
+    <BannerDrawing id={id}>
+      <path d="M8 185h344" />
+      <path d="M19 185q0-48 50-59l11 59Z" fill="#fffa72" />
+      <path d="M247 185c1-45 34-64 68-63 26 1 28 25 28 45q0 18-16 18Z" fill="#ffc3e8" />
+      <path d="M34 185 58 68l142-7 42 124Z" fill="#ffc3e8" />
+      <path d="M41 185 73 53q1-7 11-7h108l29 29-23 101q-2 9-11 9Z" fill="var(--banner-paper)" />
+      <path d="m192 46-4 29h33Z" fill="#fffa72" />
+      <path d="M88 73h67m-73 13h41" />
+      <path d="M68 159q15-1 31-27c19-31 20 23 46-5q20-18 48-32" />
+      <circle cx="100" cy="131" r="5" fill="#ffda0b" />
+      <path d="m71 171 73-1" />
+      <path d="M217 141c-4-21-38-31-38-70 0-78 119-79 119-1 0 35-27 43-37 71Z" fill={`url(#${id})`} />
+      <path d="M185.2 97C204 87 206 67 222 78S240 98 252 81l14-23M227 140Q225 103 214 74.7M246 140Q246 107 252 81" />
+      <circle cx="266" cy="58" r="6" fill="var(--banner-paper)" />
+      <path d="M207 144q0-5 7-5h50q6 0 6 5v4q0 4-6 4h-50q-7 0-7-5Zm5 14q0-6 6-6h43q5 0 5 6t-5 6h-43q-6 0-6-6Zm8 12q0-6 6-6h27q6 0 6 6t-6 6h-27q-6 0-6-6Z" fill="var(--banner-paper)" />
+      <path d="M225 176c6 12 23 12 28 0Z" fill="#fffa72" />
+      <path d="m311 45 19-13m-16 34 26-2m-31 23 14 7M162 35l-16-12m34 4-4-15" />
+      <circle cx="37" cy="49" r="13" fill="#ffda0b" stroke="none" />
+      <path d="M37 36q12 1 13 13" />
+    </BannerDrawing>
+  );
+});

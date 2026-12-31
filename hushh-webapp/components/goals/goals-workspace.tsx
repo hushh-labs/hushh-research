@@ -10,6 +10,8 @@ import { AppPageContentRegion, AppPageHeaderRegion, AppPageShell } from "@/compo
 import { PageHeader } from "@/components/app-ui/page-sections";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { GoalsTasksTab } from "./goals-tasks-tab";
 import { TodoListPage } from "@/components/todos/todo-list-page";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -25,8 +27,9 @@ import {
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { HelperText } from "@/components/app-ui/typography";
 import { cn } from "@/lib/utils";
+import { planningDisplay, accessEnded, onSavedCopy } from "@/lib/goals/planning-display";
 import { useAuth } from "@/hooks/use-auth";
-import type { Goal, GoalEntryKind, GoalStatus, GoalZoneId } from "@/lib/goals/goal-model";
+import { localTodayIso, type Goal, type GoalEntryKind, type GoalStatus, type GoalZoneId } from "@/lib/goals/goal-model";
 import { GOAL_ZONES } from "@/lib/goals/goal-playbooks";
 import { propagateGoalTitleEdit } from "@/lib/goals/goal-edit-sync";
 import {
@@ -40,14 +43,14 @@ import {
   type GoalStarterTemplate,
 } from "@/lib/goals/goal-presentation";
 import { GoalDetailExtensions } from "./goal-detail-extensions";
+import { GoalFormSheet, useClosingValue } from "./goal-form-sheet";
 import { GoalTypeIconBadge } from "./goal-type-icon";
 import { GoalUpdateProgressDialog } from "./goal-update-progress-dialog";
 import { goalTasksHref, readGoalLinkId } from "@/lib/goals/goal-navigation";
 import { Button } from "@hushh/morphy/ui/button";
 import { Button as ActionButton } from "@/components/ui/button";
-import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
-import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
+import { TaskAlertDialogContent, TaskSurfaceFooter } from "@hushh/morphy/ui/task-surfaces";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revision";
@@ -85,6 +88,10 @@ type Draft = {
 
 const EMPTY_PLAN: GoalPlanInput = { title: "", outcome: "", category: null, taskIds: [] };
 const STATUS_LABEL = { active: "Active", completed: "Completed", archived: "Paused" } as const;
+const GOALS_TABS = [
+  { value: "tasks", label: "Tasks" },
+  { value: "goals", label: "Goals" },
+] as const satisfies readonly { value: "tasks" | "goals"; label: string }[];
 
 function matchesGoalFilter(goal: Goal, query: string, activeZoneFilter: GoalZoneId | "all"): boolean {
   if (activeZoneFilter !== "all" && goal.zoneId !== activeZoneFilter) {
@@ -107,7 +114,7 @@ function GoalsTopTabBar({
   onTabChange: (next: "goals" | "tasks") => void;
 }) {
   return (
-    <TopBarRouteExtension width="agent">
+    <TopBarRouteExtension width="agent" className="pb-0">
       <div data-top-chrome-collapse-consumer="">
         <TopShellTabs
           tabSet={{
@@ -115,15 +122,44 @@ function GoalsTopTabBar({
             label: "Tasks and goals",
             queryParam: "tab",
             activeValue: activeTab,
-            tabs: [
-              { value: "tasks", label: "Tasks", href: ROUTES.ONE_GOALS },
-              { value: "goals", label: "Goals", href: ROUTES.ONE_GOALS },
-            ],
+            tabs: GOALS_TABS.map((tab) => ({ ...tab, href: ROUTES.ONE_GOALS })),
           }}
           onValueChange={(next) => onTabChange(next === "tasks" ? "tasks" : "goals")}
         />
       </div>
     </TopBarRouteExtension>
+  );
+}
+
+function GoalsSwipeFrame({
+  activeTab,
+  onTabChange,
+  tasksPanel,
+  goalsPanel,
+}: {
+  activeTab: "goals" | "tasks";
+  onTabChange: (next: "goals" | "tasks") => void;
+  tasksPanel: React.ReactNode;
+  goalsPanel: React.ReactNode;
+}) {
+  return (
+    <SwipeViews
+      tabSetId="goals"
+      options={GOALS_TABS}
+      activeValue={activeTab}
+      onSelectionChange={(value) => onTabChange(value === "tasks" ? "tasks" : "goals")}
+      panelInset="page"
+      viewportMinHeight="fill"
+      heightMode="active"
+      holdHeightDuringTransition={false}
+    >
+      <div data-testid="goals-panel-tasks" className="space-y-3">
+        {tasksPanel}
+      </div>
+      <div data-testid="goals-panel-goals" className="space-y-3">
+        {goalsPanel}
+      </div>
+    </SwipeViews>
   );
 }
 
@@ -148,6 +184,7 @@ function GoalsShell({
     <AppPageShell
       ref={frame}
       width="agent"
+      headerContentSpacing="compact"
       fitContent
       data-one-type-scale="16-14-12"
       nativeTest={{
@@ -159,7 +196,9 @@ function GoalsShell({
     >
       {showTitleHeader ? (
         <AppPageHeaderRegion>
-          <PageHeader title={title} titleRole="agent" actionsInlineMobile actions={actions} />
+          <div className="min-w-0 [&_h1]:min-w-0 [&_h1]:break-words [&_h1]:[overflow-wrap:anywhere]">
+            <PageHeader title={title} titleRole="agent" actionsInlineMobile actions={actions} />
+          </div>
         </AppPageHeaderRegion>
       ) : (
         <>
@@ -167,7 +206,12 @@ function GoalsShell({
           {headerContent}
         </>
       )}
-      <AppPageContentRegion className="space-y-4 pb-36">{children}</AppPageContentRegion>
+      <AppPageContentRegion
+        data-top-extension-tight={!showTitleHeader ? "true" : undefined}
+        className="space-y-3 pb-36"
+      >
+        {children}
+      </AppPageContentRegion>
     </AppPageShell>
   );
 }
@@ -208,6 +252,10 @@ export function GoalsWorkspace() {
       explicitlyLocked: true,
     });
   }
+  const [lockedTasksVisited, setLockedTasksVisited] = useState(initialTab === "tasks");
+  if (activeTab === "tasks" && !lockedTasksVisited) {
+    setLockedTasksVisited(true);
+  }
   const credentials = useMemo(
     () =>
       userId && isVaultUnlocked && vaultKey && vaultOwnerToken
@@ -233,13 +281,16 @@ export function GoalsWorkspace() {
         dataState="unavailable-valid"
         headerContent={<GoalsTopTabBar activeTab={activeTab} onTabChange={setActiveTab} />}
       >
-        {activeTab === "tasks" ? (
-          <TodoListPage embedded />
-        ) : (
-          <SurfaceCard className="p-5">
-            <GoalUnlockAction />
-          </SurfaceCard>
-        )}
+        <GoalsSwipeFrame
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          tasksPanel={lockedTasksVisited ? <TodoListPage embedded /> : <div className="min-h-[12rem]" aria-hidden="true" />}
+          goalsPanel={
+            <SurfaceCard className="p-5">
+              <GoalUnlockAction />
+            </SurfaceCard>
+          }
+        />
       </GoalsShell>
     );
   }
@@ -308,157 +359,167 @@ function ColdPodGoalsWorkspace({
     return true;
   });
 
-  if (!projected?.available) {
-    return (
-      <GoalsShell
-        dataState="unavailable-valid"
-        headerContent={<GoalsTopTabBar activeTab={activeTab} onTabChange={onTabChange} />}
-      >
-        {activeTab === "tasks" ? (
-          <TodoListPage embedded />
-        ) : (
-          <SurfaceCard className="p-5">
-            <GoalUnlockAction key="unlock" />
-          </SurfaceCard>
-        )}
-      </GoalsShell>
-    );
+  const [tasksVisited, setTasksVisited] = useState(activeTab === "tasks");
+  if (activeTab === "tasks" && !tasksVisited) {
+    setTasksVisited(true);
   }
-
+  const coldGoalsPage = useLongList(goals.length, `cold-goals:${userId}`);
+  const showDetail = Boolean(projected?.available && selectedId);
   const tasksHref = goalTasksHref(selected?.id);
   const statusLabel = (goal: Goal) =>
     goal.status === "deleted" ? "Unavailable" : STATUS_LABEL[goal.status];
 
+  const coldGoalsPanel = (
+    <>
+      <SurfaceCard className="p-5">
+        <GoalUnlockAction key="unlock" />
+      </SurfaceCard>
+      {projected?.available && goals.length ? (
+        <div className="space-y-2">
+          <SurfaceCard className="divide-y divide-border/70 !overflow-hidden p-0">
+            {goals.slice(0, coldGoalsPage.count).map((goal) => {
+              const visualType = resolveGoalVisualType(goal);
+              const metrics = resolveGoalMetrics(goal, tasksById);
+              return (
+                <button
+                  key={goal.id}
+                  type="button"
+                  onClick={() => setSelectedId(goal.id)}
+                  className="flex w-full items-start gap-3 p-4 text-left transition-colors first:rounded-t-[inherit] last:rounded-b-[inherit] hover:bg-[color:var(--app-neutral-fill)]/35 focus-visible:outline-2 focus-visible:outline-offset-[-2px]"
+                >
+                  <GoalTypeIconBadge type={visualType} size="sm" />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                      <span className="min-w-0 flex-[1_1_8rem] break-words text-sm font-semibold text-foreground">
+                        {goal.title}
+                      </span>
+                      <span className="ml-auto shrink-0 whitespace-nowrap text-xs text-[color:var(--app-secondary-label)]">
+                        {statusLabel(goal)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[color:var(--app-secondary-label)]">
+                      {metrics.metricLabel}
+                    </p>
+                    {goal.targetDate ? (
+                      <time
+                        className="block text-xs text-[color:var(--app-secondary-label)]"
+                        dateTime={goal.targetDate}
+                      >
+                        {formatShortGoalDate(goal.targetDate)}
+                      </time>
+                    ) : null}
+                  </div>
+                </button>
+              );
+            })}
+          </SurfaceCard>
+          <LongListEnd
+            shown={coldGoalsPage.count}
+            hasMore={coldGoalsPage.hasMore}
+            onMore={coldGoalsPage.showMore}
+          />
+        </div>
+      ) : null}
+    </>
+  );
+
   return (
     <GoalsShell
-      title={selected ? selected.title : "Tasks & Goals"}
-      showTitleHeader={Boolean(selected)}
-      dataState={goals.length ? "loaded" : "empty-valid"}
-      headerContent={!selectedId ? <GoalsTopTabBar activeTab={activeTab} onTabChange={onTabChange} /> : undefined}
+      title={showDetail && selected ? selected.title : "Tasks & Goals"}
+      showTitleHeader={Boolean(showDetail && selected)}
+      dataState={!projected?.available ? "unavailable-valid" : goals.length ? "loaded" : "empty-valid"}
+      headerContent={!showDetail ? <GoalsTopTabBar activeTab={activeTab} onTabChange={onTabChange} /> : undefined}
     >
-      {!selectedId && activeTab === "tasks" ? (
-        <TodoListPage embedded />
-      ) : (
+      {showDetail ? (
         <>
           <SurfaceCard className="p-5">
             <GoalUnlockAction key="unlock" />
           </SurfaceCard>
-      {selected ? (
-        <SurfaceCard>
-          <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
-            <div className="grid gap-3">
-              {selected.outcome !== selected.title ? (
-                <p className="whitespace-pre-wrap break-words text-one-body leading-relaxed text-foreground/85">
-                  {selected.outcome}
-                </p>
-              ) : null}
-              <div
-                data-one-type-role="caption"
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 text-one-caption text-[color:var(--app-secondary-label)]"
-              >
-                <span className="rounded-full bg-muted px-2.5 py-1 font-medium text-foreground">
-                  {statusLabel(selected)}
-                </span>
-                {selected.targetDate ? (
-                  <time className="whitespace-nowrap" dateTime={selected.targetDate}>
-                    {formatTargetDate(selected.targetDate)}
-                  </time>
-                ) : null}
-              </div>
-            </div>
-            <section aria-label="Steps" className="border-t border-border pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-x-3">
-                <div className="flex flex-wrap items-baseline gap-x-2">
-                  <h2 className="font-semibold">Steps</h2>
-                  {selected.taskIds.length ? (
-                    <HelperText>{goalProgress(selected, tasksById)}</HelperText>
+          {selected ? (
+            <SurfaceCard>
+              <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
+                <div className="grid gap-3">
+                  {selected.outcome !== selected.title ? (
+                    <p className="whitespace-pre-wrap break-words text-one-body leading-relaxed text-foreground/85">
+                      {selected.outcome}
+                    </p>
                   ) : null}
-                </div>
-                <Link
-                  href={tasksHref}
-                  data-one-type-role="action"
-                  className="inline-flex min-h-11 items-center rounded-[8px] px-1 text-one-action font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2"
-                >
-                  Open Tasks
-                </Link>
-              </div>
-              {selected.taskIds.length ? (
-                <ul className="divide-y divide-border">
-                  {selected.taskIds.map((id) => {
-                    const task = tasksById.get(id);
-                    return (
-                      <li
-                        key={id}
-                        className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-3 text-one-body leading-relaxed"
-                      >
-                        <span className="min-w-0 break-words">
-                          {task?.title ?? "This step is no longer available."}
-                        </span>
-                        {task ? (
-                          <span
-                            data-one-type-role="caption"
-                            className="whitespace-nowrap text-one-caption text-[color:var(--app-secondary-label)]"
-                          >
-                            {task.status === "done" ? "Done" : "To do"}
-                          </span>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <HelperText>No steps yet.</HelperText>
-              )}
-            </section>
-          </div>
-        </SurfaceCard>
-      ) : selectedId ? (
-        <SurfaceCard className="space-y-2 p-4">
-          <HelperText role="status">This goal is unavailable.</HelperText>
-          <Button variant="none" onClick={showAllGoals}>
-            All goals
-          </Button>
-        </SurfaceCard>
-      ) : goals.length ? (
-        <SurfaceCard className="divide-y divide-border/70 !overflow-hidden p-0">
-          {goals.map((goal) => {
-            const visualType = resolveGoalVisualType(goal);
-            const metrics = resolveGoalMetrics(goal, tasksById);
-            return (
-              <button
-                key={goal.id}
-                type="button"
-                onClick={() => setSelectedId(goal.id)}
-                className="flex w-full items-start gap-3 p-4 text-left transition-colors first:rounded-t-[inherit] last:rounded-b-[inherit] hover:bg-[color:var(--app-neutral-fill)]/35 focus-visible:outline-2 focus-visible:outline-offset-[-2px]"
-              >
-                <GoalTypeIconBadge type={visualType} size="sm" />
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="min-w-0 flex-1 break-words text-sm font-semibold text-foreground">
-                      {goal.title}
+                  <div
+                    data-one-type-role="caption"
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 text-one-caption text-[color:var(--app-secondary-label)]"
+                  >
+                    <span className="rounded-full bg-muted px-2.5 py-1 font-medium text-foreground">
+                      {statusLabel(selected)}
                     </span>
-                    <span className="shrink-0 text-xs text-[color:var(--app-secondary-label)]">
-                      {statusLabel(goal)}
-                    </span>
+                    {selected.targetDate ? (
+                      <time className="whitespace-nowrap" dateTime={selected.targetDate}>
+                        {formatTargetDate(selected.targetDate)}
+                      </time>
+                    ) : null}
                   </div>
-                  <p className="text-xs text-[color:var(--app-secondary-label)]">
-                    {metrics.metricLabel}
-                  </p>
-                  {goal.targetDate ? (
-                    <time
-                      className="block text-xs text-[color:var(--app-secondary-label)]"
-                      dateTime={goal.targetDate}
-                    >
-                      {formatShortGoalDate(goal.targetDate)}
-                    </time>
-                  ) : null}
                 </div>
-              </button>
-            );
-          })}
-        </SurfaceCard>
-      ) : null}
+                <section aria-label="Steps" className="border-t border-border pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3">
+                    <div className="flex flex-wrap items-baseline gap-x-2">
+                      <h2 className="font-semibold">Steps</h2>
+                      {selected.taskIds.length ? (
+                        <HelperText>{goalProgress(selected, tasksById)}</HelperText>
+                      ) : null}
+                    </div>
+                    <Link
+                      href={tasksHref}
+                      data-one-type-role="action"
+                      className="inline-flex min-h-11 items-center rounded-[8px] px-1 text-one-action font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2"
+                    >
+                      Open Tasks
+                    </Link>
+                  </div>
+                  {selected.taskIds.length ? (
+                    <ul className="divide-y divide-border">
+                      {selected.taskIds.map((id) => {
+                        const task = tasksById.get(id);
+                        return (
+                          <li
+                            key={id}
+                            className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-3 text-one-body leading-relaxed"
+                          >
+                            <span className="min-w-0 break-words">
+                              {task?.title ?? "This step is no longer available."}
+                            </span>
+                            {task ? (
+                              <span
+                                data-one-type-role="caption"
+                                className="whitespace-nowrap text-one-caption text-[color:var(--app-secondary-label)]"
+                              >
+                                {task.status === "done" ? "Done" : "To do"}
+                              </span>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <HelperText>No steps yet.</HelperText>
+                  )}
+                </section>
+              </div>
+            </SurfaceCard>
+          ) : (
+            <SurfaceCard className="space-y-2 p-4">
+              <HelperText role="status">This goal is unavailable.</HelperText>
+              <Button variant="none" onClick={showAllGoals}>
+                All goals
+              </Button>
+            </SurfaceCard>
+          )}
         </>
+      ) : (
+        <GoalsSwipeFrame
+          activeTab={activeTab}
+          onTabChange={onTabChange}
+          tasksPanel={tasksVisited ? <TodoListPage embedded /> : <div className="min-h-[12rem]" aria-hidden="true" />}
+          goalsPanel={coldGoalsPanel}
+        />
       )}
     </GoalsShell>
   );
@@ -478,7 +539,9 @@ function OwnerGoalsWorkspace({
   useInterfaceRevision();
   const router = useRouter();
   const frame = useRef<HTMLDivElement>(null);
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const display = useMemo(() => planningDisplay(credentials.userId, "goals"), [credentials.userId]);
+  const [workspace, setWorkspace] = useState<Workspace | null>(() => display.peek());
+  const [confirmed, setConfirmed] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [selectedId, setSelectedId] = useState(requestedId);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -513,39 +576,48 @@ function OwnerGoalsWorkspace({
       alive.current && version === readVersion.current && isVaultSessionEpochCurrent(epoch);
     const startedAt = performance.now();
     setLoadError(false);
+    const painted = display.peek() !== null;
     try {
       const result = await GoalsPkmService.loadWorkspace(credentials);
       if (current()) {
+        display.publish(result);
         setWorkspace(result);
+        setConfirmed(true);
         trackRouteReadinessCompleted({
           routeId: "one_goals",
           result: "success",
-          renderPath: "cold_loader",
+          renderPath: painted ? "background_refresh" : "cold_loader",
           cacheTier: "secure_device",
           resourceClass: "pkm_projection",
           durationMs: Math.max(0, performance.now() - startedAt),
-          blockingLoaderShown: false,
-          staleRendered: false,
+          blockingLoaderShown: !painted,
+          staleRendered: painted,
         });
         return result;
       }
-    } catch {
+    } catch (cause) {
       if (current()) {
+        if (accessEnded(cause)) {
+          display.forget();
+          setWorkspace(null);
+        }
         setLoadError(true);
         trackRouteReadinessCompleted({
           routeId: "one_goals",
           result: "error",
-          renderPath: "cold_loader",
+          renderPath: painted ? "background_refresh" : "cold_loader",
           cacheTier: "secure_device",
           resourceClass: "pkm_projection",
           durationMs: Math.max(0, performance.now() - startedAt),
-          blockingLoaderShown: false,
-          staleRendered: false,
+          blockingLoaderShown: !painted,
+          staleRendered: painted,
         });
       }
     }
     return null;
-  }, [credentials]);
+  }, [credentials, display]);
+  useEffect(() => workspace || loadError ? undefined : onSavedCopy(display, (saved) => setWorkspace((now) => now ?? saved)),
+    [display, loadError, workspace]);
 
   useEffect(() => {
     void reload();
@@ -569,6 +641,8 @@ function OwnerGoalsWorkspace({
 
   const selected = goals.find((goal) => goal.id === selectedId);
   const updateGoal = goals.find((goal) => goal.id === updateGoalId) ?? null;
+  const draftSheet = useClosingValue(draft);
+  const progressSheet = useClosingValue(updateGoal);
   const goalRuns = useGoalScheduledRuns(credentials.userId, selected?.id ?? null);
   const tasks = useMemo(
     () => (workspace?.tasks ?? []).filter((task) => task.status !== "deleted"),
@@ -613,6 +687,7 @@ function OwnerGoalsWorkspace({
   });
 
   function openEditor(goal: Goal | null, starter?: GoalStarterTemplate) {
+    if (!confirmed || loadError) return;
     setError(null);
     setEditorDirty(false);
     setDiscardConfirmOpen(false);
@@ -660,6 +735,8 @@ function OwnerGoalsWorkspace({
     const refreshed = await GoalsPkmService.loadWorkspace(credentials, { fresh: true });
     if (!current() || pendingReadback.current !== pending) return false;
     readVersion.current += 1;
+    display.publish(refreshed);
+    setConfirmed(true);
     setWorkspace(refreshed);
     setLoadError(false);
     if (pending.finish(refreshed) === false) return false;
@@ -700,7 +777,7 @@ function OwnerGoalsWorkspace({
     operation: (isCurrent: () => boolean) => Promise<boolean>,
     onSaved: (workspace: Workspace) => boolean | void,
   ) {
-    if (inFlight.current || pendingReadback.current) return false;
+    if (!confirmed || loadError || inFlight.current || pendingReadback.current) return false;
     inFlight.current = true;
     const epoch = snapshotVaultSessionEpoch();
     const current = () => alive.current && isVaultSessionEpochCurrent(epoch);
@@ -711,6 +788,7 @@ function OwnerGoalsWorkspace({
       committed = await operation(current);
       if (committed) {
         if (current()) {
+          display.forget();
           pendingReadback.current = { epoch, finish: onSaved };
           readVersion.current += 1;
           setReadbackPending(true);
@@ -958,7 +1036,7 @@ function OwnerGoalsWorkspace({
     () => (selected?.status === "active" ? selected.taskIds.flatMap((id) => tasksById.get(id) ?? []) : []),
     [selected, tasksById],
   );
-  const endedFocus = useEndedFocusSteps(selectedSteps, !loadError);
+  const endedFocus = useEndedFocusSteps(selectedSteps, confirmed && !loadError);
   const prompted = useRef(new Set<string>());
   useEffect(() => {
     for (const id of endedFocus) {
@@ -997,6 +1075,10 @@ function OwnerGoalsWorkspace({
   const completedGoals = goals.filter(
     (goal) => goal.status === "completed" && matchesGoalFilter(goal, query, activeZoneFilter),
   );
+  const listResetKey = `${credentials.userId}:${query.trim().toLocaleLowerCase()}:${activeZoneFilter}`;
+  const activeGoalsPage = useLongList(activeGoals.length, `active:${listResetKey}`);
+  const pausedGoalsPage = useLongList(pausedGoals.length, `paused:${listResetKey}`);
+  const completedGoalsPage = useLongList(completedGoals.length, `completed:${listResetKey}`);
   const hasAnyMatches = activeGoals.length > 0 || pausedGoals.length > 0 || completedGoals.length > 0;
   const totalActiveCount = goals.filter((goal) => goal.status === "active").length;
 
@@ -1013,6 +1095,363 @@ function OwnerGoalsWorkspace({
 
   const shellTitle = selected ? selected.title : "Tasks & Goals";
 
+  const errorBanner =
+    (loadError || (readbackPending && error)) && !confirm && !draft && !updateGoal ? (
+      <SurfaceCard className="flex flex-wrap items-center justify-between gap-3 p-4">
+        <HelperText as="p" role="alert">
+          {readbackPending ? error : "Your goals could not refresh."}
+        </HelperText>
+        <Button
+          variant="none"
+          disabled={saving}
+          onClick={() => {
+            if (pendingReadback.current) void retryReadback();
+            else void reload();
+          }}
+        >
+          Retry
+        </Button>
+        {readbackPending ? (
+          <Button variant="none" disabled={saving} onClick={closeReadback}>
+            Close
+          </Button>
+        ) : null}
+      </SurfaceCard>
+    ) : null;
+
+  const loadingBanner =
+    !workspace && !loadError ? <HelperText role="status">Loading your goals</HelperText> : null;
+
+  const goalsListPanel = (
+    <>
+      {errorBanner}
+      {loadingBanner}
+      <div className="space-y-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-baseline gap-2">
+            <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-foreground">
+              Active goals
+            </h2>
+            {totalActiveCount > 0 ? (
+              <span className="text-sm font-medium tabular-nums text-[color:var(--app-secondary-label)]">
+                {totalActiveCount}
+              </span>
+            ) : null}
+          </div>
+          <ActionButton
+            type="button"
+            size="compact"
+            disabled={!workspace || !confirmed || loadError}
+            onClick={() => openEditor(null)}
+          >
+            New goal
+          </ActionButton>
+        </div>
+
+        {goals.length > 0 ? (
+          <Input
+            aria-label="Search goals"
+            placeholder="Search goals"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="h-10 rounded-full bg-[color:var(--app-card-surface-default-solid)]"
+          />
+        ) : null}
+
+        {goals.some((goal) => Boolean(goal.zoneId)) ? (
+          <div role="group" aria-label="Filter by zone" className="flex flex-wrap gap-1.5">
+            <Button
+              type="button"
+              size="compact"
+              variant={activeZoneFilter === "all" ? undefined : "plain"}
+              className={
+                activeZoneFilter === "all"
+                  ? "rounded-full"
+                  : "rounded-full border border-border/80 bg-background text-foreground hover:bg-muted"
+              }
+              onClick={() => setActiveZoneFilter("all")}
+            >
+              All
+            </Button>
+            {GOAL_ZONES.filter((zone) => goals.some((goal) => goal.zoneId === zone.id)).map((zone) => (
+              <Button
+                key={zone.id}
+                type="button"
+                size="compact"
+                variant={activeZoneFilter === zone.id ? undefined : "plain"}
+                className={
+                  activeZoneFilter === zone.id
+                    ? "rounded-full"
+                    : "rounded-full border border-border/80 bg-background text-foreground hover:bg-muted"
+                }
+                onClick={() => setActiveZoneFilter(zone.id)}
+              >
+                {zone.label}
+              </Button>
+            ))}
+          </div>
+        ) : null}
+
+        {goals.length > 0 ? (
+          <>
+            {activeGoals.length > 0 ? (
+              <section aria-label="Active" className="space-y-2">
+                <SurfaceCard className="divide-y divide-border/70 !overflow-hidden p-0">
+                  {activeGoals.slice(0, activeGoalsPage.count).map((goal) => {
+                    const visualType = resolveGoalVisualType(goal);
+                    const typeMeta = GOAL_VISUAL_TYPE_META[visualType];
+                    const metrics = resolveGoalMetrics(goal, tasksById);
+                    const nextStep = metrics.nextStep;
+                    return (
+                      <article key={goal.id} className="p-4 sm:px-5">
+                        <button
+                          type="button"
+                          onClick={() => selectGoal(goal)}
+                          className="block w-full text-left outline-offset-4 focus-visible:outline-2"
+                        >
+                          <div className="flex items-start gap-3">
+                            <GoalTypeIconBadge type={visualType} size="sm" className="mt-0.5" />
+                            <div className="min-w-0 flex-1 space-y-2">
+                              <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                                <div className="min-w-0 flex-[1_1_8rem] break-words">
+                                  <span className="block break-words text-[15px] font-semibold leading-snug text-foreground">
+                                    {goal.title}
+                                  </span>
+                                  <span className="mt-0.5 block text-xs text-[color:var(--app-secondary-label)]">
+                                    {metrics.metricLabel}
+                                  </span>
+                                </div>
+                                <div className="ml-auto shrink-0 whitespace-nowrap text-right">
+                                  <span
+                                    className={cn(
+                                      "block text-sm font-semibold tabular-nums",
+                                      typeMeta.textClass,
+                                    )}
+                                  >
+                                    {metrics.pct}%
+                                  </span>
+                                  {goal.targetDate ? (
+                                    <time
+                                      className="mt-0.5 block text-xs text-[color:var(--app-secondary-label)]"
+                                      dateTime={goal.targetDate}
+                                    >
+                                      {formatShortGoalDate(goal.targetDate)}
+                                    </time>
+                                  ) : goal.createdAt && Number.isFinite(Date.parse(goal.createdAt)) ? (
+                                    <time
+                                      className="mt-0.5 block text-xs text-[color:var(--app-secondary-label)]"
+                                      dateTime={goal.createdAt}
+                                    >
+                                      Added {formatShortGoalDate(localTodayIso(new Date(goal.createdAt)))}
+                                    </time>
+                                  ) : null}
+                                </div>
+                              </div>
+                              <Progress
+                                value={metrics.pct}
+                                aria-label={`${goal.title} progress`}
+                                className="h-1.5 bg-[color:var(--app-neutral-fill)]"
+                                indicatorClassName={typeMeta.barClass}
+                              />
+                            </div>
+                          </div>
+                        </button>
+
+                        <div className="mt-2.5 flex items-center justify-between gap-3 pl-11">
+                          {nextStep ? (
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <ShellActionSurface
+                                role="checkbox"
+                                aria-label={`Complete ${nextStep.title}`}
+                                aria-checked={false}
+                                disabled={saving || !confirmed || loadError}
+                                onClick={() => void changeStep(nextStep)}
+                                className="group/step-check size-7 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="inline-flex size-[18px] items-center justify-center rounded-full border-[1.75px] border-foreground/25 transition-colors group-hover/step-check:border-[color:var(--app-accent)] dark:border-white/30"
+                                />
+                              </ShellActionSurface>
+                              <span className="min-w-0 flex-1 break-words text-xs text-foreground">
+                                {nextStep.title}
+                              </span>
+                            </div>
+                          ) : (
+                            <span />
+                          )}
+                          <button
+                            type="button"
+                            disabled={saving || !confirmed || loadError}
+                            onClick={() => {
+                              setError(null);
+                              setUpdateGoalId(goal.id);
+                            }}
+                            className="shrink-0 text-xs font-semibold text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 disabled:opacity-50 dark:text-[color:var(--app-accent)]"
+                          >
+                            Update
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </SurfaceCard>
+                <LongListEnd
+                  shown={activeGoalsPage.count}
+                  hasMore={activeGoalsPage.hasMore}
+                  onMore={activeGoalsPage.showMore}
+                />
+              </section>
+            ) : null}
+
+            {pausedGoals.length > 0 ? (
+              <section aria-label="Paused" className="space-y-2">
+                <h2 className="px-1 text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+                  Paused
+                </h2>
+                <SurfaceCard className="divide-y divide-border/70 !overflow-hidden p-0">
+                  {pausedGoals.slice(0, pausedGoalsPage.count).map((goal) => {
+                    const visualType = resolveGoalVisualType(goal);
+                    const typeMeta = GOAL_VISUAL_TYPE_META[visualType];
+                    const metrics = resolveGoalMetrics(goal, tasksById);
+                    const firstOpen = goal.taskIds
+                      .map((id) => tasksById.get(id))
+                      .find((t) => t && t.status !== "done");
+                    return (
+                      <button
+                        key={goal.id}
+                        type="button"
+                        onClick={() => selectGoal(goal)}
+                        className="block w-full p-4 text-left transition-colors first:rounded-t-[inherit] last:rounded-b-[inherit] hover:bg-[color:var(--app-neutral-fill)]/35 sm:px-5"
+                      >
+                        <div className="flex items-start gap-3">
+                          <GoalTypeIconBadge type={visualType} size="sm" className="mt-0.5 opacity-80" />
+                          <div className="min-w-0 flex-1 space-y-2">
+                            <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                              <div className="min-w-0 flex-[1_1_8rem] break-words">
+                                <span className="block break-words text-[15px] font-semibold leading-snug text-foreground">
+                                  {goal.title}
+                                </span>
+                                <span className="mt-0.5 block text-xs text-[color:var(--app-secondary-label)]">
+                                  {metrics.metricLabel}
+                                </span>
+                              </div>
+                              <div className="ml-auto shrink-0 whitespace-nowrap text-right">
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <span className="rounded-full bg-[color:var(--app-neutral-fill)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--app-secondary-label)]">
+                                    Paused
+                                  </span>
+                                  <span className={cn("text-sm font-semibold tabular-nums", typeMeta.textClass)}>
+                                    {metrics.pct}%
+                                  </span>
+                                </div>
+                                {goal.targetDate ? (
+                                  <time
+                                    className="mt-0.5 block text-xs text-[color:var(--app-secondary-label)]"
+                                    dateTime={goal.targetDate}
+                                  >
+                                    {formatShortGoalDate(goal.targetDate)}
+                                  </time>
+                                ) : null}
+                              </div>
+                            </div>
+                            <Progress
+                              value={metrics.pct}
+                              aria-label={`${goal.title} progress`}
+                              className="h-1.5 bg-[color:var(--app-neutral-fill)]"
+                              indicatorClassName={cn(typeMeta.barClass, "opacity-60")}
+                            />
+                            {firstOpen ? (
+                              <p className="break-words text-xs text-[color:var(--app-secondary-label)]">
+                                Next: {firstOpen.title}
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </SurfaceCard>
+                <LongListEnd
+                  shown={pausedGoalsPage.count}
+                  hasMore={pausedGoalsPage.hasMore}
+                  onMore={pausedGoalsPage.showMore}
+                />
+              </section>
+            ) : null}
+
+            {completedGoals.length > 0 ? (
+              <section aria-label="Completed" className="space-y-2">
+                <h2 className="px-1 text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+                  Completed
+                </h2>
+                <SurfaceCard className="divide-y divide-border/70 !overflow-hidden p-0">
+                  {completedGoals.slice(0, completedGoalsPage.count).map((goal) => {
+                    const visualType = resolveGoalVisualType(goal);
+                    const metrics = resolveGoalMetrics(goal, tasksById);
+                    return (
+                      <button
+                        key={goal.id}
+                        type="button"
+                        onClick={() => selectGoal(goal)}
+                        className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-4 text-left transition-colors first:rounded-t-[inherit] last:rounded-b-[inherit] hover:bg-[color:var(--app-neutral-fill)]/35 sm:px-5"
+                      >
+                        <GoalTypeIconBadge type={visualType} size="sm" />
+                        <div className="min-w-0 flex-[1_1_8rem] break-words">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="min-w-0 break-words [overflow-wrap:anywhere] text-[15px] font-semibold text-foreground/85">
+                              {goal.title}
+                            </span>
+                            <span className="inline-flex items-center rounded-full bg-[color:var(--app-success-tint)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]">
+                              Completed
+                            </span>
+                          </div>
+                          <span className="block text-xs text-[color:var(--app-secondary-label)]">
+                            {metrics.metricLabel}
+                          </span>
+                        </div>
+                        <span className="ml-auto shrink-0 text-sm font-semibold tabular-nums text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]">
+                          ✓ 100%
+                        </span>
+                      </button>
+                    );
+                  })}
+                </SurfaceCard>
+                <LongListEnd
+                  shown={completedGoalsPage.count}
+                  hasMore={completedGoalsPage.hasMore}
+                  onMore={completedGoalsPage.showMore}
+                />
+              </section>
+            ) : null}
+
+            {!hasAnyMatches ? <HelperText>No goals match your search.</HelperText> : null}
+          </>
+        ) : workspace && !loadError ? (
+          <SurfaceCard className="space-y-4 p-5 text-center sm:p-6">
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold text-foreground">Set your first goal</h2>
+              <HelperText>Pick a starting point or create your own.</HelperText>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {GOAL_STARTER_TEMPLATES.map((template) => (
+                <button
+                  key={template.id}
+                  type="button"
+                  disabled={!confirmed || loadError}
+                  onClick={() => openEditor(null, template)}
+                  className="inline-flex min-h-9 items-center rounded-full border border-border/80 bg-[color:var(--app-neutral-fill)]/55 px-4 text-sm font-medium text-foreground transition-colors hover:bg-[color:var(--app-neutral-fill)]"
+                >
+                  {template.title}
+                </button>
+              ))}
+            </div>
+          </SurfaceCard>
+        ) : null}
+      </div>
+    </>
+  );
+
   const content = (
     <GoalsShell
       frame={frame}
@@ -1023,39 +1462,10 @@ function OwnerGoalsWorkspace({
       }
       headerContent={!selectedId ? <GoalsTopTabBar activeTab={activeTab} onTabChange={onTabChange} /> : undefined}
     >
-      {!selectedId && activeTab === "tasks" ? (
-        <GoalsTasksTab
-          credentials={credentials}
-          goals={goals}
-          tasks={tasks}
-          onReload={reload}
-        />
-      ) : (
+      {selectedId ? (
         <>
-      {(loadError || (readbackPending && error)) && !confirm && !draft && !updateGoal ? (
-        <SurfaceCard className="flex flex-wrap items-center justify-between gap-3 p-4">
-          <HelperText as="p" role="alert">
-            {readbackPending ? error : "Your goals could not refresh."}
-          </HelperText>
-          <Button
-            variant="none"
-            disabled={saving}
-            onClick={() => {
-              if (pendingReadback.current) void retryReadback();
-              else void reload();
-            }}
-          >
-            Retry
-          </Button>
-          {readbackPending ? (
-            <Button variant="none" disabled={saving} onClick={closeReadback}>
-              Close
-            </Button>
-          ) : null}
-        </SurfaceCard>
-      ) : null}
-
-      {!workspace && !loadError ? <HelperText role="status">Loading your goals…</HelperText> : null}
+      {errorBanner}
+      {loadingBanner}
 
       {selected && selectedMetrics && selectedVisualType && selectedTypeMeta ? (
         <div className="space-y-5" data-goal-detail-ios="true">
@@ -1085,7 +1495,11 @@ function OwnerGoalsWorkspace({
                       >
                         Completed
                       </span>
-                    ) : null}
+                    ) : (
+                      <span className="mt-1 inline-flex items-center rounded-full bg-[color:var(--app-neutral-fill)] px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--app-secondary-label)]">
+                        {selectedMetrics.isNumeric ? "Progress by target" : "Progress by steps"}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <span
@@ -1119,7 +1533,7 @@ function OwnerGoalsWorkspace({
                 {selected.targetDate || selectedMetrics.paceLabel ? (
                   <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-[color:var(--app-secondary-label)]">
                     {selected.targetDate ? (
-                      <time className="inline-flex items-center gap-1.5" dateTime={selected.targetDate}>
+                      <time className="inline-flex items-center gap-1.5 whitespace-nowrap" dateTime={selected.targetDate}>
                         <Calendar className="size-3.5 shrink-0" aria-hidden="true" />
                         {formatTargetDate(selected.targetDate)}
                       </time>
@@ -1143,20 +1557,20 @@ function OwnerGoalsWorkspace({
                   <ActionButton
                     type="button"
                     size="prominent"
-                    disabled={saving || loadError || readbackPending}
+                    disabled={saving || !confirmed || loadError || readbackPending}
                     onClick={() => {
                       setError(null);
                       setUpdateGoalId(selected.id);
                     }}
                     className="flex-1 justify-center"
                   >
-                    Update progress
+                    {selectedMetrics.isNumeric ? "Update progress" : "Log update"}
                   </ActionButton>
                 ) : (
                   <ActionButton
                     type="button"
                     size="prominent"
-                    disabled={saving || loadError || readbackPending}
+                    disabled={saving || !confirmed || loadError || readbackPending}
                     onClick={() => setStatus(selected, "active")}
                     className="flex-1 justify-center"
                   >
@@ -1165,11 +1579,11 @@ function OwnerGoalsWorkspace({
                 )}
                 <ActionButton
                   type="button"
-                  variant="secondary"
-                  size="standard"
-                  disabled={saving || loadError || readbackPending}
+                  variant="outline"
+                  size="prominent"
+                  disabled={saving || !confirmed || loadError || readbackPending}
                   onClick={() => openEditor(selected)}
-                  className="shrink-0 bg-[color:var(--app-accent-tint)] px-5 text-[color:var(--app-accent-deep)] hover:bg-[color:var(--app-accent-tint)]/80 dark:text-[color:var(--app-accent)]"
+                  className="shrink-0 rounded-full border-border bg-background px-5 text-foreground hover:bg-muted/60"
                 >
                   Edit goal
                 </ActionButton>
@@ -1182,7 +1596,7 @@ function OwnerGoalsWorkspace({
             goal={selected}
             tasks={tasksById}
             showSummary={false}
-            saving={saving || loadError || readbackPending}
+            saving={saving || !confirmed || loadError || readbackPending}
             endedFocus={endedFocus}
             onConfirmEnded={confirmEndedStep}
             onEditPlan={() => openEditor(selected)}
@@ -1201,7 +1615,7 @@ function OwnerGoalsWorkspace({
             key={selected.id}
             goal={selected}
             tasksById={tasksById}
-            saving={saving || loadError || readbackPending}
+            saving={saving || !confirmed || loadError || readbackPending}
             onLogEntry={(entry) => logGoalEntry(selected, entry)}
           />
 
@@ -1251,7 +1665,7 @@ function OwnerGoalsWorkspace({
           <SurfaceCard className="divide-y divide-border/70 !overflow-hidden p-0">
             <button
               type="button"
-              disabled={saving || loadError || readbackPending}
+              disabled={saving || !confirmed || loadError || readbackPending}
               onClick={() => setStatus(selected, selected.status === "archived" ? "active" : "archived")}
               className="flex min-h-[52px] w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-foreground transition-colors first:rounded-t-[inherit] last:rounded-b-[inherit] hover:bg-[color:var(--app-neutral-fill)]/45 disabled:opacity-50 sm:px-5"
             >
@@ -1269,7 +1683,7 @@ function OwnerGoalsWorkspace({
             {selected.status !== "archived" ? (
               <button
                 type="button"
-                disabled={saving || loadError || readbackPending}
+                disabled={saving || !confirmed || loadError || readbackPending}
                 onClick={() =>
                   selected.status === "active"
                     ? setConfirm("complete")
@@ -1287,7 +1701,7 @@ function OwnerGoalsWorkspace({
 
             <button
               type="button"
-              disabled={saving || loadError || readbackPending}
+              disabled={saving || !confirmed || loadError || readbackPending}
               onClick={() => {
                 setDeleteLinkedTasks(false);
                 setConfirm("delete");
@@ -1309,348 +1723,59 @@ function OwnerGoalsWorkspace({
             All goals
           </Button>
         </SurfaceCard>
+      ) : null}
+        </>
       ) : (
-        <div className="space-y-5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-baseline gap-2">
-              <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-foreground">
-                Active goals
-              </h2>
-              {totalActiveCount > 0 ? (
-                <span className="text-sm font-medium tabular-nums text-[color:var(--app-secondary-label)]">
-                  {totalActiveCount}
-                </span>
-              ) : null}
-            </div>
-            <ActionButton
-              type="button"
-              size="compact"
-              disabled={!workspace || loadError}
-              onClick={() => openEditor(null)}
-            >
-              New goal
-            </ActionButton>
-          </div>
-
-          {goals.length > 0 ? (
-            <Input
-              aria-label="Search goals"
-              placeholder="Search goals"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              className="h-10 rounded-full bg-[color:var(--app-card-surface-default-solid)]"
+        <GoalsSwipeFrame
+          activeTab={activeTab}
+          onTabChange={onTabChange}
+          tasksPanel={
+            <GoalsTasksTab
+              credentials={credentials}
+              goals={goals}
+              tasks={tasks}
+              readOnly={!confirmed || loadError}
+              onReload={reload}
             />
-          ) : null}
-
-          {goals.some((goal) => Boolean(goal.zoneId)) ? (
-            <div role="group" aria-label="Filter by zone" className="flex flex-wrap gap-1.5">
-              <Button
-                type="button"
-                size="compact"
-                variant={activeZoneFilter === "all" ? undefined : "plain"}
-                className={
-                  activeZoneFilter === "all"
-                    ? "rounded-full"
-                    : "rounded-full border border-border/80 bg-background text-foreground hover:bg-muted"
-                }
-                onClick={() => setActiveZoneFilter("all")}
-              >
-                All
-              </Button>
-              {GOAL_ZONES.filter((zone) => goals.some((goal) => goal.zoneId === zone.id)).map((zone) => (
-                <Button
-                  key={zone.id}
-                  type="button"
-                  size="compact"
-                  variant={activeZoneFilter === zone.id ? undefined : "plain"}
-                  className={
-                    activeZoneFilter === zone.id
-                      ? "rounded-full"
-                      : "rounded-full border border-border/80 bg-background text-foreground hover:bg-muted"
-                  }
-                  onClick={() => setActiveZoneFilter(zone.id)}
-                >
-                  {zone.label}
-                </Button>
-              ))}
-            </div>
-          ) : null}
-
-          {goals.length > 0 ? (
-            <>
-              {activeGoals.length > 0 ? (
-                <section aria-label="Active" className="space-y-2">
-                  <SurfaceCard className="divide-y divide-border/70 !overflow-hidden p-0">
-                    {activeGoals.map((goal) => {
-                      const visualType = resolveGoalVisualType(goal);
-                      const typeMeta = GOAL_VISUAL_TYPE_META[visualType];
-                      const metrics = resolveGoalMetrics(goal, tasksById);
-                      const nextStep = metrics.nextStep;
-                      return (
-                        <article key={goal.id} className="p-4 sm:px-5">
-                          <button
-                            type="button"
-                            onClick={() => selectGoal(goal)}
-                            className="block w-full text-left outline-offset-4 focus-visible:outline-2"
-                          >
-                            <div className="flex items-start gap-3">
-                              <GoalTypeIconBadge type={visualType} size="sm" className="mt-0.5" />
-                              <div className="min-w-0 flex-1 space-y-2">
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="min-w-0 flex-1">
-                                    <span className="block break-words text-[15px] font-semibold leading-snug text-foreground">
-                                      {goal.title}
-                                    </span>
-                                    <span className="mt-0.5 block text-xs text-[color:var(--app-secondary-label)]">
-                                      {metrics.metricLabel}
-                                    </span>
-                                  </div>
-                                  <div className="shrink-0 text-right">
-                                    <span
-                                      className={cn(
-                                        "block text-sm font-semibold tabular-nums",
-                                        typeMeta.textClass,
-                                      )}
-                                    >
-                                      {metrics.pct}%
-                                    </span>
-                                    {goal.targetDate ? (
-                                      <time
-                                        className="mt-0.5 block text-xs text-[color:var(--app-secondary-label)]"
-                                        dateTime={goal.targetDate}
-                                      >
-                                        {formatShortGoalDate(goal.targetDate)}
-                                      </time>
-                                    ) : null}
-                                  </div>
-                                </div>
-                                <Progress
-                                  value={metrics.pct}
-                                  aria-label={`${goal.title} progress`}
-                                  className="h-1.5 bg-[color:var(--app-neutral-fill)]"
-                                  indicatorClassName={typeMeta.barClass}
-                                />
-                              </div>
-                            </div>
-                          </button>
-
-                          <div className="mt-2.5 flex items-center justify-between gap-3 pl-11">
-                            {nextStep ? (
-                              <div className="flex min-w-0 flex-1 items-center gap-2">
-                                <ShellActionSurface
-                                  role="checkbox"
-                                  aria-label={`Complete ${nextStep.title}`}
-                                  aria-checked={false}
-                                  disabled={saving || loadError}
-                                  onClick={() => void changeStep(nextStep)}
-                                  className="group/step-check size-7 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
-                                >
-                                  <span
-                                    aria-hidden="true"
-                                    className="inline-flex size-[18px] items-center justify-center rounded-full border-[1.75px] border-foreground/25 transition-colors group-hover/step-check:border-[color:var(--app-accent)] dark:border-white/30"
-                                  />
-                                </ShellActionSurface>
-                                <span className="min-w-0 flex-1 truncate text-xs text-foreground">
-                                  {nextStep.title}
-                                </span>
-                              </div>
-                            ) : (
-                              <span />
-                            )}
-                            <button
-                              type="button"
-                              disabled={saving || loadError}
-                              onClick={() => {
-                                setError(null);
-                                setUpdateGoalId(goal.id);
-                              }}
-                              className="shrink-0 text-xs font-semibold text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 disabled:opacity-50 dark:text-[color:var(--app-accent)]"
-                            >
-                              Update
-                            </button>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </SurfaceCard>
-                </section>
-              ) : null}
-
-              {pausedGoals.length > 0 ? (
-                <section aria-label="Paused" className="space-y-2">
-                  <h2 className="px-1 text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-                    Paused
-                  </h2>
-                  <SurfaceCard className="divide-y divide-border/70 !overflow-hidden p-0">
-                    {pausedGoals.map((goal) => {
-                      const visualType = resolveGoalVisualType(goal);
-                      const typeMeta = GOAL_VISUAL_TYPE_META[visualType];
-                      const metrics = resolveGoalMetrics(goal, tasksById);
-                      const firstOpen = goal.taskIds
-                        .map((id) => tasksById.get(id))
-                        .find((t) => t && t.status !== "done");
-                      return (
-                        <button
-                          key={goal.id}
-                          type="button"
-                          onClick={() => selectGoal(goal)}
-                          className="block w-full p-4 text-left transition-colors first:rounded-t-[inherit] last:rounded-b-[inherit] hover:bg-[color:var(--app-neutral-fill)]/35 sm:px-5"
-                        >
-                          <div className="flex items-start gap-3">
-                            <GoalTypeIconBadge type={visualType} size="sm" className="mt-0.5 opacity-80" />
-                            <div className="min-w-0 flex-1 space-y-2">
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0 flex-1">
-                                  <span className="block break-words text-[15px] font-semibold leading-snug text-foreground">
-                                    {goal.title}
-                                  </span>
-                                  <span className="mt-0.5 block text-xs text-[color:var(--app-secondary-label)]">
-                                    {metrics.metricLabel}
-                                  </span>
-                                </div>
-                                <div className="shrink-0 text-right">
-                                  <div className="flex items-center justify-end gap-1.5">
-                                    <span className="rounded-full bg-[color:var(--app-neutral-fill)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--app-secondary-label)]">
-                                      Paused
-                                    </span>
-                                    <span className={cn("text-sm font-semibold tabular-nums", typeMeta.textClass)}>
-                                      {metrics.pct}%
-                                    </span>
-                                  </div>
-                                  {goal.targetDate ? (
-                                    <time
-                                      className="mt-0.5 block text-xs text-[color:var(--app-secondary-label)]"
-                                      dateTime={goal.targetDate}
-                                    >
-                                      {formatShortGoalDate(goal.targetDate)}
-                                    </time>
-                                  ) : null}
-                                </div>
-                              </div>
-                              <Progress
-                                value={metrics.pct}
-                                aria-label={`${goal.title} progress`}
-                                className="h-1.5 bg-[color:var(--app-neutral-fill)]"
-                                indicatorClassName={cn(typeMeta.barClass, "opacity-60")}
-                              />
-                              {firstOpen ? (
-                                <p className="truncate text-xs text-[color:var(--app-secondary-label)]">
-                                  Next: {firstOpen.title}
-                                </p>
-                              ) : null}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </SurfaceCard>
-                </section>
-              ) : null}
-
-              {completedGoals.length > 0 ? (
-                <section aria-label="Completed" className="space-y-2">
-                  <h2 className="px-1 text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-                    Completed
-                  </h2>
-                  <SurfaceCard className="divide-y divide-border/70 !overflow-hidden p-0">
-                    {completedGoals.map((goal) => {
-                      const visualType = resolveGoalVisualType(goal);
-                      const metrics = resolveGoalMetrics(goal, tasksById);
-                      return (
-                        <button
-                          key={goal.id}
-                          type="button"
-                          onClick={() => selectGoal(goal)}
-                          className="flex w-full items-center gap-3 p-4 text-left transition-colors first:rounded-t-[inherit] last:rounded-b-[inherit] hover:bg-[color:var(--app-neutral-fill)]/35 sm:px-5"
-                        >
-                          <GoalTypeIconBadge type={visualType} size="sm" />
-                          <div className="min-w-0 flex-1">
-                            <span className="block break-words text-[15px] font-semibold text-foreground">
-                              {goal.title}
-                            </span>
-                            <span className="block text-xs text-[color:var(--app-secondary-label)]">
-                              {metrics.metricLabel}
-                            </span>
-                          </div>
-                          <span className="shrink-0 text-sm font-semibold tabular-nums text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]">
-                            100%
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </SurfaceCard>
-                </section>
-              ) : null}
-
-              {!hasAnyMatches ? <HelperText>No goals match your search.</HelperText> : null}
-            </>
-          ) : workspace && !loadError ? (
-            <SurfaceCard className="space-y-4 p-5 text-center sm:p-6">
-              <div className="space-y-1">
-                <h2 className="text-base font-semibold text-foreground">Set your first goal</h2>
-                <HelperText>Pick a starting point or create your own.</HelperText>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {GOAL_STARTER_TEMPLATES.map((template) => (
-                  <button
-                    key={template.id}
-                    type="button"
-                    onClick={() => openEditor(null, template)}
-                    className="inline-flex min-h-9 items-center rounded-full border border-border/80 bg-[color:var(--app-neutral-fill)]/55 px-4 text-sm font-medium text-foreground transition-colors hover:bg-[color:var(--app-neutral-fill)]"
-                  >
-                    {template.title}
-                  </button>
-                ))}
-              </div>
-            </SurfaceCard>
-          ) : null}
-        </div>
+          }
+          goalsPanel={goalsListPanel}
+        />
       )}
 
-      {draft ? (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open) requestCloseDraft();
-          }}
+      {draftSheet.shown ? (
+        <GoalFormSheet
+          open={draftSheet.open}
+          title={draftSheet.shown.goal ? "Edit goal" : "Create goal"}
+          description="Set the goal name, type, target date, and optional progress target."
+          busy={saving || readbackPending}
+          onRequestClose={requestCloseDraft}
         >
-          <TaskDialogContent
-            size="form"
-            srDescription="Set the goal name, type, target date, and optional progress target."
-            showCloseButton={!saving && !readbackPending}
-            className="max-h-[90dvh] max-sm:top-auto max-sm:bottom-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:rounded-t-[24px]"
-          >
-            <DialogHeader>
-              <DialogTitle>{draft.goal ? "Edit goal" : "Create goal"}</DialogTitle>
-            </DialogHeader>
-            <TaskSurfaceBody>
-              <ManualGoalEditor
-                key={draft.id}
-                initial={draft.initial}
-                isEditing={Boolean(draft.goal)}
-                linkedTasks={draft.goal ? linkedTasksForSelected : undefined}
-                saving={saving || readbackPending}
-                error={readbackPending ? null : error}
-                onDirtyChange={setEditorDirty}
-                onSave={savePlan}
-                onCancel={requestCloseDraft}
-              />
-              {readbackPending && error ? (
-                <div className="mt-3 space-y-2">
-                  <HelperText role="alert">{error}</HelperText>
-                  <div className="flex justify-end gap-2">
-                    <ActionButton size="standard" variant="secondary" disabled={saving} onClick={closeReadback}>
-                      Close
-                    </ActionButton>
-                    <ActionButton size="standard" disabled={saving} onClick={() => void retryReadback()}>
-                      Retry
-                    </ActionButton>
-                  </div>
-                </div>
-              ) : null}
-            </TaskSurfaceBody>
-          </TaskDialogContent>
-        </Dialog>
+          <ManualGoalEditor
+            key={draftSheet.shown.id}
+            initial={draftSheet.shown.initial}
+            isEditing={Boolean(draftSheet.shown.goal)}
+            goalStatus={draftSheet.shown.goal?.status ?? "active"}
+            linkedTasks={draftSheet.shown.goal ? linkedTasksForSelected : undefined}
+            saving={saving || readbackPending}
+            error={readbackPending ? null : error}
+            onDirtyChange={setEditorDirty}
+            onSave={savePlan}
+            onCancel={requestCloseDraft}
+          />
+          {readbackPending && error ? (
+            <TaskSurfaceFooter>
+              <HelperText role="alert" className="w-full">{error}</HelperText>
+              <div className="ml-auto flex gap-2">
+                <ActionButton size="standard" variant="secondary" disabled={saving} onClick={closeReadback}>
+                  Close
+                </ActionButton>
+                <ActionButton size="standard" disabled={saving} onClick={() => void retryReadback()}>
+                  Retry
+                </ActionButton>
+              </div>
+            </TaskSurfaceFooter>
+          ) : null}
+        </GoalFormSheet>
       ) : null}
 
       <AlertDialog open={discardConfirmOpen} onOpenChange={setDiscardConfirmOpen}>
@@ -1677,13 +1802,15 @@ function OwnerGoalsWorkspace({
         </TaskAlertDialogContent>
       </AlertDialog>
 
-      {updateGoal ? (
+      {progressSheet.shown ? (
         <GoalUpdateProgressDialog
-          goal={updateGoal}
+          key={progressSheet.visit}
+          open={progressSheet.open}
+          goal={progressSheet.shown}
           tasksById={tasksById}
           saving={saving || readbackPending}
           error={error}
-          onSave={(entry) => logGoalEntry(updateGoal, { kind: "progress", ...entry })}
+          onSave={(entry) => logGoalEntry(progressSheet.shown!, { kind: "progress", ...entry })}
           onClose={() => {
             if (!saving) {
               setUpdateGoalId(null);
@@ -1785,8 +1912,6 @@ function OwnerGoalsWorkspace({
           </AlertDialogFooter>
         </TaskAlertDialogContent>
       </AlertDialog>
-        </>
-      )}
     </GoalsShell>
   );
 
@@ -1798,7 +1923,7 @@ function OwnerGoalsWorkspace({
       key: "actions",
       rows: [
         { key: "tasks", label: "Tasks", run: () => router.push(tasksHref) },
-        { key: "new", label: "New goal", web: true, enabled: !saving, run: () => openEditor(null) },
+        { key: "new", label: "New goal", web: true, enabled: confirmed && !loadError && !saving, run: () => openEditor(null) },
       ],
     },
   ];

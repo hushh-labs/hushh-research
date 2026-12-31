@@ -738,6 +738,8 @@ tests/test_pod_text_model.py
 tests/test_chat_memory_manager.py
 tests/test_pod_memory_document.py
 tests/test_pod_memory_document_languages.py
+tests/test_pod_feed_for_you.py
+tests/test_feed_card_images.py
 tests/test_superintelligence_memory_core_compatibility.py
 tests/test_conversation_titles.py
 tests/scripts/test_eval_one_first_tool.py
@@ -794,6 +796,8 @@ tests/test_ci_status_gate_fails_closed.py
 # (request, approve with duration, export, decrypt, deny, revoke, cancel,
 # audit trail), the specialist parity golden, and the audit-record suites.
 tests/test_information_sharing_lifecycle_e2e.py
+tests/test_two_person_exchange_postgres.py
+tests/test_information_exchange_read_queries_pg.py
 tests/test_specialist_turn_parity.py
 tests/test_health_review_mode.py
 tests/test_reviewer_operator_token.py
@@ -1806,6 +1810,7 @@ tests/test_consumer_consent_replay_postgres.py
 
 tests/test_phone_transfer_postgres.py
 tests/test_phone_linked_deletion_postgres.py
+tests/test_account_reset_postgres.py
 
 tests/test_phone_transfer_authority.py
 tests/test_phone_bootstrap.py
@@ -2045,6 +2050,7 @@ tests/services/test_calendar_spaced_openings.py
 tests/services/test_gmail_request_monitor_grant_postgres.py
 tests/test_calendar_people_portraits.py
 tests/test_calendar_read_budgets.py
+tests/test_request_budget.py
 tests/test_first_principles_architecture_ratchets.py
 tests/test_message_save_beside_model.py
 tests/test_one_account_status.py
@@ -2101,3 +2107,11 @@ tests/test_token.py
 tests/test_token_testing_bypass_removed.py
 tests/test_trusted_device_service.py
 tests/test_vault.py
+
+# Superintelligence Memory Core 5-KPI gate, offline Memory/Goals/Telemetry E2E,
+# and KGP PR #7 security hardening (secret-oracle recall screening, sealed monotonic
+# random-salt wiki keyring + crash-safe wake migration, durable erase-wins file
+# tombstones, atomic private reclassification with grant pinning, pinned hot digest).
+tests/test_superintelligence_memory_wiki_kpis.py
+tests/one_adk/test_superintelligence_memory_goals_telemetry_e2e.py
+tests/test_kgp_memory_core_pr7_hardening.py

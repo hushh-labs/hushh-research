@@ -155,7 +155,7 @@ export function WorldModelSources({
             disabled={busy || !permitted || !name.trim() || !urls.trim()}
             onClick={() => void prepare()}
           >
-            {busy ? "Reading pages…" : "Read these pages"}
+            {busy ? "Reading pages" : "Read these pages"}
           </Button> : null}
           {!discovery && onResearchPublicProfiles && <>
             <HelperText>Use these profiles as starting links for GPT-5 mini research. Azure and the search provider shown in Research and email receive these links and relevant confirmed details as search leads. You review new findings before saving.</HelperText>

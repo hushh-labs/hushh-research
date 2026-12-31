@@ -1,19 +1,24 @@
 "use client";
 
 import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { InsightsBannerIllustration, InvitationsBannerIllustration, ScheduleBannerIllustration } from "./calendar-banner-illustrations";
+import { type InvitationBadge, InsightsBannerIllustration, InvitationsBannerIllustration, ScheduleBannerIllustration } from "./calendar-banner-illustrations";
 import styles from "./calendar-hero-banner.module.css";
 
-export type CalendarBannerKind = "schedule" | "invitations" | "insights";
+type BannerProps = { trailing: ReactNode; children: ReactNode } & (
+  | { kind: "schedule"; date: string }
+  | { kind: "invitations"; badge: InvitationBadge }
+  | { kind: "insights" }
+);
 
-const ART = { schedule: ScheduleBannerIllustration, invitations: InvitationsBannerIllustration, insights: InsightsBannerIllustration } as const;
-
-export function CalendarHeroBanner({ kind, trailing, children }: { kind: CalendarBannerKind; trailing: ReactNode; children: ReactNode }) {
-  const Art = ART[kind];
+export function CalendarHeroBanner(props: BannerProps) {
+  const { kind, trailing, children } = props;
   return <div className={styles.banner} data-calendar-hero-banner={kind}>
-    <Art className={styles.art} />
-    {children}
-    <div className={styles.trailing}>{trailing}</div>
+    <div className={styles.mast}>
+      {props.kind === "schedule" ? <ScheduleBannerIllustration date={props.date} />
+        : props.kind === "invitations" ? <InvitationsBannerIllustration badge={props.badge} /> : <InsightsBannerIllustration />}
+      {children}
+      {trailing && <div className={styles.trailing}>{trailing}</div>}
+    </div>
   </div>;
 }
 
@@ -41,8 +46,8 @@ export function CalendarBannerToday({ onClick }: { onClick: () => void }) {
  */
 export function CalendarBannerSummary({ headline, detail, note, busy = false }: { headline: ReactNode; detail: ReactNode; note?: ReactNode; busy?: boolean }) {
   return <div className={styles.summary} data-calendar-summary aria-busy={busy || undefined}>
-    <h2>{headline}</h2>
-    {detail && <p>{detail}</p>}
+    <h2 data-one-type-role="title">{headline}</h2>
+    {detail && <p role={busy ? "status" : undefined}>{detail}</p>}
     {note}
   </div>;
 }

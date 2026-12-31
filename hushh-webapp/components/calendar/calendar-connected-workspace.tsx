@@ -73,6 +73,8 @@ type Props = {
   getVaultOwnerToken?: () => string | null;
   recoverVaultOwnerToken?: () => Promise<string | null>;
   connectionRevision?: number;
+  /** False while `status` is only the last copy. Background work waits for the live answer. */
+  connectionLive?: boolean;
 };
 
 /** First-party Calendar reviews use the signed-in owner's Google grant. */
@@ -95,17 +97,17 @@ export function CalendarConnectedWorkspace(props: Props) {
     if (!renewed) throw new Error("FOLLOWUPS_SESSION_UNAVAILABLE");
     return renewed;
   }, [props.userId, getVaultOwnerToken, getVaultKey, retryOwnerTokenRenewal]);
+  const liveAccountIds = props.connectionLive === false ? [] : props.status.accounts?.filter(account => account.connected).map(account => account.account_id)
+    ?? (props.status.connected ? ["default"] : []);
   useCalendarFollowupStartup({
     userId: props.userId,
-    accountIds: props.status.accounts?.filter(account => account.connected).map(account => account.account_id)
-      ?? (props.status.connected ? ["default"] : []),
+    accountIds: liveAccountIds,
     connectionRevision: props.connectionRevision ?? 0,
     getIdToken: props.getIdToken,
   });
   useCalendarSyncFeed({
     userId: props.userId,
-    accountIds: props.status.accounts?.filter(account => account.connected).map(account => account.account_id)
-      ?? (props.status.connected ? ["default"] : []),
+    accountIds: liveAccountIds,
     connectionRevision: props.connectionRevision ?? 0,
     getIdToken: props.getIdToken,
   });
@@ -463,14 +465,14 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAddAccount, owne
       </>} />
       {connectionNotice}
       <NativeCalendarReactOnly>
-        <TopBarRouteExtension width="agent">
+        <TopBarRouteExtension width="agent" className="pb-0">
           <div data-top-chrome-collapse-consumer="">
             <TopShellTabs disabled={submitting || busy} tabSet={{ id: "calendar", label: "Calendar", queryParam: null, activeValue: tab, tabs: MAIN_TABS }} onValueChange={setTab} />
           </div>
         </TopBarRouteExtension>
       </NativeCalendarReactOnly>
       <SwipeViews tabSetId="calendar" options={MAIN_TABS} activeValue={tab} onSelectionChange={setTab}
-        disabled={submitting || busy} viewportMinHeight="fill" heightMode="active">
+        disabled={submitting || busy} panelInset="page" viewportMinHeight="fill" heightMode="active">
       <>{tab === "schedule" ? <div className="space-y-3">
         <div className="py-1"><SegmentedTabs disabled={submitting || busy} variant="filter" ariaLabel="Schedule views" options={SCHEDULE_TABS} value={view} onValueChange={setView} /></div>
         <CalendarDateNavigation date={date} today={today} disabled={submitting || busy} onChange={setDate} todayRef={refreshButton} />
@@ -557,7 +559,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAddAccount, owne
           <fieldset disabled={submitting || busy} className="space-y-2"><legend className={presentationStyles.fieldLabel}>Can't attend</legend><label className="flex min-h-11 items-center gap-3"><input type="radio" name="attendance" checked={!offerTimes} onChange={() => setOfferTimes(false)} />Decline</label><label className="flex min-h-11 items-center gap-3"><input type="radio" name="attendance" checked={offerTimes} onChange={() => setOfferTimes(true)} />Decline &amp; offer another time</label></fieldset>
           <p className={`${presentationStyles.support} text-muted-foreground`}>Only your attendance response changes. The organizer keeps the meeting.</p>
           <><label className="block space-y-[var(--app-form-field-gap)]"><span className={presentationStyles.fieldLabel}>Message to organizer</span><Textarea disabled={submitting || busy} aria-label="Message to organizer" rows={4} value={message} onChange={event => setMessage(event.target.value)} /></label>{offerTimes ? <>{windowControls("Alternative")}<p className={`${presentationStyles.support} text-muted-foreground`}>A recipient-accessible link to checked alternatives will be included for review. The organizer chooses a time and updates the invitation.</p></> : null}</>
-          {status.access_level !== "manage" ? <CalendarCompactAction disabled={busy} onClick={() => onConnect("manage")}>Allow attendance changes</CalendarCompactAction> : <CalendarCompactAction disabled={submitting || busy || !message.trim()} onClick={() => void prepareReview()}>{submitting ? "Sending your response…" : offerTimes ? "Decline & offer another time" : "Decline"}</CalendarCompactAction>}
+          {status.access_level !== "manage" ? <CalendarCompactAction disabled={busy} onClick={() => onConnect("manage")}>Allow attendance changes</CalendarCompactAction> : <CalendarCompactAction disabled={submitting || busy || !message.trim()} onClick={() => void prepareReview()}>{submitting ? "Sending your response" : offerTimes ? "Decline & offer another time" : "Decline"}</CalendarCompactAction>}
         </div> : result ? <div role="status" className="space-y-3"><p>{result.calendar === "declined" ? "Your attendance was declined." : result.calendar === "unknown" ? "Calendar response could not be confirmed. Check the invitation before trying again." : "Your attendance could not be declined."}</p>{result.calendar_error ? <p className={`${presentationStyles.support} text-muted-foreground`}>{result.calendar_error}</p> : null}{result.email === "sent" ? <p>The organizer's email was sent.</p> : result.email === "failed" || result.email === "unknown" ? <p className={`${presentationStyles.support} text-destructive`}>{result.email_error || "Organizer email delivery could not be confirmed. Check Sent Mail before trying again."}</p> : <p className={`${presentationStyles.support} text-muted-foreground`}>The organizer's email was not sent.</p>}<Button variant="ghost" size="compact" className={presentationStyles.utility} onClick={closeDetails}>Done</Button></div> : null}
         {actionError ? <div role="alert" className="space-y-2"><p className={`${presentationStyles.support} text-destructive`}>{actionError.message}</p>{actionError instanceof GoogleCalendarError && actionError.reasonCode?.startsWith("GMAIL") && onMailConnect ? <CalendarCompactAction disabled={submitting} onClick={() => void runAction(onMailConnect)}>Enable Mail sending</CalendarCompactAction> : actionError instanceof GoogleCalendarError && actionError.recovery === "permission" ? <CalendarCompactAction disabled={busy} onClick={() => onConnect("manage", true)}>Allow Calendar access</CalendarCompactAction> : null}</div> : null}
         </> : <DialogHeader><DialogTitle>Calendar</DialogTitle><DialogDescription>Calendar access is being restored.</DialogDescription></DialogHeader>}

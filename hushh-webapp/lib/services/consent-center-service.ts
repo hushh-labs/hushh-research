@@ -7,7 +7,7 @@ import {
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { consentReadNeedsRevalidation, currentConsentInvalidationEpoch } from "@/lib/cache/consent-read-after-write";
 import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
-import { DeviceResourceCacheService } from "@/lib/services/device-resource-cache-service";
+import { snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 import { normalizeConsentResponse } from "@/src/lib/consent/normalizeConsent";
 
 export const CONSENT_CENTER_PAGE_SIZE = 20;
@@ -537,13 +537,14 @@ export class ConsentCenterService {
       options.userId,
       `${cacheActor}:${mode}`,
     );
-    const deviceResourceKey = `consent_center_summary:${cacheActor}:${mode}`;
     const cache = CacheService.getInstance();
     const revalidate = consentReadNeedsRevalidation(options.userId);
     const generation = getAuthSessionGeneration();
+    const unlock = snapshotVaultUnlockGeneration();
     const version = currentConsentInvalidationEpoch(options.userId);
-    const isCurrent = () => generation === getAuthSessionGeneration()
-      && version === currentConsentInvalidationEpoch(options.userId);
+    const sameSession = () => generation === getAuthSessionGeneration()
+      && unlock === snapshotVaultUnlockGeneration();
+    const isCurrent = () => sameSession() && version === currentConsentInvalidationEpoch(options.userId);
 
     if (!options.force) {
       const cached = cache.get<ConsentCenterPageSummary>(cacheKey);
@@ -557,7 +558,7 @@ export class ConsentCenterService {
         `/api/consent/center/summary?${query.toString()}`,
         {
           method: "GET",
-          isEffectCurrent: () => generation === getAuthSessionGeneration(),
+          isEffectCurrent: sameSession,
           headers: {
             Authorization: `Bearer ${options.idToken}`,
             ...(revalidate ? { "Cache-Control": "no-cache" } : {}),
@@ -576,49 +577,29 @@ export class ConsentCenterService {
       }
       if (isCurrent()) {
         cache.set(cacheKey, payload, CACHE_TTL.MEDIUM);
-        void DeviceResourceCacheService.write({
-          userId: options.userId,
-          resourceKey: deviceResourceKey,
-          value: payload,
-          ttlMs: CACHE_TTL.SESSION,
-        }).catch(() => undefined);
       }
       return payload;
     };
 
-    const inflightKey = JSON.stringify([cacheKey, generation, version]);
-
-    const startOrJoinInflight = (): Promise<ConsentCenterPageSummary> => {
-      const existingInflight = this.summaryFetchInflight.get(inflightKey);
-      if (existingInflight) return existingInflight;
-      const requestPromise = fetchFresh().finally(() => {
-        if (this.summaryFetchInflight.get(inflightKey) === requestPromise) {
+    const inflightKey = JSON.stringify([cacheKey, generation, unlock, version]);
+    let request = this.summaryFetchInflight.get(inflightKey);
+    if (!request) {
+      request = fetchFresh().finally(() => {
+        if (this.summaryFetchInflight.get(inflightKey) === request) {
           this.summaryFetchInflight.delete(inflightKey);
         }
       });
-      this.summaryFetchInflight.set(inflightKey, requestPromise);
-      return requestPromise;
-    };
-
-    // Stale-while-revalidate: on an in-memory miss, fall back to the persisted
-    // IndexedDB device cache so a page reload after unlock returns the last
-    // known summary instantly instead of blocking on a cold backend call.
-    // The fresh fetch then runs in the background to update both tiers. Right
-    // after the person's own consent change the stored copy predates it.
-    if (!options.force && !revalidate) {
-      const stored =
-        await DeviceResourceCacheService.read<ConsentCenterPageSummary>({
-          userId: options.userId,
-          resourceKey: deviceResourceKey,
-        });
-      if (stored && isCurrent()) {
-        cache.set(cacheKey, stored, CACHE_TTL.MEDIUM);
-        void this.refreshSummaryInBackground(inflightKey, startOrJoinInflight);
-        return stored;
-      }
+      this.summaryFetchInflight.set(inflightKey, request);
     }
 
-    return startOrJoinInflight();
+    if (!options.force && !revalidate) {
+      const restored = cache.peek<ConsentCenterPageSummary>(cacheKey);
+      if (restored?.ttl === -1 && isCurrent()) {
+        void request.catch(() => undefined);
+        return restored.data;
+      }
+    }
+    return request;
   }
 
   private static readonly summaryFetchInflight = new Map<
@@ -630,29 +611,6 @@ export class ConsentCenterService {
     string,
     Promise<ConsentCenterPageListResponse>
   >();
-
-  private static readonly summaryRefreshInflight = new Map<
-    string,
-    Promise<void>
-  >();
-
-  private static refreshSummaryInBackground(
-    cacheKey: string,
-    fetchFresh: () => Promise<ConsentCenterPageSummary>,
-  ): Promise<void> {
-    const existing = this.summaryRefreshInflight.get(cacheKey);
-    if (existing) return existing;
-    const run = fetchFresh()
-      .then(() => undefined)
-      .catch(() => undefined)
-      .finally(() => {
-        if (this.summaryRefreshInflight.get(cacheKey) === run) {
-          this.summaryRefreshInflight.delete(cacheKey);
-        }
-      });
-    this.summaryRefreshInflight.set(cacheKey, run);
-    return run;
-  }
 
   static async sourceFence(idToken: string, userId: string): Promise<string> {
     const response = await ApiService.apiFetch(

@@ -2068,6 +2068,8 @@ def project_durable_post_tool_a2ui_surfaces(
     return []
 
 
+# Kept here, not imported: vault_login_cards reaches this module through history_projection.
+_VAULT_LOGIN_CARD_TOOLS = frozenset({"show_save_login_card", "show_share_login_card"})
 _STRUCTURED_REVIEW_TOOLS = frozenset(
     {
         "propose_document_request",
@@ -2361,6 +2363,13 @@ def encode_native_chat_output(
                 proposal = location_chat_proposal_from_result(response.response)
                 if proposal:
                     parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
+            continue
+        if response.name in _VAULT_LOGIN_CARD_TOOLS:
+            # Only the offer id and the website, person and timer it names reach the app.
+            from hushh_mcp.one_adk.vault_login_cards import vault_login_card_stream_response
+
+            if login_card := vault_login_card_stream_response(response):
+                parts.append({"functionResponse": login_card})
             continue
         if response.name in ACTION_CARD_TOOLS:
             card = action_card(response, event.id)

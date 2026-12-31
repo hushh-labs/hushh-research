@@ -489,7 +489,7 @@ export function FinanceOnboardingComplete({
         </h1>
         {autoContinuing && (
           <p className="ui-text-row-description text-muted-foreground" role="status">
-            {rootSetup ? "Continuing setup…" : "Opening Finance…"}
+            {rootSetup ? "Continuing setup" : "Opening Finance"}
           </p>
         )}
         {deferred && (
@@ -506,7 +506,7 @@ export function FinanceOnboardingComplete({
         aria-busy={busy}
         data-voice-control-id="one-setup-finance-terminal"
       >
-        {busy ? "Finishing…" : rootSetup ? "Continue setup" : "Open Finance"}
+        {busy ? "Finishing" : rootSetup ? "Continue setup" : "Open Finance"}
       </Button>}
     </section>
   );

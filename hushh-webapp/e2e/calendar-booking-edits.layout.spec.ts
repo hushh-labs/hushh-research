@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import path from "node:path";
 import { openFixture, registerCalendarConnectedFixture, screenshotDirectory } from "./fixtures/calendar-connected-workspace-harness";
 
@@ -9,7 +9,11 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, true);
     if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
     const shot = (name: string) => page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `${name}-${width}-${theme}.png`) });
-    await page.getByRole("button", { name: "Add", exact: true }).first().click();
+    const add = page.getByRole("button", { name: "Add", exact: true });
+    const toggle = page.getByRole("button", { name: "Find free time", exact: true });
+    await expect(page.locator('svg[data-calendar-art="pencil-in"] [data-art-day]')).toHaveText("14");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await add.click();
     const booking = page.getByRole("dialog", { name: "Schedule meeting", exact: true });
     const save = booking.getByRole("button", { name: "Review", exact: true });
     await expect(save).toBeDisabled();
@@ -19,7 +23,9 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     await booking.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(booking).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Add", exact: true }).first().click();
+    await expect(add).toBeFocused();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await add.click();
     const title = booking.getByLabel("Title", { exact: true });
     await title.fill("Plan");
     await title.fill("");
@@ -46,6 +52,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     await page.keyboard.press("Escape");
     await ask.getByRole("button", { name: "Discard", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(errors).toEqual([]);
     expect(unexpectedRequests).toEqual([]);
   });

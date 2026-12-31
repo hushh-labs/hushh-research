@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -370,7 +370,7 @@ for (const width of [393, 1440]) {
     expect(scrollTop).toBeGreaterThan(0);
     await last.click();
     await expect(page.getByTestId("fixture-person-profile")).toBeVisible();
-    await page.locator("[data-person-profile-preview]").getByRole("button", { name: "Back to previous screen", exact: true }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.getByTestId("mutual-connections-list")).toBeVisible();
     await expect(last).toBeVisible();
     await expect.poll(() => page.locator('[data-app-scroll-root="true"]').evaluate((root) => root.scrollTop)).toBe(scrollTop);
@@ -394,19 +394,19 @@ for (const dark of [false, true]) {
       await settle(page, width);
       await showConnectTab(page, "Find people");
       const directory = page.getByTestId("connect-directory-group");
-      const explore = directory.getByRole("button", { name: "Explore the network", exact: true });
+      const explore = page.locator('[data-connect-surface="discover"]').getByRole("button", { name: "Explore the network", exact: true });
       await expect(explore).toBeVisible();
       await expect(page.getByRole("tablist", { name: "Connection views" }).getByText("Explore the network")).toHaveCount(0);
-      const [searchBox, exploreBox, firstResult] = await Promise.all([
+      const [searchBox, directoryBox, exploreBox, firstResult] = await Promise.all([
         page.getByRole("textbox", { name: "Search people" }).boundingBox(),
+        directory.boundingBox(),
         explore.boundingBox(),
         directory.getByText("Avery Stone", { exact: true }).boundingBox(),
       ]);
-      // Morphy prominent buttons follow the input device, not the viewport width.
-      const coarse = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
-      expect(exploreBox!.height).toBe(coarse ? 44 : 40);
-      expect(exploreBox!.y).toBeGreaterThanOrEqual(searchBox!.y + searchBox!.height);
-      expect(exploreBox!.y + exploreBox!.height).toBeLessThanOrEqual(firstResult!.y);
+      // Explore the network sits cleanly beneath the directory group with a 44px touch target.
+      expect(exploreBox!.height).toBeGreaterThanOrEqual(44);
+      expect(firstResult!.y).toBeGreaterThanOrEqual(searchBox!.y + searchBox!.height);
+      expect(exploreBox!.y).toBeGreaterThanOrEqual(directoryBox!.y + directoryBox!.height - 1);
       expect(exploreBox!.x).toBeGreaterThanOrEqual(searchBox!.x - 1);
       expect(exploreBox!.x + exploreBox!.width).toBeLessThanOrEqual(searchBox!.x + searchBox!.width + 1);
       const workspaceBox = await page.locator("[data-connect-page]").boundingBox();
@@ -417,7 +417,7 @@ for (const dark of [false, true]) {
       await expect(explore).toBeHidden();
       const connectionGroup = page.getByTestId("connect-my-connections-group");
       await expect(connectionGroup.getByRole("heading", { name: "From contacts", exact: true })).toHaveCount(0);
-      const contactBadge = connectionGroup.getByRole("button", { name: "Via contacts" });
+      const contactBadge = connectionGroup.getByRole("button", { name: "From contacts" });
       await expect(contactBadge).toHaveCount(1);
       const contactIcon = await contactBadge.locator("svg").evaluate((icon) => {
         const box = icon.getBoundingClientRect();
@@ -441,7 +441,7 @@ for (const dark of [false, true]) {
       const connectionRows = connectionGroup.getByTestId("connect-person-row");
       const jordan = connectionRows.filter({ hasText: "Jordan Lee" });
       const avatar = jordan.locator('[data-avatar-size="compact"]');
-      const avatarContactBadge = avatar.getByRole("button", { name: "Via contacts" });
+      const avatarContactBadge = avatar.getByRole("button", { name: "From contacts" });
       const riaBadge = avatar.getByRole("button", { name: "Verified Advisor" });
       await expect(avatarContactBadge).toBeVisible();
       await expect(riaBadge).toBeVisible();
@@ -451,16 +451,17 @@ for (const dark of [false, true]) {
       expect(advisor.y + advisor.height / 2).toBeLessThan(face.y + face.height / 2);
       expect(contact.y + contact.height / 2).toBeGreaterThan(face.y + face.height / 2);
       expect(advisor.y + advisor.height).toBeLessThanOrEqual(contact.y);
-      await expect(connectionRows.filter({ hasText: "Alex Chen" }).getByRole("button", { name: "Via contacts" })).toHaveCount(0);
+      await expect(connectionRows.filter({ hasText: "Alex Chen" }).getByRole("button", { name: "From contacts" })).toHaveCount(0);
       if (width === WIDTHS[0]) {
         const glyph = contactBadge.locator("svg");
         if (testInfo.project.use.hasTouch) await glyph.tap();
         else await glyph.hover();
-        const contactDetails = page.locator('[data-slot="tooltip-content"]').filter({ hasText: "Via contacts" });
+        const contactDetails = page.locator('[data-slot="tooltip-content"]').filter({ hasText: "From contacts" });
         await expect(contactDetails).toBeVisible();
-        await expect(contactDetails).toContainText("Matched from your contacts.");
-        const descriptionLines = await contactDetails.locator(":scope > span").nth(1).evaluate(node => node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight));
-        expect(descriptionLines).toBeLessThanOrEqual(1.1);
+        await expect(contactDetails).toHaveText("From contacts");
+        await expect(contactDetails.locator(":scope > span")).toHaveCount(1);
+        const labelLines = await contactDetails.locator(":scope > span").first().evaluate(node => node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight));
+        expect(labelLines).toBeLessThanOrEqual(1.1);
         const bounds = (await contactDetails.boundingBox())!;
         expect(bounds.x).toBeGreaterThanOrEqual(0);
         expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
@@ -682,10 +683,10 @@ for (const width of [320, 393, 1440]) {
     const add = first.getByRole("button", { name: "Connect", exact: true });
     await expect(add).toBeEnabled();
     const actionBox = await add.boundingBox();
-    // The v14 action fills its 44px target.
+    // Outer button owns the 44px touch target around the compact 36px visual pill.
     expect(actionBox!.height).toBeGreaterThanOrEqual(44);
     const pill = await add.locator('[data-slot="connect-row-action-pill"]').boundingBox();
-    expect(pill!.height).toBe(44);
+    expect(pill!.height).toBe(36);
     expect(actionBox!.x + actionBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width);
     // The identity keeps its own column: the action never sits on the text.
     const textBox = await first.locator('[data-slot="settings-row-title"]').boundingBox();
@@ -748,11 +749,7 @@ for (const width of [390, 1280]) {
       await showConnectTab(page, "Find people");
       const findPeople = page.getByRole("textbox", { name: "Search people", exact: true });
       await expect(findPeople).toHaveAttribute("placeholder", "Search by name or mail");
-      const filters = page.getByRole("group", { name: "Filter people search" });
-      await expect(filters.getByRole("button")).toHaveText(["All", "Name", "Mail"]);
-      await filters.getByRole("button", { name: "Mail" }).click();
-      await expect(findPeople).toHaveAttribute("placeholder", "Search by mail");
-      await filters.getByRole("button", { name: "All" }).click();
+      await expect(page.getByRole("group", { name: "Filter people search" })).toHaveCount(0);
       const discovery = await check(findPeople);
       await page.screenshot({ path: testInfo.outputPath("find-people.png") });
       await showConnectTab(page, "Connections");
@@ -763,7 +760,7 @@ for (const width of [390, 1280]) {
         document.documentElement.dataset.circleSearchPortal = "1";
       });
       await showConnectTab(page, "Circles");
-      const circleSearch = page.getByTestId("connect-sticky-header").getByRole("searchbox", { name: "Search your and joined circles" });
+      const circleSearch = page.locator('[data-connect-surface="circles"]').getByRole("searchbox", { name: "Search your and joined circles" });
       expect(await check(circleSearch)).toEqual(discovery);
       await page.screenshot({ path: testInfo.outputPath("circles.png") });
       await expect(page.locator("select")).toHaveCount(0);
@@ -783,14 +780,14 @@ for (const width of [390, 1280]) {
       });
       const circles = page.getByRole("tab", { name: "Circles", exact: true });
       await expect(circles).toHaveAttribute("aria-selected", "true");
-      const search = page.getByPlaceholder("Circle name");
+      const search = page.getByPlaceholder("Search circles");
       await expect(search).toBeVisible();
       const header = page.getByTestId("connect-sticky-header");
       const checkOffset = async () => {
         await expect.poll(async () => {
-          const height = await header.evaluate(node => node.getBoundingClientRect().height);
-          const top = await search.evaluate(node => getComputedStyle(node.closest("label")!).top);
-          return height > 0 && top === `${Math.ceil(height)}px`;
+          const headerRect = await header.evaluate(node => node.getBoundingClientRect().toJSON());
+          const searchRect = await search.evaluate(node => node.getBoundingClientRect().toJSON());
+          return headerRect.height > 0 && searchRect.top >= headerRect.bottom - 1;
         }).toBe(true);
       };
       await checkOffset();
@@ -820,13 +817,12 @@ for (const width of [320, 393, 1440]) {
     await page.getByRole("tab", { name: "Circles", exact: true }).click();
     const group = page.getByRole("region", { name: "Finance circles", exact: true });
     await expect(group.getByText("Investments", { exact: true })).toBeVisible();
-    await expect(group.getByRole("heading", { level: 3 })).toHaveCSS("font-size", "14px");
+    await expect(group.getByRole("heading", { level: 3 })).toHaveCSS("font-size", "17px");
     const owned = page.getByTestId("connect-circle-group-owned");
     const joined = page.getByTestId("connect-circle-group-joined");
     await expect(owned.getByRole("region", { name: "Family circles", exact: true })).toContainText("Weekend family");
     await expect(owned.getByRole("region", { name: "Friends circles", exact: true })).toContainText("Old classmates");
-    await expect(owned.getByText("Project team", { exact: true })).toBeVisible();
-    await expect(owned.getByRole("heading", { name: /^Other/ })).toHaveCount(0);
+    await expect(owned.getByRole("region", { name: "Other circles", exact: true })).toContainText("Project team");
     await expect(joined).toContainText("Shared budget");
     expect(await group.evaluate(node => node.closest('[data-testid="connect-circle-group-owned"]') !== null)).toBe(true);
     expect(await owned.evaluate(node => Boolean(node.compareDocumentPosition(document.querySelector('[data-testid="connect-circle-group-joined"]')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
@@ -995,12 +991,10 @@ for (const width of [393, 1440]) {
       const refresh = group.getByRole("button", { name: "Refresh contacts" });
       await expect(count).toBeVisible();
       await expect(count).toHaveCSS("font-size", "14px");
-      await expect(count).toHaveCSS("line-height", "20px");
-      // Refresh is centered on the full two-line heading (count + description).
-      const heading = count.locator("..");
-      await expect(heading.locator('[data-slot="settings-group-description"]')).toBeVisible();
-      const [stack, action] = await Promise.all([heading.boundingBox(), refresh.boundingBox()]);
-      expect(Math.abs(stack!.y + stack!.height / 2 - action!.y - action!.height / 2)).toBeLessThanOrEqual(0.5);
+      await expect(count).toHaveCSS("line-height", "21px");
+      // Refresh is centered beside the roster count in the header.
+      const [stack, action] = await Promise.all([count.boundingBox(), refresh.boundingBox()]);
+      expect(Math.abs(stack!.y + stack!.height / 2 - action!.y - action!.height / 2)).toBeLessThanOrEqual(2);
       expect(stack!.x + stack!.width).toBeLessThanOrEqual(action!.x);
       await expect(mine).toHaveText("Connections");
       const activeWidth = (await mine.boundingBox())!.width;
@@ -1050,7 +1044,7 @@ for (const width of [393, 1440]) {
       const name = form.getByRole("textbox", { name: "Circle name" });
       await expect(name).toBeVisible();
       await expect(name).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
-      await expect(name).toHaveCSS("line-height", "22px");
+      await expect(name).toHaveCSS("line-height", width <= 620 ? "24px" : "21px");
       await expect(form.getByText("Circle name", { exact: true })).toHaveCSS("font-size", "14px");
       await expect(form.getByText("Circle name", { exact: true })).toHaveCSS("font-weight", "550");
       await expect(form.getByRole("radio", { name: "Finance", exact: true })).toBeVisible();
@@ -1136,7 +1130,9 @@ for (const width of [393, 1440]) {
       else await expect(page.getByText("Make a circle", { exact: true })).toBeVisible();
       const join = page.getByTestId("connect-circle-join");
       await join.scrollIntoViewIfNeeded();
-      await assertPlainActionHover(join);
+      await expect(join).toHaveCSS("background-color", "rgb(255, 255, 255)");
+      await join.hover();
+      await expect(join).not.toHaveCSS("background-color", "rgb(255, 255, 255)");
       await expect(join.locator("[data-ripple-mode]")).toHaveCount(0);
       const gap = await join.evaluate(node => {
         const icon = node.querySelector("svg")!.getBoundingClientRect();

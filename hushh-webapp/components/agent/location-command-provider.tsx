@@ -34,6 +34,7 @@ import {
   markAgentConversationOwnerReady,
   type AgentConversationRequest,
   type AgentConversationCancellation,
+  type AgentConversationOutcome,
 } from "@/lib/agent/agent-voice-settings";
 import {
   appInteractionCoordinator,
@@ -56,26 +57,16 @@ import { connectReviewRedirectMatches } from "@/lib/navigation/connect-routes";
 import { hasMountedLocalOnboardingHandler } from "@/lib/agent/local-onboarding-actions";
 import { useOptionalOneLocationInteractionSurface } from "@/components/one-location/onboarding/location-onboarding-interaction-surface";
 import type { LocationOnboardingRunResultV1 } from "@/lib/services/one-location-onboarding-run-client";
-import { OwnerPodError } from "@/lib/services/owner-pod-crypto";
+import { isOwnerPodConnectionError } from "@/lib/services/owner-pod-crypto";
 
 const OWNER_POD_UNVERIFIED_MESSAGE =
   "Your private agent connection could not be verified on this browser. Check Hosting settings and try again.";
-
-function isPrivateAgentConnectionError(error: unknown): boolean {
-  if (error instanceof OwnerPodError) return true;
-  if (error instanceof Error) {
-    return /^(?:POD_DIRECT_UNAVAILABLE:|SELF_ENROLL_FAILED:|POD_ENROLLMENT_REQUIRES_OWNER_SESSION$|POD_ADMISSION_REFUSED:|BINDING_UNAVAILABLE:|ENDPOINT_UNAVAILABLE:)/.test(
-      error.message,
-    );
-  }
-  return false;
-}
 
 function formatLocationCommandError(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message === "PRIVATE_AGENT_SIGN_IN_REQUIRED") {
     return "Sign in again to use location commands.";
   }
-  if (isPrivateAgentConnectionError(error)) return OWNER_POD_UNVERIFIED_MESSAGE;
+  if (isOwnerPodConnectionError(error)) return OWNER_POD_UNVERIFIED_MESSAGE;
   if (error instanceof Error && error.message.trim()) return error.message;
   return fallback;
 }
@@ -375,14 +366,14 @@ function useCommandController(enabled = true) {
     recordingRef.current = null;
     processingRef.current = true;
     setRecording(null);
-    setView({ phase: "working", message: "Finishing recording…" });
+    setView({ phase: "working", message: "Finishing recording" });
     useAgentVoiceState.getState().setStatus("transcribing");
     try {
       const audio = await capture.finish();
       if (generation !== captureGeneration.current) return;
       lease.current?.release("command_capture_finished");
       lease.current = null;
-      setView({ phase: "working", message: "Transcribing…" });
+      setView({ phase: "working", message: "Transcribing" });
       const transcript = await command.transcribe(audio.audioBase64);
       if (generation === captureGeneration.current)
         await command.submit(transcript);
@@ -407,7 +398,7 @@ function useCommandController(enabled = true) {
       processingRef.current ||
       ["working", "gate", "recovery"].includes(viewRef.current.phase)
     )
-      return;
+      return "busy" as const;
     if (!latest.current.isVaultUnlocked || !latest.current.vaultOwnerToken) {
       setUnlockOpen(true);
       return;
@@ -440,15 +431,17 @@ function useCommandController(enabled = true) {
           setElapsedMs(event.elapsedMs);
         },
       );
-      if (generation !== captureGeneration.current) return;
+      if (generation !== captureGeneration.current) return "busy" as const;
       recordingRef.current = "recording";
       setRecording("recording");
       capture.haptic("ready");
       setView({ phase: "idle", message: "" });
       useAgentVoiceState.getState().setStatus("listening");
+      return;
     } catch (error) {
-      if (generation !== captureGeneration.current) return;
+      if (generation !== captureGeneration.current) return "busy" as const;
       cancelCapture();
+      setCollapsed(false);
       // A capture failure has no command to resume. Keep the fresh microphone
       // gesture reachable, including after the first OS permission grant.
       setView({
@@ -458,6 +451,7 @@ function useCommandController(enabled = true) {
           "The microphone could not start. Try recording again.",
         ),
       });
+      return "shown" as const;
     }
   }, [cancelCapture, capture, command, enabled, run]);
   const startRef = useRef(startCapture);
@@ -467,46 +461,49 @@ function useCommandController(enabled = true) {
     const request = (event: Event) => {
       const value =
         (event as CustomEvent<AgentConversationRequest>).detail || {};
-      const accepted = () => {
-        if (value.requestId && pendingExternalRequest.current !== value) return;
-        pendingExternalRequest.current = null;
+      const source = value.source || "agent_chat";
+      const siriStart = source === "siri_app_shortcut" && !value.initialRequestText;
+      const reply = (reason?: AgentConversationOutcome["reason"]) => {
         if (value.requestId)
           acknowledgeAgentConversation({
-            source: value.source || "agent_chat",
+            source,
             requestId: value.requestId,
-            outcome: "accepted",
+            outcome: reason ? "failed" : "accepted",
+            ...(siriStart && reason && { reason }),
           });
       };
-      const generation = captureGeneration.current;
+      if (siriStart && recordingRef.current) {
+        reply(recordingRef.current === "recording" ? undefined : "busy");
+        return;
+      }
       if (
         pendingExternalRequest.current ||
         (value.initialRequestText &&
           (recordingRef.current || processingRef.current))
       ) {
-        if (value.requestId)
-          acknowledgeAgentConversation({
-            source: value.source || "agent_chat",
-            requestId: value.requestId,
-            outcome: "failed",
-          });
-        return; // One microphone/task owner; keep the current capture visible.
+        reply("busy");
+        return;
       }
+      const generation = captureGeneration.current;
       if (value.requestId) pendingExternalRequest.current = value;
-      const work = value.initialRequestText
-        ? command.submit(value.initialRequestText, value.requestId, accepted)
-        : recordingRef.current
-          ? finishRef.current()
-          : startRef.current().then(accepted);
-      void work.catch((error) => {
+      const settle = (reason?: AgentConversationOutcome["reason"]) => {
         if (value.requestId && pendingExternalRequest.current !== value) return;
         pendingExternalRequest.current = null;
-        if (value.requestId)
-          acknowledgeAgentConversation({
-            source: value.source || "agent_chat",
-            requestId: value.requestId,
-            outcome: "failed",
-          });
-        if (generation === captureGeneration.current) report(error);
+        reply(reason);
+      };
+      const work = value.initialRequestText
+        ? command.submit(value.initialRequestText, value.requestId, () => settle())
+        : recordingRef.current
+          ? finishRef.current()
+          : startRef.current().then((reason) => settle(siriStart ? reason : undefined));
+      void work.catch((error) => {
+        if (value.requestId && pendingExternalRequest.current !== value) return;
+        const current = generation === captureGeneration.current;
+        settle(current ? "shown" : "busy");
+        if (current) {
+          setCollapsed(false);
+          report(error);
+        }
       });
     };
     const stop = () => {
@@ -555,7 +552,7 @@ function useCommandController(enabled = true) {
       const generation = captureGeneration.current;
       void command.recover().catch((error) => {
         if (
-          isPrivateAgentConnectionError(error) ||
+          isOwnerPodConnectionError(error) ||
           (error instanceof DOMException && error.name === "AbortError")
         ) {
           return;
@@ -740,13 +737,13 @@ function useCommandController(enabled = true) {
     workflowDirective.run.runId === workflowResult.run.runId
       ? (
           {
-            "one.location.position_pending.v2": "Finding your location…",
+            "one.location.position_pending.v2": "Finding your location",
             "one.location.place_choice.v2":
-              "Preparing your private saved place…",
+              "Preparing your private saved place",
             "one.location.place_persisting.v2":
-              "Preparing your private saved place…",
+              "Preparing your private saved place",
             "one.location.awaiting_vault_finalize.v2":
-              "Saving your location privately…",
+              "Saving your location privately",
           } as Record<string, string>
         )[workflowDirective.serverDirective.contractId]
       : undefined;

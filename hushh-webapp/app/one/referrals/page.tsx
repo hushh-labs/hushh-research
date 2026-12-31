@@ -21,7 +21,7 @@ export default function OneReferralsPage() {
   }, [loading, router, user]);
 
   if (loading || !user) {
-    return <HushhLoader variant="page" label="Opening Referrals…" />;
+    return <HushhLoader variant="page" label="Opening Referrals" />;
   }
 
   return <ReferralDashboardPage />;

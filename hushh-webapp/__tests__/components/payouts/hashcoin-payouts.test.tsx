@@ -224,7 +224,7 @@ describe("document payout account", () => {
       expect(screen.getByRole("region", { name: "Document and answer earnings" })).toHaveTextContent("$18.22 ready to redeem");
       expect(redeem).toHaveTextContent("$9.11 of $18.22 ready · one paid request at a time");
       fireEvent.click(button);
-      expect(await within(redeem).findByRole("button", { name: "Sending…" })).toBeDisabled();
+      expect(await within(redeem).findByRole("button", { name: "Sending" })).toBeDisabled();
       expect(state.redeemLive).toHaveBeenCalledExactlyOnceWith("owner-token", 911, expect.any(String));
       await act(async () => { finish({ id: "11111111-1111-4111-8111-111111111111", amountCoins: 911, status: "succeeded", stripeMode: "live", reversalStatus: "none" }); });
       const sent = await within(redeem).findByRole("button", { name: "Sent to Stripe. Bank deposit follows your payout settings." });
@@ -559,7 +559,7 @@ describe("document payout account", () => {
       expect(state.redeemLive).not.toHaveBeenCalled();
       // Once the minute passes on screen, the action waits for that read.
       act(() => { vi.advanceTimersByTime(61_000); });
-      const waiting = await within(redeem).findByRole("button", { name: "Updating balance…" });
+      const waiting = await within(redeem).findByRole("button", { name: "Updating balance" });
       expect(waiting).toBeDisabled();
       fireEvent.click(waiting);
       expect(state.redeemLive).not.toHaveBeenCalled();
@@ -584,7 +584,7 @@ describe("document payout account", () => {
     // The wallet was read moments ago, but a cash-out elsewhere (or a reversed earning) just changed it.
     act(() => { dispatchPayoutStateChanged({ kinds: ["wallet"], source: "sse" }); });
     await waitFor(() => expect(state.hashcoins).toHaveBeenCalledTimes(2));
-    const waiting = within(redeem).getByRole("button", { name: "Updating balance…" });
+    const waiting = within(redeem).getByRole("button", { name: "Updating balance" });
     expect(waiting).toBeDisabled();
     fireEvent.click(waiting);
     expect(state.redeemLive).not.toHaveBeenCalled();

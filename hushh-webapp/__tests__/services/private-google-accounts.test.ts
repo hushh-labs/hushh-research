@@ -89,5 +89,16 @@ describe("owner Google account inventory", () => {
       alreadyConfirmed: true,
       event: { id: "evt_1" },
     });
+
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: { code: "calendar_availability_changed" } }), { status: 409 }),
+    );
+    await expect(confirmPrivateGoogleAction(proposalId, "calendar", 1)).rejects.toMatchObject({
+      name: "GoogleCalendarError",
+      status: 409,
+      reasonCode: "calendar_availability_changed",
+      calendarRefusal: true,
+      message: "That time became busy, so nothing was added. Ask One for newly available times.",
+    });
   });
 });

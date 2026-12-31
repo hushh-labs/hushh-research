@@ -63,7 +63,7 @@ export function KycPasteDetailsDialog({
         <Textarea
           value={details}
           onChange={(event) => onDetailsChange(event.target.value)}
-          placeholder="Paste your profile details here…"
+          placeholder="Paste your profile details here"
           className="ui-text-input-value mt-6 min-h-36 resize-none rounded-2xl border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] p-4 text-left shadow-none"
           aria-label="KYC details"
           disabled={saving}

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { daysSinceToday, formatFeedTimestamp } from "@/lib/feed/feed-timestamp";
+import { daysSinceToday, feedDayLabel, formatFeedTimestamp } from "@/lib/feed/feed-timestamp";
 
 describe("formatFeedTimestamp", () => {
   beforeEach(() => {
@@ -15,28 +15,28 @@ describe("formatFeedTimestamp", () => {
 
   it("renders a same-day instant as local time only", () => {
     const sameDay = new Date(2026, 7, 12, 15, 45, 0);
-    expect(formatFeedTimestamp(sameDay)).toBe("03:45 PM");
+    expect(formatFeedTimestamp(sameDay)).toBe("3:45 PM");
   });
 
   it("does not repeat the previous calendar day in the row timestamp", () => {
     const yesterday = new Date(2026, 7, 11, 9, 5, 0);
-    expect(formatFeedTimestamp(yesterday)).toBe("09:05 AM");
+    expect(formatFeedTimestamp(yesterday)).toBe("9:05 AM");
   });
 
-  it("keeps one-digit morning hours visually aligned", () => {
+  it("drops the leading zero from one-digit hours", () => {
     const earlyMorning = new Date(2026, 7, 12, 1, 5, 0);
-    expect(formatFeedTimestamp(earlyMorning)).toBe("01:05 AM");
+    expect(formatFeedTimestamp(earlyMorning)).toBe("1:05 AM");
   });
 
   it("does not repeat older weekday labels in the row timestamp", () => {
     const older = new Date(2026, 7, 10, 18, 30, 0); // Mon
-    expect(formatFeedTimestamp(older)).toBe("06:30 PM");
+    expect(formatFeedTimestamp(older)).toBe("6:30 PM");
   });
 
   it("always renders 12-hour time, never 24-hour", () => {
     const afternoon = new Date(2026, 7, 12, 15, 45, 0); // 15:45 local
     const label = formatFeedTimestamp(afternoon);
-    expect(label).toBe("03:45 PM");
+    expect(label).toBe("3:45 PM");
     expect(label).not.toContain("15:45");
   });
 
@@ -81,5 +81,21 @@ describe("daysSinceToday", () => {
     const now = new Date(2026, 7, 12, 12, 0, 0);
     const tomorrow = new Date(2026, 7, 13, 12, 0, 0);
     expect(daysSinceToday(tomorrow, now)).toBe(-1);
+  });
+});
+
+describe("feedDayLabel", () => {
+  it("names recent days, adds the weekday this year, and the year only for older ones", () => {
+    const now = new Date();
+    const noon = (year: number, month: number, day: number) => new Date(year, month, day, 12).toISOString();
+    expect(feedDayLabel(now.toISOString())).toBe("Today");
+    expect(feedDayLabel(noon(now.getFullYear(), now.getMonth(), now.getDate() - 1))).toBe("Yesterday");
+    const older = feedDayLabel(noon(now.getFullYear() - 1, 5, 10));
+    expect(older).toContain(String(now.getFullYear() - 1));
+    const sameYear = new Date(now.getFullYear(), now.getMonth() > 5 ? 0 : 11, 10, 12);
+    const label = feedDayLabel(sameYear.toISOString());
+    expect(label).not.toContain(String(now.getFullYear()));
+    expect(label).toContain(new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(sameYear));
+    expect(feedDayLabel("not a date")).toBe("Pending");
   });
 });

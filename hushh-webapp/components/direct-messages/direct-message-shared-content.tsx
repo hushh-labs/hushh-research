@@ -9,6 +9,8 @@ import { WalletSharedCardMessage } from "@/components/wallet/wallet-shared-card-
 import { WalletCardAccessMessage } from "@/components/wallet/wallet-card-access-message";
 import { cardAccessReference } from "@/lib/services/wallet-card-access-service";
 import { isWalletCardShare } from "@/lib/wallet/wallet-card-share";
+import { isLoginShareNotice, parseLoginShareNotice } from "@/lib/secrets/login-share";
+import { SharedLoginCard } from "@/components/secrets/login-cards/shared-login-card";
 import { cardRequestReference } from "@/lib/wallet/card-request";
 import {
   answerRequestReference,
@@ -60,6 +62,7 @@ export function directMessagePlainText(content: string): string | null {
     cardRequestReference(content) ||
     cardAccessReference(content) ||
     isWalletCardShare(content) ||
+    isLoginShareNotice(content) ||
     isPeopleShareReference(content)
   ) {
     return null;
@@ -132,7 +135,7 @@ export function DirectMessageSharedContent({
       <SharedCardErrorBoundary key={`answer:${answerRequest}`} fallbackLabel="This request card">
         <div
           data-testid={`dm-answer-request-card-${answerRequest}`}
-          className="min-w-[240px] max-w-[360px]"
+          className="w-full max-w-[320px] min-w-0 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
         >
           <AnswerRequestCard
             requestId={answerRequest}
@@ -201,6 +204,21 @@ export function DirectMessageSharedContent({
       <SharedCardErrorBoundary key={`card-access:${card}`} fallbackLabel="This wallet card">
         <WalletCardAccessMessage grantId={card} senderIsViewer={senderIsViewer} />
       </SharedCardErrorBoundary>
+    );
+  }
+  if (isLoginShareNotice(content)) {
+    const notice = parseLoginShareNotice(content);
+    return notice ? (
+      <SharedCardErrorBoundary key={`login-share:${notice.shareId}`} fallbackLabel="This shared login">
+        <SharedLoginCard
+          shareId={notice.shareId}
+          label={notice.label}
+          expiresAt={notice.expiresAt}
+          senderIsViewer={senderIsViewer}
+        />
+      </SharedCardErrorBoundary>
+    ) : (
+      <p className={textClassName}>Shared login (unavailable)</p>
     );
   }
   if (isWalletCardShare(content)) {

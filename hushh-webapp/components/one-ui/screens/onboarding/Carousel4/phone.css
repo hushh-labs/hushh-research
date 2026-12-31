@@ -1,0 +1,9418 @@
+/* Styles of Carousel4Phone. Every rule only works inside .carousel4-phone */
+.one-ui.carousel4-phone {
+  color-scheme: light;
+}
+.one-ui.carousel4-phone {
+  margin: 0;
+  background: #faf6f0;
+}
+.one-ui.carousel4-phone * {
+  box-sizing: border-box;
+}
+.one-ui.carousel4-phone a {
+  color: #353432;
+}
+.one-ui.carousel4-phone a:hover {
+  color: #1d1d1f;
+}
+.one-ui.carousel4-phone .grid {
+  background-image:
+    linear-gradient(rgb(63 38 16/var(--a-009)) 1px, transparent 1px), linear-gradient(90deg, rgb(63 38 16/var(--a-009)) 1px, transparent 1px);
+  background-size: 26px 26px;
+  background-position: -1px 0;
+}
+.one-ui.carousel4-phone .grain {
+  background-image: url('../../../assets/paper-grain.png');
+  background-size: 200px 200px;
+}
+.one-ui.carousel4-phone .key .cap {
+  transition: translate 0.16s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+.one-ui.carousel4-phone .key:hover .cap {
+  translate: 0 4px;
+}
+.one-ui.carousel4-phone .key.main:hover .capface {
+  filter: brightness(0.88);
+}
+.one-ui.carousel4-phone .key:active .cap {
+  translate: 0 10px;
+  transition-duration: 0.05s;
+}
+.one-ui.carousel4-phone .key:focus-visible {
+  outline: 3px solid #353432;
+  outline-offset: -2px;
+  border-radius: 14px;
+}
+@keyframes come-right--carousel4-phone {
+  from {
+    opacity: 0;
+    translate: -34px 22px;
+  }
+}
+@keyframes come-left--carousel4-phone {
+  from {
+    opacity: 0;
+    translate: 34px 22px;
+  }
+}
+@keyframes breathe--carousel4-phone {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.74;
+  }
+}
+@keyframes pen--carousel4-phone {
+  from {
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes ink--carousel4-phone {
+  from {
+    opacity: 0;
+  }
+}
+.one-ui.carousel4-phone .pen {
+  animation: pen--carousel4-phone 0.9s cubic-bezier(0.4, 0, 0.2, 1) backwards;
+}
+.one-ui.carousel4-phone .p2 {
+  animation-delay: 0.15s;
+}
+.one-ui.carousel4-phone .p3 {
+  animation-delay: 0.35s;
+}
+.one-ui.carousel4-phone .p4 {
+  animation-delay: 0.6s;
+  animation-duration: 1.1s;
+}
+.one-ui.carousel4-phone .hatch {
+  animation: ink--carousel4-phone 0.6s ease-out 1.3s backwards;
+}
+@keyframes lid-up--carousel4-phone {
+  0%,
+  30%,
+  37%,
+  70%,
+  76%,
+  79%,
+  86%,
+  100% {
+    top: -88%;
+  }
+  32.4%,
+  33.6%,
+  72.2%,
+  73.2%,
+  81.2%,
+  82.2% {
+    top: 0;
+  }
+}
+@keyframes lid-low--carousel4-phone {
+  0%,
+  30%,
+  37%,
+  70%,
+  76%,
+  79%,
+  86%,
+  100% {
+    top: 100%;
+  }
+  32.4%,
+  33.6%,
+  72.2%,
+  73.2%,
+  81.2%,
+  82.2% {
+    top: 66%;
+  }
+}
+.one-ui.carousel4-phone .lid-up {
+  animation: lid-up--carousel4-phone 5.4s ease-in-out infinite;
+}
+.one-ui.carousel4-phone .lid-low {
+  animation: lid-low--carousel4-phone 5.4s ease-in-out infinite;
+}
+/* one track for everything: the keyboard's circle inside the screen, a straight slope outside it */
+.one-ui.carousel4-phone .on,
+.one-ui.carousel4-phone .again {
+  --wait: 3.2;
+}
+@keyframes ride-one--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -321px -174.3px;
+  }
+  1.04% {
+    rotate: 28.5deg;
+    translate: -310.5px -168.6px;
+  }
+  2.08% {
+    rotate: 28.5deg;
+    translate: -300.1px -162.9px;
+  }
+  3.12% {
+    rotate: 28.5deg;
+    translate: -289.6px -157.3px;
+  }
+  4.17% {
+    rotate: 28.5deg;
+    translate: -279.2px -151.6px;
+  }
+  5.21% {
+    rotate: 28.5deg;
+    translate: -268.8px -146px;
+  }
+  6.25% {
+    rotate: 28.5deg;
+    translate: -258.4px -140.3px;
+  }
+  7.29% {
+    rotate: 28.5deg;
+    translate: -248.1px -134.7px;
+  }
+  8.33% {
+    rotate: 28.5deg;
+    translate: -237.7px -129.1px;
+  }
+  9.38% {
+    rotate: 28.5deg;
+    translate: -227.4px -123.5px;
+  }
+  10.42% {
+    rotate: 28.5deg;
+    translate: -217.2px -117.9px;
+  }
+  11.46% {
+    rotate: 28.5deg;
+    translate: -207px -112.4px;
+  }
+  12.5% {
+    rotate: 28.5deg;
+    translate: -197px -106.9px;
+  }
+  13.54% {
+    rotate: 28.5deg;
+    translate: -187px -101.5px;
+  }
+  14.58% {
+    rotate: 28.499deg;
+    translate: -177.1px -96.1px;
+  }
+  15.62% {
+    rotate: 28.499deg;
+    translate: -167.3px -90.8px;
+  }
+  16.67% {
+    rotate: 28.498deg;
+    translate: -157.6px -85.6px;
+  }
+  17.71% {
+    rotate: 28.498deg;
+    translate: -148px -80.4px;
+  }
+  18.75% {
+    rotate: 28.496deg;
+    translate: -138.6px -75.2px;
+  }
+  19.79% {
+    rotate: 28.494deg;
+    translate: -129.2px -70.1px;
+  }
+  20.83% {
+    rotate: 28.492deg;
+    translate: -120px -65.1px;
+  }
+  21.88% {
+    rotate: 28.487deg;
+    translate: -110.9px -60.2px;
+  }
+  22.92% {
+    rotate: 28.481deg;
+    translate: -101.8px -55.2px;
+  }
+  23.96% {
+    rotate: 28.472deg;
+    translate: -92.8px -50.3px;
+  }
+  25% {
+    rotate: 28.458deg;
+    translate: -83.9px -45.5px;
+  }
+  26.04% {
+    rotate: 28.437deg;
+    translate: -75px -40.6px;
+  }
+  27.08% {
+    rotate: 28.405deg;
+    translate: -66.1px -35.8px;
+  }
+  28.12% {
+    rotate: 28.358deg;
+    translate: -57.3px -30.9px;
+  }
+  29.17% {
+    rotate: 28.287deg;
+    translate: -48.6px -26.1px;
+  }
+  30.21% {
+    rotate: 28.18deg;
+    translate: -40px -21.4px;
+  }
+  31.25% {
+    rotate: 28.018deg;
+    translate: -31.6px -16.8px;
+  }
+  32.29% {
+    rotate: 27.772deg;
+    translate: -23.7px -12.5px;
+  }
+  33.33% {
+    rotate: 27.404deg;
+    translate: -16.4px -8.5px;
+  }
+  34.38% {
+    rotate: 26.859deg;
+    translate: -10px -5.1px;
+  }
+  35.42% {
+    rotate: 26.076deg;
+    translate: -5px -2.5px;
+  }
+  36.46% {
+    rotate: 25.001deg;
+    translate: -1.7px -0.8px;
+  }
+  37.5% {
+    rotate: 23.625deg;
+    translate: -0.3px -0.1px;
+  }
+  38.54% {
+    rotate: 22.026deg;
+    translate: 0px 0px;
+  }
+  39.58% {
+    rotate: 20.338deg;
+    translate: 0px 0px;
+  }
+  40.62% {
+    rotate: 18.592deg;
+    translate: 0px 0px;
+  }
+  41.67% {
+    rotate: 16.783deg;
+    translate: 0px 0px;
+  }
+  42.71% {
+    rotate: 14.908deg;
+    translate: 0px 0px;
+  }
+  43.75% {
+    rotate: 12.963deg;
+    translate: 0px 0px;
+  }
+  44.79% {
+    rotate: 10.947deg;
+    translate: 0px 0px;
+  }
+  45.83% {
+    rotate: 8.861deg;
+    translate: 0px 0px;
+  }
+  46.88% {
+    rotate: 6.71deg;
+    translate: 0px 0px;
+  }
+  47.92% {
+    rotate: 4.504deg;
+    translate: 0px 0px;
+  }
+  48.96% {
+    rotate: 2.258deg;
+    translate: 0px 0px;
+  }
+  50% {
+    rotate: -0.009deg;
+    translate: 0px 0px;
+  }
+  51.04% {
+    rotate: -2.276deg;
+    translate: 0px 0px;
+  }
+  52.08% {
+    rotate: -4.522deg;
+    translate: 0px 0px;
+  }
+  53.12% {
+    rotate: -6.728deg;
+    translate: 0px 0px;
+  }
+  54.17% {
+    rotate: -8.879deg;
+    translate: 0px 0px;
+  }
+  55.21% {
+    rotate: -10.966deg;
+    translate: 0px 0px;
+  }
+  56.25% {
+    rotate: -12.983deg;
+    translate: 0px 0px;
+  }
+  57.29% {
+    rotate: -14.928deg;
+    translate: 0px 0px;
+  }
+  58.33% {
+    rotate: -16.804deg;
+    translate: 0px 0px;
+  }
+  59.38% {
+    rotate: -18.612deg;
+    translate: 0px 0px;
+  }
+  60.42% {
+    rotate: -20.359deg;
+    translate: 0px 0px;
+  }
+  61.46% {
+    rotate: -22.047deg;
+    translate: 0px 0px;
+  }
+  62.5% {
+    rotate: -23.645deg;
+    translate: 0.3px -0.1px;
+  }
+  63.54% {
+    rotate: -25.018deg;
+    translate: 1.8px -0.8px;
+  }
+  64.58% {
+    rotate: -26.089deg;
+    translate: 5.1px -2.5px;
+  }
+  65.62% {
+    rotate: -26.868deg;
+    translate: 10.1px -5.1px;
+  }
+  66.67% {
+    rotate: -27.41deg;
+    translate: 16.5px -8.5px;
+  }
+  67.71% {
+    rotate: -27.777deg;
+    translate: 23.8px -12.5px;
+  }
+  68.75% {
+    rotate: -28.021deg;
+    translate: 31.8px -16.9px;
+  }
+  69.79% {
+    rotate: -28.182deg;
+    translate: 40.1px -21.5px;
+  }
+  70.83% {
+    rotate: -28.289deg;
+    translate: 48.7px -26.2px;
+  }
+  71.88% {
+    rotate: -28.359deg;
+    translate: 57.5px -31px;
+  }
+  72.92% {
+    rotate: -28.406deg;
+    translate: 66.3px -35.8px;
+  }
+  73.96% {
+    rotate: -28.437deg;
+    translate: 75.1px -40.7px;
+  }
+  75% {
+    rotate: -28.458deg;
+    translate: 84px -45.5px;
+  }
+  76.04% {
+    rotate: -28.472deg;
+    translate: 93px -50.4px;
+  }
+  77.08% {
+    rotate: -28.481deg;
+    translate: 101.9px -55.3px;
+  }
+  78.12% {
+    rotate: -28.487deg;
+    translate: 111px -60.2px;
+  }
+  79.17% {
+    rotate: -28.492deg;
+    translate: 120.1px -65.2px;
+  }
+  80.21% {
+    rotate: -28.494deg;
+    translate: 129.4px -70.2px;
+  }
+  81.25% {
+    rotate: -28.496deg;
+    translate: 138.7px -75.3px;
+  }
+  82.29% {
+    rotate: -28.498deg;
+    translate: 148.2px -80.4px;
+  }
+  83.33% {
+    rotate: -28.498deg;
+    translate: 157.7px -85.6px;
+  }
+  84.38% {
+    rotate: -28.499deg;
+    translate: 167.4px -90.9px;
+  }
+  85.42% {
+    rotate: -28.499deg;
+    translate: 177.2px -96.2px;
+  }
+  86.46% {
+    rotate: -28.5deg;
+    translate: 187.1px -101.6px;
+  }
+  87.5% {
+    rotate: -28.5deg;
+    translate: 197.1px -107px;
+  }
+  88.54% {
+    rotate: -28.5deg;
+    translate: 207.2px -112.5px;
+  }
+  89.58% {
+    rotate: -28.5deg;
+    translate: 217.4px -118px;
+  }
+  90.62% {
+    rotate: -28.5deg;
+    translate: 227.6px -123.6px;
+  }
+  91.67% {
+    rotate: -28.5deg;
+    translate: 237.9px -129.2px;
+  }
+  92.71% {
+    rotate: -28.5deg;
+    translate: 248.2px -134.8px;
+  }
+  93.75% {
+    rotate: -28.5deg;
+    translate: 258.6px -140.4px;
+  }
+  94.79% {
+    rotate: -28.5deg;
+    translate: 269px -146px;
+  }
+  95.83% {
+    rotate: -28.5deg;
+    translate: 279.4px -151.7px;
+  }
+  96.88% {
+    rotate: -28.5deg;
+    translate: 289.8px -157.3px;
+  }
+  97.92% {
+    rotate: -28.5deg;
+    translate: 300.2px -163px;
+  }
+  98.96% {
+    rotate: -28.5deg;
+    translate: 310.7px -168.7px;
+  }
+  100% {
+    rotate: -28.5deg;
+    translate: 321px -174.3px;
+  }
+}
+@keyframes come-one--carousel4-phone {
+  0% {
+    rotate: 28.499deg;
+    translate: -176px -95.6px;
+  }
+  1.79% {
+    rotate: 28.499deg;
+    translate: -172.6px -93.7px;
+  }
+  3.57% {
+    rotate: 28.499deg;
+    translate: -169.2px -91.8px;
+  }
+  5.36% {
+    rotate: 28.499deg;
+    translate: -165.6px -89.9px;
+  }
+  7.14% {
+    rotate: 28.499deg;
+    translate: -161.9px -87.9px;
+  }
+  8.93% {
+    rotate: 28.498deg;
+    translate: -158px -85.8px;
+  }
+  10.71% {
+    rotate: 28.498deg;
+    translate: -153.8px -83.5px;
+  }
+  12.5% {
+    rotate: 28.498deg;
+    translate: -149.4px -81.1px;
+  }
+  14.29% {
+    rotate: 28.497deg;
+    translate: -144.6px -78.5px;
+  }
+  16.07% {
+    rotate: 28.496deg;
+    translate: -139.4px -75.7px;
+  }
+  17.86% {
+    rotate: 28.495deg;
+    translate: -133.8px -72.6px;
+  }
+  19.64% {
+    rotate: 28.494deg;
+    translate: -127.8px -69.4px;
+  }
+  21.43% {
+    rotate: 28.492deg;
+    translate: -121.4px -65.9px;
+  }
+  23.21% {
+    rotate: 28.489deg;
+    translate: -114.5px -62.1px;
+  }
+  25% {
+    rotate: 28.485deg;
+    translate: -107.1px -58.1px;
+  }
+  26.79% {
+    rotate: 28.479deg;
+    translate: -99.2px -53.8px;
+  }
+  28.57% {
+    rotate: 28.469deg;
+    translate: -91px -49.3px;
+  }
+  30.36% {
+    rotate: 28.454deg;
+    translate: -82.3px -44.6px;
+  }
+  32.14% {
+    rotate: 28.431deg;
+    translate: -73.2px -39.6px;
+  }
+  33.93% {
+    rotate: 28.394deg;
+    translate: -63.7px -34.5px;
+  }
+  35.71% {
+    rotate: 28.335deg;
+    translate: -54.1px -29.1px;
+  }
+  37.5% {
+    rotate: 28.239deg;
+    translate: -44.3px -23.8px;
+  }
+  39.29% {
+    rotate: 28.083deg;
+    translate: -34.6px -18.4px;
+  }
+  41.07% {
+    rotate: 27.829deg;
+    translate: -25.2px -13.3px;
+  }
+  42.86% {
+    rotate: 27.423deg;
+    translate: -16.7px -8.6px;
+  }
+  44.64% {
+    rotate: 26.791deg;
+    translate: -9.4px -4.8px;
+  }
+  46.43% {
+    rotate: 25.856deg;
+    translate: -4.1px -2px;
+  }
+  48.21% {
+    rotate: 24.574deg;
+    translate: -1.1px -0.5px;
+  }
+  50% {
+    rotate: 22.992deg;
+    translate: -0.1px 0px;
+  }
+  51.79% {
+    rotate: 21.277deg;
+    translate: 0px 0px;
+  }
+  53.57% {
+    rotate: 19.563deg;
+    translate: 0px 0px;
+  }
+  55.36% {
+    rotate: 17.863deg;
+    translate: 0px 0px;
+  }
+  57.14% {
+    rotate: 16.187deg;
+    translate: 0px 0px;
+  }
+  58.93% {
+    rotate: 14.54deg;
+    translate: 0px 0px;
+  }
+  60.71% {
+    rotate: 12.93deg;
+    translate: 0px 0px;
+  }
+  62.5% {
+    rotate: 11.363deg;
+    translate: 0px 0px;
+  }
+  64.29% {
+    rotate: 9.845deg;
+    translate: 0px 0px;
+  }
+  66.07% {
+    rotate: 8.382deg;
+    translate: 0px 0px;
+  }
+  67.86% {
+    rotate: 6.976deg;
+    translate: 0px 0px;
+  }
+  69.64% {
+    rotate: 5.633deg;
+    translate: 0px 0px;
+  }
+  71.43% {
+    rotate: 4.355deg;
+    translate: 0px 0px;
+  }
+  73.21% {
+    rotate: 3.145deg;
+    translate: 0px 0px;
+  }
+  75% {
+    rotate: 2.003deg;
+    translate: 0px 0px;
+  }
+  76.79% {
+    rotate: 0.931deg;
+    translate: 0px 0px;
+  }
+  78.57% {
+    rotate: -0.073deg;
+    translate: 0px 0px;
+  }
+  80.36% {
+    rotate: -1.01deg;
+    translate: 0px 0px;
+  }
+  82.14% {
+    rotate: -1.881deg;
+    translate: 0px 0px;
+  }
+  83.93% {
+    rotate: -2.69deg;
+    translate: 0px 0px;
+  }
+  85.71% {
+    rotate: -3.44deg;
+    translate: 0px 0px;
+  }
+  87.5% {
+    rotate: -4.137deg;
+    translate: 0px 0px;
+  }
+  89.29% {
+    rotate: -4.784deg;
+    translate: 0px 0px;
+  }
+  91.07% {
+    rotate: -5.389deg;
+    translate: 0px 0px;
+  }
+  92.86% {
+    rotate: -5.956deg;
+    translate: 0px 0px;
+  }
+  94.64% {
+    rotate: -6.494deg;
+    translate: 0px 0px;
+  }
+  96.43% {
+    rotate: -7.009deg;
+    translate: 0px 0px;
+  }
+  98.21% {
+    rotate: -7.508deg;
+    translate: 0px 0px;
+  }
+  100% {
+    rotate: -8deg;
+    translate: 0px 0px;
+  }
+}
+@keyframes ride-spin--carousel4-phone {
+  0% {
+    rotate: 0deg;
+  }
+  1.04% {
+    rotate: 57.1deg;
+  }
+  2.08% {
+    rotate: 114.1deg;
+  }
+  3.12% {
+    rotate: 171.1deg;
+  }
+  4.17% {
+    rotate: 228.1deg;
+  }
+  5.21% {
+    rotate: 285deg;
+  }
+  6.25% {
+    rotate: 341.8deg;
+  }
+  7.29% {
+    rotate: 398.4deg;
+  }
+  8.33% {
+    rotate: 454.9deg;
+  }
+  9.38% {
+    rotate: 511.1deg;
+  }
+  10.42% {
+    rotate: 567deg;
+  }
+  11.46% {
+    rotate: 622.6deg;
+  }
+  12.5% {
+    rotate: 677.8deg;
+  }
+  13.54% {
+    rotate: 732.4deg;
+  }
+  14.58% {
+    rotate: 786.6deg;
+  }
+  15.62% {
+    rotate: 840.1deg;
+  }
+  16.67% {
+    rotate: 893.1deg;
+  }
+  17.71% {
+    rotate: 945.4deg;
+  }
+  18.75% {
+    rotate: 997.1deg;
+  }
+  19.79% {
+    rotate: 1048.2deg;
+  }
+  20.83% {
+    rotate: 1098.8deg;
+  }
+  21.88% {
+    rotate: 1148.9deg;
+  }
+  22.92% {
+    rotate: 1198.7deg;
+  }
+  23.96% {
+    rotate: 1248.2deg;
+  }
+  25% {
+    rotate: 1297.7deg;
+  }
+  26.04% {
+    rotate: 1347.2deg;
+  }
+  27.08% {
+    rotate: 1396.8deg;
+  }
+  28.12% {
+    rotate: 1446.8deg;
+  }
+  29.17% {
+    rotate: 1497.3deg;
+  }
+  30.21% {
+    rotate: 1548.4deg;
+  }
+  31.25% {
+    rotate: 1600.3deg;
+  }
+  32.29% {
+    rotate: 1653.1deg;
+  }
+  33.33% {
+    rotate: 1707.1deg;
+  }
+  34.38% {
+    rotate: 1762.3deg;
+  }
+  35.42% {
+    rotate: 1818.9deg;
+  }
+  36.46% {
+    rotate: 1877deg;
+  }
+  37.5% {
+    rotate: 1936.9deg;
+  }
+  38.54% {
+    rotate: 1998.5deg;
+  }
+  39.58% {
+    rotate: 2062.2deg;
+  }
+  40.62% {
+    rotate: 2128.1deg;
+  }
+  41.67% {
+    rotate: 2196.3deg;
+  }
+  42.71% {
+    rotate: 2267.1deg;
+  }
+  43.75% {
+    rotate: 2340.4deg;
+  }
+  44.79% {
+    rotate: 2416.5deg;
+  }
+  45.83% {
+    rotate: 2495.2deg;
+  }
+  46.88% {
+    rotate: 2576.3deg;
+  }
+  47.92% {
+    rotate: 2659.6deg;
+  }
+  48.96% {
+    rotate: 2744.3deg;
+  }
+  50% {
+    rotate: 2829.8deg;
+  }
+  51.04% {
+    rotate: 2915.3deg;
+  }
+  52.08% {
+    rotate: 3000.1deg;
+  }
+  53.12% {
+    rotate: 3083.3deg;
+  }
+  54.17% {
+    rotate: 3164.5deg;
+  }
+  55.21% {
+    rotate: 3243.2deg;
+  }
+  56.25% {
+    rotate: 3319.3deg;
+  }
+  57.29% {
+    rotate: 3392.7deg;
+  }
+  58.33% {
+    rotate: 3463.4deg;
+  }
+  59.38% {
+    rotate: 3531.7deg;
+  }
+  60.42% {
+    rotate: 3597.5deg;
+  }
+  61.46% {
+    rotate: 3661.2deg;
+  }
+  62.5% {
+    rotate: 3722.9deg;
+  }
+  63.54% {
+    rotate: 3782.7deg;
+  }
+  64.58% {
+    rotate: 3840.9deg;
+  }
+  65.62% {
+    rotate: 3897.5deg;
+  }
+  66.67% {
+    rotate: 3952.7deg;
+  }
+  67.71% {
+    rotate: 4006.6deg;
+  }
+  68.75% {
+    rotate: 4059.5deg;
+  }
+  69.79% {
+    rotate: 4111.4deg;
+  }
+  70.83% {
+    rotate: 4162.5deg;
+  }
+  71.88% {
+    rotate: 4213deg;
+  }
+  72.92% {
+    rotate: 4263deg;
+  }
+  73.96% {
+    rotate: 4312.6deg;
+  }
+  75% {
+    rotate: 4362.1deg;
+  }
+  76.04% {
+    rotate: 4411.5deg;
+  }
+  77.08% {
+    rotate: 4461.1deg;
+  }
+  78.12% {
+    rotate: 4510.9deg;
+  }
+  79.17% {
+    rotate: 4561deg;
+  }
+  80.21% {
+    rotate: 4611.6deg;
+  }
+  81.25% {
+    rotate: 4662.7deg;
+  }
+  82.29% {
+    rotate: 4714.4deg;
+  }
+  83.33% {
+    rotate: 4766.7deg;
+  }
+  84.38% {
+    rotate: 4819.7deg;
+  }
+  85.42% {
+    rotate: 4873.2deg;
+  }
+  86.46% {
+    rotate: 4927.3deg;
+  }
+  87.5% {
+    rotate: 4982deg;
+  }
+  88.54% {
+    rotate: 5037.2deg;
+  }
+  89.58% {
+    rotate: 5092.7deg;
+  }
+  90.62% {
+    rotate: 5148.7deg;
+  }
+  91.67% {
+    rotate: 5204.9deg;
+  }
+  92.71% {
+    rotate: 5261.4deg;
+  }
+  93.75% {
+    rotate: 5318deg;
+  }
+  94.79% {
+    rotate: 5374.8deg;
+  }
+  95.83% {
+    rotate: 5431.7deg;
+  }
+  96.88% {
+    rotate: 5488.6deg;
+  }
+  97.92% {
+    rotate: 5545.6deg;
+  }
+  98.96% {
+    rotate: 5602.7deg;
+  }
+  100% {
+    rotate: 5659deg;
+  }
+}
+@keyframes come-spin--carousel4-phone {
+  0% {
+    rotate: 792.3deg;
+  }
+  1.79% {
+    rotate: 810.8deg;
+  }
+  3.57% {
+    rotate: 829.6deg;
+  }
+  5.36% {
+    rotate: 849.1deg;
+  }
+  7.14% {
+    rotate: 869.4deg;
+  }
+  8.93% {
+    rotate: 890.8deg;
+  }
+  10.71% {
+    rotate: 913.6deg;
+  }
+  12.5% {
+    rotate: 938deg;
+  }
+  14.29% {
+    rotate: 964.3deg;
+  }
+  16.07% {
+    rotate: 992.6deg;
+  }
+  17.86% {
+    rotate: 1023.1deg;
+  }
+  19.64% {
+    rotate: 1056deg;
+  }
+  21.43% {
+    rotate: 1091.3deg;
+  }
+  23.21% {
+    rotate: 1129.2deg;
+  }
+  25% {
+    rotate: 1169.6deg;
+  }
+  26.79% {
+    rotate: 1212.7deg;
+  }
+  28.57% {
+    rotate: 1258.4deg;
+  }
+  30.36% {
+    rotate: 1306.6deg;
+  }
+  32.14% {
+    rotate: 1357.3deg;
+  }
+  33.93% {
+    rotate: 1410.3deg;
+  }
+  35.71% {
+    rotate: 1465.5deg;
+  }
+  37.5% {
+    rotate: 1522.8deg;
+  }
+  39.29% {
+    rotate: 1581.9deg;
+  }
+  41.07% {
+    rotate: 1642.6deg;
+  }
+  42.86% {
+    rotate: 1704.7deg;
+  }
+  44.64% {
+    rotate: 1768deg;
+  }
+  46.43% {
+    rotate: 1832.1deg;
+  }
+  48.21% {
+    rotate: 1896.8deg;
+  }
+  50% {
+    rotate: 1961.8deg;
+  }
+  51.79% {
+    rotate: 2026.8deg;
+  }
+  53.57% {
+    rotate: 2091.5deg;
+  }
+  55.36% {
+    rotate: 2155.6deg;
+  }
+  57.14% {
+    rotate: 2218.8deg;
+  }
+  58.93% {
+    rotate: 2280.9deg;
+  }
+  60.71% {
+    rotate: 2341.7deg;
+  }
+  62.5% {
+    rotate: 2400.8deg;
+  }
+  64.29% {
+    rotate: 2458deg;
+  }
+  66.07% {
+    rotate: 2513.3deg;
+  }
+  67.86% {
+    rotate: 2566.3deg;
+  }
+  69.64% {
+    rotate: 2617deg;
+  }
+  71.43% {
+    rotate: 2665.2deg;
+  }
+  73.21% {
+    rotate: 2710.8deg;
+  }
+  75% {
+    rotate: 2753.9deg;
+  }
+  76.79% {
+    rotate: 2794.4deg;
+  }
+  78.57% {
+    rotate: 2832.2deg;
+  }
+  80.36% {
+    rotate: 2867.6deg;
+  }
+  82.14% {
+    rotate: 2900.4deg;
+  }
+  83.93% {
+    rotate: 2931deg;
+  }
+  85.71% {
+    rotate: 2959.3deg;
+  }
+  87.5% {
+    rotate: 2985.5deg;
+  }
+  89.29% {
+    rotate: 3010deg;
+  }
+  91.07% {
+    rotate: 3032.8deg;
+  }
+  92.86% {
+    rotate: 3054.2deg;
+  }
+  94.64% {
+    rotate: 3074.5deg;
+  }
+  96.43% {
+    rotate: 3093.9deg;
+  }
+  98.21% {
+    rotate: 3112.7deg;
+  }
+  100% {
+    rotate: 3131.3deg;
+  }
+}
+@keyframes ride-lean--carousel4-phone {
+  0% {
+    rotate: 0deg;
+  }
+  1.67% {
+    rotate: 0deg;
+  }
+  3.33% {
+    rotate: 0deg;
+  }
+  5% {
+    rotate: 0deg;
+  }
+  6.67% {
+    rotate: 0deg;
+  }
+  8.33% {
+    rotate: 0deg;
+  }
+  10% {
+    rotate: -0.58deg;
+  }
+  11.67% {
+    rotate: -1.53deg;
+  }
+  13.33% {
+    rotate: -2.44deg;
+  }
+  15% {
+    rotate: -3.31deg;
+  }
+  16.67% {
+    rotate: -4.12deg;
+  }
+  18.33% {
+    rotate: -4.86deg;
+  }
+  20% {
+    rotate: -5.53deg;
+  }
+  21.67% {
+    rotate: -6.12deg;
+  }
+  23.33% {
+    rotate: -6.63deg;
+  }
+  25% {
+    rotate: -7.07deg;
+  }
+  26.67% {
+    rotate: -7.43deg;
+  }
+  28.33% {
+    rotate: -7.7deg;
+  }
+  30% {
+    rotate: -7.89deg;
+  }
+  31.67% {
+    rotate: -7.99deg;
+  }
+  33.33% {
+    rotate: -7.98deg;
+  }
+  35% {
+    rotate: -7.87deg;
+  }
+  36.67% {
+    rotate: -7.62deg;
+  }
+  38.33% {
+    rotate: -7.24deg;
+  }
+  40% {
+    rotate: -6.71deg;
+  }
+  41.67% {
+    rotate: -6.01deg;
+  }
+  43.33% {
+    rotate: -5.13deg;
+  }
+  45% {
+    rotate: -4.07deg;
+  }
+  46.67% {
+    rotate: -2.83deg;
+  }
+  48.33% {
+    rotate: -1.46deg;
+  }
+  50% {
+    rotate: 0deg;
+  }
+  51.67% {
+    rotate: 1.46deg;
+  }
+  53.33% {
+    rotate: 2.84deg;
+  }
+  55% {
+    rotate: 4.08deg;
+  }
+  56.67% {
+    rotate: 5.14deg;
+  }
+  58.33% {
+    rotate: 6.02deg;
+  }
+  60% {
+    rotate: 6.72deg;
+  }
+  61.67% {
+    rotate: 7.25deg;
+  }
+  63.33% {
+    rotate: 7.63deg;
+  }
+  65% {
+    rotate: 7.87deg;
+  }
+  66.67% {
+    rotate: 7.98deg;
+  }
+  68.33% {
+    rotate: 7.99deg;
+  }
+  70% {
+    rotate: 7.89deg;
+  }
+  71.67% {
+    rotate: 7.7deg;
+  }
+  73.33% {
+    rotate: 7.43deg;
+  }
+  75% {
+    rotate: 7.07deg;
+  }
+  76.67% {
+    rotate: 6.63deg;
+  }
+  78.33% {
+    rotate: 6.11deg;
+  }
+  80% {
+    rotate: 5.52deg;
+  }
+  81.67% {
+    rotate: 4.85deg;
+  }
+  83.33% {
+    rotate: 4.11deg;
+  }
+  85% {
+    rotate: 3.3deg;
+  }
+  86.67% {
+    rotate: 2.44deg;
+  }
+  88.33% {
+    rotate: 1.52deg;
+  }
+  90% {
+    rotate: 0.57deg;
+  }
+  91.67% {
+    rotate: 0deg;
+  }
+  93.33% {
+    rotate: 0deg;
+  }
+  95% {
+    rotate: 0deg;
+  }
+  96.67% {
+    rotate: 0deg;
+  }
+  98.33% {
+    rotate: 0deg;
+  }
+  100% {
+    rotate: 0deg;
+  }
+}
+@keyframes come-lean--carousel4-phone {
+  0% {
+    rotate: -3.15deg;
+  }
+  3.57% {
+    rotate: -3.52deg;
+  }
+  7.14% {
+    rotate: -3.9deg;
+  }
+  10.71% {
+    rotate: -4.31deg;
+  }
+  14.29% {
+    rotate: -4.75deg;
+  }
+  17.86% {
+    rotate: -5.25deg;
+  }
+  21.43% {
+    rotate: -5.78deg;
+  }
+  25% {
+    rotate: -6.33deg;
+  }
+  28.57% {
+    rotate: -6.86deg;
+  }
+  32.14% {
+    rotate: -7.35deg;
+  }
+  35.71% {
+    rotate: -7.73deg;
+  }
+  39.29% {
+    rotate: -7.96deg;
+  }
+  42.86% {
+    rotate: -7.99deg;
+  }
+  46.43% {
+    rotate: -7.79deg;
+  }
+  50% {
+    rotate: -7.35deg;
+  }
+  53.57% {
+    rotate: -6.69deg;
+  }
+  57.14% {
+    rotate: -5.85deg;
+  }
+  60.71% {
+    rotate: -4.87deg;
+  }
+  64.29% {
+    rotate: -3.83deg;
+  }
+  67.86% {
+    rotate: -2.77deg;
+  }
+  71.43% {
+    rotate: -1.75deg;
+  }
+  75% {
+    rotate: -0.81deg;
+  }
+  78.57% {
+    rotate: 0.03deg;
+  }
+  82.14% {
+    rotate: 0.76deg;
+  }
+  85.71% {
+    rotate: 1.39deg;
+  }
+  89.29% {
+    rotate: 1.92deg;
+  }
+  92.86% {
+    rotate: 2.38deg;
+  }
+  96.43% {
+    rotate: 2.78deg;
+  }
+  100% {
+    rotate: 3.15deg;
+  }
+}
+@keyframes ride-flag0--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -233.9px -127px;
+  }
+  1.39% {
+    rotate: 28.5deg;
+    translate: -224.9px -122.1px;
+  }
+  2.78% {
+    rotate: 28.5deg;
+    translate: -215.6px -117.1px;
+  }
+  4.17% {
+    rotate: 28.5deg;
+    translate: -206.1px -111.9px;
+  }
+  5.56% {
+    rotate: 28.5deg;
+    translate: -196.3px -106.6px;
+  }
+  6.94% {
+    rotate: 28.5deg;
+    translate: -186.2px -101.1px;
+  }
+  8.33% {
+    rotate: 28.5deg;
+    translate: -175.7px -95.4px;
+  }
+  9.72% {
+    rotate: 28.5deg;
+    translate: -164.7px -89.4px;
+  }
+  11.11% {
+    rotate: 28.5deg;
+    translate: -153.3px -83.3px;
+  }
+  12.5% {
+    rotate: 28.5deg;
+    translate: -141.4px -76.8px;
+  }
+  13.89% {
+    rotate: 28.499deg;
+    translate: -128.9px -70px;
+  }
+  15.28% {
+    rotate: 28.499deg;
+    translate: -115.7px -62.8px;
+  }
+  16.67% {
+    rotate: 28.497deg;
+    translate: -101.9px -55.3px;
+  }
+  18.06% {
+    rotate: 28.492deg;
+    translate: -87.6px -47.5px;
+  }
+  19.44% {
+    rotate: 28.479deg;
+    translate: -72.8px -39.5px;
+  }
+  20.83% {
+    rotate: 28.448deg;
+    translate: -57.8px -31.3px;
+  }
+  22.22% {
+    rotate: 28.369deg;
+    translate: -43px -23.2px;
+  }
+  23.61% {
+    rotate: 28.177deg;
+    translate: -29px -15.5px;
+  }
+  25% {
+    rotate: 27.738deg;
+    translate: -16.6px -8.8px;
+  }
+  26.39% {
+    rotate: 26.834deg;
+    translate: -7.1px -3.6px;
+  }
+  27.78% {
+    rotate: 25.245deg;
+    translate: -1.7px -0.8px;
+  }
+  29.17% {
+    rotate: 23.014deg;
+    translate: 0px 0px;
+  }
+  30.56% {
+    rotate: 20.601deg;
+    translate: 0px 0px;
+  }
+  31.94% {
+    rotate: 18.29deg;
+    translate: 0px 0px;
+  }
+  33.33% {
+    rotate: 16.079deg;
+    translate: 0px 0px;
+  }
+  34.72% {
+    rotate: 13.958deg;
+    translate: 0px 0px;
+  }
+  36.11% {
+    rotate: 11.915deg;
+    translate: 0px 0px;
+  }
+  37.5% {
+    rotate: 9.943deg;
+    translate: 0px 0px;
+  }
+  38.89% {
+    rotate: 8.031deg;
+    translate: 0px 0px;
+  }
+  40.28% {
+    rotate: 6.171deg;
+    translate: 0px 0px;
+  }
+  41.67% {
+    rotate: 4.352deg;
+    translate: 0px 0px;
+  }
+  43.06% {
+    rotate: 2.566deg;
+    translate: 0px 0px;
+  }
+  44.44% {
+    rotate: 0.803deg;
+    translate: 0px 0px;
+  }
+  45.83% {
+    rotate: -0.948deg;
+    translate: 0px 0px;
+  }
+  47.22% {
+    rotate: -2.696deg;
+    translate: 0px 0px;
+  }
+  48.61% {
+    rotate: -4.448deg;
+    translate: 0px 0px;
+  }
+  50% {
+    rotate: -6.215deg;
+    translate: 0px 0px;
+  }
+  51.39% {
+    rotate: -8.001deg;
+    translate: 0px 0px;
+  }
+  52.78% {
+    rotate: -9.812deg;
+    translate: 0px 0px;
+  }
+  54.17% {
+    rotate: -11.651deg;
+    translate: 0px 0px;
+  }
+  55.56% {
+    rotate: -13.519deg;
+    translate: 0px 0px;
+  }
+  56.94% {
+    rotate: -15.416deg;
+    translate: 0px 0px;
+  }
+  58.33% {
+    rotate: -17.34deg;
+    translate: 0px 0px;
+  }
+  59.72% {
+    rotate: -19.288deg;
+    translate: 0px 0px;
+  }
+  61.11% {
+    rotate: -21.255deg;
+    translate: 0px 0px;
+  }
+  62.5% {
+    rotate: -23.223deg;
+    translate: 0.1px 0px;
+  }
+  63.89% {
+    rotate: -24.99deg;
+    translate: 1.3px -0.6px;
+  }
+  65.28% {
+    rotate: -26.336deg;
+    translate: 4.6px -2.3px;
+  }
+  66.67% {
+    rotate: -27.237deg;
+    translate: 10.2px -5.3px;
+  }
+  68.06% {
+    rotate: -27.788deg;
+    translate: 17.6px -9.3px;
+  }
+  69.44% {
+    rotate: -28.107deg;
+    translate: 26.1px -13.9px;
+  }
+  70.83% {
+    rotate: -28.286deg;
+    translate: 35.3px -19px;
+  }
+  72.22% {
+    rotate: -28.383deg;
+    translate: 44.8px -24.2px;
+  }
+  73.61% {
+    rotate: -28.437deg;
+    translate: 54.7px -29.6px;
+  }
+  75% {
+    rotate: -28.466deg;
+    translate: 64.7px -35.1px;
+  }
+  76.39% {
+    rotate: -28.482deg;
+    translate: 74.7px -40.5px;
+  }
+  77.78% {
+    rotate: -28.49deg;
+    translate: 84.7px -46px;
+  }
+  79.17% {
+    rotate: -28.495deg;
+    translate: 94.8px -51.4px;
+  }
+  80.56% {
+    rotate: -28.497deg;
+    translate: 104.8px -56.9px;
+  }
+  81.94% {
+    rotate: -28.498deg;
+    translate: 114.7px -62.3px;
+  }
+  83.33% {
+    rotate: -28.499deg;
+    translate: 124.5px -67.6px;
+  }
+  84.72% {
+    rotate: -28.5deg;
+    translate: 134.2px -72.9px;
+  }
+  86.11% {
+    rotate: -28.5deg;
+    translate: 143.8px -78.1px;
+  }
+  87.5% {
+    rotate: -28.5deg;
+    translate: 153.3px -83.2px;
+  }
+  88.89% {
+    rotate: -28.5deg;
+    translate: 162.6px -88.3px;
+  }
+  90.28% {
+    rotate: -28.5deg;
+    translate: 171.8px -93.3px;
+  }
+  91.67% {
+    rotate: -28.5deg;
+    translate: 180.8px -98.2px;
+  }
+  93.06% {
+    rotate: -28.5deg;
+    translate: 189.7px -103px;
+  }
+  94.44% {
+    rotate: -28.5deg;
+    translate: 198.6px -107.8px;
+  }
+  95.83% {
+    rotate: -28.5deg;
+    translate: 207.4px -112.6px;
+  }
+  97.22% {
+    rotate: -28.5deg;
+    translate: 216.2px -117.4px;
+  }
+  98.61% {
+    rotate: -28.5deg;
+    translate: 225px -122.2px;
+  }
+  100% {
+    rotate: -28.5deg;
+    translate: 233.9px -127px;
+  }
+}
+@keyframes come-flag0--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -326.1px -177px;
+  }
+  1.79% {
+    rotate: 28.5deg;
+    translate: -323.6px -175.7px;
+  }
+  3.57% {
+    rotate: 28.5deg;
+    translate: -321.1px -174.3px;
+  }
+  5.36% {
+    rotate: 28.5deg;
+    translate: -318.5px -172.9px;
+  }
+  7.14% {
+    rotate: 28.5deg;
+    translate: -315.8px -171.5px;
+  }
+  8.93% {
+    rotate: 28.5deg;
+    translate: -312.9px -169.9px;
+  }
+  10.71% {
+    rotate: 28.5deg;
+    translate: -309.9px -168.3px;
+  }
+  12.5% {
+    rotate: 28.5deg;
+    translate: -306.6px -166.5px;
+  }
+  14.29% {
+    rotate: 28.5deg;
+    translate: -303.1px -164.6px;
+  }
+  16.07% {
+    rotate: 28.5deg;
+    translate: -299.4px -162.5px;
+  }
+  17.86% {
+    rotate: 28.5deg;
+    translate: -295.3px -160.3px;
+  }
+  19.64% {
+    rotate: 28.5deg;
+    translate: -290.9px -157.9px;
+  }
+  21.43% {
+    rotate: 28.5deg;
+    translate: -286.2px -155.4px;
+  }
+  23.21% {
+    rotate: 28.5deg;
+    translate: -281.1px -152.6px;
+  }
+  25% {
+    rotate: 28.5deg;
+    translate: -275.7px -149.7px;
+  }
+  26.79% {
+    rotate: 28.5deg;
+    translate: -270px -146.6px;
+  }
+  28.57% {
+    rotate: 28.5deg;
+    translate: -263.9px -143.3px;
+  }
+  30.36% {
+    rotate: 28.5deg;
+    translate: -257.5px -139.8px;
+  }
+  32.14% {
+    rotate: 28.5deg;
+    translate: -250.7px -136.1px;
+  }
+  33.93% {
+    rotate: 28.5deg;
+    translate: -243.7px -132.3px;
+  }
+  35.71% {
+    rotate: 28.5deg;
+    translate: -236.3px -128.3px;
+  }
+  37.5% {
+    rotate: 28.5deg;
+    translate: -228.7px -124.2px;
+  }
+  39.29% {
+    rotate: 28.5deg;
+    translate: -220.8px -119.9px;
+  }
+  41.07% {
+    rotate: 28.5deg;
+    translate: -212.7px -115.5px;
+  }
+  42.86% {
+    rotate: 28.5deg;
+    translate: -204.4px -111px;
+  }
+  44.64% {
+    rotate: 28.5deg;
+    translate: -196px -106.4px;
+  }
+  46.43% {
+    rotate: 28.5deg;
+    translate: -187.4px -101.8px;
+  }
+  48.21% {
+    rotate: 28.5deg;
+    translate: -178.8px -97.1px;
+  }
+  50% {
+    rotate: 28.5deg;
+    translate: -170.1px -92.4px;
+  }
+  51.79% {
+    rotate: 28.5deg;
+    translate: -161.5px -87.7px;
+  }
+  53.57% {
+    rotate: 28.5deg;
+    translate: -152.8px -83px;
+  }
+  55.36% {
+    rotate: 28.5deg;
+    translate: -144.3px -78.3px;
+  }
+  57.14% {
+    rotate: 28.5deg;
+    translate: -135.8px -73.8px;
+  }
+  58.93% {
+    rotate: 28.499deg;
+    translate: -127.6px -69.3px;
+  }
+  60.71% {
+    rotate: 28.499deg;
+    translate: -119.5px -64.9px;
+  }
+  62.5% {
+    rotate: 28.498deg;
+    translate: -111.6px -60.6px;
+  }
+  64.29% {
+    rotate: 28.497deg;
+    translate: -104px -56.4px;
+  }
+  66.07% {
+    rotate: 28.495deg;
+    translate: -96.6px -52.4px;
+  }
+  67.86% {
+    rotate: 28.493deg;
+    translate: -89.5px -48.6px;
+  }
+  69.64% {
+    rotate: 28.489deg;
+    translate: -82.8px -44.9px;
+  }
+  71.43% {
+    rotate: 28.483deg;
+    translate: -76.4px -41.5px;
+  }
+  73.21% {
+    rotate: 28.476deg;
+    translate: -70.4px -38.2px;
+  }
+  75% {
+    rotate: 28.466deg;
+    translate: -64.7px -35.1px;
+  }
+  76.79% {
+    rotate: 28.453deg;
+    translate: -59.4px -32.2px;
+  }
+  78.57% {
+    rotate: 28.436deg;
+    translate: -54.4px -29.5px;
+  }
+  80.36% {
+    rotate: 28.414deg;
+    translate: -49.8px -26.9px;
+  }
+  82.14% {
+    rotate: 28.388deg;
+    translate: -45.6px -24.6px;
+  }
+  83.93% {
+    rotate: 28.357deg;
+    translate: -41.6px -22.5px;
+  }
+  85.71% {
+    rotate: 28.321deg;
+    translate: -38.1px -20.5px;
+  }
+  87.5% {
+    rotate: 28.278deg;
+    translate: -34.8px -18.7px;
+  }
+  89.29% {
+    rotate: 28.231deg;
+    translate: -31.8px -17.1px;
+  }
+  91.07% {
+    rotate: 28.177deg;
+    translate: -29px -15.5px;
+  }
+  92.86% {
+    rotate: 28.117deg;
+    translate: -26.5px -14.1px;
+  }
+  94.64% {
+    rotate: 28.05deg;
+    translate: -24.1px -12.8px;
+  }
+  96.43% {
+    rotate: 27.976deg;
+    translate: -21.9px -11.6px;
+  }
+  98.21% {
+    rotate: 27.893deg;
+    translate: -19.8px -10.5px;
+  }
+  100% {
+    rotate: 27.8deg;
+    translate: -17.8px -9.4px;
+  }
+}
+@keyframes ride-flag1--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -233.8px -127px;
+  }
+  1.39% {
+    rotate: 28.5deg;
+    translate: -219px -118.9px;
+  }
+  2.78% {
+    rotate: 28.5deg;
+    translate: -203.8px -110.7px;
+  }
+  4.17% {
+    rotate: 28.5deg;
+    translate: -188.6px -102.4px;
+  }
+  5.56% {
+    rotate: 28.5deg;
+    translate: -173.6px -94.2px;
+  }
+  6.94% {
+    rotate: 28.5deg;
+    translate: -159px -86.3px;
+  }
+  8.33% {
+    rotate: 28.5deg;
+    translate: -144.9px -78.7px;
+  }
+  9.72% {
+    rotate: 28.499deg;
+    translate: -131.5px -71.4px;
+  }
+  11.11% {
+    rotate: 28.499deg;
+    translate: -118.7px -64.5px;
+  }
+  12.5% {
+    rotate: 28.497deg;
+    translate: -106.6px -57.9px;
+  }
+  13.89% {
+    rotate: 28.495deg;
+    translate: -95px -51.5px;
+  }
+  15.28% {
+    rotate: 28.49deg;
+    translate: -83.9px -45.5px;
+  }
+  16.67% {
+    rotate: 28.48deg;
+    translate: -73.2px -39.7px;
+  }
+  18.06% {
+    rotate: 28.462deg;
+    translate: -63.1px -34.2px;
+  }
+  19.44% {
+    rotate: 28.431deg;
+    translate: -53.3px -28.9px;
+  }
+  20.83% {
+    rotate: 28.377deg;
+    translate: -44px -23.8px;
+  }
+  22.22% {
+    rotate: 28.283deg;
+    translate: -35.1px -18.9px;
+  }
+  23.61% {
+    rotate: 28.125deg;
+    translate: -26.8px -14.3px;
+  }
+  25% {
+    rotate: 27.864deg;
+    translate: -19.1px -10.1px;
+  }
+  26.39% {
+    rotate: 27.443deg;
+    translate: -12.4px -6.4px;
+  }
+  27.78% {
+    rotate: 26.789deg;
+    translate: -6.9px -3.5px;
+  }
+  29.17% {
+    rotate: 25.821deg;
+    translate: -2.9px -1.4px;
+  }
+  30.56% {
+    rotate: 24.496deg;
+    translate: -0.7px -0.3px;
+  }
+  31.94% {
+    rotate: 22.859deg;
+    translate: 0px 0px;
+  }
+  33.33% {
+    rotate: 21.078deg;
+    translate: 0px 0px;
+  }
+  34.72% {
+    rotate: 19.267deg;
+    translate: 0px 0px;
+  }
+  36.11% {
+    rotate: 17.428deg;
+    translate: 0px 0px;
+  }
+  37.5% {
+    rotate: 15.56deg;
+    translate: 0px 0px;
+  }
+  38.89% {
+    rotate: 13.662deg;
+    translate: 0px 0px;
+  }
+  40.28% {
+    rotate: 11.738deg;
+    translate: 0px 0px;
+  }
+  41.67% {
+    rotate: 9.791deg;
+    translate: 0px 0px;
+  }
+  43.06% {
+    rotate: 7.824deg;
+    translate: 0px 0px;
+  }
+  44.44% {
+    rotate: 5.841deg;
+    translate: 0px 0px;
+  }
+  45.83% {
+    rotate: 3.846deg;
+    translate: 0px 0px;
+  }
+  47.22% {
+    rotate: 1.843deg;
+    translate: 0px 0px;
+  }
+  48.61% {
+    rotate: -0.166deg;
+    translate: 0px 0px;
+  }
+  50% {
+    rotate: -2.179deg;
+    translate: 0px 0px;
+  }
+  51.39% {
+    rotate: -4.194deg;
+    translate: 0px 0px;
+  }
+  52.78% {
+    rotate: -6.211deg;
+    translate: 0px 0px;
+  }
+  54.17% {
+    rotate: -8.206deg;
+    translate: 0px 0px;
+  }
+  55.56% {
+    rotate: -10.222deg;
+    translate: 0px 0px;
+  }
+  56.94% {
+    rotate: -12.237deg;
+    translate: 0px 0px;
+  }
+  58.33% {
+    rotate: -14.247deg;
+    translate: 0px 0px;
+  }
+  59.72% {
+    rotate: -16.253deg;
+    translate: 0px 0px;
+  }
+  61.11% {
+    rotate: -18.251deg;
+    translate: 0px 0px;
+  }
+  62.5% {
+    rotate: -20.24deg;
+    translate: 0px 0px;
+  }
+  63.89% {
+    rotate: -22.213deg;
+    translate: 0px 0px;
+  }
+  65.28% {
+    rotate: -24.093deg;
+    translate: 0.4px -0.2px;
+  }
+  66.67% {
+    rotate: -25.633deg;
+    translate: 2.4px -1.2px;
+  }
+  68.06% {
+    rotate: -26.734deg;
+    translate: 6.5px -3.3px;
+  }
+  69.44% {
+    rotate: -27.447deg;
+    translate: 12.4px -6.5px;
+  }
+  70.83% {
+    rotate: -27.882deg;
+    translate: 19.5px -10.3px;
+  }
+  72.22% {
+    rotate: -28.14deg;
+    translate: 27.4px -14.7px;
+  }
+  73.61% {
+    rotate: -28.29deg;
+    translate: 35.6px -19.2px;
+  }
+  75% {
+    rotate: -28.378deg;
+    translate: 44.1px -23.8px;
+  }
+  76.39% {
+    rotate: -28.429deg;
+    translate: 52.7px -28.5px;
+  }
+  77.78% {
+    rotate: -28.458deg;
+    translate: 61.3px -33.2px;
+  }
+  79.17% {
+    rotate: -28.476deg;
+    translate: 70px -38px;
+  }
+  80.56% {
+    rotate: -28.486deg;
+    translate: 78.8px -42.8px;
+  }
+  81.94% {
+    rotate: -28.492deg;
+    translate: 87.7px -47.6px;
+  }
+  83.33% {
+    rotate: -28.495deg;
+    translate: 96.8px -52.5px;
+  }
+  84.72% {
+    rotate: -28.497deg;
+    translate: 106px -57.6px;
+  }
+  86.11% {
+    rotate: -28.498deg;
+    translate: 115.5px -62.7px;
+  }
+  87.5% {
+    rotate: -28.499deg;
+    translate: 125.3px -68px;
+  }
+  88.89% {
+    rotate: -28.5deg;
+    translate: 135.4px -73.5px;
+  }
+  90.28% {
+    rotate: -28.5deg;
+    translate: 145.9px -79.2px;
+  }
+  91.67% {
+    rotate: -28.5deg;
+    translate: 156.9px -85.2px;
+  }
+  93.06% {
+    rotate: -28.5deg;
+    translate: 168.3px -91.4px;
+  }
+  94.44% {
+    rotate: -28.5deg;
+    translate: 180.2px -97.8px;
+  }
+  95.83% {
+    rotate: -28.5deg;
+    translate: 192.7px -104.6px;
+  }
+  97.22% {
+    rotate: -28.5deg;
+    translate: 205.9px -111.8px;
+  }
+  98.61% {
+    rotate: -28.5deg;
+    translate: 219.7px -119.3px;
+  }
+  100% {
+    rotate: -28.5deg;
+    translate: 234.1px -127.1px;
+  }
+}
+@keyframes come-flag1--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -472.4px -256.5px;
+  }
+  3.57% {
+    rotate: 28.5deg;
+    translate: -467.4px -253.8px;
+  }
+  7.14% {
+    rotate: 28.5deg;
+    translate: -462.1px -250.9px;
+  }
+  10.71% {
+    rotate: 28.5deg;
+    translate: -456.2px -247.7px;
+  }
+  14.29% {
+    rotate: 28.5deg;
+    translate: -449.5px -244px;
+  }
+  17.86% {
+    rotate: 28.5deg;
+    translate: -441.6px -239.8px;
+  }
+  21.43% {
+    rotate: 28.5deg;
+    translate: -432.5px -234.8px;
+  }
+  25% {
+    rotate: 28.5deg;
+    translate: -422.1px -229.2px;
+  }
+  28.57% {
+    rotate: 28.5deg;
+    translate: -410.2px -222.7px;
+  }
+  32.14% {
+    rotate: 28.5deg;
+    translate: -397.1px -215.6px;
+  }
+  35.71% {
+    rotate: 28.5deg;
+    translate: -382.6px -207.7px;
+  }
+  39.29% {
+    rotate: 28.5deg;
+    translate: -367.1px -199.3px;
+  }
+  42.86% {
+    rotate: 28.5deg;
+    translate: -350.7px -190.4px;
+  }
+  46.43% {
+    rotate: 28.5deg;
+    translate: -333.7px -181.2px;
+  }
+  50% {
+    rotate: 28.5deg;
+    translate: -316.4px -171.8px;
+  }
+  53.57% {
+    rotate: 28.5deg;
+    translate: -299.1px -162.4px;
+  }
+  57.14% {
+    rotate: 28.5deg;
+    translate: -282.2px -153.2px;
+  }
+  60.71% {
+    rotate: 28.5deg;
+    translate: -265.8px -144.3px;
+  }
+  64.29% {
+    rotate: 28.5deg;
+    translate: -250.3px -135.9px;
+  }
+  67.86% {
+    rotate: 28.5deg;
+    translate: -235.8px -128px;
+  }
+  71.43% {
+    rotate: 28.5deg;
+    translate: -222.6px -120.9px;
+  }
+  75% {
+    rotate: 28.5deg;
+    translate: -210.8px -114.5px;
+  }
+  78.57% {
+    rotate: 28.5deg;
+    translate: -200.4px -108.8px;
+  }
+  82.14% {
+    rotate: 28.5deg;
+    translate: -191.3px -103.8px;
+  }
+  85.71% {
+    rotate: 28.5deg;
+    translate: -183.4px -99.6px;
+  }
+  89.29% {
+    rotate: 28.5deg;
+    translate: -176.7px -95.9px;
+  }
+  92.86% {
+    rotate: 28.5deg;
+    translate: -170.8px -92.7px;
+  }
+  96.43% {
+    rotate: 28.5deg;
+    translate: -165.5px -89.8px;
+  }
+  100% {
+    rotate: 28.5deg;
+    translate: -160.5px -87.1px;
+  }
+}
+@keyframes ride-flag2--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -233.9px -127px;
+  }
+  1.39% {
+    rotate: 28.5deg;
+    translate: -223.1px -121.2px;
+  }
+  2.78% {
+    rotate: 28.5deg;
+    translate: -212.8px -115.5px;
+  }
+  4.17% {
+    rotate: 28.5deg;
+    translate: -202.8px -110.1px;
+  }
+  5.56% {
+    rotate: 28.5deg;
+    translate: -193.1px -104.8px;
+  }
+  6.94% {
+    rotate: 28.5deg;
+    translate: -183.7px -99.7px;
+  }
+  8.33% {
+    rotate: 28.5deg;
+    translate: -174.5px -94.7px;
+  }
+  9.72% {
+    rotate: 28.5deg;
+    translate: -165.5px -89.9px;
+  }
+  11.11% {
+    rotate: 28.5deg;
+    translate: -156.6px -85px;
+  }
+  12.5% {
+    rotate: 28.5deg;
+    translate: -147.8px -80.2px;
+  }
+  13.89% {
+    rotate: 28.5deg;
+    translate: -139px -75.5px;
+  }
+  15.28% {
+    rotate: 28.499deg;
+    translate: -130.2px -70.7px;
+  }
+  16.67% {
+    rotate: 28.499deg;
+    translate: -121.3px -65.9px;
+  }
+  18.06% {
+    rotate: 28.498deg;
+    translate: -112.4px -61px;
+  }
+  19.44% {
+    rotate: 28.497deg;
+    translate: -103.3px -56.1px;
+  }
+  20.83% {
+    rotate: 28.494deg;
+    translate: -94.1px -51.1px;
+  }
+  22.22% {
+    rotate: 28.49deg;
+    translate: -84.7px -46px;
+  }
+  23.61% {
+    rotate: 28.482deg;
+    translate: -75.3px -40.8px;
+  }
+  25% {
+    rotate: 28.468deg;
+    translate: -65.7px -35.6px;
+  }
+  26.39% {
+    rotate: 28.442deg;
+    translate: -56.1px -30.4px;
+  }
+  27.78% {
+    rotate: 28.394deg;
+    translate: -46.4px -25.1px;
+  }
+  29.17% {
+    rotate: 28.307deg;
+    translate: -36.9px -19.9px;
+  }
+  30.56% {
+    rotate: 28.148deg;
+    translate: -27.7px -14.8px;
+  }
+  31.94% {
+    rotate: 27.864deg;
+    translate: -19.1px -10.1px;
+  }
+  33.33% {
+    rotate: 27.367deg;
+    translate: -11.5px -6px;
+  }
+  34.72% {
+    rotate: 26.543deg;
+    translate: -5.5px -2.8px;
+  }
+  36.11% {
+    rotate: 25.278deg;
+    translate: -1.7px -0.8px;
+  }
+  37.5% {
+    rotate: 23.561deg;
+    translate: -0.2px -0.1px;
+  }
+  38.89% {
+    rotate: 21.596deg;
+    translate: 0px 0px;
+  }
+  40.28% {
+    rotate: 19.58deg;
+    translate: 0px 0px;
+  }
+  41.67% {
+    rotate: 17.565deg;
+    translate: 0px 0px;
+  }
+  43.06% {
+    rotate: 15.553deg;
+    translate: 0px 0px;
+  }
+  44.44% {
+    rotate: 13.546deg;
+    translate: 0px 0px;
+  }
+  45.83% {
+    rotate: 11.546deg;
+    translate: 0px 0px;
+  }
+  47.22% {
+    rotate: 9.555deg;
+    translate: 0px 0px;
+  }
+  48.61% {
+    rotate: 7.578deg;
+    translate: 0px 0px;
+  }
+  50% {
+    rotate: 5.617deg;
+    translate: 0px 0px;
+  }
+  51.39% {
+    rotate: 3.678deg;
+    translate: 0px 0px;
+  }
+  52.78% {
+    rotate: 1.763deg;
+    translate: 0px 0px;
+  }
+  54.17% {
+    rotate: -0.124deg;
+    translate: 0px 0px;
+  }
+  55.56% {
+    rotate: -1.982deg;
+    translate: 0px 0px;
+  }
+  56.94% {
+    rotate: -3.81deg;
+    translate: 0px 0px;
+  }
+  58.33% {
+    rotate: -5.612deg;
+    translate: 0px 0px;
+  }
+  59.72% {
+    rotate: -7.39deg;
+    translate: 0px 0px;
+  }
+  61.11% {
+    rotate: -9.15deg;
+    translate: 0px 0px;
+  }
+  62.5% {
+    rotate: -10.9deg;
+    translate: 0px 0px;
+  }
+  63.89% {
+    rotate: -12.648deg;
+    translate: 0px 0px;
+  }
+  65.28% {
+    rotate: -14.402deg;
+    translate: 0px 0px;
+  }
+  66.67% {
+    rotate: -16.173deg;
+    translate: 0px 0px;
+  }
+  68.06% {
+    rotate: -17.969deg;
+    translate: 0px 0px;
+  }
+  69.44% {
+    rotate: -19.802deg;
+    translate: 0px 0px;
+  }
+  70.83% {
+    rotate: -21.68deg;
+    translate: 0px 0px;
+  }
+  72.22% {
+    rotate: -23.58deg;
+    translate: 0.2px -0.1px;
+  }
+  73.61% {
+    rotate: -25.279deg;
+    translate: 1.7px -0.8px;
+  }
+  75% {
+    rotate: -26.571deg;
+    translate: 5.7px -2.8px;
+  }
+  76.39% {
+    rotate: -27.428deg;
+    translate: 12.2px -6.3px;
+  }
+  77.78% {
+    rotate: -27.94deg;
+    translate: 20.9px -11.1px;
+  }
+  79.17% {
+    rotate: -28.222deg;
+    translate: 31.3px -16.8px;
+  }
+  80.56% {
+    rotate: -28.368deg;
+    translate: 42.9px -23.2px;
+  }
+  81.94% {
+    rotate: -28.44deg;
+    translate: 55.6px -30.1px;
+  }
+  83.33% {
+    rotate: -28.474deg;
+    translate: 69px -37.4px;
+  }
+  84.72% {
+    rotate: -28.489deg;
+    translate: 83.2px -45.1px;
+  }
+  86.11% {
+    rotate: -28.496deg;
+    translate: 97.9px -53.2px;
+  }
+  87.5% {
+    rotate: -28.498deg;
+    translate: 113px -61.4px;
+  }
+  88.89% {
+    rotate: -28.499deg;
+    translate: 128.2px -69.6px;
+  }
+  90.28% {
+    rotate: -28.5deg;
+    translate: 143.3px -77.8px;
+  }
+  91.67% {
+    rotate: -28.5deg;
+    translate: 158px -85.8px;
+  }
+  93.06% {
+    rotate: -28.5deg;
+    translate: 172.2px -93.5px;
+  }
+  94.44% {
+    rotate: -28.5deg;
+    translate: 185.7px -100.9px;
+  }
+  95.83% {
+    rotate: -28.5deg;
+    translate: 198.7px -107.9px;
+  }
+  97.22% {
+    rotate: -28.5deg;
+    translate: 211px -114.6px;
+  }
+  98.61% {
+    rotate: -28.5deg;
+    translate: 222.7px -120.9px;
+  }
+  100% {
+    rotate: -28.5deg;
+    translate: 234px -127px;
+  }
+}
+@keyframes come-flag2--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -620px -336.7px;
+  }
+  3.57% {
+    rotate: 28.5deg;
+    translate: -615.1px -333.9px;
+  }
+  7.14% {
+    rotate: 28.5deg;
+    translate: -609.8px -331.1px;
+  }
+  10.71% {
+    rotate: 28.5deg;
+    translate: -603.9px -327.9px;
+  }
+  14.29% {
+    rotate: 28.5deg;
+    translate: -597.1px -324.2px;
+  }
+  17.86% {
+    rotate: 28.5deg;
+    translate: -589.3px -319.9px;
+  }
+  21.43% {
+    rotate: 28.5deg;
+    translate: -580.2px -315px;
+  }
+  25% {
+    rotate: 28.5deg;
+    translate: -569.7px -309.3px;
+  }
+  28.57% {
+    rotate: 28.5deg;
+    translate: -557.9px -302.9px;
+  }
+  32.14% {
+    rotate: 28.5deg;
+    translate: -544.7px -295.7px;
+  }
+  35.71% {
+    rotate: 28.5deg;
+    translate: -530.3px -287.9px;
+  }
+  39.29% {
+    rotate: 28.5deg;
+    translate: -514.7px -279.5px;
+  }
+  42.86% {
+    rotate: 28.5deg;
+    translate: -498.4px -270.6px;
+  }
+  46.43% {
+    rotate: 28.5deg;
+    translate: -481.4px -261.4px;
+  }
+  50% {
+    rotate: 28.5deg;
+    translate: -464.1px -252px;
+  }
+  53.57% {
+    rotate: 28.5deg;
+    translate: -446.8px -242.6px;
+  }
+  57.14% {
+    rotate: 28.5deg;
+    translate: -429.8px -233.4px;
+  }
+  60.71% {
+    rotate: 28.5deg;
+    translate: -413.4px -224.5px;
+  }
+  64.29% {
+    rotate: 28.5deg;
+    translate: -397.9px -216px;
+  }
+  67.86% {
+    rotate: 28.5deg;
+    translate: -383.5px -208.2px;
+  }
+  71.43% {
+    rotate: 28.5deg;
+    translate: -370.3px -201px;
+  }
+  75% {
+    rotate: 28.5deg;
+    translate: -358.4px -194.6px;
+  }
+  78.57% {
+    rotate: 28.5deg;
+    translate: -348px -188.9px;
+  }
+  82.14% {
+    rotate: 28.5deg;
+    translate: -338.9px -184px;
+  }
+  85.71% {
+    rotate: 28.5deg;
+    translate: -331.1px -179.8px;
+  }
+  89.29% {
+    rotate: 28.5deg;
+    translate: -324.3px -176.1px;
+  }
+  92.86% {
+    rotate: 28.5deg;
+    translate: -318.4px -172.9px;
+  }
+  96.43% {
+    rotate: 28.5deg;
+    translate: -313.1px -170px;
+  }
+  100% {
+    rotate: 28.5deg;
+    translate: -308.1px -167.3px;
+  }
+}
+@keyframes ride-rope--carousel4-phone {
+  0% {
+    rotate: 46.5deg;
+    scale: 0.795;
+  }
+  1.39% {
+    rotate: 44.16deg;
+    scale: 0.809;
+  }
+  2.78% {
+    rotate: 41.95deg;
+    scale: 0.826;
+  }
+  4.17% {
+    rotate: 39.89deg;
+    scale: 0.846;
+  }
+  5.56% {
+    rotate: 38.07deg;
+    scale: 0.869;
+  }
+  6.94% {
+    rotate: 36.53deg;
+    scale: 0.896;
+  }
+  8.33% {
+    rotate: 35.27deg;
+    scale: 0.926;
+  }
+  9.72% {
+    rotate: 34.14deg;
+    scale: 0.957;
+  }
+  11.11% {
+    rotate: 32.89deg;
+    scale: 0.986;
+  }
+  12.5% {
+    rotate: 31.42deg;
+    scale: 1.011;
+  }
+  13.89% {
+    rotate: 29.73deg;
+    scale: 1.032;
+  }
+  15.28% {
+    rotate: 27.78deg;
+    scale: 1.049;
+  }
+  16.67% {
+    rotate: 25.52deg;
+    scale: 1.061;
+  }
+  18.06% {
+    rotate: 22.93deg;
+    scale: 1.067;
+  }
+  19.44% {
+    rotate: 19.99deg;
+    scale: 1.067;
+  }
+  20.83% {
+    rotate: 16.67deg;
+    scale: 1.061;
+  }
+  22.22% {
+    rotate: 13.04deg;
+    scale: 1.05;
+  }
+  23.61% {
+    rotate: 9.22deg;
+    scale: 1.036;
+  }
+  25% {
+    rotate: 5.51deg;
+    scale: 1.021;
+  }
+  26.39% {
+    rotate: 2.43deg;
+    scale: 1.009;
+  }
+  27.78% {
+    rotate: 0.56deg;
+    scale: 1.002;
+  }
+  29.17% {
+    rotate: 0.01deg;
+    scale: 1;
+  }
+  30.56% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  31.94% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  33.33% {
+    rotate: -0.01deg;
+    scale: 1;
+  }
+  34.72% {
+    rotate: -0.2deg;
+    scale: 0.997;
+  }
+  36.11% {
+    rotate: -0.71deg;
+    scale: 0.99;
+  }
+  37.5% {
+    rotate: -1.52deg;
+    scale: 0.981;
+  }
+  38.89% {
+    rotate: -2.5deg;
+    scale: 0.971;
+  }
+  40.28% {
+    rotate: -3.53deg;
+    scale: 0.964;
+  }
+  41.67% {
+    rotate: -4.53deg;
+    scale: 0.96;
+  }
+  43.06% {
+    rotate: -5.43deg;
+    scale: 0.96;
+  }
+  44.44% {
+    rotate: -6.19deg;
+    scale: 0.964;
+  }
+  45.83% {
+    rotate: -6.8deg;
+    scale: 0.971;
+  }
+  47.22% {
+    rotate: -7.22deg;
+    scale: 0.98;
+  }
+  48.61% {
+    rotate: -7.46deg;
+    scale: 0.993;
+  }
+  50% {
+    rotate: -7.5deg;
+    scale: 1.009;
+  }
+  51.39% {
+    rotate: -7.33deg;
+    scale: 1.028;
+  }
+  52.78% {
+    rotate: -6.96deg;
+    scale: 1.05;
+  }
+  54.17% {
+    rotate: -6.37deg;
+    scale: 1.074;
+  }
+  55.56% {
+    rotate: -5.57deg;
+    scale: 1.101;
+  }
+  56.94% {
+    rotate: -4.56deg;
+    scale: 1.131;
+  }
+  58.33% {
+    rotate: -3.34deg;
+    scale: 1.164;
+  }
+  59.72% {
+    rotate: -1.92deg;
+    scale: 1.199;
+  }
+  61.11% {
+    rotate: -0.33deg;
+    scale: 1.238;
+  }
+  62.5% {
+    rotate: 1.41deg;
+    scale: 1.279;
+  }
+  63.89% {
+    rotate: 2.96deg;
+    scale: 1.321;
+  }
+  65.28% {
+    rotate: 3.98deg;
+    scale: 1.363;
+  }
+  66.67% {
+    rotate: 4.42deg;
+    scale: 1.404;
+  }
+  68.06% {
+    rotate: 4.4deg;
+    scale: 1.442;
+  }
+  69.44% {
+    rotate: 4.08deg;
+    scale: 1.48;
+  }
+  70.83% {
+    rotate: 3.59deg;
+    scale: 1.517;
+  }
+  72.22% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  73.61% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  75% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  76.39% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  77.78% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  79.17% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  80.56% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  81.94% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  83.33% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  84.72% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  86.11% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  87.5% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  88.89% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  90.28% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  91.67% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  93.06% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  94.44% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  95.83% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  97.22% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  98.61% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  100% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+}
+@keyframes come-rope--carousel4-phone {
+  0% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  1.79% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  3.57% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  5.36% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  7.14% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  8.93% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  10.71% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  12.5% {
+    rotate: 67.89deg;
+    scale: 0.754;
+  }
+  14.29% {
+    rotate: 66.83deg;
+    scale: 0.754;
+  }
+  16.07% {
+    rotate: 65.68deg;
+    scale: 0.753;
+  }
+  17.86% {
+    rotate: 64.43deg;
+    scale: 0.753;
+  }
+  19.64% {
+    rotate: 63.1deg;
+    scale: 0.753;
+  }
+  21.43% {
+    rotate: 61.66deg;
+    scale: 0.754;
+  }
+  23.21% {
+    rotate: 60.13deg;
+    scale: 0.755;
+  }
+  25% {
+    rotate: 58.49deg;
+    scale: 0.757;
+  }
+  26.79% {
+    rotate: 56.77deg;
+    scale: 0.76;
+  }
+  28.57% {
+    rotate: 54.96deg;
+    scale: 0.764;
+  }
+  30.36% {
+    rotate: 53.07deg;
+    scale: 0.769;
+  }
+  32.14% {
+    rotate: 51.13deg;
+    scale: 0.775;
+  }
+  33.93% {
+    rotate: 49.14deg;
+    scale: 0.783;
+  }
+  35.71% {
+    rotate: 47.13deg;
+    scale: 0.792;
+  }
+  37.5% {
+    rotate: 45.12deg;
+    scale: 0.803;
+  }
+  39.29% {
+    rotate: 43.16deg;
+    scale: 0.816;
+  }
+  41.07% {
+    rotate: 41.29deg;
+    scale: 0.832;
+  }
+  42.86% {
+    rotate: 39.56deg;
+    scale: 0.849;
+  }
+  44.64% {
+    rotate: 38.01deg;
+    scale: 0.87;
+  }
+  46.43% {
+    rotate: 36.69deg;
+    scale: 0.892;
+  }
+  48.21% {
+    rotate: 35.61deg;
+    scale: 0.917;
+  }
+  50% {
+    rotate: 34.69deg;
+    scale: 0.942;
+  }
+  51.79% {
+    rotate: 33.8deg;
+    scale: 0.966;
+  }
+  53.57% {
+    rotate: 32.83deg;
+    scale: 0.987;
+  }
+  55.36% {
+    rotate: 31.79deg;
+    scale: 1.005;
+  }
+  57.14% {
+    rotate: 30.69deg;
+    scale: 1.021;
+  }
+  58.93% {
+    rotate: 29.55deg;
+    scale: 1.034;
+  }
+  60.71% {
+    rotate: 28.35deg;
+    scale: 1.045;
+  }
+  62.5% {
+    rotate: 27.12deg;
+    scale: 1.053;
+  }
+  64.29% {
+    rotate: 25.86deg;
+    scale: 1.059;
+  }
+  66.07% {
+    rotate: 24.59deg;
+    scale: 1.064;
+  }
+  67.86% {
+    rotate: 23.3deg;
+    scale: 1.066;
+  }
+  69.64% {
+    rotate: 22.01deg;
+    scale: 1.067;
+  }
+  71.43% {
+    rotate: 20.73deg;
+    scale: 1.067;
+  }
+  73.21% {
+    rotate: 19.47deg;
+    scale: 1.066;
+  }
+  75% {
+    rotate: 18.23deg;
+    scale: 1.064;
+  }
+  76.79% {
+    rotate: 17.03deg;
+    scale: 1.062;
+  }
+  78.57% {
+    rotate: 15.87deg;
+    scale: 1.059;
+  }
+  80.36% {
+    rotate: 14.75deg;
+    scale: 1.055;
+  }
+  82.14% {
+    rotate: 13.69deg;
+    scale: 1.052;
+  }
+  83.93% {
+    rotate: 12.68deg;
+    scale: 1.049;
+  }
+  85.71% {
+    rotate: 11.74deg;
+    scale: 1.045;
+  }
+  87.5% {
+    rotate: 10.84deg;
+    scale: 1.042;
+  }
+  89.29% {
+    rotate: 10.01deg;
+    scale: 1.039;
+  }
+  91.07% {
+    rotate: 9.22deg;
+    scale: 1.036;
+  }
+  92.86% {
+    rotate: 8.48deg;
+    scale: 1.033;
+  }
+  94.64% {
+    rotate: 7.79deg;
+    scale: 1.03;
+  }
+  96.43% {
+    rotate: 7.12deg;
+    scale: 1.028;
+  }
+  98.21% {
+    rotate: 6.49deg;
+    scale: 1.025;
+  }
+  100% {
+    rotate: 5.87deg;
+    scale: 1.023;
+  }
+}
+@keyframes ride-cord1a--carousel4-phone {
+  0% {
+    rotate: 11.41deg;
+    scale: 1.374;
+  }
+  2.08% {
+    rotate: 11.5deg;
+    scale: 1.374;
+  }
+  4.17% {
+    rotate: 11.82deg;
+    scale: 1.373;
+  }
+  6.25% {
+    rotate: 12.75deg;
+    scale: 1.368;
+  }
+  8.33% {
+    rotate: 14.99deg;
+    scale: 1.354;
+  }
+  10.42% {
+    rotate: 19.01deg;
+    scale: 1.328;
+  }
+  12.5% {
+    rotate: 23.17deg;
+    scale: 1.302;
+  }
+  14.58% {
+    rotate: 25.33deg;
+    scale: 1.275;
+  }
+  16.67% {
+    rotate: 25.61deg;
+    scale: 1.241;
+  }
+  18.75% {
+    rotate: 24.27deg;
+    scale: 1.198;
+  }
+  20.83% {
+    rotate: 21.42deg;
+    scale: 1.149;
+  }
+  22.92% {
+    rotate: 17.19deg;
+    scale: 1.099;
+  }
+  25% {
+    rotate: 11.91deg;
+    scale: 1.054;
+  }
+  27.08% {
+    rotate: 6.38deg;
+    scale: 1.022;
+  }
+  29.17% {
+    rotate: 2.04deg;
+    scale: 1.006;
+  }
+  31.25% {
+    rotate: 0.15deg;
+    scale: 1;
+  }
+  33.33% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  35.42% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  37.5% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  39.58% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  41.67% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  43.75% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  45.83% {
+    rotate: -0.71deg;
+    scale: 1;
+  }
+  47.92% {
+    rotate: -3.88deg;
+    scale: 1.003;
+  }
+  50% {
+    rotate: -8.65deg;
+    scale: 1.022;
+  }
+  52.08% {
+    rotate: -12.96deg;
+    scale: 1.059;
+  }
+  54.17% {
+    rotate: -15.56deg;
+    scale: 1.106;
+  }
+  56.25% {
+    rotate: -16.22deg;
+    scale: 1.156;
+  }
+  58.33% {
+    rotate: -15.03deg;
+    scale: 1.201;
+  }
+  60.42% {
+    rotate: -12.17deg;
+    scale: 1.239;
+  }
+  62.5% {
+    rotate: -7.8deg;
+    scale: 1.271;
+  }
+  64.58% {
+    rotate: -2.11deg;
+    scale: 1.301;
+  }
+  66.67% {
+    rotate: 3.41deg;
+    scale: 1.331;
+  }
+  68.75% {
+    rotate: 7.13deg;
+    scale: 1.352;
+  }
+  70.83% {
+    rotate: 9.21deg;
+    scale: 1.363;
+  }
+  72.92% {
+    rotate: 10.29deg;
+    scale: 1.369;
+  }
+  75% {
+    rotate: 10.84deg;
+    scale: 1.372;
+  }
+  77.08% {
+    rotate: 11.1deg;
+    scale: 1.373;
+  }
+  79.17% {
+    rotate: 11.24deg;
+    scale: 1.374;
+  }
+  81.25% {
+    rotate: 11.3deg;
+    scale: 1.374;
+  }
+  83.33% {
+    rotate: 11.34deg;
+    scale: 1.374;
+  }
+  85.42% {
+    rotate: 11.35deg;
+    scale: 1.374;
+  }
+  87.5% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  89.58% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  91.67% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  93.75% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  95.83% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  97.92% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  100% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+}
+@keyframes come-cord1a--carousel4-phone {
+  0% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  3.57% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  7.14% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  10.71% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  14.29% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  17.86% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  21.43% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  25% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  28.57% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  32.14% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  35.71% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  39.29% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  42.86% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  46.43% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  50% {
+    rotate: 11.37deg;
+    scale: 1.374;
+  }
+  53.57% {
+    rotate: 11.37deg;
+    scale: 1.374;
+  }
+  57.14% {
+    rotate: 11.37deg;
+    scale: 1.374;
+  }
+  60.71% {
+    rotate: 11.37deg;
+    scale: 1.374;
+  }
+  64.29% {
+    rotate: 11.38deg;
+    scale: 1.374;
+  }
+  67.86% {
+    rotate: 11.4deg;
+    scale: 1.374;
+  }
+  71.43% {
+    rotate: 11.44deg;
+    scale: 1.374;
+  }
+  75% {
+    rotate: 11.51deg;
+    scale: 1.374;
+  }
+  78.57% {
+    rotate: 11.61deg;
+    scale: 1.373;
+  }
+  82.14% {
+    rotate: 11.76deg;
+    scale: 1.373;
+  }
+  85.71% {
+    rotate: 11.96deg;
+    scale: 1.372;
+  }
+  89.29% {
+    rotate: 12.19deg;
+    scale: 1.371;
+  }
+  92.86% {
+    rotate: 12.47deg;
+    scale: 1.369;
+  }
+  96.43% {
+    rotate: 12.8deg;
+    scale: 1.367;
+  }
+  100% {
+    rotate: 13.18deg;
+    scale: 1.365;
+  }
+}
+@keyframes ride-cord1b--carousel4-phone {
+  0% {
+    rotate: 12.71deg;
+    scale: 0.705;
+  }
+  2.08% {
+    rotate: 12.8deg;
+    scale: 0.705;
+  }
+  4.17% {
+    rotate: 13.12deg;
+    scale: 0.706;
+  }
+  6.25% {
+    rotate: 14.03deg;
+    scale: 0.709;
+  }
+  8.33% {
+    rotate: 16.13deg;
+    scale: 0.719;
+  }
+  10.42% {
+    rotate: 19.44deg;
+    scale: 0.747;
+  }
+  12.5% {
+    rotate: 22.04deg;
+    scale: 0.788;
+  }
+  14.58% {
+    rotate: 22.46deg;
+    scale: 0.825;
+  }
+  16.67% {
+    rotate: 21.24deg;
+    scale: 0.857;
+  }
+  18.75% {
+    rotate: 18.82deg;
+    scale: 0.884;
+  }
+  20.83% {
+    rotate: 15.54deg;
+    scale: 0.909;
+  }
+  22.92% {
+    rotate: 11.69deg;
+    scale: 0.932;
+  }
+  25% {
+    rotate: 7.62deg;
+    scale: 0.954;
+  }
+  27.08% {
+    rotate: 3.88deg;
+    scale: 0.976;
+  }
+  29.17% {
+    rotate: 1.2deg;
+    scale: 0.992;
+  }
+  31.25% {
+    rotate: 0.09deg;
+    scale: 0.999;
+  }
+  33.33% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  35.42% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  37.5% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  39.58% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  41.67% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  43.75% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  45.83% {
+    rotate: -0.3deg;
+    scale: 0.997;
+  }
+  47.92% {
+    rotate: -1.69deg;
+    scale: 0.981;
+  }
+  50% {
+    rotate: -3.9deg;
+    scale: 0.957;
+  }
+  52.08% {
+    rotate: -6.13deg;
+    scale: 0.932;
+  }
+  54.17% {
+    rotate: -7.75deg;
+    scale: 0.909;
+  }
+  56.25% {
+    rotate: -8.47deg;
+    scale: 0.885;
+  }
+  58.33% {
+    rotate: -8.11deg;
+    scale: 0.859;
+  }
+  60.42% {
+    rotate: -6.55deg;
+    scale: 0.83;
+  }
+  62.5% {
+    rotate: -3.69deg;
+    scale: 0.798;
+  }
+  64.58% {
+    rotate: 0.57deg;
+    scale: 0.764;
+  }
+  66.67% {
+    rotate: 5.18deg;
+    scale: 0.735;
+  }
+  68.75% {
+    rotate: 8.56deg;
+    scale: 0.719;
+  }
+  70.83% {
+    rotate: 10.55deg;
+    scale: 0.711;
+  }
+  72.92% {
+    rotate: 11.6deg;
+    scale: 0.708;
+  }
+  75% {
+    rotate: 12.14deg;
+    scale: 0.706;
+  }
+  77.08% {
+    rotate: 12.41deg;
+    scale: 0.705;
+  }
+  79.17% {
+    rotate: 12.54deg;
+    scale: 0.705;
+  }
+  81.25% {
+    rotate: 12.6deg;
+    scale: 0.705;
+  }
+  83.33% {
+    rotate: 12.64deg;
+    scale: 0.705;
+  }
+  85.42% {
+    rotate: 12.65deg;
+    scale: 0.705;
+  }
+  87.5% {
+    rotate: 12.66deg;
+    scale: 0.705;
+  }
+  89.58% {
+    rotate: 12.66deg;
+    scale: 0.705;
+  }
+  91.67% {
+    rotate: 12.66deg;
+    scale: 0.705;
+  }
+  93.75% {
+    rotate: 12.66deg;
+    scale: 0.705;
+  }
+  95.83% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  97.92% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  100% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+}
+@keyframes come-cord1b--carousel4-phone {
+  0% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  3.57% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  7.14% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  10.71% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  14.29% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  17.86% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  21.43% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  25% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  28.57% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  32.14% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  35.71% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  39.29% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  42.86% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  46.43% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  50% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  53.57% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  57.14% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  60.71% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  64.29% {
+    rotate: 12.68deg;
+    scale: 0.705;
+  }
+  67.86% {
+    rotate: 12.7deg;
+    scale: 0.705;
+  }
+  71.43% {
+    rotate: 12.74deg;
+    scale: 0.705;
+  }
+  75% {
+    rotate: 12.81deg;
+    scale: 0.705;
+  }
+  78.57% {
+    rotate: 12.91deg;
+    scale: 0.705;
+  }
+  82.14% {
+    rotate: 13.06deg;
+    scale: 0.706;
+  }
+  85.71% {
+    rotate: 13.25deg;
+    scale: 0.706;
+  }
+  89.29% {
+    rotate: 13.49deg;
+    scale: 0.707;
+  }
+  92.86% {
+    rotate: 13.76deg;
+    scale: 0.708;
+  }
+  96.43% {
+    rotate: 14.08deg;
+    scale: 0.709;
+  }
+  100% {
+    rotate: 14.44deg;
+    scale: 0.71;
+  }
+}
+@keyframes ride-cord2a--carousel4-phone {
+  0% {
+    rotate: 22.38deg;
+    scale: 1.373;
+  }
+  2.08% {
+    rotate: 22.43deg;
+    scale: 1.373;
+  }
+  4.17% {
+    rotate: 22.55deg;
+    scale: 1.372;
+  }
+  6.25% {
+    rotate: 22.79deg;
+    scale: 1.371;
+  }
+  8.33% {
+    rotate: 23.24deg;
+    scale: 1.369;
+  }
+  10.42% {
+    rotate: 24.03deg;
+    scale: 1.363;
+  }
+  12.5% {
+    rotate: 25.34deg;
+    scale: 1.353;
+  }
+  14.58% {
+    rotate: 27.33deg;
+    scale: 1.336;
+  }
+  16.67% {
+    rotate: 29.88deg;
+    scale: 1.313;
+  }
+  18.75% {
+    rotate: 32.14deg;
+    scale: 1.288;
+  }
+  20.83% {
+    rotate: 33.31deg;
+    scale: 1.259;
+  }
+  22.92% {
+    rotate: 33.21deg;
+    scale: 1.224;
+  }
+  25% {
+    rotate: 31.66deg;
+    scale: 1.181;
+  }
+  27.08% {
+    rotate: 28.43deg;
+    scale: 1.13;
+  }
+  29.17% {
+    rotate: 23.33deg;
+    scale: 1.078;
+  }
+  31.25% {
+    rotate: 16.46deg;
+    scale: 1.033;
+  }
+  33.33% {
+    rotate: 8.8deg;
+    scale: 1.007;
+  }
+  35.42% {
+    rotate: 2.63deg;
+    scale: 0.999;
+  }
+  37.5% {
+    rotate: 0.13deg;
+    scale: 1;
+  }
+  39.58% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  41.67% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  43.75% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  45.83% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  47.92% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  50% {
+    rotate: -0.1deg;
+    scale: 1;
+  }
+  52.08% {
+    rotate: -1.59deg;
+    scale: 1.007;
+  }
+  54.17% {
+    rotate: -4.78deg;
+    scale: 1.027;
+  }
+  56.25% {
+    rotate: -8.16deg;
+    scale: 1.063;
+  }
+  58.33% {
+    rotate: -10.5deg;
+    scale: 1.107;
+  }
+  60.42% {
+    rotate: -11.41deg;
+    scale: 1.152;
+  }
+  62.5% {
+    rotate: -10.94deg;
+    scale: 1.192;
+  }
+  64.58% {
+    rotate: -9.19deg;
+    scale: 1.226;
+  }
+  66.67% {
+    rotate: -6.2deg;
+    scale: 1.253;
+  }
+  68.75% {
+    rotate: -1.94deg;
+    scale: 1.275;
+  }
+  70.83% {
+    rotate: 3.71deg;
+    scale: 1.295;
+  }
+  72.92% {
+    rotate: 10.47deg;
+    scale: 1.319;
+  }
+  75% {
+    rotate: 16.08deg;
+    scale: 1.343;
+  }
+  77.08% {
+    rotate: 19.48deg;
+    scale: 1.36;
+  }
+  79.17% {
+    rotate: 21.17deg;
+    scale: 1.368;
+  }
+  81.25% {
+    rotate: 21.91deg;
+    scale: 1.372;
+  }
+  83.33% {
+    rotate: 22.19deg;
+    scale: 1.373;
+  }
+  85.42% {
+    rotate: 22.29deg;
+    scale: 1.373;
+  }
+  87.5% {
+    rotate: 22.32deg;
+    scale: 1.373;
+  }
+  89.58% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  91.67% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  93.75% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  95.83% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  97.92% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  100% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+}
+@keyframes come-cord2a--carousel4-phone {
+  0% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  3.57% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  7.14% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  10.71% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  14.29% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  17.86% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  21.43% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  25% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  28.57% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  32.14% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  35.71% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  39.29% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  42.86% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  46.43% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  50% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  53.57% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  57.14% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  60.71% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  64.29% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  67.86% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  71.43% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  75% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  78.57% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  82.14% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  85.71% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  89.29% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  92.86% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  96.43% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  100% {
+    rotate: 22.34deg;
+    scale: 1.373;
+  }
+}
+@keyframes ride-cord2b--carousel4-phone {
+  0% {
+    rotate: 18.35deg;
+    scale: 0.699;
+  }
+  2.08% {
+    rotate: 18.41deg;
+    scale: 0.699;
+  }
+  4.17% {
+    rotate: 18.53deg;
+    scale: 0.7;
+  }
+  6.25% {
+    rotate: 18.77deg;
+    scale: 0.7;
+  }
+  8.33% {
+    rotate: 19.21deg;
+    scale: 0.702;
+  }
+  10.42% {
+    rotate: 19.97deg;
+    scale: 0.705;
+  }
+  12.5% {
+    rotate: 21.2deg;
+    scale: 0.712;
+  }
+  14.58% {
+    rotate: 22.89deg;
+    scale: 0.726;
+  }
+  16.67% {
+    rotate: 24.76deg;
+    scale: 0.749;
+  }
+  18.75% {
+    rotate: 25.95deg;
+    scale: 0.777;
+  }
+  20.83% {
+    rotate: 25.92deg;
+    scale: 0.804;
+  }
+  22.92% {
+    rotate: 24.72deg;
+    scale: 0.831;
+  }
+  25% {
+    rotate: 22.39deg;
+    scale: 0.856;
+  }
+  27.08% {
+    rotate: 18.98deg;
+    scale: 0.881;
+  }
+  29.17% {
+    rotate: 14.66deg;
+    scale: 0.907;
+  }
+  31.25% {
+    rotate: 9.76deg;
+    scale: 0.935;
+  }
+  33.33% {
+    rotate: 4.98deg;
+    scale: 0.965;
+  }
+  35.42% {
+    rotate: 1.45deg;
+    scale: 0.989;
+  }
+  37.5% {
+    rotate: 0.07deg;
+    scale: 0.999;
+  }
+  39.58% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  41.67% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  43.75% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  45.83% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  47.92% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  50% {
+    rotate: -0.05deg;
+    scale: 1;
+  }
+  52.08% {
+    rotate: -0.73deg;
+    scale: 0.993;
+  }
+  54.17% {
+    rotate: -2.27deg;
+    scale: 0.977;
+  }
+  56.25% {
+    rotate: -4.08deg;
+    scale: 0.958;
+  }
+  58.33% {
+    rotate: -5.6deg;
+    scale: 0.938;
+  }
+  60.42% {
+    rotate: -6.51deg;
+    scale: 0.919;
+  }
+  62.5% {
+    rotate: -6.68deg;
+    scale: 0.898;
+  }
+  64.58% {
+    rotate: -6.04deg;
+    scale: 0.874;
+  }
+  66.67% {
+    rotate: -4.49deg;
+    scale: 0.847;
+  }
+  68.75% {
+    rotate: -1.86deg;
+    scale: 0.816;
+  }
+  70.83% {
+    rotate: 2.1deg;
+    scale: 0.781;
+  }
+  72.92% {
+    rotate: 7.43deg;
+    scale: 0.745;
+  }
+  75% {
+    rotate: 12.33deg;
+    scale: 0.72;
+  }
+  77.08% {
+    rotate: 15.51deg;
+    scale: 0.707;
+  }
+  79.17% {
+    rotate: 17.16deg;
+    scale: 0.702;
+  }
+  81.25% {
+    rotate: 17.88deg;
+    scale: 0.7;
+  }
+  83.33% {
+    rotate: 18.17deg;
+    scale: 0.699;
+  }
+  85.42% {
+    rotate: 18.27deg;
+    scale: 0.699;
+  }
+  87.5% {
+    rotate: 18.3deg;
+    scale: 0.699;
+  }
+  89.58% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  91.67% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  93.75% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  95.83% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  97.92% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  100% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+}
+@keyframes come-cord2b--carousel4-phone {
+  0% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  3.57% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  7.14% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  10.71% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  14.29% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  17.86% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  21.43% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  25% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  28.57% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  32.14% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  35.71% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  39.29% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  42.86% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  46.43% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  50% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  53.57% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  57.14% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  60.71% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  64.29% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  67.86% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  71.43% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  75% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  78.57% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  82.14% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  85.71% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  89.29% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  92.86% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  96.43% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  100% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+}
+@keyframes ride-b-one--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -321px -174.3px;
+  }
+  1.04% {
+    rotate: 28.5deg;
+    translate: -310.5px -168.6px;
+  }
+  2.08% {
+    rotate: 28.5deg;
+    translate: -300.1px -162.9px;
+  }
+  3.12% {
+    rotate: 28.5deg;
+    translate: -289.6px -157.3px;
+  }
+  4.17% {
+    rotate: 28.5deg;
+    translate: -279.2px -151.6px;
+  }
+  5.21% {
+    rotate: 28.5deg;
+    translate: -268.8px -146px;
+  }
+  6.25% {
+    rotate: 28.5deg;
+    translate: -258.4px -140.3px;
+  }
+  7.29% {
+    rotate: 28.5deg;
+    translate: -248.1px -134.7px;
+  }
+  8.33% {
+    rotate: 28.5deg;
+    translate: -237.7px -129.1px;
+  }
+  9.38% {
+    rotate: 28.5deg;
+    translate: -227.4px -123.5px;
+  }
+  10.42% {
+    rotate: 28.5deg;
+    translate: -217.2px -117.9px;
+  }
+  11.46% {
+    rotate: 28.5deg;
+    translate: -207px -112.4px;
+  }
+  12.5% {
+    rotate: 28.5deg;
+    translate: -197px -106.9px;
+  }
+  13.54% {
+    rotate: 28.5deg;
+    translate: -187px -101.5px;
+  }
+  14.58% {
+    rotate: 28.499deg;
+    translate: -177.1px -96.1px;
+  }
+  15.62% {
+    rotate: 28.499deg;
+    translate: -167.3px -90.8px;
+  }
+  16.67% {
+    rotate: 28.498deg;
+    translate: -157.6px -85.6px;
+  }
+  17.71% {
+    rotate: 28.498deg;
+    translate: -148px -80.4px;
+  }
+  18.75% {
+    rotate: 28.496deg;
+    translate: -138.6px -75.2px;
+  }
+  19.79% {
+    rotate: 28.494deg;
+    translate: -129.2px -70.1px;
+  }
+  20.83% {
+    rotate: 28.492deg;
+    translate: -120px -65.1px;
+  }
+  21.88% {
+    rotate: 28.487deg;
+    translate: -110.9px -60.2px;
+  }
+  22.92% {
+    rotate: 28.481deg;
+    translate: -101.8px -55.2px;
+  }
+  23.96% {
+    rotate: 28.472deg;
+    translate: -92.8px -50.3px;
+  }
+  25% {
+    rotate: 28.458deg;
+    translate: -83.9px -45.5px;
+  }
+  26.04% {
+    rotate: 28.437deg;
+    translate: -75px -40.6px;
+  }
+  27.08% {
+    rotate: 28.405deg;
+    translate: -66.1px -35.8px;
+  }
+  28.12% {
+    rotate: 28.358deg;
+    translate: -57.3px -30.9px;
+  }
+  29.17% {
+    rotate: 28.287deg;
+    translate: -48.6px -26.1px;
+  }
+  30.21% {
+    rotate: 28.18deg;
+    translate: -40px -21.4px;
+  }
+  31.25% {
+    rotate: 28.018deg;
+    translate: -31.6px -16.8px;
+  }
+  32.29% {
+    rotate: 27.772deg;
+    translate: -23.7px -12.5px;
+  }
+  33.33% {
+    rotate: 27.404deg;
+    translate: -16.4px -8.5px;
+  }
+  34.38% {
+    rotate: 26.859deg;
+    translate: -10px -5.1px;
+  }
+  35.42% {
+    rotate: 26.076deg;
+    translate: -5px -2.5px;
+  }
+  36.46% {
+    rotate: 25.001deg;
+    translate: -1.7px -0.8px;
+  }
+  37.5% {
+    rotate: 23.625deg;
+    translate: -0.3px -0.1px;
+  }
+  38.54% {
+    rotate: 22.026deg;
+    translate: 0px 0px;
+  }
+  39.58% {
+    rotate: 20.338deg;
+    translate: 0px 0px;
+  }
+  40.62% {
+    rotate: 18.592deg;
+    translate: 0px 0px;
+  }
+  41.67% {
+    rotate: 16.783deg;
+    translate: 0px 0px;
+  }
+  42.71% {
+    rotate: 14.908deg;
+    translate: 0px 0px;
+  }
+  43.75% {
+    rotate: 12.963deg;
+    translate: 0px 0px;
+  }
+  44.79% {
+    rotate: 10.947deg;
+    translate: 0px 0px;
+  }
+  45.83% {
+    rotate: 8.861deg;
+    translate: 0px 0px;
+  }
+  46.88% {
+    rotate: 6.71deg;
+    translate: 0px 0px;
+  }
+  47.92% {
+    rotate: 4.504deg;
+    translate: 0px 0px;
+  }
+  48.96% {
+    rotate: 2.258deg;
+    translate: 0px 0px;
+  }
+  50% {
+    rotate: -0.009deg;
+    translate: 0px 0px;
+  }
+  51.04% {
+    rotate: -2.276deg;
+    translate: 0px 0px;
+  }
+  52.08% {
+    rotate: -4.522deg;
+    translate: 0px 0px;
+  }
+  53.12% {
+    rotate: -6.728deg;
+    translate: 0px 0px;
+  }
+  54.17% {
+    rotate: -8.879deg;
+    translate: 0px 0px;
+  }
+  55.21% {
+    rotate: -10.966deg;
+    translate: 0px 0px;
+  }
+  56.25% {
+    rotate: -12.983deg;
+    translate: 0px 0px;
+  }
+  57.29% {
+    rotate: -14.928deg;
+    translate: 0px 0px;
+  }
+  58.33% {
+    rotate: -16.804deg;
+    translate: 0px 0px;
+  }
+  59.38% {
+    rotate: -18.612deg;
+    translate: 0px 0px;
+  }
+  60.42% {
+    rotate: -20.359deg;
+    translate: 0px 0px;
+  }
+  61.46% {
+    rotate: -22.047deg;
+    translate: 0px 0px;
+  }
+  62.5% {
+    rotate: -23.645deg;
+    translate: 0.3px -0.1px;
+  }
+  63.54% {
+    rotate: -25.018deg;
+    translate: 1.8px -0.8px;
+  }
+  64.58% {
+    rotate: -26.089deg;
+    translate: 5.1px -2.5px;
+  }
+  65.62% {
+    rotate: -26.868deg;
+    translate: 10.1px -5.1px;
+  }
+  66.67% {
+    rotate: -27.41deg;
+    translate: 16.5px -8.5px;
+  }
+  67.71% {
+    rotate: -27.777deg;
+    translate: 23.8px -12.5px;
+  }
+  68.75% {
+    rotate: -28.021deg;
+    translate: 31.8px -16.9px;
+  }
+  69.79% {
+    rotate: -28.182deg;
+    translate: 40.1px -21.5px;
+  }
+  70.83% {
+    rotate: -28.289deg;
+    translate: 48.7px -26.2px;
+  }
+  71.88% {
+    rotate: -28.359deg;
+    translate: 57.5px -31px;
+  }
+  72.92% {
+    rotate: -28.406deg;
+    translate: 66.3px -35.8px;
+  }
+  73.96% {
+    rotate: -28.437deg;
+    translate: 75.1px -40.7px;
+  }
+  75% {
+    rotate: -28.458deg;
+    translate: 84px -45.5px;
+  }
+  76.04% {
+    rotate: -28.472deg;
+    translate: 93px -50.4px;
+  }
+  77.08% {
+    rotate: -28.481deg;
+    translate: 101.9px -55.3px;
+  }
+  78.12% {
+    rotate: -28.487deg;
+    translate: 111px -60.2px;
+  }
+  79.17% {
+    rotate: -28.492deg;
+    translate: 120.1px -65.2px;
+  }
+  80.21% {
+    rotate: -28.494deg;
+    translate: 129.4px -70.2px;
+  }
+  81.25% {
+    rotate: -28.496deg;
+    translate: 138.7px -75.3px;
+  }
+  82.29% {
+    rotate: -28.498deg;
+    translate: 148.2px -80.4px;
+  }
+  83.33% {
+    rotate: -28.498deg;
+    translate: 157.7px -85.6px;
+  }
+  84.38% {
+    rotate: -28.499deg;
+    translate: 167.4px -90.9px;
+  }
+  85.42% {
+    rotate: -28.499deg;
+    translate: 177.2px -96.2px;
+  }
+  86.46% {
+    rotate: -28.5deg;
+    translate: 187.1px -101.6px;
+  }
+  87.5% {
+    rotate: -28.5deg;
+    translate: 197.1px -107px;
+  }
+  88.54% {
+    rotate: -28.5deg;
+    translate: 207.2px -112.5px;
+  }
+  89.58% {
+    rotate: -28.5deg;
+    translate: 217.4px -118px;
+  }
+  90.62% {
+    rotate: -28.5deg;
+    translate: 227.6px -123.6px;
+  }
+  91.67% {
+    rotate: -28.5deg;
+    translate: 237.9px -129.2px;
+  }
+  92.71% {
+    rotate: -28.5deg;
+    translate: 248.2px -134.8px;
+  }
+  93.75% {
+    rotate: -28.5deg;
+    translate: 258.6px -140.4px;
+  }
+  94.79% {
+    rotate: -28.5deg;
+    translate: 269px -146px;
+  }
+  95.83% {
+    rotate: -28.5deg;
+    translate: 279.4px -151.7px;
+  }
+  96.88% {
+    rotate: -28.5deg;
+    translate: 289.8px -157.3px;
+  }
+  97.92% {
+    rotate: -28.5deg;
+    translate: 300.2px -163px;
+  }
+  98.96% {
+    rotate: -28.5deg;
+    translate: 310.7px -168.7px;
+  }
+  100% {
+    rotate: -28.5deg;
+    translate: 321px -174.3px;
+  }
+}
+@keyframes come-b-one--carousel4-phone {
+  0% {
+    rotate: 28.499deg;
+    translate: -176px -95.6px;
+  }
+  1.79% {
+    rotate: 28.499deg;
+    translate: -172.6px -93.7px;
+  }
+  3.57% {
+    rotate: 28.499deg;
+    translate: -169.2px -91.8px;
+  }
+  5.36% {
+    rotate: 28.499deg;
+    translate: -165.6px -89.9px;
+  }
+  7.14% {
+    rotate: 28.499deg;
+    translate: -161.9px -87.9px;
+  }
+  8.93% {
+    rotate: 28.498deg;
+    translate: -158px -85.8px;
+  }
+  10.71% {
+    rotate: 28.498deg;
+    translate: -153.8px -83.5px;
+  }
+  12.5% {
+    rotate: 28.498deg;
+    translate: -149.4px -81.1px;
+  }
+  14.29% {
+    rotate: 28.497deg;
+    translate: -144.6px -78.5px;
+  }
+  16.07% {
+    rotate: 28.496deg;
+    translate: -139.4px -75.7px;
+  }
+  17.86% {
+    rotate: 28.495deg;
+    translate: -133.8px -72.6px;
+  }
+  19.64% {
+    rotate: 28.494deg;
+    translate: -127.8px -69.4px;
+  }
+  21.43% {
+    rotate: 28.492deg;
+    translate: -121.4px -65.9px;
+  }
+  23.21% {
+    rotate: 28.489deg;
+    translate: -114.5px -62.1px;
+  }
+  25% {
+    rotate: 28.485deg;
+    translate: -107.1px -58.1px;
+  }
+  26.79% {
+    rotate: 28.479deg;
+    translate: -99.2px -53.8px;
+  }
+  28.57% {
+    rotate: 28.469deg;
+    translate: -91px -49.3px;
+  }
+  30.36% {
+    rotate: 28.454deg;
+    translate: -82.3px -44.6px;
+  }
+  32.14% {
+    rotate: 28.431deg;
+    translate: -73.2px -39.6px;
+  }
+  33.93% {
+    rotate: 28.394deg;
+    translate: -63.7px -34.5px;
+  }
+  35.71% {
+    rotate: 28.335deg;
+    translate: -54.1px -29.1px;
+  }
+  37.5% {
+    rotate: 28.239deg;
+    translate: -44.3px -23.8px;
+  }
+  39.29% {
+    rotate: 28.083deg;
+    translate: -34.6px -18.4px;
+  }
+  41.07% {
+    rotate: 27.829deg;
+    translate: -25.2px -13.3px;
+  }
+  42.86% {
+    rotate: 27.423deg;
+    translate: -16.7px -8.6px;
+  }
+  44.64% {
+    rotate: 26.791deg;
+    translate: -9.4px -4.8px;
+  }
+  46.43% {
+    rotate: 25.856deg;
+    translate: -4.1px -2px;
+  }
+  48.21% {
+    rotate: 24.574deg;
+    translate: -1.1px -0.5px;
+  }
+  50% {
+    rotate: 22.992deg;
+    translate: -0.1px 0px;
+  }
+  51.79% {
+    rotate: 21.277deg;
+    translate: 0px 0px;
+  }
+  53.57% {
+    rotate: 19.563deg;
+    translate: 0px 0px;
+  }
+  55.36% {
+    rotate: 17.863deg;
+    translate: 0px 0px;
+  }
+  57.14% {
+    rotate: 16.187deg;
+    translate: 0px 0px;
+  }
+  58.93% {
+    rotate: 14.54deg;
+    translate: 0px 0px;
+  }
+  60.71% {
+    rotate: 12.93deg;
+    translate: 0px 0px;
+  }
+  62.5% {
+    rotate: 11.363deg;
+    translate: 0px 0px;
+  }
+  64.29% {
+    rotate: 9.845deg;
+    translate: 0px 0px;
+  }
+  66.07% {
+    rotate: 8.382deg;
+    translate: 0px 0px;
+  }
+  67.86% {
+    rotate: 6.976deg;
+    translate: 0px 0px;
+  }
+  69.64% {
+    rotate: 5.633deg;
+    translate: 0px 0px;
+  }
+  71.43% {
+    rotate: 4.355deg;
+    translate: 0px 0px;
+  }
+  73.21% {
+    rotate: 3.145deg;
+    translate: 0px 0px;
+  }
+  75% {
+    rotate: 2.003deg;
+    translate: 0px 0px;
+  }
+  76.79% {
+    rotate: 0.931deg;
+    translate: 0px 0px;
+  }
+  78.57% {
+    rotate: -0.073deg;
+    translate: 0px 0px;
+  }
+  80.36% {
+    rotate: -1.01deg;
+    translate: 0px 0px;
+  }
+  82.14% {
+    rotate: -1.881deg;
+    translate: 0px 0px;
+  }
+  83.93% {
+    rotate: -2.69deg;
+    translate: 0px 0px;
+  }
+  85.71% {
+    rotate: -3.44deg;
+    translate: 0px 0px;
+  }
+  87.5% {
+    rotate: -4.137deg;
+    translate: 0px 0px;
+  }
+  89.29% {
+    rotate: -4.784deg;
+    translate: 0px 0px;
+  }
+  91.07% {
+    rotate: -5.389deg;
+    translate: 0px 0px;
+  }
+  92.86% {
+    rotate: -5.956deg;
+    translate: 0px 0px;
+  }
+  94.64% {
+    rotate: -6.494deg;
+    translate: 0px 0px;
+  }
+  96.43% {
+    rotate: -7.009deg;
+    translate: 0px 0px;
+  }
+  98.21% {
+    rotate: -7.508deg;
+    translate: 0px 0px;
+  }
+  100% {
+    rotate: -8deg;
+    translate: 0px 0px;
+  }
+}
+@keyframes ride-b-spin--carousel4-phone {
+  0% {
+    rotate: 0deg;
+  }
+  1.04% {
+    rotate: 57.1deg;
+  }
+  2.08% {
+    rotate: 114.1deg;
+  }
+  3.12% {
+    rotate: 171.1deg;
+  }
+  4.17% {
+    rotate: 228.1deg;
+  }
+  5.21% {
+    rotate: 285deg;
+  }
+  6.25% {
+    rotate: 341.8deg;
+  }
+  7.29% {
+    rotate: 398.4deg;
+  }
+  8.33% {
+    rotate: 454.9deg;
+  }
+  9.38% {
+    rotate: 511.1deg;
+  }
+  10.42% {
+    rotate: 567deg;
+  }
+  11.46% {
+    rotate: 622.6deg;
+  }
+  12.5% {
+    rotate: 677.8deg;
+  }
+  13.54% {
+    rotate: 732.4deg;
+  }
+  14.58% {
+    rotate: 786.6deg;
+  }
+  15.62% {
+    rotate: 840.1deg;
+  }
+  16.67% {
+    rotate: 893.1deg;
+  }
+  17.71% {
+    rotate: 945.4deg;
+  }
+  18.75% {
+    rotate: 997.1deg;
+  }
+  19.79% {
+    rotate: 1048.2deg;
+  }
+  20.83% {
+    rotate: 1098.8deg;
+  }
+  21.88% {
+    rotate: 1148.9deg;
+  }
+  22.92% {
+    rotate: 1198.7deg;
+  }
+  23.96% {
+    rotate: 1248.2deg;
+  }
+  25% {
+    rotate: 1297.7deg;
+  }
+  26.04% {
+    rotate: 1347.2deg;
+  }
+  27.08% {
+    rotate: 1396.8deg;
+  }
+  28.12% {
+    rotate: 1446.8deg;
+  }
+  29.17% {
+    rotate: 1497.3deg;
+  }
+  30.21% {
+    rotate: 1548.4deg;
+  }
+  31.25% {
+    rotate: 1600.3deg;
+  }
+  32.29% {
+    rotate: 1653.1deg;
+  }
+  33.33% {
+    rotate: 1707.1deg;
+  }
+  34.38% {
+    rotate: 1762.3deg;
+  }
+  35.42% {
+    rotate: 1818.9deg;
+  }
+  36.46% {
+    rotate: 1877deg;
+  }
+  37.5% {
+    rotate: 1936.9deg;
+  }
+  38.54% {
+    rotate: 1998.5deg;
+  }
+  39.58% {
+    rotate: 2062.2deg;
+  }
+  40.62% {
+    rotate: 2128.1deg;
+  }
+  41.67% {
+    rotate: 2196.3deg;
+  }
+  42.71% {
+    rotate: 2267.1deg;
+  }
+  43.75% {
+    rotate: 2340.4deg;
+  }
+  44.79% {
+    rotate: 2416.5deg;
+  }
+  45.83% {
+    rotate: 2495.2deg;
+  }
+  46.88% {
+    rotate: 2576.3deg;
+  }
+  47.92% {
+    rotate: 2659.6deg;
+  }
+  48.96% {
+    rotate: 2744.3deg;
+  }
+  50% {
+    rotate: 2829.8deg;
+  }
+  51.04% {
+    rotate: 2915.3deg;
+  }
+  52.08% {
+    rotate: 3000.1deg;
+  }
+  53.12% {
+    rotate: 3083.3deg;
+  }
+  54.17% {
+    rotate: 3164.5deg;
+  }
+  55.21% {
+    rotate: 3243.2deg;
+  }
+  56.25% {
+    rotate: 3319.3deg;
+  }
+  57.29% {
+    rotate: 3392.7deg;
+  }
+  58.33% {
+    rotate: 3463.4deg;
+  }
+  59.38% {
+    rotate: 3531.7deg;
+  }
+  60.42% {
+    rotate: 3597.5deg;
+  }
+  61.46% {
+    rotate: 3661.2deg;
+  }
+  62.5% {
+    rotate: 3722.9deg;
+  }
+  63.54% {
+    rotate: 3782.7deg;
+  }
+  64.58% {
+    rotate: 3840.9deg;
+  }
+  65.62% {
+    rotate: 3897.5deg;
+  }
+  66.67% {
+    rotate: 3952.7deg;
+  }
+  67.71% {
+    rotate: 4006.6deg;
+  }
+  68.75% {
+    rotate: 4059.5deg;
+  }
+  69.79% {
+    rotate: 4111.4deg;
+  }
+  70.83% {
+    rotate: 4162.5deg;
+  }
+  71.88% {
+    rotate: 4213deg;
+  }
+  72.92% {
+    rotate: 4263deg;
+  }
+  73.96% {
+    rotate: 4312.6deg;
+  }
+  75% {
+    rotate: 4362.1deg;
+  }
+  76.04% {
+    rotate: 4411.5deg;
+  }
+  77.08% {
+    rotate: 4461.1deg;
+  }
+  78.12% {
+    rotate: 4510.9deg;
+  }
+  79.17% {
+    rotate: 4561deg;
+  }
+  80.21% {
+    rotate: 4611.6deg;
+  }
+  81.25% {
+    rotate: 4662.7deg;
+  }
+  82.29% {
+    rotate: 4714.4deg;
+  }
+  83.33% {
+    rotate: 4766.7deg;
+  }
+  84.38% {
+    rotate: 4819.7deg;
+  }
+  85.42% {
+    rotate: 4873.2deg;
+  }
+  86.46% {
+    rotate: 4927.3deg;
+  }
+  87.5% {
+    rotate: 4982deg;
+  }
+  88.54% {
+    rotate: 5037.2deg;
+  }
+  89.58% {
+    rotate: 5092.7deg;
+  }
+  90.62% {
+    rotate: 5148.7deg;
+  }
+  91.67% {
+    rotate: 5204.9deg;
+  }
+  92.71% {
+    rotate: 5261.4deg;
+  }
+  93.75% {
+    rotate: 5318deg;
+  }
+  94.79% {
+    rotate: 5374.8deg;
+  }
+  95.83% {
+    rotate: 5431.7deg;
+  }
+  96.88% {
+    rotate: 5488.6deg;
+  }
+  97.92% {
+    rotate: 5545.6deg;
+  }
+  98.96% {
+    rotate: 5602.7deg;
+  }
+  100% {
+    rotate: 5659deg;
+  }
+}
+@keyframes come-b-spin--carousel4-phone {
+  0% {
+    rotate: 792.3deg;
+  }
+  1.79% {
+    rotate: 810.8deg;
+  }
+  3.57% {
+    rotate: 829.6deg;
+  }
+  5.36% {
+    rotate: 849.1deg;
+  }
+  7.14% {
+    rotate: 869.4deg;
+  }
+  8.93% {
+    rotate: 890.8deg;
+  }
+  10.71% {
+    rotate: 913.6deg;
+  }
+  12.5% {
+    rotate: 938deg;
+  }
+  14.29% {
+    rotate: 964.3deg;
+  }
+  16.07% {
+    rotate: 992.6deg;
+  }
+  17.86% {
+    rotate: 1023.1deg;
+  }
+  19.64% {
+    rotate: 1056deg;
+  }
+  21.43% {
+    rotate: 1091.3deg;
+  }
+  23.21% {
+    rotate: 1129.2deg;
+  }
+  25% {
+    rotate: 1169.6deg;
+  }
+  26.79% {
+    rotate: 1212.7deg;
+  }
+  28.57% {
+    rotate: 1258.4deg;
+  }
+  30.36% {
+    rotate: 1306.6deg;
+  }
+  32.14% {
+    rotate: 1357.3deg;
+  }
+  33.93% {
+    rotate: 1410.3deg;
+  }
+  35.71% {
+    rotate: 1465.5deg;
+  }
+  37.5% {
+    rotate: 1522.8deg;
+  }
+  39.29% {
+    rotate: 1581.9deg;
+  }
+  41.07% {
+    rotate: 1642.6deg;
+  }
+  42.86% {
+    rotate: 1704.7deg;
+  }
+  44.64% {
+    rotate: 1768deg;
+  }
+  46.43% {
+    rotate: 1832.1deg;
+  }
+  48.21% {
+    rotate: 1896.8deg;
+  }
+  50% {
+    rotate: 1961.8deg;
+  }
+  51.79% {
+    rotate: 2026.8deg;
+  }
+  53.57% {
+    rotate: 2091.5deg;
+  }
+  55.36% {
+    rotate: 2155.6deg;
+  }
+  57.14% {
+    rotate: 2218.8deg;
+  }
+  58.93% {
+    rotate: 2280.9deg;
+  }
+  60.71% {
+    rotate: 2341.7deg;
+  }
+  62.5% {
+    rotate: 2400.8deg;
+  }
+  64.29% {
+    rotate: 2458deg;
+  }
+  66.07% {
+    rotate: 2513.3deg;
+  }
+  67.86% {
+    rotate: 2566.3deg;
+  }
+  69.64% {
+    rotate: 2617deg;
+  }
+  71.43% {
+    rotate: 2665.2deg;
+  }
+  73.21% {
+    rotate: 2710.8deg;
+  }
+  75% {
+    rotate: 2753.9deg;
+  }
+  76.79% {
+    rotate: 2794.4deg;
+  }
+  78.57% {
+    rotate: 2832.2deg;
+  }
+  80.36% {
+    rotate: 2867.6deg;
+  }
+  82.14% {
+    rotate: 2900.4deg;
+  }
+  83.93% {
+    rotate: 2931deg;
+  }
+  85.71% {
+    rotate: 2959.3deg;
+  }
+  87.5% {
+    rotate: 2985.5deg;
+  }
+  89.29% {
+    rotate: 3010deg;
+  }
+  91.07% {
+    rotate: 3032.8deg;
+  }
+  92.86% {
+    rotate: 3054.2deg;
+  }
+  94.64% {
+    rotate: 3074.5deg;
+  }
+  96.43% {
+    rotate: 3093.9deg;
+  }
+  98.21% {
+    rotate: 3112.7deg;
+  }
+  100% {
+    rotate: 3131.3deg;
+  }
+}
+@keyframes ride-b-lean--carousel4-phone {
+  0% {
+    rotate: 0deg;
+  }
+  1.67% {
+    rotate: 0deg;
+  }
+  3.33% {
+    rotate: 0deg;
+  }
+  5% {
+    rotate: 0deg;
+  }
+  6.67% {
+    rotate: 0deg;
+  }
+  8.33% {
+    rotate: 0deg;
+  }
+  10% {
+    rotate: -0.58deg;
+  }
+  11.67% {
+    rotate: -1.53deg;
+  }
+  13.33% {
+    rotate: -2.44deg;
+  }
+  15% {
+    rotate: -3.31deg;
+  }
+  16.67% {
+    rotate: -4.12deg;
+  }
+  18.33% {
+    rotate: -4.86deg;
+  }
+  20% {
+    rotate: -5.53deg;
+  }
+  21.67% {
+    rotate: -6.12deg;
+  }
+  23.33% {
+    rotate: -6.63deg;
+  }
+  25% {
+    rotate: -7.07deg;
+  }
+  26.67% {
+    rotate: -7.43deg;
+  }
+  28.33% {
+    rotate: -7.7deg;
+  }
+  30% {
+    rotate: -7.89deg;
+  }
+  31.67% {
+    rotate: -7.99deg;
+  }
+  33.33% {
+    rotate: -7.98deg;
+  }
+  35% {
+    rotate: -7.87deg;
+  }
+  36.67% {
+    rotate: -7.62deg;
+  }
+  38.33% {
+    rotate: -7.24deg;
+  }
+  40% {
+    rotate: -6.71deg;
+  }
+  41.67% {
+    rotate: -6.01deg;
+  }
+  43.33% {
+    rotate: -5.13deg;
+  }
+  45% {
+    rotate: -4.07deg;
+  }
+  46.67% {
+    rotate: -2.83deg;
+  }
+  48.33% {
+    rotate: -1.46deg;
+  }
+  50% {
+    rotate: 0deg;
+  }
+  51.67% {
+    rotate: 1.46deg;
+  }
+  53.33% {
+    rotate: 2.84deg;
+  }
+  55% {
+    rotate: 4.08deg;
+  }
+  56.67% {
+    rotate: 5.14deg;
+  }
+  58.33% {
+    rotate: 6.02deg;
+  }
+  60% {
+    rotate: 6.72deg;
+  }
+  61.67% {
+    rotate: 7.25deg;
+  }
+  63.33% {
+    rotate: 7.63deg;
+  }
+  65% {
+    rotate: 7.87deg;
+  }
+  66.67% {
+    rotate: 7.98deg;
+  }
+  68.33% {
+    rotate: 7.99deg;
+  }
+  70% {
+    rotate: 7.89deg;
+  }
+  71.67% {
+    rotate: 7.7deg;
+  }
+  73.33% {
+    rotate: 7.43deg;
+  }
+  75% {
+    rotate: 7.07deg;
+  }
+  76.67% {
+    rotate: 6.63deg;
+  }
+  78.33% {
+    rotate: 6.11deg;
+  }
+  80% {
+    rotate: 5.52deg;
+  }
+  81.67% {
+    rotate: 4.85deg;
+  }
+  83.33% {
+    rotate: 4.11deg;
+  }
+  85% {
+    rotate: 3.3deg;
+  }
+  86.67% {
+    rotate: 2.44deg;
+  }
+  88.33% {
+    rotate: 1.52deg;
+  }
+  90% {
+    rotate: 0.57deg;
+  }
+  91.67% {
+    rotate: 0deg;
+  }
+  93.33% {
+    rotate: 0deg;
+  }
+  95% {
+    rotate: 0deg;
+  }
+  96.67% {
+    rotate: 0deg;
+  }
+  98.33% {
+    rotate: 0deg;
+  }
+  100% {
+    rotate: 0deg;
+  }
+}
+@keyframes come-b-lean--carousel4-phone {
+  0% {
+    rotate: -3.15deg;
+  }
+  3.57% {
+    rotate: -3.52deg;
+  }
+  7.14% {
+    rotate: -3.9deg;
+  }
+  10.71% {
+    rotate: -4.31deg;
+  }
+  14.29% {
+    rotate: -4.75deg;
+  }
+  17.86% {
+    rotate: -5.25deg;
+  }
+  21.43% {
+    rotate: -5.78deg;
+  }
+  25% {
+    rotate: -6.33deg;
+  }
+  28.57% {
+    rotate: -6.86deg;
+  }
+  32.14% {
+    rotate: -7.35deg;
+  }
+  35.71% {
+    rotate: -7.73deg;
+  }
+  39.29% {
+    rotate: -7.96deg;
+  }
+  42.86% {
+    rotate: -7.99deg;
+  }
+  46.43% {
+    rotate: -7.79deg;
+  }
+  50% {
+    rotate: -7.35deg;
+  }
+  53.57% {
+    rotate: -6.69deg;
+  }
+  57.14% {
+    rotate: -5.85deg;
+  }
+  60.71% {
+    rotate: -4.87deg;
+  }
+  64.29% {
+    rotate: -3.83deg;
+  }
+  67.86% {
+    rotate: -2.77deg;
+  }
+  71.43% {
+    rotate: -1.75deg;
+  }
+  75% {
+    rotate: -0.81deg;
+  }
+  78.57% {
+    rotate: 0.03deg;
+  }
+  82.14% {
+    rotate: 0.76deg;
+  }
+  85.71% {
+    rotate: 1.39deg;
+  }
+  89.29% {
+    rotate: 1.92deg;
+  }
+  92.86% {
+    rotate: 2.38deg;
+  }
+  96.43% {
+    rotate: 2.78deg;
+  }
+  100% {
+    rotate: 3.15deg;
+  }
+}
+@keyframes ride-b-flag0--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -233.9px -127px;
+  }
+  1.39% {
+    rotate: 28.5deg;
+    translate: -224.9px -122.1px;
+  }
+  2.78% {
+    rotate: 28.5deg;
+    translate: -215.6px -117.1px;
+  }
+  4.17% {
+    rotate: 28.5deg;
+    translate: -206.1px -111.9px;
+  }
+  5.56% {
+    rotate: 28.5deg;
+    translate: -196.3px -106.6px;
+  }
+  6.94% {
+    rotate: 28.5deg;
+    translate: -186.2px -101.1px;
+  }
+  8.33% {
+    rotate: 28.5deg;
+    translate: -175.7px -95.4px;
+  }
+  9.72% {
+    rotate: 28.5deg;
+    translate: -164.7px -89.4px;
+  }
+  11.11% {
+    rotate: 28.5deg;
+    translate: -153.3px -83.3px;
+  }
+  12.5% {
+    rotate: 28.5deg;
+    translate: -141.4px -76.8px;
+  }
+  13.89% {
+    rotate: 28.499deg;
+    translate: -128.9px -70px;
+  }
+  15.28% {
+    rotate: 28.499deg;
+    translate: -115.7px -62.8px;
+  }
+  16.67% {
+    rotate: 28.497deg;
+    translate: -101.9px -55.3px;
+  }
+  18.06% {
+    rotate: 28.492deg;
+    translate: -87.6px -47.5px;
+  }
+  19.44% {
+    rotate: 28.479deg;
+    translate: -72.8px -39.5px;
+  }
+  20.83% {
+    rotate: 28.448deg;
+    translate: -57.8px -31.3px;
+  }
+  22.22% {
+    rotate: 28.369deg;
+    translate: -43px -23.2px;
+  }
+  23.61% {
+    rotate: 28.177deg;
+    translate: -29px -15.5px;
+  }
+  25% {
+    rotate: 27.738deg;
+    translate: -16.6px -8.8px;
+  }
+  26.39% {
+    rotate: 26.834deg;
+    translate: -7.1px -3.6px;
+  }
+  27.78% {
+    rotate: 25.245deg;
+    translate: -1.7px -0.8px;
+  }
+  29.17% {
+    rotate: 23.014deg;
+    translate: 0px 0px;
+  }
+  30.56% {
+    rotate: 20.601deg;
+    translate: 0px 0px;
+  }
+  31.94% {
+    rotate: 18.29deg;
+    translate: 0px 0px;
+  }
+  33.33% {
+    rotate: 16.079deg;
+    translate: 0px 0px;
+  }
+  34.72% {
+    rotate: 13.958deg;
+    translate: 0px 0px;
+  }
+  36.11% {
+    rotate: 11.915deg;
+    translate: 0px 0px;
+  }
+  37.5% {
+    rotate: 9.943deg;
+    translate: 0px 0px;
+  }
+  38.89% {
+    rotate: 8.031deg;
+    translate: 0px 0px;
+  }
+  40.28% {
+    rotate: 6.171deg;
+    translate: 0px 0px;
+  }
+  41.67% {
+    rotate: 4.352deg;
+    translate: 0px 0px;
+  }
+  43.06% {
+    rotate: 2.566deg;
+    translate: 0px 0px;
+  }
+  44.44% {
+    rotate: 0.803deg;
+    translate: 0px 0px;
+  }
+  45.83% {
+    rotate: -0.948deg;
+    translate: 0px 0px;
+  }
+  47.22% {
+    rotate: -2.696deg;
+    translate: 0px 0px;
+  }
+  48.61% {
+    rotate: -4.448deg;
+    translate: 0px 0px;
+  }
+  50% {
+    rotate: -6.215deg;
+    translate: 0px 0px;
+  }
+  51.39% {
+    rotate: -8.001deg;
+    translate: 0px 0px;
+  }
+  52.78% {
+    rotate: -9.812deg;
+    translate: 0px 0px;
+  }
+  54.17% {
+    rotate: -11.651deg;
+    translate: 0px 0px;
+  }
+  55.56% {
+    rotate: -13.519deg;
+    translate: 0px 0px;
+  }
+  56.94% {
+    rotate: -15.416deg;
+    translate: 0px 0px;
+  }
+  58.33% {
+    rotate: -17.34deg;
+    translate: 0px 0px;
+  }
+  59.72% {
+    rotate: -19.288deg;
+    translate: 0px 0px;
+  }
+  61.11% {
+    rotate: -21.255deg;
+    translate: 0px 0px;
+  }
+  62.5% {
+    rotate: -23.223deg;
+    translate: 0.1px 0px;
+  }
+  63.89% {
+    rotate: -24.99deg;
+    translate: 1.3px -0.6px;
+  }
+  65.28% {
+    rotate: -26.336deg;
+    translate: 4.6px -2.3px;
+  }
+  66.67% {
+    rotate: -27.237deg;
+    translate: 10.2px -5.3px;
+  }
+  68.06% {
+    rotate: -27.788deg;
+    translate: 17.6px -9.3px;
+  }
+  69.44% {
+    rotate: -28.107deg;
+    translate: 26.1px -13.9px;
+  }
+  70.83% {
+    rotate: -28.286deg;
+    translate: 35.3px -19px;
+  }
+  72.22% {
+    rotate: -28.383deg;
+    translate: 44.8px -24.2px;
+  }
+  73.61% {
+    rotate: -28.437deg;
+    translate: 54.7px -29.6px;
+  }
+  75% {
+    rotate: -28.466deg;
+    translate: 64.7px -35.1px;
+  }
+  76.39% {
+    rotate: -28.482deg;
+    translate: 74.7px -40.5px;
+  }
+  77.78% {
+    rotate: -28.49deg;
+    translate: 84.7px -46px;
+  }
+  79.17% {
+    rotate: -28.495deg;
+    translate: 94.8px -51.4px;
+  }
+  80.56% {
+    rotate: -28.497deg;
+    translate: 104.8px -56.9px;
+  }
+  81.94% {
+    rotate: -28.498deg;
+    translate: 114.7px -62.3px;
+  }
+  83.33% {
+    rotate: -28.499deg;
+    translate: 124.5px -67.6px;
+  }
+  84.72% {
+    rotate: -28.5deg;
+    translate: 134.2px -72.9px;
+  }
+  86.11% {
+    rotate: -28.5deg;
+    translate: 143.8px -78.1px;
+  }
+  87.5% {
+    rotate: -28.5deg;
+    translate: 153.3px -83.2px;
+  }
+  88.89% {
+    rotate: -28.5deg;
+    translate: 162.6px -88.3px;
+  }
+  90.28% {
+    rotate: -28.5deg;
+    translate: 171.8px -93.3px;
+  }
+  91.67% {
+    rotate: -28.5deg;
+    translate: 180.8px -98.2px;
+  }
+  93.06% {
+    rotate: -28.5deg;
+    translate: 189.7px -103px;
+  }
+  94.44% {
+    rotate: -28.5deg;
+    translate: 198.6px -107.8px;
+  }
+  95.83% {
+    rotate: -28.5deg;
+    translate: 207.4px -112.6px;
+  }
+  97.22% {
+    rotate: -28.5deg;
+    translate: 216.2px -117.4px;
+  }
+  98.61% {
+    rotate: -28.5deg;
+    translate: 225px -122.2px;
+  }
+  100% {
+    rotate: -28.5deg;
+    translate: 233.9px -127px;
+  }
+}
+@keyframes come-b-flag0--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -326.1px -177px;
+  }
+  1.79% {
+    rotate: 28.5deg;
+    translate: -323.6px -175.7px;
+  }
+  3.57% {
+    rotate: 28.5deg;
+    translate: -321.1px -174.3px;
+  }
+  5.36% {
+    rotate: 28.5deg;
+    translate: -318.5px -172.9px;
+  }
+  7.14% {
+    rotate: 28.5deg;
+    translate: -315.8px -171.5px;
+  }
+  8.93% {
+    rotate: 28.5deg;
+    translate: -312.9px -169.9px;
+  }
+  10.71% {
+    rotate: 28.5deg;
+    translate: -309.9px -168.3px;
+  }
+  12.5% {
+    rotate: 28.5deg;
+    translate: -306.6px -166.5px;
+  }
+  14.29% {
+    rotate: 28.5deg;
+    translate: -303.1px -164.6px;
+  }
+  16.07% {
+    rotate: 28.5deg;
+    translate: -299.4px -162.5px;
+  }
+  17.86% {
+    rotate: 28.5deg;
+    translate: -295.3px -160.3px;
+  }
+  19.64% {
+    rotate: 28.5deg;
+    translate: -290.9px -157.9px;
+  }
+  21.43% {
+    rotate: 28.5deg;
+    translate: -286.2px -155.4px;
+  }
+  23.21% {
+    rotate: 28.5deg;
+    translate: -281.1px -152.6px;
+  }
+  25% {
+    rotate: 28.5deg;
+    translate: -275.7px -149.7px;
+  }
+  26.79% {
+    rotate: 28.5deg;
+    translate: -270px -146.6px;
+  }
+  28.57% {
+    rotate: 28.5deg;
+    translate: -263.9px -143.3px;
+  }
+  30.36% {
+    rotate: 28.5deg;
+    translate: -257.5px -139.8px;
+  }
+  32.14% {
+    rotate: 28.5deg;
+    translate: -250.7px -136.1px;
+  }
+  33.93% {
+    rotate: 28.5deg;
+    translate: -243.7px -132.3px;
+  }
+  35.71% {
+    rotate: 28.5deg;
+    translate: -236.3px -128.3px;
+  }
+  37.5% {
+    rotate: 28.5deg;
+    translate: -228.7px -124.2px;
+  }
+  39.29% {
+    rotate: 28.5deg;
+    translate: -220.8px -119.9px;
+  }
+  41.07% {
+    rotate: 28.5deg;
+    translate: -212.7px -115.5px;
+  }
+  42.86% {
+    rotate: 28.5deg;
+    translate: -204.4px -111px;
+  }
+  44.64% {
+    rotate: 28.5deg;
+    translate: -196px -106.4px;
+  }
+  46.43% {
+    rotate: 28.5deg;
+    translate: -187.4px -101.8px;
+  }
+  48.21% {
+    rotate: 28.5deg;
+    translate: -178.8px -97.1px;
+  }
+  50% {
+    rotate: 28.5deg;
+    translate: -170.1px -92.4px;
+  }
+  51.79% {
+    rotate: 28.5deg;
+    translate: -161.5px -87.7px;
+  }
+  53.57% {
+    rotate: 28.5deg;
+    translate: -152.8px -83px;
+  }
+  55.36% {
+    rotate: 28.5deg;
+    translate: -144.3px -78.3px;
+  }
+  57.14% {
+    rotate: 28.5deg;
+    translate: -135.8px -73.8px;
+  }
+  58.93% {
+    rotate: 28.499deg;
+    translate: -127.6px -69.3px;
+  }
+  60.71% {
+    rotate: 28.499deg;
+    translate: -119.5px -64.9px;
+  }
+  62.5% {
+    rotate: 28.498deg;
+    translate: -111.6px -60.6px;
+  }
+  64.29% {
+    rotate: 28.497deg;
+    translate: -104px -56.4px;
+  }
+  66.07% {
+    rotate: 28.495deg;
+    translate: -96.6px -52.4px;
+  }
+  67.86% {
+    rotate: 28.493deg;
+    translate: -89.5px -48.6px;
+  }
+  69.64% {
+    rotate: 28.489deg;
+    translate: -82.8px -44.9px;
+  }
+  71.43% {
+    rotate: 28.483deg;
+    translate: -76.4px -41.5px;
+  }
+  73.21% {
+    rotate: 28.476deg;
+    translate: -70.4px -38.2px;
+  }
+  75% {
+    rotate: 28.466deg;
+    translate: -64.7px -35.1px;
+  }
+  76.79% {
+    rotate: 28.453deg;
+    translate: -59.4px -32.2px;
+  }
+  78.57% {
+    rotate: 28.436deg;
+    translate: -54.4px -29.5px;
+  }
+  80.36% {
+    rotate: 28.414deg;
+    translate: -49.8px -26.9px;
+  }
+  82.14% {
+    rotate: 28.388deg;
+    translate: -45.6px -24.6px;
+  }
+  83.93% {
+    rotate: 28.357deg;
+    translate: -41.6px -22.5px;
+  }
+  85.71% {
+    rotate: 28.321deg;
+    translate: -38.1px -20.5px;
+  }
+  87.5% {
+    rotate: 28.278deg;
+    translate: -34.8px -18.7px;
+  }
+  89.29% {
+    rotate: 28.231deg;
+    translate: -31.8px -17.1px;
+  }
+  91.07% {
+    rotate: 28.177deg;
+    translate: -29px -15.5px;
+  }
+  92.86% {
+    rotate: 28.117deg;
+    translate: -26.5px -14.1px;
+  }
+  94.64% {
+    rotate: 28.05deg;
+    translate: -24.1px -12.8px;
+  }
+  96.43% {
+    rotate: 27.976deg;
+    translate: -21.9px -11.6px;
+  }
+  98.21% {
+    rotate: 27.893deg;
+    translate: -19.8px -10.5px;
+  }
+  100% {
+    rotate: 27.8deg;
+    translate: -17.8px -9.4px;
+  }
+}
+@keyframes ride-b-flag1--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -233.8px -127px;
+  }
+  1.39% {
+    rotate: 28.5deg;
+    translate: -219px -118.9px;
+  }
+  2.78% {
+    rotate: 28.5deg;
+    translate: -203.8px -110.7px;
+  }
+  4.17% {
+    rotate: 28.5deg;
+    translate: -188.6px -102.4px;
+  }
+  5.56% {
+    rotate: 28.5deg;
+    translate: -173.6px -94.2px;
+  }
+  6.94% {
+    rotate: 28.5deg;
+    translate: -159px -86.3px;
+  }
+  8.33% {
+    rotate: 28.5deg;
+    translate: -144.9px -78.7px;
+  }
+  9.72% {
+    rotate: 28.499deg;
+    translate: -131.5px -71.4px;
+  }
+  11.11% {
+    rotate: 28.499deg;
+    translate: -118.7px -64.5px;
+  }
+  12.5% {
+    rotate: 28.497deg;
+    translate: -106.6px -57.9px;
+  }
+  13.89% {
+    rotate: 28.495deg;
+    translate: -95px -51.5px;
+  }
+  15.28% {
+    rotate: 28.49deg;
+    translate: -83.9px -45.5px;
+  }
+  16.67% {
+    rotate: 28.48deg;
+    translate: -73.2px -39.7px;
+  }
+  18.06% {
+    rotate: 28.462deg;
+    translate: -63.1px -34.2px;
+  }
+  19.44% {
+    rotate: 28.431deg;
+    translate: -53.3px -28.9px;
+  }
+  20.83% {
+    rotate: 28.377deg;
+    translate: -44px -23.8px;
+  }
+  22.22% {
+    rotate: 28.283deg;
+    translate: -35.1px -18.9px;
+  }
+  23.61% {
+    rotate: 28.125deg;
+    translate: -26.8px -14.3px;
+  }
+  25% {
+    rotate: 27.864deg;
+    translate: -19.1px -10.1px;
+  }
+  26.39% {
+    rotate: 27.443deg;
+    translate: -12.4px -6.4px;
+  }
+  27.78% {
+    rotate: 26.789deg;
+    translate: -6.9px -3.5px;
+  }
+  29.17% {
+    rotate: 25.821deg;
+    translate: -2.9px -1.4px;
+  }
+  30.56% {
+    rotate: 24.496deg;
+    translate: -0.7px -0.3px;
+  }
+  31.94% {
+    rotate: 22.859deg;
+    translate: 0px 0px;
+  }
+  33.33% {
+    rotate: 21.078deg;
+    translate: 0px 0px;
+  }
+  34.72% {
+    rotate: 19.267deg;
+    translate: 0px 0px;
+  }
+  36.11% {
+    rotate: 17.428deg;
+    translate: 0px 0px;
+  }
+  37.5% {
+    rotate: 15.56deg;
+    translate: 0px 0px;
+  }
+  38.89% {
+    rotate: 13.662deg;
+    translate: 0px 0px;
+  }
+  40.28% {
+    rotate: 11.738deg;
+    translate: 0px 0px;
+  }
+  41.67% {
+    rotate: 9.791deg;
+    translate: 0px 0px;
+  }
+  43.06% {
+    rotate: 7.824deg;
+    translate: 0px 0px;
+  }
+  44.44% {
+    rotate: 5.841deg;
+    translate: 0px 0px;
+  }
+  45.83% {
+    rotate: 3.846deg;
+    translate: 0px 0px;
+  }
+  47.22% {
+    rotate: 1.843deg;
+    translate: 0px 0px;
+  }
+  48.61% {
+    rotate: -0.166deg;
+    translate: 0px 0px;
+  }
+  50% {
+    rotate: -2.179deg;
+    translate: 0px 0px;
+  }
+  51.39% {
+    rotate: -4.194deg;
+    translate: 0px 0px;
+  }
+  52.78% {
+    rotate: -6.211deg;
+    translate: 0px 0px;
+  }
+  54.17% {
+    rotate: -8.206deg;
+    translate: 0px 0px;
+  }
+  55.56% {
+    rotate: -10.222deg;
+    translate: 0px 0px;
+  }
+  56.94% {
+    rotate: -12.237deg;
+    translate: 0px 0px;
+  }
+  58.33% {
+    rotate: -14.247deg;
+    translate: 0px 0px;
+  }
+  59.72% {
+    rotate: -16.253deg;
+    translate: 0px 0px;
+  }
+  61.11% {
+    rotate: -18.251deg;
+    translate: 0px 0px;
+  }
+  62.5% {
+    rotate: -20.24deg;
+    translate: 0px 0px;
+  }
+  63.89% {
+    rotate: -22.213deg;
+    translate: 0px 0px;
+  }
+  65.28% {
+    rotate: -24.093deg;
+    translate: 0.4px -0.2px;
+  }
+  66.67% {
+    rotate: -25.633deg;
+    translate: 2.4px -1.2px;
+  }
+  68.06% {
+    rotate: -26.734deg;
+    translate: 6.5px -3.3px;
+  }
+  69.44% {
+    rotate: -27.447deg;
+    translate: 12.4px -6.5px;
+  }
+  70.83% {
+    rotate: -27.882deg;
+    translate: 19.5px -10.3px;
+  }
+  72.22% {
+    rotate: -28.14deg;
+    translate: 27.4px -14.7px;
+  }
+  73.61% {
+    rotate: -28.29deg;
+    translate: 35.6px -19.2px;
+  }
+  75% {
+    rotate: -28.378deg;
+    translate: 44.1px -23.8px;
+  }
+  76.39% {
+    rotate: -28.429deg;
+    translate: 52.7px -28.5px;
+  }
+  77.78% {
+    rotate: -28.458deg;
+    translate: 61.3px -33.2px;
+  }
+  79.17% {
+    rotate: -28.476deg;
+    translate: 70px -38px;
+  }
+  80.56% {
+    rotate: -28.486deg;
+    translate: 78.8px -42.8px;
+  }
+  81.94% {
+    rotate: -28.492deg;
+    translate: 87.7px -47.6px;
+  }
+  83.33% {
+    rotate: -28.495deg;
+    translate: 96.8px -52.5px;
+  }
+  84.72% {
+    rotate: -28.497deg;
+    translate: 106px -57.6px;
+  }
+  86.11% {
+    rotate: -28.498deg;
+    translate: 115.5px -62.7px;
+  }
+  87.5% {
+    rotate: -28.499deg;
+    translate: 125.3px -68px;
+  }
+  88.89% {
+    rotate: -28.5deg;
+    translate: 135.4px -73.5px;
+  }
+  90.28% {
+    rotate: -28.5deg;
+    translate: 145.9px -79.2px;
+  }
+  91.67% {
+    rotate: -28.5deg;
+    translate: 156.9px -85.2px;
+  }
+  93.06% {
+    rotate: -28.5deg;
+    translate: 168.3px -91.4px;
+  }
+  94.44% {
+    rotate: -28.5deg;
+    translate: 180.2px -97.8px;
+  }
+  95.83% {
+    rotate: -28.5deg;
+    translate: 192.7px -104.6px;
+  }
+  97.22% {
+    rotate: -28.5deg;
+    translate: 205.9px -111.8px;
+  }
+  98.61% {
+    rotate: -28.5deg;
+    translate: 219.7px -119.3px;
+  }
+  100% {
+    rotate: -28.5deg;
+    translate: 234.1px -127.1px;
+  }
+}
+@keyframes come-b-flag1--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -472.4px -256.5px;
+  }
+  3.57% {
+    rotate: 28.5deg;
+    translate: -467.4px -253.8px;
+  }
+  7.14% {
+    rotate: 28.5deg;
+    translate: -462.1px -250.9px;
+  }
+  10.71% {
+    rotate: 28.5deg;
+    translate: -456.2px -247.7px;
+  }
+  14.29% {
+    rotate: 28.5deg;
+    translate: -449.5px -244px;
+  }
+  17.86% {
+    rotate: 28.5deg;
+    translate: -441.6px -239.8px;
+  }
+  21.43% {
+    rotate: 28.5deg;
+    translate: -432.5px -234.8px;
+  }
+  25% {
+    rotate: 28.5deg;
+    translate: -422.1px -229.2px;
+  }
+  28.57% {
+    rotate: 28.5deg;
+    translate: -410.2px -222.7px;
+  }
+  32.14% {
+    rotate: 28.5deg;
+    translate: -397.1px -215.6px;
+  }
+  35.71% {
+    rotate: 28.5deg;
+    translate: -382.6px -207.7px;
+  }
+  39.29% {
+    rotate: 28.5deg;
+    translate: -367.1px -199.3px;
+  }
+  42.86% {
+    rotate: 28.5deg;
+    translate: -350.7px -190.4px;
+  }
+  46.43% {
+    rotate: 28.5deg;
+    translate: -333.7px -181.2px;
+  }
+  50% {
+    rotate: 28.5deg;
+    translate: -316.4px -171.8px;
+  }
+  53.57% {
+    rotate: 28.5deg;
+    translate: -299.1px -162.4px;
+  }
+  57.14% {
+    rotate: 28.5deg;
+    translate: -282.2px -153.2px;
+  }
+  60.71% {
+    rotate: 28.5deg;
+    translate: -265.8px -144.3px;
+  }
+  64.29% {
+    rotate: 28.5deg;
+    translate: -250.3px -135.9px;
+  }
+  67.86% {
+    rotate: 28.5deg;
+    translate: -235.8px -128px;
+  }
+  71.43% {
+    rotate: 28.5deg;
+    translate: -222.6px -120.9px;
+  }
+  75% {
+    rotate: 28.5deg;
+    translate: -210.8px -114.5px;
+  }
+  78.57% {
+    rotate: 28.5deg;
+    translate: -200.4px -108.8px;
+  }
+  82.14% {
+    rotate: 28.5deg;
+    translate: -191.3px -103.8px;
+  }
+  85.71% {
+    rotate: 28.5deg;
+    translate: -183.4px -99.6px;
+  }
+  89.29% {
+    rotate: 28.5deg;
+    translate: -176.7px -95.9px;
+  }
+  92.86% {
+    rotate: 28.5deg;
+    translate: -170.8px -92.7px;
+  }
+  96.43% {
+    rotate: 28.5deg;
+    translate: -165.5px -89.8px;
+  }
+  100% {
+    rotate: 28.5deg;
+    translate: -160.5px -87.1px;
+  }
+}
+@keyframes ride-b-flag2--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -233.9px -127px;
+  }
+  1.39% {
+    rotate: 28.5deg;
+    translate: -223.1px -121.2px;
+  }
+  2.78% {
+    rotate: 28.5deg;
+    translate: -212.8px -115.5px;
+  }
+  4.17% {
+    rotate: 28.5deg;
+    translate: -202.8px -110.1px;
+  }
+  5.56% {
+    rotate: 28.5deg;
+    translate: -193.1px -104.8px;
+  }
+  6.94% {
+    rotate: 28.5deg;
+    translate: -183.7px -99.7px;
+  }
+  8.33% {
+    rotate: 28.5deg;
+    translate: -174.5px -94.7px;
+  }
+  9.72% {
+    rotate: 28.5deg;
+    translate: -165.5px -89.9px;
+  }
+  11.11% {
+    rotate: 28.5deg;
+    translate: -156.6px -85px;
+  }
+  12.5% {
+    rotate: 28.5deg;
+    translate: -147.8px -80.2px;
+  }
+  13.89% {
+    rotate: 28.5deg;
+    translate: -139px -75.5px;
+  }
+  15.28% {
+    rotate: 28.499deg;
+    translate: -130.2px -70.7px;
+  }
+  16.67% {
+    rotate: 28.499deg;
+    translate: -121.3px -65.9px;
+  }
+  18.06% {
+    rotate: 28.498deg;
+    translate: -112.4px -61px;
+  }
+  19.44% {
+    rotate: 28.497deg;
+    translate: -103.3px -56.1px;
+  }
+  20.83% {
+    rotate: 28.494deg;
+    translate: -94.1px -51.1px;
+  }
+  22.22% {
+    rotate: 28.49deg;
+    translate: -84.7px -46px;
+  }
+  23.61% {
+    rotate: 28.482deg;
+    translate: -75.3px -40.8px;
+  }
+  25% {
+    rotate: 28.468deg;
+    translate: -65.7px -35.6px;
+  }
+  26.39% {
+    rotate: 28.442deg;
+    translate: -56.1px -30.4px;
+  }
+  27.78% {
+    rotate: 28.394deg;
+    translate: -46.4px -25.1px;
+  }
+  29.17% {
+    rotate: 28.307deg;
+    translate: -36.9px -19.9px;
+  }
+  30.56% {
+    rotate: 28.148deg;
+    translate: -27.7px -14.8px;
+  }
+  31.94% {
+    rotate: 27.864deg;
+    translate: -19.1px -10.1px;
+  }
+  33.33% {
+    rotate: 27.367deg;
+    translate: -11.5px -6px;
+  }
+  34.72% {
+    rotate: 26.543deg;
+    translate: -5.5px -2.8px;
+  }
+  36.11% {
+    rotate: 25.278deg;
+    translate: -1.7px -0.8px;
+  }
+  37.5% {
+    rotate: 23.561deg;
+    translate: -0.2px -0.1px;
+  }
+  38.89% {
+    rotate: 21.596deg;
+    translate: 0px 0px;
+  }
+  40.28% {
+    rotate: 19.58deg;
+    translate: 0px 0px;
+  }
+  41.67% {
+    rotate: 17.565deg;
+    translate: 0px 0px;
+  }
+  43.06% {
+    rotate: 15.553deg;
+    translate: 0px 0px;
+  }
+  44.44% {
+    rotate: 13.546deg;
+    translate: 0px 0px;
+  }
+  45.83% {
+    rotate: 11.546deg;
+    translate: 0px 0px;
+  }
+  47.22% {
+    rotate: 9.555deg;
+    translate: 0px 0px;
+  }
+  48.61% {
+    rotate: 7.578deg;
+    translate: 0px 0px;
+  }
+  50% {
+    rotate: 5.617deg;
+    translate: 0px 0px;
+  }
+  51.39% {
+    rotate: 3.678deg;
+    translate: 0px 0px;
+  }
+  52.78% {
+    rotate: 1.763deg;
+    translate: 0px 0px;
+  }
+  54.17% {
+    rotate: -0.124deg;
+    translate: 0px 0px;
+  }
+  55.56% {
+    rotate: -1.982deg;
+    translate: 0px 0px;
+  }
+  56.94% {
+    rotate: -3.81deg;
+    translate: 0px 0px;
+  }
+  58.33% {
+    rotate: -5.612deg;
+    translate: 0px 0px;
+  }
+  59.72% {
+    rotate: -7.39deg;
+    translate: 0px 0px;
+  }
+  61.11% {
+    rotate: -9.15deg;
+    translate: 0px 0px;
+  }
+  62.5% {
+    rotate: -10.9deg;
+    translate: 0px 0px;
+  }
+  63.89% {
+    rotate: -12.648deg;
+    translate: 0px 0px;
+  }
+  65.28% {
+    rotate: -14.402deg;
+    translate: 0px 0px;
+  }
+  66.67% {
+    rotate: -16.173deg;
+    translate: 0px 0px;
+  }
+  68.06% {
+    rotate: -17.969deg;
+    translate: 0px 0px;
+  }
+  69.44% {
+    rotate: -19.802deg;
+    translate: 0px 0px;
+  }
+  70.83% {
+    rotate: -21.68deg;
+    translate: 0px 0px;
+  }
+  72.22% {
+    rotate: -23.58deg;
+    translate: 0.2px -0.1px;
+  }
+  73.61% {
+    rotate: -25.279deg;
+    translate: 1.7px -0.8px;
+  }
+  75% {
+    rotate: -26.571deg;
+    translate: 5.7px -2.8px;
+  }
+  76.39% {
+    rotate: -27.428deg;
+    translate: 12.2px -6.3px;
+  }
+  77.78% {
+    rotate: -27.94deg;
+    translate: 20.9px -11.1px;
+  }
+  79.17% {
+    rotate: -28.222deg;
+    translate: 31.3px -16.8px;
+  }
+  80.56% {
+    rotate: -28.368deg;
+    translate: 42.9px -23.2px;
+  }
+  81.94% {
+    rotate: -28.44deg;
+    translate: 55.6px -30.1px;
+  }
+  83.33% {
+    rotate: -28.474deg;
+    translate: 69px -37.4px;
+  }
+  84.72% {
+    rotate: -28.489deg;
+    translate: 83.2px -45.1px;
+  }
+  86.11% {
+    rotate: -28.496deg;
+    translate: 97.9px -53.2px;
+  }
+  87.5% {
+    rotate: -28.498deg;
+    translate: 113px -61.4px;
+  }
+  88.89% {
+    rotate: -28.499deg;
+    translate: 128.2px -69.6px;
+  }
+  90.28% {
+    rotate: -28.5deg;
+    translate: 143.3px -77.8px;
+  }
+  91.67% {
+    rotate: -28.5deg;
+    translate: 158px -85.8px;
+  }
+  93.06% {
+    rotate: -28.5deg;
+    translate: 172.2px -93.5px;
+  }
+  94.44% {
+    rotate: -28.5deg;
+    translate: 185.7px -100.9px;
+  }
+  95.83% {
+    rotate: -28.5deg;
+    translate: 198.7px -107.9px;
+  }
+  97.22% {
+    rotate: -28.5deg;
+    translate: 211px -114.6px;
+  }
+  98.61% {
+    rotate: -28.5deg;
+    translate: 222.7px -120.9px;
+  }
+  100% {
+    rotate: -28.5deg;
+    translate: 234px -127px;
+  }
+}
+@keyframes come-b-flag2--carousel4-phone {
+  0% {
+    rotate: 28.5deg;
+    translate: -620px -336.7px;
+  }
+  3.57% {
+    rotate: 28.5deg;
+    translate: -615.1px -333.9px;
+  }
+  7.14% {
+    rotate: 28.5deg;
+    translate: -609.8px -331.1px;
+  }
+  10.71% {
+    rotate: 28.5deg;
+    translate: -603.9px -327.9px;
+  }
+  14.29% {
+    rotate: 28.5deg;
+    translate: -597.1px -324.2px;
+  }
+  17.86% {
+    rotate: 28.5deg;
+    translate: -589.3px -319.9px;
+  }
+  21.43% {
+    rotate: 28.5deg;
+    translate: -580.2px -315px;
+  }
+  25% {
+    rotate: 28.5deg;
+    translate: -569.7px -309.3px;
+  }
+  28.57% {
+    rotate: 28.5deg;
+    translate: -557.9px -302.9px;
+  }
+  32.14% {
+    rotate: 28.5deg;
+    translate: -544.7px -295.7px;
+  }
+  35.71% {
+    rotate: 28.5deg;
+    translate: -530.3px -287.9px;
+  }
+  39.29% {
+    rotate: 28.5deg;
+    translate: -514.7px -279.5px;
+  }
+  42.86% {
+    rotate: 28.5deg;
+    translate: -498.4px -270.6px;
+  }
+  46.43% {
+    rotate: 28.5deg;
+    translate: -481.4px -261.4px;
+  }
+  50% {
+    rotate: 28.5deg;
+    translate: -464.1px -252px;
+  }
+  53.57% {
+    rotate: 28.5deg;
+    translate: -446.8px -242.6px;
+  }
+  57.14% {
+    rotate: 28.5deg;
+    translate: -429.8px -233.4px;
+  }
+  60.71% {
+    rotate: 28.5deg;
+    translate: -413.4px -224.5px;
+  }
+  64.29% {
+    rotate: 28.5deg;
+    translate: -397.9px -216px;
+  }
+  67.86% {
+    rotate: 28.5deg;
+    translate: -383.5px -208.2px;
+  }
+  71.43% {
+    rotate: 28.5deg;
+    translate: -370.3px -201px;
+  }
+  75% {
+    rotate: 28.5deg;
+    translate: -358.4px -194.6px;
+  }
+  78.57% {
+    rotate: 28.5deg;
+    translate: -348px -188.9px;
+  }
+  82.14% {
+    rotate: 28.5deg;
+    translate: -338.9px -184px;
+  }
+  85.71% {
+    rotate: 28.5deg;
+    translate: -331.1px -179.8px;
+  }
+  89.29% {
+    rotate: 28.5deg;
+    translate: -324.3px -176.1px;
+  }
+  92.86% {
+    rotate: 28.5deg;
+    translate: -318.4px -172.9px;
+  }
+  96.43% {
+    rotate: 28.5deg;
+    translate: -313.1px -170px;
+  }
+  100% {
+    rotate: 28.5deg;
+    translate: -308.1px -167.3px;
+  }
+}
+@keyframes ride-b-rope--carousel4-phone {
+  0% {
+    rotate: 46.5deg;
+    scale: 0.795;
+  }
+  1.39% {
+    rotate: 44.16deg;
+    scale: 0.809;
+  }
+  2.78% {
+    rotate: 41.95deg;
+    scale: 0.826;
+  }
+  4.17% {
+    rotate: 39.89deg;
+    scale: 0.846;
+  }
+  5.56% {
+    rotate: 38.07deg;
+    scale: 0.869;
+  }
+  6.94% {
+    rotate: 36.53deg;
+    scale: 0.896;
+  }
+  8.33% {
+    rotate: 35.27deg;
+    scale: 0.926;
+  }
+  9.72% {
+    rotate: 34.14deg;
+    scale: 0.957;
+  }
+  11.11% {
+    rotate: 32.89deg;
+    scale: 0.986;
+  }
+  12.5% {
+    rotate: 31.42deg;
+    scale: 1.011;
+  }
+  13.89% {
+    rotate: 29.73deg;
+    scale: 1.032;
+  }
+  15.28% {
+    rotate: 27.78deg;
+    scale: 1.049;
+  }
+  16.67% {
+    rotate: 25.52deg;
+    scale: 1.061;
+  }
+  18.06% {
+    rotate: 22.93deg;
+    scale: 1.067;
+  }
+  19.44% {
+    rotate: 19.99deg;
+    scale: 1.067;
+  }
+  20.83% {
+    rotate: 16.67deg;
+    scale: 1.061;
+  }
+  22.22% {
+    rotate: 13.04deg;
+    scale: 1.05;
+  }
+  23.61% {
+    rotate: 9.22deg;
+    scale: 1.036;
+  }
+  25% {
+    rotate: 5.51deg;
+    scale: 1.021;
+  }
+  26.39% {
+    rotate: 2.43deg;
+    scale: 1.009;
+  }
+  27.78% {
+    rotate: 0.56deg;
+    scale: 1.002;
+  }
+  29.17% {
+    rotate: 0.01deg;
+    scale: 1;
+  }
+  30.56% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  31.94% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  33.33% {
+    rotate: -0.01deg;
+    scale: 1;
+  }
+  34.72% {
+    rotate: -0.2deg;
+    scale: 0.997;
+  }
+  36.11% {
+    rotate: -0.71deg;
+    scale: 0.99;
+  }
+  37.5% {
+    rotate: -1.52deg;
+    scale: 0.981;
+  }
+  38.89% {
+    rotate: -2.5deg;
+    scale: 0.971;
+  }
+  40.28% {
+    rotate: -3.53deg;
+    scale: 0.964;
+  }
+  41.67% {
+    rotate: -4.53deg;
+    scale: 0.96;
+  }
+  43.06% {
+    rotate: -5.43deg;
+    scale: 0.96;
+  }
+  44.44% {
+    rotate: -6.19deg;
+    scale: 0.964;
+  }
+  45.83% {
+    rotate: -6.8deg;
+    scale: 0.971;
+  }
+  47.22% {
+    rotate: -7.22deg;
+    scale: 0.98;
+  }
+  48.61% {
+    rotate: -7.46deg;
+    scale: 0.993;
+  }
+  50% {
+    rotate: -7.5deg;
+    scale: 1.009;
+  }
+  51.39% {
+    rotate: -7.33deg;
+    scale: 1.028;
+  }
+  52.78% {
+    rotate: -6.96deg;
+    scale: 1.05;
+  }
+  54.17% {
+    rotate: -6.37deg;
+    scale: 1.074;
+  }
+  55.56% {
+    rotate: -5.57deg;
+    scale: 1.101;
+  }
+  56.94% {
+    rotate: -4.56deg;
+    scale: 1.131;
+  }
+  58.33% {
+    rotate: -3.34deg;
+    scale: 1.164;
+  }
+  59.72% {
+    rotate: -1.92deg;
+    scale: 1.199;
+  }
+  61.11% {
+    rotate: -0.33deg;
+    scale: 1.238;
+  }
+  62.5% {
+    rotate: 1.41deg;
+    scale: 1.279;
+  }
+  63.89% {
+    rotate: 2.96deg;
+    scale: 1.321;
+  }
+  65.28% {
+    rotate: 3.98deg;
+    scale: 1.363;
+  }
+  66.67% {
+    rotate: 4.42deg;
+    scale: 1.404;
+  }
+  68.06% {
+    rotate: 4.4deg;
+    scale: 1.442;
+  }
+  69.44% {
+    rotate: 4.08deg;
+    scale: 1.48;
+  }
+  70.83% {
+    rotate: 3.59deg;
+    scale: 1.517;
+  }
+  72.22% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  73.61% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  75% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  76.39% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  77.78% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  79.17% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  80.56% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  81.94% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  83.33% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  84.72% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  86.11% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  87.5% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  88.89% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  90.28% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  91.67% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  93.06% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  94.44% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  95.83% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  97.22% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  98.61% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+  100% {
+    rotate: 3.48deg;
+    scale: 1.524;
+  }
+}
+@keyframes come-b-rope--carousel4-phone {
+  0% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  1.79% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  3.57% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  5.36% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  7.14% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  8.93% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  10.71% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  12.5% {
+    rotate: 67.89deg;
+    scale: 0.754;
+  }
+  14.29% {
+    rotate: 66.83deg;
+    scale: 0.754;
+  }
+  16.07% {
+    rotate: 65.68deg;
+    scale: 0.753;
+  }
+  17.86% {
+    rotate: 64.43deg;
+    scale: 0.753;
+  }
+  19.64% {
+    rotate: 63.1deg;
+    scale: 0.753;
+  }
+  21.43% {
+    rotate: 61.66deg;
+    scale: 0.754;
+  }
+  23.21% {
+    rotate: 60.13deg;
+    scale: 0.755;
+  }
+  25% {
+    rotate: 58.49deg;
+    scale: 0.757;
+  }
+  26.79% {
+    rotate: 56.77deg;
+    scale: 0.76;
+  }
+  28.57% {
+    rotate: 54.96deg;
+    scale: 0.764;
+  }
+  30.36% {
+    rotate: 53.07deg;
+    scale: 0.769;
+  }
+  32.14% {
+    rotate: 51.13deg;
+    scale: 0.775;
+  }
+  33.93% {
+    rotate: 49.14deg;
+    scale: 0.783;
+  }
+  35.71% {
+    rotate: 47.13deg;
+    scale: 0.792;
+  }
+  37.5% {
+    rotate: 45.12deg;
+    scale: 0.803;
+  }
+  39.29% {
+    rotate: 43.16deg;
+    scale: 0.816;
+  }
+  41.07% {
+    rotate: 41.29deg;
+    scale: 0.832;
+  }
+  42.86% {
+    rotate: 39.56deg;
+    scale: 0.849;
+  }
+  44.64% {
+    rotate: 38.01deg;
+    scale: 0.87;
+  }
+  46.43% {
+    rotate: 36.69deg;
+    scale: 0.892;
+  }
+  48.21% {
+    rotate: 35.61deg;
+    scale: 0.917;
+  }
+  50% {
+    rotate: 34.69deg;
+    scale: 0.942;
+  }
+  51.79% {
+    rotate: 33.8deg;
+    scale: 0.966;
+  }
+  53.57% {
+    rotate: 32.83deg;
+    scale: 0.987;
+  }
+  55.36% {
+    rotate: 31.79deg;
+    scale: 1.005;
+  }
+  57.14% {
+    rotate: 30.69deg;
+    scale: 1.021;
+  }
+  58.93% {
+    rotate: 29.55deg;
+    scale: 1.034;
+  }
+  60.71% {
+    rotate: 28.35deg;
+    scale: 1.045;
+  }
+  62.5% {
+    rotate: 27.12deg;
+    scale: 1.053;
+  }
+  64.29% {
+    rotate: 25.86deg;
+    scale: 1.059;
+  }
+  66.07% {
+    rotate: 24.59deg;
+    scale: 1.064;
+  }
+  67.86% {
+    rotate: 23.3deg;
+    scale: 1.066;
+  }
+  69.64% {
+    rotate: 22.01deg;
+    scale: 1.067;
+  }
+  71.43% {
+    rotate: 20.73deg;
+    scale: 1.067;
+  }
+  73.21% {
+    rotate: 19.47deg;
+    scale: 1.066;
+  }
+  75% {
+    rotate: 18.23deg;
+    scale: 1.064;
+  }
+  76.79% {
+    rotate: 17.03deg;
+    scale: 1.062;
+  }
+  78.57% {
+    rotate: 15.87deg;
+    scale: 1.059;
+  }
+  80.36% {
+    rotate: 14.75deg;
+    scale: 1.055;
+  }
+  82.14% {
+    rotate: 13.69deg;
+    scale: 1.052;
+  }
+  83.93% {
+    rotate: 12.68deg;
+    scale: 1.049;
+  }
+  85.71% {
+    rotate: 11.74deg;
+    scale: 1.045;
+  }
+  87.5% {
+    rotate: 10.84deg;
+    scale: 1.042;
+  }
+  89.29% {
+    rotate: 10.01deg;
+    scale: 1.039;
+  }
+  91.07% {
+    rotate: 9.22deg;
+    scale: 1.036;
+  }
+  92.86% {
+    rotate: 8.48deg;
+    scale: 1.033;
+  }
+  94.64% {
+    rotate: 7.79deg;
+    scale: 1.03;
+  }
+  96.43% {
+    rotate: 7.12deg;
+    scale: 1.028;
+  }
+  98.21% {
+    rotate: 6.49deg;
+    scale: 1.025;
+  }
+  100% {
+    rotate: 5.87deg;
+    scale: 1.023;
+  }
+}
+@keyframes ride-b-cord1a--carousel4-phone {
+  0% {
+    rotate: 11.41deg;
+    scale: 1.374;
+  }
+  2.08% {
+    rotate: 11.5deg;
+    scale: 1.374;
+  }
+  4.17% {
+    rotate: 11.82deg;
+    scale: 1.373;
+  }
+  6.25% {
+    rotate: 12.75deg;
+    scale: 1.368;
+  }
+  8.33% {
+    rotate: 14.99deg;
+    scale: 1.354;
+  }
+  10.42% {
+    rotate: 19.01deg;
+    scale: 1.328;
+  }
+  12.5% {
+    rotate: 23.17deg;
+    scale: 1.302;
+  }
+  14.58% {
+    rotate: 25.33deg;
+    scale: 1.275;
+  }
+  16.67% {
+    rotate: 25.61deg;
+    scale: 1.241;
+  }
+  18.75% {
+    rotate: 24.27deg;
+    scale: 1.198;
+  }
+  20.83% {
+    rotate: 21.42deg;
+    scale: 1.149;
+  }
+  22.92% {
+    rotate: 17.19deg;
+    scale: 1.099;
+  }
+  25% {
+    rotate: 11.91deg;
+    scale: 1.054;
+  }
+  27.08% {
+    rotate: 6.38deg;
+    scale: 1.022;
+  }
+  29.17% {
+    rotate: 2.04deg;
+    scale: 1.006;
+  }
+  31.25% {
+    rotate: 0.15deg;
+    scale: 1;
+  }
+  33.33% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  35.42% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  37.5% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  39.58% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  41.67% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  43.75% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  45.83% {
+    rotate: -0.71deg;
+    scale: 1;
+  }
+  47.92% {
+    rotate: -3.88deg;
+    scale: 1.003;
+  }
+  50% {
+    rotate: -8.65deg;
+    scale: 1.022;
+  }
+  52.08% {
+    rotate: -12.96deg;
+    scale: 1.059;
+  }
+  54.17% {
+    rotate: -15.56deg;
+    scale: 1.106;
+  }
+  56.25% {
+    rotate: -16.22deg;
+    scale: 1.156;
+  }
+  58.33% {
+    rotate: -15.03deg;
+    scale: 1.201;
+  }
+  60.42% {
+    rotate: -12.17deg;
+    scale: 1.239;
+  }
+  62.5% {
+    rotate: -7.8deg;
+    scale: 1.271;
+  }
+  64.58% {
+    rotate: -2.11deg;
+    scale: 1.301;
+  }
+  66.67% {
+    rotate: 3.41deg;
+    scale: 1.331;
+  }
+  68.75% {
+    rotate: 7.13deg;
+    scale: 1.352;
+  }
+  70.83% {
+    rotate: 9.21deg;
+    scale: 1.363;
+  }
+  72.92% {
+    rotate: 10.29deg;
+    scale: 1.369;
+  }
+  75% {
+    rotate: 10.84deg;
+    scale: 1.372;
+  }
+  77.08% {
+    rotate: 11.1deg;
+    scale: 1.373;
+  }
+  79.17% {
+    rotate: 11.24deg;
+    scale: 1.374;
+  }
+  81.25% {
+    rotate: 11.3deg;
+    scale: 1.374;
+  }
+  83.33% {
+    rotate: 11.34deg;
+    scale: 1.374;
+  }
+  85.42% {
+    rotate: 11.35deg;
+    scale: 1.374;
+  }
+  87.5% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  89.58% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  91.67% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  93.75% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  95.83% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  97.92% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  100% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+}
+@keyframes come-b-cord1a--carousel4-phone {
+  0% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  3.57% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  7.14% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  10.71% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  14.29% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  17.86% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  21.43% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  25% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  28.57% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  32.14% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  35.71% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  39.29% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  42.86% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  46.43% {
+    rotate: 11.36deg;
+    scale: 1.374;
+  }
+  50% {
+    rotate: 11.37deg;
+    scale: 1.374;
+  }
+  53.57% {
+    rotate: 11.37deg;
+    scale: 1.374;
+  }
+  57.14% {
+    rotate: 11.37deg;
+    scale: 1.374;
+  }
+  60.71% {
+    rotate: 11.37deg;
+    scale: 1.374;
+  }
+  64.29% {
+    rotate: 11.38deg;
+    scale: 1.374;
+  }
+  67.86% {
+    rotate: 11.4deg;
+    scale: 1.374;
+  }
+  71.43% {
+    rotate: 11.44deg;
+    scale: 1.374;
+  }
+  75% {
+    rotate: 11.51deg;
+    scale: 1.374;
+  }
+  78.57% {
+    rotate: 11.61deg;
+    scale: 1.373;
+  }
+  82.14% {
+    rotate: 11.76deg;
+    scale: 1.373;
+  }
+  85.71% {
+    rotate: 11.96deg;
+    scale: 1.372;
+  }
+  89.29% {
+    rotate: 12.19deg;
+    scale: 1.371;
+  }
+  92.86% {
+    rotate: 12.47deg;
+    scale: 1.369;
+  }
+  96.43% {
+    rotate: 12.8deg;
+    scale: 1.367;
+  }
+  100% {
+    rotate: 13.18deg;
+    scale: 1.365;
+  }
+}
+@keyframes ride-b-cord1b--carousel4-phone {
+  0% {
+    rotate: 12.71deg;
+    scale: 0.705;
+  }
+  2.08% {
+    rotate: 12.8deg;
+    scale: 0.705;
+  }
+  4.17% {
+    rotate: 13.12deg;
+    scale: 0.706;
+  }
+  6.25% {
+    rotate: 14.03deg;
+    scale: 0.709;
+  }
+  8.33% {
+    rotate: 16.13deg;
+    scale: 0.719;
+  }
+  10.42% {
+    rotate: 19.44deg;
+    scale: 0.747;
+  }
+  12.5% {
+    rotate: 22.04deg;
+    scale: 0.788;
+  }
+  14.58% {
+    rotate: 22.46deg;
+    scale: 0.825;
+  }
+  16.67% {
+    rotate: 21.24deg;
+    scale: 0.857;
+  }
+  18.75% {
+    rotate: 18.82deg;
+    scale: 0.884;
+  }
+  20.83% {
+    rotate: 15.54deg;
+    scale: 0.909;
+  }
+  22.92% {
+    rotate: 11.69deg;
+    scale: 0.932;
+  }
+  25% {
+    rotate: 7.62deg;
+    scale: 0.954;
+  }
+  27.08% {
+    rotate: 3.88deg;
+    scale: 0.976;
+  }
+  29.17% {
+    rotate: 1.2deg;
+    scale: 0.992;
+  }
+  31.25% {
+    rotate: 0.09deg;
+    scale: 0.999;
+  }
+  33.33% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  35.42% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  37.5% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  39.58% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  41.67% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  43.75% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  45.83% {
+    rotate: -0.3deg;
+    scale: 0.997;
+  }
+  47.92% {
+    rotate: -1.69deg;
+    scale: 0.981;
+  }
+  50% {
+    rotate: -3.9deg;
+    scale: 0.957;
+  }
+  52.08% {
+    rotate: -6.13deg;
+    scale: 0.932;
+  }
+  54.17% {
+    rotate: -7.75deg;
+    scale: 0.909;
+  }
+  56.25% {
+    rotate: -8.47deg;
+    scale: 0.885;
+  }
+  58.33% {
+    rotate: -8.11deg;
+    scale: 0.859;
+  }
+  60.42% {
+    rotate: -6.55deg;
+    scale: 0.83;
+  }
+  62.5% {
+    rotate: -3.69deg;
+    scale: 0.798;
+  }
+  64.58% {
+    rotate: 0.57deg;
+    scale: 0.764;
+  }
+  66.67% {
+    rotate: 5.18deg;
+    scale: 0.735;
+  }
+  68.75% {
+    rotate: 8.56deg;
+    scale: 0.719;
+  }
+  70.83% {
+    rotate: 10.55deg;
+    scale: 0.711;
+  }
+  72.92% {
+    rotate: 11.6deg;
+    scale: 0.708;
+  }
+  75% {
+    rotate: 12.14deg;
+    scale: 0.706;
+  }
+  77.08% {
+    rotate: 12.41deg;
+    scale: 0.705;
+  }
+  79.17% {
+    rotate: 12.54deg;
+    scale: 0.705;
+  }
+  81.25% {
+    rotate: 12.6deg;
+    scale: 0.705;
+  }
+  83.33% {
+    rotate: 12.64deg;
+    scale: 0.705;
+  }
+  85.42% {
+    rotate: 12.65deg;
+    scale: 0.705;
+  }
+  87.5% {
+    rotate: 12.66deg;
+    scale: 0.705;
+  }
+  89.58% {
+    rotate: 12.66deg;
+    scale: 0.705;
+  }
+  91.67% {
+    rotate: 12.66deg;
+    scale: 0.705;
+  }
+  93.75% {
+    rotate: 12.66deg;
+    scale: 0.705;
+  }
+  95.83% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  97.92% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  100% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+}
+@keyframes come-b-cord1b--carousel4-phone {
+  0% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  3.57% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  7.14% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  10.71% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  14.29% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  17.86% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  21.43% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  25% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  28.57% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  32.14% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  35.71% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  39.29% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  42.86% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  46.43% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  50% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  53.57% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  57.14% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  60.71% {
+    rotate: 12.67deg;
+    scale: 0.705;
+  }
+  64.29% {
+    rotate: 12.68deg;
+    scale: 0.705;
+  }
+  67.86% {
+    rotate: 12.7deg;
+    scale: 0.705;
+  }
+  71.43% {
+    rotate: 12.74deg;
+    scale: 0.705;
+  }
+  75% {
+    rotate: 12.81deg;
+    scale: 0.705;
+  }
+  78.57% {
+    rotate: 12.91deg;
+    scale: 0.705;
+  }
+  82.14% {
+    rotate: 13.06deg;
+    scale: 0.706;
+  }
+  85.71% {
+    rotate: 13.25deg;
+    scale: 0.706;
+  }
+  89.29% {
+    rotate: 13.49deg;
+    scale: 0.707;
+  }
+  92.86% {
+    rotate: 13.76deg;
+    scale: 0.708;
+  }
+  96.43% {
+    rotate: 14.08deg;
+    scale: 0.709;
+  }
+  100% {
+    rotate: 14.44deg;
+    scale: 0.71;
+  }
+}
+@keyframes ride-b-cord2a--carousel4-phone {
+  0% {
+    rotate: 22.38deg;
+    scale: 1.373;
+  }
+  2.08% {
+    rotate: 22.43deg;
+    scale: 1.373;
+  }
+  4.17% {
+    rotate: 22.55deg;
+    scale: 1.372;
+  }
+  6.25% {
+    rotate: 22.79deg;
+    scale: 1.371;
+  }
+  8.33% {
+    rotate: 23.24deg;
+    scale: 1.369;
+  }
+  10.42% {
+    rotate: 24.03deg;
+    scale: 1.363;
+  }
+  12.5% {
+    rotate: 25.34deg;
+    scale: 1.353;
+  }
+  14.58% {
+    rotate: 27.33deg;
+    scale: 1.336;
+  }
+  16.67% {
+    rotate: 29.88deg;
+    scale: 1.313;
+  }
+  18.75% {
+    rotate: 32.14deg;
+    scale: 1.288;
+  }
+  20.83% {
+    rotate: 33.31deg;
+    scale: 1.259;
+  }
+  22.92% {
+    rotate: 33.21deg;
+    scale: 1.224;
+  }
+  25% {
+    rotate: 31.66deg;
+    scale: 1.181;
+  }
+  27.08% {
+    rotate: 28.43deg;
+    scale: 1.13;
+  }
+  29.17% {
+    rotate: 23.33deg;
+    scale: 1.078;
+  }
+  31.25% {
+    rotate: 16.46deg;
+    scale: 1.033;
+  }
+  33.33% {
+    rotate: 8.8deg;
+    scale: 1.007;
+  }
+  35.42% {
+    rotate: 2.63deg;
+    scale: 0.999;
+  }
+  37.5% {
+    rotate: 0.13deg;
+    scale: 1;
+  }
+  39.58% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  41.67% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  43.75% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  45.83% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  47.92% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  50% {
+    rotate: -0.1deg;
+    scale: 1;
+  }
+  52.08% {
+    rotate: -1.59deg;
+    scale: 1.007;
+  }
+  54.17% {
+    rotate: -4.78deg;
+    scale: 1.027;
+  }
+  56.25% {
+    rotate: -8.16deg;
+    scale: 1.063;
+  }
+  58.33% {
+    rotate: -10.5deg;
+    scale: 1.107;
+  }
+  60.42% {
+    rotate: -11.41deg;
+    scale: 1.152;
+  }
+  62.5% {
+    rotate: -10.94deg;
+    scale: 1.192;
+  }
+  64.58% {
+    rotate: -9.19deg;
+    scale: 1.226;
+  }
+  66.67% {
+    rotate: -6.2deg;
+    scale: 1.253;
+  }
+  68.75% {
+    rotate: -1.94deg;
+    scale: 1.275;
+  }
+  70.83% {
+    rotate: 3.71deg;
+    scale: 1.295;
+  }
+  72.92% {
+    rotate: 10.47deg;
+    scale: 1.319;
+  }
+  75% {
+    rotate: 16.08deg;
+    scale: 1.343;
+  }
+  77.08% {
+    rotate: 19.48deg;
+    scale: 1.36;
+  }
+  79.17% {
+    rotate: 21.17deg;
+    scale: 1.368;
+  }
+  81.25% {
+    rotate: 21.91deg;
+    scale: 1.372;
+  }
+  83.33% {
+    rotate: 22.19deg;
+    scale: 1.373;
+  }
+  85.42% {
+    rotate: 22.29deg;
+    scale: 1.373;
+  }
+  87.5% {
+    rotate: 22.32deg;
+    scale: 1.373;
+  }
+  89.58% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  91.67% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  93.75% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  95.83% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  97.92% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  100% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+}
+@keyframes come-b-cord2a--carousel4-phone {
+  0% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  3.57% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  7.14% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  10.71% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  14.29% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  17.86% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  21.43% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  25% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  28.57% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  32.14% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  35.71% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  39.29% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  42.86% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  46.43% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  50% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  53.57% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  57.14% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  60.71% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  64.29% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  67.86% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  71.43% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  75% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  78.57% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  82.14% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  85.71% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  89.29% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  92.86% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  96.43% {
+    rotate: 22.33deg;
+    scale: 1.373;
+  }
+  100% {
+    rotate: 22.34deg;
+    scale: 1.373;
+  }
+}
+@keyframes ride-b-cord2b--carousel4-phone {
+  0% {
+    rotate: 18.35deg;
+    scale: 0.699;
+  }
+  2.08% {
+    rotate: 18.41deg;
+    scale: 0.699;
+  }
+  4.17% {
+    rotate: 18.53deg;
+    scale: 0.7;
+  }
+  6.25% {
+    rotate: 18.77deg;
+    scale: 0.7;
+  }
+  8.33% {
+    rotate: 19.21deg;
+    scale: 0.702;
+  }
+  10.42% {
+    rotate: 19.97deg;
+    scale: 0.705;
+  }
+  12.5% {
+    rotate: 21.2deg;
+    scale: 0.712;
+  }
+  14.58% {
+    rotate: 22.89deg;
+    scale: 0.726;
+  }
+  16.67% {
+    rotate: 24.76deg;
+    scale: 0.749;
+  }
+  18.75% {
+    rotate: 25.95deg;
+    scale: 0.777;
+  }
+  20.83% {
+    rotate: 25.92deg;
+    scale: 0.804;
+  }
+  22.92% {
+    rotate: 24.72deg;
+    scale: 0.831;
+  }
+  25% {
+    rotate: 22.39deg;
+    scale: 0.856;
+  }
+  27.08% {
+    rotate: 18.98deg;
+    scale: 0.881;
+  }
+  29.17% {
+    rotate: 14.66deg;
+    scale: 0.907;
+  }
+  31.25% {
+    rotate: 9.76deg;
+    scale: 0.935;
+  }
+  33.33% {
+    rotate: 4.98deg;
+    scale: 0.965;
+  }
+  35.42% {
+    rotate: 1.45deg;
+    scale: 0.989;
+  }
+  37.5% {
+    rotate: 0.07deg;
+    scale: 0.999;
+  }
+  39.58% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  41.67% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  43.75% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  45.83% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  47.92% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  50% {
+    rotate: -0.05deg;
+    scale: 1;
+  }
+  52.08% {
+    rotate: -0.73deg;
+    scale: 0.993;
+  }
+  54.17% {
+    rotate: -2.27deg;
+    scale: 0.977;
+  }
+  56.25% {
+    rotate: -4.08deg;
+    scale: 0.958;
+  }
+  58.33% {
+    rotate: -5.6deg;
+    scale: 0.938;
+  }
+  60.42% {
+    rotate: -6.51deg;
+    scale: 0.919;
+  }
+  62.5% {
+    rotate: -6.68deg;
+    scale: 0.898;
+  }
+  64.58% {
+    rotate: -6.04deg;
+    scale: 0.874;
+  }
+  66.67% {
+    rotate: -4.49deg;
+    scale: 0.847;
+  }
+  68.75% {
+    rotate: -1.86deg;
+    scale: 0.816;
+  }
+  70.83% {
+    rotate: 2.1deg;
+    scale: 0.781;
+  }
+  72.92% {
+    rotate: 7.43deg;
+    scale: 0.745;
+  }
+  75% {
+    rotate: 12.33deg;
+    scale: 0.72;
+  }
+  77.08% {
+    rotate: 15.51deg;
+    scale: 0.707;
+  }
+  79.17% {
+    rotate: 17.16deg;
+    scale: 0.702;
+  }
+  81.25% {
+    rotate: 17.88deg;
+    scale: 0.7;
+  }
+  83.33% {
+    rotate: 18.17deg;
+    scale: 0.699;
+  }
+  85.42% {
+    rotate: 18.27deg;
+    scale: 0.699;
+  }
+  87.5% {
+    rotate: 18.3deg;
+    scale: 0.699;
+  }
+  89.58% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  91.67% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  93.75% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  95.83% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  97.92% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  100% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+}
+@keyframes come-b-cord2b--carousel4-phone {
+  0% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  3.57% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  7.14% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  10.71% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  14.29% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  17.86% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  21.43% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  25% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  28.57% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  32.14% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  35.71% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  39.29% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  42.86% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  46.43% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  50% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  53.57% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  57.14% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  60.71% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  64.29% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  67.86% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  71.43% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  75% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  78.57% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  82.14% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  85.71% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  89.29% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  92.86% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  96.43% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+  100% {
+    rotate: 18.31deg;
+    scale: 0.699;
+  }
+}
+.one-ui.carousel4-phone .one {
+  animation: ride-one--carousel4-phone 24s linear calc((var(--wait, 0) + 0 - var(--from, 12.9)) * 1s) infinite backwards;
+}
+.one-ui.carousel4-phone .on .one {
+  animation:
+    ride-one--carousel4-phone 24s linear calc((var(--wait, 0) + 0 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-one--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .again .one {
+  animation:
+    ride-b-one--carousel4-phone 24s linear calc((var(--wait, 0) + 0 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-b-one--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .spin {
+  animation: ride-spin--carousel4-phone 24s linear calc((var(--wait, 0) + 0 - var(--from, 12.9)) * 1s) infinite backwards;
+}
+.one-ui.carousel4-phone .on .spin {
+  animation:
+    ride-spin--carousel4-phone 24s linear calc((var(--wait, 0) + 0 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-spin--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .again .spin {
+  animation:
+    ride-b-spin--carousel4-phone 24s linear calc((var(--wait, 0) + 0 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-b-spin--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .lean {
+  animation: ride-lean--carousel4-phone 24s linear calc((var(--wait, 0) + 0 - var(--from, 12.9)) * 1s) infinite backwards;
+}
+.one-ui.carousel4-phone .on .lean {
+  animation:
+    ride-lean--carousel4-phone 24s linear calc((var(--wait, 0) + 0 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-lean--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .again .lean {
+  animation:
+    ride-b-lean--carousel4-phone 24s linear calc((var(--wait, 0) + 0 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-b-lean--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .flag0 {
+  animation: ride-flag0--carousel4-phone 24s linear calc((var(--wait, 0) + 6.931 - var(--from, 12.9)) * 1s) infinite backwards;
+}
+.one-ui.carousel4-phone .on .flag0 {
+  animation:
+    ride-flag0--carousel4-phone 24s linear calc((var(--wait, 0) + 6.931 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-flag0--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .again .flag0 {
+  animation:
+    ride-b-flag0--carousel4-phone 24s linear calc((var(--wait, 0) + 6.931 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-b-flag0--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .flag1 {
+  animation: ride-flag1--carousel4-phone 24s linear calc((var(--wait, 0) + 11.265 - var(--from, 12.9)) * 1s) infinite backwards;
+}
+.one-ui.carousel4-phone .on .flag1 {
+  animation:
+    ride-flag1--carousel4-phone 24s linear calc((var(--wait, 0) + 11.265 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-flag1--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .again .flag1 {
+  animation:
+    ride-b-flag1--carousel4-phone 24s linear calc((var(--wait, 0) + 11.265 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-b-flag1--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .flag2 {
+  animation: ride-flag2--carousel4-phone 24s linear calc((var(--wait, 0) + 14.857 - var(--from, 12.9)) * 1s) infinite backwards;
+}
+.one-ui.carousel4-phone .on .flag2 {
+  animation:
+    ride-flag2--carousel4-phone 24s linear calc((var(--wait, 0) + 14.857 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-flag2--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .again .flag2 {
+  animation:
+    ride-b-flag2--carousel4-phone 24s linear calc((var(--wait, 0) + 14.857 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-b-flag2--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .rope {
+  animation: ride-rope--carousel4-phone 24s linear calc((var(--wait, 0) + 6.931 - var(--from, 12.9)) * 1s) infinite backwards;
+}
+.one-ui.carousel4-phone .on .rope {
+  animation:
+    ride-rope--carousel4-phone 24s linear calc((var(--wait, 0) + 6.931 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-rope--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .again .rope {
+  animation:
+    ride-b-rope--carousel4-phone 24s linear calc((var(--wait, 0) + 6.931 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-b-rope--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .cord1a {
+  animation: ride-cord1a--carousel4-phone 24s linear calc((var(--wait, 0) + 11.265 - var(--from, 12.9)) * 1s) infinite backwards;
+}
+.one-ui.carousel4-phone .on .cord1a {
+  animation:
+    ride-cord1a--carousel4-phone 24s linear calc((var(--wait, 0) + 11.265 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-cord1a--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .again .cord1a {
+  animation:
+    ride-b-cord1a--carousel4-phone 24s linear calc((var(--wait, 0) + 11.265 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-b-cord1a--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .cord1b {
+  animation: ride-cord1b--carousel4-phone 24s linear calc((var(--wait, 0) + 11.265 - var(--from, 12.9)) * 1s) infinite backwards;
+}
+.one-ui.carousel4-phone .on .cord1b {
+  animation:
+    ride-cord1b--carousel4-phone 24s linear calc((var(--wait, 0) + 11.265 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-cord1b--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .again .cord1b {
+  animation:
+    ride-b-cord1b--carousel4-phone 24s linear calc((var(--wait, 0) + 11.265 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-b-cord1b--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .cord2a {
+  animation: ride-cord2a--carousel4-phone 24s linear calc((var(--wait, 0) + 14.857 - var(--from, 12.9)) * 1s) infinite backwards;
+}
+.one-ui.carousel4-phone .on .cord2a {
+  animation:
+    ride-cord2a--carousel4-phone 24s linear calc((var(--wait, 0) + 14.857 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-cord2a--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .again .cord2a {
+  animation:
+    ride-b-cord2a--carousel4-phone 24s linear calc((var(--wait, 0) + 14.857 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-b-cord2a--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .cord2b {
+  animation: ride-cord2b--carousel4-phone 24s linear calc((var(--wait, 0) + 14.857 - var(--from, 12.9)) * 1s) infinite backwards;
+}
+.one-ui.carousel4-phone .on .cord2b {
+  animation:
+    ride-cord2b--carousel4-phone 24s linear calc((var(--wait, 0) + 14.857 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-cord2b--carousel4-phone 3.2s linear;
+}
+.one-ui.carousel4-phone .again .cord2b {
+  animation:
+    ride-b-cord2b--carousel4-phone 24s linear calc((var(--wait, 0) + 14.857 - var(--from, 12.9)) * 1s) infinite backwards,
+    come-b-cord2b--carousel4-phone 3.2s linear;
+}
+@keyframes bump--carousel4-phone {
+  0%,
+  7%,
+  52%,
+  57%,
+  100% {
+    translate: 0 0;
+  }
+  2% {
+    translate: 0 -1.4px;
+  }
+  4.5% {
+    translate: 0 0.5px;
+  }
+  54% {
+    translate: 0 -1px;
+  }
+}
+@keyframes sway--carousel4-phone {
+  0%,
+  100% {
+    transform: skewX(-3deg);
+  }
+  50% {
+    transform: skewX(-1.2deg);
+  }
+}
+@keyframes puff--carousel4-phone {
+  to {
+    scale: 1.007 0.988;
+  }
+}
+.one-ui.carousel4-phone .bump {
+  animation: bump--carousel4-phone 3.6s ease-in-out infinite;
+}
+.one-ui.carousel4-phone .sway {
+  animation: sway--carousel4-phone 4.2s ease-in-out infinite;
+}
+.one-ui.carousel4-phone .puff {
+  animation: puff--carousel4-phone 1.3s ease-in-out infinite alternate;
+}
+@keyframes unroll--carousel4-phone {
+  0% {
+    transform: scaleX(0);
+  }
+  55% {
+    transform: scaleX(1.05);
+  }
+  78% {
+    transform: scaleX(0.985);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes loose--carousel4-phone {
+  0% {
+    visibility: visible;
+    opacity: 1;
+    translate: 0 0;
+    rotate: 0deg;
+  }
+  100% {
+    visibility: visible;
+    opacity: 0;
+    translate: -70px -46px;
+    rotate: -7deg;
+  }
+}
+.one-ui.carousel4-phone .next .string,
+.one-ui.carousel4-phone .back .string {
+  animation: ink--carousel4-phone 0.35s ease-out 0.8s backwards;
+}
+.one-ui.carousel4-phone .next .k0,
+.one-ui.carousel4-phone .back .k0 {
+  animation: unroll--carousel4-phone 0.8s cubic-bezier(0.3, 0.7, 0.3, 1) 0.22s backwards;
+}
+.one-ui.carousel4-phone .next .k1,
+.one-ui.carousel4-phone .back .k1 {
+  animation: unroll--carousel4-phone 0.8s cubic-bezier(0.3, 0.7, 0.3, 1) 0.35s backwards;
+}
+.one-ui.carousel4-phone .next .k2,
+.one-ui.carousel4-phone .back .k2 {
+  animation: unroll--carousel4-phone 0.8s cubic-bezier(0.3, 0.7, 0.3, 1) 0.48s backwards;
+}
+.one-ui.carousel4-phone .loose {
+  transform-origin: 100% 50%;
+}
+.one-ui.carousel4-phone .next .from-next,
+.one-ui.carousel4-phone .back .from-back {
+  animation: loose--carousel4-phone 0.6s cubic-bezier(0.35, 0.1, 0.7, 0.7) backwards;
+}
+.one-ui.carousel4-phone .key.step:hover .cap {
+  translate: 0 1.5px;
+}
+.one-ui.carousel4-phone .key.step:active .cap {
+  translate: 0 4px;
+}
+.one-ui.carousel4-phone .draft {
+  background-image: repeating-linear-gradient(-45deg, transparent 0 1.7px, #4e4b47 1.7px 2.25px), linear-gradient(#1d1d1f, #1d1d1f);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0.8px #1d1d1f;
+}
+.one-ui.carousel4-phone .stamp {
+  background-image: repeating-linear-gradient(-45deg, #353432 0 2.4px, #353432 2.4px 3.6px);
+}
+/* every phone: the keyboard and the ride grow and shrink with the screen's width; the words keep their size and move up on short screens */
+.one-ui.carousel4-phone .fit {
+  transform: scale(var(--k, 1));
+  transform-origin: 50% 100%;
+}
+.one-ui.carousel4-phone .label {
+  scale: calc(1 / min(var(--k, 1), 1));
+}
+.one-ui.carousel4-phone .words {
+  top: clamp(52px, calc(100% - 340px - 332px * var(--k, 1)), 172px) !important;
+}
+@media (max-width: 520px) {
+  .one-ui.carousel4-phone .screen {
+    width: 100% !important;
+    height: 100% !important;
+    min-height: max(100vh, calc(190px + 443px * var(--k, 1))) !important;
+  }
+  @supports (height: 100svh) {
+    .one-ui.carousel4-phone .screen {
+      min-height: max(100svh, calc(190px + 443px * var(--k, 1))) !important;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .one-ui.carousel4-phone * {
+    animation: none !important;
+  }
+}

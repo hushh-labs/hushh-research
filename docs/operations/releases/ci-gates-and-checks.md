@@ -24,6 +24,7 @@ flowchart LR
 | Merge queue | `main`, `integration/pr-train`, `dev`, `uat` | `Queue Validation` proves all included PRs, current approvals and the exact combined result; reuses only identical verified inputs |
 | Push | `main` | `Main Post-Merge Smoke` compact deploy-authority smoke |
 | Manual | Any | `PR Validation` `workflow_dispatch` with scope `auto` (default) \| `all` \| `frontend` \| `backend`; see [Dispatched runs](#dispatched-runs) |
+| Manual | Release commit | `Chat replay (advisory)` replays the kept report chats and checks the Chat and Mail screens; run it once, next to the live model run. A miss warns and never blocks |
 
 **Path filters:** `PR Validation` runs jobs only when relevant paths change. A dispatched run with scope `auto` applies the same filters to the dispatched commit's changes against the default branch; `all`, `frontend` and `backend` choose the lanes by hand. `Queue Validation` reuses proven inputs or calls affected lanes on the combined result (see [The merge queue in practice](#the-merge-queue-in-practice)), and `Main Post-Merge Smoke` stays compact rather than path-filtered.
 
@@ -189,7 +190,7 @@ Current live nuance:
 
 - the repo uses branch protection for review and conversation resolution, with queue validation of the combined result
 - the sanctioned bypass cohort should be limited to the approved owner set, without overlapping push-restriction lists
-- native exceptions bind only the live `pipeline-editors` Team; no individual member or saved roster grants authority
+- native exceptions bind only the live `pipeline-editors` Team and, for the emergency merge on `main`, `dev` and `uat`, the live organization admin role; no individual member or saved roster grants authority
 
 ## Deployment environments
 
@@ -1072,6 +1073,7 @@ actual native changes.
 | Eligible Dev/UAT maintainer | Governed self-service after destination activation and readback | Required CI, protected-owner approval, objections and combined-result evidence |
 | Current `deploy-production` members | Reviewed PR into Main and combined-result queue | Current validation and protected-owner approval where applicable |
 | Current `pipeline-editors` approving their own protected PR | `./bin/hushh agents admin-merge` under Admin SOP | Current Main base, exact tested tree, current green attempt, review objections |
+| Organization admin, emergency only | `./bin/hushh agents emergency-merge` under Admin SOP §3D | Exact head, review group, written reason, conflicts and open conversations; full checks start after landing |
 | Dev/UAT deployment operator | Explicit Main-owned deployment | Environment/source authority, CI, protected release security and rollback |
 | Production operator | Explicit Main production deployment | Qualified protected Main, functional CI, Main smoke, compatibility and rollback; no mandatory UAT deployment |
 
@@ -1082,12 +1084,13 @@ Do not grant ordinary contributors broader bypass to solve an owner-only problem
 
 CODEOWNERS is reserved exclusively for protected files owned by
 `pipeline-editors` (no catch-all `*` entry), preventing mixed protected PRs from
-attaching `allowed-maintainers-to-approve` alongside `pipeline-editors`. After
-PR creation, source updates or retargeting, run
+attaching `allowed-maintainers-to-approve` alongside `pipeline-editors`. The
+`PR Review Routing` workflow requests the group for every ready PR. To route one
+by hand, run
 `./bin/hushh agents review-route --pr <number> --apply`. It routes ordinary PRs
 to `allowed-maintainers-to-approve` and enforces `pipeline-editors`-only routing
 on protected and content-based protected changes, preserving explicit individual
-requests and completed current-head reviews without adding an Actions run. See
+requests and completed current-head reviews. See
 the [routing procedure](../../../.agents/skills/repo-operations/references/admin-release-sop.md#review-routing-on-every-destination).
 This is notification only: ordinary maintainers retain existing self-service;
 outside contributors still need independent authorized review. Labels never waive

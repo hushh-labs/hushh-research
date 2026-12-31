@@ -442,6 +442,9 @@ class AzureLiveSession:
                     }
                 elif kind == "response.done":
                     self.response_id = None
+                    azure_usage = _extract_azure_usage(getattr(event.response, "usage", None))
+                    if azure_usage:
+                        yield LiveEvent(kind="usage", usage=azure_usage)
                     if event.response.status == "completed":
                         for item in self.audio_items.values():
                             if item["response_id"] == event.response.id:
@@ -496,6 +499,43 @@ class AzureLiveSession:
                 self._awaiting_transcript_at = min(deadlines) if deadlines else None
         except StopAsyncIteration:
             return
+
+
+def _extract_azure_usage(usage: Any) -> dict[str, int]:
+    """Extract input/output audio and text token counts from Azure Realtime response.usage."""
+    if usage is None:
+        return {}
+
+    def _int(obj: Any, key: str) -> int:
+        val = obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+        return val if isinstance(val, int) and not isinstance(val, bool) and val > 0 else 0
+
+    in_details = (
+        usage.get("input_token_details")
+        if isinstance(usage, dict)
+        else getattr(usage, "input_token_details", None)
+    )
+    out_details = (
+        usage.get("output_token_details")
+        if isinstance(usage, dict)
+        else getattr(usage, "output_token_details", None)
+    )
+    audio_in = _int(in_details, "audio_tokens") if in_details is not None else 0
+    text_in = _int(in_details, "text_tokens") if in_details is not None else 0
+    audio_out = _int(out_details, "audio_tokens") if out_details is not None else 0
+    text_out = _int(out_details, "text_tokens") if out_details is not None else 0
+    if not (audio_in or text_in):
+        text_in = _int(usage, "input_tokens")
+    if not (audio_out or text_out):
+        text_out = _int(usage, "output_tokens")
+    if audio_in or audio_out or text_in or text_out:
+        return {
+            "audio_in_tokens": audio_in,
+            "audio_out_tokens": audio_out,
+            "text_in_tokens": text_in,
+            "text_out_tokens": text_out,
+        }
+    return {}
 
 
 @asynccontextmanager

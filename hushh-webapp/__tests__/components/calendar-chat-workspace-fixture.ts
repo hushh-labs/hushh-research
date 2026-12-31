@@ -19,7 +19,7 @@ const fixture = vi.hoisted(() => {
     // The timed Connecting and Done moments, driven by hand so no test waits on a clock.
     presenceMoments: { opening: false, done: false, milestone: false },
     auth: { user, loading: false, sessionVerificationRequired: false },
-    vault: { isVaultUnlocked: true, vaultKey: "12".repeat(32), vaultOwnerToken: "test-owner-token", tokenExpiresAt: Date.now() + 3600000, getVaultOwnerToken: (): string | null => tokenAccess.available ? "test-owner-token" : null },
+    vault: { isVaultUnlocked: true, vaultKey: "12".repeat(32), vaultOwnerToken: "test-owner-token", tokenExpiresAt: Date.now() + 3600000, getVaultKey: (): string | null => "12".repeat(32), getVaultOwnerToken: (): string | null => tokenAccess.available ? "test-owner-token" : null },
     persona: { activePersona: "investor", primaryNavPersona: "investor", personaTransitionTarget: null, riaSetupAvailable: false, riaSwitchAvailable: false, riaOnboardingStatus: null, switchPersona: vi.fn() },
     onboarding: { pending: false, acceptTask: vi.fn(), isFirstReplyRetry: () => false, dailyTip: null },
     memory: { text: "", domains: [], totalAttributes: 0, updatedAt: null },

@@ -33,9 +33,8 @@ export function createPendingTextAttachment(
 
 export function getTextAttachmentTitle(text: string): string {
   const source = text.trimStart();
-  const preview = source.slice(0, 72).replace(/\s+/g, " ").trim();
-  if (!preview) return "Pasted text";
-  return source.length > 72 ? `${preview}…` : preview;
+  if (!source || source.length > 72) return "Pasted text";
+  return source.replace(/\s+/g, " ").trim();
 }
 
 export function combineAttachmentAndComposerText({

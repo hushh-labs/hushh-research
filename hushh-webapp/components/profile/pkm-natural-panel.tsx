@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useLayoutEffect, useRef } from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef } from "react";
 import {
   SpinnerGapIcon as Loader2,
   LockIcon as Lock,
@@ -12,6 +12,7 @@ import {
   SettingsGroup,
   SettingsRow,
 } from "@/components/app-ui/settings-ui";
+import { LongListEnd, useLongList } from "@/components/app-ui/long-list";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { LocationMemoryView } from "@/components/profile/location-memory-view";
 import { PkmMemoryDetail } from "@/components/profile/pkm-memory-detail";
@@ -21,6 +22,7 @@ import { PkmDomainSharing } from "@/components/profile/pkm-domain-sharing";
 import { MemoryCommerceSummary } from "@/components/profile/memory-commerce-summary";
 import { ScopeTariffEditor } from "@/components/consent/scope-tariff-editor";
 import { consentScopeForPermission } from "@/lib/personal-knowledge-model/slice-publishing";
+import { useSealedDisplay } from "@/lib/cache/use-sealed-display";
 import { useWikiProjectionStatus } from "@/lib/pkm/wiki-projection-status";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Button } from "@hushh/morphy/ui/morphy";
@@ -28,7 +30,6 @@ import { ROUTES, normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { buildPkmShareBundles } from "@/lib/profile/pkm-memory-tree";
 import { sharingPriceTargets } from "@/lib/profile/pkm-sharing-price-review";
 
-import { MemoryKnowledgeHub } from "./memory-knowledge-hub";
 import { MemoryFilesHome } from "./memory-files-home";
 import {
   cardImpactKey,
@@ -36,6 +37,7 @@ import {
   type PkmNaturalModel,
   type PkmNaturalModelOptions,
 } from "./use-pkm-natural-model";
+import type { MemoryCategoryPreview } from "./native-memory-saved";
 import { NativeMemoryWorkspace, type NativeMemoryRetainedOwners } from "./native-memory-workspace";
 import { MemoryCommerceSummaryView } from "./memory-commerce-summary";
 
@@ -80,6 +82,15 @@ export function PkmNaturalPanel(
   options: PkmNaturalModelOptions & { onOpenExplorer?: () => void } = {},
 ) {
   const model = usePkmNaturalModel(options);
+  const owner = (options.view ?? "home") === "home" && model.canOpen &&
+    !model.authLoading && !model.sessionVerificationRequired ? model.ownerId : null;
+  const live = useMemo(() => owner && model.metadata?.userId === owner
+    ? model.categories.map(({ title, count }) => ({
+        title, detail: `${count} ${count === 1 ? "memory" : "memories"}`,
+      }))
+    : null, [owner, model.metadata, model.categories]);
+  const display = useSealedDisplay(owner, "memory", live);
+  const preview = owner && !model.metadata ? display : null;
   const pathname = normalizeStaticExportPathname(usePathname() ?? "/");
   if (pathname === ROUTES.PKM && (options.view ?? "home") === "home") {
     return (
@@ -89,11 +100,13 @@ export function PkmNaturalPanel(
         </Suspense>
         <NativeMemoryWorkspace
           model={model}
+          preview={preview}
           renderFallback={(owners) => (
             <PkmNaturalPanelBody
               model={model}
               view="home"
               locationMemoryId={null}
+              preview={preview}
               retainedOwners={owners}
             />
           )}
@@ -104,6 +117,7 @@ export function PkmNaturalPanel(
   return (
     <PkmNaturalPanelBody
       model={model}
+      preview={preview}
       view={options.view ?? "home"}
       locationMemoryId={options.locationMemoryId ?? null}
     />
@@ -115,12 +129,14 @@ export function PkmNaturalPanelBody({
   model,
   view,
   locationMemoryId,
+  preview,
   retainedOwners,
   locationSearch,
 }: {
   model: PkmNaturalModel;
   view: NonNullable<PkmNaturalModelOptions["view"]>;
   locationMemoryId: string | null;
+  preview?: MemoryCategoryPreview | null;
   retainedOwners?: NativeMemoryRetainedOwners;
   locationSearch?: { query: string; setQuery: (value: string) => void };
 }) {
@@ -162,7 +178,8 @@ export function PkmNaturalPanelBody({
     memoryCardsLoadError,
     visibleMetadataDomains,
     selectedMetadataDomain,
-    categories,
+    sharingCategories,
+    sharingAccessFailed,
     persistMemoryCardChange,
     updateSharingBundles,
     memorySharingState,
@@ -178,6 +195,7 @@ export function PkmNaturalPanelBody({
   } = model;
   const { nativeDataState } = model;
   const projection = useWikiProjectionStatus(ownerId);
+  const rows = useLongList(preview?.length || sharingCategories?.length || 0, ownerId);
   const nativeBeacon = (
     <NativeTestBeacon
       routeId={
@@ -202,40 +220,76 @@ export function PkmNaturalPanelBody({
     />
   );
 
-  function renderCategoryRow(domain: {
-    key: string;
-    title: string;
-    count: number;
-  }) {
-    const countLabel = `${domain.count} ${domain.count === 1 ? "memory" : "memories"}`;
-    const manifest =
-      domain.key !== "location" && !sharingManifestsLoading
-        ? sharingManifests[domain.key]
-        : null;
-    const bundles = manifest ? buildPkmShareBundles(manifest) : [];
+  function renderCategoryRow(domain: PkmNaturalModel["sharingCategories"][number]) {
+    const bundles = buildPkmShareBundles(sharingManifests[domain.key] ?? null);
     const enabledCount = bundles.filter((bundle) => bundle.enabled).length;
-    const sharingSummary =
-      bundles.length === 0
-        ? ""
-        : enabledCount === 0
-          ? " · Private"
-          : enabledCount === bundles.length
-            ? " · Ask first"
-            : ` · ${enabledCount} of ${bundles.length} ask first`;
+    const details = [
+      domain.count > 0
+        ? `${domain.count} ${domain.count === 1 ? "memory" : "memories"}`
+        : "Nothing saved yet",
+      // What people may ask for. Who can read it now is the state on the right.
+      ...(enabledCount === 0
+        ? []
+        : [enabledCount === bundles.length
+            ? "Ask first"
+            : `${enabledCount} of ${bundles.length} ask first`]),
+    ];
     return (
       <SettingsRow
         key={domain.key}
         title={domain.title}
-        description={`${countLabel}${sharingSummary}`}
+        description={details.join(" · ")}
+        trailing={domain.access ?? undefined}
         onClick={() =>
           domain.key === "location"
             ? navigate(ROUTES.PKM_LOCATION)
             : setSelectedDomainKey(domain.key)
         }
         chevron
-        ariaLabel={`Open category: ${domain.title}`}
+        ariaLabel={`Open category: ${domain.title}${domain.access ? `, ${domain.access}` : ""}`}
         testId={`memory-category-${domain.key}`}
       />
+    );
+  }
+
+  /** A category's sharing choices always open with its details. */
+  function renderDomainSharing(
+    domain: { key: string; displayName: string },
+    sections?: { sectionCounts: ReadonlyMap<string, number>; onOpenSection: (segment: string) => void },
+  ) {
+    const manifest = sharingManifests[domain.key];
+    if (manifest) {
+      return (
+        <PkmDomainSharing
+          key={`${ownerId}:${domain.key}`}
+          userId={ownerId}
+          title={domain.displayName}
+          manifest={manifest}
+          pendingKey={sharingActionKey}
+          onChange={updateSharingBundles}
+          {...sections}
+        />
+      );
+    }
+    return (
+      <SurfaceInset className="space-y-2 p-4 text-sm text-muted-foreground">
+        <p>
+          {sharingManifestsLoading
+            ? "Checking sharing and prices"
+            : "Sharing and prices could not be checked."}
+        </p>
+        {!sharingManifestsLoading ? (
+          <Button
+            variant="none"
+            effect="fade"
+            size="compact"
+            data-pkm-action="compact"
+            onClick={() => setRefreshNonce((value) => value + 1)}
+          >
+            Retry sharing settings
+          </Button>
+        ) : null}
+      </SurfaceInset>
     );
   }
 
@@ -245,7 +299,7 @@ export function PkmNaturalPanelBody({
         {nativeBeacon}
         <SurfaceInset className="flex items-center gap-2 px-4 py-4 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-          Opening Memory…
+          Opening Memory
         </SurfaceInset>
       </>
     );
@@ -306,19 +360,22 @@ export function PkmNaturalPanelBody({
             </Button>
           </SurfaceInset>
         ) : (
-          <LocationMemoryView
-            presentation={locationPresentation}
-            search={locationSearch}
-            loading={locationLoading}
-            error={bootstrapError || domainDetail.error}
-            onRetry={() => {
-              setRefreshNonce((value) => value + 1);
-              setMemoryCardsNonce((value) => value + 1);
-            }}
-            onOpen={(field) =>
-              navigate(`${ROUTES.PKM_LOCATION_DETAIL}?memory=${field.selector}`)
-            }
-          />
+          <div className="space-y-5">
+            {selectedMetadataDomain ? renderDomainSharing(selectedMetadataDomain) : null}
+            <LocationMemoryView
+              presentation={locationPresentation}
+              search={locationSearch}
+              loading={locationLoading}
+              error={bootstrapError || domainDetail.error}
+              onRetry={() => {
+                setRefreshNonce((value) => value + 1);
+                setMemoryCardsNonce((value) => value + 1);
+              }}
+              onOpen={(field) =>
+                navigate(`${ROUTES.PKM_LOCATION_DETAIL}?memory=${field.selector}`)
+              }
+            />
+          </div>
         )}
       </>
     );
@@ -415,39 +472,7 @@ export function PkmNaturalPanelBody({
           onBack={unwindMemory}
           onOpenLeaf={openMemory}
           coveredRootSegments={coveredRootSegments}
-          renderSharingControls={({ sectionCounts, onOpenSection }) =>
-            domainManifest ? (
-              <PkmDomainSharing
-                key={`${ownerId}:${selectedMetadataDomain.key}`}
-                userId={ownerId}
-                title={selectedMetadataDomain.displayName}
-                manifest={domainManifest}
-                pendingKey={sharingActionKey}
-                sectionCounts={sectionCounts}
-                onOpenSection={onOpenSection}
-                onChange={updateSharingBundles}
-              />
-            ) : (
-              <SurfaceInset className="space-y-2 p-4 text-sm text-muted-foreground">
-                <p>
-                  {sharingManifestsLoading
-                    ? "Checking sharing and prices…"
-                    : "Sharing and prices could not be checked."}
-                </p>
-                {!sharingManifestsLoading ? (
-                  <Button
-                    variant="none"
-                    effect="fade"
-                    size="compact"
-                    data-pkm-action="compact"
-                    onClick={() => setRefreshNonce((value) => value + 1)}
-                  >
-                    Retry sharing settings
-                  </Button>
-                ) : null}
-              </SurfaceInset>
-            )
-          }
+          renderSharingControls={(sections) => renderDomainSharing(selectedMetadataDomain, sections)}
         />
       </>
     );
@@ -459,27 +484,26 @@ export function PkmNaturalPanelBody({
       <MemoryFilesHome
         ownerId={ownerId}
         sharing={
-      <div className="space-y-5 pb-1 pr-px" data-pkm-saved-panel="true">
-        {projection === "compiling" ? (
-          <p role="status" className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" aria-hidden />
-            Preparing sharing choices from your Personal wiki…
-          </p>
-        ) : projection === "error" ? (
-          <p role="status" className="px-1 text-sm text-muted-foreground">
-            Some Personal wiki pages could not be prepared for sharing. Your saved pages are still available.
-          </p>
-        ) : null}
-        <MemoryKnowledgeHub showCoreFiles={false} />
-        {(bootstrapLoading ||
+      <div className="space-y-3 pb-1 pr-px" data-pkm-saved-panel="true" data-pkm-memory-sharing="true">
+        {preview?.length ? (
+          <SettingsGroup title="Categories" separatorInset className="[&>[data-settings-group-header]]:mt-0">
+            {preview.slice(0, rows.count).map(({ title, detail }, index) => (
+              <SettingsRow key={index} title={title} description={detail} />
+            ))}
+          </SettingsGroup>
+        ) : preview ? (
+          <SurfaceInset className="px-4 py-4 text-sm text-muted-foreground">
+            No categories saved yet.
+          </SurfaceInset>
+        ) : (bootstrapLoading ||
           (!metadata && !bootstrapError) ||
           memoryCardsLoading) &&
-        memoryCards.length === 0 && categories.length === 0 ? (
+        memoryCards.length === 0 && sharingCategories.length === 0 ? (
           <SurfaceInset className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-            Opening Memory…
+            Opening Memory
           </SurfaceInset>
-        ) : memoryCardsLoadError && memoryCards.length === 0 ? (
+        ) : memoryCardsLoadError && memoryCards.length === 0 && sharingCategories.length === 0 ? (
           <SurfaceInset className="space-y-3 p-4 text-sm text-muted-foreground">
             <p>Some saved details couldn’t be opened.</p>
             <Button
@@ -494,13 +518,14 @@ export function PkmNaturalPanelBody({
           </SurfaceInset>
         ) : (
           <>
-            {categories.length > 0 ? (
+            {sharingCategories.length > 0 ? (
               <SettingsGroup
                 title="Categories"
                 separatorInset
                 testId="memory-categories"
+                className="[&>[data-settings-group-header]]:mt-0"
               >
-                {categories.map(renderCategoryRow)}
+                {sharingCategories.slice(0, rows.count).map(renderCategoryRow)}
               </SettingsGroup>
             ) : metadata &&
               projection === "idle" &&
@@ -549,38 +574,34 @@ export function PkmNaturalPanelBody({
             ) : null}
           </>
         )}
-        {retainedOwners ? (
-          <MemoryCommerceSummaryView model={retainedOwners.commerce} />
-        ) : (
-          <MemoryCommerceSummary />
-        )}
+        <LongListEnd shown={rows.count} hasMore={rows.hasMore} onMore={rows.showMore} />
         <PkmSavedSharing
-          userId={ownerId}
-          active={true}
-          owner={retainedOwners?.sharing}
+          earnings={retainedOwners ? (
+            <MemoryCommerceSummaryView model={retainedOwners.commerce} />
+          ) : (
+            <MemoryCommerceSummary />
+          )}
           domains={visibleMetadataDomains}
           sharingManifests={sharingManifests}
           sharingManifestsLoading={sharingManifestsLoading}
-          sharingActionKey={sharingActionKey}
+          sharingAccessFailed={sharingAccessFailed}
           retrySharing={() => setRefreshNonce((value) => value + 1)}
           isVaultUnlocked={isVaultUnlocked}
           exportBusy={exportBusy}
           exportStatus={exportStatus}
           exportError={exportError}
           handleExportMemory={handleExportMemory}
-          updateSharingBundles={updateSharingBundles}
-          onOpenSection={(domain, section) => {
-            if (domain === "location") {
-              navigate(ROUTES.PKM_LOCATION);
-              return;
-            }
-            const leaf = memoryCards.find(card =>
-              card.domain === domain && card.pathSegments.length === 1 && card.pathSegments[0] === section,
-            );
-            setSelectedDomainKey(domain, leaf ? undefined : section);
-            if (leaf) openMemory(leaf);
-          }}
         />
+        {projection === "compiling" ? (
+          <p role="status" className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" aria-hidden />
+            Preparing sharing choices from your Personal wiki
+          </p>
+        ) : projection === "error" ? (
+          <p role="status" className="px-1 text-sm text-muted-foreground">
+            Some Personal wiki pages could not be prepared for sharing. Your saved pages are still available.
+          </p>
+        ) : null}
       </div>
         }
       />

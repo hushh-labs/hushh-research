@@ -72,6 +72,29 @@ describe("MaterialRipple", () => {
     expect(surface?.classList.contains("pressed")).toBe(false);
   });
 
+  it("presses and releases a centered action without reading layout or computed style", () => {
+    const { container } = render(
+      <button type="submit" data-ripple-centered="true">
+        Send
+        <MaterialRipple effect="fill" />
+      </button>,
+    );
+    const button = container.querySelector("button")!;
+    const ripple = button.querySelector("md-ripple")!;
+    const wave = ripple.shadowRoot!.querySelector<HTMLElement>("[data-ripple-wave]")!;
+    wave.animate = vi.fn(() => ({ cancel: vi.fn() } as unknown as Animation));
+    const bounds = vi.spyOn(Element.prototype, "getBoundingClientRect");
+    const computed = vi.spyOn(window, "getComputedStyle");
+    fireEvent.pointerDown(button, { pointerId: 1, pointerType: "touch" });
+    expect(ripple.hasAttribute("data-pressed")).toBe(true);
+    expect(wave.animate).toHaveBeenCalledOnce();
+    fireEvent.pointerUp(button, { pointerId: 1, pointerType: "touch" });
+    expect(ripple.hasAttribute("data-pressed")).toBe(false);
+    expect(wave.animate).toHaveBeenCalledTimes(2);
+    expect(bounds).not.toHaveBeenCalled();
+    expect(computed).not.toHaveBeenCalled();
+  });
+
   it("attaches through a visual wrapper to the enclosing actionable", () => {
     const { container } = render(
       <button type="button">

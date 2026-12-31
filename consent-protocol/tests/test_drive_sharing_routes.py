@@ -13,6 +13,7 @@ from api.middleware import require_firebase_auth_read_only, require_vault_owner_
 from api.routes import drive_request_requester as requester_routes
 from api.routes import drive_sharing as routes
 from hushh_mcp.services.drive_sharing_contract import DriveSharingError
+from tests.helpers.adk_test_clock import adk_test_clock
 
 BASE = "/api/connectors/google_drive/sharing/requests"
 # Fixed, not uuid4(): it is baked into parametrize ids, and pytest-xdist
@@ -1042,6 +1043,7 @@ async def test_prepare_stream_disconnect_never_cancels_the_preparation(monkeypat
     assert not routes._PREPARE_STREAM_TASKS
 
 
+@adk_test_clock()
 async def test_prepare_stream_deadline_closes_without_a_terminal_frame(monkeypatch):
     import asyncio
 

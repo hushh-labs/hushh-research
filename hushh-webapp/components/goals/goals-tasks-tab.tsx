@@ -21,6 +21,7 @@ import { useTodoLiveTasks } from "@/lib/todos/use-todo-live-tasks";
 import type { TaskCapability } from "@/lib/todos/task-suggestion-model";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { cn } from "@/lib/utils";
+import { useClosingValue } from "./goal-form-sheet";
 import { TaskEditorDialog, type TaskEditorValues } from "./task-editor-dialog";
 
 const LIVE_SUGGESTION_CAPABILITIES: TaskCapability[] = ["calendar", "gmail"];
@@ -128,7 +129,9 @@ export function GoalsTasksTab({
   goals,
   tasks,
   onReload,
+  readOnly = false,
 }: {
+  readOnly?: boolean;
   credentials: TodoWriteParams;
   goals: ReadonlyArray<Goal>;
   tasks: ReadonlyArray<TodoItem>;
@@ -144,12 +147,13 @@ export function GoalsTasksTab({
     userId: credentials.userId,
     vaultOwnerToken: credentials.vaultOwnerToken,
     idTokenProvider: user ? idTokenProvider : null,
-    enabled: Boolean(user),
+    enabled: Boolean(user) && !readOnly,
     tasks: tasks as TodoItem[],
     selectedCapabilities: LIVE_SUGGESTION_CAPABILITIES,
   });
 
-  const [busy, setBusy] = useState(false);
+  const [saving, setBusy] = useState(false);
+  const busy = saving || readOnly;
   const [editorError, setEditorError] = useState<string | null>(null);
   const [doneExpanded, setDoneExpanded] = useState(false);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
@@ -157,6 +161,7 @@ export function GoalsTasksTab({
     task: TodoItem | null;
     initialDraft?: { title: string; date?: string | null; time?: string | null } | null;
   } | null>(null);
+  const editorSheet = useClosingValue(editorState);
 
   const todayIso = useMemo(() => addDaysIso(0), []);
 
@@ -378,6 +383,10 @@ export function GoalsTasksTab({
       else if (src) parts.push(src);
     } else {
       if (task.date) parts.push(formatGoalDayMonth(task.date));
+      if (mode === "overdue" || mode === "upcoming") {
+        const t = formatDisplayTime(task.time);
+        if (t) parts.push(t);
+      }
       const linked = goalByTaskId.get(task.id);
       if (linked) parts.push(linked.title);
     }
@@ -592,11 +601,13 @@ export function GoalsTasksTab({
         </section>
       ) : null}
 
-      {editorState ? (
+      {editorSheet.shown ? (
         <TaskEditorDialog
-          task={editorState.task}
-          initialDraft={editorState.initialDraft}
-          initialGoalId={editorState.task ? (goalByTaskId.get(editorState.task.id)?.id ?? null) : null}
+          key={editorSheet.visit}
+          open={editorSheet.open}
+          task={editorSheet.shown.task}
+          initialDraft={editorSheet.shown.initialDraft}
+          initialGoalId={editorSheet.shown.task ? (goalByTaskId.get(editorSheet.shown.task.id)?.id ?? null) : null}
           goals={goals}
           saving={busy}
           error={editorError}

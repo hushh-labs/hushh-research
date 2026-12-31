@@ -173,8 +173,8 @@ export function PlaidOauthReturnPage({
           <HushhLoader
             label={
               stage === "redirecting"
-                ? "Returning to Finance..."
-                : "Resuming your Plaid connection..."
+                ? "Returning to Finance"
+                : "Resuming your Plaid connection"
             }
           />
         </AppPageContentRegion>

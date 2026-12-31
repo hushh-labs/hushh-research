@@ -97,7 +97,7 @@ export function MailWritingFields({ mailbox, source, title, directions, writing,
           onChange={event => { setPrevious(undefined); onChange({ ...writing, note: event.target.value }); }} />
       </label>
       <div className={styles.suggestions} aria-live="polite" aria-busy={!options}>
-        {!options ? <p role="status">Reading the conversation for suggestions…</p> :
+        {!options ? <p role="status">Reading the conversation for suggestions</p> :
           options.length === 2 ? options.map(text => (
             <button key={text} type="button" disabled={busy} aria-pressed={onChoose ? undefined : note === text}
               onClick={() => {

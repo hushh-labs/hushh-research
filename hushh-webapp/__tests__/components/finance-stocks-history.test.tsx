@@ -49,7 +49,7 @@ describe("Stocks loading recovery", () => {
     state.market.loading = true;
     state.market.refreshing = true;
     rerender(<KaiStocksView history={<p>Saved entries</p>} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Loading stocks…");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading stocks");
     const retry = screen.getByRole("button", { name: "Retry loading stocks" });
     expect(retry).toBeDisabled();
     fireEvent.click(retry);
@@ -69,7 +69,7 @@ describe("Stocks loading recovery", () => {
     state.market.error = null;
     state.market.refreshing = true;
     rerender(<KaiStocksView />);
-    expect(screen.getByRole("status")).toHaveTextContent("Updating stocks…");
+    expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByText("MSFT")).toBeVisible();
     state.market.refreshing = false;
     rerender(<KaiStocksView />);
@@ -152,17 +152,60 @@ it("shows a fully degraded saved run as review-only and preserves a partial HOLD
   expect(screen.queryByRole("button", { name: "Open MSFT analysis" })).toBeNull();
 });
 
-it("previews a report before export and closes its local layer before route Back", () => {
+it("exports the portfolio PDF directly on icon click and still unwinds report presentation on Back", () => {
   state.params = new URLSearchParams("tab=portfolio");
   const onExport = vi.fn();
-  const { unmount } = render(<PortfolioReportAction model={mapPortfolioToDashboardViewModel({ account_summary: { ending_value: 100 } })} source="Statement" period="October" onExport={onExport} />);
-  fireEvent.click(screen.getByRole("button", { name: "Share portfolio PDF" }));
-  expect(screen.getByRole("dialog")).toHaveTextContent("No value history is available");
-  expect(onExport).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Export PDF" }));
+  const model = mapPortfolioToDashboardViewModel({ account_summary: { ending_value: 100 } });
+  const { unmount } = render(
+    <PortfolioReportAction model={model} source="Statement" period="October" onExport={onExport} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Export portfolio PDF" }));
   expect(onExport).toHaveBeenCalledOnce();
-  act(() => { expect(unwindBackLayer("/one/finance", state.params)).toBe(true); });
   expect(screen.queryByRole("dialog")).toBeNull();
   unmount();
+
+  const change = vi.fn();
+  const reportPresentation = render(
+    <PortfolioReportAction
+      model={model}
+      source="Statement"
+      period="October"
+      onExport={onExport}
+      presentation={{ view: "report", change }}
+    />,
+  );
+  expect(screen.getByRole("dialog")).toHaveTextContent("No value history is available");
+  act(() => { expect(unwindBackLayer("/one/finance", state.params)).toBe(true); });
+  expect(change).toHaveBeenCalledWith(null);
+  reportPresentation.unmount();
   state.params = new URLSearchParams("tab=analysis");
+});
+
+it("pages more than 20 saved analyses through LongListEnd while keeping total count and search accurate", () => {
+  const entries = Array.from({ length: 35 }, (_, index) => ({
+    ticker: `T${String(index + 1).padStart(2, "0")}`,
+    timestamp: "2026-10-20T14:00:00Z",
+    decision: index % 2 === 0 ? "buy" : "hold",
+    confidence: 0.8,
+    consensus_reached: true,
+    agent_votes: {},
+    final_statement: "Saved analysis",
+    raw_card: {},
+    companyName: `Company ${index + 1}`,
+  }));
+
+  render(<AnalysisHistoryList entries={entries} onOpen={vi.fn()} onDelete={vi.fn()} />);
+
+  expect(screen.getByText("35 companies")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /^Open T\d+ analysis$/ })).toHaveLength(20);
+  expect(screen.getByTestId("long-list-end")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(screen.getAllByRole("button", { name: /^Open T\d+ analysis$/ })).toHaveLength(35);
+  expect(screen.queryByTestId("long-list-end")).toBeNull();
+
+  // Search still matches rows past index 20.
+  fireEvent.change(screen.getByLabelText("Search saved analyses"), { target: { value: "T35" } });
+  expect(screen.getByText("1 company")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /^Open T\d+ analysis$/ })).toHaveLength(1);
 });

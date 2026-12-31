@@ -1,3 +1,5 @@
+import { afterMotion, isMotionActive } from "../physics/motion-activity";
+
 export type AmbientChromeEdge = "top" | "bottom";
 export type Rgb = [number, number, number];
 type Oklch = [number, number, number];
@@ -13,8 +15,33 @@ export type AmbientChromeSurfaceTone = "dark" | "light";
 /** Keep the foreground, wordmark, and native system-bar contrast decision aligned. */
 export const AMBIENT_CHROME_DARK_LIGHTNESS_THRESHOLD = 0.55;
 
+const fixedSurfaces: { tone: AmbientChromeSurfaceTone }[] = [];
+const surfaceListeners = new Set<() => void>();
+
+export function fixedTopSurface() {
+  return fixedSurfaces.at(-1)?.tone;
+}
+
+export function subscribeFixedTopSurface(listener: () => void) {
+  surfaceListeners.add(listener);
+  return () => surfaceListeners.delete(listener);
+}
+
+export function claimFixedTopSurface(tone: AmbientChromeSurfaceTone) {
+  const surface = { tone };
+  fixedSurfaces.push(surface);
+  surfaceListeners.forEach((notify) => notify());
+  return () => {
+    const index = fixedSurfaces.indexOf(surface);
+    if (index < 0) return;
+    fixedSurfaces.splice(index, 1);
+    surfaceListeners.forEach((notify) => notify());
+  };
+}
+
 const TRANSIENT_OVERLAY_SELECTOR = [
   `[${AMBIENT_CHROME_IGNORE_ATTR}]`,
+  '[data-testid="one-voice-edge-glow"]',
   '[data-slot="dialog-overlay"]',
   '[data-slot="alert-dialog-overlay"]',
   "[data-radix-popper-content-wrapper]",
@@ -493,7 +520,7 @@ export function requestAmbientChromeSample(): void {
 /**
  * Synchronously settles both ambient masks inside an active View Transition
  * callback so top/bottom tone attributes never fire a delayed second rAF pass
- * mid-crossfade.
+ * mid-crossfade. A registered gesture takes precedence over a synchronous flush.
  */
 export function flushAmbientChromeSampleSync(): void {
   engineFlushSampleSync?.();
@@ -503,9 +530,18 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   if (!enabled || typeof window === "undefined") return () => {};
   const root = document.documentElement;
   const springs = new Map<AmbientChromeEdge, AmbientColorSpring>();
-  let frame = 0;
+  let frame: number | null = null;
+  let routeSettleTimer: number | null = null;
+  let coldRecheck = false;
+  const waitingForRoute = () => routeSettleTimer !== null && !coldRecheck;
+  let cancelMotionWait: (() => void) | null = null;
+  let deferred = false;
+  let hadFullBleed = false;
   let scrollRoot: Element | null = null;
   let scrollIdleTimer: number | null = null;
+  let sampledWidth = 0;
+  let sampledHeight = 0;
+  let snapObserver: MutationObserver | undefined;
 
   const setVariable = (target: HTMLElement, name: string, value: string) => {
     if (target.style.getPropertyValue(name) !== value) {
@@ -542,10 +578,60 @@ export function createAmbientChromeEngine(enabled = true): () => void {
     }
   };
 
+  const hasFullBleedSurface = () =>
+    Boolean(document.querySelector(`[${AMBIENT_CHROME_FULL_BLEED_ATTR}]`));
+
+  // afterMotion also wakes after 120 ms during a long gesture. Keep one
+  // cancellable waiter and check again on the frame that would read layout.
+  const deferForMotion = (resizeOnly = false) => {
+    if (!isMotionActive()) return false;
+    if (!resizeOnly) deferred = true;
+    if (deferred && routeSettleTimer !== null) {
+      window.clearTimeout(routeSettleTimer);
+      routeSettleTimer = null;
+    }
+    cancelMotionWait ??= afterMotion(() => {
+      cancelMotionWait = null;
+      if (!deferred) return onResize();
+      if (!deferForMotion() && scrollIdleTimer === null) requestSample();
+    });
+    return true;
+  };
+
   const sample = () => {
+    if (deferForMotion() || scrollIdleTimer !== null || waitingForRoute()) return;
+    if (deferred) {
+      deferred = false;
+      bindScrollRoot();
+      hadFullBleed = hasFullBleedSurface();
+    }
     const masks = Array.from(
       document.querySelectorAll(`[${AMBIENT_CHROME_MASK_ATTR}]`),
     );
+    // The dock snaps with a CSS transition outside the spring registry.
+    snapObserver?.disconnect();
+    snapObserver = undefined;
+    const snapping = masks.find(
+      (mask) => mask.getAttribute("data-bottom-chrome-settling") === "true",
+    );
+    if (snapping) {
+      snapObserver = new MutationObserver(() => {
+        if (snapping.isConnected && snapping.getAttribute("data-bottom-chrome-settling") === "true") return;
+        snapObserver?.disconnect();
+        requestSample();
+      });
+      // The shell can remove the entire dock without clearing its settling flag.
+      for (let parent = snapping.parentElement; parent; parent = parent.parentElement) {
+        snapObserver.observe(parent, { childList: true });
+      }
+      snapObserver.observe(snapping, {
+        attributes: true,
+        attributeFilter: ["data-bottom-chrome-settling"],
+      });
+      return;
+    }
+    sampledWidth = window.innerWidth;
+    sampledHeight = window.innerHeight;
     const samples: { edge: AmbientChromeEdge; color: Rgb }[] = [];
     for (const mask of masks) {
       const edge = mask.getAttribute(
@@ -574,20 +660,27 @@ export function createAmbientChromeEngine(enabled = true): () => void {
     }
   };
   const requestSample = () => {
-    if (frame) return;
+    if (frame !== null || waitingForRoute() || scrollIdleTimer !== null) return;
+    if (deferForMotion()) return;
     frame = window.requestAnimationFrame(() => {
-      frame = 0;
+      frame = null;
       sample();
     });
   };
+  let dark = root.classList.contains("dark");
   engineFlushSampleSync = () => {
-    if (frame) {
+    dark = root.classList.contains("dark");
+    if (routeSettleTimer !== null) {
+      window.clearTimeout(routeSettleTimer);
+      routeSettleTimer = null;
+    }
+    if (frame !== null) {
       window.cancelAnimationFrame(frame);
-      frame = 0;
+      frame = null;
     }
     sample();
   };
-  const wakeFromScroll = () => {
+  const wakeAfterIdle = () => {
     if (scrollIdleTimer !== null) window.clearTimeout(scrollIdleTimer);
     scrollIdleTimer = window.setTimeout(() => {
       scrollIdleTimer = null;
@@ -597,53 +690,71 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   const bindScrollRoot = () => {
     const next = document.querySelector('[data-app-scroll-root="true"]');
     if (next === scrollRoot) return;
-    scrollRoot?.removeEventListener("scroll", wakeFromScroll);
+    scrollRoot?.removeEventListener("scroll", wakeAfterIdle);
     scrollRoot = next;
-    scrollRoot?.addEventListener("scroll", wakeFromScroll, { passive: true });
+    scrollRoot?.addEventListener("scroll", wakeAfterIdle, { passive: true });
   };
-  bindScrollRoot();
-
-  // Cold chrome needs contrast before first paint. A retained shell already
-  // has the theme fallback. In either case, sample late content once when
-  // the route settles, without eight consecutive rounds of hit testing.
-  const warmReveal =
-    root.dataset.ambientChromePrimed === "true" &&
-    document.querySelector("[data-retained-tab-pane]") &&
-    !document.querySelector(`[${AMBIENT_CHROME_FULL_BLEED_ATTR}]`);
-  if (!warmReveal) sample();
-
   // Capture phase also observes the document scroll path on desktop and any
   // route that swaps its scroll root after the shell first mounts.
-  window.addEventListener("scroll", wakeFromScroll, {
+  window.addEventListener("scroll", wakeAfterIdle, {
     passive: true,
     capture: true,
   });
-  window.addEventListener("resize", requestSample, { passive: true });
+  const onResize = () => {
+    if (deferForMotion(true)) return;
+    if (window.innerWidth !== sampledWidth || window.innerHeight !== sampledHeight) wakeAfterIdle();
+  };
+  window.addEventListener("resize", onResize, { passive: true });
   // next-themes switches the resolved theme on <html>. That is the one DOM
   // mutation the tone genuinely depends on; route settles arrive through
   // requestAmbientChromeSample() from the controller instead of a body-wide
   // subtree observer.
-  const observer = new MutationObserver(requestSample);
+  // <html> also carries keyboard and platform classes. Those say nothing about
+  // the surface colour, and sampling on them forced a whole-page style pass in
+  // the frame the keyboard starts to move.
+  const observer = new MutationObserver(() => {
+    const next = root.classList.contains("dark");
+    if (next === dark) return;
+    dark = next;
+    requestSample();
+  });
   observer.observe(root, { attributes: true, attributeFilter: ["class"] });
   // A route settle asks for a sample on the same frame the incoming page
   // takes its first style, layout and paint; the hit-tests and computed-style
   // reads would land inside that frame. Wait out the enter beat instead and
   // sample the settled page.
-  let routeSettleTimer: number | null = null;
-  const scheduleSettledSample = () => {
+  const scheduleSettledSample = (cold = false) => {
+    coldRecheck = cold;
     if (routeSettleTimer !== null) window.clearTimeout(routeSettleTimer);
     routeSettleTimer = window.setTimeout(() => {
       routeSettleTimer = null;
       requestSample();
     }, AMBIENT_ROUTE_SETTLE_SAMPLE_MS);
   };
-  scheduleSettledSample();
-  let hadFullBleed = false;
-  engineRequestSample = () => {
+  const clearTopSurfaceWithoutTopMask = () => {
+    if (!document.querySelector(`[${AMBIENT_CHROME_MASK_ATTR}="top"]`)) {
+      root.removeAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR);
+    }
+  };
+  if (!deferForMotion()) {
     bindScrollRoot();
-    const hasFullBleed = Boolean(
-      document.querySelector(`[${AMBIENT_CHROME_FULL_BLEED_ATTR}]`),
-    );
+    clearTopSurfaceWithoutTopMask();
+
+    // Cold chrome needs contrast before first paint. A retained shell can
+    // use the theme fallback until the route settles.
+    hadFullBleed = hasFullBleedSurface();
+    const warmReveal =
+      root.dataset.ambientChromePrimed === "true" &&
+      document.querySelector("[data-retained-tab-pane]") &&
+      !hadFullBleed;
+    if (!warmReveal) sample();
+    scheduleSettledSample(!warmReveal);
+  }
+  engineRequestSample = () => {
+    if (deferForMotion() || deferred) return;
+    bindScrollRoot();
+    clearTopSurfaceWithoutTopMask();
+    const hasFullBleed = hasFullBleedSurface();
     if (
       root.dataset.ambientChromePrimed === "true" &&
       !hasFullBleed &&
@@ -659,11 +770,13 @@ export function createAmbientChromeEngine(enabled = true): () => void {
     engineRequestSample = null;
     engineFlushSampleSync = null;
     if (routeSettleTimer !== null) window.clearTimeout(routeSettleTimer);
-    scrollRoot?.removeEventListener("scroll", wakeFromScroll);
-    window.removeEventListener("scroll", wakeFromScroll, { capture: true });
-    window.removeEventListener("resize", requestSample);
+    scrollRoot?.removeEventListener("scroll", wakeAfterIdle);
+    window.removeEventListener("scroll", wakeAfterIdle, { capture: true });
+    window.removeEventListener("resize", onResize);
+    snapObserver?.disconnect();
     observer.disconnect();
-    if (frame) window.cancelAnimationFrame(frame);
+    cancelMotionWait?.();
+    if (frame !== null) window.cancelAnimationFrame(frame);
     if (scrollIdleTimer !== null) window.clearTimeout(scrollIdleTimer);
     root.removeAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR);
   };

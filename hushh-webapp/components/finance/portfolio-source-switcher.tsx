@@ -244,7 +244,7 @@ export function PortfolioSourceSwitcher({
               iconTone="blue"
               title={
                 isLinkingPlaid
-                  ? "Opening Plaid…"
+                  ? "Opening Plaid"
                   : hasPlaidSource
                     ? "Manage connections"
                     : "Connect a bank or brokerage"

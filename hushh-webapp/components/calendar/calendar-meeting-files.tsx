@@ -72,7 +72,7 @@ const stillPreparing = (read: MeetingRead) => Object.values(read.detail?.availab
  * Choosing which occurrence of a recurring meeting to show belongs to the workspace around this.
  */
 export function CalendarMeetingFiles({ userId, account, event, date, zone, kind, onFiles, getIdToken, getVaultOwnerToken, onAllowMeetingFiles, remember = false }: {
-  userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email">; event: CalendarEventSummary; date: string; zone: string; kind: "notes" | "recording" | "brief";
+  userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email">; event: CalendarEventSummary; date: string; zone: string; kind: "notes" | "recording";
   /** The states this occurrence's files are in, once known, so the workspace can word them. */
   onFiles?: (files: { notes: string; recording: string; done: boolean }) => void;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null;
@@ -215,22 +215,8 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
   const copyText = `Could you share the recording or notes for ${current.event.title} (${current.date}) with ${account.google_email || "my selected Google Calendar account"}?${buildInviteToOneUrl() ? ` If you'd like to review the request in One, join here: ${buildInviteToOneUrl()}` : ""}`;
   const mine = files.filter(item => item.kind === kind);
   const embeddable = !privateOwner ? Boolean(meeting) : Boolean(current.event.id);
-  if (kind === "brief") {
-    if (!files.length) return null;
-    return <div className={styles.fileStack}>
-      {here?.error ? <p role="status">{here.error}</p> : null}
-      <ul className={styles.fileList}>{files.map(item =>
-      <li key={item.kind + item.file_id}>
-        <button type="button" className={styles.fileRow} onClick={() => open(item, "open")}>
-          <FileText aria-hidden size={16} />
-          <span className={styles.fileName}>{item.title || (item.kind === "notes" ? "Meeting notes" : "Recording")}</span>
-          <ExternalLink aria-hidden size={14} />
-        </button>
-      </li>)}</ul>
-    </div>;
-  }
   return <div className={styles.fileStack} data-meeting-files data-kind={kind}>
-    {!here?.done ? <p role="status" className={styles.empty}>Checking meeting files…</p> : null}
+    {!here?.done ? <p role="status" className={styles.empty}>Checking meeting files</p> : null}
     {here?.error ? <p role="alert" className={styles.empty}>{here.error}</p> : null}
     {kind === "notes" && mine.length ? <details className={styles.source}><summary>Original notes</summary>
       <ul className={styles.fileList}>{mine.map(item => {
@@ -300,7 +286,7 @@ function RecordingPlayer({ item, title, date, start, zone, accountEmail, canEmbe
   return <figure className={styles.player} data-recording-player>
     <figcaption><strong>{title}</strong><small>{day}{time}</small></figcaption>
     {src ? <iframe className={styles.playerFrame} src={src} title={`Recording of ${title}, ${day}`} allow="autoplay; fullscreen" allowFullScreen referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups" loading="lazy" />
-      : <div className={styles.playerFrame} data-pending={frame ? "unavailable" : "loading"} role="status">{frame ? "Playback opens in Google." : "Loading the recording…"}</div>}
+      : <div className={styles.playerFrame} data-pending={frame ? "unavailable" : "loading"} role="status">{frame ? "Playback opens in Google." : "Loading the recording"}</div>}
     <button type="button" className={styles.openRecording} onClick={onOpen}>Open recording<ExternalLink aria-hidden /></button>
   </figure>;
 }

@@ -229,7 +229,7 @@ describe("Connect Azure on the cloud step", () => {
     const progress = await screen.findByTestId("byoc-setup-progress");
     expect(progress).toHaveTextContent("Setting up your agent in Microsoft Azure");
     expect(progress.querySelectorAll("li")).toHaveLength(3);
-    expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Preparing your cloud…");
+    expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Preparing your cloud");
     expect(progress).toHaveTextContent("Installing your agent");
     expect(progress).toHaveTextContent("Checking private access");
     expect(progress).not.toHaveTextContent("Azure OpenAI model");
@@ -241,7 +241,7 @@ describe("Connect Azure on the cloud step", () => {
     render(<ByocCloudSetupPage />);
     const progress = await screen.findByTestId("byoc-setup-progress");
     expect(progress).toHaveTextContent("Starting in Microsoft Azure");
-    expect(progress).toHaveTextContent("Starting…");
+    expect(progress).toHaveTextContent("Starting");
     expect(progress).not.toHaveTextContent("/subscriptions/");
     expect(progress).not.toHaveTextContent("Creating your project");
     expect(progress).not.toHaveTextContent("Linking your billing");

@@ -107,6 +107,7 @@ import { VaultContext } from "@/lib/vault/vault-context";
 const VaultContextRef = { current: VaultContext as unknown };
 
 import { createConnectCircleActions } from "@/components/connect/circles/connect-circle-actions";
+import { circleChatHref } from "@/lib/circle-chat/routes";
 import { OneLocationService } from "@/lib/one-location/service";
 import {
   ConnectCirclesTab,
@@ -190,59 +191,43 @@ beforeEach(() => {
 });
 
 describe("circleRowDescription", () => {
-  it("counts everyone in the Circle, owner included", () => {
-    // The Circle's own detail screen counts everyone including the owner;
-    // this row now agrees with it instead of disagreeing by exactly one.
-    expect(circleRowDescription(circle("c", "K Family", 4))).toBe("4 people");
-    expect(circleRowDescription(circle("c", "K Family", 2))).toBe("2 people");
-    expect(circleRowDescription(circle("c", "K Family", 1))).toBe("Only you — tap to add people");
+  it("counts everyone in the Circle, owner included, using unified members unit", () => {
+    expect(circleRowDescription(circle("c", "K Family", 4))).toBe("4 members");
+    expect(circleRowDescription(circle("c", "K Family", 2))).toBe("2 members");
+    expect(circleRowDescription(circle("c", "K Family", 1))).toBe("Only you");
     expect(circleRowDescription(circle("c", "K Family", 0))).toBe(
       "No members yet",
     );
   });
 
-  it("says what a product-managed Circle is for, never what kind it is", () => {
-    // "Family · 0 members" was removed from the Location row because the Circle
-    // onboarding creates is filed under Family by default and the person was
-    // never asked. These lines answer the question a Circle you did not create
-    // actually raises.
+  it("keeps system Circle subtitles short and count-only", () => {
     expect(circleRowDescription(circle("t", "Trusted", 8, "trusted"))).toBe(
-      "People you choose · 8 members including you. Joining doesn’t share live location.",
+      "8 members",
     );
     expect(circleRowDescription(circle("s", "SMS Circle", 4, "sms"))).toBe(
-      "Save My Soul emergency alerts · 4 members including you · 3 contacts. Joining doesn’t share live location.",
+      "4 members",
     );
   });
 
   it("reads honestly when a system Circle is still empty", () => {
     expect(circleRowDescription(circle("t", "Trusted", 1, "trusted"))).toBe(
-      "People you choose · Only you. Joining doesn’t share live location.",
+      "Only you",
     );
     expect(circleRowDescription(circle("s", "SMS Circle", 1, "sms"))).toBe(
-      "Save My Soul emergency alerts · Only you · 0 contacts. Joining doesn’t share live location.",
+      "Only you",
     );
   });
 
-  it("keeps the server's name for an SMS Circle you are only a member of", () => {
-    // An SMS Circle appears in the list of everyone ON it. The server renames
-    // the ones you do not own -- "Alice's SMS Circle" -- because three
-    // friends' rosters would otherwise be three identical rows.
+  it("keeps the member count subtitle concise for a Circle you do not own", () => {
     const theirs = circle("s", "Alice's SMS Circle", 4, "sms", "member");
-    expect(circleRowDescription(theirs)).toBe("Save My Soul emergency contacts for the owner · 4 members including the owner. Joining doesn’t share live location.");
-  });
-
-  it("never tells a member it is their own SMS", () => {
-    const theirs = circle("s", "Alice's SMS Circle", 4, "sms", "member");
-    // SMS is Save my Soul, this product's own name for the lane; "SOS" is the
-    // server's word and is never shown to a person. Both are checked so the
-    // rename cannot regress in either direction.
+    expect(circleRowDescription(theirs)).toBe("4 members");
     expect(circleRowDescription(theirs)).not.toContain("your SMS");
     expect(circleRowDescription(theirs)).not.toMatch(/SOS/i);
   });
 
-  it("still recognises an SMS Circle from a server that predates systemKind", () => {
+  it("still handles an SMS Circle from a server that predates systemKind", () => {
     const legacy = { ...circle("s", "SMS Circle", 3, "sms"), systemKind: null };
-    expect(circleRowDescription(legacy)).toBe("Save My Soul emergency alerts · 3 members including you · 2 contacts. Joining doesn’t share live location.");
+    expect(circleRowDescription(legacy)).toBe("3 members");
   });
 });
 
@@ -278,13 +263,12 @@ describe("ConnectCirclesTab", () => {
     const owned = await screen.findByTestId("connect-circle-group-owned");
     const joined = screen.getByTestId("connect-circle-group-joined");
 
-    expect(screen.getByText("Your circles")).toBeTruthy();
     expect(within(owned).getByText("Trusted")).toBeTruthy();
     expect(within(owned).getByText("SMS Circle")).toBeTruthy();
     expect(within(owned).getByText("Roommates")).toBeTruthy();
     expect(within(owned).queryByText("Family")).toBeNull();
 
-    expect(within(joined).getByText("Joined circles")).toBeTruthy();
+    expect(within(joined).getByText("Joined")).toBeTruthy();
     expect(within(joined).getByText("Family")).toBeTruthy();
     expect(within(joined).getByText("Alice's SMS Circle")).toBeTruthy();
     expect(within(joined).queryByText("Roommates")).toBeNull();
@@ -335,7 +319,7 @@ describe("ConnectCirclesTab", () => {
     }));
     render(<ConnectCirclesTab currentUserId="owner-user" />);
     const card = await screen.findByTestId("connect-circle-owned");
-    await waitFor(() => expect(within(card).getByText("2 people")).toBeTruthy());
+    await waitFor(() => expect(within(card).getByText("2 members")).toBeTruthy());
 
     memberCount = 3;
     act(() => {
@@ -350,7 +334,7 @@ describe("ConnectCirclesTab", () => {
       }));
     });
 
-    await waitFor(() => expect(within(card).getByText("3 people")).toBeTruthy());
+    await waitFor(() => expect(within(card).getByText("3 members")).toBeTruthy());
 
     vi.unstubAllGlobals();
   });
@@ -381,17 +365,39 @@ describe("ConnectCirclesTab", () => {
     const owned = await screen.findByTestId("connect-circle-group-owned");
     const joined = screen.getByTestId("connect-circle-group-joined");
     expect(within(owned).getAllByRole("heading", { level: 3 }).map(node => node.textContent)).toEqual([
-      "Family 1", "Friends 1", "Finance 1",
+      "Family", "Friends", "Finance", "Other",
     ]);
     for (const name of ["Trusted", "Weekend family", "Old classmates", "Investments", "Project team"]) {
       expect(within(owned).getByText(name)).toBeInTheDocument();
     }
     expect(within(owned).queryByText("Shared budget")).toBeNull();
-    expect(within(owned).queryByRole("heading", { name: /Other/ })).toBeNull();
+    expect(within(owned).getByRole("heading", { name: "Other", level: 3 })).toBeInTheDocument();
     expect(within(joined).getByText("Shared budget")).toBeInTheDocument();
     expect(owned.compareDocumentPosition(joined) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(owned).getByRole("button", { name: "Delete Finance type" })).toBeInTheDocument();
     expect(within(owned).queryByRole("button", { name: "Delete Family type" })).toBeNull();
+  });
+
+  it("shows No circles match with Clear search when filtering yields no results", async () => {
+    mocks.listCircles.mockResolvedValue([
+      circle("mine", "Roommates", 3),
+      circle("joined", "Neighborhood", 2, null, "member"),
+    ]);
+
+    render(<ConnectCirclesTab />);
+    await screen.findByText("Roommates");
+
+    const search = screen.getByRole("searchbox", { name: "Search your and joined circles" });
+    fireEvent.change(search, { target: { value: "zzzz-no-match" } });
+
+    expect(screen.getByTestId("connect-circle-no-match")).toBeInTheDocument();
+    expect(screen.getByText("No circles match")).toBeInTheDocument();
+    expect(screen.queryByTestId("connect-circle-group-owned")).toBeNull();
+    expect(screen.queryByTestId("connect-circle-group-joined")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("connect-circle-clear-search"));
+    expect(await screen.findByText("Roommates")).toBeInTheDocument();
+    expect(screen.getByTestId("connect-circle-group-owned")).toBeInTheDocument();
   });
 
   it("gives a new member clear create and join paths", async () => {
@@ -672,7 +678,7 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
         fireEvent.click(await within(dialog).findByRole("radio", { name: typeLabel, exact: true }));
       }
       fireEvent.click(within(dialog).getByRole("button", { name: "Create circle" }));
-      const create = await within(dialog).findByRole("button", { name: "Create without people" });
+      const create = await within(dialog).findByRole("button", { name: "Create Circle" });
       expect(saved).toHaveLength(name === "US" ? 1 : 2);
       fireEvent.click(create);
       await waitFor(() => expect(mocks.createNamedCircle).toHaveBeenLastCalledWith({ vaultOwnerToken: "vault-token", name, kind: "other", customTypeLabel: typeLabel }));
@@ -682,9 +688,9 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
       const group = await screen.findByRole("region", { name: `${typeLabel} circles`, exact: true });
       expect(within(group).getByText(name, { exact: true })).toBeInTheDocument();
       expect(screen.getByText("Project team")).toBeInTheDocument();
-      expect(screen.queryByRole("heading", { name: /^Other/ })).toBeNull();
+      expect(screen.getByRole("heading", { name: "Other", level: 3 })).toBeInTheDocument();
       if (name === "india") {
-        expect(within(group).getByRole("heading", { name: `${typeLabel} 2`, level: 3 })).toBeInTheDocument();
+        expect(within(group).getByRole("heading", { name: typeLabel, level: 3 })).toBeInTheDocument();
         expect(within(group).getByText("US", { exact: true })).toBeInTheDocument();
       }
       list.unmount();
@@ -704,7 +710,7 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
     expect(mocks.createNamedCircle).not.toHaveBeenCalled();
     await within(dialog).findByRole("heading", { name: "Add people" });
     expect(onOpenChange).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create without people" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create Circle" }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(mocks.createNamedCircle).toHaveBeenCalledWith({ vaultOwnerToken: "vault-token", name: "Roommates", kind: "friends" });
     expect(String(mocks.routerPush.mock.calls[0][0])).toContain("circleId=new-circle");
@@ -785,7 +791,7 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await screen.findByRole("heading", { name: "Add people" });
     expect(mocks.routerReplace).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Create without people" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create Circle" }));
     await waitFor(() => expect(mocks.routerReplace).toHaveBeenCalled());
     const params = new URL(String(mocks.routerReplace.mock.calls[0][0]), "http://localhost").searchParams;
     expect(params.get("circleId")).toBe("new-circle");
@@ -968,7 +974,7 @@ describe("somebody else acting on your Circle", () => {
   it("closes an open Circle when a repair read finds membership was removed", async () => {
     const intervalSpy = vi.spyOn(window, "setInterval");
     mocks.searchParams = new URLSearchParams(
-      "tab=circles&action=circle-detail&circleId=mine&circleChat=1",
+      "tab=circles&action=circle-detail&circleId=mine",
     );
     mocks.listCircles
       .mockResolvedValueOnce([circle("mine", "Friends", 2)])
@@ -989,6 +995,20 @@ describe("somebody else acting on your Circle", () => {
     expect(href).toContain("tab=circles");
     expect(href).not.toContain("circleId=");
     expect(href).not.toContain("circleChat=");
+  });
+
+  it("redirects a Circle message notification link straight to that Circle's chat", async () => {
+    const circleId = "11111111-1111-4111-8111-111111111111";
+    const target = circleChatHref(circleId);
+    expect(target).not.toBeNull();
+    mocks.searchParams = new URLSearchParams(new URL(target!, "https://one.hussh.ai").search);
+    render(<ConnectCirclesTab currentUserId="owner-user" isActive />);
+    await waitFor(() => {
+      expect(mocks.routerReplace).toHaveBeenCalledWith(
+        `/one/messages?lane=circles&circleId=${circleId}`,
+        { scroll: false },
+      );
+    });
   });
 
   it("re-reads when the shared Circle channel announces a change", async () => {

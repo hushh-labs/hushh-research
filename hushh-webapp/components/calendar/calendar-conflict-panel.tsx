@@ -1,5 +1,6 @@
 "use client";
 
+import { calendarResponse, canReplyToInvitation } from "@/lib/calendar/calendar-event-status";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -37,7 +38,7 @@ export function CalendarConflictPanel({ board, keep, getIdToken, initialDraft, o
     seen.add(key(other));
     const account = board.accounts.find(item => item.account_id === other.account_id);
     const event = account?.events.find(item => item.calendar_id === other.calendar_id && item.id === other.event_id);
-    if (account && event) choices.push({ ref: other, event, email: account.google_email, canDecline: event.can_decline === true });
+    if (account && event) choices.push({ ref: other, event, email: account.google_email, canDecline: event.can_decline === true && canReplyToInvitation(calendarResponse(event, account.google_email), "declined") });
   }
   const [selected, setSelected] = useState<string[]>(() => initialDraft.selected.filter(item => choices.some(choice => key(choice.ref) === item)));
   const [notes, setNotes] = useState<Record<string, string>>(() => initialDraft.notes);
@@ -68,7 +69,7 @@ export function CalendarConflictPanel({ board, keep, getIdToken, initialDraft, o
     const current = () => mounted.current && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
     const firebaseIdToken = await getIdToken();
     if (!current()) return;
-    const decline = choices.filter(choice => selected.includes(key(choice.ref))).map(choice => ({
+    const decline = choices.filter(choice => choice.canDecline && selected.includes(key(choice.ref))).map(choice => ({
       ...choice.ref,
       message: calendarDeclineMessage(choice.event, board.time_zone, notes[key(choice.ref)]?.trim() || ""),
       reason: notes[key(choice.ref)]?.trim() || "",
@@ -166,7 +167,7 @@ export function CalendarConflictPanel({ board, keep, getIdToken, initialDraft, o
         <span>{item.account_email} · {itemTime(item, board.time_zone)}</span>
         {item.kind === "decline" ? <div className={styles.mailPreview}><p>From: {item.sender_label}</p><p>To: {item.recipient}</p><p>Subject: {item.subject}</p><p className={styles.notePreview}>{item.message}</p></div> : null}
       </li>)}</ul>
-      <div className={styles.conflictActions}><Button variant="ghost" size="compact" className={presentationStyles.utility} disabled={busy} onClick={resetReview}>Edit choices</Button><Button disabled={busy || Date.parse(review.expires_at) <= Date.now()} onClick={confirm}>{busy ? "Confirming…" : "Confirm selected changes"}</Button></div>
+      <div className={styles.conflictActions}><Button variant="ghost" size="compact" className={presentationStyles.utility} disabled={busy} onClick={resetReview}>Edit choices</Button><Button disabled={busy || Date.parse(review.expires_at) <= Date.now()} onClick={confirm}>{busy ? "Confirming" : "Confirm selected changes"}</Button></div>
     </> : <>
       <h3>Choose which meeting to keep</h3>
       <div className={styles.keptCard}><CheckCircle aria-hidden className="size-4" /><div><strong>{keptEvent?.title || "Meeting"}</strong><p>{keptAccount?.google_email} · {keptEvent ? eventTime(keptEvent, board.time_zone) : "Time unavailable"}</p></div></div>
@@ -179,7 +180,7 @@ export function CalendarConflictPanel({ board, keep, getIdToken, initialDraft, o
           {checked ? <label className={styles.noteLabel}>Note to this organizer<Textarea disabled={busy} value={notes[key(choice.ref)] || ""} maxLength={MAX_CALENDAR_DECLINE_REASON_LENGTH} onChange={event => { resetReview(); const next = { ...notes, [key(choice.ref)]: event.target.value }; setNotes(next); onDraftChange({ selected, notes: next }); }} placeholder="Explain why you cannot attend" /></label> : null}
         </div>;
       })}</div>
-      <CalendarCompactAction disabled={busy || !board.complete || !board.conflicts_complete || selected.length === 0 || selected.some(value => !notes[value]?.trim() || notes[value].length > MAX_CALENDAR_DECLINE_REASON_LENGTH)} onClick={prepare}>{busy ? "Preparing…" : "Review Calendar and Mail"}</CalendarCompactAction>
+      <CalendarCompactAction disabled={busy || !board.complete || !board.conflicts_complete || selected.length === 0 || selected.some(value => !notes[value]?.trim() || notes[value].length > MAX_CALENDAR_DECLINE_REASON_LENGTH)} onClick={prepare}>{busy ? "Preparing" : "Review Calendar and Mail"}</CalendarCompactAction>
     </>}
     {error ? <div role="alert" className={styles.conflictError}><AlertTriangle aria-hidden className="size-4" /><span>{error.message}{error instanceof GoogleCalendarError && error.reasonCode?.startsWith("GMAIL") && onMailConnect ? <CalendarCompactAction disabled={busy} onClick={() => void execute(onMailConnect)}>Enable Mail sending</CalendarCompactAction> : null}</span></div> : null}
   </section>;

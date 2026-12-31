@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { forgetUnlockedDisplay, useUnlockedDisplay } from "@/lib/cache/use-sealed-display";
 import { ShieldCheck, Trophy, UsersThreeIcon as Users } from "@/components/icons";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { CircleWarsOverview, CircleWarsStandings } from "./circle-wars-view";
@@ -118,6 +119,7 @@ export function useCircleWarsModel({ userId, view, refreshKey, token }: Pick<Pro
         setError(true);
         setOffset(committedOffset.current);
         if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+          for (const seen of ["card", "leaderboard"]) forgetUnlockedDisplay(userId, `circle-wars:${seen}`);
           setData(null);
           setClock(null);
           setBoard(null);
@@ -130,7 +132,7 @@ export function useCircleWarsModel({ userId, view, refreshKey, token }: Pick<Pro
     } finally {
       if (alive.current && request === sequence.current) setRefreshing(false);
     }
-  }, [token, view, offset]);
+  }, [token, userId, view, offset]);
 
   useEffect(() => {
     void load();
@@ -258,7 +260,13 @@ export function useCircleWarsModel({ userId, view, refreshKey, token }: Pick<Pro
       return addedIds;
     } finally { actionBusy.current = false; if (alive.current) setBusy(false); }
   };
-  return { data, board, error, offset, refreshing, open, creating, circles, circlesError, selected, busy, clock, secondsRemaining, movement,
+  // The last standings paint at once and only while their round still runs.
+  const live = useMemo(() => data ? { data, board } : null, [data, board]);
+  const saved = useUnlockedDisplay(userId, `circle-wars:${view}`, live);
+  const [savedSeconds] = useState(() => saved?.data.received_at_monotonic === undefined ? 0
+    : Math.ceil(circleWarsRemainingMs(circleWarsClock(saved.data)) / 1000));
+  const shown = live ?? (error || savedSeconds <= 0 ? null : saved);
+  return { data: shown?.data ?? null, board: shown?.board ?? null, error, offset, refreshing, open, creating, circles, circlesError, selected, busy, clock, secondsRemaining: data ? secondsRemaining : savedSeconds, movement,
     load, loadCircles, chooseCircle, closePicker, backToCircles, create, join, loadPeople, addPeople,
     current, mutationPending,
     changeOpen: (next: boolean) => { if (!actionBusy.current) setOpen(next); },
@@ -284,7 +292,7 @@ export function CircleWarsBody({ userId, view, onInvite, onViewRankings, model }
 
   return <section aria-label="Circle Wars" className={styles.panel}>
     {errorState}
-    {!data && !error ? <p role="status" aria-busy="true">Loading Circle Wars…</p> : null}
+    {!data && !error ? <p role="status" aria-busy="true">Loading Circle Wars</p> : null}
     {data ? <>
       {view === "card" ? <CircleWarsOverview data={data} view={view} secondsRemaining={secondsRemaining}
         movement={movement} onJoin={chooseCircle} onInvite={onInvite} onViewRankings={onViewRankings} />
@@ -310,7 +318,7 @@ export function CircleWarsBody({ userId, view, onInvite, onViewRankings, model }
           onComplete={finishCreate}
         /><Button variant="muted" disabled={busy} onClick={backToCircles}>Back to Circles</Button></> : <div className="space-y-4">
           {circlesError ? <div role="status"><p>Could not load your Circles.</p><Button variant="muted" onClick={() => void loadCircles()}>Try loading Circles again</Button></div>
-            : circles === null ? <p role="status">Loading your Circles…</p>
+            : circles === null ? <p role="status">Loading your Circles</p>
               : circles.length === 0 ? <p className={styles.pickerEmpty}>You have no Circles yet. Create a Circle to compete with friends.</p> : <fieldset className={styles.choices}><legend className="sr-only">Select an existing Circle</legend>
                 {circles.map((circle) => <label key={circle.id} className={styles.choice}>
                   <span className={styles.pickerIcon}><Users weight="duotone" aria-hidden="true" /></span>
@@ -320,7 +328,7 @@ export function CircleWarsBody({ userId, view, onInvite, onViewRankings, model }
               </fieldset>}
           <Button variant="muted" className="w-full" onClick={openCreate} disabled={busy}>Create New Circle</Button>
           <div className={styles.joinNote}><ShieldCheck aria-hidden="true" /><p>By joining, you choose one Circle for this week. Only your new qualified referrals after joining count. Your friends join separately.</p></div>
-          <Button className="w-full" disabled={!selected || busy} onClick={() => void join()}>{busy ? "Joining…" : "Join with this Circle"}</Button>
+          <Button className="w-full" disabled={!selected || busy} onClick={() => void join()}>{busy ? "Joining" : "Join with this Circle"}</Button>
         </div>}
       </DialogContent>
     </Dialog>

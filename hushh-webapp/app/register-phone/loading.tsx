@@ -7,5 +7,5 @@ import { HushhLoader } from "@/components/app-ui/hushh-loader";
  * stage held.
  */
 export default function RegisterPhoneLoading() {
-  return <HushhLoader stage="phone" label="Opening phone verification..." />;
+  return <HushhLoader stage="phone" label="Opening phone verification" />;
 }

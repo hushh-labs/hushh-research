@@ -27,7 +27,7 @@ function MainChat() {
   if (back) return <div>Cloud chat restored</div>;
   const compact = location.hash === "#compact";
   const model = "qwen/qwen4-35b-a3b";
-  return <section data-one-chat-split-section="true" data-agent-surface-mode="puppy" data-one-chat-surface
+  return <section data-one-chat-split-section="true" data-agent-surface-mode="puppy" data-chat-header-layout={compact ? "compact" : "portrait"} data-one-chat-surface
     className="relative flex h-dvh min-h-0 flex-col overflow-hidden">
     <div data-one-centered-header={compact ? undefined : "true"} data-agent-header-layout={compact ? "compact" : "portrait"}
       className="agent-chat-header relative z-[540] flex h-[var(--agent-chat-header-height)] shrink-0 items-center justify-between gap-3 px-[var(--agent-chat-header-inline-gutter)] pt-[var(--agent-chat-header-safe-top)]">
