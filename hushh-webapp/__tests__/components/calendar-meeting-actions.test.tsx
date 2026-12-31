@@ -175,6 +175,18 @@ describe("Yes, No or Maybe", () => {
       expect(JSON.parse(mocks.podRequest.mock.calls[0]![1].body)).not.toHaveProperty("scope");
     });
 
+    it("drops an All events pick when one date turns out to be answered, and sends no write and no note", async () => {
+      const view = render(reply(weekly()));
+      pick("Yes");
+      pick("All events");
+      view.rerender(reply({ ...weekly(), current: "accepted" }));
+      expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+      expect(screen.getByRole("alert")).toHaveTextContent("Calendar already has your reply: Yes. Nothing was sent.");
+      await act(async () => {});
+      expect(mocks.reviewRsvp).not.toHaveBeenCalled();
+      expect(mocks.prepare).not.toHaveBeenCalled();
+    });
+
     it("does not ask on a server that answers one date only", () => {
       render(reply({ target: target({ ...invite, recurring_event_id: "weekly" }) }));
       pick("Yes");

@@ -5,7 +5,7 @@ import { SCOPES } from "@/lib/calendar/invitation-series";
 import { moveRadioFocus } from "./calendar-meeting-parts";
 import styles from "./calendar-series-scope.module.css";
 
-const HINTS: Record<Scope, string> = {
+export const SCOPE_HINTS: Record<Scope, string> = {
   instance: "",
   following: "Up to 60 dates in the next year.",
   series: "Dates you already answered stay the same.",
@@ -22,7 +22,7 @@ export function SeriesScope({ scope, date, following = true, off = [], busy, onS
   off?: readonly Scope[];
   busy: boolean; onScope: (scope: Scope) => void;
 }) {
-  const hint = scope === "instance" ? date : HINTS[scope];
+  const hint = scope === "instance" ? date : SCOPE_HINTS[scope];
   return (
     <div className={styles.group}>
       <div className={styles.options} role="radiogroup" aria-label="Reply to" onKeyDown={moveRadioFocus}>

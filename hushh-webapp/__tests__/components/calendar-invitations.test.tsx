@@ -647,6 +647,24 @@ it("applies only reviewed choices on tap and retries the failed row alone", asyn
   expect(await screen.findByRole("link",{name:"Join meeting"})).toBeVisible();
 });
 
+it("says how far This and following reaches before a reply, and how far it went after", async () => {
+  const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
+  const { readReview } = await import("@/lib/calendar/invitation-review");
+  const event = { ...pending, title: "Standup", id: "1".repeat(64), recurring_event_id: "daily", review_ref: "1".repeat(64), review_revision: "a".repeat(64),
+    series_available: true, following_available: true, conflict_summary: "No conflicts", conflicts: [] };
+  const review = readReview({ card: "1893456000." + "c".repeat(24), chat: "chat", total: 1, rows: [{ ref: event.review_ref, revision: event.review_revision, proof: "b".repeat(64),
+    decision: "accepted", scope: "series", reason: "" }] }, "chat")!;
+  mock.pod.mockImplementation(async (_path: string, init: RequestInit) => Response.json({ results: JSON.parse(String(init.body)).items.map((item: { response: string }) => ({
+    ...item, status: item.response, dates: { scope: "following", saved: 60, failed: 0, through: "2030-12-12" } })) }));
+  render(<CalendarSeriesReview session={{ owner: "owner", account: "default", start: "2030-01-01", end: "2030-02-01", zone: "UTC", review, current: () => true }}
+    events={[event]} complete getIdToken={async () => "test"} onBusyChange={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open invitation: Standup" }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "This and following" }));
+  expect(dialog.getByText("Up to 60 dates in the next year.")).toBeVisible();
+  fireEvent.click(dialog.getByRole("button", { name: "Accept" }));
+  expect(await screen.findByText(/Yes saved for 60 dates, up to Dec 12, 2030\./)).toBeVisible();
+});
 
 it("shows only the replies asked for, already chosen, and applies them with one tap", async () => {
   const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");

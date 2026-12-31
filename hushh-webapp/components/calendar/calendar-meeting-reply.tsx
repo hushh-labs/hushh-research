@@ -28,8 +28,9 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
   target: MeetingTarget; organizerEmail: string | null; current: MeetingAnswer | null; disabled: boolean;
   onAnswered: (answer: MeetingAnswer) => void; onConnectMail?: () => Promise<void>;
 }) {
-  /** The answer this screen saved itself. Only this one may have its note sent, or tried again, on its own. */
-  const [confirmed, setConfirmed] = useState<MeetingAnswer | null>(null);
+  /** The answer this screen saved itself, and for which dates. Only this one may have its note sent, or tried again, on its own. */
+  const [own, setOwn] = useState<{ answer: MeetingAnswer; scope: Scope } | null>(null);
+  const confirmed = own?.answer ?? null;
   const [stale, setStale] = useState(false);
   const [draft, setDraft] = useState<{ answer: MeetingAnswer; body: string; scope: Scope } | null>(null);
   const [step, setStep] = useState<"idle" | "saving" | "sending">("idle");
@@ -58,7 +59,7 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
   const shown = outdated ? null : draft;
   const picked = shown?.answer ?? saved;
   /** This screen saved the answer and only its note is left. */
-  const noteOnly = Boolean(shown && confirmed === shown.answer);
+  const noteOnly = Boolean(shown && own?.answer === shown.answer && own.scope === shown.scope);
   useEffect(() => {
     if (!outdated || !saved) return;
     attempt.current += 1;
@@ -108,7 +109,7 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
           if (!canReplyToInvitation(latest.current, answer)) throw new Error("You already answered this invitation.");
         } }, answer, scope);
         answered = true;
-        if (mounted.current) { setConfirmed(answer); setDates(outcome); }
+        if (mounted.current) { setOwn({ answer, scope }); setDates(outcome); }
         onAnswered(answer);
       }
       // An emptied note means the answer goes on its own.

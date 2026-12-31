@@ -1516,6 +1516,7 @@ class CalendarScheduleService:
                 params={"sendUpdates": "all"},
                 payload=patch_with_comment(patch, comment),
                 expected_binding=binding,
+                **({"before_write": before_write} if before_write else {}),
             )
         except GoogleConnectionError as exc:
             # A write that may have landed is unknown, never failed: the owner checks before retrying.

@@ -31,10 +31,16 @@ import type { CalendarInvitation } from "@/lib/services/google-calendar-service"
 import { CalendarInvitationDetail, invitationPersonName } from "./calendar-invitation-detail";
 import { calendarDate } from "./calendar-schedule-presentation";
 import presentationStyles from "./calendar-presentation.module.css";
+import { SCOPE_HINTS } from "./calendar-series-scope";
 import styles from "./calendar-series-review.module.css";
 
 const past = { accepted: "Accepted", declined: "Declined", tentative: "Tentative" };
 const scopes = Object.fromEntries(SCOPES.map((scope) => [scope.value, scope.label])) as Record<Scope, string>;
+/** How many dates a longer reply reached, and up to when. */
+const outcomeOf = (answer: Decision, dates: unknown, zone: string) => {
+  const said = seriesOutcome(answer, dates, zone);
+  return said ? ` · ${said.text}` : "";
+};
 // Read-only outcomes from cards that previously supported Undo.
 const undoOutcome: Partial<Record<Result["status"], string>> = {
   needsAction: "Undone. This invitation is waiting for your reply again.",
@@ -221,9 +227,7 @@ function SignedReview({
           {settled.map((r) => (
             <p key={r.ref}>
               {past[r.answer!]} · {r.event.title} · {scopes[r.result!.scope]}
-              {r.result!.dates && !seriesOutcome(r.answer!, r.result!.dates, zone)?.ok
-                ? " · " + (seriesOutcome(r.answer!, r.result!.dates, zone)?.text ?? "")
-                : ""}
+              {outcomeOf(r.answer!, r.result!.dates, zone)}
             </p>
           ))}
         </div>
@@ -358,6 +362,7 @@ function SignedReview({
                           {scopes[scope]}
                         </Button>
                       ))}
+                      {SCOPE_HINTS[selected.choice.scope] && <p className={styles.info}>{SCOPE_HINTS[selected.choice.scope]}</p>}
                     </fieldset>
                   )}
                   <label>

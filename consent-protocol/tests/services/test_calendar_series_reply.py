@@ -34,6 +34,7 @@ class _Google:
         self.moved: set[str] = set()
         self.broken: set[str] = set()
         self.overwrites = False
+        self.pages = 1
 
     def event(self, identity):
         series = identity == "weekly"
@@ -44,6 +45,7 @@ class _Google:
             "etag": f"v{self.versions[identity]}",
             "status": "confirmed",
             "summary": "Weekly sync",
+            "iCalUID": "weekly@example.com",
             "organizer": {"email": "boss@example.com"},
             "start": when,
             "end": {"dateTime": (start + timedelta(minutes=30)).isoformat()},
@@ -73,6 +75,16 @@ class _Google:
                     for item in reversed(items)
                     if since <= datetime.fromisoformat(item["start"]["dateTime"]) < until
                 ]
+            }
+        if parts[-1] == "events":
+            # Unexpanded: the series, and only the dates that differ from it.
+            assert call["params"]["iCalUID"] == "weekly@example.com"
+            assert call["params"]["singleEvents"] == "false"
+            page = int(call["params"].get("pageToken", 0)) + 1
+            apart = [d for d, held in self.answers.items() if held != self.series_answer]
+            return {
+                "items": [self.event(identity) for identity in ("weekly", *apart)],
+                **({"nextPageToken": str(page)} if page < self.pages else {}),
             }
         identity = parts[-1]
         if call["method"] == "PATCH":
@@ -179,6 +191,36 @@ async def test_all_events_is_one_write_and_an_earlier_yes_or_no_still_stands(mon
 
 
 @both_doors
+async def test_all_events_keeps_a_yes_that_is_more_than_a_year_away(monkeypatch, door):
+    google = _Google(["needsAction"] * 60 + ["accepted"])
+    google.overwrites = True
+    result = await door(monkeypatch, google, "d000", "declined", "series")
+    assert result["series"] == {"scope": "series", "settled": True}
+    assert google.answers["d060"] == "accepted"
+
+
+@both_doors
+async def test_all_events_writes_nothing_when_the_answered_dates_cannot_all_be_read(
+    monkeypatch, door
+):
+    google = _Google(["needsAction", "accepted"])
+    google.pages = 99
+    try:
+        result = await door(monkeypatch, google, "d000", "declined", "series")
+        assert result["calendar"] == "failed"
+    except doors.HTTPException as refused:
+        assert refused.status_code == 409
+    assert google.writes == []
+
+
+async def test_all_events_is_not_called_settled_when_an_answer_could_not_be_put_back(monkeypatch):
+    google = _Google(["needsAction", "declined"])
+    google.overwrites, google.broken = True, {"d001"}
+    result = await _private(monkeypatch, google, "d000", "accepted", "series")
+    assert result["series"] == {"scope": "series", "settled": False}
+
+
+@both_doors
 async def test_this_event_still_writes_one_date(monkeypatch, door):
     google = _Google(["needsAction", "needsAction"])
     result = await door(monkeypatch, google, "d000", "declined", "instance")
@@ -224,15 +266,26 @@ async def test_a_series_already_answered_cannot_be_answered_again(monkeypatch, d
     assert google.writes == []
 
 
-async def test_the_owner_leaving_stops_the_later_dates(monkeypatch):
-    google = _Google(["needsAction"] * 8)
-    # Admitted at the door and for the tapped date, then the pod changes hands.
+@pytest.mark.parametrize(
+    ("scope", "admitted", "written"),
+    [
+        ("instance", 1, []),
+        ("following", 1, []),
+        ("series", 1, []),
+        ("following", 2, ["d000"]),
+        ("series", 2, ["weekly"]),
+    ],
+)
+async def test_nothing_is_written_after_the_owner_left(monkeypatch, scope, admitted, written):
+    google = _Google(["needsAction", "declined", "needsAction"])
+    google.overwrites = True
+    # Admitted at the door, and then for the first write only in the last two cases.
     gone = doors._refuse(403, "POD_OWNER_CHANGED")
-    admit = AsyncMock(side_effect=["owner", *[gone] * 20])
+    admit = AsyncMock(side_effect=["owner"] * admitted + [gone] * 20)
     with pytest.raises(doors.HTTPException) as refused:
-        await _private(monkeypatch, google, "d000", "accepted", "following", admit)
+        await _private(monkeypatch, google, "d000", "accepted", scope, admit)
     assert refused.value.status_code == 403
-    assert google.writes == [("d000", "accepted", "all")]
+    assert [write[0] for write in google.writes] == written
 
 
 async def test_a_signed_invitation_can_answer_this_and_following():

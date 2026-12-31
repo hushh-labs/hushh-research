@@ -723,7 +723,7 @@ async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
         calendar_id, event_id = ids
 
         async def current() -> None:
-            # Each date of a longer reply is written only while the owner still holds this pod.
+            # Every date, the first one too, is written only while the owner still holds this pod.
             await _admit_act(door)
 
         result = await schedule.respond_direct(
@@ -734,9 +734,8 @@ async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
             time_zone=reply.time_zone,
             # The meeting is already on the owner's calendar; any clash is shown on their day.
             accept_conflicts=True,
-            **(
-                {"scope": reply.scope, "before_write": current} if reply.scope != "instance" else {}
-            ),
+            before_write=current,
+            **({"scope": reply.scope} if reply.scope != "instance" else {}),
         )
         await _admit_act(door)
         await read_login(calendar.connections.require_current)

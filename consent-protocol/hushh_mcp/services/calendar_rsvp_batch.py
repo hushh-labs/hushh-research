@@ -289,7 +289,7 @@ async def write_one(schedule, owner, binding, email, event, item, before_write, 
             or digest(live["etag"]) != event.get("master_revision")
         ):
             return "changed"
-        await series.remember(target)
+        await series.remember(live)
     patch = schedule.attendance_patch(
         live, item.response, email, verified_series=item.scope == "series"
     )
