@@ -257,11 +257,27 @@ export function seriesKey(event: Pick<CalendarEventSummary, "account_id" | "cale
   return event.recurring_event_id ? [event.account_id || "default", event.calendar_id || "primary", event.recurring_event_id].join("\u001f") : null;
 }
 
-/** One meeting's name on every connected account it is on. A private agent names it `occurrence_ref`. */
+/** When this occurrence was first due, whatever time it was moved to since. */
+function originalStart(event: CalendarEventSummary): string | null {
+  const { dateTime, date } = event.original_start_time ?? {};
+  if (!dateTime) return date || null;
+  // An hour with no zone names a different moment on each account, so it proves nothing.
+  const instant = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(dateTime) ? Date.parse(dateTime) : NaN;
+  return Number.isFinite(instant) ? String(instant) : null;
+}
+
+/**
+ * One meeting's name on every connected account it is on. A private agent names it `occurrence_ref`.
+ * Every date of a repeating meeting shares its iCal UID, so one date moved onto the next is told apart by
+ * when it was first due. A repeating copy that does not say so is never taken for another account's.
+ */
 export function sharedOccurrenceKey(event: CalendarEventSummary): string {
-  const shared = event.occurrence_ref || event.ical_uid;
   const interval = eventInterval(event);
-  return shared && interval ? `${shared}\u001f${interval.start}` : occurrenceKey(event);
+  if (!interval) return occurrenceKey(event);
+  if (event.occurrence_ref) return `${event.occurrence_ref}\u001f${interval.start}`;
+  const original = originalStart(event);
+  if (!event.ical_uid || (!original && (event.recurring_event_id || event.original_start_time))) return occurrenceKey(event);
+  return [event.ical_uid, original ?? "single", interval.start].join("\u001f");
 }
 
 /**

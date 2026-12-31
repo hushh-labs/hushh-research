@@ -1,12 +1,13 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertTriangle } from "@/components/icons";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { eventInterval, isBusyMeeting, occurrenceKey, overlaps, rangeLabel, sortByStart } from "@/lib/calendar/calendar-schedule-model";
 import { attendingVersion, attendPlan, isAttendingAll, setAttendingAll, subscribeAttending } from "@/lib/calendar/calendar-attend-both";
 import { calendarResponse } from "@/lib/calendar/calendar-event-status";
-import { ownsMeeting } from "@/lib/calendar/calendar-meeting-reply";
+import { ownerSession, ownsMeeting } from "@/lib/calendar/calendar-meeting-reply";
+import { byMeeting, meetingCopies, nameOf, removalMark, removalsFor, type Removal } from "@/lib/calendar/calendar-removal";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import styles from "./calendar-overlap-cards.module.css";
 
@@ -27,13 +28,19 @@ export function overlapClusters(events: readonly CalendarEventSummary[]): Calend
 }
 
 /** The meetings that run into this one. A chain also holds some that never meet it, and Keep leaves those. */
-const clashingWith = (event: CalendarEventSummary, events: CalendarEventSummary[]) =>
-  events.filter(other => other !== event && overlaps(eventInterval(event)!, eventInterval(other)!));
+const clashingWith = (event: CalendarEventSummary, events: CalendarEventSummary[]) => {
+  const own = eventInterval(event)!;
+  return events.filter(other => other !== event && overlaps(own, eventInterval(other)!));
+};
 
-const nameOf = (event: CalendarEventSummary) => event.title?.trim() || "Untitled meeting";
 const hosted = (event: CalendarEventSummary) => ownsMeeting(event, event.account_email ?? "");
 
-export type KeepMeeting = (kept: CalendarEventSummary, others: CalendarEventSummary[]) => Promise<void>;
+/** Runs exactly the changes the owner was shown, while `owner` still says the same person is signed in. */
+export type KeepMeeting = (kept: CalendarEventSummary, going: Removal[], owner: () => boolean) => Promise<void>;
+/** What removing a meeting would change in Google. Empty when it can't be declined or cancelled. */
+export type RemovalsOf = (event: CalendarEventSummary) => Removal[];
+/** What the owner is being asked, held still while the question is open. */
+type Asked = { key: string; title: string; going: Removal[]; mark: string; owner: () => boolean; changed?: boolean };
 
 function hostContext(event: CalendarEventSummary): string {
   const guests = (event.attendees ?? []).filter(person => !person.self && person.email?.toLowerCase() !== event.account_email?.toLowerCase());
@@ -62,10 +69,10 @@ export function useAttending(userId: string) {
  * the other, and can be undone. Keep only this declines what overlaps the meeting, or cancels it when it is
  * the owner's. That reaches other people, so it asks first and names every meeting it will change.
  */
-export function CalendarOverlapCard({ userId, events, zone, now, disabled, canRemove, onKeep, onOpen }: {
+export function CalendarOverlapCard({ userId, events, zone, now, disabled, removalsOf, onKeep, onOpen }: {
   userId: string; events: CalendarEventSummary[]; zone: string; now: number; disabled: boolean; onKeep: KeepMeeting;
   /** Keep only this is offered only when every meeting it overlaps can actually be declined or cancelled. */
-  canRemove?: (event: CalendarEventSummary) => boolean;
+  removalsOf?: RemovalsOf;
   onOpen?: (event: CalendarEventSummary, trigger: HTMLButtonElement) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -76,22 +83,33 @@ export function CalendarOverlapCard({ userId, events, zone, now, disabled, canRe
     if (node && tapped.current) { tapped.current = false; node.focus({ preventScroll: true }); }
   };
   const choose = (next: boolean) => { tapped.current = true; setAttendingAll(userId, events, next, now); };
-  const keep = async (kept: CalendarEventSummary) => {
-    if (busy) return;
-    setBusy(occurrenceKey(kept));
-    try { await onKeep(kept, clashingWith(kept, events)); }
-    finally { setBusy(null); }
-  };
-  // Held by key, not by object: a re-read while the question is open must not count the kept meeting as a clash.
-  const [asking, setAsking] = useState<string | null>(null);
+  // Worked out once for the card, not again for each pair of meetings on it.
+  const removals = useMemo(() => {
+    const copies = removalsOf ? null : meetingCopies(events);
+    return new Map(events.map(event => [occurrenceKey(event), removalsOf ? removalsOf(event) : removalsFor(event, copies!)]));
+  }, [events, removalsOf]);
+  const canRemove = (event: CalendarEventSummary) => Boolean(removals.get(occurrenceKey(event))?.length);
+  const goingFor = (kept: CalendarEventSummary) => clashingWith(kept, events).flatMap(event => removals.get(occurrenceKey(event)) ?? []);
+  const [asked, setAsked] = useState<Asked | null>(null);
   const askedFrom = useRef<HTMLButtonElement | null>(null);
-  const asked = events.find(event => occurrenceKey(event) === asking) ?? null;
-  const going = asked ? clashingWith(asked, events) : [];
   const tapKeep = (kept: CalendarEventSummary, button: HTMLButtonElement) => {
-    // Nothing left to change (the other meeting moved while the card was on screen): nothing to ask.
-    if (!clashingWith(kept, events).length) { void keep(kept); return; }
+    const going = goingFor(kept);
     askedFrom.current = button;
-    setAsking(occurrenceKey(kept));
+    setAsked({ key: occurrenceKey(kept), title: nameOf(kept), going, mark: removalMark(going), owner: ownerSession(userId) });
+  };
+  const confirm = async () => {
+    if (busy || !asked) return;
+    // The day can be read again while the question is open. A yes covers only what the question showed.
+    const kept = events.find(event => occurrenceKey(event) === asked.key);
+    const going = kept && clashingWith(kept, events).every(canRemove) ? goingFor(kept) : [];
+    if (!kept || removalMark(going) !== asked.mark) {
+      setAsked({ ...asked, going, mark: removalMark(going), changed: true });
+      return;
+    }
+    setAsked(null);
+    setBusy(asked.key);
+    try { await onKeep(kept, asked.going, asked.owner); }
+    finally { setBusy(null); }
   };
   const plan = attendPlan(events, zone, now);
   const both = events.length > 2 ? `all ${events.length}` : "both";
@@ -101,10 +119,10 @@ export function CalendarOverlapCard({ userId, events, zone, now, disabled, canRe
   </div>;
   const dateLabel = overlapDateLabel(events[0], zone);
   const heading = `${events.length} meetings overlap${dateLabel ? ` · ${dateLabel}` : ""}`;
-  const canKeepOnly = (event: CalendarEventSummary) => !canRemove || clashingWith(event, events).every(canRemove);
-  const offered = events.filter(canKeepOnly);
+  const stuck = events.filter(event => !canRemove(event));
+  const offered = new Set(events.filter(event => !clashingWith(event, stuck).length));
   // One meeting with a button and one without needs its reason, or the card looks broken.
-  const fixed = canRemove && offered.length > 0 && offered.length < events.length ? events.filter(event => !canRemove(event)) : [];
+  const fixed = offered.size > 0 && offered.size < events.length ? stuck : [];
   return <div className={styles.clash} data-calendar-clash data-leaving={busy ? "true" : undefined}>
     <h3><AlertTriangle aria-hidden />{heading}</h3>
     <ul>{events.map(event => {
@@ -115,7 +133,7 @@ export function CalendarOverlapCard({ userId, events, zone, now, disabled, canRe
       const copy = <><strong>{title}</strong><small>{meta}</small></>;
       return <li key={occurrenceKey(event)}>
         {onOpen ? <button type="button" className={styles.copy} aria-haspopup="dialog" aria-label={`Open ${title}, ${rangeLabel(interval.start, interval.end, zone)}`} onClick={click => onOpen(event, click.currentTarget)}>{copy}</button> : <span className={styles.copy}>{copy}</span>}
-        {canKeepOnly(event) ? <button type="button" className={styles.keep} disabled={disabled || Boolean(busy)} aria-label={`Keep only this: ${title}`} onClick={click => tapKeep(event, click.currentTarget)}>
+        {offered.has(event) ? <button type="button" className={styles.keep} disabled={disabled || Boolean(busy)} aria-label={`Keep only this: ${title}`} onClick={click => tapKeep(event, click.currentTarget)}>
           {busy === occurrenceKey(event) ? "Keeping" : "Keep only this"}
         </button> : null}
       </li>;
@@ -129,20 +147,27 @@ export function CalendarOverlapCard({ userId, events, zone, now, disabled, canRe
         {plan ? "Attend both" : events.length > 2 ? "Keep all" : "Keep both"}
       </button>
     </div>
-    <AlertDialog open={going.length > 0} onOpenChange={open => { if (!open) setAsking(null); }}>
-      {asked ? <AlertDialogContent size="sm" className={styles.confirm} overlayClassName={styles.confirmShade}
+    <AlertDialog open={asked !== null} onOpenChange={open => { if (!open) setAsked(null); }}>
+      {asked ? <AlertDialogContent size="sm" className={styles.confirm}
         onCloseAutoFocus={event => {
           if (askedFrom.current?.isConnected) { event.preventDefault(); askedFrom.current.focus(); }
         }}>
         <AlertDialogHeader>
-          <AlertDialogTitle className={styles.confirmTitle}>Keep only {nameOf(asked)}?</AlertDialogTitle>
-          <AlertDialogDescription className={styles.confirmDetail}>{going.map(other => <span key={occurrenceKey(other)}>
-            {hosted(other) ? `${nameOf(other)} will be cancelled. Google will email any guests.` : `${nameOf(other)} will be declined.`}
-          </span>)}</AlertDialogDescription>
+          <AlertDialogTitle className={styles.confirmTitle}>Keep only {asked.title}?</AlertDialogTitle>
+          <AlertDialogDescription className={styles.confirmDetail}>
+            {asked.changed ? <span role="alert">{asked.going.length ? "Your calendar changed. Check this again." : "Your calendar changed, so there is nothing to decline here now."}</span> : null}
+            {byMeeting(asked.going).map(group => <span key={occurrenceKey(group[0]!.event)}>
+              {nameOf(group[0]!.event)}{group[0]!.action === "cancel" ? " will be cancelled. Google will email any guests."
+                : ` will be declined${group.length > 1 ? " on " : "."}`}
+              {group.length > 1 ? group.map((removal, index) => <bdi key={removal.accountEmail}>{index ? "and " : ""}{removal.accountEmail}{index === group.length - 1 ? "." : index === group.length - 2 ? " " : ", "}</bdi>) : null}
+            </span>)}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Go back</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={disabled || Boolean(busy) || Boolean(canRemove && !going.every(canRemove))} onClick={() => void keep(asked)}>Keep only this</AlertDialogAction>
+          {/* The answer is checked against the day first, so a changed list is shown again and not acted on. */}
+          {asked.going.length ? <AlertDialogAction variant="destructive" disabled={disabled || Boolean(busy)}
+            onClick={click => { click.preventDefault(); void confirm(); }}>Keep only this</AlertDialogAction> : null}
         </AlertDialogFooter>
       </AlertDialogContent> : null}
     </AlertDialog>

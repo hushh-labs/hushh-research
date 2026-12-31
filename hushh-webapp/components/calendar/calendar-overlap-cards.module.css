@@ -11,9 +11,10 @@
 .copy small { font-size: 12px; line-height: 18px; color: #526171; }
 .keep, .undo { flex: none; min-height: 44px; padding: 0 14px; border: 1px solid #e0c383; border-radius: 12px; background: #fff; color: #6e4100; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .fixed { margin: 0 0 8px; font-size: 12px; line-height: 18px; color: #526171; overflow-wrap: anywhere; }
-.attend { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid #f1ddb0; }
+/* The filled button's words need 4.5:1. Plain accent blue gives white text 4.02:1, so the fill is a step deeper. */
+.attend { --attend-fill: var(--app-accent-deep, #0062cc); display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid #f1ddb0; }
 .attend p { margin: 0; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
-.attendButton { min-height: 44px; width: 100%; padding: 0 14px; border: 0; border-radius: 12px; background: var(--app-accent, #1e5fd8); color: var(--app-accent-fg, #fff); font-size: 14px; font-weight: 600; }
+.attendButton { min-height: 44px; width: 100%; padding: 0 14px; border: 0; border-radius: 12px; background: var(--attend-fill); color: var(--app-accent-fg, #fff); font-size: 14px; font-weight: 600; }
 .keep:disabled, .attendButton:disabled { opacity: .5; }
 @media (hover: hover) {
   .keep:hover:not(:disabled) { background: #fef3c7; }
@@ -33,18 +34,20 @@
   --foundation-title3-size: 16px; --foundation-title3-line: 22px; --foundation-title3-weight: 600;
   --type-button-label-size: 14px; --type-button-label-line: 20px;
 }
-/* Also asked from inside a meeting's own window, so the shade sits level with it and dims it. */
-.confirmShade { z-index: var(--z-dialog); }
 .confirm .confirmDetail { font-size: 14px; line-height: 20px; }
 .confirmDetail span { display: block; }
 .confirmDetail span + span { margin-top: 6px; }
+/* An address moves to the next line whole. */
+.confirmDetail bdi { display: inline-block; max-width: 100%; white-space: pre-wrap; }
 .confirm button { min-height: 44px; }
 :global(.dark) .clash { border-color: #5c4a17; background: #33290f; color: #fdf6e3; }
 :global(.dark) .clash h3 { color: #fcd34d; }
 :global(.dark) .copy small { color: #e2d5b7; }
 :global(.dark) .clash li + li { border-color: #5c4a17; }
 :global(.dark) .clash .keep { border-color: #7c6423; background: #453714; color: #fde68a; }
-:global(.dark) .attend { border-color: #5c4a17; }
+:global(html[data-accent="gold"]:not(.dark)) .attend { --attend-fill: color-mix(in srgb, var(--app-accent-deep) 76%, black); }
+:global(.dark) .attend { --attend-fill: color-mix(in srgb, var(--app-accent) 80%, black); border-color: #5c4a17; }
+:global(html[data-accent="gold"].dark) .attend { --attend-fill: var(--app-accent); }
 :global(.dark) .fixed { color: #e2d5b7; }
 :global(.dark) .attending { border-color: #2c5a49; background: #17322a; color: #f3f7fc; }
 :global(.dark) .attending strong { color: #79d9b5; }

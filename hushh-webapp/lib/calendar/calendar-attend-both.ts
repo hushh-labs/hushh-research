@@ -6,59 +6,80 @@ import { clockLabel, eventInterval, overlaps, sharedOccurrenceKey } from "./cale
 /**
  * The owner's choice to go to meetings that overlap. It changes nothing in Google. It is kept on this
  * device for the signed-in owner, so a refresh does not ask again, as scrambled marks with an end time:
- * no name, guest or address. A mark names both meetings and their times, so a moved meeting asks again.
+ * no name, guest or address. A mark names a meeting and its time, so a moved meeting asks again.
  */
 const PREFIX = "one:calendar-attend-both:";
-const LIMIT = 200;
+/** Meetings held at most. A choice is kept or dropped whole, and the one just made is always kept. */
+const LIMIT = 2_000;
+
+/** One tap: every meeting it covered, held together, so a big clash is never remembered in part. */
+type Choice = { until: number; members: string[] };
 
 let owner = "";
-let kept: Record<string, number> = {};
+let kept: Choice[] = [];
 let version = 0;
 const listeners = new Set<() => void>();
+
+const isChoice = (value: unknown): value is Choice => {
+  const choice = value as Choice | null;
+  return Boolean(choice) && Number.isFinite(choice!.until) && Array.isArray(choice!.members) && choice!.members.every(member => typeof member === "string");
+};
 
 function own(userId: string): void {
   if (owner === userId) return;
   owner = userId;
-  kept = {};
+  kept = [];
   if (!userId) return;
   try {
-    const value: unknown = JSON.parse(getLocalItem(PREFIX + userId) ?? "{}");
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      kept = Object.fromEntries(Object.entries(value as Record<string, number>).filter(([, until]) => Number.isFinite(until)));
-    }
+    const value: unknown = JSON.parse(getLocalItem(PREFIX + userId) ?? "[]");
+    if (Array.isArray(value)) kept = value.filter(isChoice);
   } catch { /* A broken store only means the card asks again. */ }
 }
 
-/** One mark for each two meetings that really overlap, so one that ends or leaves does not reopen the rest. */
-function pairs(events: readonly CalendarEventSummary[]): { id: string; until: number }[] {
-  const name = (event: CalendarEventSummary) => {
-    const time = eventInterval(event)!;
-    return [sharedOccurrenceKey(event), time.start, time.end].join("\u001f");
-  };
-  return events.flatMap((event, index) => events.slice(index + 1).flatMap(other => {
-    const a = eventInterval(event)!, b = eventInterval(other)!;
-    return overlaps(a, b) ? [{ id: mark([name(event), name(other)].sort().join("\u001e")), until: Math.max(a.end, b.end) }] : [];
-  }));
-}
+const markOf = (event: CalendarEventSummary): string => {
+  const time = eventInterval(event)!;
+  return mark([sharedOccurrenceKey(event), time.start, time.end].join("\u001f"));
+};
 
+/** Whether each two of these that really overlap were chosen together, so one that ends or leaves does not reopen the rest. */
 export function isAttendingAll(userId: string, events: readonly CalendarEventSummary[]): boolean {
   own(userId);
-  const wanted = pairs(events);
-  return wanted.length > 0 && wanted.every(pair => kept[pair.id] !== undefined);
+  if (events.length < 2 || !kept.length) return false;
+  const members = events.map(markOf);
+  const choices = kept.map(choice => new Set(choice.members));
+  if (choices.some(choice => members.every(member => choice.has(member)))) return true;
+  // Chosen in more than one tap: each overlapping two must share one of them.
+  const spans = events.map(event => eventInterval(event)!);
+  let met = false;
+  for (let left = 0; left < members.length; left += 1) {
+    for (let right = left + 1; right < members.length; right += 1) {
+      if (!overlaps(spans[left]!, spans[right]!)) continue;
+      if (!choices.some(choice => choice.has(members[left]!) && choice.has(members[right]!))) return false;
+      met = true;
+    }
+  }
+  return met;
 }
 
 export function setAttendingAll(userId: string, events: readonly CalendarEventSummary[], attending: boolean, now: number): void {
   own(userId);
-  const next = new Map(Object.entries(kept));
-  for (const pair of pairs(events)) {
-    if (attending) next.set(pair.id, pair.until);
-    else next.delete(pair.id);
+  const members = [...new Set(events.map(markOf))];
+  const chosen = new Set(members);
+  // What is over is dropped here. A new choice replaces the ones it contains; Undo takes back every one that
+  // joined two of these meetings.
+  const replaced = (choice: Choice) => attending ? choice.members.every(member => chosen.has(member))
+    : choice.members.filter(member => chosen.has(member)).length > 1;
+  const others = kept.filter(choice => choice.until > now && !replaced(choice)).sort((a, b) => a.until - b.until);
+  const next = attending ? [{ until: Math.max(...events.map(event => eventInterval(event)!.end)), members }] : [];
+  let held = attending ? members.length : 0;
+  for (const choice of others) {
+    held += choice.members.length;
+    if (held > LIMIT) break;
+    next.push(choice);
   }
-  // What is over is dropped here, so the store never grows past what is still ahead.
-  const live = [...next].filter(([, until]) => until > now).sort(([, a], [, b]) => a - b).slice(0, LIMIT);
-  kept = Object.fromEntries(live);
+  kept = next;
   if (userId) {
-    if (live.length) setLocalItem(PREFIX + userId, JSON.stringify(kept));
+    if (kept.length) setLocalItem(PREFIX + userId, JSON.stringify(kept));
     else removeLocalItem(PREFIX + userId);
   }
   version += 1;
@@ -67,7 +88,7 @@ export function setAttendingAll(userId: string, events: readonly CalendarEventSu
 
 /** A deleted or reset account leaves none of its choices on this device. */
 export function forgetAttendingAll(userId: string): void {
-  if (owner === userId) { kept = {}; version += 1; }
+  if (owner === userId) { kept = []; version += 1; }
   removeLocalItem(PREFIX + userId);
 }
 

@@ -344,3 +344,10 @@
   line-height: var(--type-row-description-line);
   font-weight: var(--type-row-description-weight);
 }
+
+/* A dialog opened over a Calendar one: its shade sits level with the first, so that one dims and blurs with the
+   page instead of looking joined to the second. `layer` marks a Calendar dialog that does not use `portal`. */
+.portal ~ [data-slot="dialog-overlay"],
+.portal ~ [data-slot="alert-dialog-overlay"],
+.layer ~ [data-slot="dialog-overlay"],
+.layer ~ [data-slot="alert-dialog-overlay"] { z-index: var(--z-dialog); }

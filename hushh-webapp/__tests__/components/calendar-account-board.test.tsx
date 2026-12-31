@@ -6,6 +6,8 @@ import { cloneElement, useEffect, useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as replies from "@/lib/calendar/calendar-meeting-reply";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { minutesOf, timeOfMinutes } from "@/lib/calendar/calendar-booking-time";
@@ -1358,6 +1360,66 @@ describe("three-account Calendar board", () => {
         expect(remove.mock.calls.map(([target]) => [target.accountId, target.event.id])).toEqual([["second", "two"], ["third", "copy"]]);
       } finally {
         remove.mockRestore();
+      }
+    });
+
+    /** Client call sits on two accounts; `done` are the copies Google already shows as declined. */
+    const twoCopies = (done: () => string[]) => mocks.boardDay.mockImplementation(async ({ date: day, timeZone }: { date: string; timeZone: string }) => {
+      const copy = (account: string, id: string) => ({ ...meetingB, id, ical_uid: "client-call", account_id: account, account_email: `${account}@example.com`,
+        attendees: [{ email: `${account}@example.com`, self: true, response_status: done().includes(id) ? "declined" : "needsAction" }] });
+      return { ...board, date: day, time_zone: timeZone, accounts: board.accounts.map(account => account.account_id === "second" ? { ...account, events: [copy("second", "two")] }
+        : account.account_id === "third" ? { ...account, events: [copy("third", "copy")] } : account) };
+    });
+
+    it.each(["Keep only this", "swipe"])("records each account Google confirms and retries only the rest (%s)", async way => {
+      const done: string[] = [];
+      twoCopies(() => done);
+      const remove = vi.spyOn(replies, "removeMeeting").mockImplementation(async ({ event: meeting }) => {
+        if (meeting.id === "copy" && remove.mock.calls.length < 3) throw new Error("Calendar refused that.");
+        done.push(meeting.id!);
+        return "declined";
+      });
+      const failed = vi.spyOn(morphyToast, "error");
+      const ask = async () => {
+        if (way === "swipe") {
+          fireEvent.keyDown((await screen.findAllByRole("button", { name: /^Client call/ })).find(button => button.closest("[data-calendar-timeline]"))!, { key: "Delete" });
+          fireEvent.click(await screen.findByRole("button", { name: "Decline" }));
+        } else {
+          fireEvent.click(await screen.findByRole("button", { name: "Keep only this: Planning review" }));
+          fireEvent.click(await screen.findByRole("button", { name: "Keep only this" }));
+        }
+      };
+      try {
+        render(page());
+        await ask();
+        await waitFor(() => expect(failed).toHaveBeenCalledWith("Client call declined on second@example.com. Calendar refused that.", expect.anything()));
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+        await waitFor(() => expect(screen.getByRole("button", { name: "Keep only this: Planning review" })).toBeEnabled());
+        await ask();
+        await waitFor(() => expect(remove).toHaveBeenCalledTimes(3));
+        expect(remove.mock.calls.map(([target]) => target.event.id)).toEqual(["two", "copy", "copy"]);
+      } finally {
+        remove.mockRestore();
+        failed.mockRestore();
+      }
+    });
+
+    it("stops between accounts when someone else signs in, and tells them nothing", async () => {
+      twoCopies(() => []);
+      publishValidatedAuthSessionOwner("owner");
+      const remove = vi.spyOn(replies, "removeMeeting").mockImplementation(async () => { publishValidatedAuthSessionOwner("someone-else"); return "declined"; });
+      const failed = vi.spyOn(morphyToast, "error");
+      try {
+        render(page());
+        fireEvent.click(await screen.findByRole("button", { name: "Keep only this: Planning review" }));
+        await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Keep only this" })); });
+        expect(remove).toHaveBeenCalledOnce();
+        expect(failed).not.toHaveBeenCalled();
+        expect(screen.queryByText(/Kept Planning review/)).toBeNull();
+      } finally {
+        publishValidatedAuthSessionOwner(null);
+        remove.mockRestore();
+        failed.mockRestore();
       }
     });
 

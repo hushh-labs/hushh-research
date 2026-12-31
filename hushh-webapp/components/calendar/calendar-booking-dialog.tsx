@@ -16,7 +16,8 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { trackEvent } from "@/lib/observability/client";
 import type { EventResult } from "@/lib/observability/events";
-import type { CalendarBoardBookingInput, CalendarBoardBookingReview } from "@/lib/calendar/calendar-board-booking";
+import { AGENT_UPDATE_NEEDED, type CalendarBoardBookingInput, type CalendarBoardBookingReview } from "@/lib/calendar/calendar-board-booking";
+import { openAgentUpdates } from "./calendar-agent-updates";
 import { bookingInstant, bookingLocalFields, minutesOf, timeOfMinutes } from "@/lib/calendar/calendar-booking-time";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -373,7 +374,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
   };
 
   return <Dialog modal open onOpenChange={open => { if (!open) close(); }}>
-    <DialogContent overlayClassName={styles.shade} className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" onEscapeKeyDown={event => {
+    <DialogContent className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" onEscapeKeyDown={event => {
       // Escape closes an open guest list first, not the dialog around it.
       if (busy || (event.target as HTMLElement | null)?.getAttribute?.("aria-expanded") === "true") event.preventDefault();
     }} onInteractOutside={event => { if (busy) event.preventDefault(); }} onOpenAutoFocus={event => {
@@ -426,6 +427,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         <label>Description (optional)<Textarea className={styles.descriptionInput} rows={1} aria-label="Description" placeholder="Agenda or notes" maxLength={8000} value={draft.description} onChange={event => edit({ description: event.target.value })} disabled={busy} /></label></> : null}
       </fieldset>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
+      {error === AGENT_UPDATE_NEEDED ? <div className={styles.alternatives}><Button variant="outline" onClick={() => { onClose(); openAgentUpdates(); }}>Update agent</Button></div> : null}
       {liveAlternatives.length ? <div className={styles.alternatives}>{liveAlternatives.slice(0, 3).map(window =>
         <Button key={window.start_at} variant="outline" onClick={() => chooseAlternative(window)} disabled={busy}>Use {displayTime(window.start_at)}</Button>
       )}</div> : null}
@@ -439,7 +441,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         </Button>
       </div>
       <AlertDialog open={discarding} onOpenChange={setDiscarding}>
-        <AlertDialogContent size="sm" className={styles.discard} overlayClassName={styles.discardShade} onCloseAutoFocus={event => {
+        <AlertDialogContent size="sm" className={styles.discard} onCloseAutoFocus={event => {
           if (discardFrom.current?.isConnected) { event.preventDefault(); discardFrom.current.focus(); }
         }}>
           <AlertDialogHeader>

@@ -63,6 +63,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   confirmTitle,
   onOpen,
   onRemove,
+  onAskRemove,
   onKeep,
   removeDirection = "left",
   surfaceClassName,
@@ -82,6 +83,8 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   /** What a tap on the row does. A region has none: its own controls take the taps. */
   onOpen?: (trigger: HTMLButtonElement) => void;
   onRemove: () => void | Promise<void>;
+  /** The confirmation is opening: the caller can hold what it is about to show. */
+  onAskRemove?: () => void;
   onKeep?: () => void;
   removeDirection?: "left" | "right";
   surfaceClassName?: string;
@@ -138,6 +141,10 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
     paint(0);
   };
 
+  const ask = () => {
+    onAskRemove?.();
+    setConfirmOpen(true);
+  };
   const runRemove = async () => {
     if (busy || removingRef.current) return;
     removingRef.current = true;
@@ -154,7 +161,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   };
 
   const swipeRemove = () => {
-    if (confirmOnSwipe) setConfirmOpen(true);
+    if (confirmOnSwipe) ask();
     else void runRemove();
   };
   const latest = useRef({ paint, remove: swipeRemove, keep: () => onKeep?.() });
@@ -219,7 +226,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
       if (!gesture || gesture.axis !== "pending") return;
       gesture.held = true;
       suppressClickRef.current = true;
-      setConfirmOpen(true);
+      ask();
     };
     if (!mouseOnText) {
       holdTimerRef.current = setTimeout(confirm, HOLD_TO_CONFIRM_MS);
@@ -314,7 +321,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
             if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable='true']")) return;
             if (event.key !== "Delete" && event.key !== "Backspace") return;
             event.preventDefault();
-            setConfirmOpen(true);
+            ask();
           }}
           onClickCapture={(event) => {
             // The end of a swipe or a hold is not a tap on the control it started on.
@@ -352,7 +359,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
             if (event.key === "Enter" || event.key === " ") suppressClickRef.current = false;
             if (event.key !== "Delete" && event.key !== "Backspace") return;
             event.preventDefault();
-            setConfirmOpen(true);
+            ask();
           }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -360,7 +367,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
           onPointerCancel={onPointerCancel}
           onContextMenu={(event) => {
             event.preventDefault();
-            setConfirmOpen(true);
+            ask();
           }}
         >
           {children}

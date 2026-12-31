@@ -20,7 +20,7 @@ import { CalendarDateDialog, CalendarDateTrigger } from "./calendar-date-dialog"
 import { CalendarBannerCount, CalendarBannerHoliday, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
 import heroStyles from "./calendar-hero-banner.module.css";
 import { CalendarDayTimeline, CalendarDayTimelineSkeleton } from "./calendar-day-timeline";
-import { CalendarOverlapCard, overlapClusters, useAttending, type KeepMeeting } from "./calendar-overlap-cards";
+import { CalendarOverlapCard, overlapClusters, useAttending, type KeepMeeting, type RemovalsOf } from "./calendar-overlap-cards";
 import { MonthGrid, WeekBoard, WeekStrip } from "./calendar-schedule-periods";
 import { FreeTime } from "./calendar-free-time";
 import styles from "./calendar-schedule-view.module.css";
@@ -59,7 +59,8 @@ export type CalendarScheduleViewProps = {
   overlapConfirmation?: OverlapConfirmation | null;
   onDismissOverlapConfirmation?: () => void;
   onRemove?: (event: CalendarEventSummary) => Promise<void>;
-  canRemove?: (event: CalendarEventSummary) => boolean;
+  onAskRemove?: (event: CalendarEventSummary) => void;
+  removalsOf?: RemovalsOf;
   scope: string; onScope: (scope: string) => void;
   status: GoogleCalendarStatus; accounts: GoogleCalendarAccount[];
   board: CalendarBoardDay | null;
@@ -243,7 +244,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const clusters = props.onKeep && confirmed ? overlapClusters(dayEvents.filter(event => (eventInterval(event)?.end ?? 0) > now)) : [];
   const undecided = clusters.filter(group => !attending(group)).length;
   const clashes = clusters.map(group => <CalendarOverlapCard key={group.map(occurrenceKey).sort().join("|")} userId={props.userId} events={group}
-    zone={zone} now={now} disabled={props.disabled} canRemove={props.canRemove} onKeep={props.onKeep!} onOpen={props.onOpenEvent} />);
+    zone={zone} now={now} disabled={props.disabled} removalsOf={props.removalsOf} onKeep={props.onKeep!} onOpen={props.onOpenEvent} />);
   // The week around the date is often read already: its count for this day stands in until the day's own read lands.
   const weekCount = useMemo(() => {
     const week = props.range;
@@ -304,7 +305,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
               <div className={styles.dayLayout}>
                 <div className={styles.dayMain}>
                   <CalendarDayTimeline layout={layout} accounts={scoped} now={now} zone={zone} date={date} today={today} nextKey={nextMeeting ? occurrenceKey(nextMeeting) : null}
-                    multiAccount={multiAccount} selectedKey={props.selectedKey} onOpen={props.onOpenEvent} onRemove={confirmed ? props.onRemove : undefined} canRemove={props.canRemove} emptyText={date === today ? "No meetings today." : "No meetings scheduled."} />
+                    multiAccount={multiAccount} selectedKey={props.selectedKey} onOpen={props.onOpenEvent} onRemove={confirmed ? props.onRemove : undefined} onAskRemove={props.onAskRemove} removalsOf={props.removalsOf} emptyText={date === today ? "No meetings today." : "No meetings scheduled."} />
                 </div>
               </div>
             </section>}
