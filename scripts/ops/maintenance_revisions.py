@@ -1,0 +1,430 @@
+"""Pin revision traffic and every tagged route on both production services."""
+
+import copy
+import hashlib
+import json
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import maintenance_target as cfg
+from production_maintenance import API, REGION, WEB_SERVICE, cloud, require
+
+SERVICES = {API: "api", WEB_SERVICE: "web"}
+
+
+def service(name):
+    return cloud("run", "services", "describe", name, REGION)
+
+
+def revision(name, target):
+    result = cloud("run", "revisions", "describe", target, REGION)
+    require(
+        result["metadata"]["labels"]["serving.knative.dev/service"] == name
+        and result["metadata"]["name"] == target
+        and any(
+            c["type"] == "Ready" and c["status"] == "True"
+            for c in result["status"]["conditions"]
+        ),
+        "wrong or unready revision",
+    )
+    runtime = result["spec"]["serviceAccountName"]
+    require(runtime.endswith(f"@{cfg.current.project}.iam.gserviceaccount.com") and cfg.current.image(result["status"]["imageDigest"]), "foreign revision")
+    return result
+
+
+def application(name, target):
+    result = revision(name, target)
+    if cfg.current.app_registry:
+        require(
+            result["status"]["imageDigest"].startswith(f"{cfg.current.app_registry}/{name}@")
+            and result["spec"]["serviceAccountName"] == f"{name}-runtime@{cfg.current.project}.iam.gserviceaccount.com",
+            "unreviewed application image or identity",
+        )
+    return result
+
+
+def routes(current):
+    rows = current["status"]["traffic"]
+    active = [r["revisionName"] for r in rows if r.get("percent", 0)]
+    tags = {r["tag"]: r["revisionName"] for r in rows if r.get("tag")}
+    require(
+        len(active) == 1
+        and sum(r.get("percent", 0) for r in rows) == 100
+        and len(tags) == sum(bool(r.get("tag")) for r in rows),
+        "ambiguous traffic or tags",
+    )
+    return active[0], tags
+
+
+def replace(current, template, active, tags):
+    metadata = current["metadata"]
+    require(metadata.get("resourceVersion"), "missing service version")
+    traffic = [{"revisionName": active, "percent": 100}]
+    traffic.extend({"tag": tag, "revisionName": target} for tag, target in tags.items())
+    body = {
+        "apiVersion": "serving.knative.dev/v1",
+        "kind": "Service",
+        "metadata": {
+            k: metadata[k]
+            for k in ("name", "namespace", "resourceVersion", "annotations", "labels")
+            if k in metadata
+        },
+        "spec": {**current["spec"], "template": template, "traffic": traffic},
+    }
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "service.json"
+        path.write_text(json.dumps(body))
+        subprocess.run(
+            [
+                "gcloud",
+                "run",
+                "services",
+                "replace",
+                str(path),
+                REGION,
+                f"--project={cfg.current.project}",
+                "--quiet",
+            ],
+            check=True,
+            capture_output=True,
+            timeout=300,
+        )
+
+
+def replace_with_retry(current, template, active, tags):
+    for attempt in range(4):
+        try:
+            replace(current, template, active, tags)
+            return
+        except subprocess.CalledProcessError as exc:
+            diagnostic = f"{exc} {exc.stderr} {exc.output}"
+            if attempt == 3 or not re.search(
+                r"\b409\b|conflict|aborted|resourceVersion|modified since|"
+                r"concurrent update|has been modified|operation is already in progress",
+                diagnostic,
+                re.IGNORECASE,
+            ):
+                raise
+            time.sleep(2**attempt)
+            fresh = service(current["metadata"]["name"])
+            require(
+                fresh["spec"] == current["spec"] and routes(fresh) == routes(current),
+                "deployment changed during revision update",
+            )
+            current = fresh
+
+
+def pinned_spec(rev):
+    spec = copy.deepcopy(rev["spec"])
+    (container,) = spec["containers"]
+    digest = rev["status"]["imageDigest"]
+    require(
+        re.fullmatch(r"[a-z0-9._/-]+@sha256:[0-9a-f]{64}", digest)
+        and ("@" not in container["image"] or container["image"] == digest),
+        "revision image digest mismatch",
+    )
+    container["image"] = digest
+    return spec
+
+
+def settings(current, rev, run):
+    """Bind every application setting, independent of image digest and run number."""
+    spec = copy.deepcopy(rev["spec"])
+    (container,) = spec["containers"]
+    container.pop("image")
+    for item in container.get("env", []):
+        if item["name"] == "HUSHH_DEPLOY_RUN_ID":
+            require(item["value"] == run, "application run mismatch")
+            item["value"] = "<run>"
+        if item["name"] == "BACKEND_RUNTIME_CONFIG_JSON":
+            ref = item["valueFrom"]["secretKeyRef"]
+            require(
+                ref["name"] == cfg.current.runtime_ref.format(run=run),
+                "runtime reference",
+            )
+            ref["name"] = cfg.current.runtime_ref.format(run="<run>")
+    annotations = {
+        k: v
+        for k, v in rev["metadata"]["annotations"].items()
+        if not k.startswith("serving.knative.dev/")
+        and k
+        not in {
+            "run.googleapis.com/operation-id",
+            "run.googleapis.com/client-name",
+            "run.googleapis.com/client-version",
+        }
+    }
+    scaling = {
+        k: v
+        for k, v in current["metadata"]["annotations"].items()
+        if k
+        in {
+            "run.googleapis.com/minScale",
+            "run.googleapis.com/maxScale",
+            "run.googleapis.com/scalingMode",
+            "run.googleapis.com/manualInstanceCount",
+        }
+    }
+    return hashlib.sha256(
+        json.dumps([spec, annotations, scaling], sort_keys=True).encode()
+    ).hexdigest()
+
+
+def prepare(plan):
+    require(
+        cfg.current.image(plan["image"])
+        and re.fullmatch(
+            rf"[a-z0-9-]+@{cfg.current.project}\.iam\.gserviceaccount\.com", plan["notice_account"]
+        )
+        and all(re.fullmatch("[0-9a-f]{64}", plan["settings"][s]) for s in SERVICES),
+        "unreviewed notice or application settings",
+    )
+    plan.update(notices={}, tags={}, templates={})
+    originals = {}
+    for name, key in SERVICES.items():
+        current = service(name)
+        active, tags = routes(current)
+        require(active == plan[key], "baseline drift")
+        if name == API:
+            require(tags.get("stage") == plan["stage"], "stage drift")
+        if "stage" in tags:
+            stage = application(name, tags["stage"])
+            require(
+                stage["metadata"]["labels"]["deploy-sha"] == plan["sha"], "stage source"
+            )
+        status = current["status"]
+        latest = status["latestReadyRevisionName"]
+        require(latest == status["latestCreatedRevisionName"], "pending deployment")
+        original = copy.deepcopy(current["spec"]["template"])
+        prior = application(name, latest)
+        require(
+            prior["spec"]["serviceAccountName"] != plan["notice_account"],
+            "notice identity",
+        )
+        require(len(original["spec"]["containers"]) == 1, "multiple app containers")
+        original["spec"]["containers"][0]["image"] = pinned_spec(prior)["containers"][
+            0
+        ]["image"]
+        require(
+            original["spec"]["containers"][0]["image"] != plan["image"],
+            "notice template still installed",
+        )
+        plan["tags"][name] = tags
+        plan["templates"][name] = latest
+        plan["notices"][name] = f"{name}-notice-{plan['run']}"
+        originals[name] = (current, original)
+    return originals
+
+
+def reset_templates(plan, originals):
+    for name, (current, original) in originals.items():
+        notice = plan["notices"][name]
+        notice_env = [{"name": "MAINTENANCE_TARGET", "value": cfg.current.name}]
+        template = {
+            "metadata": {
+                "name": notice,
+                "annotations": {
+                    "autoscaling.knative.dev/minScale": "2",
+                    "autoscaling.knative.dev/maxScale": "10",
+                },
+            },
+            "spec": {
+                "serviceAccountName": plan["notice_account"],
+                "containerConcurrency": 32,
+                "timeoutSeconds": 30,
+                "containers": [
+                    {
+                        "image": plan["image"],
+                        "env": notice_env,
+                        "ports": [{"containerPort": 8080}],
+                        "resources": {"limits": {"cpu": "1", "memory": "512Mi"}},
+                    }
+                ],
+            },
+        }
+        active, tags = routes(current)
+        replace_with_retry(current, template, active, tags)
+        updated = service(name)
+        require(
+            updated["status"]["latestReadyRevisionName"] == notice
+            and routes(updated) == (active, tags),
+            "notice deployment drift",
+        )
+        # Restore every field before the regular deploy can inherit the notice defaults.
+        reset = f"{name}-baseline-{plan['run']}"
+        original["metadata"].update(
+            name=reset, labels={"maintenance-base": plan["run"]}
+        )
+        replace_with_retry(updated, original, active, tags)
+        restored = service(name)
+        require(
+            restored["status"]["latestReadyRevisionName"] == reset
+            and routes(restored) == (active, tags)
+            and pinned_spec(revision(name, reset))
+            == pinned_spec(revision(name, plan["templates"][name])),
+            "template restore drift",
+        )
+        rev = revision(name, notice)
+        spec = rev["spec"]
+        (container,) = spec["containers"]
+        require(
+            rev["status"]["imageDigest"] == plan["image"]
+            and spec["serviceAccountName"] == plan["notice_account"]
+            and spec["containerConcurrency"] == 32
+            and rev["metadata"]["annotations"]["autoscaling.knative.dev/minScale"]
+            == "2"
+            and not spec.get("volumes")
+            and container.get("env") == notice_env
+            and not any(container.get(k) for k in ("command", "args", "volumeMounts")),
+            "notice configuration",
+        )
+
+
+def probe_tags(plan):
+    tags = plan["tags"][API]
+    return sorted(tag for tag in tags if tag == "stage" or not cfg.current.require_stage)
+
+
+def desired(plan, name, mode):
+    tags = plan["tags"][name]
+    key = SERVICES[name]
+    if mode == "abort":
+        return plan[key], tags
+    if mode == "open":
+        candidate = plan["candidate_" + key]
+        return candidate, {k: v if k == "stage" else candidate for k, v in tags.items()
+                           if k == "stage" or not cfg.current.require_stage}
+    require(mode == "closed", "unknown traffic mode")
+    notice = plan["notices"][name]
+    return notice, dict.fromkeys(tags, notice)
+
+
+def abortable(plan):
+    for name in SERVICES:
+        active, tags = routes(service(name))
+        require(
+            (active, tags)
+            in (desired(plan, name, "closed"), desired(plan, name, "abort")),
+            "refuse to overwrite unrelated traffic",
+        )
+
+
+def switch(plan, mode):
+    failed = []
+    for name in SERVICES:
+        active, tags = desired(plan, name, mode)
+        if mode != "closed":
+            current = service(name)
+            replace_with_retry(current, current["spec"]["template"], active, tags)
+            continue
+        # Read again after ambiguous writes so retries carry a fresh resourceVersion.
+        for attempt in range(4):
+            try:
+                current = service(name)
+                replace(current, current["spec"]["template"], active, tags)
+                break
+            except (
+                OSError,
+                subprocess.SubprocessError,
+                KeyError,
+                ValueError,
+                SystemExit,
+            ):
+                if attempt == 3:
+                    failed.append(name)
+                else:
+                    time.sleep(2**attempt)
+    require(not failed, "could not close " + ", ".join(failed))
+
+
+def verify(plan, mode, *, probe=True):
+    for name in SERVICES:
+        active, tags = desired(plan, name, mode)
+        if probe and mode == "closed" and name == API and plan.get("candidate_api"):
+            tags["account-deletion-" + plan["run"]] = plan["candidate_api"]
+        require(routes(service(name)) == (active, tags), "traffic or tag drift")
+
+
+def ensure_probe(plan):
+    require(
+        routes(service(WEB_SERVICE)) == desired(plan, WEB_SERVICE, "closed"),
+        "web traffic or tag drift",
+    )
+    current = service(API)
+    active, tags = desired(plan, API, "closed")
+    probe = "account-deletion-" + plan["run"]
+    require(probe not in tags, "probe tag collides with prior tag")
+    with_probe = {**tags, probe: plan["candidate_api"]}
+    if routes(current) == (active, tags):
+        replace_with_retry(current, current["spec"]["template"], active, with_probe)
+    else:
+        require(routes(current) == (active, with_probe), "API traffic or tag drift")
+    verify(plan, "closed")
+
+
+def verify_candidates(plan):
+    for name, key in SERVICES.items():
+        candidate = application(name, plan["candidate_" + key])
+        labels = candidate["metadata"]["labels"]
+        require(
+            labels["deploy-sha"] == plan["sha"]
+            and labels["github-run-id"] == plan["run"]
+            and settings(service(name), candidate, plan["run"])
+            == plan["settings"][name],
+            "candidate source or runtime settings mismatch",
+        )
+
+
+def stage_rehearsal(plan):
+    run = plan["run"]
+    verify(plan, "closed")
+    for name, key in SERVICES.items():
+        current = service(name)
+        baseline = f"{name}-baseline-{run}"
+        active, tags = routes(current)
+        require(
+            (active, tags) == desired(plan, name, "closed")
+            and current["status"]["latestReadyRevisionName"] == baseline
+            and current["status"]["latestCreatedRevisionName"] == baseline,
+            "UAT baseline drift",
+        )
+        template = copy.deepcopy(current["spec"]["template"])
+        saved = application(name, plan["templates"][name])
+        expected = copy.deepcopy(application(name, baseline))
+        require(
+            template["metadata"]["name"] == baseline
+            and pinned_spec(expected) == pinned_spec(saved),
+            "UAT template drift",
+        )
+        image = plan["rehearsal_images"][name]
+        candidate = f"{name}-rehearsal-{run}"
+        labels = {"deploy-sha": plan["sha"], "github-run-id": run,
+                  "deploy-env": "uat", "deploy-source": "deploy-uat"}
+        if name == API:
+            require(saved["metadata"]["labels"].get("account-deletion-contract") == "v201",
+                    "missing cleanup contract")
+            labels["account-deletion-contract"] = "v201"
+        template["metadata"].update(name=candidate, labels=labels)
+        template["spec"]["containers"][0]["image"] = image
+        for spec in (template["spec"], expected["spec"]):
+            for item in spec["containers"][0].get("env", []):
+                if item["name"] == "HUSHH_DEPLOY_RUN_ID":
+                    item["value"] = run
+                elif item["name"] == "HUSHH_DEPLOY_SHA":
+                    item["value"] = plan["sha"]
+        require(settings(current, expected, run) == plan["settings"][name], "UAT settings drift")
+        replace_with_retry(current, template, active, tags)
+        updated = service(name)
+        require(
+            routes(updated) == (active, tags)
+            and updated["status"]["latestReadyRevisionName"] == candidate
+            and updated["status"]["latestCreatedRevisionName"] == candidate
+            and application(name, candidate)["status"]["imageDigest"] == image,
+            "UAT candidate drift",
+        )
+        plan["candidate_" + key] = candidate
+    verify_candidates(plan)
+    ensure_probe(plan)

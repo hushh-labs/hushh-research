@@ -1016,6 +1016,7 @@ export const AgentBubble = memo(function AgentBubble({
     payload?: {
       fieldValues: A2uiSurfaceFieldValues;
       secretRefsPresent: string[];
+      onCalendarError?: (message: string) => void;
     },
   ) => {
     const restoredA2ui = structuredExperiences?.find(
@@ -1147,7 +1148,7 @@ export const AgentBubble = memo(function AgentBubble({
         : undefined,
       onAppendConfirmationMessage: onA2uiAppendConfirmationMessage,
       notifySuccess: (msg) => setInlineA2uiNotice({ tone: "ok", text: msg }),
-      notifyError: (msg) => setInlineA2uiNotice({ tone: "err", text: msg }),
+      notifyError: payload?.onCalendarError ?? ((msg) => setInlineA2uiNotice({ tone: "err", text: msg })),
     });
   };
 
