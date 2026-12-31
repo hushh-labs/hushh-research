@@ -75,7 +75,14 @@ def cloud_document(kind: str, name: str) -> dict:
 
 
 def _qualify_revision(
-    revision: dict, *, sha: str, image: str, run_id: str, source: str, cold: bool
+    revision: dict,
+    *,
+    sha: str,
+    image: str,
+    run_id: str,
+    source: str,
+    cold: bool,
+    posture: str | None = None,
 ) -> dict:
     metadata, spec, status = (
         revision.get(key) or {} for key in ("metadata", "spec", "status")
@@ -96,6 +103,21 @@ def _qualify_revision(
         "HUSHH_DEPLOY_SHA": sha,
         "HUSHH_DEPLOY_RUN_ID": run_id,
     }
+    # Retained live readers can predate the posture binding. New staging always supplies it.
+    if cold and posture is None and "HUSHH_TRAFFIC_POSTURE" in values:
+        posture = "live"
+    if posture is not None:
+        if posture not in {"stage_dark", "live"}:
+            raise ValueError("phone_fallback_posture_invalid")
+        expected["HUSHH_TRAFFIC_POSTURE"] = posture
+        if (
+            posture == "stage_dark"
+            and (metadata.get("annotations") or {}).get(
+                "autoscaling.knative.dev/minScale", "0"
+            )
+            != "0"
+        ):
+            raise ValueError("phone_fallback_dark_min_scale_invalid")
     if cold:
         expected.update(AUTH_PHONE_RECOVERY_ENABLED="false", WORKOS_SSO_ENABLED="false")
     if (
@@ -135,7 +157,9 @@ def _qualify_revision(
     }
 
 
-def qualify_revision(revision: dict, *, sha: str, image: str, run_id: str) -> dict:
+def qualify_revision(
+    revision: dict, *, sha: str, image: str, run_id: str, posture: str | None = None
+) -> dict:
     receipt = _qualify_revision(
         revision,
         sha=sha,
@@ -143,6 +167,7 @@ def qualify_revision(revision: dict, *, sha: str, image: str, run_id: str) -> di
         run_id=run_id,
         source="deploy-production-phone-rollback",
         cold=True,
+        posture=posture,
     )
     return {**receipt, "recovery": False, "sso": False}
 
@@ -260,6 +285,7 @@ def inspect_cold(*, sha: str, image: str, run_id: str) -> dict:
         sha=sha,
         image=image,
         run_id=run_id,
+        posture=os.environ.get("TRAFFIC_POSTURE", "live"),
     )
     if receipt["revision"] != target["revisionName"]:
         raise ValueError("phone_fallback_tag_revision_mismatch")
