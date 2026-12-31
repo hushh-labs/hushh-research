@@ -93,8 +93,7 @@ def _samples(old, start, deadline):
             'AND resource.type="cloud_run_revision" '
             f'AND resource.labels.project_id="{cfg.current.project}" '
             'AND resource.labels.location="us-central1" '
-            'AND (resource.labels.service_name="consent-protocol" '
-            'OR resource.labels.service_name="hushh-webapp")'
+            'AND resource.labels.service_name=one_of("consent-protocol","hushh-webapp")'
         ),
         "interval.startTime": datetime.fromtimestamp(start, timezone.utc).isoformat(),
         "interval.endTime": datetime.fromtimestamp(now, timezone.utc).isoformat(),
