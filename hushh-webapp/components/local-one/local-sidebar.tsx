@@ -76,6 +76,7 @@ export function LocalSidebar({
         conversations={conversations}
         loading={!chats}
         search={search}
+        searchFirst
         activeConversationId={page === "chat" ? (chatId ?? null) : null}
         onCreateNew={onNewChat}
         onSelectConversation={onOpenChat}
@@ -84,10 +85,10 @@ export function LocalSidebar({
         onDeleteConversation={onDeleteChat}
       />
       <div className="shrink-0 space-y-0.5 border-t border-[color:var(--one-chat-divider)] px-2.5 py-2">
-        <SidebarRow icon={ClipboardList} label="Tasks" onClick={onTasks} />
-        <SidebarRow icon={FileText} label="Your files" onClick={onFiles} />
-        <SidebarRow icon={Cpu} label="Change model" onClick={onChangeModel} />
-        <SidebarRow icon={Lock} label="Lock" onClick={onLock} />
+        <SidebarRow icon={ClipboardList} label="Tasks" small onClick={onTasks} />
+        <SidebarRow icon={FileText} label="Your files" small onClick={onFiles} />
+        <SidebarRow icon={Cpu} label="Change model" small onClick={onChangeModel} />
+        <SidebarRow icon={Lock} label="Lock" small onClick={onLock} />
       </div>
     </div>
   );
@@ -97,11 +98,13 @@ function SidebarRow({
   icon: Icon,
   label,
   active,
+  small,
   onClick,
 }: {
   icon: ElementType;
   label: string;
   active?: boolean;
+  small?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -110,11 +113,12 @@ function SidebarRow({
       aria-current={active ? "page" : undefined}
       onClick={onClick}
       className={cn(
-        "flex min-h-9 w-full items-center gap-3 rounded-[12px] px-3 text-left text-one-label hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
+        "flex w-full items-center rounded-[12px] px-3 text-left hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
+        small ? "min-h-8 gap-2.5 text-one-caption text-[color:var(--one-chat-meta)]" : "min-h-9 gap-3 text-one-label",
         active && "bg-[color:var(--one-chat-row-active)] font-medium",
       )}
     >
-      <Icon aria-hidden className="size-[18px] shrink-0" />
+      <Icon aria-hidden className={cn("shrink-0", small ? "size-4" : "size-[18px]")} />
       {label}
     </button>
   );

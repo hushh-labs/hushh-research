@@ -139,6 +139,7 @@ export function LocalMessage({
       {text ? (
         <div className={chatMessageWidth(false)} aria-live={running ? "polite" : undefined}>
           <MuseReplyBlocks
+            oneBubble
             text={text}
             messageId={id}
             conversationId={chatId}

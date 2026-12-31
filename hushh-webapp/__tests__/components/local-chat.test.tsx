@@ -83,6 +83,16 @@ describe("the offline chat", () => {
     expect(screen.getByText("Uno")).toBeTruthy();
   });
 
+  it("shows a long answer in one bubble, and the search above the chats", async () => {
+    saved = [message("a1", "assistant", "First part.\n\n- A point\n\nDos")];
+    await show();
+    expect(document.querySelectorAll(".one-muse-bubble")).toHaveLength(1);
+    const list = screen.getByRole("list", { name: /conversations$/ });
+    expect(screen.getByRole("searchbox").compareDocumentPosition(list)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
   it("replies to a message with its words quoted", async () => {
     await show();
     const row = screen.getByText("Uno").closest<HTMLElement>(".one-muse-message-row")!;
