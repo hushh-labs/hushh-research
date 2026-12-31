@@ -13,14 +13,19 @@ if __package__:
 else:
     import maintenance_target as cfg
 
-CLIENTS = """
-SELECT count(*)
+_CLIENT_ROWS = """
 FROM pg_stat_activity
 WHERE datname = current_database()
   AND pid <> pg_backend_pid()
   AND (backend_type = 'client backend' OR backend_type IS NULL)
   AND (usename IS NULL OR usename NOT IN ('cloudsqladmin', 'cloudsqlsuperuser'));
 """
+
+CLIENTS = "SELECT count(*)" + _CLIENT_ROWS
+CLIENT_STATES = """SELECT count(*),
+       count(*) FILTER (WHERE state = 'idle'),
+       count(*) FILTER (WHERE state IN ('idle in transaction', 'idle in transaction (aborted)'))
+""" + _CLIENT_ROWS
 
 TABLE_COUNTS = r"""
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -174,7 +179,6 @@ def snapshot_instances(plan):
 
 
 def _instances(plan, deadline, since):
-    samples = _samples(_copies(plan), plan["monitor_start"], deadline)
     now = time.time()
     if (
         time.monotonic() - since < 60
@@ -182,6 +186,7 @@ def _instances(plan, deadline, since):
         or now - plan["closed_at"] < 240
     ):
         return False
+    samples = _samples(_copies(plan), plan["monitor_start"], deadline)
     if not set(plan["reporting"]).issubset(samples):
         return False
     for counts in samples.values():
@@ -197,26 +202,49 @@ def _instances(plan, deadline, since):
 def _wait(seconds, plan=None):
     if type(seconds) is not int or not 60 < seconds <= 7200:
         raise SystemExit("Invalid reviewed drain deadline")
-    deadline = time.monotonic() + seconds
-    since = None
+    started = time.monotonic()
+    deadline = started + seconds
+    idle_since = zero_since = None
     while time.monotonic() < deadline:
         try:
-            if _psql(CLIENTS, _remaining(deadline)).strip() != "0":
-                since = None
-            elif since is None:
-                since = time.monotonic()
-            elif time.monotonic() - since >= 60 and (
-                plan is None or _instances(plan, deadline, since)
-            ):
-                _remaining(deadline)
-                return
+            clients = _psql(CLIENTS, _remaining(deadline)).strip()
+            if clients == "0":
+                zero_since = None
+                if idle_since is None:
+                    idle_since = time.monotonic()
+                elif time.monotonic() - idle_since >= 60 and (
+                    plan is None or _instances(plan, deadline, idle_since)
+                ):
+                    _remaining(deadline)
+                    return
+            else:
+                idle_since = None
+                if (
+                    plan is None
+                    or not re.fullmatch(r"[1-9][0-9]*", clients)
+                    or not _instances(plan, deadline, started)
+                ):
+                    zero_since = None
+                elif zero_since is None:
+                    zero_since = time.monotonic()
+                elif time.monotonic() - zero_since >= 180:
+                    counts = _psql(CLIENT_STATES, _remaining(deadline))
+                    total, idle, in_tx = map(int, counts.strip().split("|"))
+                    if total:
+                        other = total - idle - in_tx
+                        raise SystemExit(
+                            "database clients remain after the application stopped: "
+                            f"{idle} idle, {in_tx} in transaction"
+                            + (f", {other} active/other" if other else "")
+                        )
+                    zero_since = None
         except (
             OSError,
             subprocess.SubprocessError,
             http.client.HTTPException,
             ValueError,
         ):
-            since = None
+            idle_since = zero_since = None
         time.sleep(min(5, _remaining(deadline)))
     raise SystemExit("No sustained idle window before drain deadline")
 
