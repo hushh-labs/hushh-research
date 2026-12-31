@@ -3,6 +3,7 @@
 import { beginDeviceKeyRemoval, type DeviceKeyRemoval } from "@/lib/services/device-key-fence";
 import { forgetChatCardLedger } from "@/lib/agent/chat-card-ledger";
 import { forgetMailAttentionDismissals } from "@/lib/agent/mail-attention-dismissals";
+import { forgetAttendingAll } from "@/lib/calendar/calendar-attend-both";
 import { forgetKeptReminderChoices } from "@/lib/calendar/calendar-reminders";
 import { forgetSends } from "@/lib/mail/mail-send-attempts";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
@@ -110,6 +111,7 @@ export class UserLocalStateService {
       // survive sign-out and leave with Reset or deletion.
       forgetMailAttentionDismissals(userId);
       forgetKeptReminderChoices(userId);
+      forgetAttendingAll(userId);
       // The deleted owner's id must not stay on the device; sign-out keeps the seen notice.
       clearLiveActivityNotice(userId);
       // Sign-out keeps the seen introduction; a fresh account starts with it.

@@ -20,7 +20,7 @@ import { CalendarDateDialog, CalendarDateTrigger } from "./calendar-date-dialog"
 import { CalendarBannerCount, CalendarBannerHoliday, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
 import heroStyles from "./calendar-hero-banner.module.css";
 import { CalendarDayTimeline, CalendarDayTimelineSkeleton } from "./calendar-day-timeline";
-import { CalendarOverlapCard, overlapClusters, type KeepMeeting } from "./calendar-overlap-cards";
+import { CalendarOverlapCard, overlapClusters, useAttending, type KeepMeeting, type RemovalsOf } from "./calendar-overlap-cards";
 import { MonthGrid, WeekBoard, WeekStrip } from "./calendar-schedule-periods";
 import { FreeTime } from "./calendar-free-time";
 import styles from "./calendar-schedule-view.module.css";
@@ -45,23 +45,22 @@ export function scopeAccounts(board: CalendarBoardDay | null, scope: string): Ca
   return scope === "all" ? accounts : accounts.filter(account => account.account_id === scope);
 }
 
-export type OverlapConfirmation = {
-  id: string;
-  message: string;
-  onUndo?: () => void;
-};
+export type OverlapConfirmation = { id: string; message: string };
 
 export type CalendarScheduleViewProps = {
+  userId: string;
   date: string; today: string; zone: string; now: number; period: SchedulePeriod; disabled: boolean;
   onPeriod: (period: SchedulePeriod) => void; onDate: (date: string) => void;
-  requests?: ReactNode;
+  /** Meeting requests from Mail, and whether there are any: they share the one From One panel. */
+  requests?: ReactNode; hasRequests?: boolean;
   onAdd?: (trigger: HTMLButtonElement) => void;
   /** Keep one of the meetings that run into each other; the others are declined or cancelled. */
   onKeep?: KeepMeeting;
   overlapConfirmation?: OverlapConfirmation | null;
   onDismissOverlapConfirmation?: () => void;
   onRemove?: (event: CalendarEventSummary) => Promise<void>;
-  canRemove?: (event: CalendarEventSummary) => boolean;
+  onAskRemove?: (event: CalendarEventSummary) => void;
+  removalsOf?: RemovalsOf;
   scope: string; onScope: (scope: string) => void;
   status: GoogleCalendarStatus; accounts: GoogleCalendarAccount[];
   board: CalendarBoardDay | null;
@@ -105,31 +104,32 @@ function factRows(state: BriefState): BriefItem[] {
 }
 
 /** One reads the day in the background. Nothing is drawn until there is something real to show, so the page never flashes or jumps. */
-function BriefPanel({ state, clashes, confirmation, onDismissConfirmation, selectedKey, onSelect, onAction, busy }: {
-  state: BriefState; clashes: ReactNode[]; confirmation?: OverlapConfirmation | null; onDismissConfirmation?: () => void;
+function BriefPanel({ state, requests, hasRequests, clashes, undecided, confirmation, onDismissConfirmation, selectedKey, onSelect, onAction, busy }: {
+  state: BriefState; requests?: ReactNode; hasRequests: boolean; clashes: ReactNode[]; undecided: number; confirmation?: OverlapConfirmation | null; onDismissConfirmation?: () => void;
   selectedKey: string; onSelect: (key: string) => void;
   onAction: (item: BriefItem, trigger: HTMLButtonElement) => void; busy: boolean;
 }) {
   const settled = state.status !== "idle" && state.status !== "loading";
   // A clash is One's to raise, whether or not the day has been read yet.
-  const own = state.status === "ready" || clashes.length > 0 || Boolean(confirmation);
+  const own = state.status === "ready" || hasRequests || clashes.length > 0 || Boolean(confirmation);
   // Clashes have their own cards, so they are never repeated as a finding.
   const items = settled ? (state.status === "ready" ? state.items : factRows(state)).filter(item => !clashes.length || item.action.kind !== "overlap") : [];
-  if (!items.length && !clashes.length && !confirmation) return null;
+  // The requests read their own Mail, so they stay mounted while the panel has nothing to show.
+  const shown = Boolean(hasRequests || items.length || clashes.length || confirmation);
   const selected = items.find(item => item.key === selectedKey) ?? items[0];
-  return <section className={styles.brief} aria-labelledby="schedule-brief-sign" data-source={own ? "one" : "calendar"}>
-    <header className={styles.briefHead}>
+  return <section className={styles.brief} hidden={!shown} aria-labelledby={shown ? "schedule-brief-sign" : undefined} data-source={own ? "one" : "calendar"}>
+    {shown ? <header className={styles.briefHead}>
       {own ? <h2 id="schedule-brief-sign" className={styles.briefSign} aria-label="From One"><span>From</span><HushhMark aria-hidden="true" className="h-5 w-5" /><span>One</span></h2>
         : <h2 id="schedule-brief-sign" className={styles.briefSign}><span>On your calendar</span></h2>}
-      {clashes.length > 1 ? <small className={styles.clashCount}>{clashes.length} overlaps</small> : null}
+      {undecided > 1 ? <small className={styles.clashCount}>{undecided} overlaps</small> : null}
       {items.length > 1 ? <div className={styles.topics} role="group" aria-label="Choose a finding">
         {items.map(item => <button key={item.key} type="button" aria-pressed={item.key === selected?.key} aria-controls="schedule-brief-message" onClick={() => onSelect(item.key)}>{item.topic}</button>)}
       </div> : null}
-    </header>
+    </header> : null}
+    {requests}
     {confirmation ? <div className={styles.clashConfirmation} role="status" aria-live="polite" data-calendar-overlap-confirmation>
       <span>{confirmation.message}</span>
       <span className={styles.clashConfirmActions}>
-        {confirmation.onUndo ? <button type="button" className={styles.clashUndoBtn} onClick={confirmation.onUndo}>Undo</button> : null}
         {onDismissConfirmation ? <button type="button" className={styles.clashDismissBtn} onClick={onDismissConfirmation}>Dismiss</button> : null}
       </span>
     </div> : null}
@@ -238,34 +238,13 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   };
   const [shownWeek, setShownWeek] = useState<string | null>(null);
   const [home, setHome] = useState(0);
-  const [keptBothClusters, setKeptBothClusters] = useState<string[]>([]);
-  const [localOverlapConfirm, setLocalOverlapConfirm] = useState<OverlapConfirmation | null>(null);
   const away = date !== today || Boolean(shownWeek && shownWeek !== weekStart(today));
   const goToday = () => { setShownWeek(null); setHome(value => value + 1); props.onDate(today); };
-  const activeConfirmation = localOverlapConfirm ?? props.overlapConfirmation ?? null;
-  const dismissConfirmation = () => {
-    setLocalOverlapConfirm(null);
-    props.onDismissOverlapConfirmation?.();
-  };
-  const clashes = props.onKeep && confirmed ? overlapClusters(dayEvents.filter(event => (eventInterval(event)?.end ?? 0) > now))
-    .filter(group => !keptBothClusters.includes(group.map(occurrenceKey).sort().join("|")))
-    .map(group => {
-      const clusterKey = group.map(occurrenceKey).sort().join("|");
-      return <CalendarOverlapCard key={clusterKey} events={group} zone={zone} disabled={props.disabled}
-        canRemove={props.canRemove} onKeep={props.onKeep!}
-        onKeepBoth={() => {
-          setKeptBothClusters(prev => [...prev, clusterKey]);
-          setLocalOverlapConfirm({
-            id: clusterKey,
-            message: group.length > 2 ? `Keeping all ${group.length} meetings.` : "Keeping both meetings.",
-            onUndo: () => {
-              setKeptBothClusters(prev => prev.filter(k => k !== clusterKey));
-              setLocalOverlapConfirm(null);
-            },
-          });
-        }}
-        onOpen={props.onOpenEvent} />;
-    }) : [];
+  const attending = useAttending(props.userId);
+  const clusters = props.onKeep && confirmed ? overlapClusters(dayEvents.filter(event => (eventInterval(event)?.end ?? 0) > now)) : [];
+  const undecided = clusters.filter(group => !attending(group)).length;
+  const clashes = clusters.map(group => <CalendarOverlapCard key={group.map(occurrenceKey).sort().join("|")} userId={props.userId} events={group}
+    zone={zone} now={now} disabled={props.disabled} removalsOf={props.removalsOf} onKeep={props.onKeep!} onOpen={props.onOpenEvent} />);
   // The week around the date is often read already: its count for this day stands in until the day's own read lands.
   const weekCount = useMemo(() => {
     const week = props.range;
@@ -326,7 +305,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
               <div className={styles.dayLayout}>
                 <div className={styles.dayMain}>
                   <CalendarDayTimeline layout={layout} accounts={scoped} now={now} zone={zone} date={date} today={today} nextKey={nextMeeting ? occurrenceKey(nextMeeting) : null}
-                    multiAccount={multiAccount} selectedKey={props.selectedKey} onOpen={props.onOpenEvent} onRemove={confirmed ? props.onRemove : undefined} canRemove={props.canRemove} emptyText={date === today ? "No meetings today." : "No meetings scheduled."} />
+                    multiAccount={multiAccount} selectedKey={props.selectedKey} onOpen={props.onOpenEvent} onRemove={confirmed ? props.onRemove : undefined} onAskRemove={props.onAskRemove} removalsOf={props.removalsOf} emptyText={date === today ? "No meetings today." : "No meetings scheduled."} />
                 </div>
               </div>
             </section>}
@@ -335,8 +314,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
         <FreeTimeDisclosure key={`${today}:${props.scope}:${zone}:${period}`}
           available={Boolean(board)} add={addButton} availability={availability} />}
       {period !== "free" && board ? <>
-        {props.requests}
-        <BriefPanel state={props.brief} clashes={clashes} confirmation={activeConfirmation} onDismissConfirmation={dismissConfirmation} selectedKey={selectedTopic} onSelect={key => setTopic({ key: props.briefKey, topic: key })} onAction={props.onBriefAction} busy={props.briefBusy || props.disabled} />
+        <BriefPanel state={props.brief} requests={props.requests} hasRequests={Boolean(props.hasRequests)} clashes={clashes} undecided={undecided} confirmation={props.overlapConfirmation} onDismissConfirmation={props.onDismissOverlapConfirmation} selectedKey={selectedTopic} onSelect={key => setTopic({ key: props.briefKey, topic: key })} onAction={props.onBriefAction} busy={props.briefBusy || props.disabled} />
       </> : null}
     </section>
     <CalendarDateDialog open={picking} onOpenChange={setPicking} value={date} today={today} onSelect={props.onDate} />

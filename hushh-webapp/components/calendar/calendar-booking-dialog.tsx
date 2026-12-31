@@ -5,7 +5,7 @@ import { CalendarFollowupsService, FollowupRequestError } from "@/lib/services/c
 import presentationStyles from "./calendar-presentation.module.css";
 import { useEffect, useId, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type PointerEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { CANCEL_GUEST_NOTE, NO_CANCEL_REASON } from "./calendar-cancel-copy";
+import { cancelGuestNote, NO_CANCEL_REASON } from "./calendar-cancel-copy";
 import { CalendarGuestPicker, guestEmail } from "./calendar-guest-picker";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,7 +16,8 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { trackEvent } from "@/lib/observability/client";
 import type { EventResult } from "@/lib/observability/events";
-import type { CalendarBoardBookingInput, CalendarBoardBookingReview } from "@/lib/calendar/calendar-board-booking";
+import { AGENT_UPDATE_NEEDED, type CalendarBoardBookingInput, type CalendarBoardBookingReview } from "@/lib/calendar/calendar-board-booking";
+import { openAgentUpdates } from "./calendar-agent-updates";
 import { bookingInstant, bookingLocalFields, minutesOf, timeOfMinutes } from "@/lib/calendar/calendar-booking-time";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -39,6 +40,8 @@ export type BookingOpening = CalendarOpening & {
   personal?: boolean;
   /** A cancellation reason the owner already wrote in the inspector. */
   cancelReason?: string;
+  /** Guests besides the owner, when the inspector knows them. */
+  guestCount?: number;
   /** What the meeting says now. Present when the owner is editing it, so only what they change is sent. */
   original?: { title: string; description: string; location: string; attendees: string[] };
 };
@@ -386,7 +389,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         {cancelling ? <>
           {opening.cancelReason ? <p className={presentationStyles.support}>Reason: {opening.cancelReason}</p>
             : <label>Reason (optional)<Input autoFocus value={reason} onChange={event => setReason(event.target.value)} maxLength={240} placeholder="For you, shown in Insights" /></label>}
-          <p className={presentationStyles.support}>{CANCEL_GUEST_NOTE}</p>
+          <p className={presentationStyles.support}>{cancelGuestNote(opening.guestCount)}</p>
         </> : null}
         {!change || original ? <div className={styles.titleField}>
           <label>Title<Input autoFocus={!opening.personal} required maxLength={512} value={draft.title} onChange={event => { edit({ title: event.target.value }); setTitleTried(true); }} onBlur={leaveTitle} onKeyDown={event => { if (event.key === "Enter") setTitleTried(true); }}
@@ -424,6 +427,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         <label>Description (optional)<Textarea className={styles.descriptionInput} rows={1} aria-label="Description" placeholder="Agenda or notes" maxLength={8000} value={draft.description} onChange={event => edit({ description: event.target.value })} disabled={busy} /></label></> : null}
       </fieldset>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
+      {error === AGENT_UPDATE_NEEDED ? <div className={styles.alternatives}><Button variant="outline" onClick={() => { onClose(); openAgentUpdates(); }}>Update agent</Button></div> : null}
       {liveAlternatives.length ? <div className={styles.alternatives}>{liveAlternatives.slice(0, 3).map(window =>
         <Button key={window.start_at} variant="outline" onClick={() => chooseAlternative(window)} disabled={busy}>Use {displayTime(window.start_at)}</Button>
       )}</div> : null}
@@ -437,7 +441,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         </Button>
       </div>
       <AlertDialog open={discarding} onOpenChange={setDiscarding}>
-        <AlertDialogContent size="sm" className={styles.discard} overlayClassName={styles.discardShade} onCloseAutoFocus={event => {
+        <AlertDialogContent size="sm" className={styles.discard} onCloseAutoFocus={event => {
           if (discardFrom.current?.isConnected) { event.preventDefault(); discardFrom.current.focus(); }
         }}>
           <AlertDialogHeader>

@@ -72,7 +72,7 @@ const stillPreparing = (read: MeetingRead) => Object.values(read.detail?.availab
  * Choosing which occurrence of a recurring meeting to show belongs to the workspace around this.
  */
 export function CalendarMeetingFiles({ userId, account, event, date, zone, kind, onFiles, getIdToken, getVaultOwnerToken, onAllowMeetingFiles, remember = false }: {
-  userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email">; event: CalendarEventSummary; date: string; zone: string; kind: "notes" | "recording" | "brief";
+  userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email">; event: CalendarEventSummary; date: string; zone: string; kind: "notes" | "recording";
   /** The states this occurrence's files are in, once known, so the workspace can word them. */
   onFiles?: (files: { notes: string; recording: string; done: boolean }) => void;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null;
@@ -215,20 +215,6 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
   const copyText = `Could you share the recording or notes for ${current.event.title} (${current.date}) with ${account.google_email || "my selected Google Calendar account"}?${buildInviteToOneUrl() ? ` If you'd like to review the request in One, join here: ${buildInviteToOneUrl()}` : ""}`;
   const mine = files.filter(item => item.kind === kind);
   const embeddable = !privateOwner ? Boolean(meeting) : Boolean(current.event.id);
-  if (kind === "brief") {
-    if (!files.length) return null;
-    return <div className={styles.fileStack}>
-      {here?.error ? <p role="status">{here.error}</p> : null}
-      <ul className={styles.fileList}>{files.map(item =>
-      <li key={item.kind + item.file_id}>
-        <button type="button" className={styles.fileRow} onClick={() => open(item, "open")}>
-          <FileText aria-hidden size={16} />
-          <span className={styles.fileName}>{item.title || (item.kind === "notes" ? "Meeting notes" : "Recording")}</span>
-          <ExternalLink aria-hidden size={14} />
-        </button>
-      </li>)}</ul>
-    </div>;
-  }
   return <div className={styles.fileStack} data-meeting-files data-kind={kind}>
     {!here?.done ? <p role="status" className={styles.empty}>Checking meeting files</p> : null}
     {here?.error ? <p role="alert" className={styles.empty}>{here.error}</p> : null}
