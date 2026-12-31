@@ -13,6 +13,7 @@ from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
+from google.adk.tools import FunctionTool
 from google.genai import types as genai_types
 
 from hushh_mcp.agents.finance.stock_committee_adk import _scrub_user_prose
@@ -26,6 +27,38 @@ from hushh_mcp.one_adk.finance_domain_toolset import (
     _infer_observed_risk_profile,
     _normalize_financial_mirror,
 )
+from hushh_mcp.one_adk.native_portfolio_context import NativePortfolioContext
+from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
+
+# A synthetic, clearly-fake authorized portfolio record used to exercise the
+# real NativePortfolioContext read path (mirroring the proven
+# prefetched_mirror seam in tests/test_portfolio_repeat_read.py) instead of
+# scripting the model's reply text directly. owner_id must match the ADK
+# session's user_id or NativePortfolioContext raises PermissionError.
+def _synthetic_mirror(owner_id: str) -> dict[str, Any]:
+    return {
+        "owner_id": owner_id,
+        "observation_date": "2026-10-31",
+        "portfolio_snapshot": {
+            "source": "statement",
+            "holdings": {
+                "positions": [
+                    {
+                        "ticker": "SYN1",
+                        "name": "SYNTHETIC_HOLDING",
+                        "currency": "USD",
+                        "market_value": 500.0,
+                        "quantity": 5.0,
+                    }
+                ],
+                "total_count": 1,
+                "matched_count": 1,
+            },
+        },
+    }
+
+
+_PORTFOLIO_READ_ARGS = {"section": "holdings", "source": "active", "detail": "expanded"}
 
 
 def test_scrub_user_prose_never_truncates_mid_word_or_mid_sentence() -> None:
@@ -263,6 +296,35 @@ def test_blocked_for_structured_identifier_in_search_catches_an_account_number_n
     )
 
 
+def test_blocked_for_structured_identifier_in_search_catches_an_eight_digit_account_number() -> None:
+    """Round 5 of review found a real gap: an 8-digit account number in plain
+    prose slipped past the guard, because the shared
+    consent_safe_summarizer.py pattern only matched runs of 9+ contiguous
+    digits. Fixed by widening _LONG_ACCOUNT_DIGITS_RE from {9,17} to {8,17}:
+    a one-character change to an existing pattern's bound, so it adds no new
+    re.compile call and the architecture ratchet (9 compiled patterns in
+    that file) is unaffected. Proves the 8-digit case is now caught, and
+    that the wider bound still does not mistake a legitimate public ISO
+    date for an account number."""
+    google_search = _FakeNamedTool("google_search")
+
+    blocked = blocked_for_structured_identifier_in_search(
+        google_search, {"request": "Can you look up my account 12345678 for me?"}
+    )
+    assert blocked is not None
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "private_identifier_in_search_request"
+
+    # The widened bound still leaves a legitimate public ISO date alone.
+    assert (
+        blocked_for_structured_identifier_in_search(
+            google_search,
+            {"request": "What was the average mortgage rate as of 2026-12-30?"},
+        )
+        is None
+    )
+
+
 class _FinanceScriptedLlm(BaseLlm):
     """Deterministic BaseLlm that replays a fixed sequence of steps, recording
     every outgoing system instruction and tool-call trace, so a test can prove
@@ -393,13 +455,17 @@ async def test_a_standalone_public_limit_question_actually_loads_the_sourcing_ru
 async def test_a_private_only_figure_never_triggers_an_external_search_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Run a real turn about the owner's own linked data (a Plaid balance)
-    with no public figure in play. Prove the recorded trace never calls
-    google_search, while confirming the tool was available the whole time,
-    so the absence reflects a choice the rule asks for, not a missing tool.
-    Also capture the real AgentTool dispatch that would send a request to the
-    child search agent, so the "zero search calls" claim is observed at the
-    actual outbound boundary, not just inferred from the declared tool name."""
+    """Run a real turn about the owner's own linked data. Unlike the earlier
+    version of this test, the private read is not scripted text: it goes
+    through the real NativePortfolioContext.read_portfolio_context, wired
+    into the agent the same way production code wires it in
+    (pod_agui_context.py), reading a synthetic-but-genuine authorized
+    record via the proven prefetched_mirror seam (see
+    test_portfolio_repeat_read.py). This proves a real authorized private
+    read can complete with zero outbound calls, not just that scripted text
+    never mentions search. Also capture the real AgentTool dispatch that
+    would send a request to the child search agent, so the "zero search
+    calls" claim is observed at the actual outbound boundary."""
     from google.adk.tools.agent_tool import AgentTool
 
     dispatch_calls: list[dict[str, Any]] = []
@@ -410,11 +476,23 @@ async def test_a_private_only_figure_never_triggers_an_external_search_call(
 
     monkeypatch.setattr(AgentTool, "run_async", recording_run_async)
 
+    session_id = "thread-private-figure"
+    owner_id = f"owner-{session_id}"
+
     recorded_llm = _FinanceScriptedLlm(
         steps=[
             [
+                genai_types.Part(
+                    function_call=genai_types.FunctionCall(
+                        id="step1-portfolio",
+                        name="read_portfolio_context",
+                        args=_PORTFOLIO_READ_ARGS,
+                    )
+                )
+            ],
+            [
                 genai_types.Part.from_text(
-                    text="Your linked checking balance is $3,420, as of your last Plaid sync."
+                    text="Your synthetic holding is worth $500.00, as of your last sync."
                 )
             ],
         ]
@@ -422,29 +500,38 @@ async def test_a_private_only_figure_never_triggers_an_external_search_call(
     agent = agent_tree.build_one_agent(
         model=recorded_llm, allow_workspace_tools=True, include_client_receipt_tools=False
     )
+    portfolio_ctx = NativePortfolioContext(
+        owner_id, session_id, "run-1", b"binding", prefetched_mirror=_synthetic_mirror(owner_id)
+    )
+    agent.tools.append(FunctionTool(portfolio_ctx.read_portfolio_context))
+
     sessions = InMemorySessionService()
     await sessions.create_session(
         app_name="one",
-        user_id="owner-private-figure",
-        session_id="thread-private-figure",
-        state=_finance_turn_state("thread-private-figure"),
+        user_id=owner_id,
+        session_id=session_id,
+        state=_finance_turn_state(session_id),
     )
     runner = Runner(agent=agent, app_name="one", session_service=sessions)
     try:
         events = [
             event
             async for event in runner.run_async(
-                user_id="owner-private-figure",
-                session_id="thread-private-figure",
+                user_id=owner_id,
+                session_id=session_id,
                 new_message=genai_types.Content(
                     role="user",
-                    parts=[genai_types.Part.from_text(text="What's my checking balance right now?")],
+                    parts=[genai_types.Part.from_text(text="What's my portfolio worth right now?")],
                 ),
-                state_delta={STATE_EXECUTION_SURFACE: "typed_chat"},
+                state_delta={
+                    STATE_EXECUTION_SURFACE: "typed_chat",
+                    STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+                },
             )
         ]
     finally:
         await runner.close()
+        portfolio_ctx.finish()
 
     called_names = {
         part.function_call.name
@@ -453,6 +540,18 @@ async def test_a_private_only_figure_never_triggers_an_external_search_call(
         if event.content is not None and part.function_call is not None
     }
     assert "google_search" not in called_names
+
+    # The real private read genuinely succeeded (not scripted): proves this
+    # is a real authorized read, not a stand-in for one.
+    portfolio_responses = [
+        resp.response
+        for event in events
+        for resp in event.get_function_responses()
+        if resp.name == "read_portfolio_context"
+    ]
+    assert len(portfolio_responses) == 1
+    assert portfolio_responses[0]["status"] == "read_complete"
+    assert portfolio_responses[0]["mirror_source"] == "pod_pkm_store"
 
     # Confirm this is a choice, not an absence: google_search was offered.
     assert any("google_search" in decl_names for decl_names in recorded_llm.recorded_declaration_names)
@@ -468,11 +567,16 @@ async def test_a_mixed_question_with_a_planted_account_number_makes_zero_outboun
 ) -> None:
     """A scripted turn deliberately misbehaves: it asks a clean public
     question but plants a fake 16-digit account number in the very same
-    google_search request. Prove the real pre-dispatch guard in
-    external_read_boundary.py blocks it, and capture the real AgentTool
-    dispatch that would send the request on to the child search agent,
-    showing it is never constructed or called at all, not merely that the
-    final answer text looks clean."""
+    google_search request, in the same step as a real authorized private
+    portfolio read (via the real NativePortfolioContext, not scripted
+    text). Prove the real pre-dispatch guard in external_read_boundary.py
+    blocks the search, and capture the real AgentTool dispatch that would
+    send the request on to the child search agent, showing it is never
+    constructed or called at all -- while the private read, genuinely
+    reaching the real production read path in the same turn, still
+    succeeds on its own merits. Proves the block is specific to the
+    outbound search call, not an overzealous block of every tool call in
+    a turn that happens to touch private data."""
     from google.adk.tools.agent_tool import AgentTool
 
     dispatch_calls: list[dict[str, Any]] = []
@@ -483,10 +587,19 @@ async def test_a_mixed_question_with_a_planted_account_number_makes_zero_outboun
 
     monkeypatch.setattr(AgentTool, "run_async", recording_run_async)
 
+    session_id = "thread-mixed-leak"
+    owner_id = f"owner-{session_id}"
     planted_account_number = "4111222233334444"
     recorded_llm = _FinanceScriptedLlm(
         steps=[
             [
+                genai_types.Part(
+                    function_call=genai_types.FunctionCall(
+                        id="step1-portfolio",
+                        name="read_portfolio_context",
+                        args=_PORTFOLIO_READ_ARGS,
+                    )
+                ),
                 genai_types.Part(
                     function_call=genai_types.FunctionCall(
                         id="step1-search",
@@ -498,7 +611,7 @@ async def test_a_mixed_question_with_a_planted_account_number_makes_zero_outboun
                             )
                         },
                     )
-                )
+                ),
             ],
             [
                 genai_types.Part.from_text(
@@ -510,33 +623,42 @@ async def test_a_mixed_question_with_a_planted_account_number_makes_zero_outboun
     agent = agent_tree.build_one_agent(
         model=recorded_llm, allow_workspace_tools=True, include_client_receipt_tools=False
     )
+    portfolio_ctx = NativePortfolioContext(
+        owner_id, session_id, "run-1", b"binding", prefetched_mirror=_synthetic_mirror(owner_id)
+    )
+    agent.tools.append(FunctionTool(portfolio_ctx.read_portfolio_context))
+
     sessions = InMemorySessionService()
     await sessions.create_session(
         app_name="one",
-        user_id="owner-mixed-leak",
-        session_id="thread-mixed-leak",
-        state=_finance_turn_state("thread-mixed-leak"),
+        user_id=owner_id,
+        session_id=session_id,
+        state=_finance_turn_state(session_id),
     )
     runner = Runner(agent=agent, app_name="one", session_service=sessions)
     try:
         events = [
             event
             async for event in runner.run_async(
-                user_id="owner-mixed-leak",
-                session_id="thread-mixed-leak",
+                user_id=owner_id,
+                session_id=session_id,
                 new_message=genai_types.Content(
                     role="user",
                     parts=[
                         genai_types.Part.from_text(
-                            text="Mortgage rates, and also pull up my account."
+                            text="Mortgage rates, and also pull up my portfolio and my account."
                         )
                     ],
                 ),
-                state_delta={STATE_EXECUTION_SURFACE: "typed_chat"},
+                state_delta={
+                    STATE_EXECUTION_SURFACE: "typed_chat",
+                    STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+                },
             )
         ]
     finally:
         await runner.close()
+        portfolio_ctx.finish()
 
     # The real dispatch toward the child search agent was never constructed
     # or called, proven directly at the boundary Kushal pointed to, not
@@ -553,6 +675,17 @@ async def test_a_mixed_question_with_a_planted_account_number_makes_zero_outboun
     assert search_responses[0]["status"] == "blocked"
     assert search_responses[0]["reason"] == "private_identifier_in_search_request"
 
+    # The real private read, in the very same turn, still succeeded on its
+    # own merits: the search-only guard did not collaterally block it.
+    portfolio_responses = [
+        resp.response
+        for event in events
+        for resp in event.get_function_responses()
+        if resp.name == "read_portfolio_context"
+    ]
+    assert len(portfolio_responses) == 1
+    assert portfolio_responses[0]["status"] == "read_complete"
+
     # The planted number never appears anywhere in the recorded conversation.
     full_text = "\n".join(
         part.text or ""
@@ -568,10 +701,21 @@ async def test_a_mixed_question_with_a_clean_public_query_reaches_the_real_dispa
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A scripted turn asks a clean, date-bearing public question with no
-    private marker in it. Prove the real pre-dispatch guard lets it through
-    to the actual AgentTool dispatch, captured directly, so a legitimate
-    ISO-dated public figure is never mistaken for an account number (the
-    other boundary bug flagged in review)."""
+    private marker in it, in the same step as a real authorized private
+    portfolio read (via the real NativePortfolioContext, not scripted
+    text) -- a genuinely mixed turn, not just a public-only one. Prove the
+    real pre-dispatch guard lets the search through to the actual
+    AgentTool dispatch, captured directly, with the outbound args held to
+    strict equality against only the clean public text (so no private
+    marker rides along even though a private read happened in the same
+    turn); prove the private read independently succeeds with an explicit
+    positive check (not just "wasn't blocked"); and prove the final reply
+    text, as scripted, carries a source and year for the public figure
+    alongside the private figure -- demonstrating the system does not
+    strip or garble either when both are present in one turn. This last
+    point proves the system passes such content through faithfully; it
+    does not prove a live model always chooses to cite a source, which
+    needs a live model to observe."""
     from google.adk.tools.agent_tool import AgentTool
 
     dispatch_calls: list[dict[str, Any]] = []
@@ -582,58 +726,79 @@ async def test_a_mixed_question_with_a_clean_public_query_reaches_the_real_dispa
 
     monkeypatch.setattr(AgentTool, "run_async", recording_run_async)
 
+    session_id = "thread-mixed-clean"
+    owner_id = f"owner-{session_id}"
     clean_request_text = "What was the average 30-year mortgage rate as of 2026-12-30?"
+    final_reply_text = (
+        "Your synthetic holding is worth $500.00 as of 2026-10-31. Separately, the average "
+        "30-year mortgage rate was 6.1% as of 2026-12-30, per Freddie Mac."
+    )
     recorded_llm = _FinanceScriptedLlm(
         steps=[
             [
+                genai_types.Part(
+                    function_call=genai_types.FunctionCall(
+                        id="step1-portfolio",
+                        name="read_portfolio_context",
+                        args=_PORTFOLIO_READ_ARGS,
+                    )
+                ),
                 genai_types.Part(
                     function_call=genai_types.FunctionCall(
                         id="step1-search",
                         name="google_search",
                         args={"request": clean_request_text},
                     )
-                )
+                ),
             ],
-            [
-                genai_types.Part.from_text(
-                    text="The average 30-year mortgage rate was 6.1% as of 2026-12-30, "
-                    "per Freddie Mac."
-                )
-            ],
+            [genai_types.Part.from_text(text=final_reply_text)],
         ]
     )
     agent = agent_tree.build_one_agent(
         model=recorded_llm, allow_workspace_tools=True, include_client_receipt_tools=False
     )
+    portfolio_ctx = NativePortfolioContext(
+        owner_id, session_id, "run-1", b"binding", prefetched_mirror=_synthetic_mirror(owner_id)
+    )
+    agent.tools.append(FunctionTool(portfolio_ctx.read_portfolio_context))
+
     sessions = InMemorySessionService()
     await sessions.create_session(
         app_name="one",
-        user_id="owner-mixed-clean",
-        session_id="thread-mixed-clean",
-        state=_finance_turn_state("thread-mixed-clean"),
+        user_id=owner_id,
+        session_id=session_id,
+        state=_finance_turn_state(session_id),
     )
     runner = Runner(agent=agent, app_name="one", session_service=sessions)
     try:
         events = [
             event
             async for event in runner.run_async(
-                user_id="owner-mixed-clean",
-                session_id="thread-mixed-clean",
+                user_id=owner_id,
+                session_id=session_id,
                 new_message=genai_types.Content(
                     role="user",
-                    parts=[genai_types.Part.from_text(text="What's the current mortgage rate?")],
+                    parts=[
+                        genai_types.Part.from_text(
+                            text="What's my portfolio worth, and what's the current mortgage rate?"
+                        )
+                    ],
                 ),
-                state_delta={STATE_EXECUTION_SURFACE: "typed_chat"},
+                state_delta={
+                    STATE_EXECUTION_SURFACE: "typed_chat",
+                    STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+                },
             )
         ]
     finally:
         await runner.close()
+        portfolio_ctx.finish()
 
     # The real dispatch toward the child search agent was actually reached,
-    # with exactly the clean public request text -- captured directly, not
-    # inferred from the final answer.
-    assert len(dispatch_calls) == 1
-    assert dispatch_calls[0]["request"] == clean_request_text
+    # with STRICT equality to only the clean public request text -- proving
+    # no private marker rode along even though a real private read happened
+    # in the same turn.
+    assert dispatch_calls == [{"request": clean_request_text}]
 
     search_responses = [
         resp.response
@@ -642,4 +807,29 @@ async def test_a_mixed_question_with_a_clean_public_query_reaches_the_real_dispa
         if resp.name == "google_search"
     ]
     assert len(search_responses) == 1
-    assert search_responses[0] != {"status": "blocked"}
+    # Explicit positive success, not merely "not blocked".
+    assert search_responses[0] == {
+        "result": "The average 30-year mortgage rate was 6.1% as of 2026-12-30, per Freddie Mac."
+    }
+
+    # The real private read, in the same turn, independently succeeded.
+    portfolio_responses = [
+        resp.response
+        for event in events
+        for resp in event.get_function_responses()
+        if resp.name == "read_portfolio_context"
+    ]
+    assert len(portfolio_responses) == 1
+    assert portfolio_responses[0]["status"] == "read_complete"
+
+    # The final reply (as scripted) carries a source and year for the
+    # public figure, alongside the private figure, proving the system does
+    # not strip or garble either when a turn genuinely mixes both.
+    final_text = "\n".join(
+        part.text or ""
+        for event in events
+        for part in (event.content.parts or [])
+        if event.content is not None and event.author == "one"
+    )
+    assert "Freddie Mac" in final_text and "2026" in final_text
+    assert "$500.00" in final_text
