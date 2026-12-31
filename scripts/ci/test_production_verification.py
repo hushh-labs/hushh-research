@@ -286,7 +286,9 @@ class ProductionVerificationTests(unittest.TestCase):
             template["spec"]["serviceAccountName"] = "app"
             revision["spec"]["serviceAccountName"] = "app"
             labels = revision["metadata"]["labels"]
-            labels.update({"deploy-sha": "b" * 40, "github-run-id": "6"})
+            labels.update(
+                {"deploy-sha": "b" * 40, "github-run-id": "6", "maintenance-base": "7"}
+            )
             with mock.patch.object(revisions.cfg, "current", revisions.cfg.UAT):
                 with mock.patch.dict(labels, {"account-deletion-contract": "v200"}):
                     with self.assertRaisesRegex(SystemExit, "cleanup contract"):
@@ -301,20 +303,27 @@ class ProductionVerificationTests(unittest.TestCase):
                 )
 
     def test_maintenance_proves_tagged_notices_and_recovers_unrouted_templates(self):
+        self._exercise_maintenance(staged=False)
+
+    def test_maintenance_restores_only_the_reviewed_stage_or_serving_baseline(self):
+        self._exercise_maintenance(staged=True)
+
+    def _exercise_maintenance(self, *, staged):
         with mock.patch.object(
             sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
         ):
             import maintenance_revisions as r
             import maintenance_checks as checks
 
-        target = r.cfg.UAT
+        target = r.cfg.PRODUCTION if staged else r.cfg.UAT
+        registry = f"gcr.io/{target.project}"
         plan = {
             "run": "7",
             "sha": SHA,
             "stage": None,
             "settings": {},
             "rehearsal_images": {},
-            "image": f"{target.app_registry}/notice@{DIGEST}",
+            "image": f"{registry}/notice@{DIGEST}",
             "notice_account": f"notice@{target.project}.iam.gserviceaccount.com",
         }
         services, revisions, probes = {}, {}, []
@@ -387,9 +396,7 @@ class ProductionVerificationTests(unittest.TestCase):
 
         for name, key in r.SERVICES.items():
             active = plan[key] = name + "-app"
-            image = plan["rehearsal_images"][name] = (
-                f"{target.app_registry}/{name}@{DIGEST}"
-            )
+            image = plan["rehearsal_images"][name] = f"{registry}/{name}@{DIGEST}"
             template = {
                 "metadata": {
                     "name": active,
@@ -420,6 +427,63 @@ class ProductionVerificationTests(unittest.TestCase):
                 checks.http.client, "HTTPSConnection", side_effect=connect
             ),
         ):
+            if staged:
+                stages = {name: f"{name}-stage" for name in r.SERVICES}
+                plan.update(stage=stages[r.API], sha="c" * 40)
+                for name, key in r.SERVICES.items():
+                    stage = copy.deepcopy(services[name]["spec"]["template"])
+                    stage["metadata"]["name"] = stages[name]
+                    stage["metadata"]["labels"]["deploy-sha"] = plan["sha"]
+                    stage["spec"]["containers"][0]["image"] = (
+                        f"{registry}/{name}@sha256:" + "d" * 64
+                    )
+                    replace(services[name], stage, plan[key], {"stage": stages[name]})
+                del services[r.WEB_SERVICE]["spec"]["template"]["metadata"]["name"]
+                labels = revisions[stages[r.API]]["metadata"]["labels"]
+                with mock.patch.dict(labels, {"deploy-sha": SHA}):
+                    with self.assertRaisesRegex(SystemExit, "stage source"):
+                        r.prepare(plan)
+                with mock.patch.dict(labels, {"account-deletion-contract": "v200"}):
+                    with self.assertRaisesRegex(SystemExit, "cleanup contract"):
+                        r.prepare(plan)
+                web = services[r.WEB_SERVICE]["status"]
+                with mock.patch.dict(web, traffic=web["traffic"][:1]):
+                    with self.assertRaisesRegex(SystemExit, "baseline source"):
+                        r.prepare(plan)
+                with mock.patch.dict(web, latestReadyRevisionName=plan["web"]):
+                    with self.assertRaisesRegex(SystemExit, "pending deployment"):
+                        r.prepare(plan)
+                originals = r.prepare(plan)
+                self.assertEqual(plan["templates"], stages)
+                saved_services = copy.deepcopy(services)
+                fail = plan["notices"][r.WEB_SERVICE]
+                with self.assertRaises(TimeoutError):
+                    r.reset_templates(plan, originals)
+                r.verify(plan, "abort")
+                for name in stages:
+                    self.assertEqual(
+                        services[name]["spec"]["template"]["spec"],
+                        revisions[stages[name]]["spec"],
+                    )
+                recovered = revisions[f"{r.API}-baseline-7"]
+                with mock.patch.dict(
+                    recovered["metadata"]["labels"], {"deploy-sha": SHA}
+                ):
+                    with self.assertRaisesRegex(SystemExit, "baseline source"):
+                        r.prepare(dict(plan))
+                services.update(saved_services)
+                fail = None
+                plan["run"] = "8"
+                r.reset_templates(plan, r.prepare(plan))
+                r.abortable(plan)
+                for name in stages:
+                    template = services[name]["spec"]["template"]
+                    self.assertEqual(template["spec"], revisions[stages[name]]["spec"])
+                    self.assertEqual(
+                        template["metadata"]["labels"]["deploy-sha"], plan["sha"]
+                    )
+                return
+
             with mock.patch.dict(services[r.API]["status"], observedGeneration=0):
                 with self.assertRaisesRegex(SystemExit, "pending deployment"):
                     r.prepare(plan)
@@ -441,6 +505,12 @@ class ProductionVerificationTests(unittest.TestCase):
                     revisions[plan[key]]["spec"],
                 )
             fail = None
+            with mock.patch.dict(
+                revisions[f"{r.API}-baseline-7"]["metadata"]["labels"],
+                {"maintenance-base": ""},
+            ):
+                with self.assertRaisesRegex(SystemExit, "baseline source"):
+                    r.prepare(dict(plan))
             plan["run"] = "70"
             probe_status = 404
             with mock.patch.object(checks.time, "sleep"):
