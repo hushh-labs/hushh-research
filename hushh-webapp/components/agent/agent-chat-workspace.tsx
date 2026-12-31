@@ -670,6 +670,7 @@ import {
   stopMirroredPodTurn,
   subscribePodChatRunEvents,
   type PodChatRunEvent,
+  type PodChatTransportKind,
 } from "@/lib/services/pod-chat-live-mirror";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { createMailReplyBindings, isMailSourceId } from "@/lib/mail/mail-reply-binding";
@@ -17810,7 +17811,8 @@ export function AgentChatWorkspace({
   const isLocalTurnBusyRef = useRef(false);
   isLocalTurnBusyRef.current = isStreaming || isChatLoading;
   const localTurnFinishedAtRef = useRef<Map<string, number>>(new Map());
-  const activeRemoteRunsRef = useRef<Set<string>>(new Set());
+  const activeRemoteRunsRef = useRef<Map<string, PodChatTransportKind>>(new Map());
+  const runsStartedWhileBusyRef = useRef(0);
   const activeMirrorRef = useRef<{ conversationId: string; controller: AbortController } | null>(null);
 
   const attachRemoteLiveTurn = useCallback(
@@ -17843,6 +17845,24 @@ export function AgentChatWorkspace({
         activeMirrorRef.current?.controller === controller;
 
       let bubbleMounted = false;
+      // The agent saves the question before it sends the first part of an answer.
+      const showRemoteQuestion = async () => {
+        const history = await loadAgentChatConversationHistory({
+          userId: ownerId,
+          conversationId: targetConversationId,
+          vaultOwnerToken: token,
+          vaultKey: vaultKeyRef.current ?? "",
+          force: true,
+        }).catch(() => []);
+        const question = storedMessagesToAgentMessages(history).findLast((item) => item.role === "user");
+        if (!question || !isStillMirroring()) return;
+        setMessages((current) => {
+          const answerAt = current.findIndex((item) => item.id === mirrorMessageId);
+          const shown = current.findLast((item) => item.role === "user");
+          if (answerAt < 0 || shown?.id === question.id || shown?.text === question.text) return current;
+          return current.toSpliced(answerAt, 0, question);
+        });
+      };
       const ensureBubble = () => {
         if (bubbleMounted || !isStillMirroring()) return;
         resetResponseOutput();
@@ -17866,16 +17886,19 @@ export function AgentChatWorkspace({
         setIsChatLoading(true);
         setIsStreaming(true);
         setStoppableTurn(true);
+        void showRemoteQuestion();
         const stopMirror = async () => {
           if (!isStillMirroring() || stopActiveTurnRef.current !== stopMirror) return;
           const latestToken = getVaultOwnerToken();
-          if (latestToken) {
-            await stopMirroredPodTurn({
-              conversationId: targetConversationId,
-              vaultOwnerToken: latestToken,
-            }).catch(() => false);
-          }
+          const stopped = latestToken !== null && await stopMirroredPodTurn({
+            conversationId: targetConversationId,
+            vaultOwnerToken: latestToken,
+          }).catch(() => false);
           if (!isStillMirroring() || stopActiveTurnRef.current !== stopMirror) return;
+          if (!stopped) {
+            toast.error("One is still writing. Try Stop again.");
+            return;
+          }
           resetResponseOutput();
           setActiveToolCalls([]);
           setIsChatLoading(false);
@@ -17916,6 +17939,7 @@ export function AgentChatWorkspace({
         try {
           const outcome = await attachPodChatLiveStream({
             conversationId: targetConversationId,
+            transport: activeRemoteRunsRef.current.get(targetConversationId) ?? "ag-ui",
             vaultOwnerToken: token,
             isCurrent: isStillMirroring,
             signal: controller.signal,
@@ -18156,7 +18180,7 @@ export function AgentChatWorkspace({
   ) => {
     if (!stillCurrent()) return;
     if (event.type === "snapshot") {
-      activeRemoteRunsRef.current = new Set(event.active.map((item) => item.conversationId));
+      activeRemoteRunsRef.current = new Map(event.active.map((item) => [item.conversationId, item.transport]));
       const currentConv = conversationIdRef.current;
       if (currentConv && activeRemoteRunsRef.current.has(currentConv)) attachRemoteLiveTurn(currentConv);
       else if (currentConv && event.resumed && !isLocalTurnBusyRef.current) {
@@ -18173,11 +18197,16 @@ export function AgentChatWorkspace({
       return;
     }
     if (event.type === "run_started") {
-      activeRemoteRunsRef.current.add(event.conversationId);
+      activeRemoteRunsRef.current.set(event.conversationId, event.transport);
       if (event.conversationId === conversationIdRef.current) {
+        if (isLocalTurnBusyRef.current) runsStartedWhileBusyRef.current += 1;
         attachRemoteLiveTurn(event.conversationId);
       } else {
         void loadConversationList(true).catch(() => undefined);
+        // A new chat is saved a moment after its first run starts.
+        window.setTimeout(() => {
+          if (stillCurrent()) void loadConversationList(true).catch(() => undefined);
+        }, 3_000);
       }
       return;
     }
@@ -18227,6 +18256,19 @@ export function AgentChatWorkspace({
       activeRemoteRunsRef.current.clear();
     };
   }, [applicationOwnerId, authSessionGeneration, hasChatAccess, isPuppySurface, slotHistoryEnrollmentMessage, vaultOwnerToken, vaultSessionEpoch]);
+
+  // One of the runs is this device's own; another came from a second device.
+  const settleOverlappingRun = useEffectEvent(() => {
+    const overlapped = runsStartedWhileBusyRef.current > 1;
+    runsStartedWhileBusyRef.current = 0;
+    const openId = conversationIdRef.current;
+    if (!overlapped || !openId || !applicationOwnerId) return;
+    if (activeRemoteRunsRef.current.has(openId)) attachRemoteLiveTurn(openId);
+    else reloadOpenChat(openId, applicationOwnerId, () => isWorkspaceMountedRef.current);
+  });
+  useEffect(() => {
+    if (!isStreaming && !isChatLoading) settleOverlappingRun();
+  }, [isChatLoading, isStreaming]);
 
   useEffect(() => {
     if (

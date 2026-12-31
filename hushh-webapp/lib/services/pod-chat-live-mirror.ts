@@ -59,6 +59,8 @@ const BACKOFF_MS = [1_500, 3_000, 6_000, 15_000] as const;
 /** Two missed keepalives from the pod, plus a margin. */
 export const POD_EVENTS_SILENT_MS = 60_000;
 
+const STOP_RETRIES = 3;
+
 function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -348,6 +350,7 @@ async function consumeMirroredAgUiStream(input: {
  */
 export async function attachPodChatLiveStream(input: {
   conversationId: string;
+  transport: PodChatTransportKind;
   vaultOwnerToken: string;
   isCurrent: () => boolean;
   signal: AbortSignal;
@@ -383,8 +386,7 @@ export async function attachPodChatLiveStream(input: {
     return { attached: false, completed: false };
   }
 
-  const transport = parseTransport(response.headers.get("x-one-chat-transport"));
-  if (transport === "ag-ui") {
+  if (input.transport === "ag-ui") {
     const completed = await consumeMirroredAgUiStream({
       response,
       conversationId,
@@ -522,7 +524,7 @@ export async function stopMirroredPodTurn(input: {
   conversationId: string;
   vaultOwnerToken: string;
 }): Promise<boolean> {
-  const response = await ApiService.ownerPodRequest(
+  const stop = () => ApiService.ownerPodRequest(
     `agent-chat/runs/${encodeURIComponent(input.conversationId)}/stop`,
     {
       method: "POST",
@@ -532,6 +534,12 @@ export async function stopMirroredPodTurn(input: {
     },
     false,
   );
+  let response = await stop();
+  // The gateway answers 503 when this person's request slots are full. Stop is safe to repeat.
+  for (let attempt = 0; response.status === 503 && attempt < STOP_RETRIES; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    response = await stop();
+  }
   if (!response.ok) return false;
   const payload = (await response.json().catch(() => null)) as { stopped?: unknown } | null;
   return payload?.stopped === true;

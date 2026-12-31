@@ -3,6 +3,7 @@ import { ApiService } from "@/lib/services/api-service";
 import {
   attachPodChatLiveStream,
   POD_EVENTS_SILENT_MS,
+  stopMirroredPodTurn,
   subscribePodChatRunEvents,
   type PodChatRunEvent,
 } from "@/lib/services/pod-chat-live-mirror";
@@ -126,7 +127,6 @@ describe("pod-chat-live-mirror", () => {
           'event: message\ndata: {"author":"one","partial":false,"id":"msg-1","content":{"parts":[{"text":"Checked 3 threads."}]}}\n\n',
           'event: done\ndata: {}\n\n',
         ],
-        { "X-One-Chat-Transport": "native-adk-v1" },
       ),
     );
 
@@ -137,6 +137,7 @@ describe("pod-chat-live-mirror", () => {
 
     const outcome = await attachPodChatLiveStream({
       conversationId: "conv-live",
+      transport: "native-adk-v1",
       vaultOwnerToken: "tok",
       isCurrent: () => true,
       signal: new AbortController().signal,
@@ -166,7 +167,6 @@ describe("pod-chat-live-mirror", () => {
           'data: {"type":"TEXT_MESSAGE_END"}\n\n',
           'data: {"type":"RUN_FINISHED"}\n\n',
         ],
-        { "X-One-Chat-Transport": "ag-ui" },
       ),
     );
 
@@ -178,6 +178,7 @@ describe("pod-chat-live-mirror", () => {
 
     const outcome = await attachPodChatLiveStream({
       conversationId: "conv-agui",
+      transport: "ag-ui",
       vaultOwnerToken: "tok",
       isCurrent: () => true,
       signal: new AbortController().signal,
@@ -204,6 +205,7 @@ describe("pod-chat-live-mirror", () => {
     );
     const outcome = await attachPodChatLiveStream({
       conversationId: "conv-done",
+      transport: "native-adk-v1",
       vaultOwnerToken: "tok",
       isCurrent: () => true,
       signal: new AbortController().signal,
@@ -221,7 +223,6 @@ describe("pod-chat-live-mirror", () => {
           `event: message\ndata: {"author":"one","partial":false,"id":"msg-loc","content":{"parts":[{"functionResponse":{"name":"propose_location_action","response":{"type":"location.chat_action","status":"proposal_ready","id":"${proposalId}","action":"share_live","people":["Neelesh"],"durationHours":0.25,"conversation":true}}}]}}\n\n`,
           'event: done\ndata: {}\n\n',
         ],
-        { "X-One-Chat-Transport": "native-adk-v1" },
       ),
     );
 
@@ -230,6 +231,7 @@ describe("pod-chat-live-mirror", () => {
 
     const outcome = await attachPodChatLiveStream({
       conversationId: "conv-loc",
+      transport: "native-adk-v1",
       vaultOwnerToken: "tok",
       isCurrent: () => true,
       signal: new AbortController().signal,
@@ -253,5 +255,35 @@ describe("pod-chat-live-mirror", () => {
       }),
     );
     expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("repeats Stop while the gateway is busy", async () => {
+    vi.useFakeTimers();
+    try {
+      const request = vi
+        .spyOn(ApiService, "ownerPodRequest")
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockResolvedValueOnce(Response.json({ stopped: true }));
+      const stopped = stopMirroredPodTurn({ conversationId: "conv-1", vaultOwnerToken: "tok" });
+      await vi.runAllTimersAsync();
+      expect(await stopped).toBe(true);
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports that Stop failed when the gateway stays busy", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(
+        async () => new Response(null, { status: 503 }),
+      );
+      const stopped = stopMirroredPodTurn({ conversationId: "conv-1", vaultOwnerToken: "tok" });
+      await vi.runAllTimersAsync();
+      expect(await stopped).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
