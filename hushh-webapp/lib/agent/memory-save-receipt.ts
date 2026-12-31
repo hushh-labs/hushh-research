@@ -5,7 +5,7 @@
  */
 import type { ChatMemorySession } from "@/lib/agent/chat-memory-runtime";
 import { singleMemoryItem, undoMemoryItem } from "./memory-item-undo";
-import { parseMemoryV2 } from "@/lib/pkm/memory-v2";
+import { parseMemoryV2, type MemoryV2PendingConflict } from "@/lib/pkm/memory-v2";
 import { factKeyOf, pageStatements } from "@/lib/pkm/memory-v3";
 import {
   isVaultSessionEpochCurrent, isVaultUnlockGenerationCurrent, snapshotVaultSessionEpoch,
@@ -145,6 +145,88 @@ export function askToSaveMemory(change: {
   return dismiss;
 }
 
+/**
+ * Interactive confirmation card for an unconfirmed replacement or conflicting memory alternative.
+ * Bound to the active vault unlock generation; closing without answering keeps the prior fact authoritative.
+ */
+export function askToResolveMemoryConflict(input: {
+  conflict: MemoryV2PendingConflict;
+  onResolve: (decision: "replace" | "keep_existing") => Promise<boolean> | boolean | void;
+}): () => void {
+  let open = true;
+  let activeToastId = `memory-conflict-${(questions += 1)}`;
+  const generation = snapshotVaultUnlockGeneration();
+  const current = () => open && isVaultUnlockGenerationCurrent(generation);
+  const close = () => {
+    open = false;
+    unsubscribe();
+  };
+  const dismiss = () => {
+    close();
+    void toaster().then((toast) => toast.dismiss(activeToastId));
+  };
+  const unsubscribe = subscribeVaultSessionEpoch(() => {
+    if (!current()) dismiss();
+  });
+  const show = () => {
+    const id = `memory-conflict-${(questions += 1)}`;
+    activeToastId = id;
+    void toaster().then((toast) => {
+      if (!current() || activeToastId !== id) return;
+      toast(input.conflict.question, {
+        id,
+        position: MEMORY_POSITION,
+        duration: Number.POSITIVE_INFINITY,
+        classNames: QUESTION,
+        onDismiss: () => {
+          if (activeToastId === id) close();
+        },
+        action: { label: "Replace", onClick: () => void answer("replace") },
+        cancel: { label: "Keep existing", onClick: () => void answer("keep_existing") },
+      });
+    });
+  };
+  const answer = async (decision: "replace" | "keep_existing") => {
+    if (!current()) return;
+    let saved = false;
+    try {
+      const outcome = await Promise.resolve(input.onResolve(decision));
+      saved = outcome !== false;
+    } catch {
+      saved = false;
+    }
+    if (!current()) return;
+    if (saved) {
+      close();
+      return;
+    }
+    // Save failed: tell the person clearly and keep the question visible so the answer is never lost.
+    void toaster().then((toast) => {
+      if (!current()) return;
+      toast.error("Couldn't save that memory update. Please try again.", { position: MEMORY_POSITION });
+    });
+    show();
+  };
+  show();
+  return dismiss;
+}
+
+/** Tell the person how many extra pending changes were left out past the 24-question cap. */
+export function notifyPendingConflictOverflow(leftOutCount: number): void {
+  if (leftOutCount <= 0) return;
+  const generation = snapshotVaultUnlockGeneration();
+  const label = leftOutCount === 1
+    ? "1 more memory change was left out and did not modify your memory."
+    : `${leftOutCount} more memory changes were left out and did not modify your memory.`;
+  void toaster().then((toast) => {
+    if (!isVaultUnlockGenerationCurrent(generation)) return;
+    toast(label, {
+      position: MEMORY_POSITION,
+      description: "Answer the open questions first, then send any remaining updates.",
+    });
+  });
+}
+
 type Receipt = {
   getSession: () => ChatMemorySession | null;
   previousMarkdown: string;
@@ -253,9 +335,12 @@ export async function undoMemorySave(params: ChatMemorySession & { previousMarkd
       if (!current()) throw new DOMException("Memory session changed before undo", "AbortError");
     } });
   if (!saved.success || !current()) return false;
+  const committed = saved.markdown ?? markdown;
+  // Never announce Undo success when the deletion fence stripped the restored text back out.
+  if (committed === latest.markdown) return false;
   clearCoreAgentMarkdownCache(userId);
   clearAgentPkmContext(userId, { preserveMarkdown: true });
   await syncStyleFromMemoryV2({ userId, vaultKey, vaultOwnerToken, previousMarkdown: latest.markdown,
-    markdown: saved.markdown ?? markdown, changedPages: ["identity", "soul", "style"] });
+    markdown: committed, changedPages: ["identity", "soul", "style"] });
   return true;
 }

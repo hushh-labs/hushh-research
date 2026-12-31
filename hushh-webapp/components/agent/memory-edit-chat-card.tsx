@@ -10,10 +10,12 @@ import {
   applyMemoryEditToWiki,
   MemoryEditError,
   proposeMemoryEdit,
+  resolveMemoryEditConflict,
   saveMemoryEdit,
   type MemoryEditChange,
   type MemoryEditExchange,
 } from "@/lib/agent/memory-edit";
+import type { MemoryV2PendingConflict } from "@/lib/pkm/memory-v2";
 import {
   announceMemoryEditSaved,
   isMemoryEditHandoffCurrent,
@@ -29,6 +31,14 @@ const EXAMPLES = [
 type Entry =
   | { id: string; kind: "request" | "reply"; text: string }
   | { id: string; kind: "failed"; text: string; retry: () => void }
+  | {
+      id: string;
+      kind: "conflict";
+      request: string;
+      conflict: MemoryV2PendingConflict;
+      note: string;
+      state: "open" | "replaced" | "kept";
+    }
   | {
       id: string;
       kind: "proposal";
@@ -288,10 +298,32 @@ export function MemoryEditChatCard({
           ? "I left out a password or key. Keep those in your vault."
           : "";
         const kept = keptNote(proposal.keptPages);
+        const pendingConflicts = proposal.pendingConflicts ?? [];
+        const overflowCount = proposal.pendingOverflowCount ?? 0;
+        const overflowNote = overflowCount > 0
+          ? (overflowCount === 1
+              ? "1 more change was left out and did not modify your memory. Answer the questions above, then send the rest."
+              : `${overflowCount} more changes were left out and did not modify your memory. Answer the questions above, then send the rest.`)
+          : "";
+        if (pendingConflicts.length > 0 && !proposal.changes.length) {
+          for (const [idx, conflict] of pendingConflicts.entries()) {
+            add({
+              id: crypto.randomUUID(),
+              kind: "conflict",
+              request,
+              conflict,
+              note: idx === pendingConflicts.length - 1
+                ? [omitted, uncheckedNote(proposal.uncheckedFiles), overflowNote].filter(Boolean).join(" ")
+                : [omitted, uncheckedNote(proposal.uncheckedFiles)].filter(Boolean).join(" "),
+              state: "open",
+            });
+          }
+          return;
+        }
         if (!proposal.changes.length) {
           reply(
             [
-              omitted || kept || (proposal.alreadyEmpty
+              omitted || kept || overflowNote || (proposal.alreadyEmpty
                 ? "Your memory is already empty, so there's nothing to delete."
                 : "Nothing in your memory needed changing. Tell me what to add, change or forget."),
               uncheckedNote(proposal.uncheckedFiles),
@@ -304,6 +336,16 @@ export function MemoryEditChatCard({
         if (proposal.changes.every((change) => change.kind === "add")) {
           if (omitted) reply(omitted);
           await save(proposal.changes, request);
+          for (const [idx, conflict] of pendingConflicts.entries()) {
+            add({
+              id: crypto.randomUUID(),
+              kind: "conflict",
+              request,
+              conflict,
+              note: idx === pendingConflicts.length - 1 ? overflowNote : "",
+              state: "open",
+            });
+          }
           return;
         }
         add({
@@ -311,9 +353,19 @@ export function MemoryEditChatCard({
           kind: "proposal",
           request,
           changes: proposal.changes,
-          note: [omitted, kept, uncheckedNote(proposal.uncheckedFiles)].filter(Boolean).join(" "),
+          note: [omitted, kept, uncheckedNote(proposal.uncheckedFiles), pendingConflicts.length === 0 ? overflowNote : ""].filter(Boolean).join(" "),
           state: "open",
         });
+        for (const [idx, conflict] of pendingConflicts.entries()) {
+          add({
+            id: crypto.randomUUID(),
+            kind: "conflict",
+            request,
+            conflict,
+            note: idx === pendingConflicts.length - 1 ? overflowNote : "",
+            state: "open",
+          });
+        }
       } catch (error) {
         // Leaving Chat stops the request. Say so for when the person comes back.
         if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
@@ -330,6 +382,53 @@ export function MemoryEditChatCard({
         preparing.current = null;
       }
     });
+
+  const settleConflict = (id: string, state: "replaced" | "kept") =>
+    setEntries((current) =>
+      current.map((entry) => (entry.id === id && entry.kind === "conflict" ? { ...entry, state } : entry)),
+    );
+
+  const resolveConflictEntry = async (entry: Extract<Entry, { kind: "conflict" }>, decision: "replace" | "keep_existing") => {
+    if (decision === "keep_existing") {
+      settleConflict(entry.id, "kept");
+      reply("Okay, kept your existing memory.");
+      return;
+    }
+    const oldText = entry.conflict.existing.replace(/^\s*[-*+]\s+/, "").trim();
+    const newText = entry.conflict.proposed.replace(/^\s*[-*+]\s+/, "").trim();
+    let outcome: Awaited<ReturnType<typeof resolveMemoryEditConflict>>;
+    try {
+      outcome = await resolveMemoryEditConflict(openSession(), entry.conflict);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      fail(
+        error instanceof MemoryEditError ? error.message : "That couldn't be saved. Nothing changed.",
+        () => void run("saving", () => resolveConflictEntry(entry, "replace")),
+      );
+      return;
+    }
+    if (!outcome.ok) {
+      settleConflict(entry.id, "kept");
+      if (outcome.refreshed) {
+        add({
+          id: crypto.randomUUID(),
+          kind: "conflict",
+          request: entry.request,
+          conflict: outcome.refreshed,
+          note: "That line changed since this question was asked.",
+          state: "open",
+        });
+      } else {
+        reply("That line changed or is no longer there. Nothing changed.");
+      }
+      return;
+    }
+    settleConflict(entry.id, "replaced");
+    const text = `Updated "${oldText}" to "${newText}".`;
+    previous.current = { request: entry.request, reply: text };
+    reply(text);
+    announceMemoryEditSaved(handoff.ownerId);
+  };
 
   const settle = (id: string, state: "confirmed" | "cancelled") =>
     setEntries((current) =>
@@ -385,6 +484,51 @@ export function MemoryEditChatCard({
       ) : null}
       <div role="log" aria-label="Memory changes" className="space-y-3 px-4 pb-3 empty:hidden">
           {entries.map((entry) => {
+            if (entry.kind === "conflict")
+              return (
+                <div
+                  key={entry.id}
+                  data-testid="edit-memory-pending-conflict"
+                  className="space-y-3 rounded-2xl border border-[color:var(--app-card-border-standard)] p-3.5"
+                >
+                  <p className="text-sm font-medium break-words">{entry.conflict.question}</p>
+                  {entry.note ? <p className="text-xs text-muted-foreground">{entry.note}</p> : null}
+                  {entry.state === "open" ? (
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="compact"
+                        disabled={Boolean(working)}
+                        onClick={() => void resolveConflictEntry(entry, "keep_existing")}
+                      >
+                        Keep existing
+                      </Button>
+                      <Button
+                        type="button"
+                        size="compact"
+                        disabled={Boolean(working)}
+                        onClick={() => {
+                          if (inFlight.current) return;
+                          void run("saving", () => resolveConflictEntry(entry, "replace"));
+                        }}
+                      >
+                        Replace
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      {entry.state === "replaced" ? (
+                        <>
+                          <Check className="size-3.5" aria-hidden="true" /> Replaced
+                        </>
+                      ) : (
+                        "Kept existing"
+                      )}
+                    </p>
+                  )}
+                </div>
+              );
             if (entry.kind === "proposal")
               return (
                 <Proposal

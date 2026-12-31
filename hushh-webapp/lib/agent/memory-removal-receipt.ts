@@ -15,7 +15,11 @@ const factLines = (markdown: string) => {
 };
 
 /** What the two documents show: nothing went, something did, or what the owner asked for did. */
-function whatWent({ request, removalPages, previousMarkdown, markdown }: MemoryRemovalResult & { markdown: string }) {
+function whatWent({ request, removalPages, previousMarkdown, markdown }: MemoryRemovalResult & { markdown: string }): {
+  status: "asked" | "other" | "nothing";
+  wordMatched: boolean;
+  removedLine: string | null;
+} {
   const before = factLines(previousMarkdown);
   const after = factLines(markdown);
   const known = new Set(before.map(({ text }) => text));
@@ -26,14 +30,21 @@ function whatWent({ request, removalPages, previousMarkdown, markdown }: MemoryR
   // "Where I live" is about "Lives in Pune".
   const stem = (word: string) => word.replace(/s$/, "");
   const asked = new Set(meaningfulTokens(request).map(stem));
-  const wasAsked = lost.some(({ slug, words }) => {
+  const wordMatched = lost.some(({ words }) => {
     const shared = words.filter((word) => asked.has(stem(word)));
-    return shared.length ? shared.some((word) => !added.has(word)) : removalPages.includes(slug);
+    return shared.length > 0 && shared.some((word) => !added.has(word));
   });
+  const paraphraseMatched = lost.some(({ slug, words }) => {
+    const shared = words.filter((word) => asked.has(stem(word)));
+    return shared.length === 0 && removalPages.includes(slug);
+  });
+  const wasAsked = wordMatched || paraphraseMatched;
   // "Likes tea" may be gone although "Mother likes tea" still has its words.
   const kept = new Set(after.map(({ text }) => text));
   const maybeAsked = before.some(({ text, words }) => !kept.has(text) && words.some((word) => asked.has(stem(word))));
-  return wasAsked ? "asked" : lost.length || maybeAsked ? "other" : "nothing";
+  const removedLine = lost.length === 1 ? lost[0]!.text.replace(/^[-*+]\s+/, "").trim() : null;
+  const status = wasAsked ? "asked" : lost.length || maybeAsked ? "other" : "nothing";
+  return { status, wordMatched, removedLine };
 }
 
 /** Every memory page, with search and editing: the fact can be on any of them. */
@@ -174,10 +185,10 @@ export async function reportMemoryRemoval(
       `${result.clear ? "remove" : "change"} it yourself in Memory.`;
   } else {
     const went = whatWent({ ...result, markdown: result.markdown });
-    if (went !== "asked") {
+    if (went.status !== "asked") {
       if (!result.clear) return;
-      if (went === "other") toastText = "One updated your memory. Please check it.";
-      say = (that) => went === "nothing"
+      if (went.status === "other") toastText = "One updated your memory. Please check it.";
+      say = (that) => went.status === "nothing"
         ? "I didn't remove anything. You can see what I have saved in Memory."
         : `I updated your memory, but I can't tell if ${that} was removed. You can check in Memory.`;
     } else {
@@ -189,18 +200,39 @@ export async function reportMemoryRemoval(
           canUndo = !item.after || meaningfulWords(item.after).every(word => original.has(word));
         }
       }
-      const [{ peekMarkdownMemory }, { syncMemoryDocumentToPod }] = await Promise.all([
+      const [markdownMod, { syncMemoryDocumentToPod }] = await Promise.all([
         import("@/lib/pkm/markdown-memory"),
         import("@/lib/services/pod-memory-document-sync"),
       ]);
-      const saved = peekMarkdownMemory(userId);
+      const saved = markdownMod.peekMarkdownMemory(userId);
+      const provenance = saved?.provenance ?? (() => {
+        try {
+          return typeof markdownMod.peekMemoryProvenance === "function"
+            ? markdownMod.peekMemoryProvenance(userId)
+            : undefined;
+        } catch {
+          return undefined;
+        }
+      })();
       const confirmed = saved?.markdown === result.markdown &&
-        await syncMemoryDocumentToPod({ userId, markdown: saved.markdown, updatedAt: saved.updatedAt }).catch(() => false) &&
-        peekMarkdownMemory(userId)?.markdown === result.markdown;
+        await syncMemoryDocumentToPod({
+          userId,
+          markdown: saved.markdown,
+          updatedAt: saved.updatedAt,
+          ...(provenance ? { provenance } : {}),
+          ...(saved.pageSensitivity ? { pageSensitivity: saved.pageSensitivity } : {}),
+        }).catch(() => false) &&
+        markdownMod.peekMarkdownMemory(userId)?.markdown === result.markdown;
+      // When the removal matched by paraphrase (zero direct words in common), explicitly name
+      // the exact deleted fact in both the chat receipt and Undo toast so nothing is silent.
+      const namedFact = !went.wordMatched && went.removedLine ? went.removedLine : null;
       if (!confirmed) toastText = "Removed, but your private agent hasn't confirmed it yet.";
+      else if (namedFact) toastText = `Removed: ${namedFact}`;
       say = (that) => !confirmed
-        ? `I've removed ${that}, but your private agent hasn't confirmed it yet. I may still mention it.`
-        : that === THAT ? "Done, I've removed that from your memory." : `Done, I've removed ${that}.`;
+        ? `I've removed ${namedFact ? `"${namedFact}"` : that}, but your private agent hasn't confirmed it yet. I may still mention it.`
+        : namedFact
+          ? `Done, I've removed "${namedFact}" from your memory.`
+          : that === THAT ? "Done, I've removed that from your memory." : `Done, I've removed ${that}.`;
     }
   }
   // Waiting can outlast the unlocked vault.

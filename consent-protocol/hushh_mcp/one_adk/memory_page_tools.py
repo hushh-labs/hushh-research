@@ -41,10 +41,247 @@ _LINK_RE = re.compile(r"\[\[([a-z0-9][a-z0-9-]{0,63})\]\]")
 _STATE_PKM_CONTEXT = "hussh:pkm_context"
 
 CORE_PAGES = ("memory", "identity", "soul", "style")
-#: About 4,000 tokens. A memory up to this size is given whole, as before.
+#: Hard-private folders always withheld from default prompts and Feed.
+HARD_PRIVATE_MEMORY_FOLDERS = frozenset(
+    {"health", "financial", "relationships", "career", "identity"}
+)
+#: Folders withheld fail-closed by default (including `notes`, unless explicitly labeled `standard`).
+PRIVATE_MEMORY_FOLDERS = HARD_PRIVATE_MEMORY_FOLDERS | frozenset({"notes"})
+#: Exact standalone app turn-context headers (never matching arbitrary text inside a page).
+_STRICT_AFTER_MEMORY = re.compile(
+    r"(?m)^(?:Recent activity in One today(?:\s*\([^)\r\n]*\):?)?|"
+    r"LIVE MIRROR FACTS v1(?:\s*\([^)\r\n]*\))?|"
+    r"RECENT UNCONSOLIDATED CHAT TURNS|"
+    r"# email_memory\.md)[ \t]*\r?$"
+)
+#: Deterministic structural markers for sensitive non-credential personal facts.
+_SENSITIVE_LINE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # Medical / health history, conditions, medications, allergies
+    re.compile(
+        r"\b(?:osteoarthritis|stent|bypass|blood\s+thinner|aspirin|cardiolog\w*|"
+        r"heart\s+disease|kidney\s+safety|renal|allerg(?:y|ies|ic)|prescription|"
+        r"diagnosis|diagnosed|surgery|medication|dosage|blood\s+pressure|insulin|diabetes|"
+        r"asthma|chemotherapy|biopsy)\b",
+        re.I,
+    ),
+    # Compensation, equity, deposits, financial spend, banking
+    re.compile(
+        r"(?:\$\s?\d[\d,]*(?:\.\d{1,2})?(?:\s*[kmb])?|\b(?:salary|annual\s+salary|"
+        r"base\s+pay|compensation|equity|vesting|stipend|security\s+deposit|"
+        r"billing\s+spend|net\s+worth|bank\s+account|routing\s+number|tax\s+return|"
+        r"gross/net\s+spend\w*|cloud\s+spend|infrastructure\s+spend\w*)\b|"
+        r"\b\d+(?:\.\d+)?%\s*equity\b)",
+        re.I,
+    ),
+    # Immigration, visa, work authorization, DSO / SEVP
+    re.compile(
+        r"\b(?:f-?1\b|stem\s+opt|opt\s+ead|sevp|i-?983|h-?1b|o-?1\b|eb-?1a|"
+        r"green\s+card|e-?verify|dso\b|visa\s+status|biometrics|unemployment\s+days|"
+        r"immigration)\b",
+        re.I,
+    ),
+    # Precise home unit or street address
+    re.compile(
+        r"(?:\b(?:unit|apt|apartment|suite)\s*#?\s*[a-z0-9-]*\d+[a-z0-9-]*\b|"
+        r"\b\d{1,5}\s+[a-z0-9.'-]+\s+(?:lane|ln|street|st|avenue|ave|road|rd|"
+        r"boulevard|blvd|drive|dr|court|ct|way|place|pl|parkway|pkwy)\b)",
+        re.I,
+    ),
+    # Direct personal/work email addresses or US phone numbers
+    re.compile(
+        r"(?:\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b|"
+        r"\b(?:\+1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b)",
+        re.I,
+    ),
+)
+#: About 4,000 tokens. A non-private memory up to this size is given whole.
 WHOLE_MEMORY_MAX_CHARS = 16_000
 _LINE_SUMMARY_CHARS = 160
 _OVERVIEW_NOTE = "Pages not shown in full:"
+_PRIVATE_CORE_REDACTION = (
+    "- [Private detail held in memory; open with search_wiki or read_wiki_page when relevant]"
+)
+_PRIVATE_CATEGORY_LABELS: dict[str, str] = {
+    "health": "Health record",
+    "financial": "Financial record",
+    "relationships": "Personal & family record",
+    "career": "Career record",
+    "identity": "Personal identity & contact record",
+}
+
+
+def _private_category_label(folder: str) -> str:
+    """Neutral category label that never leaks a private page's custom title or summary."""
+    return _PRIVATE_CATEGORY_LABELS.get(folder.strip().lower(), "Private note")
+
+
+_REAL_PAGE_MARKER_LINE_RE = re.compile(
+    r"^<!--\s*PAGE:\s*[a-z0-9-]+(?:\s*\|[^>\r\n]*)?\s*-->[ \t]*$",
+    re.I,
+)
+_MALFORMED_PAGE_BOUNDARY_RE = re.compile(r"(?m)^[ \t]*<!--[ \t]*page[ \t]*:", re.I)
+_STRUCTURAL_CORE_HEADING_RE = re.compile(
+    r"^(?:#\s+(?:memory|identity|soul|style)(?:\.md)?|"
+    r"##\s+(?:Facts|Preferences|Commitments|Owner Profile|Context & Work|"
+    r"Current Goals|Persona|Operating Principles|Voice & Pacing|Formatting & Punctuation))$",
+    re.I,
+)
+
+
+def is_sensitive_memory_line(line: str) -> bool:
+    """True when a line carries sensitive non-credential personal details
+    (including custom headings, HTML comments, and indented/lowercase fake page markers)."""
+    text = line.strip()
+    if not text or _STRUCTURAL_CORE_HEADING_RE.match(text):
+        return False
+    return any(pattern.search(text) for pattern in _SENSITIVE_LINE_PATTERNS)
+
+
+def page_is_private(
+    page: Mapping[str, Any],
+    page_sensitivity: Mapping[str, str] | None = None,
+) -> bool:
+    """Fail-closed privacy gate for non-core wiki pages (strict allowlist for 'standard')."""
+    slug = str(page.get("slug") or "").strip().lower()
+    if slug in CORE_PAGES:
+        return False
+    folder = str(page.get("folder") or "").strip().lower()
+    if folder in HARD_PRIVATE_MEMORY_FOLDERS:
+        return True
+    if page.get("ambiguous_meta"):
+        return True
+    body = str(page.get("body") or "")
+    if any(is_sensitive_memory_line(line) for line in body.splitlines()):
+        return True
+    if page_sensitivity is not None:
+        page_id = str(page.get("page_id") or "").strip().lower()
+        labels = [
+            str(val).strip().lower() if isinstance(val, str) else ""
+            for k, val in page_sensitivity.items()
+            if isinstance(k, str) and k.strip().lower() in (page_id, slug) and val is not None
+        ]
+        # Strict allowlist & private-wins across aliases: missing, empty, or any non-"standard"
+        # label (including uppercase 'PRIVATE' or unknown labels) fails closed to private.
+        return not labels or any(label != "standard" for label in labels)
+    # Without an explicit map, `notes` still fails closed to private.
+    return folder in PRIVATE_MEMORY_FOLDERS
+
+
+_HARD_PRIVATE_FOLDER_RANK = frozenset(HARD_PRIVATE_MEMORY_FOLDERS)
+_VALID_MEMORY_FOLDERS = frozenset(
+    {
+        "preferences",
+        "projects",
+        "lifestyle",
+        "education",
+        "notes",
+        "health",
+        "financial",
+        "relationships",
+        "career",
+        "identity",
+    }
+)
+_MARKER_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _folder_privacy_rank(folder: str | None) -> int:
+    if not folder:
+        return 0
+    if folder in _HARD_PRIVATE_FOLDER_RANK:
+        return 2
+    if folder == "notes" or folder not in _VALID_MEMORY_FOLDERS:
+        return 1
+    return 0
+
+
+def _canonical_marker_line(raw_line: str, slug: str) -> tuple[str, bool]:
+    """Return a canonical marker line (stripping unknown metadata, duplicate keys, or invalid values) and whether it changed."""
+    match = _MARKER_RE.match(raw_line.rstrip("\r\n"))
+    if not match:
+        return f"<!-- PAGE: {slug} -->\n", True
+    parts = [part.strip() for part in match.group(1).split("|") if part.strip()]
+    seen_keys: set[str] = set()
+    folder: str | None = None
+    updated: str | None = None
+    owner = False
+    dirty = False
+    for token in parts[1:]:
+        low = token.lower()
+        if low == "owner":
+            if "owner" in seen_keys:
+                dirty = True
+            seen_keys.add("owner")
+            owner = True
+            continue
+        if ":" not in token:
+            dirty = True
+            continue
+        k, v = (x.strip() for x in token.split(":", 1))
+        kl = k.lower()
+        if kl == "folder":
+            cand = v.lower()
+            if slug in CORE_PAGES or "folder" in seen_keys or cand not in _VALID_MEMORY_FOLDERS:
+                dirty = True
+            seen_keys.add("folder")
+            eff = cand if cand in _VALID_MEMORY_FOLDERS else "notes"
+            if slug not in CORE_PAGES and (
+                folder is None or _folder_privacy_rank(eff) > _folder_privacy_rank(folder)
+            ):
+                folder = eff
+        elif kl == "updated" and _MARKER_DATE_RE.fullmatch(v):
+            if "updated" in seen_keys:
+                dirty = True
+            seen_keys.add("updated")
+            updated = v
+        else:
+            dirty = True
+    if not dirty:
+        return raw_line, False
+    out_parts = [slug]
+    if slug not in CORE_PAGES:
+        out_parts.append(f"folder: {folder or 'notes'}")
+    if updated:
+        out_parts.append(f"updated: {updated}")
+    if owner:
+        out_parts.append("owner")
+    eol = "\r\n" if raw_line.endswith("\r\n") else ("\n" if raw_line.endswith("\n") else "")
+    return f"<!-- PAGE: {' | '.join(out_parts)} -->{eol}", True
+
+
+def _strip_malformed_boundary_tail(section: str) -> tuple[str, bool]:
+    """Quarantine any indented or lowercase malformed `<!-- page:` boundary inside a section body
+    so hidden private pages can never spill into the preceding page's context or Feed."""
+    lines = section.splitlines(keepends=True)
+    for idx in range(1, len(lines)):
+        if _MALFORMED_PAGE_BOUNDARY_RE.match(lines[idx]):
+            return "".join(lines[:idx]), True
+    return section, False
+
+
+def _sanitize_core_section_for_turn(section: str, slug: str) -> tuple[str, bool]:
+    """Withhold sensitive lines, unrecognized marker metadata, and malformed embedded page boundaries on core pages."""
+    section, truncated = _strip_malformed_boundary_tail(section)
+    lines = section.splitlines(keepends=True)
+    kept: list[str] = []
+    redacted = truncated
+    placeholder_emitted = False
+    for idx, line in enumerate(lines):
+        # Canonicalize line 0 so unrecognized marker fields (e.g., `note: Medication ...` or invalid `updated:`) never leak.
+        if idx == 0 and _REAL_PAGE_MARKER_LINE_RE.match(line.rstrip("\r\n")):
+            canon_line, changed = _canonical_marker_line(line, slug)
+            kept.append(canon_line)
+            if changed:
+                redacted = True
+            continue
+        if slug in {"memory", "identity"} and is_sensitive_memory_line(line):
+            redacted = True
+            if not placeholder_emitted:
+                kept.append(_PRIVATE_CORE_REDACTION + "\n")
+                placeholder_emitted = True
+            continue
+        kept.append(line)
+    return ("".join(kept) if redacted else section), redacted
 
 
 def _is_word(ch: str) -> bool:
@@ -173,8 +410,42 @@ def with_pending_facts(markdown: str, facts: Iterable[str]) -> str:
 
 def _page(meta: list[str], lines: list[str]) -> dict[str, Any]:
     slug = meta[0].strip().lower()
-    fields = dict(part.split(":", 1) for part in meta[1:] if ":" in part)
-    values = {key.strip().lower(): value.strip() for key, value in fields.items()}
+    values: dict[str, str] = {}
+    seen_keys: set[str] = set()
+    ambiguous_meta = False
+    best_folder: str | None = None
+    for part in meta[1:]:
+        token = part.strip()
+        if not token:
+            continue
+        low = token.lower()
+        if low == "owner":
+            if "owner" in seen_keys:
+                ambiguous_meta = True
+            seen_keys.add("owner")
+            continue
+        if ":" not in token:
+            ambiguous_meta = True
+            continue
+        key, val = (x.strip() for x in token.split(":", 1))
+        kl = key.lower()
+        if kl == "folder":
+            cand = val.lower()
+            if slug in CORE_PAGES or "folder" in seen_keys or cand not in _VALID_MEMORY_FOLDERS:
+                ambiguous_meta = True
+            seen_keys.add("folder")
+            eff = cand if cand in _VALID_MEMORY_FOLDERS else "notes"
+            if best_folder is None or _folder_privacy_rank(eff) > _folder_privacy_rank(best_folder):
+                best_folder = eff
+            values["folder"] = best_folder
+        elif kl == "updated":
+            if "updated" in seen_keys or not _MARKER_DATE_RE.fullmatch(val):
+                ambiguous_meta = True
+            seen_keys.add("updated")
+            if _MARKER_DATE_RE.fullmatch(val):
+                values["updated"] = val
+        else:
+            ambiguous_meta = True
     body = "\n".join(lines).strip()
     updated = values.get("updated", "")
     heading = next((line[2:].strip() for line in lines if line.startswith("# ")), slug)
@@ -197,7 +468,8 @@ def _page(meta: list[str], lines: list[str]) -> dict[str, Any]:
         "slug": slug,
         "revision": 1,
         "title": heading[:120],
-        "folder": values.get("folder") or "root",
+        "folder": values.get("folder") or ("root" if slug in CORE_PAGES else "notes"),
+        "ambiguous_meta": ambiguous_meta,
         "status_as_of": updated,
         "tldr": re.sub(r"^[-*+]\s+", "", next(text, ""))[:280],
         "body": body,
@@ -218,11 +490,19 @@ class MemoryDocumentPages:
     ) -> None:
         self._uploads = tuple(uploads)
         sections: list[tuple[list[str], list[str]]] = []
+        quarantined = False
         for line in markdown.replace("\r\n", "\n").split("\n"):
             if match := _MARKER_RE.match(line):
                 sections.append((match.group(1).split("|"), []))
+                quarantined = False
             elif sections:
-                sections[-1][1].append(line)
+                # Quarantine indented/lowercase malformed page markers so hidden private content
+                # cannot spill into the preceding page's body (e.g. `feed` -> `  <!-- PAGE: clinic ...`).
+                if _MALFORMED_PAGE_BOUNDARY_RE.match(line):
+                    quarantined = True
+                    continue
+                if not quarantined:
+                    sections[-1][1].append(line)
         pages = [_page(meta, lines) for meta, lines in sections]
         by_slug = {page["slug"]: page["page_id"] for page in pages}
         for page in pages:
@@ -307,42 +587,117 @@ class MemoryDocumentPages:
         return {"status": "absent", "claim_id": claim_id}
 
 
-def memory_for_turn(text: str, *, only_memory: bool = False) -> str:
-    """What the model sees of ``text``, a paged memory with any turn context after it.
+def memory_for_turn(
+    text: str,
+    *,
+    only_memory: bool = False,
+    page_sensitivity: Mapping[str, str] | None = None,
+    memory_end: int | None = None,
+    already_filtered: bool = False,
+) -> str:
+    """What the model sees of ``text``, a paged memory with optional turn context after it.
 
-    Long memories keep the core pages and list the topic pages by id. The last page is
-    listed only when it is known where the memory ends, so turn context is never hidden.
+    Private topic pages are withheld before the short-vs-long branch and surfaced only as
+    a neutral category label (zero custom title, zero body, zero summary) until opened
+    with ``read_wiki_page``. Never trusts embedded overview/excerpt strings inside untrusted
+    page content to stop filtering.
     """
-    from hushh_mcp.one_adk.core_files_tools import _AFTER_MEMORY
-    from hushh_mcp.services.pod_memory_document import EXCERPT_NOTE
-
-    if len(text) <= WHOLE_MEMORY_MAX_CHARS or EXCERPT_NOTE in text or _OVERVIEW_NOTE in text:
+    if already_filtered:
         return text
-    starts = [match.start() for match in re.finditer(r"(?m)^<!--[ \t]*PAGE:[^\n]*-->[ \t]*$", text)]
+    starts = [
+        match.start() for match in re.finditer(r"(?m)^<!--[ \t]*PAGE:[^\r\n]*-->[ \t]*\r?$", text)
+    ]
     if not starts:
+        if _MALFORMED_PAGE_BOUNDARY_RE.search(text):
+            return "Private memory withheld because the paged document markers are malformed."
         return text
-    tail = None if only_memory else _AFTER_MEMORY.search(text, starts[-1])
-    end = tail.start() if tail else len(text)
-    if end - starts[0] <= WHOLE_MEMORY_MAX_CHARS:
-        return text
-    kept, listed = [text[: starts[0]]], []
+
+    if memory_end is not None:
+        candidate_end = max(starts[0], min(memory_end, len(text)))
+        if _MARKER_LINE_RE.search(text[candidate_end:]):
+            end = len(text)
+            has_known_end = True
+        else:
+            end = candidate_end
+            has_known_end = True
+    elif only_memory:
+        end = len(text)
+        has_known_end = True
+    else:
+        after_match = _STRICT_AFTER_MEMORY.search(text, starts[-1])
+        if after_match is not None:
+            end = after_match.start()
+            has_known_end = True
+        else:
+            end = len(text)
+            has_known_end = False
+
+    # Never infer an end-of-memory boundary from untrusted text inside a private last page
+    # when no explicit trusted memory_end offset was supplied (fail closed).
+    if not only_memory and memory_end is None and has_known_end:
+        last_page_raw = text[starts[-1] : len(text)]
+        last_page = next(iter(MemoryDocumentPages(last_page_raw).pages), None)
+        if last_page is not None and page_is_private(last_page, page_sensitivity):
+            end = len(text)
+            has_known_end = False
+
+    is_long = (end - starts[0]) > WHOLE_MEMORY_MAX_CHARS
+
+    raw_preamble = text[: starts[0]]
+    preamble_unsafe = bool(raw_preamble.strip()) and (
+        bool(re.search(r"<!--\s*page\s*:", raw_preamble, re.I))
+        or any(is_sensitive_memory_line(line) for line in raw_preamble.splitlines())
+    )
+    kept: list[str] = ["" if preamble_unsafe else raw_preamble]
+    listed: list[str] = []
+    withheld_private = preamble_unsafe
+    core_redacted = preamble_unsafe
+
     for start, stop in zip(starts, [*starts[1:], end], strict=True):
         section = text[start:stop]
         page = next(iter(MemoryDocumentPages(section).pages), None)
-        ends_unknown = stop == end and tail is None and not only_memory
-        if page is None or page["slug"] in CORE_PAGES or ends_unknown:
+        if page is None:
             kept.append(section)
+            continue
+        if page["slug"] in CORE_PAGES:
+            cleaned, did_redact = _sanitize_core_section_for_turn(section, page["slug"])
+            core_redacted = core_redacted or did_redact
+            kept.append(cleaned)
+            continue
+        if page_is_private(page, page_sensitivity):
+            withheld_private = True
+            category = _private_category_label(page["folder"])
+            listed.append(f"- {category} (private, open when needed) page_id={page['page_id']}")
+            continue
+        ends_unknown = stop == end and not has_known_end and not only_memory
+        if not is_long or ends_unknown:
+            safe_section, did_trunc = _strip_malformed_boundary_tail(section)
+            if did_trunc:
+                withheld_private = True
+                core_redacted = True
+            kept.append(safe_section)
             continue
         about = ", ".join(filter(None, (page["folder"], page["status_as_of"])))
         listed.append(
             f"- {page['title']} ({about}) page_id={page['page_id']}: "
             f"{page['tldr'][:_LINE_SUMMARY_CHARS]}"
         )
-    if not listed:
+
+    if not listed and not core_redacted:
         return text
+    if not listed:
+        return "".join(kept) + text[end:]
+    private_notice = (
+        " Private pages are withheld by default; open one with read_wiki_page only when "
+        "relevant, and never send private page contents to outbound tools such as web search "
+        "without explicit owner permission."
+        if withheld_private or core_redacted
+        else ""
+    )
     overview = (
         f"{_OVERVIEW_NOTE} the owner's memory has more. Before saying something is not saved, "
-        "use search_wiki, or read_wiki_page with the page_id.\n" + "\n".join(listed)
+        f"use search_wiki, or read_wiki_page with the page_id.{private_notice}\n"
+        + "\n".join(listed)
     )
     return "".join(kept).rstrip() + f"\n\n{overview}\n\n" + text[end:]
 
@@ -382,6 +737,7 @@ def _without_forgotten(supplied: str, stored: str, forgotten: Callable[[str], bo
 async def _look_up(name: str, args: dict[str, Any], tool_context: ToolContext) -> dict[str, Any]:
     from hushh_mcp.services.pod_memory_document import (
         get_cached_deletion_fence,
+        load_memory_deletion_fence,
         read_memory_document,
     )
     from hushh_mcp.services.pod_memory_service import _resolve_log
@@ -401,20 +757,58 @@ async def _look_up(name: str, args: dict[str, Any], tool_context: ToolContext) -
             owner_user_id=owner,
             background=scheduled,
         )
-    except Exception as exc:  # noqa: BLE001 - the conversation continues without the lookup
+    except Exception as exc:  # noqa: BLE001 - verify current deletion fence before serving supplied text
         logger.warning("memory_pages.unavailable kind=%s", type(exc).__name__)
         if supplied:
-            return await execute_pod_wiki_tool(MemoryDocumentPages(supplied), name, args)
+            try:
+                fence = await load_memory_deletion_fence(
+                    await asyncio.to_thread(_resolve_log),
+                    hushh_id=hushh_id,
+                    owner_user_id=owner,
+                    force=True,
+                )
+            except Exception:  # noqa: BLE001 - fail closed when deletion fence cannot be verified
+                return _envelope("unavailable", code="memory_fence_unreadable")
+            if fence.unreadable:
+                return _envelope("unavailable", code="memory_fence_unreadable")
+            filtered_supplied = (
+                await asyncio.to_thread(
+                    lambda: "\n".join(
+                        line
+                        for line in supplied.split("\n")
+                        if line.lstrip().startswith(("#", "<!--")) or not fence.matches_text(line)
+                    )
+                )
+                if fence.entries
+                else supplied
+            )
+            return await execute_pod_wiki_tool(MemoryDocumentPages(filtered_supplied), name, args)
         return _envelope("unavailable", code="memory_unavailable")
     stored = document.markdown if document else None
     text = supplied or stored
     if not text:
         return _envelope("absent", code="memory_not_supplied")
-    # An empty copy proves nothing: the app also clears it when a save is refused.
-    if supplied and stored:
-        fence = get_cached_deletion_fence(owner_user_id=owner, hushh_id=hushh_id)
-        if fence is not None and not fence.unreadable:
+    fence = get_cached_deletion_fence(owner_user_id=owner, hushh_id=hushh_id)
+    if fence is not None and fence.unreadable:
+        return _envelope("unavailable", code="memory_fence_unreadable")
+    if supplied and stored is not None:
+        if fence is not None and fence.entries:
             text = await asyncio.to_thread(_without_forgotten, supplied, stored, fence.matches_text)
+    elif supplied and stored is None and fence is not None and fence.entries:
+        # When the sealed copy was cleared (e.g., 422 secret clear), still enforce any
+        # deletion fence entries recorded in earlier epochs before that clear.
+        prior_entries = tuple(entry for entry in fence.entries if entry.epoch < fence.epoch)
+        if prior_entries:
+            from dataclasses import replace
+
+            prior_fence = replace(fence, entries=prior_entries)
+            text = await asyncio.to_thread(
+                lambda: "\n".join(
+                    line
+                    for line in supplied.split("\n")
+                    if line.lstrip().startswith(("#", "<!--")) or not prior_fence.matches_text(line)
+                )
+            )
     if supplied and document and document.pending_facts:
         text = with_pending_facts(text, document.pending_facts)
     known = (document.uploads, document.first_saved) if document else ()

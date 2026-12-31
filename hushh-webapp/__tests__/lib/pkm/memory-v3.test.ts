@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MEMORY_V2_MAX_CHARS, emptyMemoryV2, onlyAddsTo, parseMemoryV2, readMemoryV2Page, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import {
-  MEMORY_INDEX_MAX_BYTES, fitMemoryIndex, memoryClaimId, mergeOlderNotes, olderMemoryClaimId, pageStatements, preferenceTopicFor, reconcileMemoryV3, memoryProvenance, uploadsCitedBy, type OlderNotePage,
+  MEMORY_INDEX_MAX_BYTES, MEMORY_SENSITIVITY_SCHEMA, MEMORY_SENSITIVITY_SLOT, filterMarkdownAgainstTombstones, fitMemoryIndex, memoryClaimId, mergeOlderNotes, olderMemoryClaimId, pageStatements, preferenceTopicFor, readMemorySensitivity, reconcileMemorySensitivity, reconcileMemoryV3, memoryProvenance, scrubRevisionsAgainstTombstones, uploadsCitedBy, type OlderNotePage,
 } from "@/lib/pkm/memory-v3";
 
 const now = new Date("2026-12-24T12:00:00Z");
@@ -42,6 +42,38 @@ describe("the index beside the pages", () => {
     const byOldApp = memoryWith("Speaks Hindi");
     const later = await reconcileMemoryV3({ previous: index, previousMarkdown: byOldApp, markdown: byOldApp, source: "chat", now });
     expect(later.tombstones).toContain(await memoryClaimId("Plays chess on Sundays"));
+  });
+
+  it("excludes feed page rotation from tombstones, scrubs revisions, blocks restore, and keeps sensitivity as a separate root slot", async () => {
+    const withFeed = spliceMemoryV2Page(
+      spliceMemoryV2Page(memoryWith("Plays Racing Sim 2", "Likes espresso"), "health-log", "# Health\n\n- Knee checkup", { folder: "health", owner: false, now }),
+      "feed", "# Feed\n\n## Interests\n- Plays Racing Sim 2\n- Space launches", { folder: "preferences", owner: false, now },
+    );
+    const rotatedFeed = spliceMemoryV2Page(withFeed, "feed", "# Feed\n\n## Interests\n- Plays Racing Sim 2", { folder: "preferences", owner: false, now });
+    const v1 = await reconcileMemoryV3({ previous: null, previousMarkdown: withFeed, markdown: rotatedFeed, source: "chat", now });
+    expect(v1.tombstones).not.toContain(await memoryClaimId("Space launches"));
+
+    const afterForget = rotatedFeed.replace("- Plays Racing Sim 2\n", "");
+    const v2 = await reconcileMemoryV3({ previous: v1, previousMarkdown: rotatedFeed, markdown: afterForget, source: "chat", now });
+    expect(v2.tombstones).toContain(await memoryClaimId("Plays Racing Sim 2"));
+
+    const revisions = [
+      { markdown: withFeed, saved_at: now.toISOString(), reason: "chat" },
+      { markdown: rotatedFeed.replace("Plays Racing Sim 2", "plays racing sim 2!"), saved_at: now.toISOString(), reason: "chat" },
+    ];
+    const scrubbed = await scrubRevisionsAgainstTombstones(revisions, v2.tombstones);
+    for (const rev of scrubbed) expect(rev.markdown.toLowerCase()).not.toContain("racing sim 2");
+
+    const restored = await filterMarkdownAgainstTombstones(withFeed, v2.tombstones);
+    expect(restored.markdown).not.toContain("Racing Sim 2");
+    expect(restored.markdown).toContain("Likes espresso");
+
+    const sensitivity = reconcileMemorySensitivity({ previous: null, markdown: afterForget });
+    expect(sensitivity.schema_version).toBe(MEMORY_SENSITIVITY_SCHEMA);
+    expect(sensitivity.pages["health-log"]).toBe("private");
+    // Simulate a 26.12.5 root-record spread save preserving the unknown sibling slot untouched.
+    const rootAfter26125Save = { ...{ [MEMORY_SENSITIVITY_SLOT]: sensitivity }, _memory_v2: { markdown: afterForget } };
+    expect(readMemorySensitivity(rootAfter26125Save[MEMORY_SENSITIVITY_SLOT])).toEqual(sensitivity);
   });
 });
 
