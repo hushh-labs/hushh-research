@@ -1,0 +1,710 @@
+"""One 26.12.19 window. Never restore traffic, jobs or data on failure."""
+
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+from types import SimpleNamespace
+import subprocess
+import sys
+import time
+
+import maintenance_target as cfg
+from maintenance_backup import (
+    backup,
+    restore_audit,
+    verify_backup,
+    verify_restore,
+    verify_unrestored,
+)
+from maintenance_drain import (
+    count_tables,
+    drain,
+    idle_database,
+    preflight_monitoring,
+    preflight_database,
+    snapshot_instances,
+)
+from maintenance_tasks import paused_queue, preflight_tasks, verify_overdue
+from maintenance_checks import (
+    configure_hosts,
+    check_watch,
+    poll_closed,
+    poll_open,
+    start_watch,
+    poll_vault_open,
+)
+
+REGION = "--region=us-central1"
+LOCATION = "--location=us-central1"
+SESSION = "/api/account/session-status"
+API = "consent-protocol"
+WEB_SERVICE = "hushh-webapp"
+
+
+def require(condition, reason):
+    if not condition:
+        raise SystemExit(f"Maintenance blocked: {reason}")
+
+
+def cloud(*args):
+    output = subprocess.check_output(
+        ["gcloud", *args, f"--project={cfg.current.project}", "--quiet", "--format=json"], timeout=90
+    )
+    return json.loads(output) if output.strip() else None
+
+
+def private_probe(revision, tag, sha):
+    status = cloud("run", "services", "describe", API, REGION)["status"]
+    rows = [r for r in status["traffic"] if r.get("tag") == tag]
+    require(
+        len(rows) == 1 and rows[0]["revisionName"] == revision, "candidate tag drift"
+    )
+    url = rows[0]["url"]
+    require(url == f"https://{tag}---{cfg.current.hashed}", "candidate address")
+    labels = cloud("run", "revisions", "describe", revision, REGION)["metadata"][
+        "labels"
+    ]
+    require(labels.get("deploy-sha") == sha, "candidate source")
+    subprocess.run(
+        [
+            "bash",
+            "scripts/ci/cloudrun-http-health.sh",
+            url,
+            SESSION,
+            "3",
+            "30",
+            "5",
+            "401",
+        ],
+        check=True,
+    )
+
+
+def inventory(plan, action="read"):
+    prior = plan.setdefault("prior", {})
+    for group, kind, ready in (
+        ("scheduler", "jobs", "ENABLED"),
+        ("tasks", "queues", "RUNNING"),
+    ):
+        rows = cloud(group, kind, "list", LOCATION)
+        require(
+            {r["name"].split("/")[-1] for r in rows} == set(plan[kind]),
+            "inventory drift",
+        )
+        for row in rows:
+            name = row["name"].split("/")[-1]
+            state = row["state"]
+            require(state in ("PAUSED", ready), "producer state")
+            key = kind + "/" + name
+            if action == "read":
+                prior[key] = state
+                continue
+            before = prior[key]
+            if action == "pause":
+                require(state == before, "producer drift")
+                if state == ready:
+                    cloud(group, kind, "pause", name, LOCATION)
+            elif action in ("restore", "resume"):
+                if before == ready and state == "PAUSED":
+                    if action == "resume" and name == cfg.current.cleanup:
+                        raise SystemExit("Cleanup activation incomplete")
+                    if kind == "queues":
+                        paused_queue(plan, name, resuming=True)
+                    cloud(group, kind, "resume", name, LOCATION)
+                elif before == "PAUSED":
+                    require(state == "PAUSED", "unexpected activation")
+            elif action == "restored":
+                require(state == before, "producer state not restored")
+            else:
+                require(state == "PAUSED", "unpaused producer")
+                if kind == "queues" and action == "paused":
+                    paused_queue(plan, name)
+
+
+def retarget_drive(plan):
+    import maintenance_revisions as revisions
+
+    path = Path("deploy/drive/work_drain_scheduler_snapshot_prod.py")
+    spec = importlib.util.spec_from_file_location("drive_jobs", path)
+    jobs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(jobs)
+    service = "consent-protocol-drive-worker"
+    worker = revisions.service(service)
+    origin = worker["status"]["url"]
+    active, _ = revisions.routes(worker)
+    revision = revisions.revision(service, active)
+    require(
+        jobs.WORKER_ORIGIN.fullmatch(origin)
+        and revision["metadata"]["labels"].get("deploy-sha") == plan["sha"],
+        "private Drive worker not qualified for this release",
+    )
+    review(plan, "drive", active)
+    require(revisions.routes(revisions.service(service))[0] == active, "worker drift")
+    for name in sorted(cfg.current.drive):
+        body = json.dumps({"stage": jobs.JOB_STAGES[name]}, separators=(",", ":"))
+        target = origin + jobs.DRAIN_PATH
+        schedule = jobs.CANONICAL_JOB_SCHEDULES[name]
+        cloud(
+            "scheduler",
+            "jobs",
+            "update",
+            "http",
+            name,
+            LOCATION,
+            "--uri=" + target,
+            "--http-method=POST",
+            "--message-body=" + body,
+            "--update-headers=Content-Type=application/json",
+            "--oidc-service-account-email=" + jobs.SCHEDULER_ACCOUNT,
+            "--oidc-token-audience=" + jobs.PUBLIC_ORIGIN,
+            "--schedule=" + schedule,
+            "--attempt-deadline=240s",
+            "--time-zone=Etc/UTC",
+            "--max-retry-attempts=3",
+            "--min-backoff=10s",
+            "--max-backoff=120s",
+            "--max-doublings=3",
+        )
+        row = cloud("scheduler", "jobs", "describe", name, LOCATION)
+        checked = jobs._normalize(row, name=name, worker_origin=origin)
+        require(
+            checked["state"] == "PAUSED"
+            and checked["schedule"] == schedule
+            and checked["uri"] == target
+            and checked["body"] == body,
+            "Drive job drift",
+        )
+
+
+def valid(plan, phase):
+    require(
+        os.environ["GITHUB_RUN_ATTEMPT"] == "1"
+        and plan["sha"] == os.environ["APPLICATION_SHA"],
+        "source or attempt",
+    )
+    source, head = plan["main"], os.environ["GITHUB_SHA"]
+    if source != head:
+        require(
+            phase in ("abort", "refence", "restored", "open", "resume")
+            and all(
+                isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
+                for sha in (source, head)
+            ),
+            "source or attempt",
+        )
+        try:
+            result = subprocess.run(
+                ["git", "merge-base", "--is-ancestor", source, head], timeout=30
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise SystemExit("Maintenance blocked: cannot verify source ancestry") from exc
+        require(result.returncode == 0, "source ancestry")
+    if phase in ("close", "replay"):
+        require(time.time() < plan["expires"], "expired window")
+
+
+def prefix(bucket):
+    require(re.fullmatch(r"[a-z0-9][a-z0-9-]{2,62}", bucket), "lock bucket")
+    return f"gs://{bucket}/maintenance/26.12.19/"
+
+
+def unlocked(bucket):
+    root = prefix(bucket)
+    rows = subprocess.check_output(
+        ["gcloud", "storage", "ls", root], text=True, timeout=30
+    ).splitlines()
+    require(
+        root + "initialized" in rows and root + "replaying" not in rows,
+        "replay lock or missing inventory",
+    )
+
+
+def read(bucket, key):
+    return subprocess.check_output(
+        ["gcloud", "storage", "cat", prefix(bucket) + key], timeout=30
+    )
+
+
+def record(plan, phase):
+    key = phase if phase == "replaying" else plan["run"] + "/" + phase
+    receipt = json.dumps(plan, sort_keys=True).encode()
+    subprocess.run(
+        [
+            "gcloud",
+            "storage",
+            "cp",
+            "-",
+            prefix(plan["bucket"]) + key,
+            "--if-generation-match=0",
+            "--quiet",
+        ],
+        input=receipt,
+        check=True,
+        timeout=60,
+    )
+    require(read(plan["bucket"], key) == receipt, "receipt readback")
+
+
+def review(plan, phase, *revisions):
+    run = os.environ["GITHUB_RUN_ID"]
+    key = f"gs://{plan['bucket']}/approvals/26.12.19/{run}/{phase}"
+    digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+    expected = " ".join((phase, run, digest, *revisions))
+    print("Waiting for reviewed evidence:", expected, flush=True)
+    deadline = time.monotonic() + (3600 if phase == "open" else 600)
+    while time.monotonic() < deadline:
+        try:
+            result = subprocess.run(
+                ["gcloud", "storage", "cat", key],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except subprocess.TimeoutExpired:
+            time.sleep(10)
+            continue
+        if result.returncode == 0:
+            require(result.stdout.strip() == expected, "approval mismatch")
+            return
+        time.sleep(10)
+    raise SystemExit("Missing operator evidence")
+
+
+def candidate_images(plan):
+    import maintenance_revisions as revisions
+
+    revisions.verify_candidates(plan)
+    return {
+        name: revisions.pinned_spec(revisions.revision(name, plan["candidate_" + key]))[
+            "containers"
+        ][0]["image"]
+        for name, key in revisions.SERVICES.items()
+    }
+
+
+def reclose(plan):
+    import maintenance_revisions as revisions
+
+    revisions.switch(plan, "closed")
+    revisions.verify(plan, "closed", probe=False)
+    poll_closed(plan)
+
+
+def reopen_old(plan, watch):
+    import maintenance_revisions as revisions
+
+    try:
+        revisions.switch(plan, "abort")
+        revisions.verify(plan, "abort")
+        poll_vault_open()
+        check_watch(watch, finish=True)
+    except (Exception, SystemExit):
+        reclose(plan)
+        raise
+    inventory(plan, "restore")
+    inventory(plan, "restored")
+    verify_overdue(plan)
+
+
+def candidate_receipt(lock):
+    plan = json.loads(read(lock["bucket"], lock["run"] + "/candidate"))
+    for key in (
+        "run",
+        "bucket",
+        "project",
+        "main",
+        "sha",
+        "api",
+        "web",
+        "closed_backup",
+        "notices",
+        "prior",
+        "settings",
+        "tags",
+        "table_counts",
+        "queue_counts",
+        "locked_at",
+        "warm",
+        "jobs",
+        "queues",
+    ):
+        require(
+            key in lock and plan.get(key) == lock[key],
+            "candidate missing evidence or does not match replay",
+        )
+    require(
+        candidate_images(plan) == plan["images"]
+        and lock.get("rehearsal_images", plan["images"]) == plan["images"],
+        "candidate digest mismatch",
+    )
+    return plan
+
+
+def main(phase):
+    import maintenance_revisions as revisions
+
+    cfg.check_runner(phase)
+    env = os.environ
+    bucket = env["MAINTENANCE_BUCKET"]
+    watch = Path(env["RUNNER_TEMP"]) / "maintenance-vault"
+    run = env["GITHUB_RUN_ID"]
+    if phase in ("abort", "resume", "restored", "open", "refence"):
+        run = env["MAINTENANCE_RUN"]
+    require(re.fullmatch("[0-9]+", run), "source run")
+    if phase == "close":
+        unlocked(bucket)
+        window = json.loads(env["WINDOW"])
+        plan = {
+            k: window[k]
+            for k in (
+                "main",
+                "sha",
+                "expires",
+                "drain_seconds",
+                "api",
+                "web",
+                "jobs",
+                "queues",
+                "image",
+                "notice_account",
+                "settings",
+            )
+        }
+        plan.update(
+            run=run,
+            bucket=bucket,
+            project=cfg.current.project,
+            stage=window.get("stage"),
+            previous_drive_active=env["PREVIOUS_ACTIVE"],
+            fence=env["FENCE"],
+        )
+        valid(plan, phase)
+        require(
+            json.loads(Path("config/release-version.json").read_text())["version"]
+            == "26.12.19",
+            "release version",
+        )
+        require(
+            type(plan["drain_seconds"]) is int and 60 < plan["drain_seconds"] <= 7200,
+            "invalid drain cap",
+        )
+        require(len(set(plan["queues"])) == len(plan["queues"]), "duplicate queue")
+        require(
+            all(
+                re.fullmatch("[a-zA-Z0-9_-]+", name) and not name.startswith("-")
+                for name in plan["jobs"] + plan["queues"]
+            ),
+            "invalid producer name",
+        )
+        require(
+            all(
+                re.fullmatch("[a-z0-9][a-z0-9-]+", plan[k])
+                for k in ("api", "web")
+            ) and ((not cfg.current.require_stage and plan["stage"] is None)
+                   or re.fullmatch("[a-z0-9][a-z0-9-]+", plan["stage"] or "")),
+            "invalid revision",
+        )
+        require(
+            plan["previous_drive_active"] in ("true", "false")
+            and env["ACTIVE"] == "false"
+            and env["STAGED"] == "false"
+            and plan["fence"] in ("true", "false"),
+            "Drive or fence drift",
+        )
+        require(
+            len(set(plan["jobs"])) == len(plan["jobs"]) == (len(cfg.current.jobs) or 6)
+            and cfg.current.drive | {cfg.current.cleanup} | cfg.current.jobs <= set(plan["jobs"])
+            and plan["queues"] and (not cfg.current.queues or set(plan["queues"]) == cfg.current.queues)
+            and plan["api"] == env["PRIOR_API"]
+            and plan["web"] == env["PRIOR_WEB"],
+            "baseline",
+        )
+        if cfg.current is cfg.UAT and env.get("STOP_AFTER") == "opened":
+            images = window["candidate_images"]
+            for name in revisions.SERVICES:
+                require(
+                    images[name].startswith(f"{cfg.current.app_registry}/{name}@")
+                    and cfg.current.image(images[name]) and images[name] != plan["image"],
+                    "UAT candidate digest",
+                )
+            plan["rehearsal_images"] = {name: images[name] for name in revisions.SERVICES}
+        inventory(plan)
+        originals = revisions.prepare(plan)
+        configure_hosts(revisions.probe_tags(plan))
+        with maintenance_database() as pg:
+            preflight_database(pg, revisions.application(API, plan["api"]))
+        preflight_monitoring()
+        preflight_tasks(plan)
+        restore_audit()
+        review(plan, "prepare", plan["api"], plan["web"])
+        plan["warm"] = backup(plan, "warm")
+        record(plan, "prepared")
+        revisions.reset_templates(plan, originals)
+        inventory(plan, "pause")
+        review(plan, "drained", plan["api"], plan["web"])
+        inventory(plan, "states")
+        revisions.abortable(plan)
+        unlocked(bucket)
+        start_watch(watch)
+        snapshot_instances(plan)
+        valid(plan, "close")
+        revisions.switch(plan, "closed")
+        revisions.verify(plan, "closed")
+        poll_closed(plan)
+        (watch / "closed").touch()
+        check_watch(watch)
+        revisions.verify(plan, "closed")
+        plan["closed_at"] = time.time()
+        record(plan, "closed")
+        return
+
+    source = {
+        "abort": "prepared",
+        "replay": "closed",
+    }.get(phase)
+    plan = json.loads(read(bucket, run + "/" + source if source else "replaying"))
+    require(plan["run"] == run and plan["bucket"] == bucket
+            and plan["project"] == cfg.current.project, "receipt mismatch")
+    configure_hosts(revisions.probe_tags(plan))
+    valid(plan, phase)
+    if phase == "abort":
+        unlocked(bucket)
+        review(plan, "abort", plan["api"], plan["web"])
+        unlocked(bucket)
+        revisions.abortable(plan)
+        start_watch(watch)
+        reopen_old(plan, watch)
+        record(plan, "aborted")
+    elif phase == "refence":
+        review(plan, "refence", plan["notices"][API], plan["notices"][WEB_SERVICE])
+        reclose(plan)
+        record(plan, "refenced-" + env["GITHUB_RUN_ID"])
+    elif phase == "restored":
+        operation = env["RESTORE_OPERATION"]
+        verify_restore(plan, operation)
+        revisions.verify(plan, "closed", probe=False)
+        start_watch(watch)
+        (watch / "closed").touch()
+        inventory(plan, "paused")
+        drain(plan)
+        require(
+            count_tables() == plan["table_counts"],
+            "restored table inventory or row counts differ",
+        )
+        review(
+            plan,
+            "restored",
+            operation,
+            plan["closed_backup"]["id"],
+            plan["api"],
+            plan["web"],
+        )
+        verify_restore(plan, operation)
+        revisions.verify(plan, "closed", probe=False)
+        inventory(plan, "paused")
+        idle_database(plan["drain_seconds"])
+        require(count_tables() == plan["table_counts"], "restored database changed")
+        check_watch(watch)
+        (watch / "switching").unlink()
+        (watch / "opening").touch()
+        check_watch(watch)
+        reopen_old(plan, watch)
+        record({**plan, "restore_operation": operation}, "restored")
+    elif phase == "replay":
+        inventory(plan, "states")
+        revisions.verify(plan, "closed")
+        review(plan, "fenced", plan["api"], plan["web"])
+        revisions.verify(plan, "closed")
+        check_watch(watch)
+        drain(plan)
+        inventory(plan, "paused")
+        plan["table_counts"] = count_tables()
+        check_watch(watch)
+        valid(plan, "replay")
+        plan["closed_backup"] = backup(plan, "closed")
+        verify_backup(plan, plan["closed_backup"])
+        revisions.verify(plan, "closed")
+        inventory(plan, "paused")
+        check_watch(watch)
+        idle_database(plan["drain_seconds"])
+        require(
+            count_tables() == plan["table_counts"],
+            "database changed across closed backup",
+        )
+        check_watch(watch)
+        valid(plan, "replay")
+        plan["locked_at"] = time.time()
+        record(plan, "replaying")
+    elif phase == "stage":
+        require(cfg.current is cfg.UAT and plan.get("rehearsal_images"), "UAT rehearsal only")
+        check_watch(watch)
+        inventory(plan, "paused")
+        verify_unrestored(plan)
+        started = time.monotonic()
+        try:
+            revisions.stage_rehearsal(plan)
+        finally:
+            print(f"UAT candidate creation took {time.monotonic() - started:.1f} seconds")
+        check_watch(watch)
+    elif phase == "boundary":
+        check_watch(watch)
+        service = revisions.service(API)
+        _, tags = revisions.routes(service)
+        candidate = tags["account-deletion-" + run]
+        require(
+            candidate == service["status"]["latestCreatedRevisionName"]
+            and revisions.revision(API, candidate)["metadata"]["labels"]["deploy-sha"]
+            == plan["sha"],
+            "candidate drift",
+        )
+        revisions.verify({**plan, "candidate_api": candidate}, "closed")
+    elif phase in ("promote", "open"):
+        if phase == "promote":
+            plan.update(
+                candidate_api=env["CANDIDATE_API"], candidate_web=env["CANDIDATE_WEB"]
+            )
+            revisions.verify(plan, "closed")
+            plan["images"] = candidate_images(plan)
+            require(
+                plan.get("rehearsal_images", plan["images"]) == plan["images"],
+                "unreviewed candidate image",
+            )
+            record(plan, "candidate")
+        else:
+            plan = candidate_receipt(plan)
+            verify_unrestored(plan)
+            start_watch(watch)
+            (watch / "closed").touch()
+            inventory(plan, "paused")
+            revisions.ensure_probe(plan)
+            poll_closed(plan)
+        private_probe(plan["candidate_api"], "account-deletion-" + run, plan["sha"])
+        review(plan, "open", plan["candidate_api"], plan["candidate_web"])
+        inventory(plan, "paused")
+        revisions.verify(plan, "closed")
+        verify_unrestored(plan)
+        require(candidate_images(plan) == plan["images"], "candidate digest changed")
+        private_probe(plan["candidate_api"], "account-deletion-" + run, plan["sha"])
+        check_watch(watch)
+        (watch / "switching").unlink()
+        (watch / "opening").touch()
+        check_watch(watch)
+        try:
+            revisions.switch(plan, "open")
+            revisions.verify(plan, "open")
+            poll_open(plan)
+            check_watch(watch, finish=True)
+        except (Exception, SystemExit):
+            reclose(plan)
+            raise
+        if phase == "open":
+            record(plan, "open-" + env["GITHUB_RUN_ID"])
+    elif phase == "reclose":
+        reclose(plan)
+    elif phase in ("opened", "published"):
+        plan = candidate_receipt(plan)
+        revisions.verify(plan, "open")
+        inventory(plan, "states")
+        if phase == "published":
+            record(plan, "open")
+    elif phase == "resume":
+        plan = candidate_receipt(plan)
+        verify_unrestored(plan)
+        revisions.verify(plan, "open")
+        review(plan, "resume", plan["candidate_api"], plan["candidate_web"])
+        revisions.verify(plan, "open")
+        poll_open(plan)
+        key = run + "/resuming"
+        receipts = subprocess.check_output(
+            ["gcloud", "storage", "ls", prefix(bucket) + run + "/"],
+            text=True,
+            timeout=30,
+        ).splitlines()
+        if prefix(bucket) + key in receipts:
+            started = json.loads(read(bucket, key))
+            pending = started.pop("_pending_delivery", {})
+            require(started == plan, "resume receipt mismatch")
+            plan["_pending_delivery"] = pending
+        else:
+            inventory(plan, "states")
+            for name in plan["queues"]:
+                if plan["prior"]["queues/" + name] == "RUNNING":
+                    paused_queue(plan, name, resuming=True)
+            if cfg.current.drive:
+                retarget_drive(plan)
+            if plan["prior"]["jobs/" + cfg.current.cleanup] == "ENABLED":
+                subprocess.run(
+                    [
+                        env["PROTOCOL_PYTHON"],
+                        "deploy/account-deletion/activate_release.py",
+                        "--project",
+                        cfg.current.project,
+                        "--region",
+                        "us-central1",
+                        "--backend-service",
+                        API,
+                        "--backend-url",
+                        "https://" + cfg.current.api,
+                        "--oidc-audience",
+                        "https://" + cfg.current.api,
+                        "--scheduler-job",
+                        cfg.current.cleanup,
+                        "--scheduler-service-account",
+                        env["ACCOUNT_DELETION_SCHEDULER_SERVICE_ACCOUNT_ID"],
+                        "--expected-sha",
+                        plan["sha"],
+                        "--expected-run-id",
+                        run,
+                        "--cloudsql-instance",
+                        cfg.current.connection,
+                        "--db-name",
+                        cfg.current.database,
+                        "--db-port",
+                        cfg.current.port,
+                        "--fence-required",
+                        plan["fence"],
+                        "--evidence-prefix",
+                        str(watch.parent / "maintenance-account-deletion"),
+                    ],
+                    check=True,
+                )
+                require(
+                    json.loads(
+                        (watch.parent / "maintenance-account-deletion-activation.json").read_text()
+                    )["status"]
+                    == "activated",
+                    "cleanup pending",
+                )
+            record(plan, "resuming")
+        inventory(plan, "resume")
+        inventory(plan, "restored")
+        verify_overdue(plan)
+        record(plan, "resumed")
+    else:
+        raise SystemExit("Unknown phase")
+
+
+def maintenance_database():
+    database = runpy.run_path("deploy/account-deletion/activate_release.py")["database"]
+    target = SimpleNamespace(
+        project=cfg.current.project,
+        db_name=cfg.current.database,
+        db_port=int(cfg.current.port),
+        cloudsql_instance=f"{cfg.current.project}:us-central1:{cfg.restore_instance}",
+    )
+    return database(target)
+
+
+if __name__ == "__main__":
+    phase = cfg.configure(sys.argv[1:])
+    if phase == "restored":
+        cfg.check_runner(phase)
+        with maintenance_database() as pg:
+            os.environ.update(pg)
+            main("restored")
+    else:
+        main(phase)
