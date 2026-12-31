@@ -205,6 +205,10 @@ def observe(args):
             ]
         )
     )
+    if getattr(args, "resume_paused_scheduler", False):
+        service, revisions = retirement_owner().without_maintenance_notice(
+            args, service, revisions
+        )
     candidate = serving_candidate(
         service,
         revisions,
@@ -251,6 +255,17 @@ def verify_boundary(pg, expected):
     )
 
 
+def expected_fences(args, pg):
+    if not args.fence_required:
+        return 0
+    if not getattr(args, "activation_retry", False):
+        return 2
+    count = sql_value(pg, FENCE_COUNT_SQL)
+    if count not in {"0", "2"}:
+        raise RuntimeError("unexpected_release_fence_count")
+    return int(count)
+
+
 def qualify_database(args, retain):
     # Installed authority is qualified before Scheduler or revision mutations.
     with database(args) as pg:
@@ -260,7 +275,7 @@ def qualify_database(args, retain):
             retain("restoration-qualification.json", json.dumps(restoration, indent=2))
         retain(
             "boundary-preactivation.log",
-            verify_boundary(pg, 2 if args.fence_required else 0),
+            verify_boundary(pg, expected_fences(args, pg)),
         )
 
 
@@ -275,10 +290,12 @@ def configure_scheduler(args, retain):
         "SCHEDULER_SERVICE_ACCOUNT_NAME": args.scheduler_service_account,
         "BATCH_LIMIT": "10",
     }
-    setup = run(
-        ["bash", str(ROOT / "deploy/account-deletion/setup_cleanup_scheduler.sh")],
-        env=env,
-    )
+    command = ["bash", str(ROOT / "deploy/account-deletion/setup_cleanup_scheduler.sh")]
+    if getattr(args, "resume_paused_scheduler", False):
+        command.append("--resume-paused-scheduler")
+        if getattr(args, "activation_retry", False):
+            command.append("--activation-retry")
+    setup = run(command, env=env)
     retain("scheduler-setup.log", setup)
     triggered = datetime.now(timezone.utc).replace(microsecond=0)
     scheduler = [f"--project={args.project}", f"--location={args.region}"]
@@ -414,7 +431,8 @@ def reopen_deletion(args, evidence, retain):
         restoration = qualify_restoration_database(args, pg)
         if restoration is not None:
             evidence["production_restoration"] = restoration
-        verify_boundary(pg, 2 if args.fence_required else 0)
+        fences = expected_fences(args, pg)
+        verify_boundary(pg, fences)
         health = sql_value(
             pg,
             """SELECT json_build_object(
@@ -429,7 +447,7 @@ def reopen_deletion(args, evidence, retain):
         evidence["cleanup_health"] = json.loads(health)
         # Traffic can change while Scheduler and retirement are being qualified.
         observe(args)
-        if args.fence_required:
+        if fences:
             evidence["fence_removal"] = "requested_outcome_unconfirmed"
             removal = run(
                 [
