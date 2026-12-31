@@ -8,11 +8,15 @@ import importlib.util
 from io import StringIO
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 SOURCE = Path(__file__).with_name("verify-current-production.py")
 SPEC = importlib.util.spec_from_file_location("verify_current_production", SOURCE)
 assert SPEC and SPEC.loader
