@@ -38,12 +38,40 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { getPythonApiUrl } from "@/app/api/_utils/backend";
 import { isMailConfigured, sendMail } from "@/lib/mail/mail-client";
+import {
+  ONE_PRODUCTION_ORIGIN,
+  oneInvitationOrigin,
+} from "@/lib/one/app-origin";
+import {
+  resolveRuntimeFrontendUrl,
+  resolveServerAppFrontendOrigin,
+} from "@/lib/runtime/settings";
 
 export const dynamic = "force-dynamic";
 
 const RECIPIENT_TIMEOUT_MS = 10_000;
 const MAX_GRANT_IDS = 20;
 const MAX_NOTE_LENGTH = 300;
+const SHARED_LOCATION_PATH = "/one/location?section=shared";
+
+const TRUSTED_ONE_ORIGINS = new Set<string>([
+  ONE_PRODUCTION_ORIGIN,
+  "https://one.hushh.si",
+  "https://one.hussh.ai",
+  "https://one.hushh.ai",
+  "https://stage.one.hussh.si",
+  "https://stage.one.hushh.si",
+  "https://stage.one.hussh.ai",
+  "https://stage.one.hushh.ai",
+  "https://uat.one.hussh.si",
+  "https://uat.one.hushh.si",
+  "https://uat.one.hussh.ai",
+  "https://uat.one.hushh.ai",
+  "https://dev.one.hussh.si",
+  "https://dev.one.hushh.si",
+  "https://dev.one.hussh.ai",
+  "https://dev.one.hushh.ai",
+]);
 
 type Recipient = {
   grantId: string;
@@ -82,6 +110,61 @@ function mapsUrl(latitude: number, longitude: number): string {
 
 function firstName(value: string): string {
   return value.trim().split(/\s+/)[0] ?? "";
+}
+
+function normalizeTrustedOneOrigin(raw: string | null | undefined): string {
+  const first = String(raw ?? "").split(",")[0]?.trim().replace(/\/+$/, "") ?? "";
+  if (!first || first.startsWith("/")) return "";
+  const candidate = first.includes("://") ? first : `https://${first}`;
+  try {
+    const parsed = new URL(candidate);
+    if (
+      parsed.protocol !== "https:" ||
+      !parsed.hostname ||
+      parsed.port !== "" ||
+      parsed.username !== "" ||
+      parsed.password !== ""
+    ) {
+      return "";
+    }
+    const normalized = `https://${parsed.hostname.toLowerCase()}`;
+    if (!TRUSTED_ONE_ORIGINS.has(normalized)) {
+      return "";
+    }
+    return oneInvitationOrigin(normalized) ?? normalized;
+  } catch {
+    return "";
+  }
+}
+
+function resolveConfiguredLaneOrigin(): string {
+  return (
+    normalizeTrustedOneOrigin(resolveServerAppFrontendOrigin()) ||
+    normalizeTrustedOneOrigin(resolveRuntimeFrontendUrl())
+  );
+}
+
+/**
+ * Build the fixed Save my Soul shared-location URL strictly on a trusted,
+ * lane-specific HTTPS One origin.
+ *
+ * - Never infers origin authority from request headers (`X-Forwarded-Host`,
+ *   `Host`, or `request.url`).
+ * - When a lane origin (`APP_FRONTEND_ORIGIN` / `NEXT_PUBLIC_APP_URL`) is
+ *   configured, pins the link strictly to that lane's trusted origin,
+ *   rejecting cross-lane, untrusted, or path-injected backend values.
+ * - Canonicalizes Production aliases onto `https://one.hussh.si` via
+ *   `oneInvitationOrigin`, while preserving configured Dev/UAT/Stage origins.
+ * - Falls back to canonical `https://one.hussh.si` when unconfigured so an
+ *   emergency email never emits a relative or malformed `http:///` link.
+ */
+export function resolveOpenInOneUrl(rawUrl?: string | null): string {
+  const configuredOrigin = resolveConfiguredLaneOrigin();
+  const origin =
+    configuredOrigin ||
+    normalizeTrustedOneOrigin(rawUrl) ||
+    ONE_PRODUCTION_ORIGIN;
+  return `${origin}${SHARED_LOCATION_PATH}`;
 }
 
 /**
@@ -176,6 +259,7 @@ export function renderSosEmail(input: {
       : `${greeting}${owner} triggered a Save my Soul alert and shared their live location with you.`
     : `${greeting}${owner} triggered a Save my Soul alert without a location fix.`;
 
+  const openInOneUrl = resolveOpenInOneUrl(input.openInOneUrl);
   const text = [
     textOpening,
     note ? `\n  "${note}"\n` : "",
@@ -184,8 +268,8 @@ export function renderSosEmail(input: {
     "",
     expiry,
     hasCoordinates
-      ? `Open in One for their live position: ${input.openInOneUrl}`
-      : `Open alert in One: ${input.openInOneUrl}`,
+      ? `Open in One for their live position: ${openInOneUrl}`
+      : `Open alert in One: ${openInOneUrl}`,
     "",
     emergency,
   ]
@@ -196,13 +280,11 @@ export function renderSosEmail(input: {
     "-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif";
   const monoStack =
     "'SF Mono',ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace";
-  let privacyUrl = "https://one.hussh.ai/privacy";
+  let privacyUrl = `${ONE_PRODUCTION_ORIGIN}/privacy`;
   try {
-    if (input.openInOneUrl) {
-      privacyUrl = `${new URL(input.openInOneUrl).origin}/privacy`;
-    }
+    privacyUrl = `${new URL(openInOneUrl).origin}/privacy`;
   } catch {
-    privacyUrl = "https://one.hussh.ai/privacy";
+    privacyUrl = `${ONE_PRODUCTION_ORIGIN}/privacy`;
   }
 
   const wrapStyle =
@@ -344,7 +426,7 @@ export function renderSosEmail(input: {
           </tr>${mapRowHtml}
           <tr>
             <td align="left" class="one-gutter" style="padding:0 40px 22px 40px;font-family:${fontStack};font-size:15px;line-height:22px;${wrapStyle}">
-              <a href="${escapeHtml(input.openInOneUrl)}" class="one-link" style="color:#0070e2;font-weight:600;text-decoration:none;">${hasCoordinates ? "See their live position in One" : "Open alert in One"} &rarr;</a>
+              <a href="${escapeHtml(openInOneUrl)}" class="one-link" style="color:#0070e2;font-weight:600;text-decoration:none;">${hasCoordinates ? "See their live position in One" : "Open alert in One"} &rarr;</a>
             </td>
           </tr>
           <tr>
@@ -480,6 +562,7 @@ export async function POST(request: NextRequest) {
     return noStore({ ...EMPTY, configured: true, withoutEmail });
   }
 
+  const openInOneUrl = resolveOpenInOneUrl(resolved.openInOneUrl);
   const results = await Promise.all(
     recipients.map(async (recipient) => {
       const { subject, text, html } = renderSosEmail({
@@ -490,7 +573,7 @@ export async function POST(request: NextRequest) {
         longitude,
         accuracyM,
         capturedAt,
-        openInOneUrl: String(resolved.openInOneUrl ?? ""),
+        openInOneUrl,
         emergencyNumber: emergencyNumber || null,
         expiresAtLabel: recipient.expiresAt
           ? new Date(recipient.expiresAt).toUTCString()

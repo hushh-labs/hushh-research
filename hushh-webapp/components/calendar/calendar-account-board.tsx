@@ -788,7 +788,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         onSelect={setScope}
         manage={{ onAddAccount, onDisconnect: onDisconnectAccount, onReconnect: onReconnectAccount, busy: busy || !connectionLive || actionBusy }} />
       <NativeCalendarReactOnly>
-        <TopBarRouteExtension width="agent">
+        <TopBarRouteExtension width="agent" className="pb-0">
           <div data-top-chrome-collapse-consumer="">
             <TopShellTabs disabled={busy || actionBusy} tabSet={{ id: "calendar", label: "Calendar sections", queryParam: null, activeValue: tab,
               tabs: BOARD_TABS }} onValueChange={selectTab} />

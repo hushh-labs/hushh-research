@@ -86,7 +86,7 @@ export function RiaPrimaryWorkspaceShell({
   const body = (
     <RiaPrimaryWorkspaceContext.Provider value>
       <AppPageShell as="main" ref={frame} fitContent width="agent" headerContentSpacing="compact" data-one-type-scale="16-14-12">
-        <AppPageHeaderRegion className="space-y-[var(--page-header-section-gap)]">
+        <AppPageHeaderRegion data-top-extension-tight="true" className="space-y-[var(--page-header-section-gap)]">
           <PageHeader
             title="Advisor"
             accent="ria"
@@ -94,7 +94,7 @@ export function RiaPrimaryWorkspaceShell({
             actionsInlineMobile
             className={RIA_AGENT_HEADER_CLASSNAME}
           />
-          <TopBarRouteExtension width="agent">
+          <TopBarRouteExtension width="agent" className="pb-0">
             <div data-top-chrome-collapse-consumer="">
               <RiaRouteSelector selectionRef={selection} />
             </div>
@@ -224,7 +224,10 @@ export function RiaPageShell({
       nativeTest={nativeTest}
       data-one-type-scale="16-14-12"
     >
-      <AppPageHeaderRegion className={cn(titleRole === "agent" ? "space-y-[var(--page-header-section-gap)]" : "pt-2 sm:pt-3", headerClassName)}>
+      <AppPageHeaderRegion
+        data-top-extension-tight={showRouteSelector ? "true" : undefined}
+        className={cn(titleRole === "agent" ? "space-y-[var(--page-header-section-gap)]" : "pt-2 sm:pt-3", headerClassName)}
+      >
         <PageHeader
           eyebrow={eyebrow}
           title={title}
@@ -241,7 +244,7 @@ export function RiaPageShell({
           }
         />
         {showRouteSelector ? (
-          <TopBarRouteExtension width="agent">
+          <TopBarRouteExtension width="agent" className="pb-0">
             <div data-top-chrome-collapse-consumer="">
               <RiaRouteSelector />
             </div>

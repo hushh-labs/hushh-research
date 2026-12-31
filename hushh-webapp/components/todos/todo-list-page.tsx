@@ -920,6 +920,7 @@ function OwnerTodoListPage({
       data-profile-type-scale="page"
       data-todo-list-page="true"
       width="agent"
+      headerContentSpacing="compact"
       fitContent
       className="bg-transparent"
       nativeTest={{

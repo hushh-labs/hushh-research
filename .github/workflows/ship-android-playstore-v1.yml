@@ -43,12 +43,12 @@ name: Ship Android to Google Play Store
         default: false
         type: boolean
       changes_not_sent_for_review:
-        description: "Commit Play edit without auto-sending for review (for internal staging while Play Console policy declarations are pending)"
+        description: "Commit the Play edit without sending it for review (required for production drafts)"
         required: false
         default: false
         type: boolean
       release_status:
-        description: "Google Play release status (completed by default; draft is allowed on non-production tracks to stage a bundle and unlock Play Console policy declarations)"
+        description: "Google Play release status (production drafts require backend_target=production and changes_not_sent_for_review=true)"
         required: false
         default: completed
         type: choice
@@ -136,6 +136,7 @@ jobs:
         shell: bash
         env:
           DRY_RUN: ${{ inputs.dry_run }}
+          CHANGES_NOT_SENT: ${{ inputs.changes_not_sent_for_review }}
         run: |
           set -euo pipefail
           case "$BACKEND_TARGET" in
@@ -155,8 +156,9 @@ jobs:
             echo "Public Android upload is blocked unless backend_target=production (got backend_target=${BACKEND_TARGET}). Verify production routing and customer data transition first." >&2
             exit 1
           fi
-          if [ "$TARGET_TRACK" = "production" ] && [ "${DRY_RUN:-false}" != "true" ] && [ "$EFFECTIVE_RELEASE_STATUS" = "draft" ]; then
-            echo "Refusing draft release_status on public production track." >&2
+          if [[ "$TARGET_TRACK" == "production" && "$EFFECTIVE_RELEASE_STATUS" == "draft" &&
+                ( "$BACKEND_TARGET" != "production" || "${CHANGES_NOT_SENT:-false}" != "true" ) ]]; then
+            echo "Production drafts require backend_target=production and changes_not_sent_for_review=true." >&2
             exit 1
           fi
 

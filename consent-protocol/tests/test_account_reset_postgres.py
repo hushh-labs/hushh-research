@@ -600,3 +600,384 @@ async def test_a_late_purge_never_touches_a_newer_library(account, monkeypatch):
         )
     await reset_files.purge_library(OWNER, "00000000-0000-4000-8000-000000000000")
     assert (await registry.resource(OWNER))["state"] == "active"
+
+
+async def test_reset_serializes_named_sharing_and_preserves_peer_audit(account, monkeypatch):
+    from threading import Event
+
+    from hushh_mcp.services.information_exchange.secret_audit_ledger import (
+        append_secret_audit_row,
+        verify_secret_audit_rows,
+    )
+    from hushh_mcp.services.information_exchange.secret_share_authority import SecretShareAuthority
+    from tests.test_information_exchange_read_queries_pg import (
+        LOGIN,
+        MIGRATIONS,
+        ExchangeError,
+        _login_share,
+    )
+
+    key = b"fixture-only"
+    monkeypatch.setattr(
+        "hushh_mcp.services.account_connection_sharing_erasure.resolve_audit_hmac_key", lambda: key
+    )
+
+    async def get_pool():
+        return account.pool
+
+    shares = SecretShareAuthority(pool_getter=get_pool, hmac_key=key)
+    async with account.pool.acquire() as conn:
+        await conn.execute(
+            (MIGRATIONS / "470_information_exchange_and_secret_shares.sql").read_text()
+        )
+        await conn.execute("""
+            CREATE TABLE connections (id int, user_a_id text, user_b_id text, status text);
+            CREATE TABLE direct_message_blocks (blocker_user_id text, blocked_user_id text)
+        """)
+        await conn.execute(
+            "INSERT INTO connections VALUES(1,$1,$2,'active')", *sorted((OWNER, OTHER))
+        )
+        await shares.create_share(owner_user_id=OTHER, payload=_login_share(OWNER))
+        link = await shares.create_share(
+            owner_user_id=OTHER,
+            payload=_login_share().model_copy(
+                update={
+                    "share_mode": "fragment_link",
+                    "recipient_user_id": None,
+                    "wrapped_key_b64": None,
+                    "recipient_key_id": None,
+                    "recipient_key_fingerprint": None,
+                }
+            ),
+        )
+        for actor in (OWNER, "another_viewer", OTHER):
+            await append_secret_audit_row(
+                conn,
+                share_id=link["share_id"],
+                owner_user_id=OTHER,
+                secret_id=LOGIN,
+                actor_user_id=actor,
+                action="revealed",
+                hmac_key=key,
+            )
+
+    entered, proceed = Event(), Event()
+    clear = AccountService._clear_user_data_tables
+
+    def pause(service, *args, **kwargs):
+        entered.set()
+        assert proceed.wait(5)
+        return clear(service, *args, **kwargs)
+
+    monkeypatch.setattr(AccountService, "_clear_user_data_tables", pause)
+    resetting = asyncio.create_task(_reset())
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        async with account.pool.acquire() as writer, writer.transaction():
+            pending = asyncio.create_task(
+                shares.create_share(owner_user_id=OTHER, payload=_login_share(OWNER), conn=writer)
+            )
+            try:
+                async with asyncio.timeout(3):
+                    while not pending.done() and not await account.pool.fetchval(
+                        "SELECT cardinality(pg_blocking_pids($1))", writer.get_server_pid()
+                    ):
+                        await asyncio.sleep(0.01)
+            finally:
+                proceed.set()
+            with pytest.raises(ExchangeError, match="secret_share_connection_required"):
+                await pending
+    finally:
+        proceed.set()
+        result = await resetting
+    assert result["success"], result
+    assert (
+        await account.pool.fetchval("SELECT count(*) FROM information_exchange_secret_shares") == 1
+    )
+    rows = await account.pool.fetch(
+        "SELECT * FROM information_exchange_secret_share_audit ORDER BY seq"
+    )
+    assert [row["actor_user_id"] for row in rows] == [
+        OTHER,
+        "fragment_link_recipient",
+        "another_viewer",
+        OTHER,
+    ]
+    assert verify_secret_audit_rows(rows, hmac_key=key)["valid"]
+
+
+async def test_reset_drops_unverifiable_audit_chain_after_key_rotation(account, monkeypatch):
+    """A rotated audit HMAC key must never block a viewer's account reset or deletion."""
+    from hushh_mcp.services.information_exchange.secret_audit_ledger import (
+        append_secret_audit_row,
+    )
+    from hushh_mcp.services.information_exchange.secret_share_authority import SecretShareAuthority
+    from tests.test_information_exchange_read_queries_pg import LOGIN, MIGRATIONS, _login_share
+
+    old_key = b"old-audit-key"
+    new_key = b"rotated-audit-key"
+
+    async def get_pool():
+        return account.pool
+
+    shares = SecretShareAuthority(pool_getter=get_pool, hmac_key=old_key)
+    async with account.pool.acquire() as conn:
+        await conn.execute(
+            (MIGRATIONS / "470_information_exchange_and_secret_shares.sql").read_text()
+        )
+        await conn.execute(
+            "TRUNCATE information_exchange_secret_shares, information_exchange_envelopes CASCADE"
+        )
+        link = await shares.create_share(
+            owner_user_id=OTHER,
+            payload=_login_share().model_copy(
+                update={
+                    "share_mode": "fragment_link",
+                    "recipient_user_id": None,
+                    "wrapped_key_b64": None,
+                    "recipient_key_id": None,
+                    "recipient_key_fingerprint": None,
+                }
+            ),
+        )
+        await append_secret_audit_row(
+            conn,
+            share_id=link["share_id"],
+            owner_user_id=OTHER,
+            secret_id=LOGIN,
+            actor_user_id=OWNER,
+            action="revealed",
+            hmac_key=old_key,
+        )
+
+    monkeypatch.setattr(
+        "hushh_mcp.services.account_connection_sharing_erasure.resolve_audit_hmac_key",
+        lambda: new_key,
+    )
+    result = await _reset()
+    assert result["success"], result
+    assert (
+        await account.pool.fetchval(
+            "SELECT count(*) FROM information_exchange_secret_shares WHERE share_id = $1",
+            link["share_id"],
+        )
+        == 1
+    )
+    assert (
+        await account.pool.fetchval(
+            "SELECT count(*) FROM information_exchange_secret_share_audit WHERE share_id = $1",
+            link["share_id"],
+        )
+        == 0
+    )
+
+
+async def test_reset_deletes_orphaned_fragment_share_of_tombstoned_owner(account, monkeypatch):
+    """If a fragment link's owner is already tombstoned, viewer erasure removes the share cleanly."""
+    from hushh_mcp.services.account_deletion_lifecycle_service import (
+        account_deletion_phone_digest,
+        account_deletion_user_hash,
+    )
+    from hushh_mcp.services.information_exchange.secret_audit_ledger import (
+        append_secret_audit_row,
+    )
+    from hushh_mcp.services.information_exchange.secret_share_authority import SecretShareAuthority
+    from tests.test_information_exchange_read_queries_pg import LOGIN, MIGRATIONS, _login_share
+
+    key = b"fixture-only"
+    monkeypatch.setattr(
+        "hushh_mcp.services.account_connection_sharing_erasure.resolve_audit_hmac_key", lambda: key
+    )
+
+    async def get_pool():
+        return account.pool
+
+    shares = SecretShareAuthority(pool_getter=get_pool, hmac_key=key)
+    async with account.pool.acquire() as conn:
+        await conn.execute(
+            (MIGRATIONS / "470_information_exchange_and_secret_shares.sql").read_text()
+        )
+        await conn.execute(
+            "TRUNCATE information_exchange_secret_shares, information_exchange_envelopes CASCADE"
+        )
+        link = await shares.create_share(
+            owner_user_id=OTHER,
+            payload=_login_share().model_copy(
+                update={
+                    "share_mode": "fragment_link",
+                    "recipient_user_id": None,
+                    "wrapped_key_b64": None,
+                    "recipient_key_id": None,
+                    "recipient_key_fingerprint": None,
+                }
+            ),
+        )
+        await append_secret_audit_row(
+            conn,
+            share_id=link["share_id"],
+            owner_user_id=OTHER,
+            secret_id=LOGIN,
+            actor_user_id=OWNER,
+            action="revealed",
+            hmac_key=key,
+        )
+        await conn.execute(
+            """INSERT INTO account_deletion_tombstones(user_id_hash, cleanup_intent_kind,
+               expected_phone_digest, firebase_uid) VALUES ($1, 'phone_orphan', $2, $3)
+               ON CONFLICT (user_id_hash) DO NOTHING""",
+            account_deletion_user_hash(OTHER),
+            account_deletion_phone_digest(PHONE),
+            OTHER,
+        )
+
+    try:
+        result = await _reset()
+        assert result["success"], result
+        assert (
+            await account.pool.fetchval(
+                "SELECT count(*) FROM information_exchange_secret_shares WHERE share_id = $1",
+                link["share_id"],
+            )
+            == 0
+        )
+        assert (
+            await account.pool.fetchval(
+                "SELECT count(*) FROM information_exchange_secret_share_audit WHERE share_id = $1",
+                link["share_id"],
+            )
+            == 0
+        )
+    finally:
+        async with account.pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM account_deletion_tombstones WHERE user_id_hash = $1",
+                account_deletion_user_hash(OTHER),
+            )
+
+
+async def test_concurrent_resets_with_mutual_fragment_links_and_envelope_race(account, monkeypatch):
+    """Concurrent resets with mutual fragment links never deadlock, and envelope sealing serializes."""
+    from hushh_mcp.services.information_exchange.contracts import (
+        EnvelopeAllowRequest,
+        ExchangeError,
+    )
+    from hushh_mcp.services.information_exchange.envelope_escrow import EnvelopeEscrowService
+    from hushh_mcp.services.information_exchange.secret_audit_ledger import (
+        append_secret_audit_row,
+    )
+    from hushh_mcp.services.information_exchange.secret_share_authority import SecretShareAuthority
+    from tests.test_information_exchange_read_queries_pg import (
+        LOGIN,
+        MIGRATIONS,
+        SEALED,
+        _login_share,
+    )
+
+    key = b"fixture-only"
+    monkeypatch.setattr(
+        "hushh_mcp.services.account_connection_sharing_erasure.resolve_audit_hmac_key", lambda: key
+    )
+
+    async def get_pool():
+        return account.pool
+
+    shares = SecretShareAuthority(pool_getter=get_pool, hmac_key=key)
+    escrow = EnvelopeEscrowService(pool_getter=get_pool)
+    async with account.pool.acquire() as conn:
+        await conn.execute(
+            (MIGRATIONS / "470_information_exchange_and_secret_shares.sql").read_text()
+        )
+        await conn.execute(
+            "TRUNCATE information_exchange_secret_shares, information_exchange_envelopes CASCADE"
+        )
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS connections (id int, user_a_id text, user_b_id text, status text);
+            CREATE TABLE IF NOT EXISTS direct_message_blocks (blocker_user_id text, blocked_user_id text);
+            TRUNCATE connections, direct_message_blocks
+        """)
+        await conn.execute(
+            "INSERT INTO connections VALUES(1,$1,$2,'active')", *sorted((OWNER, OTHER))
+        )
+        link_from_owner = await shares.create_share(
+            owner_user_id=OWNER,
+            payload=_login_share().model_copy(
+                update={
+                    "share_mode": "fragment_link",
+                    "recipient_user_id": None,
+                    "wrapped_key_b64": None,
+                    "recipient_key_id": None,
+                    "recipient_key_fingerprint": None,
+                }
+            ),
+        )
+        link_from_other = await shares.create_share(
+            owner_user_id=OTHER,
+            payload=_login_share().model_copy(
+                update={
+                    "share_mode": "fragment_link",
+                    "recipient_user_id": None,
+                    "wrapped_key_b64": None,
+                    "recipient_key_id": None,
+                    "recipient_key_fingerprint": None,
+                }
+            ),
+        )
+        await append_secret_audit_row(
+            conn,
+            share_id=link_from_owner["share_id"],
+            owner_user_id=OWNER,
+            secret_id=LOGIN,
+            actor_user_id=OTHER,
+            action="revealed",
+            hmac_key=key,
+        )
+        await append_secret_audit_row(
+            conn,
+            share_id=link_from_other["share_id"],
+            owner_user_id=OTHER,
+            secret_id=LOGIN,
+            actor_user_id=OWNER,
+            action="revealed",
+            hmac_key=key,
+        )
+
+    other_op = AccountService().prepare_reset(OTHER)["operation_id"]
+    owner_res, other_res = await asyncio.gather(
+        _reset(),
+        AccountService().reset_account(OTHER, other_op, banks_listed=True),
+    )
+    assert owner_res["success"], owner_res
+    assert other_res["success"], other_res
+    assert (
+        await account.pool.fetchval("SELECT count(*) FROM information_exchange_secret_shares") == 0
+    )
+    assert (
+        await account.pool.fetchval("SELECT count(*) FROM information_exchange_secret_share_audit")
+        == 0
+    )
+    # After reset removes connections, sealing an envelope for the disconnected peer is refused.
+    with pytest.raises(ExchangeError, match="envelope_connection_required"):
+        await escrow.allow_and_seal(
+            owner_user_id=OTHER,
+            payload=EnvelopeAllowRequest(
+                request_id="post_reset_envelope",
+                recipient_user_id=OWNER,
+                exchange_kind="personal_details",
+                scope="attr.identity.name",
+                recipient_key_id="key_owner",
+                recipient_key_fingerprint="f" * 64,
+                wrapped_key_b64=SEALED,
+                artifacts=[
+                    {
+                        "artifact_id": "artifact_1",
+                        "name": "Details",
+                        "mime_type": "application/json",
+                        "ciphertext_b64": SEALED,
+                        "iv_b64": "MTIzNDU2Nzg5MDEy",
+                        "ciphertext_sha256": "d" * 64,
+                        "source_sha256": "e" * 64,
+                        "plaintext_bytes": 16,
+                    }
+                ],
+            ),
+        )

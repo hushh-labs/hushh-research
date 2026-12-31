@@ -247,7 +247,7 @@ export function PersonProfilePreview() {
     {active ? <DialogContent data-person-profile-preview data-connect-type-scale={calendar ? "page" : undefined} aria-label={networkMode ? title : "Person profile"} showCloseButton={false}
       className={cn(
         calendar && calendarPresentation.portal,
-        "max-h-[min(38rem,calc(100dvh-2rem))] w-[calc(100%-1.5rem)] sm:max-w-xl gap-3 overflow-hidden p-5 sm:p-6 [--preview-gutter:0px]",
+        "max-h-[min(34rem,calc(100dvh-2rem))] w-[calc(100%-1.5rem)] sm:max-w-xl gap-2.5 overflow-hidden p-4 sm:p-5 [--preview-gutter:0px]",
       )}
       onOpenAutoFocus={event => {
         if (!networkMode || !networkTitle.current) return;
@@ -269,7 +269,7 @@ export function PersonProfilePreview() {
         data-slot="dialog-close"
         aria-label="Back to previous screen"
         onClick={close}
-        className="ring-offset-background focus-visible:ring-ring absolute top-3 right-3 z-30 grid size-11 min-h-11 min-w-11 place-items-center rounded-full border border-transparent bg-transparent text-[color:var(--app-secondary-label)] transition-[color,background-color] duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-foreground/[0.05] hover:text-[color:var(--app-label)] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden"
+        className="ring-offset-background focus-visible:ring-ring absolute top-2.5 right-2.5 z-30 grid size-10 min-h-10 min-w-10 place-items-center rounded-full border border-transparent bg-transparent text-[color:var(--app-secondary-label)] transition-[color,background-color] duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-foreground/[0.05] hover:text-[color:var(--app-label)] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden"
       >
         <X aria-hidden="true" className="size-4" />
       </button>
