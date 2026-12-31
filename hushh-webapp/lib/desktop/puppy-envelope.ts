@@ -28,6 +28,7 @@ const KEY_LEN = 32;
 const AUTH_TAG_LEN = 16;
 const MAX_INNER_BYTES = 1_048_576;
 const MAX_SEQ_EXCLUSIVE = 1n << 63n;
+export const MAX_JSON_SAFE_SEQ = BigInt(Number.MAX_SAFE_INTEGER);
 
 // ASN.1 DER prefixes for raw 32-byte X25519 keys (RFC 8410).
 const X25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b656e04220420", "hex");
@@ -213,6 +214,12 @@ export class PuppyEnvelope {
     direction: EnvelopeDirection,
     seq: number | bigint,
   ): SealedPuppyFrame {
+    const seqBig = toSeqBigInt(seq);
+    if (seqBig > MAX_JSON_SAFE_SEQ) {
+      throw new PuppyEnvelopeError(
+        "envelope sequence exceeds safe JSON integer range; reconnect for a fresh epoch",
+      );
+    }
     const innerType = typeof frame.type === "string" ? frame.type : "";
     if (!innerType) {
       throw new PuppyEnvelopeError("an inner frame carries a type");
@@ -221,8 +228,10 @@ export class PuppyEnvelope {
     if (plaintext.length > MAX_INNER_BYTES) {
       throw new PuppyEnvelopeError("inner frame too large");
     }
-    const aad = canonicalAadBytes(this.aad(direction, seq, innerType) as unknown as Record<string, unknown>);
-    const nonce = frameNonce(direction, seq);
+    const aad = canonicalAadBytes(
+      this.aad(direction, seqBig, innerType) as unknown as Record<string, unknown>,
+    );
+    const nonce = frameNonce(direction, seqBig);
     const cipher = createCipheriv("aes-256-gcm", this.key, nonce);
     cipher.setAAD(aad);
     const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
@@ -232,7 +241,7 @@ export class PuppyEnvelope {
       type: SEALED_FRAME_TYPE,
       v: ENVELOPE_VERSION,
       dir: direction,
-      seq,
+      seq: Number(seqBig),
       innerType,
       ciphertext: combined.toString("base64"),
     };

@@ -155,6 +155,38 @@ export function verifySignedModelManifest(
   envelope: SignedModelManifestEnvelopeV1,
   options: VerifyModelManifestOptions,
 ): SignedModelManifestPayloadV1 {
+  if (!options || typeof options !== "object") {
+    throw new ModelManifestError("INVALID_VERIFIER_OPTIONS", "Manifest verifier options are required.");
+  }
+  if (!Number.isSafeInteger(options.nowMs) || options.nowMs <= 0) {
+    throw new ModelManifestError(
+      "INVALID_VERIFIER_CLOCK",
+      "Verifier nowMs must be a positive finite safe integer.",
+    );
+  }
+  if (!Number.isSafeInteger(options.minAcceptedVersion) || options.minAcceptedVersion < 1) {
+    throw new ModelManifestError(
+      "INVALID_ROLLBACK_FLOOR",
+      "Verifier minAcceptedVersion must be a positive finite safe integer.",
+    );
+  }
+  if (typeof options.pinnedPublicKeyPem !== "string" || !options.pinnedPublicKeyPem.trim()) {
+    throw new ModelManifestError("INVALID_TRUST_ROOT", "Pinned Ed25519 public key PEM is required.");
+  }
+
+  let publicKey;
+  try {
+    publicKey = createPublicKey(options.pinnedPublicKeyPem);
+  } catch {
+    throw new ModelManifestError("INVALID_TRUST_ROOT", "Pinned trust root PEM could not be parsed.");
+  }
+  if (publicKey.asymmetricKeyType !== "ed25519") {
+    throw new ModelManifestError(
+      "INVALID_TRUST_ROOT",
+      "Pinned model manifest trust root must be an Ed25519 public key.",
+    );
+  }
+
   const { payload, signatureB64 } = envelope;
   if (!payload || payload.schemaVersion !== 1) {
     throw new ModelManifestError("UNSUPPORTED_SCHEMA", "Model manifest schemaVersion must be 1.");
@@ -194,7 +226,6 @@ export function verifySignedModelManifest(
     throw new ModelManifestError("MALFORMED_SIGNATURE", "Ed25519 signature must be 64 bytes.");
   }
 
-  const publicKey = createPublicKey(options.pinnedPublicKeyPem);
   const canonical = canonicalManifestBytes(payload);
   const valid = verify(null, canonical, publicKey, signature);
   if (!valid) {

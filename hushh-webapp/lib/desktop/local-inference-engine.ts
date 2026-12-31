@@ -88,11 +88,27 @@ export function validateLoopbackEndpoint(rawUrl: string): URL {
   return parsed;
 }
 
+export interface LlamaServerLaunchSpec {
+  args: string[];
+  env: Readonly<Record<string, string>>;
+}
+
 export function buildLlamaServerRouterArgs(config: LlamaServerRouterConfig): string[] {
+  return buildLlamaServerLaunchSpec(config).args;
+}
+
+/**
+ * Builds the process launch spec for llama-server router mode.
+ * Passes the per-launch bearer token exclusively via LLAMA_API_KEY in child
+ * process env rather than CLI argv so secrets never appear in process listings
+ * or crash diagnostics.
+ */
+export function buildLlamaServerLaunchSpec(config: LlamaServerRouterConfig): LlamaServerLaunchSpec {
   if (!Number.isInteger(config.port) || config.port < 1024 || config.port > 65535) {
     throw new Error("llama-server port must be an unprivileged integer port (1024-65535).");
   }
-  if (!config.apiKey || config.apiKey.trim().length < 24) {
+  const token = String(config.apiKey ?? "").trim();
+  if (token.length < 24) {
     throw new Error("llama-server requires a per-launch random bearer token (>= 24 chars).");
   }
   if (!config.modelsDir || !config.modelsDir.trim()) {
@@ -112,8 +128,6 @@ export function buildLlamaServerRouterArgs(config: LlamaServerRouterConfig): str
     "127.0.0.1",
     "--port",
     String(config.port),
-    "--api-key",
-    config.apiKey,
     "--models-dir",
     config.modelsDir,
     "--models-max",
@@ -125,5 +139,8 @@ export function buildLlamaServerRouterArgs(config: LlamaServerRouterConfig): str
   if (config.forceCpuFallback) {
     args.push("--n-gpu-layers", "0");
   }
-  return args;
+  return {
+    args,
+    env: Object.freeze({ LLAMA_API_KEY: token }),
+  };
 }

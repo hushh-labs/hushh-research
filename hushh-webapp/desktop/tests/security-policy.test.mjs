@@ -10,6 +10,7 @@ import {
   buildHardenedWebPreferences,
   DEFAULT_LOCAL_APP_ORIGIN,
   isAllowedWindowNavigation,
+  validateConnectOrigin,
   validateIpcSender,
 } from "../src/main/security-policy.mjs";
 
@@ -101,11 +102,24 @@ test("navigation and IPC sender checks fail closed on untrusted origins, subfram
   );
 });
 
-test("desktop CSP locks scripts, objects, frame ancestors, and explicit connect origins", () => {
-  const csp = buildDesktopCsp({ connectOrigins: ["https://api.hussh.si"] });
+test("desktop CSP locks scripts, objects, frame ancestors, and validates connect origins strictly", () => {
+  const csp = buildDesktopCsp({
+    connectOrigins: ["https://api.hussh.si", "http://127.0.0.1:49200", "wss://api.hussh.si"],
+  });
   assert.match(csp, /default-src 'self'/);
   assert.match(csp, /object-src 'none'/);
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /script-src 'self'/);
-  assert.match(csp, /connect-src 'self' hussh-app:\/\/one\.local https:\/\/api\.hussh\.si/);
+  assert.match(
+    csp,
+    /connect-src 'self' hussh-app:\/\/one\.local https:\/\/api\.hussh\.si http:\/\/127\.0\.0\.1:49200 wss:\/\/api\.hussh\.si/,
+  );
+
+  // Refuse CSP injection, wildcards, plaintext non-loopback HTTP, paths, and credentials.
+  assert.throws(() => validateConnectOrigin("https://api.hussh.si; script-src 'unsafe-inline'"));
+  assert.throws(() => validateConnectOrigin("https://*.hussh.si"));
+  assert.throws(() => validateConnectOrigin("http://api.hussh.si"));
+  assert.throws(() => validateConnectOrigin("https://api.hussh.si/extra/path"));
+  assert.throws(() => validateConnectOrigin("file:///etc/passwd"));
+  assert.throws(() => buildDesktopCsp({ connectOrigins: ["http://remote.example"] }));
 });

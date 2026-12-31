@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { evaluateKeyringBackend } from "@/lib/desktop/keyring-policy";
 import {
+  buildLlamaServerLaunchSpec,
   buildLlamaServerRouterArgs,
   validateLoopbackEndpoint,
 } from "@/lib/desktop/local-inference-engine";
@@ -23,6 +24,7 @@ import {
   DIR_DEVICE_TO_POD,
   DIR_POD_TO_DEVICE,
   frameNonce,
+  MAX_JSON_SAFE_SEQ,
   PuppyEnvelope,
   PuppyEnvelopeError,
   x25519PrivateKeyFromRaw,
@@ -90,6 +92,9 @@ describe("PuppyEnvelope v1 cross-language golden vectors (Python <-> TypeScript)
     ).toThrow("the frame did not authenticate");
     expect(() => frameNonce(DIR_POD_TO_DEVICE, 0)).toThrow(PuppyEnvelopeError);
     expect(() => frameNonce(DIR_POD_TO_DEVICE, 1n << 63n)).toThrow(PuppyEnvelopeError);
+    expect(() =>
+      envelope.seal({ type: "inference.delta", text: "hi" }, DIR_POD_TO_DEVICE, MAX_JSON_SAFE_SEQ + 1n),
+    ).toThrow("safe JSON integer range");
   });
 });
 
@@ -217,6 +222,35 @@ describe("Signed Model Manifest v1 verifier", () => {
         },
       }),
     ).toBe(false);
+
+    // Reject invalid verifier clocks, invalid rollback floors, and non-Ed25519 trust roots.
+    for (const badClock of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 1.5]) {
+      expect(() =>
+        verifySignedModelManifest(envelope, {
+          pinnedPublicKeyPem,
+          nowMs: badClock,
+          minAcceptedVersion: 3,
+        }),
+      ).toThrow("nowMs");
+    }
+    for (const badFloor of [Number.NaN, Number.POSITIVE_INFINITY, 0, -2, 2.5]) {
+      expect(() =>
+        verifySignedModelManifest(envelope, {
+          pinnedPublicKeyPem,
+          nowMs: 1_800_010_000_000,
+          minAcceptedVersion: badFloor,
+        }),
+      ).toThrow("minAcceptedVersion");
+    }
+    const { publicKey: ecPub } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const ecPem = ecPub.export({ format: "pem", type: "spki" }).toString();
+    expect(() =>
+      verifySignedModelManifest(envelope, {
+        pinnedPublicKeyPem: ecPem,
+        nowMs: 1_800_010_000_000,
+        minAcceptedVersion: 3,
+      }),
+    ).toThrow("Ed25519");
   });
 });
 
@@ -239,28 +273,34 @@ describe("OS Keyring fail-closed policy and llama-server router hardening", () =
     expect(unknown.code).toBe("KEYRING_UNAVAILABLE");
   });
 
-  it("binds llama-server strictly to loopback with per-launch token, router flags, and CPU fallback", () => {
+  it("binds llama-server strictly to loopback with bearer secret in env (never CLI argv), router flags, and CPU fallback", () => {
     expect(validateLoopbackEndpoint("http://127.0.0.1:41234/v1").hostname).toBe("127.0.0.1");
     expect(() => validateLoopbackEndpoint("https://api.openai.com/v1")).toThrow("loopback");
     expect(() => validateLoopbackEndpoint("http://user:pass@127.0.0.1:1234/v1")).toThrow(
       "credentials",
     );
 
-    const args = buildLlamaServerRouterArgs({
+    const token = "tok_random_per_launch_secret_123456";
+    const launch = buildLlamaServerLaunchSpec({
       port: 49200,
-      apiKey: "tok_random_per_launch_secret_123456",
+      apiKey: token,
       modelsDir: "/tmp/hussh-models",
       forceCpuFallback: true,
     });
-    expect(args).toContain("--host");
-    expect(args).toContain("127.0.0.1");
-    expect(args).toContain("--api-key");
-    expect(args).toContain("--models-dir");
-    expect(args).toContain("--models-max");
-    expect(args).toContain("1");
-    expect(args).toContain("--jinja");
-    expect(args).toContain("--n-gpu-layers");
-    expect(args).toContain("0");
+    expect(launch.args).toContain("--host");
+    expect(launch.args).toContain("127.0.0.1");
+    expect(launch.args).not.toContain("--api-key");
+    expect(launch.args).not.toContain(token);
+    expect(launch.env.LLAMA_API_KEY).toBe(token);
+    expect(buildLlamaServerRouterArgs({ port: 49200, apiKey: token, modelsDir: "/tmp/hussh-models" })).not.toContain(
+      "--api-key",
+    );
+    expect(launch.args).toContain("--models-dir");
+    expect(launch.args).toContain("--models-max");
+    expect(launch.args).toContain("1");
+    expect(launch.args).toContain("--jinja");
+    expect(launch.args).toContain("--n-gpu-layers");
+    expect(launch.args).toContain("0");
   });
 
   it("detects desktop bridge and keeps Marketplace auto-registration disabled by default", () => {
