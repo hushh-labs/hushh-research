@@ -11,6 +11,8 @@ on:
         type: choice
         options:
           - maintenance_close
+          - maintenance_preflight
+          - maintenance_continue
           - maintenance_abort
           - maintenance_refence
           - maintenance_restored
@@ -78,8 +80,8 @@ jobs:
           [[ "$RUNNER_ACCOUNT" =~ ^[a-z][a-z0-9-]*@hushh-pda-uat\.iam\.gserviceaccount\.com$ ]]
           [[ "$STOP_AFTER" =~ ^(closed|locked|opened)$ ]]
           case "$OPERATION" in
-            maintenance_close) [[ -z "$MAINTENANCE_RUN" ]] ;;
-            maintenance_abort|maintenance_refence|maintenance_restored|maintenance_open|maintenance_resume)
+            maintenance_close|maintenance_preflight) [[ -z "$MAINTENANCE_RUN" ]] ;;
+            maintenance_abort|maintenance_refence|maintenance_restored|maintenance_open|maintenance_resume|maintenance_continue)
               [[ "$MAINTENANCE_RUN" =~ ^[1-9][0-9]*$ && "$STOP_AFTER" == closed ]] ;;
             *) exit 1 ;;
           esac
@@ -98,7 +100,7 @@ jobs:
           python-version: "3.13"
           protocol-dir: ./consent-protocol
       - name: Prepare the database tools
-        if: inputs.operation == 'maintenance_close' || inputs.operation == 'maintenance_restored' || inputs.operation == 'maintenance_resume'
+        if: inputs.operation == 'maintenance_close' || inputs.operation == 'maintenance_preflight' || inputs.operation == 'maintenance_continue' || inputs.operation == 'maintenance_restored' || inputs.operation == 'maintenance_resume'
         run: |
           set -euo pipefail
           command -v psql || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
@@ -121,6 +123,22 @@ jobs:
           engine() { python3 scripts/ops/production_maintenance.py "$1" --target uat "${@:2}"; }
           case "$OPERATION" in
             maintenance_restored) engine restored --sql-instance "$CLONE"; exit ;;
+            maintenance_continue)
+              export MAINTENANCE_CONTINUE=true
+              engine continue
+              engine stage
+              export CANDIDATE_API="consent-protocol-rehearsal-$MAINTENANCE_RUN"
+              export CANDIDATE_WEB="hushh-webapp-rehearsal-$MAINTENANCE_RUN"
+              engine boundary
+              engine promote
+              exit ;;
+            maintenance_preflight)
+              PRIOR_API=$(jq -er '.api' <<< "$WINDOW")
+              PRIOR_WEB=$(jq -er '.web' <<< "$WINDOW")
+              FENCE=$(jq -er '.fence | tostring' <<< "$WINDOW")
+              export PRIOR_API PRIOR_WEB FENCE PREVIOUS_ACTIVE=false ACTIVE=false STAGED=false
+              engine preflight
+              exit ;;
             maintenance_close) ;;
             *) engine "${OPERATION#maintenance_}"; exit ;;
           esac

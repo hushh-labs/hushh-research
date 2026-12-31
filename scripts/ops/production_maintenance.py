@@ -319,7 +319,7 @@ def valid(plan, phase):
     if plan["sha"] != app_sha:
         require(
             cfg.current is cfg.UAT
-            and phase in ("abort", "refence", "restored", "open", "resume")
+            and phase in ("abort", "refence", "restored", "open", "resume", "continue")
             and all(
                 isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
                 for sha in (plan["sha"], app_sha)
@@ -351,7 +351,7 @@ def valid(plan, phase):
     source, head = plan["main"], os.environ["GITHUB_SHA"]
     if source != head:
         require(
-            phase in ("abort", "refence", "restored", "open", "resume")
+            phase in ("abort", "refence", "restored", "open", "resume", "continue")
             and all(
                 isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
                 for sha in (source, head)
@@ -365,7 +365,7 @@ def valid(plan, phase):
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise SystemExit("Maintenance blocked: cannot verify source ancestry") from exc
         require(result.returncode == 0, "source ancestry")
-    if phase in ("close", "replay"):
+    if phase in ("close", "replay", "preflight"):
         require(time.time() < plan["expires"], "expired window")
 
 
@@ -537,10 +537,13 @@ def main(phase):
     bucket = env["MAINTENANCE_BUCKET"]
     watch = Path(env["RUNNER_TEMP"]) / "maintenance-vault"
     run = env["GITHUB_RUN_ID"]
-    if phase in ("abort", "resume", "restored", "open", "refence"):
+    if (
+        phase in ("abort", "resume", "restored", "open", "refence", "continue")
+        or env.get("MAINTENANCE_CONTINUE") == "true"
+    ):
         run = env["MAINTENANCE_RUN"]
     require(re.fullmatch("[0-9]+", run), "source run")
-    if phase == "close":
+    if phase in ("close", "preflight"):
         unlocked(bucket)
         window = json.loads(env["WINDOW"])
         plan = {
@@ -568,6 +571,31 @@ def main(phase):
             previous_drive_active=env["PREVIOUS_ACTIVE"],
             fence=env["FENCE"],
         )
+        if env.get("CONTINUE_SPEC_JSON"):
+            raw_spec = json.loads(env["CONTINUE_SPEC_JSON"])
+            allowed_spec_keys = {
+                "api_image",
+                "web_image",
+                "pod_tag",
+                "phone_recovery_enabled",
+                "phone_rollback_sha",
+                "phone_rollback_image",
+                "document_delivery_enabled",
+                "document_configured",
+                "curated_secrets",
+                "curated_enabled",
+                "frontend_build_substitutions",
+            }
+            require(
+                isinstance(raw_spec, dict)
+                and set(raw_spec) <= allowed_spec_keys
+                and cfg.current.image(raw_spec.get("api_image", ""))
+                and cfg.current.image(raw_spec.get("web_image", ""))
+                and raw_spec["api_image"] != plan["image"]
+                and raw_spec["web_image"] != plan["image"],
+                "invalid continue spec",
+            )
+            plan["continue_spec"] = raw_spec
         client_clearances(plan["cleared_clients"])
         valid(plan, phase)
         require(
@@ -620,6 +648,27 @@ def main(phase):
                 )
             plan["rehearsal_images"] = {name: images[name] for name in revisions.SERVICES}
         inventory(plan)
+        if phase == "preflight":
+            require(
+                cfg.current.image(plan["image"])
+                and re.fullmatch(
+                    rf"[a-z0-9-]+@{cfg.current.project}\.iam\.gserviceaccount\.com",
+                    plan["notice_account"],
+                )
+                and all(
+                    re.fullmatch("[0-9a-f]{64}", plan["settings"][s])
+                    for s in revisions.SERVICES
+                ),
+                "unreviewed notice or application settings",
+            )
+            with maintenance_database() as pg:
+                preflight_database(pg, revisions.application(API, plan["api"]))
+            preflight_monitoring()
+            preflight_tasks(plan)
+            restore_audit()
+            check_clients(plan)
+            print("Maintenance preflight verified before any pause, backup, or notice change.")
+            return
         originals = revisions.prepare(plan)
         configure_hosts(revisions.probe_tags(plan))
         with maintenance_database() as pg:
@@ -675,6 +724,55 @@ def main(phase):
         inventory(plan, "refence_pause")
         inventory(plan, "states")
         record(plan, "refenced-" + env["GITHUB_RUN_ID"])
+    elif phase == "continue":
+        verify_unrestored(plan)
+        receipts = subprocess.check_output(
+            ["gcloud", "storage", "ls", prefix(bucket) + run + "/"],
+            text=True,
+            timeout=30,
+        ).splitlines()
+        require(
+            prefix(bucket) + run + "/candidate" not in receipts,
+            "candidate already exists; use maintenance_open",
+        )
+        pause_mode = (
+            "states"
+            if any(item.startswith(prefix(bucket) + run + "/refenced-") for item in receipts)
+            else "paused"
+        )
+        revisions.verify(plan, "closed", probe=False)
+        inventory(plan, pause_mode)
+        review(plan, "continue", plan["notices"][API], plan["notices"][WEB_SERVICE])
+        revisions.verify(plan, "closed", probe=False)
+        inventory(plan, pause_mode)
+        verify_unrestored(plan)
+        poll_closed(plan)
+        with maintenance_database() as pg:
+            old_env = dict(os.environ)
+            try:
+                os.environ.update(pg)
+                idle_database(plan["drain_seconds"])
+            finally:
+                os.environ.clear()
+                os.environ.update(old_env)
+        start_watch(watch)
+        (watch / "closed").touch()
+        check_watch(watch)
+        spec_out = env.get("CONTINUE_SPEC_OUT")
+        if spec_out:
+            Path(spec_out).write_text(
+                json.dumps(
+                    {
+                        "run": plan["run"],
+                        "sha": plan["sha"],
+                        "fence": plan["fence"],
+                        "previous_drive_active": plan["previous_drive_active"],
+                        "continue_spec": plan.get("continue_spec") or {},
+                    },
+                    sort_keys=True,
+                ),
+                encoding="utf-8",
+            )
     elif phase == "restored":
         operation = env["RESTORE_OPERATION"]
         verify_restore(plan, operation)

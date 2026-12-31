@@ -1338,6 +1338,55 @@ def test_production_maintenance_reclose_skips_ordinary_rollback_and_isolates_con
     assert "scripts/ops/verify_passkey_domain_associations.py" in deploy_runs
     assert 'cp "${RUNNER_TEMP}/release-tools/verify_passkey_domain_associations.py"' in deploy_runs
 
+    # Blocker 1b & Blocker 2: non-schema checks move before maintenance-close,
+    # and Sandbox/Edge cluster rollout is deferred strictly until after open + published succeed.
+    names = [str(step.get("name", "")) for step in deploy_job["steps"]]
+    close_idx = names.index("Drain writers and close both Cloud Run services")
+    assert names.index("Verify One mail sender configuration") < close_idx
+    assert names.index("Qualify production CRM availability") < close_idx
+
+    pre_edge = _production_step(
+        "Build and reconcile Production Confidential Sandbox cluster and Edge Gateway"
+    )
+    assert "env.MAINTENANCE != 'true'" in str(pre_edge.get("if"))
+    post_edge = _production_step(
+        "Reconcile Production Confidential Sandbox cluster and Edge Gateway after open"
+    )
+    post_edge_if = str(post_edge.get("if"))
+    assert "env.MAINTENANCE == 'true'" in post_edge_if
+    assert "steps.classify.outputs.release_failed == 'false'" in post_edge_if
+    assert "steps.activate-account-deletion.outcome == 'success'" in post_edge_if
+    assert names.index("Activate tombstone-aware account deletion") < names.index(
+        "Reconcile Production Confidential Sandbox cluster and Edge Gateway after open"
+    )
+
+    # Blocker 1a & Smaller 2: maintenance_continue and maintenance_preflight live in maintenance-control.
+    dispatch_ops = (workflow.get("on") or workflow[True])["workflow_dispatch"]["inputs"][
+        "operation"
+    ]["options"]
+    assert "maintenance_continue" in dispatch_ops
+    assert "maintenance_preflight" in dispatch_ops
+    control_names = [str(step.get("name", "")) for step in control_job["steps"]]
+    assert "Run pre-close read-only maintenance preflight" in control_names
+    assert (
+        "Continue locked maintenance after post-lock failure without new backup or lock"
+        in control_names
+    )
+    cont_step = next(
+        s
+        for s in control_job["steps"]
+        if s.get("name")
+        == "Continue locked maintenance after post-lock failure without new backup or lock"
+    )
+    cont_run = str(cont_step.get("run", ""))
+    assert 'production_maintenance.py" continue' in cont_run
+    assert 'production_maintenance.py" promote' in cont_run
+    assert 'production_maintenance.py" published' in cont_run
+    assert cont_run.index('production_maintenance.py" published') < cont_run.index(
+        "reconcile-sandbox-cluster.sh"
+    )
+    assert "verify_passkey_domain_associations.py" in cont_run
+
 
 def test_production_fence_and_migration_target_only_the_production_database() -> None:
     fence_run = str(_production_step("Install fail-closed account deletion release fence")["run"])

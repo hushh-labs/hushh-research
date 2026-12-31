@@ -1873,6 +1873,215 @@ class ProductionVerificationTests(unittest.TestCase):
             ):
                 tasks.verify_overdue(dup_plan)
 
+    def test_production_target_pins_jobs_queues_and_supports_preflight_and_continue(self):
+        import json
+        import os
+        import sys
+        import tempfile
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_target as cfg
+            import production_maintenance as maintenance
+
+        self.assertEqual(
+            cfg.PRODUCTION.jobs,
+            frozenset(
+                {
+                    "drive-work-drain-prod",
+                    "drive-work-suggestions-prod",
+                    "drive-work-sharing-prod",
+                    "account-deletion-cleanup-production",
+                    "protected-configuration-health",
+                    "gmail-personal-information-request-monitor-production",
+                }
+            ),
+        )
+        self.assertEqual(cfg.PRODUCTION.queues, frozenset({"hussh-sandbox-schedules"}))
+
+        # Validate dispatch routing for maintenance_preflight and maintenance_continue.
+        valid_defaults = {
+            **verify.VERIFY_DEFAULTS,
+            "sha": SHA,
+        }
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ATTEMPT": "1"}):
+            self.assertEqual(
+                verify.validate_dispatch(
+                    {**valid_defaults, "operation": "maintenance_preflight"},
+                    event_name="workflow_dispatch",
+                    ref="refs/heads/main",
+                    repository=verify.REPOSITORY,
+                ),
+                "maintenance_preflight",
+            )
+            self.assertEqual(
+                verify.validate_dispatch(
+                    {**valid_defaults, "operation": "maintenance_continue"},
+                    event_name="workflow_dispatch",
+                    ref="refs/heads/main",
+                    repository=verify.REPOSITORY,
+                ),
+                "maintenance_continue",
+            )
+
+        # Verify preflight runs strictly read-only with zero mutations, pauses, or backups.
+        window = {
+            "main": SHA,
+            "sha": SHA,
+            "expires": maintenance.time.time() + 3600,
+            "drain_seconds": 3900,
+            "api": "consent-protocol-00001-abc",
+            "web": "hushh-webapp-00001-abc",
+            "stage": "consent-protocol-00002-stg",
+            "jobs": sorted(cfg.PRODUCTION.jobs),
+            "queues": sorted(cfg.PRODUCTION.queues),
+            "image": "gcr.io/hushh-pda/maintenance-responder@" + "sha256:" + "a" * 64,
+            "notice_account": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+            "settings": {
+                "consent-protocol": "1" * 64,
+                "hushh-webapp": "2" * 64,
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "GITHUB_RUN_ID": "99001",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_SHA": SHA,
+                "APPLICATION_SHA": SHA,
+                "MAINTENANCE_BUCKET": "hushh-pda-maintenance-state",
+                "MAINTENANCE_ENVIRONMENT": "production",
+                "RUNNER_TEMP": tmp,
+                "WINDOW": json.dumps(window),
+                "PRIOR_API": window["api"],
+                "PRIOR_WEB": window["web"],
+                "PREVIOUS_ACTIVE": "false",
+                "ACTIVE": "false",
+                "STAGED": "false",
+                "FENCE": "true",
+            }
+            with (
+                mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                mock.patch.dict(os.environ, env, clear=False),
+                mock.patch.object(maintenance, "unlocked") as unlocked,
+                mock.patch.object(maintenance, "inventory") as inv,
+                mock.patch.object(maintenance, "maintenance_database") as mdb,
+                mock.patch.object(maintenance, "preflight_database") as pf_db,
+                mock.patch.object(maintenance, "preflight_monitoring") as pf_mon,
+                mock.patch.object(maintenance, "preflight_tasks") as pf_tasks,
+                mock.patch.object(maintenance, "restore_audit") as r_audit,
+                mock.patch.object(maintenance, "check_clients") as chk_cli,
+                mock.patch.object(maintenance, "backup") as mk_backup,
+                mock.patch.object(maintenance, "review") as mk_review,
+                mock.patch.object(maintenance, "record") as mk_record,
+                mock.patch("maintenance_revisions.prepare") as rev_prep,
+                mock.patch("maintenance_revisions.application", return_value={"metadata": {"annotations": {}}}),
+            ):
+                mdb.return_value.__enter__.return_value = {}
+                maintenance.main("preflight")
+                unlocked.assert_called_once()
+                inv.assert_called_once()
+                pf_db.assert_called_once()
+                pf_mon.assert_called_once()
+                pf_tasks.assert_called_once()
+                r_audit.assert_called_once()
+                chk_cli.assert_called_once()
+                mk_backup.assert_not_called()
+                mk_review.assert_not_called()
+                mk_record.assert_not_called()
+                rev_prep.assert_not_called()
+
+        # Verify continue recovers from a post-lock failure without taking a second backup or lock,
+        # and refuses when a candidate receipt already exists.
+        locked_plan = {
+            **window,
+            "run": "77001",
+            "bucket": "hushh-pda-maintenance-state",
+            "project": "hushh-pda",
+            "fence": "true",
+            "previous_drive_active": "false",
+            "notices": {
+                "consent-protocol": "consent-protocol-notice-77001",
+                "hushh-webapp": "hushh-webapp-notice-77001",
+            },
+            "tags": {"consent-protocol": {}, "hushh-webapp": {}},
+            "continue_spec": {
+                "api_image": "gcr.io/hushh-pda/consent-protocol@sha256:" + "b" * 64,
+                "web_image": "gcr.io/hushh-pda/hushh-webapp@sha256:" + "c" * 64,
+                "pod_tag": "prod-" + SHA + "-77001-1",
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "maintenance-vault").mkdir(parents=True, exist_ok=True)
+            spec_out = Path(tmp) / "continue-spec.json"
+            cont_env = {
+                "GITHUB_RUN_ID": "77099",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_SHA": SHA,
+                "APPLICATION_SHA": SHA,
+                "MAINTENANCE_RUN": "77001",
+                "MAINTENANCE_BUCKET": "hushh-pda-maintenance-state",
+                "MAINTENANCE_ENVIRONMENT": "production",
+                "RUNNER_TEMP": tmp,
+                "CONTINUE_SPEC_OUT": str(spec_out),
+            }
+            with (
+                mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                mock.patch.dict(os.environ, cont_env, clear=False),
+                mock.patch.object(maintenance, "read", return_value=json.dumps(locked_plan)),
+                mock.patch.object(maintenance, "verify_unrestored") as vunr,
+                mock.patch.object(maintenance, "configure_hosts"),
+                mock.patch.object(maintenance, "inventory") as inv,
+                mock.patch.object(maintenance, "review") as rev,
+                mock.patch.object(maintenance, "poll_closed") as pclosed,
+                mock.patch.object(maintenance, "maintenance_database") as mdb,
+                mock.patch.object(maintenance, "idle_database") as idledb,
+                mock.patch.object(maintenance, "start_watch") as swatch,
+                mock.patch.object(maintenance, "check_watch"),
+                mock.patch.object(maintenance, "backup") as mk_backup,
+                mock.patch.object(maintenance, "record") as mk_record,
+                mock.patch("maintenance_revisions.verify") as rver,
+                mock.patch("maintenance_revisions.probe_tags", return_value=()),
+                mock.patch.object(
+                    maintenance.subprocess,
+                    "check_output",
+                    return_value="gs://hushh-pda-maintenance-state/maintenance/26.12.19/77001/closed\n",
+                ),
+            ):
+                mdb.return_value.__enter__.return_value = {"PGHOST": "127.0.0.1"}
+                maintenance.main("continue")
+                vunr.assert_called()
+                rev.assert_called_once_with(
+                    locked_plan,
+                    "continue",
+                    "consent-protocol-notice-77001",
+                    "hushh-webapp-notice-77001",
+                )
+                rver.assert_called()
+                pclosed.assert_called_once()
+                idledb.assert_called_once_with(3900)
+                swatch.assert_called_once()
+                mk_backup.assert_not_called()
+                mk_record.assert_not_called()
+                self.assertEqual(json.loads(spec_out.read_text())["run"], "77001")
+
+            # Must refuse continue once candidate receipt exists (forces maintenance_open instead).
+            with (
+                mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                mock.patch.dict(os.environ, cont_env, clear=False),
+                mock.patch.object(maintenance, "read", return_value=json.dumps(locked_plan)),
+                mock.patch.object(maintenance, "verify_unrestored"),
+                mock.patch.object(maintenance, "configure_hosts"),
+                mock.patch("maintenance_revisions.probe_tags", return_value=()),
+                mock.patch.object(
+                    maintenance.subprocess,
+                    "check_output",
+                    return_value="gs://hushh-pda-maintenance-state/maintenance/26.12.19/77001/candidate\n",
+                ),
+            ):
+                with self.assertRaisesRegex(SystemExit, "candidate already exists"):
+                    maintenance.main("continue")
+
 
 if __name__ == "__main__":
     unittest.main()

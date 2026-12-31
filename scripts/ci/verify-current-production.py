@@ -88,6 +88,8 @@ def validate_dispatch(
     operation = inputs.get("operation") or "deploy"
     if operation not in {
         "maintenance_261219",
+        "maintenance_preflight",
+        "maintenance_continue",
         "maintenance_abort",
         "maintenance_resume",
         "maintenance_open",
@@ -102,7 +104,7 @@ def validate_dispatch(
         raise VerificationError("dispatch_event_invalid")
     if ref != "refs/heads/main" or repository != REPOSITORY:
         raise VerificationError("dispatch_source_untrusted")
-    if operation in {"maintenance_abort", "maintenance_resume", "maintenance_open", "maintenance_restored", "maintenance_refence"}:
+    if operation in {"maintenance_abort", "maintenance_resume", "maintenance_open", "maintenance_restored", "maintenance_refence", "maintenance_continue", "maintenance_preflight"}:
         if (os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
                 or not SHA_PATTERN.fullmatch(inputs.get("sha", ""))
                 or any(inputs.get(k) != v for k, v in VERIFY_DEFAULTS.items())):
