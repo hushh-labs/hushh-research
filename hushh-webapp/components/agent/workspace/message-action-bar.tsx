@@ -24,11 +24,9 @@ export function dispatchOneChatReplyMessage(detail: OneChatReplyMessageDetail): 
   );
 }
 
-export const DELETE_EXCHANGE_LABEL = "Delete exchange";
-export const DELETE_EXCHANGE_HINT =
-  "Removes your message, One's tool work, and reply from chat history and context.";
+export const DELETE_EXCHANGE_LABEL = "Delete";
 export const DELETE_EXCHANGE_TOOLTIP =
-  "Deletes this entire exchange (your message, One's tool work, and One's reply) from chat history and One's conversation context.";
+  "Deletes this message and One's reply from chat history.";
 
 export const MESSAGE_ACTION_ICON_BUTTON_CLASSNAME =
   "relative grid h-7 w-7 touch-manipulation place-items-center overflow-hidden rounded-md border border-transparent text-[rgba(0,0,0,0.46)] transition-[background-color,border-color,color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200";

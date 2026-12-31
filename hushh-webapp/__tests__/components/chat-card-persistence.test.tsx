@@ -197,7 +197,7 @@ async function ask(text: string, reply: string | RegExp) {
   await quiet();
 }
 const tap = (button: HTMLElement) => act(async () => { fireEvent.click(button); });
-const DELETE_OR_MENU = '[data-testid="agent-message-open-actions"], button[aria-label="Delete exchange"]';
+const DELETE_OR_MENU = '[data-testid="agent-message-open-actions"], button[aria-label="Delete"]';
 /** The newest reply shows its Delete; every other message keeps it in its own menu. */
 const deleteMessage = async (say: string) => {
   let row: HTMLElement | null = screen.getByText(say);
@@ -208,7 +208,7 @@ const deleteMessage = async (say: string) => {
     await tap(within(await screen.findByTestId("one-message-long-press-sheet")).getByRole("button", { name: /^Delete/ }));
   }
   const dialog = await screen.findByRole("alertdialog");
-  await tap(within(dialog).getByRole("button", { name: /^(Delete exchange|Remove from view)$/ }));
+  await tap(within(dialog).getByRole("button", { name: /^(Delete|Remove)$/ }));
 };
 /** Closes the app: nothing this page kept in memory survives. */
 async function reload(view: ReturnType<typeof render>) {
@@ -884,9 +884,9 @@ describe("a task One may finish by itself", { timeout: 20000 }, () => {
     await ask("I finished the agenda", SAY);
     await ask("what is the weather", "It is sunny.");
     load.mockResolvedValue(oneMatch);
-    fireEvent.click(screen.getAllByRole("button", { name: "Delete exchange" }).at(-1)!);
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);
     const dialog = await screen.findByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: /^(Delete exchange|Remove from view)$/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /^(Delete|Remove)$/ }));
     await waitFor(() => {
       expect(screen.queryByText("It is sunny.")).toBeNull();
       expect(screen.queryByText("what is the weather")).toBeNull();

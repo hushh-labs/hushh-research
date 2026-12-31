@@ -8,10 +8,10 @@ import {
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
-  AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { isVaultUnlockGenerationCurrent } from "@/lib/vault/session-epoch";
 
@@ -30,50 +30,82 @@ export function useExchangeDeleteReview({
   ownerId, conversationId, unlockGeneration, pathname, active, isCurrent, onDelete,
 }: DeleteReviewOptions) {
   const [review, setReview] = useState<{ scope: string; messageId: string } | null>(null);
+  const [showDetails, setShowDetails] = useState(false);
   const scope = JSON.stringify([ownerId, conversationId, unlockGeneration, pathname]);
   const available = active && Boolean(ownerId);
   const open = available && review?.scope === scope;
   // A retained chat must not reopen an old confirmation when its owner returns.
-  if (review && !open) setReview(null);
+  if (review && !open) {
+    setReview(null);
+    if (showDetails) setShowDetails(false);
+  }
+
+  function closeReview() {
+    setReview(null);
+    setShowDetails(false);
+  }
 
   function requestDeleteExchange(messageId: string) {
     if (available && messageId && isVaultUnlockGenerationCurrent(unlockGeneration) && isCurrent()) {
+      setShowDetails(false);
       setReview({ scope, messageId });
     }
   }
 
   function confirm() {
-    setReview(null);
+    closeReview();
     if (open && review && isVaultUnlockGenerationCurrent(unlockGeneration) && isCurrent()) {
       onDelete(review.messageId);
     }
   }
 
   useBackLayer(pathname, open ? 4 : 0, () => {
-    setReview(null);
+    closeReview();
     return true;
   });
 
   const deleteExchangeDialog = (
-    <AlertDialog open={open} onOpenChange={(next) => { if (!next) setReview(null); }}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
+    <AlertDialog open={open} onOpenChange={(next) => { if (!next) closeReview(); }}>
+      <AlertDialogContent size="sm" className="gap-4 p-5">
+        <AlertDialogHeader className="place-items-start text-left">
           <AlertDialogTitle>
-            {conversationId ? "Delete this exchange?" : "Remove this exchange from view?"}
+            {conversationId ? "Delete this message?" : "Remove from this screen?"}
           </AlertDialogTitle>
           <AlertDialogDescription>
             {conversationId
-              ? "This removes your message, any reply and related tool activity from chat history and the context One uses for future replies."
-              : "This only removes the exchange from this screen. It may still appear in chat history and the context One uses for future replies."}
-            {" "}Saved memories stay in Memory until you remove them there. Completed actions won’t be undone.
+              ? "Removes your message and One’s reply. This can’t be undone."
+              : "Hides this message from this screen only."}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel size="action">Cancel</AlertDialogCancel>
-          <AlertDialogAction size="action" variant="destructive" onClick={confirm}>
-            {conversationId ? "Delete exchange" : "Remove from view"}
+        {showDetails ? (
+          <p
+            data-testid="exchange-delete-details"
+            className="rounded-xl bg-foreground/[0.045] px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+          >
+            {conversationId
+              ? "Also removes related tool activity from chat history and future context."
+              : "It may still appear in chat history and future context."}
+            {" "}Saved memories stay in Memory. Completed actions won’t be undone.
+          </p>
+        ) : null}
+        <div className="flex flex-col gap-2">
+          <AlertDialogAction size="action" variant="destructive" className="w-full" onClick={confirm}>
+            {conversationId ? "Delete" : "Remove"}
           </AlertDialogAction>
-        </AlertDialogFooter>
+          <AlertDialogCancel size="action" className="w-full">
+            Cancel
+          </AlertDialogCancel>
+          <Button
+            type="button"
+            variant="secondary"
+            size="action"
+            aria-expanded={showDetails}
+            className="w-full border-transparent bg-foreground/[0.05] text-foreground hover:bg-foreground/[0.09]"
+            onClick={() => setShowDetails((prev) => !prev)}
+          >
+            {showDetails ? "Hide details" : "Learn more"}
+          </Button>
+        </div>
       </AlertDialogContent>
     </AlertDialog>
   );
