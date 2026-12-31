@@ -64,6 +64,23 @@ const STOP_RETRIES = 3;
 /** Waits 1.5, 3, then 6 seconds: quick enough to follow a chat, slow enough for a full gateway. */
 export const busyRetryDelayMs = (attempt: number) => Math.min(1_500 * 2 ** attempt, 6_000);
 
+/**
+ * The newest saved question, when this device doesn't show it yet. A question sent from here has
+ * another id until the chat reloads, so equal texts in a row are counted instead.
+ */
+export function findRemoteQuestion<Message extends { id: string; role: string; text: string }>(
+  saved: Message[],
+  shown: Message[],
+): Message | undefined {
+  const question = saved.findLast(({ role }) => role === "user");
+  if (!question || shown.some(({ id }) => id === question.id)) return undefined;
+  const repeats = (messages: Message[]) => {
+    const questions = messages.filter(({ role }) => role === "user");
+    return questions.length - 1 - questions.findLastIndex(({ text }) => text !== question.text);
+  };
+  return repeats(saved) > repeats(shown) ? question : undefined;
+}
+
 function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)

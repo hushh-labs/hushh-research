@@ -94,3 +94,14 @@ it("shows a question from another device that is saved after its answer starts",
   await waitFor(() => expect(screen.getByText("The saved answer")).toBeInTheDocument(), { timeout: 8_000 });
   expect(screen.getAllByText("asked on the phone")).toHaveLength(1);
 }, 20_000);
+
+it("shows a question from another device that repeats the one before", async () => {
+  const { events, pod } = openMainChat();
+  pod.saved = [row("m1", "user", "yes"), row("m2", "assistant", "first answer")];
+  await screen.findByText("first answer");
+  await events.push("snapshot", { active: [] });
+  await events.push("run_started", run);
+  expect(screen.getAllByText("yes")).toHaveLength(1);
+  pod.saved = [...pod.saved, row("m3", "user", "yes")];
+  await waitFor(() => expect(screen.getAllByText("yes")).toHaveLength(2), { timeout: 5_000 });
+}, 20_000);

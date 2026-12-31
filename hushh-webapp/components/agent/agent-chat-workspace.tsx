@@ -668,6 +668,7 @@ import { buildPendingEmailDraftContext, type PendingEmailDraftContext } from "@/
 import {
   attachPodChatLiveStream,
   busyRetryDelayMs,
+  findRemoteQuestion,
   stopMirroredPodTurn,
   subscribePodChatRunEvents,
   type PodChatRunEvent,
@@ -17889,9 +17890,8 @@ export function AgentChatWorkspace({
             force: true,
           }).catch(() => []);
           if (!isStillMirroring()) return;
-          const question = storedMessagesToAgentMessages(history).findLast((item) => item.role === "user");
-          const shown = messagesRef.current.findLast((item) => item.role === "user");
-          if (question && question.id !== shown?.id && question.text !== shown?.text) {
+          const question = findRemoteQuestion(storedMessagesToAgentMessages(history), messagesRef.current);
+          if (question) {
             setMessages((current) => {
               const answerAt = current.findIndex((item) => item.id === mirrorMessageId);
               return current.toSpliced(answerAt < 0 ? current.length : answerAt, 0, question);
