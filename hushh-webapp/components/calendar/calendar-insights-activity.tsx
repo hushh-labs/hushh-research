@@ -32,6 +32,7 @@ import { CalendarInsightsView, PAST_PAGE, PAST_PREVIEW, type NextStep, type Past
 import { InsightsFrame, LibrarySheet, MeetingSheet, SenderSheet } from "./calendar-insights-sheets";
 import sheetStyles from "./calendar-insights-sheets.module.css";
 import { CalendarConnectorRequiredDialog } from "./calendar-connector-required-dialog";
+import { openAgentUpdates } from "./calendar-agent-updates";
 import { openDriveConnector } from "./calendar-drive-notice";
 import { useMeetingFileIndex } from "./use-meeting-file-index";
 import palette from "./calendar-insights-palette.module.css";
@@ -85,7 +86,7 @@ const shortDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day)
 export function CalendarInsightsActivity({
   userId, accounts, scope, today, zone, now, revision, getIdToken, getVaultOwnerToken,
   privateRequests, mailDisconnected, mailChecking, mailIncomplete, onPrivateRequest,
-  onReconnect, files, initialFiles = false, followupsAvailable = false, coverageLimited = false,
+  onReconnect, onSchedule, files, initialFiles = false, followupsAvailable = false, coverageLimited = false,
   followups = [], followupsSettled = true, taskActions = null, privateOwner = false, onChat, onOpenMailRequest,
   active = true,
 }: {
@@ -93,7 +94,7 @@ export function CalendarInsightsActivity({
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null; recoverVaultOwnerToken?: () => Promise<string | null>;
   mailDisconnected?: boolean; privateRequests?: MailRequest[]; onPrivateRequest?: (id: string) => void; mailChecking?: boolean; mailIncomplete?: boolean;
   onOpenMailRequest?: (accountId: string, requestId: string) => void;
-  onReconnect?: (accountId: string) => void; files?: (close: () => void, showFollowups: boolean) => ReactNode; initialFiles?: boolean; followupsAvailable?: boolean; coverageLimited?: boolean;
+  onReconnect?: (accountId: string) => void; onSchedule?: () => void; files?: (close: () => void, showFollowups: boolean) => ReactNode; initialFiles?: boolean; followupsAvailable?: boolean; coverageLimited?: boolean;
   followups?: readonly FollowupTask[]; followupsSettled?: boolean; taskActions?: ScheduleTaskActions | null; privateOwner?: boolean;
   onChat?: (prompt?: string) => void; active?: boolean;
 }) {
@@ -556,14 +557,22 @@ export function CalendarInsightsActivity({
   const requested = sheet?.kind === "request" ? allActions.find(action => action.id === sheet.id && !action.done) : undefined;
   const requestedRow = requested ? rowFor(requested.id) : undefined;
   const requestedQuote = requested ? quoteFor(requested.id) : "";
+  // Why Notes or Recordings has nothing to show, and the one tap that moves the owner on.
+  const outdated = failed.some(({ slices, modes }) => modes.some(mode => slices?.[mode]?.updateRequired));
+  const signedOut = failed.find(({ account }) => !account.connected)?.account;
+  const libraryStep = (kind: "notes" | "recordings") =>
+    outdated ? { text: `Your private agent needs an update to show your ${kind}.`, label: "Update agent", run: () => { close(); openAgentUpdates(); } }
+    : signedOut && onReconnect ? { text: `${label(signedOut)} needs you to sign in again.`, label: "Sign in", run: () => { close(); onReconnect(signedOut.account_id); } }
+    : failed.length ? { text: "Couldn’t check all your meetings.", label: "Try again", run: () => failed.forEach(({ account, modes }) => retryRead.current?.(account, modes, true)) }
+    : null;
   const banner = <>
     {failed.map(({ account: failure, slices, modes }) => {
       const updateRequired = modes.some(mode => slices?.[mode]?.updateRequired);
       return <div key={failure.account_id} className={styles.feedback} role="status">
         <span>{!failure.connected ? label(failure) + " needs you to sign in again."
-          : updateRequired ? "Update your private agent to see more meetings." : "Some meetings may be missing."}</span>
-        <CalendarCompactAction onClick={() => failure.connected
-          ? retryRead.current?.(failure, modes, true) : onReconnect?.(failure.account_id)}>Retry</CalendarCompactAction>
+          : updateRequired ? "Your private agent needs an update to show past meetings." : "Some meetings may be missing."}</span>
+        <CalendarCompactAction onClick={() => !failure.connected ? onReconnect?.(failure.account_id)
+          : updateRequired ? openAgentUpdates() : retryRead.current?.(failure, modes, true)}>{!failure.connected ? "Sign in" : updateRequired ? "Update agent" : "Try again"}</CalendarCompactAction>
       </div>;
     })}
     {message && <p className={styles.feedback} role="status">{message}</p>}
@@ -586,6 +595,7 @@ export function CalendarInsightsActivity({
       day={day} setDay={value => { if (value !== picked) { setLookup(undefined); setPicked(value); } }} unavailable={Boolean(dated?.partial)}
       rows={day ? rowsWith(datedRows, sheet.kind === "notes" ? "notes" : "recording").slice(0, LIBRARY_LIMIT)
         : sheet.kind === "notes" ? notesEntries : recordingEntries} today={today} zone={zone}
+      step={libraryStep(sheet.kind)} onSchedule={onSchedule && (() => { close(); onSchedule(); })}
       missingDrive={missingDrive} onConnect={() => { close(); openDriveConnector(); }}
       checking={day ? !dated || datedIndex.state === "loading" : fileIndex.state === "loading" || historyLoading}
       onClose={close} onOpen={openEntry} /> : null}

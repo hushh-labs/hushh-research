@@ -842,6 +842,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
               coverageLimited={Boolean(status.over_limit || unsupportedAccountCount)}
               getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken}
               onReconnect={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)}
+              onSchedule={() => addMeeting(null)}
               followups={scheduleTasks.followups} followupsSettled={scheduleTasks.settled !== false} taskActions={taskActions} privateOwner={privateOwner}
               onChat={prompt => onChat(prompt)}
               onOpenMailRequest={(accountId, requestId) => {

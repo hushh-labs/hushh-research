@@ -132,9 +132,11 @@ function Sorter({ value, onChange }: { value: "newest" | "oldest"; onChange: (va
 }
 
 /** Filter the same occurrences that the tile counts, including separate dates in a series. */
-export function LibrarySheet({ kind, day, setDay, unavailable, rows, checking, today, zone, missingDrive, onConnect, onClose, onOpen }: {
+export function LibrarySheet({ kind, day, setDay, unavailable, rows, checking, today, zone, step, onSchedule, missingDrive, onConnect, onClose, onOpen }: {
   day: string; setDay: (value: string) => void; unavailable: boolean;
   kind: "notes" | "recordings"; rows: PastRow[]; checking: boolean; today: string; zone: string;
+  /** Something stopped the read: what it was, and the one action that fixes it. */
+  step?: { text: string; label: string; run: () => void } | null; onSchedule?: () => void;
   missingDrive: string[]; onConnect: () => void; onClose: () => void; onOpen: (row: PastRow, kind: "notes" | "recordings") => void;
 }) {
   const [query, setQuery] = useState("");
@@ -145,15 +147,20 @@ export function LibrarySheet({ kind, day, setDay, unavailable, rows, checking, t
     [event.title, event.calendar_name, dateText(date), ...insightAttendees(event).map(person => person.label)]
       .join(" ").toLocaleLowerCase().includes(text)));
   if (sort === "oldest") shown.reverse();
+  const empty = !checking && !unavailable && !rows.length && !day;
+  const blocked = empty && step ? step : null;
+  const next = blocked ?? (!empty ? null : missingDrive.length ? { text: `Connect Google Drive to see your ${kind}.`, label: "Connect Google Drive", run: onConnect }
+    : { text: kind === "notes" ? "No notes yet. Turn on notes in your next Google Meet and they will show here." : "No recordings yet. Record your next Google Meet and it will show here.",
+      label: "Schedule a meeting", run: onSchedule });
   return <InsightsFrame library title={kind === "notes" ? "Notes" : "Recordings"} onClose={onClose}>
-    <SheetSearch label={`Search ${kind}`} value={query} onChange={setQuery} />
+    {blocked ? null : <><SheetSearch label={`Search ${kind}`} value={query} onChange={setQuery} />
     <div className={styles.toolbar}>
       <button type="button" className={styles.dateChip} onClick={() => setPicking(true)} aria-haspopup="dialog">
         <Calendar aria-hidden size={16} strokeWidth={1.75} />{day ? dateText(day) : "Choose date"}
       </button>
       {day ? <button type="button" className={styles.clear} onClick={() => setDay("")}>Latest 30</button> : null}
       <Sorter value={sort} onChange={setSort} />
-    </div>
+    </div></>}
     <CalendarDateDialog open={picking} onOpenChange={setPicking} value={day || today} today={today} onSelect={value => { setDay(value); setPicking(false); }} />
     {missingDrive.length && shown.length ? <button type="button" className={styles.emailRow} onClick={onConnect}>Connect Google Drive for {missingDrive.join(", ")}</button> : null}
     {shown.length ? <ul className={styles.library}>
@@ -182,12 +189,9 @@ export function LibrarySheet({ kind, day, setDay, unavailable, rows, checking, t
       })}
     </ul> : <div className={styles.empty} role="status">
       <p>{checking ? "Checking your meetings. A large calendar can take a moment." : unavailable ? "Couldn’t check that date. Choose it again to retry." : rows.length ? "Nothing matches that search."
-        : day ? "No files found for this date."
-        : kind === "notes" ? "Notes from your meetings appear here once Drive is connected or notes are attached in Google Meet."
-        : "Recordings from your meetings appear here once recorded in Google Meet and saved to Drive."}</p>
-      {!checking && !rows.length && missingDrive.length ? (
-        <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.primary}`} onClick={onConnect}>Connect Google Drive</MorphyButton>
-      ) : null}
+        : next?.text ?? "No files found for this date."}</p>
+      {next?.run ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.primary}`} onClick={next.run}>{next.label}</MorphyButton>
+        : !checking && !rows.length && missingDrive.length ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.primary}`} onClick={onConnect}>Connect Google Drive</MorphyButton> : null}
     </div>}
   </InsightsFrame>;
 }
