@@ -196,6 +196,25 @@ def notice_tag(plan):
     return tag
 
 
+def template_labels(name, rev, plan):
+    labels = rev["metadata"]["labels"]
+    require(
+        re.fullmatch("[0-9a-f]{40}", labels.get("deploy-sha", "")),
+        "missing template source",
+    )
+    if name == API:
+        require(
+            labels.get("account-deletion-contract") == "v201",
+            "missing cleanup contract",
+        )
+    require(
+        rev["spec"]["serviceAccountName"] != plan["notice_account"], "notice identity"
+    )
+    return {
+        k: labels[k] for k in ("deploy-sha", "account-deletion-contract") if k in labels
+    }
+
+
 def prepare(plan):
     require(
         cfg.current.image(plan["image"])
@@ -213,44 +232,48 @@ def prepare(plan):
         require(active == plan[key], "baseline drift")
         if name == API:
             require(tags.get("stage") == plan["stage"], "stage drift")
-        if "stage" in tags:
-            stage = application(name, tags["stage"])
+        stage = application(name, tags["stage"]) if "stage" in tags else None
+        if stage is not None:
             require(
                 stage["metadata"]["labels"]["deploy-sha"] == plan["sha"], "stage source"
             )
         require(notice_tag(plan) not in tags, "notice tag collision")
         original = copy.deepcopy(current["spec"]["template"])
         latest = current["status"]["latestCreatedRevisionName"]
-        expected = original["metadata"].get("name") or active
+        expected = original["metadata"].get("name") or latest
         check_deployment(current, expected, active, tags, "pending deployment")
         prior = application(name, active)
-        newest = prior if latest == active else application(name, latest)
-        labels = prior["metadata"]["labels"]
-        require(
-            re.fullmatch("[0-9a-f]{40}", labels.get("deploy-sha", "")),
-            "missing template source",
-        )
-        if name == API:
+        prior_labels = template_labels(name, prior, plan)
+        if latest == active:
+            newest, labels = prior, prior_labels
+        elif stage is not None and latest == tags["stage"]:
+            newest = stage
+            labels = template_labels(name, newest, plan)
+        else:
+            newest = application(name, latest)
+            labels = template_labels(name, newest, plan)
+        accepted = pinned_spec(newest)
+        if latest not in (active, tags.get("stage")):
+            run = newest["metadata"]["labels"].get("maintenance-base", "")
             require(
-                labels.get("account-deletion-contract") == "v201",
-                "missing cleanup contract",
+                re.fullmatch("[0-9]+", run)
+                and latest == f"{name}-baseline-{run}"
+                and (
+                    (labels == prior_labels and accepted == pinned_spec(prior))
+                    or (
+                        stage is not None
+                        and labels == template_labels(name, stage, plan)
+                        and accepted == pinned_spec(stage)
+                    )
+                ),
+                "unrecognized baseline source",
             )
-        original["metadata"]["labels"] = {
-            key: labels[key]
-            for key in ("deploy-sha", "account-deletion-contract")
-            if key in labels
-        }
-        require(
-            prior["spec"]["serviceAccountName"] != plan["notice_account"],
-            "notice identity",
-        )
+        original["metadata"]["labels"] = labels.copy()
         require(len(original["spec"]["containers"]) == 1, "multiple app containers")
         (container,) = original["spec"]["containers"]
-        serving = pinned_spec(prior)
         source = newest["spec"]["containers"][0]
         require(
-            pinned_spec(newest) == serving
-            and container["image"]
+            container["image"]
             in (
                 source["image"],
                 newest["status"]["imageDigest"],
@@ -261,13 +284,13 @@ def prepare(plan):
         container["image"] = newest["status"]["imageDigest"]
         if "name" not in container:
             # Cloud Run assigns a name to the revision's single unnamed container.
-            serving["containers"][0].pop("name", None)
+            accepted["containers"][0].pop("name", None)
         require(
-            original["spec"] == serving and container["image"] != plan["image"],
-            "template does not match serving application",
+            original["spec"] == accepted and container["image"] != plan["image"],
+            "template does not match accepted application",
         )
         plan["tags"][name] = tags
-        plan["templates"][name] = active
+        plan["templates"][name] = latest
         plan["notices"][name] = f"{name}-notice-{plan['run']}"
         originals[name] = (current, original)
     return originals
@@ -284,9 +307,12 @@ def restore_template(plan, name, current, original, active, tags):
 def verify_baseline(plan, name, restored, active, tags):
     reset = f"{name}-baseline-{plan['run']}"
     check_deployment(restored, reset, active, tags, "template restore drift")
+    baseline = application(name, reset)
+    source = application(name, plan["templates"][name])
     require(
-        pinned_spec(application(name, reset))
-        == pinned_spec(application(name, plan["templates"][name])),
+        pinned_spec(baseline) == pinned_spec(source)
+        and template_labels(name, baseline, plan)
+        == template_labels(name, source, plan),
         "template restore drift",
     )
 
