@@ -12,6 +12,7 @@ import { LocalFilesSheet } from "@/components/local-one/local-files-sheet";
 import { LocalPage } from "@/components/local-one/local-page";
 import { LocalPlansSheet } from "@/components/local-one/local-plans-sheet";
 import { LocalSidebar } from "@/components/local-one/local-sidebar";
+import { LocalToolsSheet } from "@/components/local-one/local-tools-sheet";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import type { LocalAgentBridge, LocalChatSummary } from "@/lib/desktop/agent";
 import { localPageOf, openLocalPage } from "@/lib/desktop/local-pages";
@@ -31,6 +32,7 @@ export function LocalChat({
   const [chatId, setChatId] = useState<string>();
   const [filesOpen, setFilesOpen] = useState(false);
   const [plansOpen, setPlansOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const page = localPageOf(usePathname()) ?? "chat";
   const conversation = useRef<LocalConversationHandle>(null);
@@ -79,6 +81,7 @@ export function LocalChat({
           if (chatId === id) conversation.current?.newChat();
         }}
         onTasks={go(() => setPlansOpen(true))}
+        onTools={go(() => setToolsOpen(true))}
         onFiles={go(() => setFilesOpen(true))}
         onChangeModel={onChangeModel}
         onLock={onLock}
@@ -109,10 +112,17 @@ export function LocalChat({
           active={page === "chat"}
           onChat={setChatId}
           onChanged={refresh}
+          onVoiceSetUp={() => setToolsOpen(true)}
         />
         {page === "chat" ? null : <LocalPage name={page} />}
       </main>
       <LocalPlansSheet agent={agent} open={plansOpen} onOpenChange={setPlansOpen} />
+      <LocalToolsSheet
+        agent={agent}
+        voice={window.__HUSHH_DESKTOP__?.voice}
+        open={toolsOpen}
+        onOpenChange={setToolsOpen}
+      />
       <LocalFilesSheet agent={agent} open={filesOpen} onOpenChange={setFilesOpen} />
     </div>
   );

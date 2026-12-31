@@ -9,7 +9,7 @@ import { decryptData, encryptData } from "@/lib/vault/encrypt";
 export interface Entry {
   /** Unique in the whole vault. */
   id: string;
-  kind: "chat" | "message" | "file" | "task" | "schedule";
+  kind: "chat" | "message" | "file" | "task" | "schedule" | "setting";
   /** What it belongs to, such as the chat of a message. */
   parent?: string;
   value: unknown;

@@ -7,6 +7,7 @@ import type { LocalAgentBridge, LocalChatMessage, LocalNotice } from "./agent";
 import type { DesktopBankBridge } from "./bank";
 import type { DesktopLocationBridge } from "./location";
 import type { DesktopKeyringStatus, DesktopLocalPrincipalState } from "./runtime";
+import type { LocalVoiceBridge, LocalVoiceStatus } from "./voice";
 import type { LocalVaultBridge, LocalVaultState } from "./vault";
 
 /**
@@ -46,6 +47,14 @@ export interface DesktopCalls {
   "agent:list-plans": LocalAgentBridge["listPlans"];
   "agent:set-task-completed": LocalAgentBridge["setTaskCompleted"];
   "agent:remove-plan": LocalAgentBridge["removePlan"];
+  "agent:get-web-search": LocalAgentBridge["getWebSearch"];
+  "agent:set-web-search": LocalAgentBridge["setWebSearch"];
+  "voice:status": LocalVoiceBridge["getStatus"];
+  "voice:download": LocalVoiceBridge["download"];
+  "voice:cancel-download": LocalVoiceBridge["cancelDownload"];
+  "voice:remove": LocalVoiceBridge["remove"];
+  "agent:prepare-listening": LocalVoiceBridge["prepare"];
+  "agent:transcribe": LocalVoiceBridge["transcribe"];
   "profile:state"(): DesktopLocalPrincipalState;
   "profile:start"(): DesktopLocalPrincipalState;
   "bank:connect": DesktopBankBridge["connect"];
@@ -58,6 +67,7 @@ export interface DesktopEvents {
   "account:return": string;
   "account:lock": true;
   "models:status": LocalModelsStatus;
+  "voice:status": LocalVoiceStatus;
   "vault:state": LocalVaultState;
   "agent:message": LocalChatMessage;
   "agent:notice": LocalNotice;

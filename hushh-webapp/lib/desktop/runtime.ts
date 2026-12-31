@@ -7,6 +7,7 @@ import type { LocalAgentBridge } from "./agent";
 import type { LocalVaultBridge } from "./vault";
 import type { DesktopBankBridge } from "./bank";
 import type { DesktopLocationBridge } from "./location";
+import type { LocalVoiceBridge } from "./voice";
 
 export const DESKTOP_BRIDGE_VERSION = 1 as const;
 
@@ -45,6 +46,7 @@ export interface DesktopBridge {
   readonly agent: LocalAgentBridge;
   readonly bank: DesktopBankBridge;
   readonly location: DesktopLocationBridge;
+  readonly voice: LocalVoiceBridge;
 }
 
 declare global {

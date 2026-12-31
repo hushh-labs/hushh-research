@@ -22,6 +22,7 @@ import { fileChange, messageChange, readFile, readFiles, taskChange } from "./re
 import type { Offer, Schedule, StoredChat, StoredMessage, Task } from "./records";
 import { excerpt, FILE_MAX, oneLine, runTool } from "./tools";
 import { reviewChat, runTurn, warmUp } from "./turn";
+import { choose, readChoice } from "./web-search";
 
 const SHOW_EVERY = 40;
 const SAVE_EVERY = 1_000;
@@ -51,6 +52,7 @@ export class LocalAgent {
     private readonly vault: LocalVault,
     private readonly engine: LocalInferenceEngine,
     private readonly tell: (message: LocalChatMessage) => void,
+    private readonly request: typeof fetch = fetch,
   ) {}
 
   /** Lets the model read the fixed instructions before the first question. */
@@ -281,6 +283,17 @@ export class LocalAgent {
     });
   }
 
+  getWebSearch() {
+    return readChoice(this.opened);
+  }
+
+  setWebSearch(service: unknown, key?: unknown) {
+    return this.inOrder(async () => {
+      await this.opened.write([await choose(this.opened, service, key)]);
+      return readChoice(this.opened);
+    });
+  }
+
   private get opened() {
     if (!this.vault.opened) throw new Error("VAULT_LOCKED");
     return this.vault.opened;
@@ -338,6 +351,7 @@ export class LocalAgent {
     };
     try {
       await runTurn({
+        request: this.request,
         engine: this.engine,
         vault: this.opened,
         history,

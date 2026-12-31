@@ -26,6 +26,8 @@ export class TurnError extends Error {
 }
 
 interface Turn {
+  /** The way to the internet, for web_search only. */
+  request: typeof fetch;
   engine: LocalInferenceEngine;
   vault: OpenVault;
   /** Everything before this turn, oldest first. */
@@ -42,7 +44,7 @@ interface Turn {
 }
 
 /** Answers one message. Fills `reply` as it goes, so whatever exists survives a stop or a crash. */
-export async function runTurn({ engine, vault, question, reply, signal, alive, show, save, history }: Turn) {
+export async function runTurn({ request: reach, engine, vault, question, reply, signal, alive, show, save, history }: Turn) {
   const context = turnContext(await readFiles(vault), new Date());
   const newest = { role: "user", content: `${context}\n\n${withFiles(question, question.text)}` };
   const messages: ModelMessage[] = [
@@ -93,8 +95,9 @@ export async function runTurn({ engine, vault, question, reply, signal, alive, s
       if (!result) {
         reply.activity = Object.hasOwn(TOOLS, name) ? TOOLS[name].activity : undefined;
         show();
-        const outcome = await runTool(name, argumentsJson, vault);
+        const outcome = await runTool(name, argumentsJson, vault, { request: reach, signal });
         if (outcome.card) reply.cards.push(outcome.card);
+        if (outcome.search) reply.searches = [...(reply.searches ?? []), outcome.search];
         Object.assign(reply.offers, outcome.offers);
         await save(outcome.changes ?? []);
         show();

@@ -5,22 +5,25 @@
  * The agent's own process. It alone holds the vault key and readable text, and it ends when the vault
  * is locked, so the system clears that memory. Started by index.ts in this folder.
  */
+import { net } from "electron";
+
 import type { LocalAttachment } from "../../../../lib/desktop/agent";
 import type { DesktopCalls, DesktopEvents } from "../../../../lib/desktop/calls";
 import type { LocalEngineStatus } from "../../../../lib/desktop/models";
 import { createLocalEngine } from "../models/engine";
 import { LocalVault } from "../vault/vault";
+import { Listener } from "../voice/listener";
 import { LocalAgent } from "./agent";
 import { Planner } from "./planner";
 
-export type AgentCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}`> | "engine:stop";
+export type AgentCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}`> | "engine:stop" | "listening:stop";
 export type FromAgent =
   | { id: number; value: unknown }
   | { id: number; error: string }
   | { engine: LocalEngineStatus }
   | { [Name in keyof DesktopEvents]: { event: Name; message: DesktopEvents[Name] } }[keyof DesktopEvents];
 
-const [vaultFile, dataDir, engineDir] = process.argv.slice(2);
+const [vaultFile, dataDir, engineDir, voiceDir] = process.argv.slice(2);
 const post = (message: FromAgent) => process.parentPort.postMessage(message);
 
 const engine = createLocalEngine({
@@ -29,7 +32,8 @@ const engine = createLocalEngine({
   onStatus: (status) => post({ engine: status }),
 });
 const vault = new LocalVault(vaultFile);
-const agent = new LocalAgent(vault, engine, (message) => post({ event: "agent:message", message }));
+const agent = new LocalAgent(vault, engine, (message) => post({ event: "agent:message", message }), net.fetch as typeof fetch);
+const listener = new Listener(voiceDir, engineDir);
 
 const planner = new Planner(vault, agent, (message) => post({ event: "agent:notice", message }));
 
@@ -62,9 +66,10 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
     planner.stop();
     await agent.stop();
     vault.close();
-    await engine.stop();
+    await Promise.all([engine.stop(), listener.stop()]);
   },
   "engine:stop": () => engine.stop(),
+  "listening:stop": () => listener.stop(),
   "agent:list-chats": () => agent.listChats(),
   "agent:open-chat": (chatId) => agent.openChat(text(chatId)),
   "agent:rename-chat": (chatId, title) => agent.renameChat(text(chatId), text(title)),
@@ -85,6 +90,17 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
   "agent:set-task-completed": (id, completed) =>
     agent.setTaskCompleted(text(id), completed === true),
   "agent:remove-plan": (id) => agent.removePlan(text(id)),
+  "agent:get-web-search": () => agent.getWebSearch(),
+  "agent:set-web-search": (service, key) => agent.setWebSearch(service, key),
+  "agent:prepare-listening": () => {
+    if (!vault.opened) throw new Error("VAULT_LOCKED");
+    return listener.prepare();
+  },
+  "agent:transcribe": (sound) => {
+    if (!vault.opened) throw new Error("VAULT_LOCKED");
+    if (!(sound instanceof Uint8Array)) throw new Error("ARGUMENT_INVALID");
+    return listener.transcribe(sound);
+  },
 };
 
 process.parentPort.on("message", async ({ data }) => {

@@ -18,6 +18,7 @@ import { limitPermissions } from "./permissions";
 import { addProfile } from "./profile/profile";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
+import { addVoice } from "./voice";
 import { lastPlace, rememberPlace } from "./window-place";
 import { keepOnOne, recover } from "./window-rules";
 
@@ -37,6 +38,8 @@ let tray: Tray; // A tray that is garbage collected disappears.
 let quitting = false;
 
 app.enableSandbox();
+// Without it, Linux has no voices for reading aloud.
+if (process.platform === "linux") app.commandLine.appendSwitch("enable-speech-dispatcher");
 registerPageScheme();
 app.on("web-contents-created", (_event, contents) => {
   // A bank's window has a session and rules of its own.
@@ -68,7 +71,7 @@ function start() {
 function addParts() {
   addKeyring(desktop);
   addBank(desktop);
-  const vault = addAgent(desktop, addModels(desktop));
+  const vault = addAgent(desktop, addModels(desktop), addVoice(desktop));
   addProfile(desktop, vault);
 }
 

@@ -39,7 +39,11 @@ const config = {
     target: ["dmg"],
     identity: "-",
     category: "public.app-category.productivity",
+    entitlements: "mac-entitlements.plist",
+    entitlementsInherit: "mac-entitlements.plist",
     extendInfo: {
+      NSMicrophoneUsageDescription: "One uses the microphone when you talk with it or make a call.",
+      NSCameraUsageDescription: "One uses the camera for video calls and to scan cards.",
       NSLocationWhenInUseUsageDescription:
         "One uses where you are to show your map and to share it with people you choose.",
     },

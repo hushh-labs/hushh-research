@@ -5,11 +5,14 @@ import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
 
 import { LOCAL_FILE_NAMES, LOCAL_REPEATS } from "../../../../lib/desktop/agent";
 import type { LocalCard, LocalFileName, LocalRepeat } from "../../../../lib/desktop/agent";
+import type { WebSearchRecord } from "../../../../lib/desktop/web-search";
 import type { Change, OpenVault } from "../vault/store";
 import { card } from "./cards";
 import { localTime } from "./planner";
 import { fileChange, fileId, readFile, scheduleChange, taskChange } from "./records";
 import type { Offer, Schedule, StoredMessage, Task } from "./records";
+import { searchWeb, WebSearchError } from "./web-search";
+import type { WebSearchErrorCode } from "./web-search";
 
 export interface ToolOutcome {
   /** What the model reads. */
@@ -17,6 +20,15 @@ export interface ToolOutcome {
   changes?: Change[];
   card?: LocalCard;
   offers?: Record<string, Offer>;
+  /** Shown under the answer, so the person sees what left the computer. */
+  search?: WebSearchRecord;
+}
+
+/** What only some tools need. */
+export interface ToolMeans {
+  /** The way to the internet. Only web_search uses it. */
+  request: typeof fetch;
+  signal?: AbortSignal;
 }
 
 interface Tool {
@@ -25,7 +37,7 @@ interface Tool {
   activity: string;
   parameters: Record<string, { type: string; description: string; enum?: readonly string[] }>;
   required: string[];
-  run(args: Record<string, string>, vault: OpenVault): Promise<ToolOutcome>;
+  run(args: Record<string, string>, vault: OpenVault, means: ToolMeans): Promise<ToolOutcome>;
 }
 
 export const FILE_MAX = 32_000;
@@ -40,6 +52,14 @@ const SECRET = refuse(
   "SECRET_REFUSED",
   "This looks like a password, key or card number. Secrets are never saved to these files.",
 );
+
+const NO_SEARCH: Record<WebSearchErrorCode, string> = {
+  off: "Nothing was searched. Web search is off. Tell the person they can turn it on under Search and voice in the menu.",
+  key_refused: "The search service refused the person's key. They can change it under Search and voice in the menu.",
+  limit_reached: "The search service has reached its limit for now.",
+  offline: "The search service can't be reached. The computer may be offline.",
+  failed: "The search service had a problem.",
+};
 
 /** The names and arguments match the cloud agent's tools in consent-protocol where one exists. */
 export const TOOLS: Record<string, Tool> = {
@@ -188,6 +208,29 @@ export const TOOLS: Record<string, Tool> = {
           text: excerpt(text, words.find((word) => text.toLowerCase().includes(word))!),
         }));
       return { result: { status: "ok", results } };
+    },
+  },
+
+  web_search: {
+    description:
+      "Search the web for fresh or public facts, such as news, prices, opening hours or anything you are not sure about. Only the query leaves the computer, so never put private details about the person in it.",
+    activity: "Searching the web",
+    parameters: { query: { type: "string", description: "A few plain search words." } },
+    required: ["query"],
+    async run({ query }, vault, { request, signal }) {
+      const words = oneLine(query, 200);
+      if (containsSecretSpan(words))
+        return refuse("SECRET_REFUSED", "Passwords, keys and card numbers are never sent to a search.");
+      try {
+        const { service, results } = await searchWeb(vault, words, request, signal);
+        return {
+          result: { status: results.length ? "ok" : "nothing_found", query: words, results },
+          search: { service, query: words, results: results.map(({ title, url }) => ({ title, url })) },
+        };
+      } catch (error) {
+        if (!(error instanceof WebSearchError)) throw error;
+        return refuse(`WEB_SEARCH_${error.code.toUpperCase()}`, NO_SEARCH[error.code]);
+      }
     },
   },
 
@@ -378,6 +421,7 @@ export async function runTool(
   name: string,
   argumentsJson: string,
   vault: OpenVault,
+  means: ToolMeans = { request: fetch },
 ): Promise<ToolOutcome> {
   const tool = Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;
   if (!tool) return refuse("TOOL_UNKNOWN", "There is no such tool.");
@@ -393,7 +437,7 @@ export async function runTool(
   }
   const missing = tool.required.filter((key) => !args[key]?.trim());
   if (missing.length) return refuse("ARGUMENTS_MISSING", `Missing: ${missing.join(", ")}.`);
-  return tool.run(args, vault);
+  return tool.run(args, vault, means);
 }
 
 function changeTask(task: Task, back: Change, title: string): ToolOutcome {
