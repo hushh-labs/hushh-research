@@ -62,7 +62,7 @@ def test_paths_are_only_data_and_requests_are_idempotent(monkeypatch, name, team
     live = pr()
 
     def read(path):
-        assert path in {PREFIX, PREFIX + "/reviews?per_page=100"}
+        assert path in {PREFIX, PREFIX + "/reviews?per_page=100&page=1"}
         return live if path == PREFIX else []
 
     def write(path, method, body):
@@ -158,15 +158,68 @@ def test_only_an_eligible_current_head_review_stops_a_new_request(login, state, 
     assert write.called is asks
 
 
-@pytest.mark.parametrize("status", [403, 422, 500])
-def test_a_refused_request_ends_red(monkeypatch, capsys, status):
+@pytest.mark.parametrize("status,kind", [
+    (401, "permission"), (403, "permission"), (404, "unroutable"), (422, "unroutable"), (500, "failed"),
+])
+def test_a_refused_request_ends_red(monkeypatch, capsys, status, kind):
     """Guards visibility: a request GitHub refuses can never look routed."""
     results, failures = route_docs(refused_write(status))
-    assert not results and len(failures) == 1
-    assert ("Pull requests: Read and write" in failures[0]) is (status != 500)
+    assert not results and failures == [{"pr": 42, "kind": kind, "http": status}]
     monkeypatch.setattr("sys.argv", ["router", "--open", "--apply"])
     monkeypatch.setattr(routing, "route_open", lambda *a, **k: (results, failures))
-    assert routing.main() == 1 and "::error::" in capsys.readouterr().out
+    assert routing.main() == 1
+    output = capsys.readouterr().out
+    assert "::error::" in output and "gh: refused" not in output
+    assert ("Pull requests: Read and write" in output) is (kind == "permission")
+
+
+def test_sweep_requires_complete_review_history_and_isolates_failures(monkeypatch, capsys):
+    """A stale PR or incomplete history cannot suppress a sibling's request or mask denied access."""
+    monkeypatch.setattr(routing, "read_teams", lambda _: ROSTER)
+    monkeypatch.setattr(routing, "MAX_REVIEW_PAGES", 2)
+    live = {n: dict(pr(), number=n) for n in range(42, 48)}
+    older = [{"id": i, "state": "PENDING"} for i in range(1, 101)]
+    approval = {"id": 101, "user": {"login": "maintainer"}, "state": "APPROVED", "commit_id": "a" * 40}
+    last = {42: [approval], 43: older, 44: [dict(r, id=r["id"] + 100) for r in older], 47: []}
+
+    def read(path):
+        if path.endswith("heads/main"):
+            return {"object": {"sha": "d" * 40}}
+        number, _, suffix = path.split("/pulls/")[1].partition("/")
+        n = int(number)
+        if not suffix:
+            return live[n]
+        if suffix == "reviews?per_page=100&page=1":
+            return older if n in last else []
+        assert suffix == "reviews?per_page=100&page=2"
+        return last[n]
+
+    def write(path, method, body):
+        n = int(path.split("/")[-2])
+        if n == 45:
+            live[n]["state"] = "closed"
+            refused_write(422)()
+        if n == 46:
+            refused_write(403)()
+        assert n == 47
+        live[n]["requested_teams"].append({"slug": body["team_reviewers"][0]})
+
+    results, failures = routing.route_open(
+        apply=True, read=read, read_prs=lambda _: [{}, *live.values()], write=write,
+        read_page=lambda _: [{"filename": "docs/file", "status": "modified"}],
+    )
+    assert [f["pr"] for f in failures] == [None, 43, 44, 46]
+    assert [r["pr"] for r in results] == [42, 45, 47]
+    monkeypatch.setattr("sys.argv", ["router", "--open", "--apply", "--json"])
+    monkeypatch.setattr(routing, "route_open", lambda *a, **k: (results, failures))
+    assert routing.main() == 1
+    assert json.loads(capsys.readouterr().out)["summary"] == {
+        "requested": 1, "covered": 1, "missing": 0, "stale": 1, "unroutable": 0, "permission": 1, "failed": 3,
+    }
+    assert routing.report_open(results, [], False) == 0
+    older[-1] = dict(approval, id=100)
+    last[42] = [dict(approval, state="DISMISSED")]
+    assert routing.route(42, read=read, classify=lambda *_: "allowed-maintainers-to-approve")["add"]
 
 
 @pytest.mark.parametrize("requested,refused", [
