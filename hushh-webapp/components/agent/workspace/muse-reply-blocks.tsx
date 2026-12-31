@@ -32,7 +32,6 @@ import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { copyTextToClipboard } from "@/components/agent/chat-markdown-link";
 import { ONE_CHAT_MUSE_BUBBLE_CLASSNAME } from "@/components/agent/chat-message-styles";
 import {
-  DELETE_EXCHANGE_HINT,
   DELETE_EXCHANGE_LABEL,
   DELETE_EXCHANGE_TOOLTIP,
   type OneChatReplyMessageDetail,
@@ -300,15 +299,10 @@ export function MuseBlockActionMenu({
                     aria-label={DELETE_EXCHANGE_LABEL}
                     title={DELETE_EXCHANGE_TOOLTIP}
                     onClick={handleDelete}
-                    className="relative flex min-h-11 w-full touch-manipulation items-start gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm text-destructive transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/60"
+                    className="relative flex min-h-11 w-full touch-manipulation items-center gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm text-destructive transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/60"
                   >
-                    <Trash2 className="mt-0.5 h-[17px] w-[17px] shrink-0" aria-hidden="true" />
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span>{DELETE_EXCHANGE_LABEL}</span>
-                      <span className="text-[11.5px] font-normal leading-4 text-muted-foreground">
-                        {DELETE_EXCHANGE_HINT}
-                      </span>
-                    </span>
+                    <Trash2 className="h-[17px] w-[17px] shrink-0" aria-hidden="true" />
+                    <span>{DELETE_EXCHANGE_LABEL}</span>
                     <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
                   </button>
                 </div>
@@ -924,15 +918,10 @@ export function MessageLongPressSheet({
                     onDelete();
                     onClose();
                   }}
-                  className="relative flex min-h-11 w-full touch-manipulation items-start gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-destructive transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-destructive/10"
+                  className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-destructive transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-destructive/10"
                 >
-                  <Trash2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span>{DELETE_EXCHANGE_LABEL}</span>
-                    <span className="text-[11.5px] font-normal leading-4 text-muted-foreground">
-                      {DELETE_EXCHANGE_HINT}
-                    </span>
-                  </span>
+                  <Trash2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <span>{DELETE_EXCHANGE_LABEL}</span>
                   <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
                 </button>
               ) : null}

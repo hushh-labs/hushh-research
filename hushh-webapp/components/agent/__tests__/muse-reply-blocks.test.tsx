@@ -106,13 +106,13 @@ describe("AgentBubble Muse reply interactions", () => {
     expect(screen.getByRole("button", { name: "Regenerate" })).toBeInTheDocument();
     expect(firstMenuBtn.querySelector(".morphy-ripple-host")).not.toBeNull();
     expect(within(group).getByRole("button", { name: "Copy" }).querySelector(".morphy-ripple-host")).not.toBeNull();
-    const deleteBtn = within(group).getByRole("button", { name: "Delete exchange" });
+    const deleteBtn = within(group).getByRole("button", { name: "Delete" });
     expect(deleteBtn).toBeInTheDocument();
     expect(deleteBtn).toHaveAttribute(
       "title",
-      expect.stringContaining("conversation context"),
+      expect.stringContaining("chat history"),
     );
-    expect(deleteBtn).toHaveTextContent(/history and context/i);
+    expect(deleteBtn).toHaveTextContent(/^Delete$/);
     expect(deleteBtn.querySelector(".morphy-ripple-host")).not.toBeNull();
 
     // Outside click closes menu
@@ -142,7 +142,7 @@ describe("AgentBubble Muse reply interactions", () => {
 
     fireEvent.click(firstMenuBtn);
     const deleteMenu = screen.getByRole("group", { name: "Actions for section 1" });
-    fireEvent.click(within(deleteMenu).getByRole("button", { name: "Delete exchange" }));
+    fireEvent.click(within(deleteMenu).getByRole("button", { name: "Delete" }));
     expect(onDelete).toHaveBeenCalledWith("muse-1");
 
     // Reopen and Escape closes menu
@@ -269,7 +269,7 @@ describe("AgentBubble Muse reply interactions", () => {
 
     fireEvent.click(menuBtn);
     const reopenedGroup = screen.getByRole("group", { name: "Actions for your message" });
-    fireEvent.click(within(reopenedGroup).getByRole("button", { name: "Delete exchange" }));
+    fireEvent.click(within(reopenedGroup).getByRole("button", { name: "Delete" }));
     expect(onDelete).toHaveBeenCalledWith("muse-user-1");
   });
 });
