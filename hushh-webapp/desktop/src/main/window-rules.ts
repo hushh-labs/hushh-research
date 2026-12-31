@@ -32,8 +32,13 @@ export function keepOnOne(
 ) {
   const stay = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => {
     if (isOne(event.url)) return;
+    // The security policy names the few sites that may show a frame, such as a map.
+    if (!event.isMainFrame && event.url.startsWith("https:")) return;
     event.preventDefault();
-    if (event.isMainFrame && !leave(contents, event.url)) openOutside(event.url);
+    if (!event.isMainFrame || leave(contents, event.url)) return;
+    openOutside(event.url);
+    // The empty window One opened for this page has nothing left to show.
+    if (contents.getURL() === "about:blank") contents.close();
   };
   contents.on("will-frame-navigate", stay);
   contents.on("will-redirect", stay);

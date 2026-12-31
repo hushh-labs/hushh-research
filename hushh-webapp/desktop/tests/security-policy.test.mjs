@@ -115,6 +115,12 @@ test("desktop CSP locks scripts, objects, frame ancestors, and validates connect
     /connect-src 'self' hussh-app:\/\/one\.local https:\/\/api\.hussh\.si http:\/\/127\.0\.0\.1:49200 wss:\/\/api\.hussh\.si/,
   );
 
+  // Maps are the only outside script, by its own path, and the only outside frame.
+  const rule = (name) => csp.split("; ").find((text) => text.startsWith(`${name} `));
+  const outside = (name) => rule(name).match(/https:\/\/\S+/g);
+  assert.ok(outside("script-src").every((source) => /^https:\/\/maps\.googleapis\.com\/maps/.test(source)));
+  assert.ok(outside("frame-src").every((source) => source.startsWith("https://www.google.com/maps")));
+
   // Refuse CSP injection, wildcards, plaintext non-loopback HTTP, paths, and credentials.
   assert.throws(() => validateConnectOrigin("https://api.hussh.si; script-src 'unsafe-inline'"));
   assert.throws(() => validateConnectOrigin("https://*.hussh.si"));
