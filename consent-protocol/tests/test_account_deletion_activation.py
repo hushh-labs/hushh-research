@@ -63,6 +63,63 @@ def activation_case(monkeypatch, tmp_path):
     return module, args, calls, deleted
 
 
+def test_scheduler_resume_accepts_update_that_enables_paused_job(
+    activation_case, monkeypatch, tmp_path
+):
+    """If gcloud scheduler update turns a PAUSED job ENABLED, maintenance first run succeeds without resume."""
+    module, args, calls, _ = activation_case
+    args.resume_paused_scheduler = True
+    args.activation_retry = False
+    trace = tmp_path / "commands"
+    fake = r"""
+gcloud() {
+    [[ "$1 $2 $3" == "iam service-accounts describe" ]] && return 0
+    [[ "$1 $2" == "scheduler jobs" ]] || return 91
+    echo "$3" >> "$TRACE"
+    case "$3" in
+        update) STATE=ENABLED ;;
+        resume) return 92 ;;
+        describe)
+            if [[ "$*" == *"value(state)"* ]]; then
+                echo "$STATE"
+            elif [[ "$*" == *"value(state,"* ]]; then
+                printf '%s	%s	%s	POST	%s	%s
+' "$STATE" "$CRON" "$URI" "$SCHEDULER_SERVICE_ACCOUNT_EMAIL" "$OIDC_AUDIENCE"
+            fi ;;
+        *) return 93 ;;
+    esac
+}
+"""
+    original = module.run
+
+    def run(argv, **kwargs):
+        if argv[0] != "bash":
+            return original(argv, **kwargs)
+        env = {
+            key: kwargs["env"][key]
+            for key in (
+                "PROJECT_ID",
+                "BACKEND_URL",
+                "JOB_NAME",
+                "OIDC_AUDIENCE",
+                "SCHEDULER_SERVICE_ACCOUNT_NAME",
+            )
+        }
+        result = subprocess.run(  # noqa: S603 - isolated setup with only shell builtins and fake gcloud
+            [shutil.which("bash"), "-c", fake + Path(argv[1]).read_text(), *argv[1:]],
+            env={**env, "PATH": str(tmp_path), "STATE": "PAUSED", "TRACE": str(trace)},
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        return result.stdout
+
+    monkeypatch.setattr(module, "run", run)
+    module.configure_scheduler(args, lambda *_: None)
+    assert [argv[3] for argv in calls] == ["describe", "run"]
+    assert trace.read_text().split() == ["describe", "update", "describe", "describe"]
+
+
 @pytest.mark.parametrize(
     ("resume", "retry", "state", "allowed", "actions"),
     [
@@ -70,9 +127,9 @@ def activation_case(monkeypatch, tmp_path):
         (False, False, "PAUSED", False, "describe update describe"),
         (True, False, "PAUSED", True, "describe update describe resume describe"),
         (True, True, "PAUSED", True, "describe update describe resume describe"),
-        (True, False, "ENABLED", False, "describe update describe"),
+        (True, False, "ENABLED", False, "describe"),
         (True, True, "ENABLED", True, "describe update describe describe"),
-        (True, True, "DISABLED", False, "describe update describe"),
+        (True, True, "DISABLED", False, "describe"),
     ],
 )
 def test_scheduler_resume_only_after_update(

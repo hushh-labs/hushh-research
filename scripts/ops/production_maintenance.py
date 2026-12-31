@@ -117,6 +117,11 @@ def inventory(plan, action="read"):
                     cloud(group, kind, "resume", name, LOCATION)
                 elif before == "PAUSED":
                     require(state == "PAUSED", "unexpected activation")
+            elif action == "refence_pause":
+                if before == "PAUSED":
+                    require(state == "PAUSED", "unexpected activation")
+                elif state == ready:
+                    cloud(group, kind, "pause", name, LOCATION)
             elif action == "retry" and key == "jobs/" + cfg.current.cleanup:
                 require(before == "ENABLED", "cleanup was not enabled before closure")
             elif action == "restored":
@@ -288,11 +293,29 @@ def candidate_images(plan):
     }
 
 
-def reclose(plan):
+def verify_notices_ready(plan):
     import maintenance_revisions as revisions
 
     for name in (API, WEB_SERVICE):
-        revisions.revision(name, plan["notices"][name])
+        for attempt in range(4):
+            try:
+                revisions.revision(name, plan["notices"][name])
+                break
+            except (
+                OSError,
+                subprocess.SubprocessError,
+                KeyError,
+                ValueError,
+                SystemExit,
+            ):
+                if attempt == 3:
+                    raise
+                time.sleep(2**attempt)
+
+
+def reclose(plan):
+    import maintenance_revisions as revisions
+
     revisions.switch(plan, "closed")
     revisions.verify(plan, "closed", probe=False)
     poll_closed(plan)
@@ -488,7 +511,10 @@ def main(phase):
         record(plan, "aborted")
     elif phase == "refence":
         review(plan, "refence", plan["notices"][API], plan["notices"][WEB_SERVICE])
+        verify_notices_ready(plan)
         reclose(plan)
+        inventory(plan, "refence_pause")
+        inventory(plan, "states")
         record(plan, "refenced-" + env["GITHUB_RUN_ID"])
     elif phase == "restored":
         operation = env["RESTORE_OPERATION"]
@@ -570,6 +596,7 @@ def main(phase):
         )
         revisions.verify({**plan, "candidate_api": candidate}, "closed")
     elif phase in ("promote", "open"):
+        open_inventory = "paused"
         if phase == "promote":
             plan.update(
                 candidate_api=env["CANDIDATE_API"], candidate_web=env["CANDIDATE_WEB"]
@@ -584,14 +611,24 @@ def main(phase):
         else:
             plan = candidate_receipt(plan)
             verify_unrestored(plan)
+            receipts = subprocess.check_output(
+                ["gcloud", "storage", "ls", prefix(bucket) + run + "/"],
+                text=True,
+                timeout=30,
+            ).splitlines()
+            if any(
+                item.startswith(prefix(bucket) + run + "/refenced-")
+                for item in receipts
+            ):
+                open_inventory = "states"
             start_watch(watch)
             (watch / "closed").touch()
-            inventory(plan, "paused")
+            inventory(plan, open_inventory)
             revisions.ensure_probe(plan)
             poll_closed(plan)
         private_probe(plan["candidate_api"], "account-deletion-" + run, plan["sha"])
         review(plan, "open", plan["candidate_api"], plan["candidate_web"])
-        inventory(plan, "paused")
+        inventory(plan, open_inventory)
         revisions.verify(plan, "closed")
         verify_unrestored(plan)
         require(candidate_images(plan) == plan["images"], "candidate digest changed")
@@ -638,6 +675,62 @@ def main(phase):
             pending = started.pop("_pending_delivery", {})
             require(started == plan, "resume receipt mismatch")
             plan["_pending_delivery"] = pending
+        def _activate_cleanup(*, is_retry):
+            subprocess.run(
+                [
+                    env["PROTOCOL_PYTHON"],
+                    "deploy/account-deletion/activate_release.py",
+                    "--project",
+                    cfg.current.project,
+                    "--region",
+                    "us-central1",
+                    "--backend-service",
+                    API,
+                    "--backend-url",
+                    "https://" + cfg.current.api,
+                    "--oidc-audience",
+                    "https://" + cfg.current.api,
+                    "--scheduler-job",
+                    cfg.current.cleanup,
+                    "--scheduler-service-account",
+                    env["ACCOUNT_DELETION_SCHEDULER_SERVICE_ACCOUNT_ID"],
+                    "--expected-sha",
+                    plan["sha"],
+                    "--expected-run-id",
+                    run,
+                    "--cloudsql-instance",
+                    cfg.current.connection,
+                    "--db-name",
+                    cfg.current.database,
+                    "--db-port",
+                    cfg.current.port,
+                    "--fence-required",
+                    plan["fence"],
+                    "--resume-paused-scheduler",
+                    *(["--activation-retry"] if is_retry else []),
+                    "--maintenance-notice",
+                    plan["notices"][API],
+                    "--maintenance-image",
+                    plan["image"],
+                    "--maintenance-account",
+                    plan["notice_account"],
+                    "--maintenance-target",
+                    cfg.current.name,
+                    "--evidence-prefix",
+                    str(watch.parent / "maintenance-account-deletion"),
+                ],
+                check=True,
+            )
+            require(
+                json.loads(
+                    (
+                        watch.parent / "maintenance-account-deletion-activation.json"
+                    ).read_text()
+                )["status"]
+                == "activated",
+                "cleanup must be activated, pending_activation is not accepted",
+            )
+
         if not resuming:
             inventory(plan, "retry" if retry else "states")
             for name in plan["queues"]:
@@ -648,62 +741,16 @@ def main(phase):
             if plan["prior"]["jobs/" + cfg.current.cleanup] == "ENABLED":
                 if not retry:
                     record(plan, "activating")
-                subprocess.run(
-                    [
-                        env["PROTOCOL_PYTHON"],
-                        "deploy/account-deletion/activate_release.py",
-                        "--project",
-                        cfg.current.project,
-                        "--region",
-                        "us-central1",
-                        "--backend-service",
-                        API,
-                        "--backend-url",
-                        "https://" + cfg.current.api,
-                        "--oidc-audience",
-                        "https://" + cfg.current.api,
-                        "--scheduler-job",
-                        cfg.current.cleanup,
-                        "--scheduler-service-account",
-                        env["ACCOUNT_DELETION_SCHEDULER_SERVICE_ACCOUNT_ID"],
-                        "--expected-sha",
-                        plan["sha"],
-                        "--expected-run-id",
-                        run,
-                        "--cloudsql-instance",
-                        cfg.current.connection,
-                        "--db-name",
-                        cfg.current.database,
-                        "--db-port",
-                        cfg.current.port,
-                        "--fence-required",
-                        plan["fence"],
-                        "--resume-paused-scheduler",
-                        *(["--activation-retry"] if retry else []),
-                        "--maintenance-notice",
-                        plan["notices"][API],
-                        "--maintenance-image",
-                        plan["image"],
-                        "--maintenance-account",
-                        plan["notice_account"],
-                        "--maintenance-target",
-                        cfg.current.name,
-                        "--evidence-prefix",
-                        str(watch.parent / "maintenance-account-deletion"),
-                    ],
-                    check=True,
-                )
-                require(
-                    json.loads(
-                        (
-                            watch.parent
-                            / "maintenance-account-deletion-activation.json"
-                        ).read_text()
-                    )["status"]
-                    == "activated",
-                    "cleanup must be activated, pending_activation is not accepted",
-                )
+                _activate_cleanup(is_retry=retry)
             record(plan, "resuming")
+        elif (
+            plan["prior"]["jobs/" + cfg.current.cleanup] == "ENABLED"
+            and cloud("scheduler", "jobs", "describe", cfg.current.cleanup, LOCATION)[
+                "state"
+            ]
+            == "PAUSED"
+        ):
+            _activate_cleanup(is_retry=True)
         inventory(plan, "resume")
         inventory(plan, "restored")
         verify_overdue(plan)

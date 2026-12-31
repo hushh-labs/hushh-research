@@ -87,28 +87,45 @@ COMMON_ARGS=(
   --max-doublings=3
 )
 
-if gcloud scheduler jobs describe "${JOB_NAME}" \
+if (( $# )); then
+  if ! pre_state="$(gcloud scheduler jobs describe "${JOB_NAME}" \
+    --project="${PROJECT_ID}" \
+    --location="${SCHEDULER_LOCATION}" \
+    --format='value(state)' 2>/dev/null)"; then
+    echo "Maintenance cleanup scheduler missing" >&2
+    exit 1
+  fi
+  case "$pre_state" in
+    PAUSED) ;;
+    ENABLED)
+      if [[ "${2:-}" != --activation-retry ]]; then
+        echo "Cleanup scheduler ${JOB_NAME} was already ENABLED before maintenance update" >&2
+        exit 1
+      fi ;;
+    *)
+      echo "Unexpected cleanup scheduler state before update: ${pre_state}" >&2
+      exit 1 ;;
+  esac
+  gcloud scheduler jobs update http "${JOB_NAME}" "${COMMON_ARGS[@]}" \
+    --update-headers="Content-Type=application/json" >/dev/null
+  post_state="$(gcloud scheduler jobs describe "${JOB_NAME}" --project="${PROJECT_ID}" \
+    --location="${SCHEDULER_LOCATION}" --format='value(state)')"
+  case "$post_state" in
+    PAUSED)
+      gcloud scheduler jobs resume "${JOB_NAME}" --project="${PROJECT_ID}" \
+        --location="${SCHEDULER_LOCATION}" >/dev/null ;;
+    ENABLED) ;;
+    *)
+      echo "Unexpected cleanup scheduler state after update: ${post_state}" >&2
+      exit 1 ;;
+  esac
+elif gcloud scheduler jobs describe "${JOB_NAME}" \
   --project="${PROJECT_ID}" \
   --location="${SCHEDULER_LOCATION}" >/dev/null 2>&1; then
   # The update command preserves existing headers and uses a different flag
   # from create. Keep command-specific flags out of the shared arguments.
   gcloud scheduler jobs update http "${JOB_NAME}" "${COMMON_ARGS[@]}" \
     --update-headers="Content-Type=application/json" >/dev/null
-  if (( $# )); then
-    state="$(gcloud scheduler jobs describe "${JOB_NAME}" --project="${PROJECT_ID}" \
-      --location="${SCHEDULER_LOCATION}" --format='value(state)')"
-    case "$state" in
-      PAUSED)
-        gcloud scheduler jobs resume "${JOB_NAME}" --project="${PROJECT_ID}" \
-          --location="${SCHEDULER_LOCATION}" >/dev/null ;;
-      ENABLED)
-        [[ "${2:-}" == --activation-retry ]] || exit 1 ;;
-      *) echo "Unexpected cleanup scheduler state" >&2; exit 1 ;;
-    esac
-  fi
-elif (( $# )); then
-  echo "Maintenance cleanup scheduler missing" >&2
-  exit 1
 else
   gcloud scheduler jobs create http "${JOB_NAME}" "${COMMON_ARGS[@]}" \
     --headers="Content-Type=application/json" >/dev/null

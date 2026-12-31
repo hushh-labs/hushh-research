@@ -443,11 +443,11 @@ class ProductionVerificationTests(unittest.TestCase):
                 args = engine.runpy.run_path(str(parser))["parse_arguments"]()
             self.assertTrue(args.resume_paused_scheduler)
             self.assertEqual(args.maintenance_notice, plan["notices"][engine.API])
-            if states[cleanup] == "PAUSED":
-                self.assertFalse(args.activation_retry)
+            if not args.activation_retry:
+                self.assertEqual(states[cleanup], "PAUSED")
                 states[cleanup] = "ENABLED"
                 raise RuntimeError("after fence removal")
-            self.assertTrue(args.activation_retry)
+            states[cleanup] = "ENABLED"
             (
                 Path(directory) / "maintenance-account-deletion-activation.json"
             ).write_text('{"status":"activated"}')
@@ -500,12 +500,29 @@ class ProductionVerificationTests(unittest.TestCase):
                 engine.main("resume")
             self.assertIn("7/activating", objects)
             self.assertNotIn("7/resuming", objects)
-            ready.side_effect = [None, SystemExit("unready web notice")]
-            with self.assertRaisesRegex(SystemExit, "unready web"):
-                engine.main("refence")
+            def _unready(name, _target):
+                if name == engine.WEB_SERVICE:
+                    raise SystemExit("unready web notice")
+
+            ready.side_effect = _unready
+            with mock.patch.object(engine.time, "sleep"):
+                with self.assertRaisesRegex(SystemExit, "unready web"):
+                    engine.main("refence")
             switch.assert_not_called()
             ready.side_effect = None
-            engine.main("refence")
+
+            def cloud_with_pause(group, kind, action, *args):
+                if action == "list":
+                    return [{"name": n, "state": states[n]} for n in plan[kind]]
+                if action == "pause":
+                    states[args[0]] = "PAUSED"
+                    return
+                self.assertEqual((group, action, args[0]), ("tasks", "resume", "q"))
+                states["q"] = "RUNNING"
+
+            with mock.patch.object(engine, "cloud", side_effect=cloud_with_pause):
+                engine.main("refence")
+            self.assertEqual(states[cleanup], "PAUSED")
             self.assertEqual(
                 ready.call_args_list[-2:],
                 [mock.call(k, v) for k, v in plan["notices"].items()],
@@ -892,6 +909,213 @@ class ProductionVerificationTests(unittest.TestCase):
             self.assertIn("Verifier workflow SHA (not application SHA)", report)
             self.assertIn("Application source SHA", report)
 
+
+    def test_automatic_reclose_does_not_fail_on_notice_describe_error(self):
+        # Guards emergency automatic reclose independence in promote/open/reopen_old.
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_revisions as revisions
+            import production_maintenance as engine
+
+        plan = {
+            "notices": {
+                engine.API: "consent-protocol-notice-7",
+                engine.WEB_SERVICE: "hushh-webapp-notice-7",
+            },
+            "run": "7",
+            "tags": {engine.API: {}, engine.WEB_SERVICE: {}},
+            "api": "a",
+            "web": "w",
+        }
+        moved = []
+
+        def fake_svc(name):
+            return {
+                "metadata": {"name": name, "resourceVersion": "1"},
+                "spec": {"template": {}},
+                "status": {"traffic": []},
+            }
+
+        with (
+            mock.patch.object(revisions, "service", side_effect=fake_svc),
+            mock.patch.object(
+                revisions, "revision", side_effect=RuntimeError("describe down")
+            ),
+            mock.patch.object(
+                revisions,
+                "replace",
+                side_effect=lambda _c, _t, active, _tags: moved.append(active),
+            ),
+            mock.patch.object(revisions, "verify"),
+            mock.patch.object(engine, "poll_closed"),
+        ):
+            engine.reclose(plan)
+        self.assertEqual(
+            moved, ["consent-protocol-notice-7", "hushh-webapp-notice-7"]
+        )
+
+    def test_refence_open_resume_recovery_after_activating_and_resuming(self):
+        # Guards refence -> open (with new queue task) -> resume after activating and after resuming.
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_revisions as revisions
+            import production_maintenance as engine
+
+        target = engine.cfg.UAT
+        cleanup = target.cleanup
+        bucket = target.bucket
+        plan = {
+            "bucket": bucket,
+            "project": target.project,
+            "run": "7",
+            "sha": SHA,
+            "api": "old-api",
+            "web": "old-web",
+            "candidate_api": "cand-api",
+            "candidate_web": "cand-web",
+            "images": {
+                engine.API: f"gcr.io/{target.project}/{engine.API}@{DIGEST}",
+                engine.WEB_SERVICE: f"gcr.io/{target.project}/{engine.WEB_SERVICE}@{DIGEST}",
+            },
+            "tags": {engine.API: {}, engine.WEB_SERVICE: {}},
+            "notices": {name: name + "-notice-7" for name in revisions.SERVICES},
+            "image": f"gcr.io/{target.project}/notice@{DIGEST}",
+            "notice_account": f"notice@{target.project}.iam.gserviceaccount.com",
+            "fence": "true",
+            "jobs": [cleanup, "other"],
+            "queues": ["q"],
+            "prior": {
+                "jobs/" + cleanup: "ENABLED",
+                "jobs/other": "PAUSED",
+                "queues/q": "RUNNING",
+            },
+            "queue_counts": {
+                "q": {
+                    "queued": 0,
+                    "running": 0,
+                    "fingerprint": "old-fp",
+                    "since": "2026-12-31T00:00:00+00:00",
+                    "schedules": {},
+                }
+            },
+        }
+        objects = {"replaying": json.dumps(plan), "7/activating": json.dumps(plan)}
+        states = {cleanup: "ENABLED", "other": "PAUSED", "q": "RUNNING"}
+        act_calls = []
+
+        def cloud(group, kind, action, *args):
+            if action == "list":
+                return [{"name": n, "state": states[n]} for n in plan[kind]]
+            if action == "describe" and args[0] == cleanup:
+                return {"name": cleanup, "state": states[cleanup]}
+            if action == "pause":
+                states[args[0]] = "PAUSED"
+                return
+            if action == "resume":
+                states[args[0]] = "RUNNING" if kind == "queues" else "ENABLED"
+                return
+            raise AssertionError(
+                f"unexpected cloud call: {group} {kind} {action} {args}"
+            )
+
+        def record(value, phase):
+            key = "7/" + phase
+            self.assertNotIn(key, objects, f"must not overwrite receipt {key}")
+            objects[key] = json.dumps(value)
+
+        def run_act(command, **kwargs):
+            act_calls.append(command)
+            self.assertIn("--activation-retry", command)
+            states[cleanup] = "ENABLED"
+            (
+                Path(directory) / "maintenance-account-deletion-activation.json"
+            ).write_text('{"status":"activated"}')
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.dict(
+                engine.os.environ,
+                RUNNER_TEMP=directory,
+                GITHUB_RUN_ID="9",
+                MAINTENANCE_RUN="7",
+                MAINTENANCE_BUCKET=bucket,
+                PROTOCOL_PYTHON="python",
+                ACCOUNT_DELETION_SCHEDULER_SERVICE_ACCOUNT_ID="account-deletion-cleanup",
+            ),
+            mock.patch.object(engine.cfg, "current", target),
+            mock.patch.object(engine.cfg, "check_runner"),
+            mock.patch.multiple(
+                engine,
+                valid=mock.DEFAULT,
+                review=mock.DEFAULT,
+                verify_unrestored=mock.DEFAULT,
+                poll_open=mock.DEFAULT,
+                poll_closed=mock.DEFAULT,
+                verify_overdue=mock.DEFAULT,
+                private_probe=mock.DEFAULT,
+                start_watch=mock.DEFAULT,
+                check_watch=mock.DEFAULT,
+            ),
+            mock.patch.object(engine, "read", side_effect=lambda _, key: objects[key]),
+            mock.patch.object(
+                engine, "candidate_receipt", side_effect=lambda lock: dict(plan)
+            ),
+            mock.patch.object(engine, "candidate_images", return_value=plan["images"]),
+            mock.patch.object(engine, "record", side_effect=record),
+            mock.patch.object(engine, "cloud", side_effect=cloud),
+            mock.patch.object(engine, "paused_queue") as paused_q,
+            mock.patch.object(
+                engine.subprocess,
+                "check_output",
+                side_effect=lambda *_a, **_k: "\n".join(
+                    engine.prefix(bucket) + key for key in objects
+                ),
+            ),
+            mock.patch.object(engine.subprocess, "run", side_effect=run_act),
+            mock.patch.object(revisions, "verify"),
+            mock.patch.object(revisions, "switch"),
+            mock.patch.object(revisions, "revision"),
+            mock.patch.object(revisions, "ensure_probe"),
+        ):
+            watch = Path(directory) / "maintenance-vault"
+            watch.mkdir()
+            engine.main("refence")
+            self.assertEqual(
+                states, {cleanup: "PAUSED", "other": "PAUSED", "q": "PAUSED"}
+            )
+            self.assertIn("7/refenced-9", objects)
+            paused_q.side_effect = AssertionError(
+                "open after refence must not call fingerprint paused_queue"
+            )
+            (watch / "switching").touch()
+            engine.main("open")
+            self.assertIn("7/open-9", objects)
+            paused_q.side_effect = lambda p, *a, **k: p.setdefault(
+                "_pending_delivery", {"q": ["since", ["new-task"]]}
+            )
+            engine.main("resume")
+            self.assertEqual(len(act_calls), 1)
+            self.assertIn("7/resuming", objects)
+            self.assertIn("7/resumed", objects)
+            del objects["7/resumed"]
+            engine.os.environ["GITHUB_RUN_ID"] = "10"
+            engine.main("refence")
+            self.assertEqual(
+                states, {cleanup: "PAUSED", "other": "PAUSED", "q": "PAUSED"}
+            )
+            (watch / "switching").touch()
+            paused_q.side_effect = AssertionError(
+                "open after refence must not call fingerprint paused_queue"
+            )
+            engine.main("open")
+            paused_q.side_effect = None
+            engine.main("resume")
+            self.assertEqual(len(act_calls), 2)
+            self.assertEqual(states[cleanup], "ENABLED")
+            self.assertEqual(states["q"], "RUNNING")
+            self.assertIn("7/resumed", objects)
 
 if __name__ == "__main__":
     unittest.main()
