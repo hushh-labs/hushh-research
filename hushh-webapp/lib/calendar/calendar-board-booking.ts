@@ -43,6 +43,8 @@ export type CalendarBoardBookingInput = {
   cancelReason?: string;
   meetingLink: string;
   location: string;
+  /** Asked in the same step that sends the request. False means nothing is sent. */
+  isEffectCurrent?: () => boolean;
 };
 
 export type CalendarBoardBookingReview = {
@@ -97,7 +99,8 @@ async function reviewPrivateBooking(params: CalendarBoardBookingInput): Promise<
   const change = params.change;
   const modern = change || params.reviewFirst || params.checkedAccountIds.length > 1 || params.accountId !== "default";
   const owner = snapshotValidatedAuthSessionOwner();
-  const sameOwner = () => owner ? isValidatedAuthSessionOwnerCurrent(owner) : snapshotValidatedAuthSessionOwner() === null;
+  const sameOwner = () => (owner ? isValidatedAuthSessionOwnerCurrent(owner) : snapshotValidatedAuthSessionOwner() === null)
+    && (params.isEffectCurrent?.() ?? true);
   const prepare = (named: boolean, meetingType: string = params.meetingType) => ApiService.ownerPodRequest("actions/calendar/proposals", {
     method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
