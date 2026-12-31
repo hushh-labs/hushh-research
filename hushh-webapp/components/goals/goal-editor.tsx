@@ -171,7 +171,7 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
           onToggle={(id, linked) => setPlan(previous => ({ ...previous, taskIds: linked
             ? [...previous.taskIds, id] : previous.taskIds.filter(taskId => taskId !== id) }))} />
       </fieldset>
-      {error ? <HelperText as="p" role="alert">{error}</HelperText> : null}
+      {error ? <HelperText as="p" role="alert" className="text-destructive">{error}</HelperText> : null}
       </div>
       <div className="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 border-t border-border/70 bg-background/95 px-4 py-3 backdrop-blur sm:px-5">
         <Button className="min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted" type="button" variant="plain" onClick={onCancel} disabled={saving || saveRecovery?.checking}>
