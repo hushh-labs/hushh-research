@@ -19,6 +19,8 @@ import { filesOf, modelFile, readSelection } from "./selection";
 import type { SelectedModel } from "./selection";
 
 const CONTEXT_TOKENS = 32_768;
+/** Part of maxTokens, so a model that thinks for too long still has room to answer. */
+const THINKING_TOKENS = 1_024;
 
 export interface LocalEngineOptions {
   /** Where the models and the person's choice are kept. */
@@ -134,6 +136,7 @@ export class LocalEngine implements LocalInferenceEngine {
         temperature,
         max_tokens: maxTokens,
         reasoning_effort: reasoningEffort,
+        reasoning_budget_tokens: THINKING_TOKENS,
         stream: true,
       },
       signal,
