@@ -219,10 +219,8 @@ def _wait(seconds, plan=None):
                     return
             else:
                 idle_since = None
-                if (
-                    plan is None
-                    or not re.fullmatch(r"[1-9][0-9]*", clients)
-                    or not _instances(plan, deadline, started)
+                if not re.fullmatch(r"[1-9][0-9]*", clients) or (
+                    plan is not None and not _instances(plan, deadline, started)
                 ):
                     zero_since = None
                 elif zero_since is None:
