@@ -228,7 +228,12 @@ test("Free time follows the visible columns for keyboard movement and filters th
     const { date, time_zone: zone, duration_minutes: durationMinutes } = route.request().postDataJSON();
     const instant = (day: string, clock: string) => Date.parse(`${day}T${clock}:00+05:30`);
     const board = calendarBoardDayFixture({ day: date, zone, durationMinutes, now: qaNow, busy: false, instant });
-    const opening = [{ start_at: new Date(instant(date, "14:00")).toISOString(), end_at: new Date(instant(date, "17:00")).toISOString() }];
+    const windowAt = (from: string, to: string) => ({
+      start_at: new Date(instant(date, from)).toISOString(), end_at: new Date(instant(date, to)).toISOString(),
+    });
+    const opening = date === "2026-10-15"
+      ? [windowAt("09:00", "10:00"), windowAt("11:30", "12:00"), windowAt("14:00", "18:00")]
+      : [windowAt("14:00", "17:00")];
     board.shared_free_windows = opening;
     for (const account of board.accounts) account.free_windows = opening;
     return route.fulfill({ json: board });
@@ -274,6 +279,24 @@ test("Free time follows the visible columns for keyboard movement and filters th
     await search.press("Enter");
     await expect(duration).toContainText(label);
     await expect(times).toHaveCount(count);
+  }
+  // The following day has openings on both sides of the afternoon.
+  await free.getByRole("button", { name: "Next day" }).click();
+  const dayparts = free.getByRole("group", { name: "Time of day" });
+  await expect(dayparts.getByRole("button", { name: "Morning" })).toHaveAttribute("aria-pressed", "true");
+  await expect(times).toHaveCount(3);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 950 });
+    await dayparts.getByRole("button", { name: "Afternoon" }).click();
+    await expect(times).toHaveCount(6);
+    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`quick-pick-periods-${width}.png`) });
+    await dayparts.getByRole("button", { name: "Evening" }).click();
+    await expect(times).toHaveCount(2);
+    await expect(book).toHaveAttribute("data-book-start", (await times.first().getAttribute("data-opening"))!);
+    await free.getByText("Busy times", { exact: true }).click();
+    await expect(free.getByRole("button", { name: /^QA Design Review/ })).toBeVisible();
+    await free.getByText("Busy times", { exact: true }).click();
+    await expect(free.getByRole("button", { name: /^QA Design Review/ })).toBeHidden();
   }
   await expect(page.getByRole("dialog", { name: "Schedule meeting" })).toHaveCount(0);
   expect(errors).toEqual([]);
