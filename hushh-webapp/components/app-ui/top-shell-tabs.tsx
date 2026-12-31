@@ -313,8 +313,7 @@ function TopShellTabsBody({
                   : "h-full",
                 usesCompactLabels && "px-0.5 sm:px-3",
                 tabSet.id === "consent" && "px-0.5 sm:px-3",
-                usesNarrowSpacing &&
-                  "px-1 tracking-[-0.01em] [--type-agent-tab-label-size:0.75rem] sm:px-3 sm:tracking-normal sm:[--type-agent-tab-label-size:0.875rem]",
+                usesNarrowSpacing && "px-1 sm:px-3",
                 (tabSet.id === "calendar" || tabSet.id === "gmail-workspace") && "px-1 sm:px-3",
               )}
               onPointerDown={(event) => {
@@ -360,7 +359,7 @@ function TopShellTabsBody({
                   "ui-text-agent-tab-label relative whitespace-nowrap transition-colors duration-150",
                   usesCompactLabels
                     ? "[--type-agent-tab-label-size:0.6875rem] min-[360px]:[--type-agent-tab-label-size:0.75rem] min-[400px]:[--type-agent-tab-label-size:0.875rem] sm:[--type-agent-tab-label-size:0.875rem]"
-                    : usesModuleSegmentedTabs && !usesNarrowSpacing
+                    : usesModuleSegmentedTabs
                       ? "[--type-agent-tab-label-size:0.875rem]"
                       : undefined,
                   usesModuleSegmentedTabs
