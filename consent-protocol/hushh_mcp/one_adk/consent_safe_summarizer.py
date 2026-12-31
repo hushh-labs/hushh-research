@@ -85,9 +85,14 @@ _PLAID_TOKEN_RE = re.compile(
 )
 _API_KEY_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_\-]{16,}|AIza[0-9A-Za-z_\-]{20,})\b")
 # Payment card PAN (13-19 digits, optionally grouped by space or hyphen) and
-# standalone 8-17 digit bank/account/routing identifiers.
+# standalone 8-17 digit bank/account/routing identifiers, contiguous or
+# split into groups by a single space/hyphen between digits (e.g. "1234
+# 5678" or "1234-5678"), while still leaving an ordinary public ISO date
+# (YYYY-MM-DD, a fixed 4-2-2 grouping) alone.
 _PAN_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
-_LONG_ACCOUNT_DIGITS_RE = re.compile(r"(?<!\d)\d{8,17}(?!\d)")
+_LONG_ACCOUNT_DIGITS_RE = re.compile(
+    r"(?<!\d)(?!\d{4}[ -]\d{1,2}[ -]\d{1,2}(?!\d))\d(?:[ -]?\d){7,16}(?!\d)"
+)
 _LABELED_SECRET_RE = re.compile(
     r"(?i)\b(cvv|cvc|cid|security\s*code|pin|passphrase|vault[_\s-]*key|password|"
     r"consent[_\s-]*token|access[_\s-]*token|routing[_\s-]*number|account[_\s-]*number|"
