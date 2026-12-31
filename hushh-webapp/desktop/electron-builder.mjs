@@ -43,6 +43,22 @@ const config = {
     executableName: "one-dev",
     syncDesktopName: true,
   },
+  deb: {
+    // electron-builder's own list, and the last two for the model engine.
+    depends: [
+      "libgtk-3-0",
+      "libnotify4",
+      "libnss3",
+      "libxss1",
+      "libxtst6",
+      "xdg-utils",
+      "libatspi2.0-0",
+      "libuuid1",
+      "libsecret-1-0",
+      "libgomp1",
+      "libvulkan1",
+    ],
+  },
 };
 
 export default config;
