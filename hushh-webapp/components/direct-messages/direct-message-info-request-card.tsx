@@ -473,7 +473,7 @@ export function DirectMessageInfoRequestCard({
   return (
     <div
       data-testid={`dm-info-request-card-${bundleId}`}
-      className="w-[min(320px,100%)] min-w-[260px] space-y-2 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
+      className="w-full max-w-[320px] min-w-0 space-y-2 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
     >
       <div className="flex items-center justify-between gap-2.5">
         <span className="text-[13px] font-semibold tracking-tight text-muted-foreground">
@@ -547,35 +547,35 @@ export function DirectMessageInfoRequestCard({
           ["cancelled", "denied", "expired", "revoked"].includes(view.status) ? (
           <Button type="button" variant="none" size="sm" disabled={busy}
             onClick={() => { if (isCurrentScope() && !busy) onRequestAnother(); }}
-            className="min-h-[44px] flex-1 rounded-full border border-transparent bg-[linear-gradient(180deg,#1a88ff,#007aff_58%,#006ee8)] px-3.5 text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)] whitespace-nowrap">
+            className="min-h-[44px] flex-auto rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal">
             Request another
           </Button>
         ) : null}
         {!locked && (useOwnerEndpoint || user) && userId && (unavailable || view?.status === "mixed" || readError || retrying) ? (
           <Button type="button" variant="none" size="sm" disabled={loading || retrying}
             onClick={() => void retry()}
-            className="min-h-[44px] flex-1 rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-3.5 text-[14px] font-semibold text-foreground whitespace-nowrap">
+            className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal">
             {loading || retrying ? <span role="status">Retrying</span> : "Try again"}
           </Button>
         ) : null}
         {view?.canReview ? (
           <Link
             href={reviewHref}
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full border border-transparent bg-[linear-gradient(180deg,#1a88ff,#007aff_58%,#006ee8)] px-3.5 text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)] whitespace-nowrap"
+            className="inline-flex min-h-[44px] flex-auto items-center justify-center rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
           >
             Review &amp; respond
           </Link>
         ) : view?.status === "granted" || view?.status === "partially_granted" ? (
           <Link
             href={profileSharedHref}
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full border border-transparent bg-[linear-gradient(180deg,#1a88ff,#007aff_58%,#006ee8)] px-3.5 text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)] whitespace-nowrap"
+            className="inline-flex min-h-[44px] flex-auto items-center justify-center rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
           >
             View shared access
           </Link>
         ) : !senderIsViewer && !view ? (
           <Link
             href={reviewHref}
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full border border-transparent bg-[linear-gradient(180deg,#1a88ff,#007aff_58%,#006ee8)] px-3.5 text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)] whitespace-nowrap"
+            className="inline-flex min-h-[44px] flex-auto items-center justify-center rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
           >
             View request
           </Link>
@@ -588,7 +588,7 @@ export function DirectMessageInfoRequestCard({
             size="sm"
             disabled={busy}
             onClick={() => void handleCancel()}
-            className="min-h-[44px] flex-1 rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-3.5 text-[14px] font-semibold text-foreground hover:text-destructive whitespace-nowrap"
+            className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground hover:text-destructive whitespace-normal"
           >
             {busy ? <span role="status">Cancelling</span> : "Cancel request"}
           </Button>

@@ -253,7 +253,7 @@ export function DirectMessageLocationShareCard({
   return (
     <div
       data-testid={`dm-location-share-card-${grantId}`}
-      className="w-[min(320px,100%)] min-w-[260px] space-y-2 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
+      className="w-full max-w-[320px] min-w-0 space-y-2 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
     >
       <div className="flex items-center justify-between gap-2.5">
         <span className="text-[13px] font-semibold tracking-tight text-muted-foreground">
@@ -304,7 +304,7 @@ export function DirectMessageLocationShareCard({
       <div className="flex flex-wrap items-center gap-[9px] pt-2">
         {ended && senderIsViewer && isVaultUnlocked && onShareAgain ? (
           <Button type="button" variant="none" size="sm"
-            className="min-h-[44px] flex-1 rounded-full border border-transparent bg-[linear-gradient(180deg,#1a88ff,#007aff_58%,#006ee8)] px-3.5 text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)] whitespace-nowrap"
+            className="min-h-[44px] flex-auto rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
             onClick={() => { if (currentScope.current === scopeKey) onShareAgain(); }}>
             Share again
           </Button>
@@ -312,14 +312,14 @@ export function DirectMessageLocationShareCard({
         {isVaultUnlocked && (unavailable || error || retrying) ? (
           <Button type="button" variant="none" size="sm" disabled={retrying}
             onClick={() => void handleRetry()}
-            className="min-h-[44px] flex-1 rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-3.5 text-[14px] font-semibold text-foreground whitespace-nowrap">
+            className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal">
             {retrying ? <span role="status">Retrying</span> : "Try again"}
           </Button>
         ) : null}
         {active ? (
           <Link
             href={ROUTES.ONE_LOCATION}
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full border border-transparent bg-[linear-gradient(180deg,#1a88ff,#007aff_58%,#006ee8)] px-3.5 text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)] whitespace-nowrap"
+            className="inline-flex min-h-[44px] flex-auto items-center justify-center rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
           >
             {senderIsViewer ? "Open Location" : "View live location"}
           </Link>
@@ -331,7 +331,7 @@ export function DirectMessageLocationShareCard({
             size="sm"
             disabled={busy}
             onClick={() => void handleStop()}
-            className="min-h-[44px] flex-1 rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-3.5 text-[14px] font-semibold text-foreground hover:text-destructive whitespace-nowrap"
+            className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground hover:text-destructive whitespace-normal"
           >
             {busy ? <span role="status">Stopping</span> : "Stop sharing"}
           </Button>
