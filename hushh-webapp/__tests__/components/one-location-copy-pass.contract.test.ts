@@ -167,16 +167,18 @@ describe("One Location — People actions stay reachable and single-flight", () 
   // was written for did not change; where they are declared did.
   const ACTION_MENU_SOURCE = repoFile("components/app-ui/action-menu.tsx");
 
-  it("keeps Find contacts listed and merely disabled while syncing", () => {
+  it("keeps Sync contacts listed and merely disabled while syncing", () => {
     const start = HUB_SOURCE.indexOf('data-voice-control-id="one-location-find-contacts"');
     expect(start).toBeGreaterThan(-1);
-    const findContactsControl = HUB_SOURCE.slice(start - 400, start + 700);
+    const syncContactsControl = HUB_SOURCE.slice(start - 400, start + 700);
 
     // Present in the action row unconditionally -- a control that disappears
     // mid-action is not a disabled control, it is a missing one.
-    expect(findContactsControl).toContain('disabled={vm.busy === "contactSync"}');
-    expect(findContactsControl).toContain('aria-busy={vm.busy === "contactSync" || undefined}');
-    expect(findContactsControl).toContain('"Finding contacts"');
+    expect(syncContactsControl).toContain('disabled={vm.busy === "contactSync"}');
+    expect(syncContactsControl).toContain('aria-busy={vm.busy === "contactSync" || undefined}');
+    expect(syncContactsControl).toContain("<ContactsBookIcon");
+    expect(syncContactsControl).toContain('"Syncing contacts"');
+    expect(syncContactsControl).toContain('"Sync contacts"');
   });
 
   it("refuses a second tap rather than queueing it, in both presentations", () => {
