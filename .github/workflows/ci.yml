@@ -360,15 +360,20 @@ jobs:
           python3 scripts/ci/verify-protected-pipeline-edits.py
 
       # ---- Authority Check 4: Path Filters & Lane Selection ----
-      # A dispatch with scope `auto` runs these same filters. paths-filter v4
-      # has no pull request to ask the API about then, so it diffs `ref`
-      # against its merge-base with `base` (git three-dot), deepening the
-      # shallow clone until it finds one. `ref` is the dispatched commit, not
-      # the branch name, so a branch that moves mid-run cannot select lanes for
-      # a commit this run does not test. Both are passed only on dispatch,
-      # because v4 ignores them on a pull_request event and warns on every run.
-      # Explicit release qualification keeps application core checks broad, but
-      # native work is selected against the actual candidate's changed inputs.
+      - name: Resolve the full queue diff against the fetched target
+        id: queue-base
+        if: github.event_name == 'merge_group'
+        shell: bash
+        env:
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          target="${BASE_REF#refs/heads/}"
+          git check-ref-format "refs/heads/$target"
+          base="$(git merge-base "refs/remotes/origin/$target" HEAD)"
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+
+      # Pin the diff to this run. The event base can be another queued entry.
+      # Dispatch compares the exact candidate against the requested release base.
       - uses: dorny/paths-filter@v4
         id: filter
         if: >-
@@ -376,7 +381,7 @@ jobs:
           (github.event_name == 'workflow_dispatch' && ((inputs.scope == 'all' && inputs.uat_base_sha != '') ||
           (inputs.scope == 'auto' && github.ref_name != github.event.repository.default_branch)))
         with:
-          base: ${{ github.event.merge_group.base_sha || github.event_name == 'workflow_dispatch' && (inputs.uat_base_sha || github.event.repository.default_branch) || '' }}
+          base: ${{ steps.queue-base.outputs.sha || github.event_name == 'workflow_dispatch' && (inputs.uat_base_sha || github.event.repository.default_branch) || '' }}
           ref: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group') && (inputs.production_recovery_sha || inputs.uat_candidate_sha || github.sha) || '' }}
           # A leading '!' pattern removes files from its own filter only; the
           # filters below without one behave exactly as under the default
