@@ -1,6 +1,7 @@
 import { sessionUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { ApiService } from "@/lib/services/api-service";
-import { calendarError, scheduleRequest } from "@/lib/services/google-calendar-transport";
+import { calendarError, GoogleCalendarError, scheduleRequest } from "@/lib/services/google-calendar-transport";
+import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
 export type CalendarExecution = {
   action: "create" | "reschedule" | "cancel";
@@ -69,6 +70,25 @@ export type CalendarBoardBookingReview = {
   };
 };
 
+/** What the owner reads when only a newer agent can do this. The window offers Agent updates beside it. */
+export const AGENT_UPDATE_NEEDED = "Your private agent needs an update before it can do this. Nothing was changed.";
+
+/** An agent names its refusal in `code`. The owner reads what it means and what to do next. */
+async function privateRefusal(response: Response, needsUpdate: boolean): Promise<GoogleCalendarError> {
+  if (response.status === 429) return calendarError(response, "");
+  const body = await response.json().catch(() => null) as { detail?: { code?: unknown } | string } | null;
+  const code = typeof body?.detail === "object" && typeof body.detail?.code === "string" ? body.detail.code : null;
+  if (needsUpdate && (code === "CALENDAR_PROPOSAL_INVALID" || response.status === 404 && !code))
+    return new GoogleCalendarError(AGENT_UPDATE_NEEDED, "calendar_agent_update_required", response.status);
+  const message = code === "CALENDAR_PROPOSAL_INVALID" ? "Check the title, time and guests, then try again. Nothing was changed."
+    : code === "CALENDAR_EVENT_NOT_FOUND" ? "This meeting is no longer on your calendar. Refresh Calendar."
+    : code === "CALENDAR_EVENT_NOT_MANAGEABLE" ? "Only the organizer can change this meeting."
+    : response.status === 401 || response.status === 403 ? "Reconnect this Google account, then try again. Nothing was changed."
+    : response.status === 409 ? "Your calendar changed. Refresh it and try again. Nothing was changed."
+    : "Couldn’t reach Google Calendar. Nothing was changed. Try again.";
+  return new GoogleCalendarError(message, code, response.status);
+}
+
 /**
  * A private owner's agent prepares the same reviewed create on its own Google login. The reply is
  * shaped like the shared review, so one dialog confirms either: a live overlap is a board conflict.
@@ -76,10 +96,12 @@ export type CalendarBoardBookingReview = {
 async function reviewPrivateBooking(params: CalendarBoardBookingInput): Promise<CalendarBoardBookingReview> {
   const change = params.change;
   const modern = change || params.reviewFirst || params.checkedAccountIds.length > 1 || params.accountId !== "default";
-  const response = await ApiService.ownerPodRequest("actions/calendar/proposals", {
+  const owner = snapshotValidatedAuthSessionOwner();
+  const sameOwner = () => owner ? isValidatedAuthSessionOwnerCurrent(owner) : snapshotValidatedAuthSessionOwner() === null;
+  const prepare = (named: boolean, meetingType: string = params.meetingType) => ApiService.ownerPodRequest("actions/calendar/proposals", {
     method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      ...(modern ? { action: change?.kind ?? "create", account_id: params.accountId } : {}),
+      ...(named ? { action: change?.kind ?? "create", account_id: params.accountId } : {}),
       time_zone: params.timeZone,
       ...(change ? {
         event_ref: change.id, event_date: change.date,
@@ -87,15 +109,25 @@ async function reviewPrivateBooking(params: CalendarBoardBookingInput): Promise<
           : { ...(params.keepTime ? {} : { start_at: params.startAt, end_at: params.endAt }), ...params.edits }),
       } : {
         title: params.title, start_at: params.startAt, end_at: params.endAt, attendees: params.attendees,
-        description: params.description, meeting_type: params.meetingType, meeting_link: params.meetingLink, location: params.location,
+        description: params.description, meeting_type: meetingType, meeting_link: params.meetingLink, location: params.location,
       }),
     }),
-  });
-  if (!response.ok) throw await calendarError(response, "Your private agent could not prepare this booking.");
+  }, false, undefined, undefined, sameOwner);
+  let response = await prepare(Boolean(modern));
+  // An older agent refuses a request that names the action and the account. For a new meeting on the only
+  // connected calendar it needs neither, so the same meeting is prepared the way that agent knows. Preparing
+  // writes nothing. With more than one calendar an older agent cannot check the others, so it is not asked to.
+  if (response.status === 422 && modern && !change && params.accountId === "default" && params.checkedAccountIds.length === 1)
+    // It has no phone meetings either: the number is saved as the place, which is what Google stores for both.
+    response = await prepare(false, params.meetingType === "phone" ? "in_person" : params.meetingType);
+  if (!response.ok) {
+    const guests = [params.attendees, params.edits?.add_attendees ?? [], params.edits?.remove_attendees ?? []];
+    throw await privateRefusal(response, Boolean(change || params.checkedAccountIds.length > 1) && guests.every(list => list.length <= 50));
+  }
   const value = await response.json() as { proposal_id?: string; expires_at?: string; review_contract?: 1; plan?: Record<string, unknown>; overlaps?: CalendarBoardBookingReview["plan"]["board_conflicts"]; alternatives?: CalendarBoardBookingReview["alternatives"] };
   const plan = value.plan;
   if (!/^gcal_[A-Za-z0-9_-]{16,64}$/.test(String(value.proposal_id)) || !plan || plan.account_id !== params.accountId || typeof value.expires_at !== "string" || !Array.isArray(value.overlaps))
-    throw new Error("Your private agent returned an incomplete booking review.");
+    throw new Error("Couldn’t check this meeting. Nothing was changed. Try again.");
   return {
     proposal_id: value.proposal_id!, expires_at: value.expires_at, confirmation_required: true, review_contract: value.review_contract, alternatives: value.alternatives,
     plan: {
