@@ -4596,6 +4596,7 @@ function LocationSettingsFlow({
                   variant="text"
                   size="standard"
                   onClick={() => setScopeSheetOpen(false)}
+                  className="bg-transparent text-[color:var(--app-secondary-label)] hover:bg-transparent hover:text-[color:var(--app-label)]"
                 >
                   Cancel
                 </Button>
@@ -8061,6 +8062,7 @@ function LiveShareDurationEditor({
             onClick={onCancel}
             disabled={saving}
             data-testid="one-location-live-share-duration-cancel"
+            className="bg-transparent text-[color:var(--app-secondary-label)] hover:bg-transparent hover:text-[color:var(--app-label)]"
           >
             Cancel
           </Button>
@@ -8673,9 +8675,6 @@ function AskFlow({
                 optional
                 presentation="buttons"
               />
-              <p className="text-xs text-muted-foreground -mt-4">
-                The person you ask will see your selected reason.
-              </p>
               {reason === "Other" ? (
                 <div className="min-w-0 space-y-2.5">
                   <FormLabel as="label" htmlFor="one-location-ask-other-reason">
@@ -8709,7 +8708,7 @@ function AskFlow({
             <FlowActionGroup
               stacked
               separateSecondary={false}
-              className="mx-auto max-w-[244px]"
+              className="mx-auto max-w-[244px] [&>div]:gap-2"
               primary={
                 <Button
                   onClick={sendRequest}
@@ -8727,7 +8726,7 @@ function AskFlow({
                   variant="text"
                   size="standard"
                   onClick={() => onClose()}
-                  className="h-[50px] min-h-[50px] bg-transparent text-[color:var(--app-accent)] hover:bg-transparent"
+                  className="h-9 min-h-9 w-full justify-center bg-transparent px-4 text-center text-[color:var(--app-secondary-label)] hover:bg-transparent hover:text-[color:var(--app-label)]"
                 >
                   Cancel
                 </Button>

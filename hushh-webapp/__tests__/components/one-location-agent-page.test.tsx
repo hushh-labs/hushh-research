@@ -4552,11 +4552,11 @@ describe("OneLocationAgentPage", () => {
       "aria-pressed",
       "true",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Reason" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Reason" }));
     expect(
-      screen.getByRole("radio", { name: "Safety check-in" }),
-    ).toHaveAttribute("aria-checked", "false");
-    fireEvent.keyDown(screen.getByRole("radio", { name: "Safety check-in" }), {
+      screen.getByRole("option", { name: "Safety check-in" }),
+    ).toHaveAttribute("aria-selected", "false");
+    fireEvent.keyDown(screen.getByRole("option", { name: "Safety check-in" }), {
       key: "Escape",
     });
     expect(screen.queryByDisplayValue("Old draft")).toBeNull();
