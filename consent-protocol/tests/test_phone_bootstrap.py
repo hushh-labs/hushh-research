@@ -368,7 +368,7 @@ def test_exact_attempt_artifact_is_digest_verified_before_acceptance(bootstrap_c
 @pytest.mark.parametrize("phase,expected", [("cold", "cold"), ("standard", "coldprimary")])
 def test_cold_phase_dispatch_cannot_reach_primary(phase, expected):
     helper = ROOT / "scripts/deploy/backend-phone-rollback.sh"
-    script = 'source "$1"; stage_phone_rollback() { printf cold; }; gcloud() { printf primary; }; deploy_phone_phase "$2" "$3" "$4" production hushh-pda true gcloud run deploy consent-protocol'
+    script = 'source "$1"; stage_phone_rollback() { printf cold; }; gcloud() { printf primary; }; deploy_phone_phase "$2" "$3" "$4" production hushh-pda true gcloud run deploy consent-protocol "--set-env-vars=^|^HUSHH_TRAFFIC_POSTURE=live"'
     result = subprocess.run(  # noqa: S603 - Fixed repository helper and synthetic arguments; provider calls are stubs.
         ["bash", "-euo", "pipefail", "-c", script, "phase", str(helper), phase, FALLBACK, IMAGE],
         text=True,
