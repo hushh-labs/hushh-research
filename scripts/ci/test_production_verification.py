@@ -237,10 +237,11 @@ class ProductionVerificationTests(unittest.TestCase):
             ]}]},
         }
         service = {
-            "metadata": {"annotations": {}},
+            "metadata": {"annotations": {}, "generation": 2},
             "spec": {"template": template},
             "status": {
-                "latestReadyRevisionName": baseline,
+                "observedGeneration": 2,
+                "latestReadyRevisionName": "notice",
                 "latestCreatedRevisionName": baseline,
                 "traffic": [{"revisionName": "notice", "percent": 100}],
             },
@@ -282,6 +283,7 @@ class ProductionVerificationTests(unittest.TestCase):
                 image=f"gcr.io/hushh-pda-uat/notice@{DIGEST}",
                 notice_account="notice@hushh-pda-uat.iam.gserviceaccount.com",
             )
+            template["spec"]["serviceAccountName"] = "app"
             revision["spec"]["serviceAccountName"] = "app"
             labels = revision["metadata"]["labels"]
             labels.update({"deploy-sha": "b" * 40, "github-run-id": "6"})
@@ -297,6 +299,180 @@ class ProductionVerificationTests(unittest.TestCase):
                         "account-deletion-contract": "v201",
                     },
                 )
+
+    def test_maintenance_proves_tagged_notices_and_recovers_unrouted_templates(self):
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_revisions as r
+            import maintenance_checks as checks
+
+        target = r.cfg.UAT
+        plan = {
+            "run": "7",
+            "sha": SHA,
+            "stage": None,
+            "settings": {},
+            "rehearsal_images": {},
+            "image": f"{target.app_registry}/notice@{DIGEST}",
+            "notice_account": f"notice@{target.project}.iam.gserviceaccount.com",
+        }
+        services, revisions, probes = {}, {}, []
+        fail = unready = None
+        probe_status = 503
+
+        def replace(current, template, active, tags):
+            name = current["metadata"]["name"]
+            latest = template["metadata"]["name"]
+            routed = latest in (active, *tags.values())
+            generation = current["metadata"]["generation"] + 1
+            rows = [{"revisionName": active, "percent": 100}]
+            host = target.hashed.replace(r.API, name)
+            rows.extend(
+                {"revisionName": rev, "tag": tag, "url": f"https://{tag}---{host}"}
+                for tag, rev in tags.items()
+            )
+            services[name] = {
+                "metadata": {"name": name, "generation": generation, "annotations": {}},
+                "spec": {"template": copy.deepcopy(template)},
+                "status": {
+                    "traffic": rows,
+                    "observedGeneration": generation,
+                    "latestCreatedRevisionName": latest,
+                    "latestReadyRevisionName": latest
+                    if routed
+                    else current["status"]["latestReadyRevisionName"],
+                },
+            }
+            rev = copy.deepcopy(template)
+            rev["metadata"]["labels"]["serving.knative.dev/service"] = name
+            rev["status"] = {
+                "imageDigest": rev["spec"]["containers"][0]["image"],
+                "conditions": [
+                    {
+                        "type": "Ready",
+                        "status": "True",
+                        "reason": "Active" if routed else "Retired",
+                    }
+                ],
+            }
+            revisions[latest] = rev
+            if latest == unready:
+                rev["status"]["conditions"][0]["status"] = "False"
+            if latest == fail:
+                raise TimeoutError("lost replace response")
+
+        def connect(host, timeout):
+            name = next(n for n in r.SERVICES if f"---{n}-" in host)
+            self.assertEqual(
+                r.routes(services[name]), r.desired(plan, name, "prepared")
+            )
+            probes.append(host)
+            web = name == r.WEB_SERVICE
+            detail = {"code": "MAINTENANCE", "message": checks.NOTICE}
+            response = mock.Mock(status=probe_status, reason="Service Unavailable")
+            response.getheader.side_effect = {
+                "Retry-After": "60",
+                "Cache-Control": "no-store",
+                "Content-Type": "text/html" if web else "application/json",
+            }.get
+            response.read.return_value = (
+                checks.NOTICE.encode()
+                if web
+                else json.dumps({**detail, "detail": detail}).encode()
+            )
+            conn = mock.Mock()
+            conn.getresponse.return_value = response
+            return conn
+
+        for name, key in r.SERVICES.items():
+            active = plan[key] = name + "-app"
+            image = plan["rehearsal_images"][name] = (
+                f"{target.app_registry}/{name}@{DIGEST}"
+            )
+            template = {
+                "metadata": {
+                    "name": active,
+                    "annotations": {},
+                    "labels": {"deploy-sha": SHA, "account-deletion-contract": "v201"},
+                },
+                "spec": {
+                    "serviceAccountName": f"{name}-runtime@{target.project}.iam.gserviceaccount.com",
+                    "containers": [{"image": image}],
+                },
+            }
+            replace(
+                {"metadata": {"name": name, "generation": 0}},
+                template,
+                active,
+                {"prior": active},
+            )
+            plan["settings"][name] = r.settings(services[name], revisions[active], "7")
+
+        with (
+            mock.patch.object(r.cfg, "current", target),
+            mock.patch.object(
+                r, "service", side_effect=lambda n: copy.deepcopy(services[n])
+            ),
+            mock.patch.object(r, "cloud", side_effect=lambda *args: revisions[args[3]]),
+            mock.patch.object(r, "replace", side_effect=replace),
+            mock.patch.object(
+                checks.http.client, "HTTPSConnection", side_effect=connect
+            ),
+        ):
+            with mock.patch.dict(services[r.API]["status"], observedGeneration=0):
+                with self.assertRaisesRegex(SystemExit, "pending deployment"):
+                    r.prepare(plan)
+            with mock.patch.dict(
+                services[r.API]["spec"]["template"]["spec"], timeoutSeconds=30
+            ):
+                with self.assertRaisesRegex(SystemExit, "does not match"):
+                    r.prepare(plan)
+            originals = r.prepare(plan)
+            fail = plan["notices"][r.WEB_SERVICE]
+            with self.assertRaises(TimeoutError):
+                r.reset_templates(plan, originals)
+            for name, key in r.SERVICES.items():
+                self.assertEqual(
+                    r.routes(services[name]), r.desired(plan, name, "abort")
+                )
+                self.assertEqual(
+                    services[name]["spec"]["template"]["spec"],
+                    revisions[plan[key]]["spec"],
+                )
+            fail = None
+            plan["run"] = "70"
+            probe_status = 404
+            with mock.patch.object(checks.time, "sleep"):
+                with self.assertRaisesRegex(SystemExit, "did not serve"):
+                    r.reset_templates(plan, r.prepare(plan))
+            r.verify(plan, "abort")
+            probe_status = 503
+            for run, mode in (("8", "abort"), ("9", "open")):
+                plan["run"] = run
+                probes.clear()
+                originals = r.prepare(plan)
+                r.reset_templates(plan, originals)
+                self.assertEqual(len(set(probes)), 2)
+                r.abortable(plan)
+                with self.assertRaisesRegex(SystemExit, "notice tag collision"):
+                    r.prepare(dict(plan))
+                if mode == "open":
+                    r.switch(plan, "closed")
+                    r.stage_rehearsal(plan)
+                r.switch(plan, mode)
+                r.verify(plan, mode)
+                for name in r.SERVICES:
+                    active, tags = r.routes(services[name])
+                    self.assertNotIn(plan["notices"][name], (active, *tags.values()))
+                    self.assertEqual(set(tags), {"prior"})
+
+            plan.update(run="71", api=plan["candidate_api"], web=plan["candidate_web"])
+            unready = f"{r.API}-baseline-71"
+            with self.assertRaisesRegex(
+                SystemExit, "recovery failed for consent-protocol"
+            ):
+                r.reset_templates(plan, r.prepare(plan))
 
     def test_uat_inventory_requires_both_live_queues(self):
         import sys

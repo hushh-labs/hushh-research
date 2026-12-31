@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import maintenance_target as cfg
+from maintenance_checks import probe_notice
 from production_maintenance import API, REGION, WEB_SERVICE, cloud, require
 
 SERVICES = {API: "api", WEB_SERVICE: "web"}
@@ -173,6 +174,28 @@ def settings(current, rev, run):
     ).hexdigest()
 
 
+def check_deployment(current, expected, active, tags, reason):
+    status = current["status"]
+    generation = current["metadata"].get("generation")
+    require(
+        generation is not None
+        and generation == status.get("observedGeneration")
+        and status["latestCreatedRevisionName"] == expected
+        and (
+            expected not in (active, *tags.values())
+            or status["latestReadyRevisionName"] == expected
+        )
+        and routes(current) == (active, tags),
+        reason,
+    )
+
+
+def notice_tag(plan):
+    tag = "notice-" + plan["run"]
+    require(re.fullmatch(r"notice-[0-9]{1,56}", tag), "invalid notice tag")
+    return tag
+
+
 def prepare(plan):
     require(
         cfg.current.image(plan["image"])
@@ -195,11 +218,13 @@ def prepare(plan):
             require(
                 stage["metadata"]["labels"]["deploy-sha"] == plan["sha"], "stage source"
             )
-        status = current["status"]
-        latest = status["latestReadyRevisionName"]
-        require(latest == status["latestCreatedRevisionName"], "pending deployment")
+        require(notice_tag(plan) not in tags, "notice tag collision")
         original = copy.deepcopy(current["spec"]["template"])
-        prior = application(name, latest)
+        latest = current["status"]["latestCreatedRevisionName"]
+        expected = original["metadata"].get("name") or active
+        check_deployment(current, expected, active, tags, "pending deployment")
+        prior = application(name, active)
+        newest = prior if latest == active else application(name, latest)
         labels = prior["metadata"]["labels"]
         require(
             re.fullmatch("[0-9a-f]{40}", labels.get("deploy-sha", "")),
@@ -220,82 +245,145 @@ def prepare(plan):
             "notice identity",
         )
         require(len(original["spec"]["containers"]) == 1, "multiple app containers")
-        original["spec"]["containers"][0]["image"] = pinned_spec(prior)["containers"][
-            0
-        ]["image"]
+        (container,) = original["spec"]["containers"]
+        serving = pinned_spec(prior)
+        source = newest["spec"]["containers"][0]
         require(
-            original["spec"]["containers"][0]["image"] != plan["image"],
-            "notice template still installed",
+            pinned_spec(newest) == serving
+            and container["image"]
+            in (
+                source["image"],
+                newest["status"]["imageDigest"],
+                newest["metadata"]["annotations"].get("client.knative.dev/user-image"),
+            ),
+            "template image or revision drift",
+        )
+        container["image"] = newest["status"]["imageDigest"]
+        if "name" not in container:
+            # Cloud Run assigns a name to the revision's single unnamed container.
+            serving["containers"][0].pop("name", None)
+        require(
+            original["spec"] == serving and container["image"] != plan["image"],
+            "template does not match serving application",
         )
         plan["tags"][name] = tags
-        plan["templates"][name] = latest
+        plan["templates"][name] = active
         plan["notices"][name] = f"{name}-notice-{plan['run']}"
         originals[name] = (current, original)
     return originals
 
 
+def restore_template(plan, name, current, original, active, tags):
+    reset = f"{name}-baseline-{plan['run']}"
+    original["metadata"]["name"] = reset
+    original["metadata"]["labels"]["maintenance-base"] = plan["run"]
+    replace_with_retry(current, original, active, tags)
+    verify_baseline(plan, name, service(name), active, tags)
+
+
+def verify_baseline(plan, name, restored, active, tags):
+    reset = f"{name}-baseline-{plan['run']}"
+    check_deployment(restored, reset, active, tags, "template restore drift")
+    require(
+        pinned_spec(application(name, reset))
+        == pinned_spec(application(name, plan["templates"][name])),
+        "template restore drift",
+    )
+
+
 def reset_templates(plan, originals):
-    for name, (current, original) in originals.items():
-        notice = plan["notices"][name]
-        notice_env = [{"name": "MAINTENANCE_TARGET", "value": cfg.current.name}]
-        template = {
-            "metadata": {
-                "name": notice,
-                "labels": {"maintenance-notice": plan["run"]},
-                "annotations": {
-                    "autoscaling.knative.dev/minScale": "2",
-                    "autoscaling.knative.dev/maxScale": "10",
+    tag = notice_tag(plan)
+    attempted = []
+    try:
+        for name, (current, original) in originals.items():
+            notice = plan["notices"][name]
+            notice_env = [{"name": "MAINTENANCE_TARGET", "value": cfg.current.name}]
+            template = {
+                "metadata": {
+                    "name": notice,
+                    "labels": {"maintenance-notice": plan["run"]},
+                    "annotations": {
+                        "autoscaling.knative.dev/minScale": "2",
+                        "autoscaling.knative.dev/maxScale": "10",
+                    },
                 },
-            },
-            "spec": {
-                "serviceAccountName": plan["notice_account"],
-                "containerConcurrency": 32,
-                "timeoutSeconds": 30,
-                "containers": [
-                    {
-                        "image": plan["image"],
-                        "env": notice_env,
-                        "ports": [{"containerPort": 8080}],
-                        "resources": {"limits": {"cpu": "1", "memory": "512Mi"}},
-                    }
-                ],
-            },
-        }
-        active, tags = routes(current)
-        replace_with_retry(current, template, active, tags)
-        updated = service(name)
-        require(
-            updated["status"]["latestReadyRevisionName"] == notice
-            and routes(updated) == (active, tags),
-            "notice deployment drift",
-        )
-        # Restore every field before the regular deploy can inherit the notice defaults.
-        reset = f"{name}-baseline-{plan['run']}"
-        original["metadata"]["name"] = reset
-        original["metadata"]["labels"]["maintenance-base"] = plan["run"]
-        replace_with_retry(updated, original, active, tags)
-        restored = service(name)
-        require(
-            restored["status"]["latestReadyRevisionName"] == reset
-            and routes(restored) == (active, tags)
-            and pinned_spec(revision(name, reset))
-            == pinned_spec(revision(name, plan["templates"][name])),
-            "template restore drift",
-        )
-        rev = revision(name, notice)
-        spec = rev["spec"]
-        (container,) = spec["containers"]
-        require(
-            rev["status"]["imageDigest"] == plan["image"]
-            and spec["serviceAccountName"] == plan["notice_account"]
-            and spec["containerConcurrency"] == 32
-            and rev["metadata"]["annotations"]["autoscaling.knative.dev/minScale"]
-            == "2"
-            and not spec.get("volumes")
-            and container.get("env") == notice_env
-            and not any(container.get(k) for k in ("command", "args", "volumeMounts")),
-            "notice configuration",
-        )
+                "spec": {
+                    "serviceAccountName": plan["notice_account"],
+                    "containerConcurrency": 32,
+                    "timeoutSeconds": 30,
+                    "containers": [
+                        {
+                            "image": plan["image"],
+                            "env": notice_env,
+                            "ports": [{"containerPort": 8080}],
+                            "resources": {"limits": {"cpu": "1", "memory": "512Mi"}},
+                        }
+                    ],
+                },
+            }
+            active, tags = desired(plan, name, "prepared")
+            attempted.append(name)
+            replace_with_retry(current, template, active, tags)
+            updated = service(name)
+            check_deployment(updated, notice, active, tags, "notice deployment drift")
+            restore_template(plan, name, updated, original, active, tags)
+            rev = revision(name, notice)
+            spec = rev["spec"]
+            (container,) = spec["containers"]
+            require(
+                rev["status"]["imageDigest"] == plan["image"]
+                and spec["serviceAccountName"] == plan["notice_account"]
+                and spec["containerConcurrency"] == 32
+                and rev["metadata"]["annotations"]["autoscaling.knative.dev/minScale"]
+                == "2"
+                and not spec.get("volumes")
+                and container.get("env") == notice_env
+                and not any(
+                    container.get(k) for k in ("command", "args", "volumeMounts")
+                ),
+                "notice configuration",
+            )
+        verify_prepared(plan)
+    except BaseException:
+        failed = []
+        for name in attempted:
+            try:
+                current = service(name)
+                template = current["spec"]["template"]
+                active, tags = routes(current)
+                notice = plan["notices"][name]
+                tagged = tags.get(tag) == notice
+                if tagged:
+                    del tags[tag]
+                installed = (
+                    template["metadata"].get("name")
+                    or current["status"]["latestCreatedRevisionName"]
+                )
+                if installed == notice:
+                    restore_template(
+                        plan, name, current, originals[name][1], active, tags
+                    )
+                    continue
+                if tagged:
+                    replace_with_retry(current, template, active, tags)
+                    current = service(name)
+                if installed == f"{name}-baseline-{plan['run']}":
+                    verify_baseline(plan, name, current, active, tags)
+                require(routes(current) == (active, tags), "notice cleanup drift")
+            except (Exception, SystemExit):
+                failed.append(name)
+        require(not failed, "template or tag recovery failed for " + ", ".join(failed))
+        raise
+
+
+def verify_prepared(plan):
+    tag = notice_tag(plan)
+    for name in SERVICES:
+        current = service(name)
+        active, tags = desired(plan, name, "prepared")
+        verify_baseline(plan, name, current, active, tags)
+        row = next(r for r in current["status"]["traffic"] if r.get("tag") == tag)
+        probe_notice(name, tag, row["url"])
 
 
 def probe_tags(plan):
@@ -306,6 +394,8 @@ def probe_tags(plan):
 def desired(plan, name, mode):
     tags = plan["tags"][name]
     key = SERVICES[name]
+    if mode == "prepared":
+        return plan[key], {**tags, notice_tag(plan): plan["notices"][name]}
     if mode == "abort":
         return plan[key], tags
     if mode == "open":
@@ -322,7 +412,11 @@ def abortable(plan):
         active, tags = routes(service(name))
         require(
             (active, tags)
-            in (desired(plan, name, "closed"), desired(plan, name, "abort")),
+            in (
+                desired(plan, name, "closed"),
+                desired(plan, name, "abort"),
+                desired(plan, name, "prepared"),
+            ),
             "refuse to overwrite unrelated traffic",
         )
 
@@ -399,13 +493,8 @@ def stage_rehearsal(plan):
     for name, key in SERVICES.items():
         current = service(name)
         baseline = f"{name}-baseline-{run}"
-        active, tags = routes(current)
-        require(
-            (active, tags) == desired(plan, name, "closed")
-            and current["status"]["latestReadyRevisionName"] == baseline
-            and current["status"]["latestCreatedRevisionName"] == baseline,
-            "UAT baseline drift",
-        )
+        active, tags = desired(plan, name, "closed")
+        check_deployment(current, baseline, active, tags, "UAT baseline drift")
         template = copy.deepcopy(current["spec"]["template"])
         saved = application(name, plan["templates"][name])
         expected = copy.deepcopy(application(name, baseline))
@@ -433,11 +522,9 @@ def stage_rehearsal(plan):
         require(settings(current, expected, run) == plan["settings"][name], "UAT settings drift")
         replace_with_retry(current, template, active, tags)
         updated = service(name)
+        check_deployment(updated, candidate, active, tags, "UAT candidate drift")
         require(
-            routes(updated) == (active, tags)
-            and updated["status"]["latestReadyRevisionName"] == candidate
-            and updated["status"]["latestCreatedRevisionName"] == candidate
-            and application(name, candidate)["status"]["imageDigest"] == image,
+            application(name, candidate)["status"]["imageDigest"] == image,
             "UAT candidate drift",
         )
         plan["candidate_" + key] = candidate
