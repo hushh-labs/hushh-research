@@ -327,13 +327,15 @@ migrations must check index validity and document explicit rebuild instructions.
 The Feed 203–204 sequence and its recovery are documented in
 [Feed notification model](../../architecture/one/feed-notification-model.md).
 
-### Consent audit history index (509)
+### Consent audit history index (509–510)
 
-The concurrent build adds `public.idx_consent_audit_owner_issued_id` on
-`public.consent_audit (user_id, issued_at DESC, id DESC)`. Owner-history readers
-can use this index after it is valid, ready and live. If the build is interrupted,
-a same-name index can remain invalid and `IF NOT EXISTS` will leave it in place.
-The catalog exposes its readiness and full definition.
+Migration 509 builds `public.idx_consent_audit_owner_issued_id` concurrently on
+`public.consent_audit (user_id, issued_at DESC, id DESC)`. Migration 510 checks
+the installed B-tree definition and the valid, ready and live flags. A same-name
+index can cause 509 to succeed as a no-op after an interrupted build. Keep the
+shopping surface disabled until 510 succeeds and the index is verified in the
+target database. An unusable index can block both the initial activity report
+and the Stop action.
 
 ```sql
 SELECT indisvalid, indisready, indislive, pg_get_indexdef(indexrelid)
@@ -341,11 +343,14 @@ FROM pg_index
 WHERE indexrelid = to_regclass('public.idx_consent_audit_owner_issued_id');
 ```
 
-For an invalid instance of this index, use the paired 509 rollback and forward SQL
-under the release operator's maintenance procedure. Run each outside a transaction,
-then recheck the flags and the full index definition. Escalate a different same-name
-object to the database owner before modifying it. These operations preserve audit
-rows. The held 508 production train continues to use its reviewed deployment SHA.
+If 510 fails, inspect the object and its dependencies. A database owner must
+resolve any name collision before removing an existing object. For a confirmed
+failed build, an authorized operator runs the 509 rollback and then the 509
+forward SQL, each outside a transaction. Resume the normal migration runner to
+retry 510. In ledger mode, a recorded 509 is skipped on retry, so dropping the
+index alone cannot repair it. Preserve the existing receipts. The 510 rollback
+is a no-op because the validator owns no persistent objects. The held 508
+production train continues to use its reviewed deployment SHA.
 
 ### Replay and table locks
 

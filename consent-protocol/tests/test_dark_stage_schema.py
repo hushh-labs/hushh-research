@@ -23,21 +23,25 @@ def checkout_inputs():
     )
 
 
-AUDIT_INDEX = "509_consent_audit_owner_history_index.sql"
+AFTER_HELD_TRAIN = (
+    "509_consent_audit_owner_history_index.sql",
+    "510_validate_consent_audit_owner_history_index.sql",
+)
 
 
 def held_508_inputs():
     # Production checks out inputs.sha before reading the schema. Rebuild that exact
     # checkout's two fixtures and verify their complete content against the reviewed 508.
     manifest, contract = checkout_inputs()
-    assert manifest["ordered_migrations"].pop() == AUDIT_INDEX
-    assert manifest["groups"]["iam"].pop() == AUDIT_INDEX
-    assert (
-        manifest["rollback_migrations"].pop(AUDIT_INDEX)
-        == "rollback/509_consent_audit_owner_history_index.rollback.sql"
-    )
+    for name in reversed(AFTER_HELD_TRAIN):
+        assert manifest["ordered_migrations"].pop() == name
+        assert manifest["groups"]["iam"].pop() == name
+        assert (
+            manifest["rollback_migrations"].pop(name)
+            == "rollback/" + name.removesuffix(".sql") + ".rollback.sql"
+        )
     for field in ("expected_schema_head", "expected_migration_version"):
-        assert contract[field] == 509
+        assert contract[field] == 510
         contract[field] = 508
     for doc, digest in (
         (manifest, "d8018f9c9d88e8ae38203d48de3ad9ea3bf448cace21f4f08ab5dac2c7d45716"),
@@ -105,8 +109,8 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
     files, errors = GUARD._parse_migration_files(DB_DIR / "migrations")
     assert not errors
     # The target checkout at the approved 508 SHA contains exactly the earlier migration files.
-    assert files[-1].filename == AUDIT_INDEX
-    files = files[:-1]
+    assert tuple(item.filename for item in files[-2:]) == AFTER_HELD_TRAIN
+    files = files[:-2]
     selected, _, errors = GUARD._load_release_lane(
         manifest_path, release_environment="production", migration_files=files
     )

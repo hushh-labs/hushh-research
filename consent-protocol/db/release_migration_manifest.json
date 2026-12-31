@@ -435,7 +435,8 @@
     "506_one_owner_preference_budget.sql",
     "507_information_subscriptions.sql",
     "508_mixed_writer_erasure_hooks.sql",
-    "509_consent_audit_owner_history_index.sql"
+    "509_consent_audit_owner_history_index.sql",
+    "510_validate_consent_audit_owner_history_index.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -628,7 +629,8 @@
       "505_connection_request_budgets.sql",
       "506_one_owner_preference_budget.sql",
       "508_mixed_writer_erasure_hooks.sql",
-      "509_consent_audit_owner_history_index.sql"
+      "509_consent_audit_owner_history_index.sql",
+      "510_validate_consent_audit_owner_history_index.sql"
     ],
     "pkm": [
       "030_pkm_cutover.sql",
@@ -945,6 +947,7 @@
     "506_one_owner_preference_budget.sql": "rollback/506_one_owner_preference_budget.rollback.sql",
     "507_information_subscriptions.sql": "rollback/507_information_subscriptions.rollback.sql",
     "508_mixed_writer_erasure_hooks.sql": "rollback/508_mixed_writer_erasure_hooks.rollback.sql",
-    "509_consent_audit_owner_history_index.sql": "rollback/509_consent_audit_owner_history_index.rollback.sql"
+    "509_consent_audit_owner_history_index.sql": "rollback/509_consent_audit_owner_history_index.rollback.sql",
+    "510_validate_consent_audit_owner_history_index.sql": "rollback/510_validate_consent_audit_owner_history_index.rollback.sql"
   }
 }
