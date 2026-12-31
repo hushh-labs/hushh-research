@@ -1,0 +1,156 @@
+name: Rehearse UAT maintenance
+on:
+  workflow_dispatch:
+    inputs:
+      engine_sha:
+        description: Reviewed UAT engine and application commit (40 lowercase hex characters)
+        required: true
+        type: string
+      operation:
+        required: true
+        type: choice
+        options:
+          - maintenance_close
+          - maintenance_abort
+          - maintenance_refence
+          - maintenance_restored
+          - maintenance_open
+          - maintenance_resume
+      stop_after:
+        description: Runner loss point for maintenance_close only
+        type: choice
+        default: closed
+        options: [closed, locked, opened]
+      source_run:
+        description: Original maintenance_close run ID for recovery
+        type: string
+      clone:
+        description: Disposable UAT instance for maintenance_restored only
+        type: string
+      restore_operation:
+        description: Completed restore operation for maintenance_restored only
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  rehearse:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    environment: uat
+    concurrency:
+      group: deploy-uat
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      ENGINE_SHA: ${{ inputs.engine_sha }}
+      APPLICATION_SHA: ${{ inputs.engine_sha }}
+      OPERATION: ${{ inputs.operation }}
+      STOP_AFTER: ${{ inputs.stop_after }}
+      MAINTENANCE_RUN: ${{ inputs.source_run }}
+      CLONE: ${{ inputs.clone }}
+      RESTORE_OPERATION: ${{ inputs.restore_operation }}
+      MAINTENANCE_ENVIRONMENT: uat
+      MAINTENANCE_BUCKET: hushh-pda-uat-maintenance-state
+      GCP_PROJECT_ID: hushh-pda-uat
+      GCP_REGION: us-central1
+      CONSENT_API_PUBLIC_ORIGIN: https://api.uat.hushh.ai
+      CLOUDSQL_INSTANCE_CONNECTION_NAME: hushh-pda-uat:us-central1:hushh-uat-pg
+      DB_NAME: postgres
+      ACCOUNT_DELETION_SCHEDULER_SERVICE_ACCOUNT_ID: account-deletion-cleanup
+      PROTOCOL_PYTHON: ${{ github.workspace }}/consent-protocol/.venv/bin/python
+      RUNNER_ACCOUNT: ${{ vars.UAT_MAINTENANCE_SERVICE_ACCOUNT }}
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the pinned UAT source before authentication
+        env:
+          REVIEWED_SHA: ${{ vars.UAT_MAINTENANCE_ENGINE_SHA }}
+        run: |
+          set -euo pipefail
+          [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ && "$ENGINE_SHA" == "$REVIEWED_SHA" ]]
+          [[ "$RUNNER_ACCOUNT" =~ ^[a-z][a-z0-9-]*@hushh-pda-uat\.iam\.gserviceaccount\.com$ ]]
+          [[ "$STOP_AFTER" =~ ^(closed|locked|opened)$ ]]
+          case "$OPERATION" in
+            maintenance_close) [[ -z "$MAINTENANCE_RUN" ]] ;;
+            maintenance_abort|maintenance_refence|maintenance_restored|maintenance_open|maintenance_resume)
+              [[ "$MAINTENANCE_RUN" =~ ^[1-9][0-9]*$ && "$STOP_AFTER" == closed ]] ;;
+            *) exit 1 ;;
+          esac
+          if [[ "$OPERATION" == maintenance_restored ]]; then
+            [[ "$CLONE" =~ ^hushh-uat-pg-rehearsal-[a-z0-9]([a-z0-9-]*[a-z0-9])?$ && ${#CLONE} -le 98 ]]
+            [[ "$RESTORE_OPERATION" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]
+          else
+            [[ -z "$CLONE" && -z "$RESTORE_OPERATION" ]]
+          fi
+          git merge-base --is-ancestor "$ENGINE_SHA" origin/uat
+          git checkout --detach "$ENGINE_SHA"
+          [[ "$(git rev-parse HEAD)" == "$ENGINE_SHA" ]]
+      - uses: ./consent-protocol/.github/actions/setup-python-uv
+        if: inputs.operation == 'maintenance_resume'
+        with:
+          python-version: "3.13"
+          protocol-dir: ./consent-protocol
+      - name: Prepare the database tools
+        if: inputs.operation == 'maintenance_close' || inputs.operation == 'maintenance_restored' || inputs.operation == 'maintenance_resume'
+        run: |
+          set -euo pipefail
+          command -v psql || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+          curl -fsSL https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.18.3/cloud-sql-proxy.linux.amd64 -o "$RUNNER_TEMP/cloud-sql-proxy"
+          chmod 755 "$RUNNER_TEMP/cloud-sql-proxy"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.RUNNER_ACCOUNT }}
+          project_id: hushh-pda-uat
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Run with independent per-run approvals from the UAT bucket
+        env:
+          AUTO_DEPLOY_UAT: ${{ vars.AUTO_DEPLOY_UAT }}
+          WINDOW: ${{ vars.UAT_261219_WINDOW }}
+        run: |
+          set -euo pipefail
+          [[ "$(gcloud config get-value project)" == hushh-pda-uat ]]
+          engine() { python3 scripts/ops/production_maintenance.py "$1" --target uat "${@:2}"; }
+          case "$OPERATION" in
+            maintenance_restored) engine restored --sql-instance "$CLONE"; exit ;;
+            maintenance_close) ;;
+            *) engine "${OPERATION#maintenance_}"; exit ;;
+          esac
+          [[ "${AUTO_DEPLOY_UAT:-}" != true ]]
+          PRIOR_API=$(jq -er '.api' <<< "$WINDOW")
+          PRIOR_WEB=$(jq -er '.web' <<< "$WINDOW")
+          FENCE=$(jq -er '.fence | tostring' <<< "$WINDOW")
+          export PRIOR_API PRIOR_WEB FENCE PREVIOUS_ACTIVE=false ACTIVE=false STAGED=false
+          engine close
+          if [[ "$STOP_AFTER" == closed ]]; then exit 0; fi
+
+          python3 - <<'PY'
+          import subprocess, sys
+          sys.path.insert(0, "scripts/ops")
+          import production_maintenance as maintenance
+          maintenance.cfg.configure(["replay", "--target", "uat"])
+          with maintenance.maintenance_database() as pg:
+              subprocess.run([sys.executable, "scripts/ops/production_maintenance.py",
+                              "replay", "--target", "uat"], env=pg, check=True)
+          PY
+          if [[ "$STOP_AFTER" == locked ]]; then exit 0; fi
+
+          engine stage
+          export CANDIDATE_API="consent-protocol-rehearsal-$GITHUB_RUN_ID"
+          export CANDIDATE_WEB="hushh-webapp-rehearsal-$GITHUB_RUN_ID"
+          engine boundary
+          engine promote
+      - name: Stop the vault watcher
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/maintenance-vault" ]]; then
+            touch "$RUNNER_TEMP/maintenance-vault/stop"
+          fi

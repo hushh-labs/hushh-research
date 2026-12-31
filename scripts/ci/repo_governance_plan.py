@@ -1288,6 +1288,7 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "release",
             "uat",
             "production",
+            "maintenance",
             "environment",
             "identity",
             "security",
