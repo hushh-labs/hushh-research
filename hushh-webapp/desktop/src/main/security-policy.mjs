@@ -24,6 +24,8 @@ export function buildHardenedWebPreferences(preloadScriptPath) {
     allowRunningInsecureContent: false,
     webviewTag: false,
     experimentalFeatures: false,
+    // On Windows and Linux, Chromium fetches its dictionary from Google. The Mac has its own.
+    spellcheck: process.platform === "darwin",
   });
 }
 
