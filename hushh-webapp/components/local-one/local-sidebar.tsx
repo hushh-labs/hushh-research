@@ -123,13 +123,13 @@ function SidebarRow({
       aria-current={active ? "page" : undefined}
       onClick={onClick}
       className={cn(
-        "flex w-full items-center whitespace-nowrap rounded-[12px] text-left hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
+        "flex w-full items-center rounded-[12px] text-left hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
         small ? "min-h-8 gap-2 px-2.5 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 text-one-caption text-[color:var(--one-chat-meta)]" : "min-h-9 gap-3 px-3 text-one-label",
         active && "bg-[color:var(--one-chat-row-active)] font-medium",
       )}
     >
       <Icon aria-hidden className={cn("shrink-0", small ? "size-4" : "size-[18px]")} />
-      <span className="min-w-0 truncate">{label}</span>
+      <span className="min-w-0">{label}</span>
     </button>
   );
 }
