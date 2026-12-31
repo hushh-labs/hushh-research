@@ -83,7 +83,7 @@ function ModalShell({
       <DialogContent
         showCloseButton={false}
         srDescription={title}
-        className={`${maxWidth} max-h-[min(86dvh,760px)] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl ${connectTypography.surface}`}
+        className={`${presentationStyles.layer} ${maxWidth} max-h-[min(86dvh,760px)] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl ${connectTypography.surface}`}
         data-one-type-scale="16-14-12"
         data-connect-type-scale="page"
         onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}

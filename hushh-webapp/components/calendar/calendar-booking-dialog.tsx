@@ -373,7 +373,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
   };
 
   return <Dialog modal open onOpenChange={open => { if (!open) close(); }}>
-    <DialogContent overlayClassName={styles.shade} className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" onEscapeKeyDown={event => {
+    <DialogContent className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" onEscapeKeyDown={event => {
       // Escape closes an open guest list first, not the dialog around it.
       if (busy || (event.target as HTMLElement | null)?.getAttribute?.("aria-expanded") === "true") event.preventDefault();
     }} onInteractOutside={event => { if (busy) event.preventDefault(); }} onOpenAutoFocus={event => {
@@ -439,7 +439,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         </Button>
       </div>
       <AlertDialog open={discarding} onOpenChange={setDiscarding}>
-        <AlertDialogContent size="sm" className={styles.discard} overlayClassName={styles.discardShade} onCloseAutoFocus={event => {
+        <AlertDialogContent size="sm" className={styles.discard} onCloseAutoFocus={event => {
           if (discardFrom.current?.isConnected) { event.preventDefault(); discardFrom.current.focus(); }
         }}>
           <AlertDialogHeader>

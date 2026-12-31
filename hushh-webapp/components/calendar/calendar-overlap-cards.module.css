@@ -33,8 +33,6 @@
   --foundation-title3-size: 16px; --foundation-title3-line: 22px; --foundation-title3-weight: 600;
   --type-button-label-size: 14px; --type-button-label-line: 20px;
 }
-/* Also asked from inside a meeting's own window, so the shade sits level with it and dims it. */
-.confirmShade { z-index: var(--z-dialog); }
 .confirm .confirmDetail { font-size: 14px; line-height: 20px; }
 .confirmDetail span { display: block; }
 .confirmDetail span + span { margin-top: 6px; }

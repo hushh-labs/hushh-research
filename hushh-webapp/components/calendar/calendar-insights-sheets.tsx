@@ -22,6 +22,7 @@ import { CalendarDateDialog } from "./calendar-date-dialog";
 import { CalendarMeetingFiles } from "./calendar-meeting-files";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import palette from "./calendar-insights-palette.module.css";
+import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-insights-sheets.module.css";
 
 const dateText = (day: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
@@ -96,9 +97,9 @@ export function InsightsFrame({ title, onClose, plain, library, illustratedHeade
     <div className={styles.body}>{children}</div>
   </div>;
   return <Dialog modal open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent showCloseButton={false} srDescription={title} className={library
+    <DialogContent showCloseButton={false} srDescription={title} className={`${presentationStyles.layer} ${library
       ? "max-h-[min(92dvh,calc(100dvh-2rem-var(--app-safe-area-top-effective,0px)-env(safe-area-inset-bottom,0px)))] gap-0 overflow-hidden rounded-[18px] p-0 sm:max-w-[720px]"
-      : "max-h-[min(86dvh,760px,calc(100dvh-2rem-var(--app-safe-area-top-effective,0px)-env(safe-area-inset-bottom,0px)))] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl sm:max-w-[460px]"}>{body}</DialogContent>
+      : "max-h-[min(86dvh,760px,calc(100dvh-2rem-var(--app-safe-area-top-effective,0px)-env(safe-area-inset-bottom,0px)))] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl sm:max-w-[460px]"}`}>{body}</DialogContent>
   </Dialog>;
 }
 

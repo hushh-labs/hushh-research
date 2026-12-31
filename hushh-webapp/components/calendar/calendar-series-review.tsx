@@ -29,6 +29,7 @@ import {
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { CalendarInvitationDetail, invitationPersonName } from "./calendar-invitation-detail";
 import { calendarDate } from "./calendar-schedule-presentation";
+import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-series-review.module.css";
 
 const past = { accepted: "Accepted", declined: "Declined", tentative: "Tentative" };
@@ -324,7 +325,7 @@ function SignedReview({
         }}
       >
         <DialogContent
-          className={styles.dialog}
+          className={`${styles.dialog} ${presentationStyles.layer}`}
           srDescription="Check the guests and time, then choose your reply."
         >
           <DialogTitle>Invitation details</DialogTitle>
