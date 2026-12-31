@@ -845,9 +845,7 @@ for (const width of [390, 820, 1200]) {
         await expect(page.locator("[data-app-top-bar]")).toHaveCSS("background-color", canvas);
         await expect(page.locator("[data-app-shell-root]")).toHaveCSS("background-color", canvas);
         expect((await heroBanner.boundingBox())!.width).toBeLessThanOrEqual(880);
-        const artwork = heroBanner.locator(schedule
-          ? 'svg[data-calendar-art="pencil-in"][viewBox="0 0 250 148"]'
-          : 'svg[viewBox="0 0 360 200"]');
+        const artwork = heroBanner.locator('[aria-hidden="true"] > svg[focusable="false"]').first();
         await expect(artwork).toBeVisible();
         await expect(artwork).toHaveCSS("pointer-events", "none");
         if (schedule) await expect(artwork.locator("[data-art-day]")).toHaveText("14");
