@@ -135,6 +135,211 @@ def validate_dispatch(
 
 
 class ProductionVerificationTests(unittest.TestCase):
+    def test_maintenance_vault_probes_never_signal_a_missing_vault(self):
+        from scripts.ops import maintenance_checks as checks
+
+        hosts = {checks.API, *checks.POD_HOSTS}
+        paths = {"/db/vault/" + suffix for suffix in ("check", "get", "bootstrap-state", "pre-vault-state")}
+        seen = set()
+        detail = {"code": "MAINTENANCE", "message": checks.NOTICE}
+        notice = json.dumps({**detail, "detail": detail}).encode()
+        headers = {"Retry-After": "60", "Content-Type": "application/json", "Cache-Control": "no-store"}
+        response = mock.Mock(status=503, reason="Service Unavailable")
+        response.read.return_value = notice
+        response.getheader.side_effect = headers.get
+        response.getheaders.return_value = list(headers.items())
+
+        def connect(host, timeout):
+            conn = mock.Mock()
+            def request(method, path, body, headers):
+                self.assertEqual((method, body), ("POST", b"{}"))
+                self.assertNotIn("Authorization", headers)
+                seen.add((host, path))
+            conn.request.side_effect = request
+            conn.getresponse.return_value = response
+            return conn
+
+        with mock.patch.object(checks.http.client, "HTTPSConnection", side_effect=connect):
+            deadline = checks.time.monotonic() + 60
+            for opened, status in ((False, 503), (True, 401)):
+                seen.clear()
+                response.status = status
+                self.assertTrue(checks.vault_round(deadline, opened=opened))
+                self.assertEqual(seen, {(host, path) for host in hosts for path in paths})
+                for bad in (200, 404):
+                    response.status = bad
+                    with self.assertRaises(SystemExit):
+                        checks.vault_round(deadline, opened=opened)
+            response.status = 503
+            response.getheaders.return_value = [("x-cloud-trace-context", "id404")]
+            self.assertTrue(checks.vault_round(deadline, opened=False))
+            for field in ("reason", "body"):
+                response.reason = "ref404" if field == "reason" else "Service Unavailable"
+                response.read.return_value = notice + b"404" if field == "body" else notice
+                with self.assertRaises(SystemExit):
+                    checks.vault_round(deadline, opened=False)
+
+    def test_only_recovery_accepts_a_verified_descendant(self):
+        import sys
+
+        with mock.patch.object(sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]):
+            import production_maintenance as maintenance
+
+        head = "b" * 40
+        plan = {"main": SHA, "sha": "c" * 40, "expires": float("inf")}
+        env = {"GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": SHA, "APPLICATION_SHA": plan["sha"]}
+        with mock.patch.dict(maintenance.os.environ, env), mock.patch.object(
+            maintenance.subprocess, "run"
+        ) as git:
+            for phase in ("abort", "refence", "restored", "open", "resume"):
+                with self.subTest(phase=phase):
+                    maintenance.valid(plan, phase)
+                    git.assert_not_called()
+                    with mock.patch.dict(maintenance.os.environ, GITHUB_SHA=head):
+                        git.return_value.returncode = 0
+                        maintenance.valid(plan, phase)
+                        git.assert_called_once_with(
+                            ["git", "merge-base", "--is-ancestor", SHA, head], timeout=30
+                        )
+                        for code in (1, 128):
+                            git.return_value.returncode = code
+                            with self.assertRaises(SystemExit):
+                                maintenance.valid(plan, phase)
+                    git.reset_mock()
+            with mock.patch.dict(maintenance.os.environ, GITHUB_SHA=head):
+                for phase in ("close", "replay", "promote", "boundary", "published"):
+                    with self.assertRaises(SystemExit):
+                        maintenance.valid(plan, phase)
+                for invalid in ({"main": "HEAD"}, {"sha": head}):
+                    with self.assertRaises(SystemExit):
+                        maintenance.valid({**plan, **invalid}, "open")
+                git.assert_not_called()
+
+    def test_uat_stages_against_revision_settings_including_ingress(self):
+        import sys
+
+        with mock.patch.object(sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]):
+            import maintenance_revisions as revisions
+
+        name = revisions.API
+        baseline = f"{name}-baseline-7"
+        ingress = "run.googleapis.com/ingress"
+        image = f"gcr.io/hushh-pda-uat/{name}@{DIGEST}"
+        template = {
+            "metadata": {"name": baseline, "annotations": {}},
+            "spec": {"containers": [{"image": image, "env": [
+                {"name": "HUSHH_DEPLOY_SHA", "value": "old"},
+                {"name": "HUSHH_DEPLOY_RUN_ID", "value": "6"},
+            ]}]},
+        }
+        service = {
+            "metadata": {"annotations": {}},
+            "spec": {"template": template},
+            "status": {
+                "latestReadyRevisionName": baseline,
+                "latestCreatedRevisionName": baseline,
+                "traffic": [{"revisionName": "notice", "percent": 100}],
+            },
+        }
+        revision = copy.deepcopy(template)
+        revision["metadata"].update(
+            annotations={ingress: "all"}, labels={"account-deletion-contract": "v201"}
+        )
+        revision["spec"]["containers"][0]["name"] = f"{name}-1"
+        revision["status"] = {"imageDigest": image}
+        expected = copy.deepcopy(revision)
+        env = expected["spec"]["containers"][0]["env"]
+        env[0]["value"], env[1]["value"] = SHA, "7"
+        plan = {
+            "run": "7", "sha": SHA, "templates": {name: "saved"},
+            "settings": {name: revisions.settings(service, expected, "7")},
+            "tags": {name: {}}, "notices": {name: "notice"}, "rehearsal_images": {name: image},
+        }
+        with (
+            mock.patch.object(revisions, "SERVICES", {name: "api"}),
+            mock.patch.object(revisions, "service", return_value=service),
+            mock.patch.object(revisions, "application", return_value=revision),
+            mock.patch.object(revisions, "replace_with_retry", side_effect=RuntimeError("stage")) as write,
+        ):
+            with mock.patch.dict(revision["metadata"]["annotations"], {ingress: "internal"}):
+                with self.assertRaisesRegex(SystemExit, "UAT settings drift"):
+                    revisions.stage_rehearsal(plan)
+            write.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "stage"):
+                revisions.stage_rehearsal(plan)
+            staged = write.call_args.args[1]
+            self.assertEqual(staged["spec"]["containers"][0]["env"], env)
+            self.assertNotIn("name", staged["spec"]["containers"][0])
+            self.assertNotIn(ingress, staged["metadata"]["annotations"])
+
+    def test_uat_inventory_requires_both_live_queues(self):
+        import sys
+
+        with mock.patch.object(sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]):
+            import production_maintenance as maintenance
+
+        queues = ["direct-call-voip", "hussh-sandbox-schedules"]
+        self.assertEqual(maintenance.cfg.UAT.queues, set(queues))
+        rows = [{"name": f"queues/{name}", "state": "RUNNING"} for name in queues]
+        plan = {"jobs": [], "queues": queues}
+        with mock.patch.object(maintenance, "cloud", side_effect=[[], rows, [], rows]):
+            maintenance.inventory(plan)
+            with self.assertRaisesRegex(SystemExit, "inventory drift"):
+                maintenance.inventory({**plan, "queues": queues[1:]})
+
+    def test_maintenance_requires_a_live_matching_application_database(self):
+        from scripts.ops import maintenance_drain as drain
+
+        for target in drain.cfg.TARGETS.values():
+            with self.subTest(target=target.name), mock.patch.object(drain.cfg, "current", target):
+                binding = {"run.googleapis.com/cloudsql-instances": target.connection}
+                revision = {"metadata": {"annotations": binding}}
+                table = '["public.account_deletion_tombstones", 0]'
+                with mock.patch.object(drain, "_psql", side_effect=[target.database, table, "1"]):
+                    drain.preflight_database({}, revision)
+                for answers in (["wrong"], [target.database, ""], [target.database, '["public.other", 1]'],
+                                [target.database, table, "0"]):
+                    with mock.patch.object(drain, "_psql", side_effect=answers), self.assertRaises(SystemExit):
+                        drain.preflight_database({}, revision)
+                binding["run.googleapis.com/cloudsql-instances"] = "wrong"
+                with mock.patch.object(drain, "_psql", side_effect=AssertionError), self.assertRaises(SystemExit):
+                    drain.preflight_database({}, revision)
+
+    def test_later_backup_does_not_hide_a_restore(self):
+        from scripts.ops import maintenance_backup as backup
+
+        plan = {"warm": {"operation": "warm"}, "locked_at": 10,
+                "closed_backup": {"id": "42", "operation": "closed", "completed_at": "1970-01-01T00:00:08Z"}}
+        restore = dict(name="restore", operationType="RESTORE_VOLUME", status="DONE",
+                       insertTime="1970-01-01T00:00:11Z", startTime="1970-01-01T00:00:12Z",
+                       endTime="1970-01-01T00:00:14Z", targetId=backup.cfg.current.instance, targetProject=backup.cfg.current.project)
+        rows = [dict(name=name, operationType="BACKUP_VOLUME") for name in ("automatic", "closed", "warm")]
+        rows.insert(1, restore)
+        context = {"backupRunId": "42", "instanceId": backup.cfg.current.instance}
+        entry = {"logName": f"projects/{backup.cfg.current.project}/logs/cloudaudit.googleapis.com%2Factivity",
+                 "operation": {"id": "restore", "first": True},
+                 "protoPayload": {"methodName": "cloudsql.instances.restoreBackup",
+                                  "request": {"body": {"restoreBackupContext": context}}}}
+
+        def operations(*args):
+            if args[:2] == ("operations", "list"):
+                self.assertEqual(args[2:], (f"--instance={backup.cfg.current.instance}",))
+                return rows
+            return restore
+
+        with mock.patch.object(backup, "verify_backup"), mock.patch.object(
+            backup, "_sql", side_effect=operations
+        ), mock.patch.object(backup.subprocess, "check_output", side_effect=lambda *a, **kw: json.dumps([entry])):
+            with self.assertRaises(SystemExit):
+                backup.verify_unrestored(plan)
+            backup.verify_restore(plan, "restore")
+            context["backupRunId"] = "41"
+            with self.assertRaises(SystemExit):
+                backup.verify_restore(plan, "restore")
+            rows.clear()
+            with self.assertRaises(SystemExit):
+                backup.verify_unrestored(plan)
+
     def test_snapshot_binds_ready_100_percent_serving_revisions_and_redacts_env(self):
         source = documents()
         with mock.patch.object(
@@ -258,6 +463,38 @@ class ProductionVerificationTests(unittest.TestCase):
             rendered = stdout.getvalue() + stderr.getvalue() + summary.read_text()
             self.assertNotIn(secret, rendered)
             self.assertIn("cloud_run_read_failed", rendered)
+
+    def test_maintenance_cannot_replay_or_reenable_drive(self):
+        inputs = {
+            **verify_inputs("maintenance_261219"),
+            "scope": "all",
+            "drive_live_mode": "disable",
+            "run_predeploy_backup_job": "true",
+            "traffic_posture": "live",
+            "promote_dark_train": "true",
+        }
+        with mock.patch.dict("os.environ", GITHUB_RUN_ATTEMPT="1"):
+            self.assertEqual(validate_dispatch(inputs), "deploy")
+            for operation in ("maintenance_open", "maintenance_restored", "maintenance_abort", "maintenance_resume", "maintenance_refence"):
+                self.assertEqual(validate_dispatch(verify_inputs(operation)), operation)
+                with self.assertRaises(verify.VerificationError):
+                    validate_dispatch({**inputs,"operation":operation})
+            with self.assertRaises(verify.VerificationError):
+                validate_dispatch(inputs, hold_active=True)
+            for change in (
+                {"drive_live_mode": "preserve"},
+                {"drive_live_mode": "enable"},
+                {"scope": "backend"},
+                {"phone_phase": "activate"},
+                {"restoration_validation_run": "1"},
+                {"emergency_source_ref": "hotfix"},
+                {"run_predeploy_backup_job": "false"},
+            ):
+                with self.assertRaises(verify.VerificationError):
+                    validate_dispatch({**inputs, **change})
+        with mock.patch.dict("os.environ", GITHUB_RUN_ATTEMPT="2"):
+            with self.assertRaises(verify.VerificationError):
+                validate_dispatch(inputs)
 
     def test_dispatch_accepts_only_exact_default_verify_or_deploy_inputs(self):
         self.assertEqual(
