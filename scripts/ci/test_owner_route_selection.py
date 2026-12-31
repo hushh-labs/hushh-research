@@ -40,6 +40,64 @@ def run_main(
     return dict(line.split("=", 1) for line in out.getvalue().splitlines())
 
 
+
+def _load_preflight_integration_contract() -> tuple[str, str]:
+    """Return (unit-owner-route run script, preflight-checks integration_lane expr).
+
+    Uses PyYAML/yq when present, then consent-protocol/.venv, then a narrow stdlib
+    extractor so repo-governance passes under system python3 without PyYAML/yq.
+    """
+    workflow_path = ROOT / ".github/workflows/ci.yml"
+    try:
+        job = gha.load_yaml(workflow_path)["jobs"]["preflight-checks"]
+        step = next(s for s in job["steps"] if s.get("id") == "unit-owner-route")
+        return str(step["run"]), str(job["outputs"]["integration_lane"])
+    except RuntimeError:
+        pass
+
+    venv_py = ROOT / "consent-protocol/.venv/bin/python"
+    if venv_py.is_file():
+        probe = subprocess.run(
+            [
+                str(venv_py),
+                "-c",
+                "import json, sys, yaml; "
+                "job = yaml.safe_load(open(sys.argv[1], encoding='utf-8'))['jobs']['preflight-checks']; "
+                "step = next(s for s in job['steps'] if s.get('id') == 'unit-owner-route'); "
+                "print(json.dumps([step['run'], job['outputs']['integration_lane']]))",
+                str(workflow_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if probe.returncode == 0 and probe.stdout.strip():
+            run_text, expr_text = json.loads(probe.stdout)
+            return str(run_text), str(expr_text)
+
+    # Pure stdlib fallback for minimal CI images without PyYAML/yq/venv.
+    import re
+    import textwrap
+
+    expr_match = re.search(
+        r"^      integration_lane:\s*(.+?)\s*$",
+        WORKFLOW,
+        re.M,
+    )
+    if not expr_match:
+        raise RuntimeError("Could not find preflight-checks.outputs.integration_lane in ci.yml")
+    expr = expr_match.group(1).strip().strip('"').strip("'")
+
+    step_match = re.search(
+        r"id:\s*unit-owner-route\b.*?^        run:\s*\|\n((?:          .*\n|\s*\n)+)",
+        WORKFLOW,
+        re.M | re.S,
+    )
+    if not step_match:
+        raise RuntimeError("Could not find unit-owner-route run block in ci.yml")
+    return textwrap.dedent(step_match.group(1)), expr
+
+
 class OwnerRouteSelectionTests(unittest.TestCase):
     def test_ordinary_dev_pull_request_stays_narrowed(self) -> None:
         values = run_main("pull_request", "dev", json.dumps(FRONTEND_ONLY))
@@ -84,8 +142,7 @@ class OwnerRouteSelectionTests(unittest.TestCase):
             self.assertEqual(run_main(event, "dev", json.dumps(ui))["dev_ui_only"], "false")
 
     def test_merge_group_integration_covers_the_whole_dev_stack(self) -> None:
-        job = gha.load_yaml(ROOT / ".github/workflows/ci.yml")["jobs"]["preflight-checks"]
-        step = next(s for s in job["steps"] if s.get("id") == "unit-owner-route")
+        step_run, integration_expr = _load_preflight_integration_contract()
         migration = "consent-protocol/db/migrations/999_example.sql"
         ui = "hushh-webapp/components/card.tsx"
         css = "hushh-webapp/components/card.css"
@@ -121,7 +178,7 @@ class OwnerRouteSelectionTests(unittest.TestCase):
                     EVENT_NAME="merge_group", BASE_REF="refs/heads/dev", BASE_MANIFEST="manifest",
                     CI_CHANGED_FILES_FILE="top", CHANGED_FILES="files.json", GITHUB_OUTPUT="out",
                 )
-                subprocess.run(["bash", "-ec", step["run"]], cwd=root, env=env, check=True)
+                subprocess.run(["bash", "-ec", step_run], cwd=root, env=env, check=True)
                 outputs = dict(line.split("=", 1) for line in (root / "out").read_text().splitlines())
                 context = {
                     "github": {"event_name": "merge_group"},
@@ -131,7 +188,7 @@ class OwnerRouteSelectionTests(unittest.TestCase):
                         "filter": {"outputs": {"integration_input": "false"}},
                     },
                 }
-                self.assertEqual(gha.evaluate(job["outputs"]["integration_lane"], context), required)
+                self.assertEqual(gha.evaluate(integration_expr, context), required)
 
     def test_protected_pipeline_path_runs_every_lane(self) -> None:
         for path in (".github/workflows/ci.yml", "scripts/ci/queue_combined_result.py",
