@@ -1472,7 +1472,7 @@ article[data-actions-visible="true"] .messageActions { display: flex; }
   width: 240px;
   min-width: 240px;
   max-width: calc(100vw - 24px);
-  padding: 8px;
+  padding: 6px;
   border-radius: 12px;
   border: 1px solid var(--app-glass-border);
   background: var(--popover);
@@ -1485,14 +1485,14 @@ article[data-actions-visible="true"] .messageActions { display: flex; }
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
 }
 .messageMenu [role="menuitem"] {
-  min-height: 48px;
+  min-height: 40px;
   height: auto;
-  gap: 16px;
-  padding: 8px 12px;
+  gap: 14px;
+  padding: 6px 12px;
   border-radius: 6px;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 400;
-  line-height: 21px;
+  line-height: 20px;
 }
 /* The canonical trash glyph supplies its own fill; use the row's semantic red. */
 .messageMenu [data-variant="destructive"] svg { fill: currentColor; }
@@ -2018,17 +2018,17 @@ article[data-message-role="peer"] .messageCluster {
   background: var(--chat-blue-tint);
   color: var(--chat-accent-ink);
 }
-.conversationList { padding: 0 var(--messages-list-inset) var(--messages-pane-inset); }
+.conversationList { padding: 0 0 var(--messages-pane-inset); }
 .conversationRow {
-  min-height: var(--messages-row-size);
-  border-radius: var(--messages-row-radius);
-  padding: var(--messages-row-inset-block) var(--messages-row-inset-inline);
+  min-height: 72px;
+  border-radius: 0;
+  padding: 10px 12px;
 }
 .conversationRow[data-active="true"] {
-  background: color-mix(in oklab, var(--chat-row-active) 55%, transparent);
-  box-shadow: inset 3px 0 0 var(--chat-accent);
+  background: var(--chat-row-active);
+  box-shadow: none;
 }
-.conversationRow[data-active="true"] .conversationName { color: var(--chat-accent-ink); font-weight: 600; }
+.conversationRow[data-active="true"] .conversationName { color: var(--chat-text); font-weight: 600; }
 .conversationAvatar :global([data-slot="avatar-fallback"]),
 .messagePeerAvatar :global([data-slot="avatar-fallback"]),
 .messageAvatar :global([data-slot="avatar-fallback"]) {
@@ -2039,7 +2039,7 @@ article[data-message-role="peer"] .messageCluster {
 }
 .conversationItem { position: relative; min-width: 0; contain: layout style; }
 .conversationItem + .conversationItem {
-  border-top: 0;
+  border-top: 1px solid var(--chat-line);
 }
 .conversationItem .conversationRow { padding-right: calc(var(--messages-control-size) + var(--messages-row-gap)); }
 .conversationOptions {
@@ -2107,26 +2107,30 @@ article[data-message-role="peer"] .messageCluster {
 .threadHeaderContent { width: 100%; max-width: none; margin-inline: 0; padding-inline: 16px; }
 .messageDateMarker {
   display: flex;
+  justify-content: center;
   align-items: center;
-  gap: 12px;
   margin: 12px 0 8px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
+  line-height: 16px;
   color: var(--chat-muted);
 }
 .messageDateMarker::before,
 .messageDateMarker::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--chat-line);
+  content: none;
 }
 .messageDateMarker time {
   min-height: auto;
-  padding: 0;
+  padding: 4px 12px;
   border: 0;
-  background: transparent;
+  border-radius: 8px;
+  background: var(--chat-surface-2);
   box-shadow: none;
+}
+@media (min-width: 768px) and (min-height: 500px), (min-width: 1024px) {
+  .threadHeader .backButton {
+    display: none;
+  }
 }
 .messageBubble, article[data-message-role="user"] .messageBubble {
   position: relative;
