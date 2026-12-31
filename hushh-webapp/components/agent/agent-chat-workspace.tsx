@@ -2018,6 +2018,7 @@ function isMissingChat(error: unknown): boolean {
   return error instanceof Error && "status" in error && error.status === 404;
 }
 
+const REMOTE_QUESTION_WAIT_MS = [0, 1_000, 2_000, 4_000, 8_000] as const;
 const CHAT_RELOAD_RETRY_MS = [2_000, 4_000, 8_000, 15_000, 30_000, 60_000] as const;
 
 export function AgentChatWorkspace({
@@ -7637,7 +7638,7 @@ export function AgentChatWorkspace({
       token: string,
       isCurrent: () => boolean = () => true,
       preservePresentations = false,
-      source: "restore" | "switch" | "pinned-main" = "restore",
+      source: "restore" | "reload" | "switch" | "pinned-main" = "restore",
     ) => {
       if (!applicationOwnerId) return;
       const switching = source === "switch";
@@ -7657,10 +7658,10 @@ export function AgentChatWorkspace({
           conversationId: nextConversationId,
           vaultOwnerToken: token,
           vaultKey: vaultKeyRef.current ?? "",
-          force: switching,
+          force: switching || source === "reload",
         });
       } catch (error) {
-        if (source !== "restore") throw error;
+        if (source !== "restore" && source !== "reload") throw error;
         if (!isMissingChat(error)) throw error;
         if (!isCurrent() || !chatSessionRef.current.isCurrent(chatEpoch)) return;
         if (selectedInAppChat(applicationOwnerId) === nextConversationId) {
@@ -17830,7 +17831,7 @@ export function AgentChatWorkspace({
       if (!token) return;
       try {
         await restoreConversationMessages(
-          openId, token, () => isOpen() && !isLocalTurnBusyRef.current, true,
+          openId, token, () => isOpen() && !isLocalTurnBusyRef.current, true, "reload",
         );
         return;
       } catch {
@@ -17874,23 +17875,32 @@ export function AgentChatWorkspace({
         activeMirrorRef.current?.controller === controller;
 
       let bubbleMounted = false;
-      // The agent saves the question before it sends the first part of an answer.
+      // The agent can save the question a little after its answer starts streaming.
       const showRemoteQuestion = async () => {
-        const history = await loadAgentChatConversationHistory({
-          userId: ownerId,
-          conversationId: targetConversationId,
-          vaultOwnerToken: token,
-          vaultKey: vaultKeyRef.current ?? "",
-          force: true,
-        }).catch(() => []);
-        const question = storedMessagesToAgentMessages(history).findLast((item) => item.role === "user");
-        if (!question || !isStillMirroring()) return;
-        setMessages((current) => {
-          const answerAt = current.findIndex((item) => item.id === mirrorMessageId);
-          const shown = current.findLast((item) => item.role === "user");
-          if (answerAt < 0 || shown?.id === question.id || shown?.text === question.text) return current;
-          return current.toSpliced(answerAt, 0, question);
-        });
+        for (const waitMs of REMOTE_QUESTION_WAIT_MS) {
+          await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+          if (!isStillMirroring()) return;
+          const history = await loadAgentChatConversationHistory({
+            userId: ownerId,
+            conversationId: targetConversationId,
+            vaultOwnerToken: token,
+            vaultKey: vaultKeyRef.current ?? "",
+            force: true,
+          }).catch(() => []);
+          if (!isStillMirroring()) return;
+          const saved = storedMessagesToAgentMessages(history);
+          const question = saved.findLast((item) => item.role === "user");
+          const shown = messagesRef.current.findLast((item) => item.role === "user");
+          if (question && question.id !== shown?.id && question.text !== shown?.text) {
+            setMessages((current) => {
+              const answerAt = current.findIndex((item) => item.id === mirrorMessageId);
+              return answerAt < 0 ? current : current.toSpliced(answerAt, 0, question);
+            });
+            return;
+          }
+          // The newest saved message is this question, and it is already on screen.
+          if (question && saved.at(-1) === question) return;
+        }
       };
       const ensureBubble = () => {
         if (bubbleMounted || !isStillMirroring()) return;
