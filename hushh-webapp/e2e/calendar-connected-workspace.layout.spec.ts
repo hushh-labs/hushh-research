@@ -688,8 +688,11 @@ for (const width of [320, 375, 390, 1440]) {
 }
 
 // Only the first fixture event overlaps, so leave it pending only in the two-invitation case.
-for (const [pending, headline, badge] of [
-  [0, "No pending invitations", "check"], [1, "1 invitation", "clock"], [2, "2 invitations", "overlap"],
+for (const { pending, headline, badge, complete } of [
+  { pending: 0, headline: "No pending invitations", badge: "check", complete: true },
+  { pending: 1, headline: "1 invitation", badge: "clock", complete: true },
+  { pending: 2, headline: "2 invitations", badge: "overlap", complete: true },
+  { pending: 0, headline: "Invitations", badge: "clock", complete: false },
 ] as const) {
   test(`Invitations banner shows ${headline} across accounts`, async ({ page }, testInfo) => {
     const beforeOpen = () => page.route("**/api/one/calendar/invitations", route => {
@@ -698,7 +701,7 @@ for (const [pending, headline, badge] of [
         ...event, response_status: index >= 2 - pending ? "needsAction" : "accepted", can_respond: true, conflicts: [],
       }));
       return route.fulfill({ json: {
-        events, pending_count: account_id ? 0 : pending, complete: true, unreadable_calendars: [], time_zone,
+        events, pending_count: account_id ? 0 : pending, complete: complete || !account_id, unreadable_calendars: [], time_zone,
         start_at: "2026-10-14T00:00:00Z", end_at: "2027-01-12T00:00:00Z",
       } });
     });
@@ -707,7 +710,8 @@ for (const [pending, headline, badge] of [
     await expect(invitationsHeadline(page)).toHaveText(headline);
     const banner = page.locator('[data-calendar-hero-banner="invitations"]');
     await expect(banner.locator("[data-invitation-art]")).toHaveAttribute("data-invitation-art", badge);
-    await banner.screenshot({ animations: "disabled", path: testInfo.outputPath(`invitation-${badge}.png`) });
+    if (!complete) await expect(banner).toContainText("Some invitations unavailable");
+    await banner.screenshot({ animations: "disabled", path: testInfo.outputPath(`invitation-${complete ? badge : "partial"}.png`) });
     if (!pending) await expect(page.getByRole("heading", { name: "Responded" })).toBeVisible();
   });
 }
