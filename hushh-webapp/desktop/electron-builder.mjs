@@ -35,7 +35,15 @@ const config = {
   publish: null,
   electronFuses,
   icon: "../ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
-  mac: { target: ["dmg"], identity: "-", category: "public.app-category.productivity" },
+  mac: {
+    target: ["dmg"],
+    identity: "-",
+    category: "public.app-category.productivity",
+    extendInfo: {
+      NSLocationWhenInUseUsageDescription:
+        "One uses where you are to show your map and to share it with people you choose.",
+    },
+  },
   win: { target: ["nsis"] },
   linux: {
     target: ["AppImage", "deb"],

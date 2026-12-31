@@ -4,6 +4,7 @@
 export * from "./agent";
 export * from "./keyring-policy";
 export * from "./local-inference-engine";
+export * from "./location";
 export * from "./model-manifest";
 export * from "./models";
 export * from "./puppy-envelope";

@@ -4,6 +4,7 @@
 import type { DesktopAccountBridge } from "./account";
 import type { LocalModelsBridge, LocalModelsStatus } from "./models";
 import type { LocalAgentBridge, LocalChatMessage, LocalNotice } from "./agent";
+import type { DesktopLocationBridge } from "./location";
 import type { DesktopKeyringStatus, DesktopLocalPrincipalState } from "./runtime";
 import type { LocalVaultBridge, LocalVaultState } from "./vault";
 
@@ -46,6 +47,8 @@ export interface DesktopCalls {
   "agent:remove-plan": LocalAgentBridge["removePlan"];
   "profile:state"(): DesktopLocalPrincipalState;
   "profile:start"(): DesktopLocalPrincipalState;
+  "location:access": DesktopLocationBridge["access"];
+  "location:change": DesktopLocationBridge["change"];
 }
 
 /** Everything the desktop app tells One's pages without being asked, such as download progress. */

@@ -10,13 +10,15 @@ import { answerApi, limitRequests } from "./account/cloud";
 import { addAgent } from "./agent";
 import { addContextMenu } from "./context-menu";
 import { Desktop } from "./desktop";
+import { addLocation } from "./location";
 import { addModels } from "./models";
 import { registerPageScheme, servePages } from "./pages";
+import { limitPermissions } from "./permissions";
 import { addProfile } from "./profile/profile";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
 import { lastPlace, rememberPlace } from "./window-place";
-import { keepOnOne, limitPermissions, recover } from "./window-rules";
+import { keepOnOne, recover } from "./window-rules";
 
 const MAC = process.platform === "darwin";
 /** Many Linux desktops have no tray, so a hidden window could not be found again. */
@@ -51,7 +53,7 @@ function start() {
   app.on("window-all-closed", () => app.quit());
 
   void app.whenReady().then(() => {
-    limitPermissions(session.defaultSession);
+    addLocation(desktop, limitPermissions(desktop, session.defaultSession));
     limitRequests(session.defaultSession, account);
     servePages(pages, (request) => answerApi(account, request));
     addParts();
