@@ -314,11 +314,40 @@ def retarget_drive(plan):
 
 
 def valid(plan, phase):
-    require(
-        os.environ["GITHUB_RUN_ATTEMPT"] == "1"
-        and plan["sha"] == os.environ["APPLICATION_SHA"],
-        "source or attempt",
-    )
+    require(os.environ["GITHUB_RUN_ATTEMPT"] == "1", "source or attempt")
+    app_sha = os.environ["APPLICATION_SHA"]
+    if plan["sha"] != app_sha:
+        require(
+            cfg.current is cfg.UAT
+            and phase in ("abort", "refence", "restored", "open", "resume")
+            and all(
+                isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
+                for sha in (plan["sha"], app_sha)
+            ),
+            "source or attempt",
+        )
+        try:
+            anc = subprocess.run(
+                ["git", "merge-base", "--is-ancestor", plan["sha"], app_sha], timeout=30
+            )
+            diff = subprocess.run(
+                ["git", "diff", "--name-only", plan["sha"], app_sha],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise SystemExit("Maintenance blocked: cannot verify source ancestry") from exc
+        changed = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+        require(
+            anc.returncode == 0
+            and diff.returncode == 0
+            and bool(changed)
+            and all(
+                path.startswith(("scripts/ops/", "scripts/ci/")) for path in changed
+            ),
+            "source ancestry",
+        )
     source, head = plan["main"], os.environ["GITHUB_SHA"]
     if source != head:
         require(

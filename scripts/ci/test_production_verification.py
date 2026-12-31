@@ -1655,5 +1655,93 @@ class ProductionVerificationTests(unittest.TestCase):
             self.assertEqual(states["q"], "RUNNING")
             self.assertIn("7/resumed", objects)
 
+    def test_uat_open_passes_reviewed_public_passkey_config_without_secret_manager(self):
+        import sys
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_checks as checks
+            import maintenance_target as cfg
+
+        with (
+            mock.patch.object(checks, "_vault_open", return_value=True),
+            mock.patch.object(checks, "_probe", return_value=True),
+            mock.patch.object(checks.subprocess, "run") as run,
+        ):
+            run.return_value = mock.Mock(returncode=0)
+            with mock.patch.object(cfg, "current", cfg.UAT):
+                checks.configure_hosts(())
+                self.assertTrue(checks._open(checks.time.monotonic() + 60))
+                uat_cmd = run.call_args[0][0]
+                self.assertNotIn("--project", uat_cmd)
+                self.assertIn("--ios-app-id", uat_cmd)
+                self.assertIn("WVDK9JW99C.com.hushh.app", uat_cmd)
+                self.assertIn("--android-package", uat_cmd)
+                self.assertIn("com.hussh.app", uat_cmd)
+                self.assertIn("--android-cert-fingerprints", uat_cmd)
+            run.reset_mock()
+            with mock.patch.object(cfg, "current", cfg.PRODUCTION):
+                checks.configure_hosts(("stage",))
+                self.assertTrue(checks._open(checks.time.monotonic() + 60))
+                prod_cmd = run.call_args[0][0]
+                self.assertIn("--project", prod_cmd)
+                self.assertIn("hushh-pda", prod_cmd)
+                self.assertNotIn("--ios-app-id", prod_cmd)
+
+    def test_uat_recovery_admits_ops_only_descendant_engine_sha_while_production_stays_strict(
+        self,
+    ):
+        import sys
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import production_maintenance as maintenance
+
+        next_sha = "b" * 40
+        plan = {"main": SHA, "sha": SHA, "expires": maintenance.time.time() + 600}
+        env = {
+            "GITHUB_RUN_ATTEMPT": "1",
+            "APPLICATION_SHA": next_sha,
+            "GITHUB_SHA": SHA,
+        }
+        with mock.patch.dict(maintenance.os.environ, env):
+            with mock.patch.object(maintenance.cfg, "current", maintenance.cfg.PRODUCTION):
+                with self.assertRaisesRegex(SystemExit, "source or attempt"):
+                    maintenance.valid(plan, "open")
+            with mock.patch.object(maintenance.cfg, "current", maintenance.cfg.UAT):
+                for phase in ("close", "replay", "promote"):
+                    with self.assertRaisesRegex(SystemExit, "source or attempt"):
+                        maintenance.valid(plan, phase)
+                with mock.patch.object(maintenance.subprocess, "run") as git:
+                    git.side_effect = [
+                        mock.Mock(returncode=0),
+                        mock.Mock(
+                            returncode=0,
+                            stdout="scripts/ops/maintenance_checks.py\nscripts/ci/test_production_verification.py\n",
+                        ),
+                    ]
+                    maintenance.valid(plan, "open")
+                    git.side_effect = [
+                        mock.Mock(returncode=0),
+                        mock.Mock(
+                            returncode=0,
+                            stdout="consent-protocol/server.py\n",
+                        ),
+                    ]
+                    with self.assertRaisesRegex(SystemExit, "source ancestry"):
+                        maintenance.valid(plan, "open")
+                    git.side_effect = [
+                        mock.Mock(returncode=1),
+                        mock.Mock(
+                            returncode=0,
+                            stdout="scripts/ops/maintenance_checks.py\n",
+                        ),
+                    ]
+                    with self.assertRaisesRegex(SystemExit, "source ancestry"):
+                        maintenance.valid(plan, "open")
+
+
 if __name__ == "__main__":
     unittest.main()
