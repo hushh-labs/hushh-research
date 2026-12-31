@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -475,12 +476,38 @@ def switch(plan, mode):
     require(not failed, "could not close " + ", ".join(failed))
 
 
-def verify(plan, mode, *, probe=True):
+def _valid_candidate_probe_revision(plan, target):
+    rev = application(API, target)
+    labels = rev["metadata"]["labels"]
+    return (
+        labels.get("deploy-sha") == plan["sha"]
+        and labels.get("github-run-id") == plan["run"]
+    )
+
+
+def verify(plan, mode, *, probe=True, allow_candidate_tag=False):
     for name in SERVICES:
         active, tags = desired(plan, name, mode)
         if probe and mode == "closed" and name == API and plan.get("candidate_api"):
             tags["account-deletion-" + plan["run"]] = plan["candidate_api"]
-        require(routes(service(name)) == (active, tags), "traffic or tag drift")
+        live_active, live_tags = routes(service(name))
+        if (
+            allow_candidate_tag
+            and mode == "closed"
+            and name == API
+            and not plan.get("candidate_api")
+        ):
+            probe_tag = "account-deletion-" + plan["run"]
+            if probe_tag in live_tags and probe_tag not in tags:
+                remaining = {k: v for k, v in live_tags.items() if k != probe_tag}
+                require(
+                    live_active == active
+                    and remaining == tags
+                    and _valid_candidate_probe_revision(plan, live_tags[probe_tag]),
+                    "traffic or tag drift",
+                )
+                continue
+        require((live_active, live_tags) == (active, tags), "traffic or tag drift")
 
 
 def ensure_probe(plan):
@@ -493,10 +520,20 @@ def ensure_probe(plan):
     probe = "account-deletion-" + plan["run"]
     require(probe not in tags, "probe tag collides with prior tag")
     with_probe = {**tags, probe: plan["candidate_api"]}
-    if routes(current) == (active, tags):
+    live_active, live_tags = routes(current)
+    if (live_active, live_tags) == (active, with_probe):
+        pass
+    elif (live_active, live_tags) == (active, tags):
+        replace_with_retry(current, current["spec"]["template"], active, with_probe)
+    elif (
+        live_active == active
+        and probe in live_tags
+        and {k: v for k, v in live_tags.items() if k != probe} == tags
+        and _valid_candidate_probe_revision(plan, live_tags[probe])
+    ):
         replace_with_retry(current, current["spec"]["template"], active, with_probe)
     else:
-        require(routes(current) == (active, with_probe), "API traffic or tag drift")
+        require(False, "API traffic or tag drift")
     verify(plan, "closed")
 
 
@@ -515,22 +552,45 @@ def verify_candidates(plan):
 
 def stage_rehearsal(plan):
     run = plan["run"]
-    verify(plan, "closed")
+    is_continue = os.environ.get("MAINTENANCE_CONTINUE") == "true"
+    verify(plan, "closed", allow_candidate_tag=is_continue)
     for name, key in SERVICES.items():
         current = service(name)
         baseline = f"{name}-baseline-{run}"
         active, tags = desired(plan, name, "closed")
-        check_deployment(current, baseline, active, tags, "UAT baseline drift")
-        template = copy.deepcopy(current["spec"]["template"])
+        live_active, live_tags = routes(current)
         saved = application(name, plan["templates"][name])
         expected = copy.deepcopy(application(name, baseline))
-        require(
-            template["metadata"]["name"] == baseline
-            and pinned_spec(expected) == pinned_spec(saved),
-            "UAT template drift",
-        )
+        require(pinned_spec(expected) == pinned_spec(saved), "UAT template drift")
+        if is_continue:
+            latest = current["status"]["latestCreatedRevisionName"]
+            require(
+                latest == baseline
+                or latest == f"{name}-rehearsal-{run}"
+                or latest.startswith(f"{name}-rehearsal-{run}-"),
+                "UAT baseline drift",
+            )
+            annotations = {
+                k: v
+                for k, v in expected["metadata"].get("annotations", {}).items()
+                if not k.startswith("serving.knative.dev/")
+                and k
+                not in {
+                    "run.googleapis.com/operation-id",
+                    "run.googleapis.com/client-name",
+                    "run.googleapis.com/client-version",
+                }
+            }
+            template = {"metadata": {"annotations": annotations}, "spec": copy.deepcopy(expected["spec"])}
+            candidate = f"{name}-rehearsal-{run}-{os.environ['GITHUB_RUN_ID']}"
+            target_tags = live_tags
+        else:
+            check_deployment(current, baseline, active, tags, "UAT baseline drift")
+            template = copy.deepcopy(current["spec"]["template"])
+            require(template["metadata"]["name"] == baseline, "UAT template drift")
+            candidate = f"{name}-rehearsal-{run}"
+            target_tags = tags
         image = plan["rehearsal_images"][name]
-        candidate = f"{name}-rehearsal-{run}"
         labels = {"deploy-sha": plan["sha"], "github-run-id": run,
                   "deploy-env": "uat", "deploy-source": "deploy-uat"}
         if name == API:
@@ -546,9 +606,9 @@ def stage_rehearsal(plan):
                 elif item["name"] == "HUSHH_DEPLOY_SHA":
                     item["value"] = plan["sha"]
         require(settings(current, expected, run) == plan["settings"][name], "UAT settings drift")
-        replace_with_retry(current, template, active, tags)
+        replace_with_retry(current, template, active, target_tags)
         updated = service(name)
-        check_deployment(updated, candidate, active, tags, "UAT candidate drift")
+        check_deployment(updated, candidate, active, target_tags, "UAT candidate drift")
         require(
             application(name, candidate)["status"]["imageDigest"] == image,
             "UAT candidate drift",

@@ -538,7 +538,7 @@ def main(phase):
     watch = Path(env["RUNNER_TEMP"]) / "maintenance-vault"
     run = env["GITHUB_RUN_ID"]
     if (
-        phase in ("abort", "resume", "restored", "open", "refence", "continue")
+        phase in ("abort", "resume", "restored", "open", "refence", "continue", "continue_plan")
         or env.get("MAINTENANCE_CONTINUE") == "true"
     ):
         run = env["MAINTENANCE_RUN"]
@@ -573,22 +573,10 @@ def main(phase):
         )
         if env.get("CONTINUE_SPEC_JSON"):
             raw_spec = json.loads(env["CONTINUE_SPEC_JSON"])
-            allowed_spec_keys = {
-                "api_image",
-                "web_image",
-                "pod_tag",
-                "phone_recovery_enabled",
-                "phone_rollback_sha",
-                "phone_rollback_image",
-                "document_delivery_enabled",
-                "document_configured",
-                "curated_secrets",
-                "curated_enabled",
-                "frontend_build_substitutions",
-            }
+            allowed_spec_keys = {"api_image", "web_image"}
             require(
                 isinstance(raw_spec, dict)
-                and set(raw_spec) <= allowed_spec_keys
+                and set(raw_spec) == allowed_spec_keys
                 and cfg.current.image(raw_spec.get("api_image", ""))
                 and cfg.current.image(raw_spec.get("web_image", ""))
                 and raw_spec["api_image"] != plan["image"]
@@ -638,7 +626,7 @@ def main(phase):
             and plan["web"] == env["PRIOR_WEB"],
             "baseline",
         )
-        if cfg.current is cfg.UAT and env.get("STOP_AFTER") in ("locked", "opened"):
+        if cfg.current is cfg.UAT and env.get("STOP_AFTER") in ("locked", "staged", "opened"):
             images = window["candidate_images"]
             for name in revisions.SERVICES:
                 require(
@@ -724,6 +712,39 @@ def main(phase):
         inventory(plan, "refence_pause")
         inventory(plan, "states")
         record(plan, "refenced-" + env["GITHUB_RUN_ID"])
+    elif phase == "continue_plan":
+        verify_unrestored(plan)
+        receipts = subprocess.check_output(
+            ["gcloud", "storage", "ls", prefix(bucket) + run + "/"],
+            text=True,
+            timeout=30,
+        ).splitlines()
+        require(
+            prefix(bucket) + run + "/candidate" not in receipts,
+            "candidate already exists; use maintenance_open",
+        )
+        spec = plan.get("continue_spec") or {}
+        require(
+            set(spec) == {"api_image", "web_image"}
+            and cfg.current.image(spec["api_image"])
+            and cfg.current.image(spec["web_image"]),
+            "missing pinned images in continue spec",
+        )
+        Path(env["CONTINUE_SPEC_OUT"]).write_text(
+            json.dumps(
+                {
+                    "run": plan["run"],
+                    "sha": plan["sha"],
+                    "api": plan["api"],
+                    "web": plan["web"],
+                    "fence": plan["fence"],
+                    "api_image": spec["api_image"],
+                    "web_image": spec["web_image"],
+                },
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
     elif phase == "continue":
         verify_unrestored(plan)
         receipts = subprocess.check_output(
@@ -740,10 +761,10 @@ def main(phase):
             if any(item.startswith(prefix(bucket) + run + "/refenced-") for item in receipts)
             else "paused"
         )
-        revisions.verify(plan, "closed", probe=False)
+        revisions.verify(plan, "closed", probe=False, allow_candidate_tag=True)
         inventory(plan, pause_mode)
         review(plan, "continue", plan["notices"][API], plan["notices"][WEB_SERVICE])
-        revisions.verify(plan, "closed", probe=False)
+        revisions.verify(plan, "closed", probe=False, allow_candidate_tag=True)
         inventory(plan, pause_mode)
         verify_unrestored(plan)
         poll_closed(plan)
@@ -758,21 +779,6 @@ def main(phase):
         start_watch(watch)
         (watch / "closed").touch()
         check_watch(watch)
-        spec_out = env.get("CONTINUE_SPEC_OUT")
-        if spec_out:
-            Path(spec_out).write_text(
-                json.dumps(
-                    {
-                        "run": plan["run"],
-                        "sha": plan["sha"],
-                        "fence": plan["fence"],
-                        "previous_drive_active": plan["previous_drive_active"],
-                        "continue_spec": plan.get("continue_spec") or {},
-                    },
-                    sort_keys=True,
-                ),
-                encoding="utf-8",
-            )
     elif phase == "restored":
         operation = env["RESTORE_OPERATION"]
         verify_restore(plan, operation)

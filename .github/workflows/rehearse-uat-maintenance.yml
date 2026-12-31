@@ -22,7 +22,7 @@ on:
         description: Runner loss point for maintenance_close only
         type: choice
         default: closed
-        options: [closed, locked, opened]
+        options: [closed, locked, staged, opened]
       source_run:
         description: Original maintenance_close run ID for recovery
         type: string
@@ -78,7 +78,7 @@ jobs:
           set -euo pipefail
           [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ && "$ENGINE_SHA" == "$REVIEWED_SHA" ]]
           [[ "$RUNNER_ACCOUNT" =~ ^[a-z][a-z0-9-]*@hushh-pda-uat\.iam\.gserviceaccount\.com$ ]]
-          [[ "$STOP_AFTER" =~ ^(closed|locked|opened)$ ]]
+          [[ "$STOP_AFTER" =~ ^(closed|locked|staged|opened)$ ]]
           case "$OPERATION" in
             maintenance_close|maintenance_preflight) [[ -z "$MAINTENANCE_RUN" ]] ;;
             maintenance_abort|maintenance_refence|maintenance_restored|maintenance_open|maintenance_resume|maintenance_continue)
@@ -127,8 +127,8 @@ jobs:
               export MAINTENANCE_CONTINUE=true
               engine continue
               engine stage
-              export CANDIDATE_API="consent-protocol-rehearsal-$MAINTENANCE_RUN"
-              export CANDIDATE_WEB="hushh-webapp-rehearsal-$MAINTENANCE_RUN"
+              export CANDIDATE_API="consent-protocol-rehearsal-$MAINTENANCE_RUN-$GITHUB_RUN_ID"
+              export CANDIDATE_WEB="hushh-webapp-rehearsal-$MAINTENANCE_RUN-$GITHUB_RUN_ID"
               engine boundary
               engine promote
               exit ;;
@@ -162,6 +162,7 @@ jobs:
           if [[ "$STOP_AFTER" == locked ]]; then exit 0; fi
 
           engine stage
+          if [[ "$STOP_AFTER" == staged ]]; then exit 0; fi
           export CANDIDATE_API="consent-protocol-rehearsal-$GITHUB_RUN_ID"
           export CANDIDATE_WEB="hushh-webapp-rehearsal-$GITHUB_RUN_ID"
           engine boundary

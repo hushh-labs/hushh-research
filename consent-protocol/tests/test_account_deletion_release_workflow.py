@@ -1360,7 +1360,8 @@ def test_production_maintenance_reclose_skips_ordinary_rollback_and_isolates_con
         "Reconcile Production Confidential Sandbox cluster and Edge Gateway after open"
     )
 
-    # Blocker 1a & Smaller 2: maintenance_continue and maintenance_preflight live in maintenance-control.
+    # Blocker 1a & Smaller 2: maintenance_preflight lives in maintenance-control,
+    # while maintenance_continue shares the single deploy job path from migrations onward.
     dispatch_ops = (workflow.get("on") or workflow[True])["workflow_dispatch"]["inputs"][
         "operation"
     ]["options"]
@@ -1368,24 +1369,10 @@ def test_production_maintenance_reclose_skips_ordinary_rollback_and_isolates_con
     assert "maintenance_preflight" in dispatch_ops
     control_names = [str(step.get("name", "")) for step in control_job["steps"]]
     assert "Run pre-close read-only maintenance preflight" in control_names
-    assert (
-        "Continue locked maintenance after post-lock failure without new backup or lock"
-        in control_names
-    )
-    cont_step = next(
-        s
-        for s in control_job["steps"]
-        if s.get("name")
-        == "Continue locked maintenance after post-lock failure without new backup or lock"
-    )
-    cont_run = str(cont_step.get("run", ""))
-    assert 'production_maintenance.py" continue' in cont_run
-    assert 'production_maintenance.py" promote' in cont_run
-    assert 'production_maintenance.py" published' in cont_run
-    assert cont_run.index('production_maintenance.py" published') < cont_run.index(
-        "reconcile-sandbox-cluster.sh"
-    )
-    assert "verify_passkey_domain_associations.py" in cont_run
+    assert "Verify locked maintenance state before continuing" in names
+    cont_step = _production_step("Verify locked maintenance state before continuing")
+    assert "env.MAINTENANCE_CONTINUE == 'true'" in str(cont_step.get("if"))
+    assert 'production_maintenance.py" continue' in str(cont_step.get("run", ""))
 
 
 def test_production_fence_and_migration_target_only_the_production_database() -> None:
@@ -1432,7 +1419,7 @@ def test_production_backend_deploy_consumes_the_pinned_digest_without_rebuilding
     assert (
         ",_IMAGE_REFERENCE=${{ steps.build-backend-image.outputs.image_reference }}," in deploy_run
     )
-    assert ",_CLOUD_RUN_TAG=account-deletion-${{ github.run_id }}," in deploy_run
+    assert ",_CLOUD_RUN_TAG=account-deletion-${{ env.EFFECTIVE_RUN_ID }}," in deploy_run
     assert ",_ACCOUNT_DELETION_CLEANUP_AUDIENCE=${{ env.CONSENT_API_PUBLIC_ORIGIN }}," in deploy_run
     assert 'containers[0].get("image") == expected_image_reference' in readiness_run
     assert 'labels.get("account-deletion-contract") == "v201"' in readiness_run
@@ -1773,26 +1760,93 @@ def test_deploy_workflows_reconcile_stranded_fence_after_non_activated_release()
     assert "--reconcile-stranded-fence" in dev_reconcile["run"]
 
 
-def test_maintenance_continue_skips_fence_recloses_on_post_open_failure_and_trims_workos() -> None:
+def test_maintenance_continue_uses_single_deploy_path_and_valid_migrate_cli() -> None:
+    import shlex
+    import sys
+
     workflow = _load_yaml(ROOT / ".github" / "workflows" / "deploy-production.yml")
-    deploy_steps = {step.get("name"): step for step in workflow["jobs"]["deploy"]["steps"]}
+    deploy_job = workflow["jobs"]["deploy"]
+    deploy_env = deploy_job["env"]
+    assert "maintenance_continue" in deploy_env["MAINTENANCE"]
+    assert "maintenance_continue" in deploy_env["MAINTENANCE_CONTINUE"]
+    assert "PRODUCTION_MAINTENANCE_SOURCE_RUN" in deploy_env["EFFECTIVE_RUN_ID"]
+    assert "PRODUCTION_MAINTENANCE_SOURCE_RUN" in deploy_env["DRIVE_CANDIDATE_RUNTIME_SECRET"]
+    assert "github.run_id" in deploy_env["DEPLOY_ATTEMPT"]
+
+    control_steps = workflow["jobs"]["maintenance-control"]["steps"]
+    assert not any(
+        "maintenance_continue" in str(step.get("if", ""))
+        or "Continue locked maintenance" in str(step.get("name", ""))
+        for step in control_steps
+    )
+
+    deploy_steps = {step.get("name"): step for step in deploy_job["steps"]}
+    step_names = [step.get("name") for step in deploy_job["steps"]]
+
+    required_shared_steps = [
+        "Drain writers and close both Cloud Run services",
+        "Verify locked maintenance state before continuing",
+        "Apply production DB migrations behind account deletion fence",
+        "Migration governance and DB drift gate",
+        "Deploy backend using Cloud Build",
+        "Confirm the notice still owns all traffic before rollback qualification",
+        "Revalidate actual phone rollback after backend deployment attempt",
+        "Resolve backend candidate revision",
+        "Verify backend candidate readiness and exact-SHA provenance",
+        "Deploy frontend using Cloud Build",
+        "Resolve deployed candidate revisions",
+        "Verify frontend candidate runs the pinned image digest",
+        "Verify backend candidate runtime identity",
+        "Verify protected list secrets were not wiped",
+        "Verify production candidate runtime env parity",
+        "Verify production Connected Systems Omni Gateway",
+        "Recheck qualified Main source before traffic",
+        "Promote deployed revisions to production traffic",
+        "Verify production backend deployment provenance",
+        "Verify production frontend deployment provenance",
+        "Reclose both services on a failed public release",
+        "Activate tombstone-aware account deletion",
+        "Reconcile Production Confidential Sandbox cluster and Edge Gateway after open",
+    ]
+    indices = [step_names.index(name) for name in required_shared_steps]
+    assert indices == sorted(indices)
+
+    for name in required_shared_steps[2:]:
+        assert "MAINTENANCE_CONTINUE != 'true'" not in str(deploy_steps[name].get("if", "")), name
+
     phone_step = deploy_steps["Revalidate actual phone rollback after backend deployment attempt"]
     assert 'if [ "${MAINTENANCE:-false}" != "true" ]; then' in phone_step["run"]
     assert "deploy/phone/workos_rollout.py" in phone_step["run"]
-
     candidate_step = deploy_steps["Verify backend candidate readiness and exact-SHA provenance"]
     assert (
         'checks["workos_off"] = env.get("WORKOS_SSO_ENABLED") == "false"' in candidate_step["run"]
     )
+    assert 'os.environ["EFFECTIVE_RUN_ID"]' in candidate_step["run"]
 
-    control_steps = {
-        step.get("name"): step for step in workflow["jobs"]["maintenance-control"]["steps"]
-    }
-    continue_step = control_steps[
-        "Continue locked maintenance after post-lock failure without new backup or lock"
-    ]
-    assert "install_release_fence.sql" not in continue_step["run"]
-    assert 'production_maintenance.py" reclose' in continue_step["run"]
-    assert continue_step["run"].index("published") < continue_step["run"].index(
-        "reconcile-sandbox-cluster.sh"
-    )
+    close_step = deploy_steps["Drain writers and close both Cloud Run services"]
+    assert "frontend_build_substitutions" not in close_step["run"]
+    assert "curated_secrets" not in close_step["run"]
+
+    sys.path.insert(0, str(ROOT / "consent-protocol"))
+    from db.migration_authority import MigrationMode
+
+    valid_modes = {mode.value for mode in MigrationMode}
+    migrate_invocations = []
+    for job in workflow["jobs"].values():
+        for step in job.get("steps", []):
+            run_text = str(step.get("run", ""))
+            if "db/migrate.py" not in run_text:
+                continue
+            collapsed = run_text.replace("\\\n", " ")
+            for line in collapsed.splitlines():
+                if "db/migrate.py" not in line:
+                    continue
+                tail = line.split("db/migrate.py", 1)[1]
+                for sep in (")", ";", "|", ">", "&&"):
+                    tail = tail.split(sep, 1)[0]
+                tokens = shlex.split(tail)
+                migrate_invocations.append(tokens)
+                assert "--migration-mode" in tokens
+                mode_value = tokens[tokens.index("--migration-mode") + 1]
+                assert mode_value in valid_modes, f"Invalid migration mode {mode_value!r}"
+    assert len(migrate_invocations) >= 3

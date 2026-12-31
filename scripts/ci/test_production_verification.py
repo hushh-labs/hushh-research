@@ -1900,30 +1900,58 @@ class ProductionVerificationTests(unittest.TestCase):
         )
         self.assertEqual(cfg.PRODUCTION.queues, frozenset({"hussh-sandbox-schedules"}))
 
-        # Validate dispatch routing for maintenance_preflight and maintenance_continue.
+        # Validate dispatch routing: maintenance_preflight -> maintenance-control,
+        # while maintenance_continue shares the exact same deploy-job live contract as maintenance_261219.
         valid_defaults = {
             **verify.VERIFY_DEFAULTS,
             "sha": SHA,
         }
-        with mock.patch.dict(os.environ, {"GITHUB_RUN_ATTEMPT": "1"}):
-            self.assertEqual(
-                verify.validate_dispatch(
-                    {**valid_defaults, "operation": "maintenance_preflight"},
-                    event_name="workflow_dispatch",
-                    ref="refs/heads/main",
-                    repository=verify.REPOSITORY,
-                ),
-                "maintenance_preflight",
-            )
-            self.assertEqual(
-                verify.validate_dispatch(
-                    {**valid_defaults, "operation": "maintenance_continue"},
-                    event_name="workflow_dispatch",
-                    ref="refs/heads/main",
-                    repository=verify.REPOSITORY,
-                ),
-                "maintenance_continue",
-            )
+        live_maintenance = {
+            **valid_defaults,
+            "scope": "all",
+            "run_predeploy_backup_job": "true",
+            "traffic_posture": "live",
+            "promote_dark_train": "true",
+            "drive_live_mode": "disable",
+        }
+        with tempfile.TemporaryDirectory() as hold_dir:
+            clear_hold = Path(hold_dir) / "hold.json"
+            clear_hold.write_text('{"active": false}\n', encoding="utf-8")
+            with mock.patch.dict(os.environ, {"GITHUB_RUN_ATTEMPT": "1"}):
+                self.assertEqual(
+                    verify.validate_dispatch(
+                        {**valid_defaults, "operation": "maintenance_preflight"},
+                        event_name="workflow_dispatch",
+                        ref="refs/heads/main",
+                        repository=verify.REPOSITORY,
+                    ),
+                    "maintenance_preflight",
+                )
+                self.assertEqual(
+                    verify.validate_dispatch(
+                        {**live_maintenance, "operation": "maintenance_continue"},
+                        event_name="workflow_dispatch",
+                        ref="refs/heads/main",
+                        repository=verify.REPOSITORY,
+                        hold_path=clear_hold,
+                    ),
+                    "deploy",
+                )
+                with self.assertRaisesRegex(verify.VerificationError, "dark_stage_hold_active"):
+                    verify.validate_dispatch(
+                        {**live_maintenance, "operation": "maintenance_continue"},
+                        event_name="workflow_dispatch",
+                        ref="refs/heads/main",
+                        repository=verify.REPOSITORY,
+                    )
+                with self.assertRaisesRegex(verify.VerificationError, "maintenance_dispatch_invalid"):
+                    verify.validate_dispatch(
+                        {**valid_defaults, "operation": "maintenance_continue"},
+                        event_name="workflow_dispatch",
+                        ref="refs/heads/main",
+                        repository=verify.REPOSITORY,
+                        hold_path=clear_hold,
+                    )
 
         # Verify preflight runs strictly read-only with zero mutations, pauses, or backups.
         window = {
@@ -1991,8 +2019,7 @@ class ProductionVerificationTests(unittest.TestCase):
                 mk_record.assert_not_called()
                 rev_prep.assert_not_called()
 
-        # Verify continue recovers from a post-lock failure without taking a second backup or lock,
-        # and refuses when a candidate receipt already exists.
+        # Verify continue_plan reads only the two pinned digests and continue recovers cleanly.
         locked_plan = {
             **window,
             "run": "77001",
@@ -2008,7 +2035,6 @@ class ProductionVerificationTests(unittest.TestCase):
             "continue_spec": {
                 "api_image": "gcr.io/hushh-pda/consent-protocol@sha256:" + "b" * 64,
                 "web_image": "gcr.io/hushh-pda/hushh-webapp@sha256:" + "c" * 64,
-                "pod_tag": "prod-" + SHA + "-77001-1",
             },
         }
         with tempfile.TemporaryDirectory() as tmp:
@@ -2025,6 +2051,28 @@ class ProductionVerificationTests(unittest.TestCase):
                 "RUNNER_TEMP": tmp,
                 "CONTINUE_SPEC_OUT": str(spec_out),
             }
+            with (
+                mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                mock.patch.dict(os.environ, cont_env, clear=False),
+                mock.patch.object(maintenance, "read", return_value=json.dumps(locked_plan)),
+                mock.patch.object(maintenance, "verify_unrestored") as vunr,
+                mock.patch.object(maintenance, "configure_hosts"),
+                mock.patch("maintenance_revisions.probe_tags", return_value=()),
+                mock.patch.object(
+                    maintenance.subprocess,
+                    "check_output",
+                    return_value="gs://hushh-pda-maintenance-state/maintenance/26.12.19/77001/closed\n",
+                ),
+            ):
+                maintenance.main("continue_plan")
+                loaded = json.loads(spec_out.read_text())
+                self.assertEqual(loaded["run"], "77001")
+                self.assertEqual(loaded["api"], window["api"])
+                self.assertEqual(loaded["web"], window["web"])
+                self.assertEqual(loaded["api_image"], locked_plan["continue_spec"]["api_image"])
+                self.assertEqual(loaded["web_image"], locked_plan["continue_spec"]["web_image"])
+                vunr.assert_called_once()
+
             with (
                 mock.patch.object(cfg, "current", cfg.PRODUCTION),
                 mock.patch.dict(os.environ, cont_env, clear=False),
@@ -2057,13 +2105,12 @@ class ProductionVerificationTests(unittest.TestCase):
                     "consent-protocol-notice-77001",
                     "hushh-webapp-notice-77001",
                 )
-                rver.assert_called()
+                rver.assert_called_with(locked_plan, "closed", probe=False, allow_candidate_tag=True)
                 pclosed.assert_called_once()
                 idledb.assert_called_once_with(3900)
                 swatch.assert_called_once()
                 mk_backup.assert_not_called()
                 mk_record.assert_not_called()
-                self.assertEqual(json.loads(spec_out.read_text())["run"], "77001")
 
             # Must refuse continue once candidate receipt exists (forces maintenance_open instead).
             with (
@@ -2082,7 +2129,7 @@ class ProductionVerificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "candidate already exists"):
                     maintenance.main("continue")
 
-    def test_post_lock_failure_at_each_step_recovers_to_open_via_continue(self):
+    def test_real_verify_and_ensure_probe_handle_post_failure_routes_and_reject_drift(self):
         import json
         import os
         import sys
@@ -2095,144 +2142,236 @@ class ProductionVerificationTests(unittest.TestCase):
             import maintenance_target as cfg
             import production_maintenance as maintenance
 
-        # Verify failure after replaying at migration, backend deploy, and frontend deploy each
-        # recover through continue -> boundary -> promote -> opened -> published without a new
-        # backup or lock.
-        for failed_step in ("migration", "backend_deploy", "frontend_deploy"):
-            with self.subTest(failed_step=failed_step):
-                objects = {}
-                locked_plan = {
-                    "run": "88001",
-                    "bucket": "hushh-pda-maintenance-state",
-                    "project": "hushh-pda",
-                    "sha": SHA,
-                    "main": SHA,
-                    "drain_seconds": 3900,
-                    "api": "consent-protocol-00001-old",
-                    "web": "hushh-webapp-00001-old",
-                    "stage": "consent-protocol-00002-stg",
-                    "fence": "false",
-                    "previous_drive_active": "false",
-                    "jobs": sorted(cfg.PRODUCTION.jobs),
-                    "queues": sorted(cfg.PRODUCTION.queues),
-                    "image": "gcr.io/hushh-pda/maintenance-responder@" + DIGEST,
-                    "notice_account": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
-                    "notices": {
-                        "consent-protocol": "consent-protocol-notice-88001",
-                        "hushh-webapp": "hushh-webapp-notice-88001",
+        base_plan = {
+            "run": "88001",
+            "bucket": "hushh-pda-maintenance-state",
+            "project": "hushh-pda",
+            "sha": SHA,
+            "main": SHA,
+            "drain_seconds": 3900,
+            "api": "consent-protocol-00001-old",
+            "web": "hushh-webapp-00001-old",
+            "stage": "consent-protocol-00002-stg",
+            "fence": "false",
+            "previous_drive_active": "false",
+            "jobs": sorted(cfg.PRODUCTION.jobs),
+            "queues": sorted(cfg.PRODUCTION.queues),
+            "image": "gcr.io/hushh-pda/maintenance-responder@" + DIGEST,
+            "notice_account": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+            "notices": {
+                "consent-protocol": "consent-protocol-notice-88001",
+                "hushh-webapp": "hushh-webapp-notice-88001",
+            },
+            "tags": {
+                "consent-protocol": {"stage": "consent-protocol-00002-stg"},
+                "hushh-webapp": {"stage": "hushh-webapp-00002-stg"},
+            },
+        }
+
+        def make_rev(svc, name, *, sha=SHA, run="88001"):
+            return {
+                "metadata": {
+                    "name": name,
+                    "labels": {
+                        "serving.knative.dev/service": svc,
+                        "deploy-sha": sha,
+                        "github-run-id": run,
                     },
-                    "tags": {"consent-protocol": {}, "hushh-webapp": {}},
-                    "closed_backup": {"id": "cb-1"},
-                    "warm": {"id": "wb-1"},
-                    "prior": {},
-                    "settings": {"consent-protocol": "1" * 64, "hushh-webapp": "2" * 64},
-                    "table_counts": {"public.users": 1},
-                    "queue_counts": {"hussh-sandbox-schedules": {"queued": 0, "running": 0}},
-                    "locked_at": 1700000000.0,
-                    "continue_spec": {
-                        "api_image": "gcr.io/hushh-pda/consent-protocol@" + DIGEST,
-                        "web_image": "gcr.io/hushh-pda/hushh-webapp@" + DIGEST,
-                        "pod_tag": "prod-" + SHA + "-88001-1",
+                },
+                "spec": {
+                    "serviceAccountName": f"{svc}-runtime@hushh-pda.iam.gserviceaccount.com"
+                },
+                "status": {
+                    "imageDigest": f"gcr.io/hushh-pda/{svc}@{DIGEST}",
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                },
+            }
+
+        def make_svc(svc, traffic, latest):
+            return {
+                "metadata": {"name": svc, "resourceVersion": "42"},
+                "spec": {"template": {"metadata": {"name": latest}}},
+                "status": {"latestCreatedRevisionName": latest, "traffic": traffic},
+            }
+
+        # 1. Failure after migration: notices only, no candidate tag yet.
+        # 2. Failure after backend deploy: API already carries account-deletion-88001 at 0% on rev1.
+        # 3. Failure after frontend deploy: API has account-deletion-88001 on rev1, web has unrouted rev1.
+        scenarios = {
+            "after_migration": (
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                "consent-protocol-baseline-88001",
+                "hushh-webapp-baseline-88001",
+                False,
+            ),
+            "after_backend_deploy": (
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                    {
+                        "revisionName": "consent-protocol-00010-attempt1",
+                        "percent": 0,
+                        "tag": "account-deletion-88001",
                     },
+                ],
+                "consent-protocol-00010-attempt1",
+                "hushh-webapp-baseline-88001",
+                True,
+            ),
+            "after_frontend_deploy": (
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                    {
+                        "revisionName": "consent-protocol-00010-attempt1",
+                        "percent": 0,
+                        "tag": "account-deletion-88001",
+                    },
+                ],
+                "consent-protocol-00010-attempt1",
+                "hushh-webapp-00010-attempt1",
+                True,
+            ),
+        }
+
+        for label, (api_traffic, api_latest, web_latest, has_prior_tag) in scenarios.items():
+            with self.subTest(scenario=label):
+                web_traffic = [
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 100},
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 0, "tag": "stage"},
+                ]
+                state = {
+                    "consent-protocol": make_svc("consent-protocol", list(api_traffic), api_latest),
+                    "hushh-webapp": make_svc("hushh-webapp", list(web_traffic), web_latest),
                 }
-                objects["replaying"] = json.dumps(locked_plan)
-                objects["88001/closed"] = json.dumps(locked_plan)
+                rev_map = {
+                    ("consent-protocol", "consent-protocol-00010-attempt1"): make_rev(
+                        "consent-protocol", "consent-protocol-00010-attempt1"
+                    ),
+                    ("consent-protocol", "consent-protocol-00011-attempt2"): make_rev(
+                        "consent-protocol", "consent-protocol-00011-attempt2"
+                    ),
+                }
+                moved = []
 
-                def fake_record(value, phase):
-                    key = "replaying" if phase == "replaying" else f"88001/{phase}"
-                    self.assertNotIn(key, objects, f"must not overwrite {key}")
-                    objects[key] = json.dumps(value)
+                def fake_replace(current, _template, active, tags):
+                    svc_name = current["metadata"]["name"]
+                    moved.append((svc_name, active, dict(tags)))
+                    rows = [{"revisionName": active, "percent": 100}]
+                    rows.extend({"tag": k, "revisionName": v, "percent": 0} for k, v in tags.items())
+                    state[svc_name] = make_svc(svc_name, rows, "consent-protocol-00011-attempt2")
 
-                def fake_ls(_cmd, **_kwargs):
-                    return "\n".join(
-                        f"gs://hushh-pda-maintenance-state/maintenance/26.12.19/{k}"
-                        for k in sorted(objects)
+                with (
+                    mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                    mock.patch.object(revisions, "service", side_effect=lambda name: state[name]),
+                    mock.patch.object(revisions, "revision", side_effect=lambda s, r: rev_map[(s, r)]),
+                    mock.patch.object(revisions, "replace_with_retry", side_effect=fake_replace),
+                ):
+                    if has_prior_tag:
+                        with self.assertRaisesRegex(SystemExit, "traffic or tag drift"):
+                            revisions.verify(base_plan, "closed", probe=False, allow_candidate_tag=False)
+                    # Real verify accepts the exact locked post-failure route state.
+                    revisions.verify(base_plan, "closed", probe=False, allow_candidate_tag=True)
+                    # Real ensure_probe attaches or moves account-deletion-88001 to attempt 2.
+                    plan_with_new = {
+                        **base_plan,
+                        "candidate_api": "consent-protocol-00011-attempt2",
+                    }
+                    revisions.ensure_probe(plan_with_new)
+                    self.assertEqual(len(moved), 1)
+                    self.assertEqual(
+                        moved[0][2]["account-deletion-88001"],
+                        "consent-protocol-00011-attempt2",
                     )
 
-                with tempfile.TemporaryDirectory() as tmp:
-                    watch_dir = Path(tmp) / "maintenance-vault"
-                    watch_dir.mkdir(parents=True, exist_ok=True)
-                    (watch_dir / "switching").touch()
-                    spec_out = Path(tmp) / "spec.json"
-                    env = {
-                        "GITHUB_RUN_ID": "88099",
-                        "GITHUB_RUN_ATTEMPT": "1",
-                        "GITHUB_SHA": SHA,
-                        "APPLICATION_SHA": SHA,
-                        "MAINTENANCE_RUN": "88001",
-                        "MAINTENANCE_CONTINUE": "true",
-                        "MAINTENANCE_BUCKET": "hushh-pda-maintenance-state",
-                        "MAINTENANCE_ENVIRONMENT": "production",
-                        "RUNNER_TEMP": tmp,
-                        "CONTINUE_SPEC_OUT": str(spec_out),
-                        "CANDIDATE_API": "consent-protocol-00010-new",
-                        "CANDIDATE_WEB": "hushh-webapp-00010-new",
-                    }
-                    service_doc = {
-                        "status": {
-                            "latestCreatedRevisionName": "consent-protocol-00010-new",
-                            "traffic": [
-                                {"revisionName": "consent-protocol-notice-88001", "percent": 100},
-                                {
-                                    "revisionName": "consent-protocol-00010-new",
-                                    "percent": 0,
-                                    "tag": "account-deletion-88001",
-                                },
-                            ],
-                        }
-                    }
-                    with (
-                        mock.patch.object(cfg, "current", cfg.PRODUCTION),
-                        mock.patch.dict(os.environ, env, clear=False),
-                        mock.patch.multiple(
-                            maintenance,
-                            read=mock.MagicMock(side_effect=lambda _, key: objects[key]),
-                            record=mock.MagicMock(side_effect=fake_record),
-                            backup=mock.MagicMock(),
-                            verify_unrestored=mock.DEFAULT,
-                            configure_hosts=mock.DEFAULT,
-                            inventory=mock.DEFAULT,
-                            review=mock.DEFAULT,
-                            poll_closed=mock.DEFAULT,
-                            poll_open=mock.DEFAULT,
-                            private_probe=mock.DEFAULT,
-                            maintenance_database=mock.MagicMock(),
-                            idle_database=mock.DEFAULT,
-                            start_watch=mock.DEFAULT,
-                            check_watch=mock.DEFAULT,
-                            candidate_images=mock.MagicMock(
-                                return_value={
-                                    "consent-protocol": "gcr.io/hushh-pda/consent-protocol@" + DIGEST,
-                                    "hushh-webapp": "gcr.io/hushh-pda/hushh-webapp@" + DIGEST,
-                                }
-                            ),
-                        ),
-                        mock.patch.multiple(
-                            revisions,
-                            probe_tags=mock.MagicMock(return_value=()),
-                            verify=mock.DEFAULT,
-                            switch=mock.DEFAULT,
-                            service=mock.MagicMock(return_value=service_doc),
-                            revision=mock.MagicMock(
-                                return_value={"metadata": {"labels": {"deploy-sha": SHA}}}
-                            ),
-                        ),
-                        mock.patch.object(maintenance.subprocess, "check_output", side_effect=fake_ls),
-                    ):
-                        maintenance.maintenance_database.return_value.__enter__.return_value = {
-                            "PGHOST": "127.0.0.1"
-                        }
-                        maintenance.main("continue")
-                        maintenance.main("boundary")
-                        maintenance.main("promote")
-                        maintenance.main("opened")
-                        maintenance.main("published")
-                        maintenance.backup.assert_not_called()
-                        self.assertIn("88001/candidate", objects)
-                        self.assertIn("88001/open", objects)
-                        self.assertEqual(json.loads(spec_out.read_text())["run"], "88001")
+        # Negative controls: wrong SHA, wrong run ID, unexpected API tag, web tag, or non-zero traffic MUST fail closed.
+        bad_cases = [
+            (
+                "wrong_sha",
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                    {"revisionName": "consent-protocol-badsha", "percent": 0, "tag": "account-deletion-88001"},
+                ],
+                [
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 100},
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                {("consent-protocol", "consent-protocol-badsha"): make_rev("consent-protocol", "consent-protocol-badsha", sha="0" * 40)},
+            ),
+            (
+                "wrong_run",
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                    {"revisionName": "consent-protocol-badrun", "percent": 0, "tag": "account-deletion-88001"},
+                ],
+                [
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 100},
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                {("consent-protocol", "consent-protocol-badrun"): make_rev("consent-protocol", "consent-protocol-badrun", run="99999")},
+            ),
+            (
+                "unexpected_api_tag",
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                    {"revisionName": "consent-protocol-00010-attempt1", "percent": 0, "tag": "rogue-tag"},
+                ],
+                [
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 100},
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                {("consent-protocol", "consent-protocol-00010-attempt1"): make_rev("consent-protocol", "consent-protocol-00010-attempt1")},
+            ),
+            (
+                "extra_web_tag",
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                [
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 100},
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 0, "tag": "stage"},
+                    {"revisionName": "hushh-webapp-00010-attempt1", "percent": 0, "tag": "account-deletion-88001"},
+                ],
+                {},
+            ),
+            (
+                "nonzero_candidate_traffic",
+                [
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 90},
+                    {"revisionName": "consent-protocol-00010-attempt1", "percent": 10, "tag": "account-deletion-88001"},
+                    {"revisionName": "consent-protocol-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                [
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 100},
+                    {"revisionName": "hushh-webapp-notice-88001", "percent": 0, "tag": "stage"},
+                ],
+                {("consent-protocol", "consent-protocol-00010-attempt1"): make_rev("consent-protocol", "consent-protocol-00010-attempt1")},
+            ),
+        ]
+        for case_name, api_t, web_t, revs in bad_cases:
+            with self.subTest(bad_case=case_name):
+                state = {
+                    "consent-protocol": make_svc("consent-protocol", api_t, "consent-protocol-00010-attempt1"),
+                    "hushh-webapp": make_svc("hushh-webapp", web_t, "hushh-webapp-baseline-88001"),
+                }
+                with (
+                    mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                    mock.patch.object(revisions, "service", side_effect=lambda name: state[name]),
+                    mock.patch.object(revisions, "revision", side_effect=lambda s, r: revs[(s, r)]),
+                ):
+                    with self.assertRaises(SystemExit):
+                        revisions.verify(base_plan, "closed", probe=False, allow_candidate_tag=True)
+                    with self.assertRaises(SystemExit):
+                        revisions.ensure_probe({**base_plan, "candidate_api": "consent-protocol-00011-attempt2"})
 
-        # Verify UAT stop_after=locked persists rehearsal_images so continue -> stage succeeds.
+        # Verify UAT stop_after=staged persists rehearsal_images so post-tag retry rehearsal works.
         uat_window = {
             "main": SHA,
             "sha": SHA,
@@ -2268,7 +2407,7 @@ class ProductionVerificationTests(unittest.TestCase):
                 "ACTIVE": "false",
                 "STAGED": "false",
                 "FENCE": "true",
-                "STOP_AFTER": "locked",
+                "STOP_AFTER": "staged",
             }
             with (
                 mock.patch.object(cfg, "current", cfg.UAT),
