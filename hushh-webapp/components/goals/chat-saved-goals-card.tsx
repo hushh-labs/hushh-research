@@ -141,7 +141,7 @@ function GoalProgress({
                           Next
                         </span>
                       ) : null}
-                      <span className={isDone ? "text-foreground/75" : "text-foreground"}>
+                      <span className={isDone ? "line-through text-[color:var(--app-secondary-label)]" : "text-foreground"}>
                         {task.title}
                       </span>
                     </div>
