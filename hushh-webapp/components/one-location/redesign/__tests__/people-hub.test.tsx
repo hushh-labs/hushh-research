@@ -414,9 +414,11 @@ describe("PeopleHub requests sent manage surface", () => {
     const secondaryActions = screen.getByTestId(
       "one-location-people-secondary-actions",
     );
-    expect(
-      within(secondaryActions).getByRole("button", { name: "Find contacts" }),
-    ).toBeTruthy();
+    const syncContactsButton = within(secondaryActions).getByRole("button", {
+      name: "Sync contacts",
+    });
+    expect(syncContactsButton).toBeTruthy();
+    expect(syncContactsButton.querySelector('svg[viewBox="0 0 16 16"]')).toBeTruthy();
     expect(
       within(secondaryActions).getByRole("button", {
         name: "Manage connections",
