@@ -34,7 +34,7 @@
 .free button:disabled { opacity: .42; cursor: default; }
 .free button:active:not(:disabled) { opacity: .6; transition: none; }
 .free :is(button, summary):focus-visible { outline: 2px solid var(--s-link); outline-offset: 1px; }
-.line, .when, .label, .footer, .empty {
+.line, .when, .footer, .empty {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -153,10 +153,17 @@
 .hoursList { min-width: min(260px, calc(100vw - 24px)); }
 .hoursList [role="option"] > span:has(.hint) { order: 1; margin-inline-end: 16px; }
 .hint { font-size: 12px; font-weight: 450; opacity: .8; }
-.label { min-height: 44px; }
-.label h3 { font-size: 16px; }
+.label { display: grid; align-items: start; }
+.label h3 {
+  grid-area: 1 / 1;
+  padding-inline-end: 100px;
+  font-size: 16px;
+  line-height: 44px;
+}
+.label .busy { grid-area: 1 / 1; min-width: 0; }
+.busy summary { margin-inline-start: auto; }
 .none { color: var(--s-muted); margin: 8px 0; }
-.footer { padding-top: 16px; flex-wrap: wrap; }
+.footer { border-top: 1px solid var(--s-line); margin-top: 20px; padding-top: 16px; flex-wrap: wrap; }
 .selection {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -164,7 +171,7 @@
   column-gap: 10px;
   row-gap: 1px;
 }
-.selection svg { grid-row: span 2; color: var(--s-live); }
+.selection svg { grid-row: span 2; color: var(--s-link); }
 .selection strong { font-size: 14px; line-height: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .selection span { color: var(--s-muted); }
 .book {
@@ -188,7 +195,6 @@
 .empty { border-top: 1px solid var(--s-line); padding-top: 12px; color: var(--s-muted); }
 .empty button { flex: none; }
 .empty p { margin: 0; }
-.busy { margin-top: 8px; }
 .busy summary {
   display: flex;
   align-items: center;
@@ -244,15 +250,16 @@
   .selection svg { width: 16px; }
 }
 @container free-time (max-width: 445px) {
-  .book { flex: none; margin-inline: auto; }
-  .selection { display: flex; flex-wrap: wrap; justify-content: center; width: 100%; }
+  .book { width: 100%; }
+  .selection { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; width: 100%; }
+  .selection svg { display: none; }
   .footer { gap: 8px; }
   .context span { line-height: 15px; }
 }
 @container free-time (max-width: 340px) {
   .sheet { --inset: 8px; }
   .when { gap: 6px; }
-  .selection span { display: none; }
+  .selection span { font-size: 12px; }
 }
 @container free-time (max-width: 520px) {
   .settings { grid-template-columns: minmax(0, .73fr) minmax(0, 1fr); }

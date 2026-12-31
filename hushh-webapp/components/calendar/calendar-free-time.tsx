@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
-import { ArrowRight, CalendarClock, CheckCircle, ChevronLeft, ChevronRight, Clock, Globe } from "@/components/icons";
+import { ArrowRight, CalendarClock, ChevronLeft, ChevronRight, Clock, Globe } from "@/components/icons";
 import {
   clockLabel, dayBounds, eventInterval, isBusyMeeting, occurrenceKey, openingSlots, rangeLabel, shiftDate, sortByStart,
   timeSensitiveMeetings,
@@ -89,6 +89,9 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
   const day = stamp.toLocaleDateString("en-GB", {
     timeZone: "UTC", weekday: "long", day: "numeric", month: "short",
   });
+  const shortDay = stamp.toLocaleDateString("en-GB", {
+    timeZone: "UTC", weekday: "short", day: "numeric", month: "short",
+  });
   const rawZoneLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "long" })
     .formatToParts(slot?.start ?? stamp).find(part => part.type === "timeZoneName")?.value ?? zone;
   const zoneLabel = calendarTimeZone(zone) === "Asia/Kolkata" && rawZoneLabel === "India Standard Time"
@@ -125,7 +128,7 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
         </div>
         <BookingArt start={slot?.start} zone={zone} />
       </div>
-      {checked ? <>
+      {checked && (
         <div className={styles.settings}>
           <div className={styles.field}>
             <span aria-hidden><Clock size={20} />Duration</span>
@@ -143,17 +146,32 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
               }} />
           </div>
         </div>
-        <div className={styles.label}>
-          <h3>{slots.length} {slots.length === 1 ? "opening" : "openings"}</h3>
-        </div>
+      )}
+      {(checked || busy.length > 0) && <div className={styles.label}>
+        {checked && <h3>{slots.length} {slots.length === 1 ? "opening" : "openings"}</h3>}
+        {busy.length > 0 && <details className={styles.busy}>
+          <summary>Busy times</summary>
+          <ul>{busy.map(event => {
+            const interval = eventInterval(event);
+            if (!interval) return null;
+            return <li key={occurrenceKey(event)}>
+              <button type="button" onClick={e => props.onOpenEvent(event, e.currentTarget)}>
+                <span>{event.title}<small>{[meetingProvider(event) || event.location, scoped.length > 1 ? event.account_email : ""].filter(Boolean).join(" · ")}</small></span>
+                <span>{rangeLabel(interval.start, interval.end, zone)}</span>
+              </button>
+            </li>;
+          })}</ul>
+        </details>}
+      </div>}
+      {checked ? <>
         {!slot ? <p className={styles.none} role="status">
           {filter === "Weekday hours" ? "No openings in weekday hours, 9 am to 6 pm." : "No openings this long."}
         </p> : <OpeningList slots={slots} index={index} zone={zone} disabled={disabled} onSelect={select} />}
         {slot && <footer className={styles.footer}>
           <div className={styles.selection} aria-live="polite" aria-atomic="true">
-            {changed ? <Clock size={20} aria-hidden /> : <CheckCircle weight="fill" size={20} aria-hidden />}
+            <Clock size={20} aria-hidden />
             <strong>{rangeLabel(slot.start, slot.end, zone).toUpperCase()}</strong>
-            <span>{changed ? "Your previous time isn’t available." : durationLabel + " · " + day}</span>
+            <span>{changed ? "Your previous time isn’t available." : durationLabel + " · " + shortDay}</span>
           </div>
           {changed ? <button type="button" className={styles.book} disabled={disabled} onClick={() => select(index)}>
             Use {clockLabel(slot.start, zone).toUpperCase()}
@@ -168,19 +186,6 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
         {past ? <button type="button" onClick={() => navigate(today)}>Go to today</button> :
           !checking ? <button type="button" onClick={props.onRetry}>Retry check</button> : null}
       </div>}
-      {busy.length > 0 && <details className={styles.busy}>
-        <summary>Busy times</summary>
-        <ul>{busy.map(event => {
-          const interval = eventInterval(event);
-          if (!interval) return null;
-          return <li key={occurrenceKey(event)}>
-            <button type="button" onClick={e => props.onOpenEvent(event, e.currentTarget)}>
-              <span>{event.title}<small>{[meetingProvider(event) || event.location, scoped.length > 1 ? event.account_email : ""].filter(Boolean).join(" · ")}</small></span>
-              <span>{rangeLabel(interval.start, interval.end, zone)}</span>
-            </button>
-          </li>;
-        })}</ul>
-      </details>}
     </div>
   </section>;
 }
