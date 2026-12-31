@@ -31,6 +31,7 @@ class Target:
     runtime_account: str
     maintenance_account: str
     deployer_account: str
+    passkey_associations: tuple[str, str, str] | None = None
 
     @property
     def connection(self):
@@ -120,6 +121,14 @@ UAT = Target(
     runtime_account="consent-protocol-runtime@hushh-pda-uat.iam.gserviceaccount.com",
     maintenance_account="maintenance-rehearsal-uat@hushh-pda-uat.iam.gserviceaccount.com",
     deployer_account="github-actions-uat-deployer@hushh-pda-uat.iam.gserviceaccount.com",
+    passkey_associations=(
+        "WVDK9JW99C.com.hushh.app",
+        "com.hussh.app",
+        "08:82:3F:84:23:B4:78:3C:8C:33:21:83:82:A3:9B:33:49:2C:70:86:A2:7F:15:2E:55:F6:95:41:FA:D9:14:48,"
+        "CC:32:37:6E:2E:EA:84:E2:B7:93:B0:DC:9A:29:9D:79:D2:9D:36:10:97:15:5D:34:ED:66:89:E4:68:79:36:67,"
+        "94:A7:05:06:8B:D9:25:05:02:39:96:4F:4E:C1:FD:19:41:34:DC:A2:53:0E:40:31:55:CF:4A:F4:8A:05:A1:9C,"
+        "3A:40:4D:4B:DC:68:92:D7:C4:74:A6:E4:3B:FA:DB:BE:3C:BA:73:28:36:6D:8E:9E:6F:6B:59:C1:93:B6:99:DA",
+    ),
 )
 TARGETS = {t.name: t for t in (PRODUCTION, UAT)}
 current = PRODUCTION
