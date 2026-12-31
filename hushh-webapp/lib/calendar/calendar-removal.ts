@@ -1,6 +1,6 @@
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import { ownsMeeting } from "./calendar-meeting-reply";
-import { eventInterval, isBusyMeeting, occurrenceKey, sharedOccurrenceKey } from "./calendar-schedule-model";
+import { clockLabel, eventInterval, isBusyMeeting, occurrenceKey, rangeLabel, sharedOccurrenceKey } from "./calendar-schedule-model";
 
 /** One change in Google: this copy of a meeting, on this account. The confirmation lists these and nothing else runs. */
 export type Removal = { event: CalendarEventSummary; accountEmail: string; action: "cancel" | "decline" };
@@ -42,6 +42,42 @@ export function removalMark(removals: readonly Removal[]): string {
 
 export const nameOf = (event: CalendarEventSummary) => event.title?.trim() || "Untitled meeting";
 
+/** "first planned for Thu 31 Dec, 10:00 am": the one thing that differs when two dates of a series sit on one slot. */
+function firstPlanned(event: CalendarEventSummary, zone: string): string {
+  const { dateTime, date } = event.original_start_time ?? {};
+  const instant = Date.parse(dateTime ?? (date ? `${date}T12:00:00Z` : ""));
+  if (!Number.isFinite(instant)) return "";
+  const day = new Intl.DateTimeFormat("en-GB", { timeZone: dateTime ? zone : "UTC", weekday: "short", day: "numeric", month: "short" }).format(instant);
+  return `first planned for ${day}${dateTime ? `, ${clockLabel(instant, zone)}` : ""}`;
+}
+
+/**
+ * What tells this meeting from the others here with the same name: its time, the date it was first planned for,
+ * then its host. Only what is needed is said, and nothing at all when the name is enough.
+ */
+export function tellApart(event: CalendarEventSummary, others: readonly CalendarEventSummary[], zone: string): string[] {
+  const own = sharedOccurrenceKey(event), name = nameOf(event).toLowerCase();
+  let same = others.filter(other => nameOf(other).toLowerCase() === name && sharedOccurrenceKey(other) !== own);
+  const host = (item: CalendarEventSummary) => item.organizer?.displayName?.trim() || item.organizer?.email || "";
+  const facts = [
+    (item: CalendarEventSummary) => { const time = eventInterval(item); return time ? rangeLabel(time.start, time.end, zone) : ""; },
+    (item: CalendarEventSummary) => firstPlanned(item, zone),
+    (item: CalendarEventSummary) => host(item) && `hosted by ${host(item)}`,
+  ];
+  return facts.flatMap(fact => {
+    const mine = fact(event), left = same.filter(other => fact(other) === mine);
+    const said = mine && left.length < same.length ? [mine] : [];
+    same = left;
+    return said;
+  });
+}
+
+/** The name, with what tells it from another of the same name here: "Weekly sync (first planned for Wed 7 Oct, 4:00 pm)". */
+export function fullNameOf(event: CalendarEventSummary, others: readonly CalendarEventSummary[], zone: string): string {
+  const apart = tellApart(event, others, zone);
+  return `${nameOf(event)}${apart.length ? ` (${apart.join(", ")})` : ""}`;
+}
+
 /** The same meeting's changes together, in the order they were asked. */
 export function byMeeting(removals: readonly Removal[]): Removal[][] {
   const groups = new Map<string, Removal[]>();
@@ -53,12 +89,12 @@ export function byMeeting(removals: readonly Removal[]): Removal[][] {
 }
 
 /** "Client call declined", with its accounts once only some of them have been answered. */
-export function removedLines(done: readonly Removal[], asked: readonly Removal[]): string[] {
+export function removedLines(done: readonly Removal[], asked: readonly Removal[], name: (event: CalendarEventSummary) => string = nameOf): string[] {
   return byMeeting(asked).flatMap(group => {
     const mine = group.filter(removal => done.includes(removal));
     if (!mine.length) return [];
     const { event, action } = mine[0]!;
     const accounts = mine.length < group.length ? ` on ${mine.map(removal => removal.accountEmail).join(" and ")}` : "";
-    return [`${nameOf(event)} ${action === "cancel" ? "cancelled" : "declined"}${accounts}${event.recurring_event_id ? " for this date only" : ""}`];
+    return [`${name(event)} ${action === "cancel" ? "cancelled" : "declined"}${accounts}${event.recurring_event_id ? " for this date only" : ""}`];
   });
 }
