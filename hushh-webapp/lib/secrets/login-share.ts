@@ -330,6 +330,32 @@ export function websiteOriginFrom(value: string): string | null {
   }
 }
 
+/**
+ * A website as the save card should first show it: "instagram" becomes
+ * "instagram.com", so the field holds a real address. The owner still sees and
+ * can change it before saving; a full address is kept as given.
+ */
+export function suggestedWebsite(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed || websiteOriginFrom(trimmed)) return trimmed;
+  return /^[a-z\d][a-z\d-]{0,62}$/i.test(trimmed) ? `${trimmed.toLowerCase()}.com` : trimmed;
+}
+
+/** Why a login can't be saved yet, and what to do, in a few words; null when it can. */
+export function loginSaveBlocker(input: { website: string; username: string; password: string }): string | null {
+  const website = input.website.trim();
+  if (!website) return "Add the website, like netflix.com.";
+  if (!websiteOriginFrom(website)) {
+    if (/^http:\/\//i.test(website)) return "Use the secure https:// address.";
+    const example = suggestedWebsite(website);
+    return `Use the full website, like ${websiteOriginFrom(example) ? example : "netflix.com"}.`;
+  }
+  if (!input.password) return "Add the password.";
+  if (input.password.length > 8192) return "This password is too long.";
+  if (input.username.length > 1024) return "This username is too long.";
+  return null;
+}
+
 /** "https://www.netflix.com" → "netflix.com". */
 export function websiteName(origin: string): string {
   try {
