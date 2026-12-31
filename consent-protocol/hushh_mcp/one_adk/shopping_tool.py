@@ -9,8 +9,7 @@ from google.genai import types
 
 from hushh_mcp.one_adk.morphy_a2ui import _compose_card_surface, format_human_a2ui_datetime
 from hushh_mcp.one_adk.pod_chat_tools import _require_session_access
-from hushh_mcp.runtime_settings import pod_mode
-from hushh_mcp.services.shopping.availability import shopping_comparison_enabled
+from hushh_mcp.services.shopping.availability import owner_shopping_available
 from hushh_mcp.services.shopping.search import catalog_options, search_offers
 
 
@@ -22,7 +21,7 @@ async def search_product_offers(
     reward_basis_points: int | None = None,
 ) -> dict[str, Any]:
     """Check public variants; apply USD budget and optional known reward rate locally (100 bps = 1%)."""
-    if not pod_mode() or not shopping_comparison_enabled():
+    if not owner_shopping_available():
         return {"status": "unavailable"}
     access, error = await _require_session_access(tool_context)
     if access is None:

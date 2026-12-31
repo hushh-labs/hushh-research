@@ -21,6 +21,7 @@ from hushh_mcp.one_adk.morphy_a2ui_toolset import (
 )
 from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
 from hushh_mcp.one_adk.pod_chat_tools import PodChatSessionAccess, pod_chat_session_scope
+from hushh_mcp.services.shopping import availability
 
 
 def _context(user="owner", surface="typed_chat"):
@@ -60,8 +61,8 @@ def _result_event(name, value):
 async def test_ineligible_context_never_contacts_a_retailer(
     monkeypatch, pod, enabled, surface, principal
 ):
-    monkeypatch.setattr(shopping_tool, "pod_mode", lambda: pod)
-    monkeypatch.setattr(shopping_tool, "shopping_comparison_enabled", lambda: enabled)
+    monkeypatch.setattr(availability, "personal_sandbox_workspace_runtime", lambda: pod)
+    monkeypatch.setattr(availability, "shopping_comparison_enabled", lambda: enabled)
     read = AsyncMock()
     monkeypatch.setattr(shopping_tool, "search_offers", read)
     access = PodChatSessionAccess("owner", None, AsyncMock())
@@ -75,8 +76,8 @@ async def test_ineligible_context_never_contacts_a_retailer(
 
 @pytest.mark.parametrize("when", ["before", "during"])
 async def test_expired_pod_session_withholds_prices(monkeypatch, when):
-    monkeypatch.setattr(shopping_tool, "pod_mode", lambda: True)
-    monkeypatch.setattr(shopping_tool, "shopping_comparison_enabled", lambda: True)
+    monkeypatch.setattr(availability, "personal_sandbox_workspace_runtime", lambda: True)
+    monkeypatch.setattr(availability, "shopping_comparison_enabled", lambda: True)
     read = AsyncMock(return_value={"status": "no_match"})
     monkeypatch.setattr(shopping_tool, "search_offers", read)
     checks = [PermissionError()] if when == "before" else [None, PermissionError()]
@@ -87,8 +88,8 @@ async def test_expired_pod_session_withholds_prices(monkeypatch, when):
 
 
 async def test_rebound_session_never_discloses_previous_read(monkeypatch):
-    monkeypatch.setattr(shopping_tool, "pod_mode", lambda: True)
-    monkeypatch.setattr(shopping_tool, "shopping_comparison_enabled", lambda: True)
+    monkeypatch.setattr(availability, "personal_sandbox_workspace_runtime", lambda: True)
+    monkeypatch.setattr(availability, "shopping_comparison_enabled", lambda: True)
     checks = [
         (PodChatSessionAccess(owner, None, AsyncMock()), None) for owner in ["owner", "other"]
     ]
@@ -100,8 +101,8 @@ async def test_rebound_session_never_discloses_previous_read(monkeypatch):
 
 @pytest.mark.parametrize("bps", [None, 200])
 async def test_price_card_uses_native_stream_and_encrypted_history(monkeypatch, bps):
-    monkeypatch.setattr(shopping_tool, "pod_mode", lambda: True)
-    monkeypatch.setattr(shopping_tool, "shopping_comparison_enabled", lambda: True)
+    monkeypatch.setattr(availability, "personal_sandbox_workspace_runtime", lambda: True)
+    monkeypatch.setattr(availability, "shopping_comparison_enabled", lambda: True)
     read = AsyncMock(
         return_value={
             "status": "found",
@@ -157,10 +158,18 @@ async def test_price_card_uses_native_stream_and_encrypted_history(monkeypatch, 
 
 
 @pytest.mark.parametrize(
-    ("on_pod", "typed", "offered"), [(True, True, True), (True, False, False), (False, True, False)]
+    ("on_pod", "workspace", "typed", "offered"),
+    [
+        (True, True, True, True),
+        (True, True, False, False),
+        (True, False, True, False),
+        (False, False, True, False),
+    ],
 )
-def test_catalog_tool_is_disclosed_only_by_private_chat_skill(monkeypatch, on_pod, typed, offered):
-    from hushh_mcp.services.shopping import availability
+def test_catalog_tool_is_disclosed_only_by_private_chat_skill(
+    monkeypatch, on_pod, workspace, typed, offered
+):
+    monkeypatch.setattr(availability, "personal_sandbox_workspace_runtime", lambda: workspace)
 
     monkeypatch.setattr(agent_tree, "pod_mode", lambda: on_pod)
     monkeypatch.setattr(availability, "shopping_comparison_enabled", lambda: True)

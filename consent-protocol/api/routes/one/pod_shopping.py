@@ -1,15 +1,19 @@
 """Product lookup runs on the owner's private agent, using its locally verified app session."""
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from api.routes.one.pod_actions import _bounded_body
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
-from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id, private_pod_runtime
+from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
-from hushh_mcp.services.shopping.availability import shopping_comparison_enabled
+from hushh_mcp.services.shopping.availability import owner_shopping_available
 from hushh_mcp.services.shopping.search import catalog_options, search_offers
 
 router = APIRouter(prefix="/api/one/pod/shopping", tags=["Pod shopping"])
+
+
+MAX_SEARCH_BODY_BYTES = 2048
 
 
 async def shopping_owner(
@@ -17,7 +21,7 @@ async def shopping_owner(
     authorization: str | None = Header(default=None),
     x_consent_token: str | None = Header(default=None),
 ) -> str:
-    if not shopping_comparison_enabled() or not private_pod_runtime():
+    if not owner_shopping_available():
         raise HTTPException(404, detail="Shopping unavailable")
     door = await owner_local_door(x_consent_token, authorization, scope=SCOPE_POD_ACT, held=True)
     if not door.get("consent_token"):
@@ -42,10 +46,23 @@ async def shopping_catalogs() -> dict:
     return {"catalogs": catalog_options()}
 
 
-@router.post("/search")
-async def product_search(request: ProductSearch, owner: str = Depends(shopping_owner)) -> dict:
+@router.post(
+    "/search",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": ProductSearch.model_json_schema()}},
+        }
+    },
+)
+async def product_search(request: Request, owner: str = Depends(shopping_owner)) -> dict:
+    raw = await _bounded_body(request, MAX_SEARCH_BODY_BYTES, "SHOPPING_SEARCH_TOO_LARGE")
+    try:
+        query = ProductSearch.model_validate_json(raw)
+    except ValidationError:
+        raise HTTPException(422, detail="Enter product terms and a supported catalog") from None
     result: dict = await search_offers(
-        request.product, request.catalog, request.budget_cents, owner_id=owner
+        query.product, query.catalog, query.budget_cents, owner_id=owner
     )
     if result["status"] == "invalid_request":
         raise HTTPException(422, detail="Enter product terms and a supported catalog")

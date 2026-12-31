@@ -10,6 +10,7 @@ import httpx
 
 from .quote_cache import quote_cache
 
+MAX_RETAILER_BYTES = 1_000_000
 MAX_PRODUCT_PAGES = 3
 MAX_SUGGESTIONS = 12
 MAX_VARIANTS = 256
@@ -26,11 +27,13 @@ STORES = {
 
 async def _json(client: httpx.AsyncClient, url: str) -> dict:
     target = httpx.URL(url).copy_merge_params({"currency": "USD"})
-    async with client.stream("GET", target) as response:
+    async with client.stream("GET", target, headers={"Accept-Encoding": "identity"}) as response:
         response.raise_for_status()
+        if response.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+            raise ValueError("Retailer response must use identity encoding")
         body = bytearray()
-        async for chunk in response.aiter_bytes(chunk_size=16384):
-            if len(body) + len(chunk) > 1_000_000:
+        async for chunk in response.aiter_raw():
+            if len(body) + len(chunk) > MAX_RETAILER_BYTES:
                 raise ValueError("Retailer document exceeds lookup budget")
             body.extend(chunk)
     result = json.loads(body)

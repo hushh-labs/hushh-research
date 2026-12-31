@@ -77,7 +77,7 @@ export function ProductSearch({ ownerId }: { ownerId: string }) {
         <SurfaceCardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">Choose a retailer and a budget. Your Private Pod checks available variants.</p>
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => { setRate(reading?.rewardRate ?? ""); setOpen(true); }} disabled={busy}>Search products</Button>
+            <Button onClick={() => { setRate(live?.rewardRate ?? ""); setOpen(true); }} disabled={busy}>Search products</Button>
             <Button asChild variant="muted"><Link href={ROUTES.AGENT}>Ask Agent One</Link></Button>
           </div>
         </SurfaceCardContent>
@@ -110,14 +110,16 @@ export function ProductSearch({ ownerId }: { ownerId: string }) {
           <ul className="divide-y divide-border">{result.offers.slice(0, page.count).map(offer => {
             const reward = Math.round(offer.cents * basisPoints / 10000);
             return <li key={offer.url} className="space-y-1 py-3">
-              <a href={offer.url} target="_blank" rel="noreferrer" className="font-medium underline">{offer.product}</a>
+              {live ? <a href={offer.url} target="_blank" rel="noreferrer" className="font-medium underline">{offer.product}</a> :
+                <span className="font-medium">{offer.product}</span>}
               <p className="text-sm">{offer.variant} · {money(offer.cents)}</p>
               {basisPoints > 0 && <p className="text-sm text-muted-foreground">Estimated reward {money(reward)} · {money(offer.cents - reward)} after rewards</p>}
             </li>;
           })}</ul>
           <LongListEnd shown={page.count} hasMore={page.hasMore} onMore={page.showMore} />
           {result.offers.length > 0 && <p className="text-xs text-muted-foreground">Before tax and shipping. Confirm the current price with the retailer.</p>}
-          <Button variant="muted" disabled={busy} onClick={() => void read(reading.query, reading.rewardRate || "")}>Check again</Button>
+          {live ? <Button variant="muted" disabled={busy} onClick={() => void read(live.query, live.rewardRate)}>Check again</Button> :
+            <p className="text-sm text-muted-foreground">Saved price check. Search again for current retailer links.</p>}
         </SurfaceCardContent>
       </SurfaceCard>}
     </section>

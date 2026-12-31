@@ -1,10 +1,15 @@
 import asyncio
+import json
 
 import httpx
 import pytest
 
 from hushh_mcp.services.shopping import search
 from hushh_mcp.services.shopping.quote_cache import QuoteCache
+
+
+def retailer_json(data):
+    return httpx.Response(200, stream=httpx.ByteStream(json.dumps(data).encode()))
 
 
 @pytest.fixture
@@ -14,15 +19,15 @@ def requests(monkeypatch):
 
     def handler(req):
         calls.append(req)
+        assert req.headers["accept-encoding"] == "identity"
         assert req.url.host == "fellowproducts.com"
         if req.url.path == "/cart.js":
-            return httpx.Response(200, json={"currency": "USD"})
+            return retailer_json({"currency": "USD"})
         if req.url.path == "/search/suggest.json":
             assert req.url.params["q"] == "kettle"
             assert "budget" not in str(req.url)
-            return httpx.Response(
-                200,
-                json={
+            return retailer_json(
+                {
                     "resources": {
                         "results": {
                             "products": [
@@ -36,9 +41,8 @@ def requests(monkeypatch):
             )
         if req.url.path == "/products/bad.js":
             return httpx.Response(503)
-        return httpx.Response(
-            200,
-            json={
+        return retailer_json(
+            {
                 "handle": "kettle",
                 "title": "Electric kettle",
                 "variants": [
@@ -161,9 +165,32 @@ async def test_quote_expiry_does_not_extend_on_hit(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_large_retailer_document_is_rejected():
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=b"x" * 1_000_001))
-    ) as client:
-        with pytest.raises(ValueError, match="exceeds lookup budget"):
+async def test_encoded_retailer_document_is_rejected_before_read():
+    class UnreadBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            pytest.fail("Encoded response body was read")
+            yield b""
+
+    response = httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=UnreadBody())
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: response)) as client:
+        with pytest.raises(ValueError, match="identity encoding"):
             await search._json(client, "https://fellowproducts.com/cart.js")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra", [b"", b" "])
+async def test_raw_retailer_document_budget_across_chunks(monkeypatch, extra):
+    monkeypatch.setattr(search, "MAX_RETAILER_BYTES", 9)
+
+    class Chunks(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"a":'
+            yield b"123}" + extra
+
+    response = httpx.Response(200, stream=Chunks())
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: response)) as client:
+        if extra:
+            with pytest.raises(ValueError, match="exceeds lookup budget"):
+                await search._json(client, "https://fellowproducts.com/cart.js")
+        else:
+            assert await search._json(client, "https://fellowproducts.com/cart.js") == {"a": 123}

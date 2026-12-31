@@ -15,9 +15,9 @@ The [public shopping walkthrough](https://agent-one-shopping-nirmeet-review.tast
 
 | Surface | Responsibility |
 | --- | --- |
-| Private Pod and shopping skill | An authenticated owner search executes on their Pod. The chosen retailer receives product search words. The budget is applied to the results. Chat uses the existing presenter and Morphy One A2UI catalog. |
-| Retailer lookup | Bound request count, response size, time and result count. Reusing a fresh retailer response must preserve its observation time. An outage, invalid price, unsupported catalog or missing variant must never become a winning offer. |
-| Owner workspace | Use client-side navigation, shared Morphy controls and paged lists. Refreshing can retain the last successful result with its timestamp. Locking the vault or changing owners must clear access to that copy. |
+| Private Pod and shopping skill | Private Sandbox and BYOC admit the owner before reading a bounded search body. The chosen retailer receives product search words. The budget is applied to the results. Chat uses the existing presenter and Morphy One A2UI catalog. |
+| Retailer lookup | Request identity encoding, reject compressed responses, and count raw bytes before parsing. Each lookup also limits request count, duration and result count. Reusing a fresh retailer response must preserve its observation time. An outage, invalid price, unsupported catalog or missing variant must never become a winning offer. |
+| Owner workspace | Use client-side navigation, shared Morphy controls and paged lists. A restored price stays visible with its timestamp. Merchant links and repeat searches require a current result; the owner can start a fresh search from the form. Locking the vault or changing owners must clear access to that copy. |
 | Consent and commerce | The control plane authorizes and records access. Reads are filtered by owner and shopping scope before pagination. A database read deadline lets the owner retry a slow history lookup while the last successful copy stays visible. The product keeps a proposed price, card reward estimate, and settled payment distinct. |
 
 ## What to measure
@@ -29,15 +29,15 @@ For the owner, measure time to a source-backed choice, agreement with the retail
 - **Custody:** run the shopping tool with an authenticated Pod owner. Repeat without the owner session, with the feature disabled, and on the Shared Hub. Only an admitted Pod lookup should reach a retailer.
 - **Chat:** confirm a checked result uses the built-in A2UI path. Reopen chat history and confirm it does not issue another retailer request. Open buyer controls from their owner workspace.
 - **Navigation and display:** use both narrow and wide viewports. Test keyboard entry, tabs, swipe, back navigation, slow refresh and failed refresh. The focused field and submit action should remain usable; the vault should remain unlocked across internal navigation.
-- **Bounds:** repeat a search within the cache window, try an oversized response, and page past the first group of subscriptions and access events. Verify results and cursors stay within the requested owner and scope.
-- **Consent:** test two owners, an unrelated data scope, a repeated stop, and a read after revocation. Opening a retailer link, saving an interest, and drafting commercial terms must never issue a grant or report income.
+- **Bounds:** repeat a search within the cache window, try an oversized response, and page past the first group of subscriptions and access events. Page across windows containing no matching records. Check for missing or duplicate results and confirm that refresh preserves the loaded depth.
+- **Consent:** test two owners, an unrelated data scope, a repeated stop, and a read after revocation. Lock the vault or switch owners during transport setup and confirm that the pending read or Stop is never sent. Opening a retailer link, saving an interest, and drafting commercial terms must never issue a grant or report income.
 
 ### Run the focused tests
 
 With the repository development dependencies installed, run the following from the repository root.
 
 ```sh
-(cd consent-protocol && .venv/bin/python -m pytest -q tests/test_shopping_api.py tests/test_shopping_search.py tests/test_shopping_chat_tool.py tests/test_information_subscriptions.py)
+(cd consent-protocol && .venv/bin/python -m pytest -q tests/test_pod_shopping_admission.py tests/test_shopping_api.py tests/test_shopping_search.py tests/test_shopping_chat_tool.py tests/test_information_subscriptions.py)
 (cd hushh-webapp && ./node_modules/.bin/vitest run components/shopping/__tests__ __tests__/services/pod-app-access.test.ts)
 ./bin/hushh docs verify
 ```

@@ -33,7 +33,7 @@ def _read_error(exc: SubscriptionError) -> HTTPException:
 @router.get("/subscriptions")
 async def shopping_subscriptions(
     response: Response,
-    cursor: UUID | None = None,
+    cursor: str | None = Query(default=None, min_length=1, max_length=96),
     limit: int = Query(default=20, ge=1, le=40),
     owner: dict = Depends(require_vault_owner_token),
     service: InformationSubscriptionService = Depends(subscription_service),

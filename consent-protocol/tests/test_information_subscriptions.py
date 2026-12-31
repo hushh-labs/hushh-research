@@ -117,16 +117,26 @@ class FakeStore:
         )
 
     async def shopping_page(self, owner, cursor, limit):
-        return sorted(
+        rows = sorted(
             (
                 sub
                 for sub in self.rows.values()
                 if sub.owner_user_id == owner
-                and sub.grant.scope.startswith("attr.shopping.preferences.")
-                and (cursor is None or sub.subscription_id > str(cursor))
+                and (
+                    cursor is None
+                    or (sub.created_at, sub.subscription_id) < (cursor[0], str(cursor[1]))
+                )
             ),
-            key=lambda sub: sub.subscription_id,
-        )[:limit]
+            key=lambda sub: (sub.created_at, sub.subscription_id),
+            reverse=True,
+        )
+        page = rows[:limit]
+        token = (
+            f"{page[-1].created_at.isoformat()}|{page[-1].subscription_id}"
+            if len(rows) > limit
+            else None
+        )
+        return [s for s in page if s.grant.scope.startswith("attr.shopping.preferences.")], token
 
     async def flow_page(self, owner, ids, cursor, per_subscription):
         result = []
@@ -140,7 +150,7 @@ class FakeStore:
                 and (cursor is None or event["id"] < cursor)
             ]
             result.extend(events[:per_subscription])
-        return result
+        return result, None
 
     async def list_due_for_expiry(self, now: datetime, limit: int):
         due = [
@@ -814,6 +824,8 @@ async def test_shopping_subscription_workflow(store, clock, monkeypatch):
     next_flows = client.get(flow_path, params={"cursor": row["next_flow_cursor"]}).json()
     assert len(next_flows["flows"]) == 2 and next_flows["next_cursor"] is None
     assert next_flows["flows"][0]["event_id"] < row["next_flow_cursor"]
+    for invalid_cursor in ("bad", "9999-12-31T23:59:59-04:00|" + str(shopping_sub.subscription_id)):
+        assert client.get(url, params={"cursor": invalid_cursor}).status_code == 422
     assert client.get(url, params={"limit": 41}).status_code == 422
     assert client.get(f"{url}/{unrelated.subscription_id}/flows").status_code == 404
     assert "consent_token" not in response.text and "earnings" not in row

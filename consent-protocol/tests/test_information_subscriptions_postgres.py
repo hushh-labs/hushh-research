@@ -247,7 +247,7 @@ async def test_shopping_transparency_pages_bound_owner_scope_and_event_history(
         ids = (
             conn.exec_driver_sql(
                 "SELECT subscription_id FROM information_subscriptions WHERE owner_user_id='shopper' "
-                "AND scope = 'attr.shopping.preferences.product' ORDER BY subscription_id"
+                "AND scope = 'attr.shopping.preferences.product' ORDER BY created_at DESC, subscription_id DESC"
             )
             .scalars()
             .all()
@@ -300,20 +300,54 @@ async def test_shopping_transparency_pages_bound_owner_scope_and_event_history(
             assert await pool.fetchval("SHOW statement_timeout") == initial
         monkeypatch.undo()
 
-        first = await service.shopping_report_page("shopper", None, 2)
-        assert [r["subscription"]["subscription_id"] for r in first["report"]] == list(
-            map(str, ids[:2])
+        # An empty physical subscription page still advances to older owner records.
+        with subscription_db.begin() as writer:
+            writer.exec_driver_sql(
+                "UPDATE information_subscriptions SET created_at = created_at + interval '1 day' WHERE subscriber_id='other-scope'"
+            )
+        first = await service.shopping_report_page("shopper", None, 1)
+        assert first["report"] == [] and first["next_cursor"]
+        collected = []
+        page = first
+        cursors = set()
+        while page["next_cursor"]:
+            assert page["next_cursor"] not in cursors
+            cursors.add(page["next_cursor"])
+            page = await service.shopping_report_page("shopper", page["next_cursor"], 1)
+            collected.extend(page["report"])
+        assert [item["subscription"]["subscription_id"] for item in collected] == list(
+            map(str, ids)
         )
-        assert first["next_cursor"] == str(ids[1])
-        tail = await service.shopping_report_page("shopper", ids[1], 2)
-        assert [r["subscription"]["subscription_id"] for r in tail["report"]] == [str(ids[2])]
-        assert tail["next_cursor"] is None
-        row = first["report"][0]
+        row = collected[0]
         assert [event["event_id"] for event in row["flows"]] == [7, 6, 5]
         assert row["next_flow_cursor"] == 5
         history = await service.shopping_flow_page("shopper", ids[0], 5, 2)
         assert [event["event_id"] for event in history["flows"]] == [4, 3]
         assert history["next_cursor"] == 3
-        assert first["report"][1]["flows"] == []
+        assert collected[1]["flows"] == []
+        with pytest.raises(SubscriptionError) as forged:
+            await service.shopping_flow_page("shopper", ids[0], 8, 1)
+        assert forged.value.code == "INVALID_CURSOR"
+        # Append equal-time, non-flow owner records. They occupy a whole physical page.
+        # Backdate one eligible receipt so ID magnitude alone cannot determine chronology.
+        with subscription_db.begin() as writer:
+            writer.exec_driver_sql(
+                "INSERT INTO consent_audit(token_id,user_id,action,agent_id,scope,issued_at) SELECT 'test','shopper','OTHER','merchant','public',3000000 FROM generate_series(1,2)"
+            )
+            writer.exec_driver_sql("UPDATE consent_audit SET issued_at=0 WHERE id=7")
+        monkeypatch.setattr(subscriptions, "_SHOPPING_AUDIT_WINDOW", 2)
+        preview = await service.shopping_report_page("shopper", first["next_cursor"], 1)
+        record = preview["report"][0]
+        assert record["flows"] == [] and record["next_flow_cursor"] == 10
+        cursor = record["next_flow_cursor"]
+        found = []
+        seen = set()
+        while cursor is not None:
+            assert cursor not in seen
+            seen.add(cursor)
+            result = await service.shopping_flow_page("shopper", ids[0], cursor, 1)
+            found.extend(event["event_id"] for event in result["flows"])
+            cursor = result["next_cursor"]
+        assert found == [6, 5, 4, 3, 2, 1, 7]
     finally:
         await pool.close()

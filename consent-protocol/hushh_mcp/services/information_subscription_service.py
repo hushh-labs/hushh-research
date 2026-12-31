@@ -52,6 +52,23 @@ SUBSCRIPTION_EXPIRED = "SUBSCRIPTION_EXPIRED"
 SUBSCRIPTION_FLOW = "SUBSCRIPTION_FLOW"
 
 _SHOPPING_READ_TIMEOUT_MS = 1500
+_SHOPPING_AUDIT_WINDOW = 256
+
+
+def _subscription_cursor(value: str | None) -> tuple[datetime, uuid.UUID] | None:
+    if value is None:
+        return None
+    try:
+        clock, key = value.split("|")
+        stamp = datetime.fromisoformat(clock)
+        if stamp.tzinfo is None:
+            raise ValueError("timezone required")
+        return stamp.astimezone(timezone.utc), uuid.UUID(key)
+    except (ValueError, OverflowError) as exc:
+        raise SubscriptionError(
+            "INVALID_CURSOR", "Invalid shopping cursor.", status_code=422
+        ) from exc
+
 
 # Actions that decide whether a consent grant (one request id) is live.
 _GRANT_STATE_ACTIONS = ("CONSENT_GRANTED", "REVOKED", "CONSENT_DENIED", "CANCELLED")
@@ -93,12 +110,12 @@ class SubscriptionStore(Protocol):
     async def has_shopping_subscription(self, owner: str, subscription_id: uuid.UUID) -> bool: ...
 
     async def shopping_page(
-        self, owner: str, cursor: uuid.UUID | None, limit: int
-    ) -> list[InformationSubscription]: ...
+        self, owner: str, cursor: tuple[datetime, uuid.UUID] | None, limit: int
+    ) -> tuple[list[InformationSubscription], str | None]: ...
 
     async def flow_page(
         self, owner: str, ids: list[str], cursor: int | None, per_subscription: int
-    ) -> list[dict[str, Any]]: ...
+    ) -> tuple[list[dict[str, Any]], int | None]: ...
 
     async def list_due_for_expiry(
         self, now: datetime, limit: int
@@ -403,17 +420,20 @@ class InformationSubscriptionService:
         ]
 
     async def shopping_report_page(
-        self, owner_user_id: str, cursor: uuid.UUID | None, limit: int
+        self, owner_user_id: str, cursor: str | None, limit: int
     ) -> dict[str, Any]:
         owner = _owner(owner_user_id)
         limit = max(1, min(limit, 40))
-        rows = await self.store.shopping_page(owner, cursor, limit + 1)
-        page = rows[:limit]
+        page, next_cursor = await self.store.shopping_page(
+            owner, _subscription_cursor(cursor), limit
+        )
         # Three visible events per subscription. The fourth is a continuation marker.
         ids = [sub.subscription_id for sub in page]
         grouped: dict[str, list[dict[str, Any]]] = {key: [] for key in ids}
+        window_cursor = None
         if ids:
-            for event in await self.store.flow_page(owner, ids, None, 4):
+            events, window_cursor = await self.store.flow_page(owner, ids, None, 4)
+            for event in events:
                 grouped[event["subscription_id"]].append(_flow_view(event))
         now = self._clock()
         report = []
@@ -423,12 +443,12 @@ class InformationSubscriptionService:
                 {
                     "subscription": sub.as_of(now).owner_view(),
                     "flows": flows[:3],
-                    "next_flow_cursor": flows[2]["event_id"] if len(flows) > 3 else None,
+                    "next_flow_cursor": flows[2]["event_id"] if len(flows) > 3 else window_cursor,
                 }
             )
         return {
             "report": report,
-            "next_cursor": page[-1].subscription_id if len(rows) > limit else None,
+            "next_cursor": next_cursor,
         }
 
     async def shopping_flow_page(
@@ -440,10 +460,12 @@ class InformationSubscriptionService:
                 "SUBSCRIPTION_NOT_FOUND", "No such subscription.", status_code=404
             )
         limit = max(1, min(limit, 40))
-        rows = await self.store.flow_page(owner, [str(subscription_id)], cursor, limit + 1)
+        rows, window_cursor = await self.store.flow_page(
+            owner, [str(subscription_id)], cursor, limit + 1
+        )
         return {
             "flows": [_flow_view(row) for row in rows[:limit]],
-            "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None,
+            "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else window_cursor,
         }
 
     # ---- internals ----------------------------------------------------
@@ -841,50 +863,87 @@ class PostgresSubscriptionStore:
         return present
 
     async def shopping_page(
-        self, owner: str, cursor: uuid.UUID | None, limit: int
-    ) -> list[InformationSubscription]:
-        cursor_filter = " AND subscription_id > $3" if cursor is not None else ""
-        args: list[Any] = [owner, min(limit, 41)]
-        if cursor is not None:
-            args.append(cursor)
+        self, owner: str, cursor: tuple[datetime, uuid.UUID] | None, limit: int
+    ) -> tuple[list[InformationSubscription], str | None]:
+        # Use the release owner/created index. UUID breaks ties when a transaction
+        # creates multiple subscriptions at the same time. Filter scopes after the window.
+        after = " AND (created_at, subscription_id) < ($3, $4)" if cursor else ""
         async with self._shopping_read() as conn:
             rows = await conn.fetch(
-                _SELECT_SQL
-                + " WHERE owner_user_id = $1 AND scope LIKE 'attr.shopping.preferences.%'"
-                + cursor_filter
-                + " ORDER BY subscription_id LIMIT $2",
-                *args,
+                f"""
+                WITH candidates AS MATERIALIZED (
+                    SELECT created_at, subscription_id, scope FROM public.information_subscriptions
+                    WHERE owner_user_id = $1 {after}
+                    ORDER BY created_at DESC, subscription_id DESC LIMIT $2
+                )
+                SELECT c.created_at AS boundary_at, c.subscription_id AS boundary_id, s.*
+                FROM candidates c LEFT JOIN public.information_subscriptions s
+                  ON s.subscription_id = c.subscription_id AND c.scope LIKE 'attr.shopping.preferences.%'
+                ORDER BY c.created_at DESC, c.subscription_id DESC
+                """,
+                owner,
+                limit + 1,
+                *(cursor or ()),
             )
-        return [_from_row(row) for row in rows]
+        next_cursor = None
+        if len(rows) > limit:
+            last = rows[limit - 1]
+            next_cursor = f"{last['boundary_at'].isoformat()}|{last['boundary_id']}"
+        return [_from_row(r) for r in rows[:limit] if r["subscription_id"]], next_cursor
 
     async def flow_page(
         self, owner: str, ids: list[str], cursor: int | None, per_subscription: int
-    ) -> list[dict[str, Any]]:
-        # The release schema indexes (user_id, action). Read this owner's flow set once
-        # for the entire page, cap rows per subscription in SQL, and project only public fields.
+    ) -> tuple[list[dict[str, Any]], int | None]:
+        # Resolve a cursor only in the owner's ledger. Keep non-shopping activity
+        # inside the physical window so sparse pages can advance without leaking peers.
         async with self._shopping_read() as conn:
+            after = ""
+            cursor_args: tuple[int, ...] = ()
+            if cursor is not None:
+                stamp = await conn.fetchval(
+                    "SELECT issued_at FROM public.consent_audit WHERE id=$1::bigint AND user_id=$2",
+                    cursor,
+                    owner,
+                )
+                if stamp is None:
+                    raise SubscriptionError(
+                        "INVALID_CURSOR", "Invalid activity cursor.", status_code=422
+                    )
+                after = " AND (issued_at, id) < ($6::bigint, $7::bigint)"
+                cursor_args = (stamp, cursor)
             rows = await conn.fetch(
-                """
-                SELECT subscription_id, id, agent_id, scope, issued_at, piece_ref, consent_request_id
-                  FROM (
+                f"""
+                WITH candidates AS MATERIALIZED (
+                    SELECT id, action, agent_id, scope, issued_at, metadata
+                    FROM public.consent_audit WHERE user_id = $1 {after}
+                    ORDER BY issued_at DESC, id DESC LIMIT $4
+                ), scanned AS MATERIALIZED (
+                    SELECT * FROM candidates ORDER BY issued_at DESC, id DESC LIMIT $5
+                ), ranked AS (
                     SELECT metadata->>'subscription_id' AS subscription_id,
                            id, agent_id, scope, issued_at, metadata->>'piece_ref' AS piece_ref,
                            metadata->>'consent_request_id' AS consent_request_id,
                            row_number() OVER (PARTITION BY metadata->>'subscription_id'
-                                              ORDER BY id DESC) AS position
-                      FROM public.consent_audit
-                     WHERE user_id = $1 AND action = 'SUBSCRIPTION_FLOW'
-                       AND metadata->>'subscription_id' = ANY($2::text[])
-                       AND id <= COALESCE($3::bigint - 1, 9223372036854775807)
-                  ) AS events
-                 WHERE position <= $4 ORDER BY subscription_id, id DESC
+                                              ORDER BY issued_at DESC, id DESC) AS position
+                    FROM scanned WHERE action = 'SUBSCRIPTION_FLOW'
+                      AND metadata->>'subscription_id' = ANY($2::text[])
+                ), boundary AS (
+                    SELECT CASE WHEN count(*) > $5 THEN
+                        (SELECT id FROM scanned ORDER BY issued_at, id LIMIT 1) END AS frontier
+                    FROM candidates
+                )
+                SELECT boundary.frontier, ranked.* FROM boundary
+                LEFT JOIN ranked ON ranked.position <= $3
+                ORDER BY ranked.subscription_id, ranked.issued_at DESC, ranked.id DESC
                 """,
                 owner,
                 ids[:40],
-                cursor,
                 min(per_subscription, 41),
+                _SHOPPING_AUDIT_WINDOW + 1,
+                _SHOPPING_AUDIT_WINDOW,
+                *cursor_args,
             )
-        return [dict(row) for row in rows]
+        return [dict(row) for row in rows if row["id"] is not None], rows[0]["frontier"]
 
     async def list_due_for_expiry(self, now: datetime, limit: int) -> list[InformationSubscription]:
         pool = await self._pool()

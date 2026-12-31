@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routes.one import pod_shopping, shopping_comparison
+from hushh_mcp.services.shopping import availability
 
 
 def test_pod_endpoints_do_not_mount_on_hub():
@@ -20,9 +21,9 @@ def test_shared_process_and_disabled_placement_cannot_answer_pod_request(monkeyp
     pod = FastAPI()
     pod.include_router(pod_shopping.router)
     client = TestClient(pod)
-    monkeypatch.setattr(pod_shopping, "private_pod_runtime", lambda: False)
+    monkeypatch.setattr(availability, "personal_sandbox_workspace_runtime", lambda: False)
     assert client.get("/api/one/pod/shopping/catalogs").status_code == 404
-    monkeypatch.setattr(pod_shopping, "private_pod_runtime", lambda: True)
+    monkeypatch.setattr(availability, "personal_sandbox_workspace_runtime", lambda: True)
     monkeypatch.setenv("SHOPPING_COMPARISON_ENABLED", "0")
     assert client.get("/api/one/pod/shopping/catalogs").status_code == 404
 
