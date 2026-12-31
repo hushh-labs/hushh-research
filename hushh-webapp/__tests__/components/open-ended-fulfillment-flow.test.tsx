@@ -225,6 +225,7 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
       expect(bootstrapSpy).toHaveBeenCalledWith({
         userId: "chris_uid",
         vaultOwnerToken: "test-vault-owner-token",
+        vaultKey: "test-vault-key",
       });
       expect(createSpy).toHaveBeenCalledTimes(1);
     });

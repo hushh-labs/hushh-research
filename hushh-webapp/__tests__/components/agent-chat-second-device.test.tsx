@@ -105,3 +105,28 @@ it("shows a question from another device that repeats the one before", async () 
   pod.saved = [...pod.saved, row("m3", "user", "yes")];
   await waitFor(() => expect(screen.getAllByText("yes")).toHaveLength(2), { timeout: 5_000 });
 }, 20_000);
+
+it("shows a question once when the chat reloads at the same moment", async () => {
+  const { events, answer, pod } = openMainChat();
+  pod.saved = [row("m1", "user", "yes"), row("m2", "assistant", "first answer")];
+  await screen.findByText("first answer");
+  await events.push("snapshot", { active: [] });
+  await events.push("run_started", run);
+  await answer.push("start", { sessionId: "main" });
+  await answer.push("message", {
+    author: "one", partial: false, id: "a1", content: { parts: [{ text: "second answer" }] },
+  });
+  let reload!: (response: Response) => void;
+  const reloading = new Promise<Response>((resolve) => { reload = resolve; });
+  vi.mocked(ApiService.getAgentChatHistory).mockReturnValue(reloading);
+  await answer.push("done", {});
+  await events.push("run_finished", run);
+  // The next look for the question waits for the same response as the reload.
+  await act(() => new Promise((resolve) => window.setTimeout(resolve, 2_500)));
+  await act(async () => reload(Response.json({
+    conversation_id: "main",
+    messages: [...pod.saved, row("m3", "user", "yes"), row("m4", "assistant", "second answer")],
+  })));
+  await waitFor(() => expect(screen.getAllByText("yes").length).toBeGreaterThan(1));
+  expect(screen.getAllByText("yes")).toHaveLength(2);
+}, 20_000);

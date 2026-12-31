@@ -17890,9 +17890,12 @@ export function AgentChatWorkspace({
             force: true,
           }).catch(() => []);
           if (!isStillMirroring()) return;
-          const question = findRemoteQuestion(storedMessagesToAgentMessages(history), messagesRef.current);
-          if (question) {
+          const saved = storedMessagesToAgentMessages(history);
+          if (findRemoteQuestion(saved, messagesRef.current)) {
             setMessages((current) => {
+              // The chat may have reloaded since, and then it already has the question.
+              const question = findRemoteQuestion(saved, current);
+              if (!question) return current;
               const answerAt = current.findIndex((item) => item.id === mirrorMessageId);
               return current.toSpliced(answerAt < 0 ? current.length : answerAt, 0, question);
             });
