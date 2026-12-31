@@ -48,6 +48,11 @@ def _original(event: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(at["date"]).replace(tzinfo=UTC)
 
 
+def _belongs(event: dict[str, Any], identity: str, series: str) -> bool:
+    """Whether Google returned the date that was asked for, still part of the same series."""
+    return event.get("id") == identity and event.get("recurringEventId") == series
+
+
 def _day(event: dict[str, Any]) -> str:
     start = event.get("start") or {}
     return str(start.get("date") or start.get("dateTime") or "")
@@ -153,7 +158,8 @@ class SeriesReply:
 
     async def _write(self, event: dict[str, Any]) -> bool:
         """Set one date quietly. The organizer already heard about the date that was tapped."""
-        target = quote(event["id"], safe="")
+        identity, series = str(event["id"]), str(event["recurringEventId"])
+        target = quote(identity, safe="")
         for attempt in range(2):
             if not can_reply(self._mine(event), self.response):
                 return False
@@ -171,10 +177,11 @@ class SeriesReply:
                 if attempt or exc.status_code != 409:
                     return False
                 event = await self._call("GET", target)
-                if not event.get("etag"):
+                # A date the organizer took out of the series since is not this reply's to answer.
+                if not event.get("etag") or not _belongs(event, identity, series):
                     return False
                 continue
-            return self._mine(saved) == self.response
+            return _belongs(saved, identity, series) and self._mine(saved) == self.response
         return False
 
     async def _write_all(self, wanted: list[dict[str, Any]]) -> list[bool]:
@@ -266,14 +273,10 @@ class SeriesReply:
         nothing is written unless every earlier answer is the one being given now.
         """
         self.uid = str(master.get("iCalUID") or "")
-        dates = await self._separate(str(master["id"]))
-        finals = {
-            str(item["id"]): self._mine(item)
-            for item in dates or []
-            if item.get("id") and item.get("status") != "cancelled" and self._mine(item) in FINAL
-        }
+        answers = await self._answers(str(master["id"]))
+        finals = {date: answer for date, answer in (answers or {}).items() if answer in FINAL}
         # Every one of these is looked at again within one tap, so the same limit applies.
-        if dates is None or len(finals) > MAX_DATES:
+        if answers is None or len(finals) > MAX_DATES:
             raise GoogleConnectionError(
                 "Some dates couldn't be checked, so nothing was saved. Choose This event.",
                 status_code=409,
@@ -286,6 +289,40 @@ class SeriesReply:
                 reason_code=ANSWERED,
             )
         self.finals = set(finals)
+
+    async def _answers(self, series: str) -> dict[str, str] | None:
+        """The owner's answer on every date that differs from its series. None if one is not known.
+
+        A listing can leave out a date's guests. That answer may be a No, so the date is read on its
+        own, and a date that still does not show the owner's answer is never taken as open.
+        """
+        dates = await self._separate(series)
+        if dates is None:
+            return None
+        live = {str(d.get("id") or ""): d for d in dates if d.get("status") != "cancelled"}
+        hidden = [identity for identity, date in live.items() if not self._mine(date)]
+        if "" in live or len(hidden) > MAX_DATES:
+            return None
+        live.update(zip(hidden, await self._look(hidden, series), strict=True))
+        # Cancelled since it was listed: there is no answer left to keep.
+        answers = {
+            identity: self._mine(date) if date else None
+            for identity, date in live.items()
+            if not date or date.get("status") != "cancelled"
+        }
+        known = {identity: answer for identity, answer in answers.items() if answer}
+        return known if len(known) == len(answers) else None
+
+    async def _look(self, identities: list[str], series: str) -> list[dict[str, Any] | None]:
+        """These dates, each read on its own. None for one that is not in this series any more."""
+        gate = asyncio.Semaphore(_AT_ONCE)
+
+        async def look(identity: str) -> dict[str, Any] | None:
+            async with gate:
+                event = await self._call("GET", quote(identity, safe=""))
+            return event if _belongs(event, identity, series) else None
+
+        return list(await asyncio.gather(*(look(identity) for identity in identities)))
 
     async def settle(self, chosen: dict[str, Any]) -> bool:
         """After the series is answered, see the answer on the dates that differ from it.
@@ -306,27 +343,23 @@ class SeriesReply:
         except GoogleConnectionError:
             return False
         return (
-            seen.get("id") == chosen["id"]
-            and seen.get("recurringEventId") == chosen["recurringEventId"]
+            _belongs(seen, chosen["id"], chosen["recurringEventId"])
             and seen.get("status") != "cancelled"
             and self._mine(seen) == self.response
         )
 
     async def _settle_dates(self, chosen: dict[str, Any]) -> bool:
-        dates = await self._separate(str(chosen["recurringEventId"]))
+        series = str(chosen["recurringEventId"])
+        dates = await self._separate(series)
         if dates is None:
             return False
         held = {str(item.get("id")): item for item in dates}
         kept = {*self.finals, chosen["id"]}
         # Google may drop a date that no longer differs from its series. Look at it directly.
-        gate = asyncio.Semaphore(_AT_ONCE)
-
-        async def look(identity: str) -> dict[str, Any]:
-            async with gate:
-                return await self._call("GET", quote(identity, safe=""))
-
-        for event in await asyncio.gather(*(look(one) for one in kept if one not in held)):
-            held[str(event.get("id"))] = event
+        missing = [identity for identity in kept if identity not in held]
+        for identity, event in zip(missing, await self._look(missing, series), strict=True):
+            # One that left the series is not written, and the reply is not called settled.
+            held[identity] = event or {"status": "cancelled"}
         now = datetime.now(UTC)
         open_dates = [
             event

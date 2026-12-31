@@ -35,6 +35,10 @@ class _Google:
         self.broken: set[str] = set()
         self.overwrites = False
         self.pages = 1
+        self.hidden: set[str] = set()  # Dates listed without their guests.
+        self.sealed: set[str] = set()  # Dates that never show their guests.
+        self.detached: set[str] = set()  # Dates that read as part of another series.
+        self.leaves: set[str] = set()  # Dates taken out of the series once it is answered.
         self.stays: set[str] = set()  # Dates a reply to the series does not reach.
         self.becomes: dict[str, str] = {}  # What a date turns into once the series is answered.
 
@@ -65,6 +69,13 @@ class _Google:
             ),
         }
 
+    @staticmethod
+    def _without_guests(event):
+        return {**event, "attendees": [], "attendeesOmitted": True}
+
+    def _left(self):
+        return self.leaves if self.series_answer != "needsAction" else set()
+
     async def __call__(self, **call):
         parts = call["path"].split("/")
         if parts[-1] == "instances":
@@ -85,7 +96,13 @@ class _Google:
             page = int(call["params"].get("pageToken", 0)) + 1
             apart = [d for d, held in self.answers.items() if held != self.series_answer]
             return {
-                "items": [self.event(identity) for identity in ("weekly", *apart)],
+                "items": [
+                    self._without_guests(self.event(identity))
+                    if identity in self.hidden | self.sealed
+                    else self.event(identity)
+                    for identity in ("weekly", *apart)
+                    if identity not in self._left()
+                ],
                 **({"nextPageToken": str(page)} if page < self.pages else {}),
             }
         identity = parts[-1]
@@ -112,6 +129,10 @@ class _Google:
             else:
                 self.answers[identity] = answer
         event = copy.deepcopy(self.event(identity))
+        if identity in self.sealed:
+            event = self._without_guests(event)
+        if identity in self._left() | self.detached:
+            event["recurringEventId"] = "another"
         turned = self.becomes.get(identity) if self.series_answer != "needsAction" else None
         if turned == "cancelled":
             event["status"] = "cancelled"
@@ -223,6 +244,45 @@ async def test_all_events_writes_nothing_over_an_earlier_yes_or_no(monkeypatch, 
     said = await _refused(door(monkeypatch, google, "d000", "declined", "series"))
     assert "already answered some dates" in said and "This and following" in said
     assert google.writes == [] and google.answers == before
+
+
+@both_doors
+@pytest.mark.parametrize("shown", ["on its own", "never"])
+async def test_all_events_writes_nothing_over_a_no_whose_guests_were_left_out(
+    monkeypatch, door, shown
+):
+    google = _Google(["needsAction", "accepted"])
+    google.overwrites = True
+    setattr(google, "hidden" if shown == "on its own" else "sealed", {"d001"})
+    said = await _refused(door(monkeypatch, google, "d000", "declined", "series"))
+    assert ("already answered" if shown == "on its own" else "couldn't be checked") in said
+    assert google.writes == [] and google.answers["d001"] == "accepted"
+
+
+async def test_all_events_reads_a_hidden_open_date_and_goes_on(monkeypatch):
+    google = _Google(["needsAction", "tentative"])
+    google.hidden = {"d001"}
+    result = await _private(monkeypatch, google, "d000", "accepted", "series")
+    assert result["series"] == {"scope": "series", "settled": True}
+
+
+@pytest.mark.parametrize("left", ["d000", "d001"], ids=["chosen date", "earlier answer"])
+async def test_a_date_taken_out_of_the_series_is_never_repaired(monkeypatch, left):
+    google = _Google(["needsAction", "accepted"])
+    google.leaves = google.stays = {left}
+    result = await _private(monkeypatch, google, "d000", "accepted", "series")
+    assert google.writes == [("weekly", "accepted", "all")]
+    assert result["calendar"] == ("unknown" if left == "d000" else "accepted")
+    assert result["series"] == {"scope": "series", "settled": False}
+
+
+async def test_a_retry_never_writes_to_a_date_that_left_the_series(monkeypatch):
+    google = _Google(["needsAction", "needsAction"])
+    # The first try meets a newer version, and the fresh read shows another series.
+    google.moved, google.detached = {"d001"}, {"d001"}
+    result = await _private(monkeypatch, google, "d000", "accepted", "following")
+    assert [write[0] for write in google.writes] == ["d000"]
+    assert (result["series"]["saved"], result["series"]["failed"]) == (1, 1)
 
 
 @both_doors

@@ -5,10 +5,10 @@ const mocks = vi.hoisted(() => ({
   privateOwner: false,
   reviewRsvp: vi.fn(), confirmRsvp: vi.fn(), executeProposal: vi.fn(), reviewBoardBooking: vi.fn(),
   prepare: vi.fn(), send: vi.fn(), sendStatus: vi.fn(), podRequest: vi.fn(), mailAccounts: vi.fn(), mailbox: vi.fn(),
-  unlocked: true,
+  unlocked: true, userId: "owner" as string | null,
 }));
 
-vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner" }) }));
+vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: mocks.userId }) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ isVaultUnlocked: mocks.unlocked }) }));
 
 vi.mock("@/lib/one/connector-custody", () => ({ ownerUsesPrivateConnectorCustody: async () => mocks.privateOwner }));
@@ -30,6 +30,7 @@ import { EmailDeliveryError } from "@/lib/services/email-delivery-service";
 import { CalendarMeetingReply } from "@/components/calendar/calendar-meeting-reply";
 import { CalendarOverlapCard, overlapClusters } from "@/components/calendar/calendar-overlap-cards";
 import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
+import { isChangeConfirmed, recordConfirmedChange } from "@/lib/calendar/calendar-confirmed-changes";
 import { dedupeOccurrences } from "@/lib/calendar/calendar-schedule-model";
 import { noteState, removeMeeting, type MeetingTarget } from "@/lib/calendar/calendar-meeting-reply";
 import { attendPlan, isAttendingAll, setAttendingAll } from "@/lib/calendar/calendar-attend-both";
@@ -61,6 +62,7 @@ beforeEach(() => {
   mocks.prepare.mockResolvedValue({ actionId: "action", senderToken: "sender" });
   mocks.send.mockResolvedValue({ outcomeUnknown: false });
   mocks.unlocked = true;
+  mocks.userId = "owner";
 });
 afterEach(cleanup);
 
@@ -709,3 +711,15 @@ describe("meeting reminders", () => {
     expect(dueReminder("owner", start - 1 * 60_000)).toBeNull();
   });
 });
+
+it.each([["the vault locks", true], ["a private agent's owner signs out with the vault locked", false]] as const)(
+  "forgets which meetings were just changed when %s, even if Calendar is closed", (_when, unlocked) => {
+    mocks.unlocked = unlocked;
+    const view = render(<CalendarReminderHost />);
+    recordConfirmedChange("session", invite, "decline");
+    view.rerender(<CalendarReminderHost />);
+    expect(isChangeConfirmed("session", invite)).toBe(true);
+    if (unlocked) mocks.unlocked = false; else mocks.userId = null;
+    view.rerender(<CalendarReminderHost />);
+    expect(isChangeConfirmed("session", invite)).toBe(false);
+  });
