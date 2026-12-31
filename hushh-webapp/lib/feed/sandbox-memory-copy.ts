@@ -8,7 +8,7 @@
  * At most once per owner per page load.
  */
 
-import { loadMarkdownMemory, peekMemoryProvenance } from "@/lib/pkm/markdown-memory";
+import { loadMarkdownMemory } from "@/lib/pkm/markdown-memory";
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
 import { getPodForYou, refreshPodForYou } from "@/lib/services/pod-feed-for-you";
 
@@ -36,7 +36,9 @@ export async function restoreSandboxMemoryCopy(
   if (!memory || !isMemoryV2Markdown(memory.markdown) || !isCurrent()) return "skipped";
   const { syncMemoryDocumentToPod } = await import("@/lib/services/pod-memory-document-sync");
   const stored = await syncMemoryDocumentToPod({
-    userId, markdown: memory.markdown, updatedAt: memory.updatedAt, provenance: peekMemoryProvenance(userId),
+    userId, markdown: memory.markdown, updatedAt: memory.updatedAt,
+    ...(memory.provenance ? { provenance: memory.provenance } : {}),
+    pageSensitivity: memory.pageSensitivity ?? {},
   }).catch(() => false);
   if (!stored || !isCurrent()) return "failed";
   await refreshPodForYou(isCurrent).catch(() => null);

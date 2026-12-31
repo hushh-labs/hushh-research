@@ -77,7 +77,12 @@ def compact_memory_index(markdown: str, *, count_tokens: Callable[[str], int] | 
         return markdown
     if _TOPIC in pages:
         destination, fields = pages[_TOPIC]
-        if "owner" in fields or "folder: notes" not in fields:
+        folders = [f.partition(":")[2].strip() for f in fields if f.startswith("folder:")]
+        if (
+            "owner" in fields
+            or any(f.startswith("owner:") for f in fields)
+            or (folders and folders != ["notes"])
+        ):
             return markdown
     elif len(pages) >= _MAX_PAGES:
         return markdown

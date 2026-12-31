@@ -18,7 +18,7 @@ import {
 } from "./chat-memory-runtime";
 import { rewriteChatMemory } from "./chat-memory-rewrite";
 import { reportMemoryRemoval, startMemoryRemoval } from "./memory-removal-receipt";
-import { askToSaveMemory, SAVED_TOAST, showMemorySaved } from "./memory-save-receipt";
+import { askToResolveMemoryConflict, askToSaveMemory, notifyPendingConflictOverflow, SAVED_TOAST, showMemorySaved } from "./memory-save-receipt";
 import { createWikiProjectionQueue } from "@/lib/pkm/wiki-projection-queue";
 import { INVALID_MEMORY_DATE } from "@/lib/pkm/memory-date";
 import { asksBeforeSavingMemory, peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
@@ -640,6 +640,8 @@ export function ownerChatMemory(input: {
     onV2Removal: (result) => reportMemoryRemoval(input.userId, result, current, getSession),
     askBeforeSaving: () => asksBeforeSavingMemory(input.userId),
     onV2Held: (change) => askToSaveMemory(change),
+    onV2Conflict: (conflict) => askToResolveMemoryConflict(conflict),
+    onV2ConflictOverflow: (count) => notifyPendingConflictOverflow(count),
     onV2Saved: async ({ previousMarkdown, markdown, changedPages, quietly, reviewed, explicitChatSave, surface }) => {
       const session = getSession();
       if (!session) return;
