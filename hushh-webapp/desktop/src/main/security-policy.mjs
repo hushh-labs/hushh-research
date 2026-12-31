@@ -76,7 +76,13 @@ export function validateConnectOrigin(rawOrigin) {
   throw new Error(`Refusing unsafe CSP connect origin protocol/host: ${raw}`);
 }
 
-export function buildDesktopCsp({ connectOrigins = [] } = {}) {
+const SCRIPT_HASH = /^'sha256-[A-Za-z0-9+/]{43}='$/;
+
+/** `scriptHashes` names the inline scripts Next.js writes into the page being served. */
+export function buildDesktopCsp({ connectOrigins = [], scriptHashes = [] } = {}) {
+  if (!scriptHashes.every((hash) => SCRIPT_HASH.test(hash))) {
+    throw new Error("Inline scripts are only allowed by their sha256 hash.");
+  }
   const validatedConnect = connectOrigins.map((origin) => validateConnectOrigin(origin));
   const uniqueConnect = [...new Set(["'self'", DEFAULT_LOCAL_APP_ORIGIN, ...validatedConnect])];
   return [
@@ -85,7 +91,7 @@ export function buildDesktopCsp({ connectOrigins = [] } = {}) {
     "object-src 'none'",
     "frame-ancestors 'none'",
     "form-action 'self'",
-    "script-src 'self'",
+    ["script-src 'self'", ...scriptHashes].join(" "),
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "media-src 'self' blob:",
