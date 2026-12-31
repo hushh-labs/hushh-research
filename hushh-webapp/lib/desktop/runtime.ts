@@ -85,6 +85,11 @@ export function isDesktopRuntime(): boolean {
   return process.env.NEXT_PUBLIC_DESKTOP_BUILD === "true";
 }
 
+/** Whether this build of the desktop app can sign in, which it does in the browser. */
+export function canSignIn(): boolean {
+  return typeof window !== "undefined" && Boolean(window.__HUSHH_DESKTOP__?.openExternalAuth);
+}
+
 /**
  * Desktop blocks automatic Information Marketplace recipient-key registration
  * until multi-device recipient-key sync and rewrap lands in Phase 2.

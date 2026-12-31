@@ -5,17 +5,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 
-import { Menu } from "@/components/icons";
 import { LocalConversation } from "@/components/local-one/local-conversation";
 import type { LocalConversationHandle } from "@/components/local-one/local-conversation";
 import { LocalFilesSheet } from "@/components/local-one/local-files-sheet";
 import { LocalPage } from "@/components/local-one/local-page";
 import { LocalPlansSheet } from "@/components/local-one/local-plans-sheet";
+import { LocalShell } from "@/components/local-one/local-shell";
 import { LocalSidebar } from "@/components/local-one/local-sidebar";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import type { LocalAgentBridge, LocalChatSummary } from "@/lib/desktop/agent";
 import { localPageOf, openLocalPage } from "@/lib/desktop/local-pages";
-import { Button } from "@hushh/morphy/ui/morphy";
 
 /** One on this computer: the sidebar, and the chat or page beside it. */
 export function LocalChat({
@@ -31,7 +29,6 @@ export function LocalChat({
   const [chatId, setChatId] = useState<string>();
   const [filesOpen, setFilesOpen] = useState(false);
   const [plansOpen, setPlansOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const page = localPageOf(usePathname()) ?? "chat";
   const conversation = useRef<LocalConversationHandle>(null);
 
@@ -87,22 +84,8 @@ export function LocalChat({
   };
 
   return (
-    <div className="flex h-dvh min-h-0 bg-background text-foreground">
-      <div className="hidden w-64 shrink-0 border-r border-border/60 md:block">{sidebar()}</div>
-      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-        <SheetContent side="left" className="w-72 p-0 pt-12 md:hidden">
-          <SheetTitle className="sr-only">Menu</SheetTitle>
-          <SheetDescription className="sr-only">Pages, chats and files</SheetDescription>
-          {sidebar(() => setMenuOpen(false))}
-        </SheetContent>
-      </Sheet>
-
-      <main data-one-chat-surface className="flex min-w-0 flex-1 flex-col">
-        <div className="p-2 md:hidden">
-          <Button variant="muted" size="icon" aria-label="Menu" onClick={() => setMenuOpen(true)}>
-            <Menu aria-hidden className="size-5" />
-          </Button>
-        </div>
+    <LocalShell sidebar={sidebar}>
+      <main data-one-chat-surface className="flex min-h-0 min-w-0 flex-1 flex-col">
         <LocalConversation
           ref={conversation}
           agent={agent}
@@ -110,10 +93,21 @@ export function LocalChat({
           onChat={setChatId}
           onChanged={refresh}
         />
-        {page === "chat" ? null : <LocalPage name={page} />}
+        {page === "chat" ? null : (
+          <LocalPage
+            name={page}
+            agent={agent}
+            onAsk={(prompt) => {
+              openLocalPage("chat");
+              void conversation.current?.ask(prompt);
+            }}
+            onFiles={() => setFilesOpen(true)}
+            onTasks={() => setPlansOpen(true)}
+          />
+        )}
       </main>
       <LocalPlansSheet agent={agent} open={plansOpen} onOpenChange={setPlansOpen} />
       <LocalFilesSheet agent={agent} open={filesOpen} onOpenChange={setFilesOpen} />
-    </div>
+    </LocalShell>
   );
 }
