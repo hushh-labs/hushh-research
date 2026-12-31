@@ -38,7 +38,7 @@ from hushh_mcp.services.calendar_attendance_confirmation import (
 from hushh_mcp.services.calendar_decline_comment import clean_decline_reason, patch_with_comment
 from hushh_mcp.services.calendar_holds import CalendarHoldService, hold_hours, holds_enabled
 from hushh_mcp.services.calendar_invitations import can_reply, own_attendee
-from hushh_mcp.services.calendar_series_reply import SeriesReply, SeriesScope
+from hushh_mcp.services.calendar_series_reply import CHOSEN_UNCONFIRMED, SeriesReply, SeriesScope
 from hushh_mcp.services.gmail_delivery_service import get_gmail_delivery_service
 from hushh_mcp.services.google_calendar_service import (
     GoogleCalendarService,
@@ -1524,8 +1524,10 @@ class CalendarScheduleService:
             result["calendar_error"] = str(exc)
             return result
         mine = own_attendee(response, email, raw=True) or {}
-        if mine.get("responseStatus") != response_status or (
-            comment and mine.get("comment") != comment
+        if (
+            mine.get("responseStatus") != response_status
+            or (comment and mine.get("comment") != comment)
+            or (series and response.get("id") != target["id"])
         ):
             result["calendar"] = "unknown"
             result["calendar_error"] = (
@@ -1535,6 +1537,8 @@ class CalendarScheduleService:
         result["calendar"] = response_status
         if series:
             result["series"] = await series.finish(scope, event)
+            if not series.confirmed:
+                result["calendar"], result["calendar_error"] = "unknown", CHOSEN_UNCONFIRMED
         return result
 
     async def _series_target(
@@ -1999,7 +2003,9 @@ class CalendarScheduleService:
                     expected_binding=tuple(plan["binding"]),
                 )
                 own = own_attendee(response, email, raw=True) or {}
-                if own.get("responseStatus") != target_status:
+                if own.get("responseStatus") != target_status or (
+                    series and response.get("id") != target["id"]
+                ):
                     result["calendar"] = "unknown"
                     raise _error(
                         "Calendar did not confirm your response. Check the invitation before retrying.",
@@ -2014,6 +2020,9 @@ class CalendarScheduleService:
                 result["calendar"] = target_status
                 if series:
                     result["series"] = await series.finish(scope, current)
+                    if not series.confirmed:
+                        result["calendar"] = "unknown"
+                        raise _error(CHOSEN_UNCONFIRMED, 502)
             result["calendar"] = target_status
         except Exception as exc:
             if (

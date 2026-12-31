@@ -666,6 +666,29 @@ it("says how far This and following reaches before a reply, and how far it went 
   expect(await screen.findByText(/Yes saved for 60 dates, up to Dec 12, 2030\./)).toBeVisible();
 });
 
+it("explains a refused All events in the chat card and offers the open dates next, in the same card", async () => {
+  const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
+  const { readReview } = await import("@/lib/calendar/invitation-review");
+  const event = { ...pending, title: "Standup", id: "1".repeat(64), recurring_event_id: "daily", review_ref: "1".repeat(64), review_revision: "a".repeat(64),
+    series_available: true, following_available: true, conflict_summary: "No conflicts", conflicts: [] };
+  const review = readReview({ card: "1893456000." + "c".repeat(24), chat: "chat", total: 1, rows: [{ ref: event.review_ref, revision: event.review_revision, proof: "b".repeat(64),
+    decision: "accepted", scope: "series", reason: "" }] }, "chat")!;
+  const sent: { scope: string; attempt: number }[] = [];
+  mock.pod.mockImplementation(async (_path: string, init: RequestInit) => {
+    const [item] = JSON.parse(String(init.body)).items;
+    sent.push(item);
+    return Response.json({ results: [item.scope === "series" ? { ...item, status: "failed", dates: { scope: "series", refused: "answered" } } : { ...item, status: "accepted", dates: { scope: "following", saved: 4, failed: 0, through: "2030-02-12" } }] });
+  });
+  render(<CalendarSeriesReview session={{ owner: "owner", account: "default", start: "2030-01-01", end: "2030-02-01", zone: "UTC", review, current: () => true }}
+    events={[event]} complete getIdToken={async () => "test"} onBusyChange={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("You already answered some dates, so nothing was saved. Choose This and following.");
+  expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+  expect(await screen.findByText(/Yes saved for 4 dates, up to Feb 12, 2030\./)).toBeVisible();
+  expect(sent.map(item => [item.scope, item.attempt])).toEqual([["series", 0], ["following", 1]]);
+});
+
 it("shows only the replies asked for, already chosen, and applies them with one tap", async () => {
   const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
   const { readReview } = await import("@/lib/calendar/invitation-review");

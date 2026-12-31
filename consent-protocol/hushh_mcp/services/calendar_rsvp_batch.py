@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hushh_mcp.services.calendar_invitation_review import digest, review_ref, sign_review
 from hushh_mcp.services.calendar_invitations import can_reply, own_attendee
-from hushh_mcp.services.calendar_series_reply import SeriesReply, SeriesScope
+from hushh_mcp.services.calendar_series_reply import ANSWERED, NOT_CHECKED, SeriesReply, SeriesScope
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.pod_commit_log import PodLogConflict
 from hushh_mcp.services.pod_log_fold import fold_kinds
@@ -289,7 +289,14 @@ async def write_one(schedule, owner, binding, email, event, item, before_write, 
             or digest(live["etag"]) != event.get("master_revision")
         ):
             return "changed"
-        await series.remember(live)
+        try:
+            await series.remember(live)
+        except GoogleConnectionError as exc:
+            # Nothing was sent. The owner can choose other dates and reply again.
+            if dates is not None and exc.reason_code in (ANSWERED, NOT_CHECKED):
+                why = "answered" if exc.reason_code == ANSWERED else "unchecked"
+                dates.update({"scope": item.scope, "refused": why})
+            return "failed"
     patch = schedule.attendance_patch(
         live, item.response, email, verified_series=item.scope == "series"
     )
@@ -344,6 +351,8 @@ async def write_one(schedule, owner, binding, email, event, item, before_write, 
         return "unknown"
     if series and dates is not None:
         dates.update(await series.finish(item.scope, occurrence))
+        if not series.confirmed:
+            return "unknown"
     return item.response
 
 

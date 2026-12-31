@@ -79,13 +79,20 @@ export async function answerSeries(session: ReviewSession, event: CalendarInvita
   return result!;
 }
 
+/** Why All events was refused before anything was saved, and what to choose instead. */
+export function seriesRefusal(dates: unknown): string | null {
+  const refused = (dates as { refused?: string } | null | undefined)?.refused;
+  return refused === "answered" ? "You already answered some dates, so nothing was saved. Choose This and following."
+    : refused === "unchecked" ? "Some dates couldn’t be checked, so nothing was saved. Choose This event." : null;
+}
+
 /** What happened, never more than Calendar confirmed. */
 export function seriesNotice(status: Result["status"], dates?: unknown, zone = "UTC"): { ok: boolean; text: string } {
   switch (status) {
     case "accepted": case "declined": case "tentative":
       return seriesOutcome(status, dates, zone) ?? { ok: true, text: `${ANSWERED[status]} saved.` };
     case "changed": return { ok: false, text: "This series changed, so nothing was sent. Check it and reply again." };
-    case "failed": return { ok: false, text: "Your reply wasn’t saved. Try again." };
+    case "failed": return { ok: false, text: seriesRefusal(dates) ?? "Your reply wasn’t saved. Try again." };
     default: return { ok: false, text: "Calendar didn’t confirm your reply. Check the invitation before trying again." };
   }
 }

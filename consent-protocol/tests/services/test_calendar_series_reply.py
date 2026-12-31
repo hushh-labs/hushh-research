@@ -35,6 +35,8 @@ class _Google:
         self.broken: set[str] = set()
         self.overwrites = False
         self.pages = 1
+        self.stays: set[str] = set()  # Dates a reply to the series does not reach.
+        self.becomes: dict[str, str] = {}  # What a date turns into once the series is answered.
 
     def event(self, identity):
         series = identity == "weekly"
@@ -103,11 +105,21 @@ class _Google:
             if identity == "weekly":
                 self.series_answer = answer
                 for date, held in self.answers.items():
-                    if self.overwrites or held in ("needsAction", "tentative"):
+                    if date not in self.stays and (
+                        self.overwrites or held in ("needsAction", "tentative")
+                    ):
                         self.answers[date] = answer
             else:
                 self.answers[identity] = answer
-        return copy.deepcopy(self.event(identity))
+        event = copy.deepcopy(self.event(identity))
+        turned = self.becomes.get(identity) if self.series_answer != "needsAction" else None
+        if turned == "cancelled":
+            event["status"] = "cancelled"
+        elif turned == "not invited":
+            event["attendees"] = []
+        elif turned:
+            event["attendees"][0]["responseStatus"] = turned
+        return event
 
 
 async def _shared(monkeypatch, google, date, answer, scope):
@@ -154,6 +166,17 @@ async def _private(monkeypatch, google, date, answer, scope, admit=None):
     )
 
 
+async def _refused(reply) -> str:
+    """Why nothing was saved. The shared server answers "failed", and a private agent refuses."""
+    try:
+        result = await reply
+    except doors.HTTPException as refused:
+        assert refused.status_code in (403, 409)
+        return str(refused.detail)
+    assert result["calendar"] == "failed" and "series" not in result
+    return result["calendar_error"]
+
+
 both_doors = pytest.mark.parametrize("door", [_shared, _private], ids=["shared", "private"])
 
 
@@ -180,23 +203,39 @@ async def test_this_and_following_answers_only_later_open_dates_and_tells_the_ho
 
 
 @both_doors
-async def test_all_events_is_one_write_and_an_earlier_yes_or_no_still_stands(monkeypatch, door):
-    google = _Google(["accepted", "needsAction", "tentative"])
-    google.overwrites = True
+async def test_all_events_is_one_write_and_covers_the_open_dates(monkeypatch, door):
+    google = _Google(["declined", "needsAction", "tentative", "tentative"])
+    google.stays = {"d002"}
     result = await door(monkeypatch, google, "d001", "declined", "series")
     assert result["calendar"] == "declined"
     assert result["series"] == {"scope": "series", "settled": True}
-    assert google.answers == {"d000": "accepted", "d001": "declined", "d002": "declined"}
-    assert google.writes == [("weekly", "declined", "all"), ("d000", "accepted", "none")]
+    assert set(google.answers.values()) == {"declined"}
+    # The organiser hears about the series once. A date Google left behind is answered quietly.
+    assert google.writes == [("weekly", "declined", "all"), ("d002", "declined", "none")]
 
 
 @both_doors
-async def test_all_events_keeps_a_yes_that_is_more_than_a_year_away(monkeypatch, door):
-    google = _Google(["needsAction"] * 60 + ["accepted"])
+@pytest.mark.parametrize("apart", [1, 60], ids=["next week", "more than a year away"])
+async def test_all_events_writes_nothing_over_an_earlier_yes_or_no(monkeypatch, door, apart):
+    google = _Google(["needsAction"] * apart + ["accepted"])
     google.overwrites = True
+    before = dict(google.answers)
+    said = await _refused(door(monkeypatch, google, "d000", "declined", "series"))
+    assert "already answered some dates" in said and "This and following" in said
+    assert google.writes == [] and google.answers == before
+
+
+@both_doors
+@pytest.mark.parametrize("now", ["cancelled", "not invited", "tentative"])
+async def test_all_events_is_not_called_saved_until_the_chosen_date_shows_it(
+    monkeypatch, door, now
+):
+    google = _Google(["needsAction", "needsAction"])
+    google.becomes = {"d000": now}
     result = await door(monkeypatch, google, "d000", "declined", "series")
-    assert result["series"] == {"scope": "series", "settled": True}
-    assert google.answers["d060"] == "accepted"
+    assert result["calendar"] == "unknown"
+    assert "this date couldn't be confirmed" in result["calendar_error"]
+    assert result["series"] == {"scope": "series", "settled": False}
 
 
 @both_doors
@@ -205,18 +244,16 @@ async def test_all_events_writes_nothing_when_the_answered_dates_cannot_all_be_r
 ):
     google = _Google(["needsAction", "accepted"])
     google.pages = 99
-    try:
-        result = await door(monkeypatch, google, "d000", "declined", "series")
-        assert result["calendar"] == "failed"
-    except doors.HTTPException as refused:
-        assert refused.status_code == 409
+    said = await _refused(door(monkeypatch, google, "d000", "declined", "series"))
+    assert "couldn't be checked" in said
     assert google.writes == []
 
 
-async def test_all_events_is_not_called_settled_when_an_answer_could_not_be_put_back(monkeypatch):
-    google = _Google(["needsAction", "declined"])
-    google.overwrites, google.broken = True, {"d001"}
+async def test_all_events_says_so_when_another_date_could_not_be_answered(monkeypatch):
+    google = _Google(["needsAction", "tentative"])
+    google.stays = google.broken = {"d001"}
     result = await _private(monkeypatch, google, "d000", "accepted", "series")
+    assert result["calendar"] == "accepted"
     assert result["series"] == {"scope": "series", "settled": False}
 
 
@@ -277,8 +314,8 @@ async def test_a_series_already_answered_cannot_be_answered_again(monkeypatch, d
     ],
 )
 async def test_nothing_is_written_after_the_owner_left(monkeypatch, scope, admitted, written):
-    google = _Google(["needsAction", "declined", "needsAction"])
-    google.overwrites = True
+    google = _Google(["needsAction", "accepted", "tentative"])
+    google.overwrites, google.stays = True, {"d002"}
     # Admitted at the door, and then for the first write only in the last two cases.
     gone = doors._refuse(403, "POD_OWNER_CHANGED")
     admit = AsyncMock(side_effect=["owner"] * admitted + [gone] * 20)
@@ -286,12 +323,20 @@ async def test_nothing_is_written_after_the_owner_left(monkeypatch, scope, admit
         await _private(monkeypatch, google, "d000", "accepted", scope, admit)
     assert refused.value.status_code == 403
     assert [write[0] for write in google.writes] == written
+    assert google.answers["d001"] == "accepted"
 
 
-async def test_a_signed_invitation_can_answer_this_and_following():
-    google = _Google(["needsAction", "accepted", "needsAction"])
-    event = _series(id="d000", recurring_event_id="weekly", following_available=True)
-    schedule = SimpleNamespace(
+async def test_an_earlier_no_is_untouched_even_when_the_owner_leaves_during_all_events(monkeypatch):
+    google = _Google(["needsAction", "declined"])
+    google.overwrites = True
+    # Without the check first, the series would be written and the repair would then be refused.
+    admit = AsyncMock(side_effect=["owner"] * 2 + [doors._refuse(403, "POD_OWNER_CHANGED")] * 20)
+    await _refused(_private(monkeypatch, google, "d000", "accepted", "series", admit))
+    assert google.writes == [] and google.answers["d001"] == "declined"
+
+
+def _signed_schedule(google, event):
+    return SimpleNamespace(
         _read_binding=AsyncMock(return_value=("grant",)),
         invitations=AsyncMock(return_value={**_snapshot(event), "account_email": EMAIL}),
         attendance_patch=CalendarScheduleService.attendance_patch,
@@ -300,6 +345,12 @@ async def test_a_signed_invitation_can_answer_this_and_following():
             connections=SimpleNamespace(status=AsyncMock(return_value={"google_email": EMAIL})),
         ),
     )
+
+
+async def test_a_signed_invitation_can_answer_this_and_following():
+    google = _Google(["needsAction", "accepted", "needsAction"])
+    event = _series(id="d000", recurring_event_id="weekly", following_available=True)
+    schedule = _signed_schedule(google, event)
     assert event["master_revision"] == digest("v1")
     review = await series_review(
         schedule, "person", "default", {**_snapshot(event), "account_email": EMAIL}
@@ -317,3 +368,47 @@ async def test_a_signed_invitation_can_answer_this_and_following():
     # A second tap replays the receipt. Nothing is written twice.
     assert (await batch.execute(log, "person", request, schedule, AsyncMock()))["results"] == [row]
     assert len(google.writes) == 2
+
+
+@pytest.mark.parametrize(
+    ("answers", "becomes", "status", "said"),
+    [
+        (["needsAction", "declined"], {}, "failed", {"scope": "series", "refused": "answered"}),
+        (
+            ["needsAction", "needsAction"],
+            {"d000": "cancelled"},
+            "unknown",
+            {"scope": "series", "settled": False},
+        ),
+    ],
+    ids=["earlier no", "chosen date gone"],
+)
+async def test_a_signed_all_events_reply_is_refused_or_unconfirmed_in_plain_facts(
+    answers, becomes, status, said
+):
+    google = _Google(answers)
+    google.overwrites, google.becomes = True, becomes
+    event = _series(id="d000", recurring_event_id="weekly", following_available=True)
+    schedule = _signed_schedule(google, event)
+    review = await series_review(
+        schedule, "person", "default", {**_snapshot(event), "account_email": EMAIL}
+    )
+
+    def request(**choice):
+        return doors.InvitationBatch(
+            **WINDOW,
+            card=review["card"],
+            chat=review["chat"],
+            items=[{**review["rows"][0], "response": "accepted", **choice}],
+        )
+
+    log = _Log()
+    first = request(scope="series")
+    (row,) = (await batch.execute(log, "person", first, schedule, AsyncMock()))["results"]
+    assert (row["status"], row["dates"]) == (status, said)
+    if status == "failed":
+        # Nothing was sent, so the same card can still answer the dates that are open.
+        assert google.writes == []
+        again = request(scope="following", attempt=1)
+        (row,) = (await batch.execute(log, "person", again, schedule, AsyncMock()))["results"]
+        assert row["status"] == "accepted" and google.answers["d001"] == "declined"

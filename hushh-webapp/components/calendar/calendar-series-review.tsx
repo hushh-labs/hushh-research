@@ -20,7 +20,7 @@ import {
 } from "@/lib/calendar/invitation-review";
 import { canReplyToInvitation } from "@/lib/calendar/calendar-event-status";
 import { readInvitationOpenings } from "@/lib/calendar/calendar-invitation-reads";
-import { repeatLabel, SCOPES, seriesOutcome } from "@/lib/calendar/invitation-series";
+import { repeatLabel, SCOPES, seriesOutcome, seriesRefusal } from "@/lib/calendar/invitation-series";
 import {
   draftEmail,
   sendEmailReply,
@@ -131,11 +131,15 @@ function SignedReview({
         : events.find((e) => e.review_ref === row.ref);
     if (!event) return [];
     const result = resolved;
-    const choice: Choice = edits[row.ref] ?? {
+    // Nothing was saved for all events, so the dates that are still open come next.
+    const refusal = result?.status === "failed" ? seriesRefusal(result.dates) : null;
+    const picked: Choice = edits[row.ref] ?? {
       response: row.decision ?? "tentative",
       scope: event.series_available && row.scope !== "instance" ? "series" : "instance",
       note: row.note ?? "",
     };
+    const choice: Choice = refusal && picked.scope === "series"
+      ? { ...picked, scope: event.following_available && refusal.includes("following") ? "following" : "instance" } : picked;
     if (!settled && event.review_revision !== row.revision && result?.status !== "unknown") return [];
     const canAct = !settled && canReviewInvitation(event, row) && (!result || result.status === "failed");
     const chosen = Boolean(row.decision || edits[row.ref]) && canReplyToInvitation(event.response_status, choice.response);
@@ -148,7 +152,7 @@ function SignedReview({
         }
       : event;
     return [
-      { ...row, event, choice, chosen, result, shown, settled, answer, canAct, attempt: result ? result.attempt + 1 : 0 },
+      { ...row, event, choice, refusal, chosen, result, shown, settled, answer, canAct, attempt: result ? result.attempt + 1 : 0 },
     ];
   });
   const selected = rows.find((row) => row.ref === focus);
@@ -282,8 +286,9 @@ function SignedReview({
           {r.result?.undoes && undoOutcome[r.result.status] && (
             <p role={r.result.status === "needsAction" ? "status" : "alert"}>{undoOutcome[r.result.status]}</p>
           )}
-          {r.canAct && r.result?.status !== "failed" && buttons(r)}
-          {r.canAct && r.result?.status === "failed" && r.result.response !== "needsAction" &&
+          {r.refusal && <p role="alert">{r.refusal}</p>}
+          {r.canAct && (r.refusal || r.result?.status !== "failed") && buttons(r)}
+          {r.canAct && !r.refusal && r.result?.status === "failed" && r.result.response !== "needsAction" &&
             canReplyToInvitation(r.event.response_status, r.result.response) && (
             <Button
               disabled={busy || (!complete && r.result.response === "accepted")}
@@ -353,7 +358,7 @@ function SignedReview({
                         .filter((scope) => scope !== "following" || selected.event.following_available)
                         .map((scope) => (
                         <Button
-                          disabled={busy || (scope === "series" && !selected.event.series_available)}
+                          disabled={busy || (scope === "series" && (!selected.event.series_available || Boolean(selected.refusal)))}
                           key={scope}
                           variant="outline"
                           aria-pressed={selected.choice.scope === scope}
@@ -362,8 +367,10 @@ function SignedReview({
                           {scopes[scope]}
                         </Button>
                       ))}
-                      {SCOPE_HINTS[selected.choice.scope] && <p className={styles.info}>{SCOPE_HINTS[selected.choice.scope]}</p>}
                     </fieldset>
+                  )}
+                  {selected.event.recurring_event_id && SCOPE_HINTS[selected.choice.scope] && (
+                    <p className={styles.info}>{SCOPE_HINTS[selected.choice.scope]}</p>
                   )}
                   <label>
                     Note to organiser (optional)

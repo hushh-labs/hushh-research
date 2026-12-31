@@ -187,6 +187,19 @@ describe("Yes, No or Maybe", () => {
       expect(mocks.prepare).not.toHaveBeenCalled();
     });
 
+    it("saves nothing and sends no note when the chosen date could not be confirmed after All events", async () => {
+      const said = "All events was saved, but this date couldn't be confirmed. Check your calendar.";
+      mocks.confirmRsvp.mockResolvedValue({ calendar: "unknown", calendar_error: said, series: { scope: "series", settled: false } });
+      const answered = vi.fn();
+      render(reply({ ...weekly(), onAnswered: answered }));
+      pick("Yes");
+      pick("All events");
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(said);
+      expect(answered).not.toHaveBeenCalled();
+      expect(mocks.prepare).not.toHaveBeenCalled();
+    });
+
     it("does not ask on a server that answers one date only", () => {
       render(reply({ target: target({ ...invite, recurring_event_id: "weekly" }) }));
       pick("Yes");
