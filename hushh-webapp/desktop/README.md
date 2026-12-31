@@ -4,7 +4,7 @@ Cross-platform native desktop shell (`.dmg`, `.exe`, `.AppImage`/`.deb`) for **P
 
 ## Architecture Invariants (Phase 0 Foundation)
 
-1. **Zero UI Fork:** Packages `hushh-webapp`'s dedicated static desktop build (`npm run desktop:build` with `DESKTOP_BUILD=true`) rather than maintaining a separate frontend codebase.
+1. **Zero UI Fork:** Packages `hushh-webapp`'s dedicated static desktop build (`npm run desktop:build`) rather than maintaining a separate frontend codebase.
 2. **Hardened Electron Security Boundary:**
    - Renderer runs with `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, `webSecurity: true`, and strict Content Security Policy.
    - Electron's global `RunAsNode` fuse stays disabled in production builds.
@@ -21,8 +21,37 @@ Cross-platform native desktop shell (`.dmg`, `.exe`, `.AppImage`/`.deb`) for **P
    - **Phase 3:** Pluggable native Apple Silicon MLX backend (Swift/MIT, zero Python) and opt-in local machine control behind a separate local-owner PCHP consent grant (default OFF).
    - **Phase 4:** Signed and notarized public installers with rollback-protected auto-updates.
 
-## Local Verification
+## Run it
 
 ```bash
-cd hushh-webapp && npm run desktop:test
+cd hushh-webapp && npm run desktop:build   # One's pages, in out/. Needs the NEXT_PUBLIC_FIREBASE_* values
+cd desktop && npm ci && npm start
 ```
+
+`npm run check` checks types and runs the unit tests. `npm run test:window` opens the real app. `npm run dist` makes an unsigned installer for this system.
+
+## Where things are
+
+```
+lib/desktop/          shared by the app and One's pages: contracts, and calls.ts with every call between them
+desktop/src/main/     the app's own process
+  index.ts            starts the app, and lists its parts
+  desktop.ts          `Desktop`, the one object every part gets
+  pages.ts            serves One's packaged pages at hussh-app://one.local, with the security policy
+  window-rules.ts     links, permissions, and bringing back a crashed or frozen page
+  window-place.ts     remembers where the window was
+  context-menu.ts     the right-click menu
+  security-policy.mjs the security rules, without Electron
+  models/             hardware check, model download and the model server
+  vault/              the key store and encrypted storage
+  agent/              One's own work without the internet: files, tools and cards
+desktop/src/preload/  what One's pages can see of the app
+```
+
+## Add a call
+
+1. Its name and type, in `DesktopCalls` in `lib/desktop/calls.ts`.
+2. The answer, with `desktop.answer("models:list", ...)` in the part's own folder. Arguments arrive as `unknown`, because a page can send anything.
+3. One line in `src/preload/one.ts`, and its type in `DesktopBridge` in `lib/desktop/runtime.ts`.
+
+For news without a question, such as progress, use `DesktopEvents` and `desktop.tell`. Stop what you started in `desktop.onQuit`.

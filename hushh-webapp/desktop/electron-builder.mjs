@@ -1,0 +1,44 @@
+// SPDX-FileCopyrightText: 2026 Hushh
+// SPDX-License-Identifier: Apache-2.0
+
+import { assertProductionElectronFuses } from "./src/main/security-policy.mjs";
+
+const electronFuses = {
+  runAsNode: false,
+  enableNodeOptionsEnvironmentVariable: false,
+  enableNodeCliInspectArguments: false,
+  onlyLoadAppFromAsar: true,
+  enableEmbeddedAsarIntegrityValidation: true,
+  enableCookieEncryption: true,
+  grantFileProtocolExtraPrivileges: false,
+};
+assertProductionElectronFuses(electronFuses);
+
+/** Unsigned builds for the team. Signing and updates come in Phase 4. */
+const config = {
+  appId: "ai.hussh.one.desktop.dev",
+  productName: "One Dev",
+  artifactName: "one-dev-${version}-${os}-${arch}.${ext}",
+  directories: { output: "dist" },
+  files: [
+    "out/**",
+    "package.json",
+    { from: "../out", to: "pages" },
+    { from: "../assets/android", to: ".", filter: ["play-store-icon-512.png"] },
+  ],
+  extraMetadata: { desktopName: "one-dev.desktop" },
+  electronLanguages: ["en", "en-US"],
+  publish: null,
+  electronFuses,
+  icon: "../ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  mac: { target: ["dmg"], identity: "-", category: "public.app-category.productivity" },
+  win: { target: ["nsis"] },
+  linux: {
+    target: ["AppImage", "deb"],
+    category: "Network",
+    executableName: "one-dev",
+    syncDesktopName: true,
+  },
+};
+
+export default config;

@@ -58,6 +58,8 @@ export default [
       ".next-*/**",
       ".next-*/**/*",
       "out/**",
+      "desktop/out/**",
+      "desktop/dist/**",
       "node_modules/**",
       "node_modules*/**",
       "dist/**",

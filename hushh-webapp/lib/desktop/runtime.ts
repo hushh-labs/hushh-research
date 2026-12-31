@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
+import type { LocalModelsBridge } from "./models";
+
 export const DESKTOP_BRIDGE_VERSION = 1 as const;
 
 export type DesktopPlatform = "macos" | "windows" | "linux";
@@ -24,6 +26,8 @@ export interface DesktopBridge {
   readonly platform: DesktopPlatform;
   readonly appVersion: string;
   readonly marketplaceMultiDeviceReady?: boolean;
+  /** Missing when this build has no model engine. */
+  readonly models?: LocalModelsBridge;
   getExecutionTarget(): Promise<DesktopExecutionTarget>;
   setExecutionTarget(target: DesktopExecutionTarget): Promise<DesktopExecutionTarget>;
   getLocalPrincipalState(): Promise<DesktopLocalPrincipalState>;

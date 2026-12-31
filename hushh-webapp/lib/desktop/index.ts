@@ -4,5 +4,6 @@
 export * from "./keyring-policy";
 export * from "./local-inference-engine";
 export * from "./model-manifest";
+export * from "./models";
 export * from "./puppy-envelope";
 export * from "./runtime";

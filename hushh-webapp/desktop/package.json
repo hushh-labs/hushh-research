@@ -6,6 +6,21 @@
   "license": "Apache-2.0",
   "description": "Native desktop shell and hardened supervisor contracts for Puppy by hussh (macOS, Windows, Linux).",
   "scripts": {
-    "test": "node --test tests/*.test.mjs"
+    "start": "npm run build && electron .",
+    "build": "node scripts/build.mjs",
+    "check": "tsc && npm test",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "test:window": "npm run build && node --test tests/window.e2e.mjs",
+    "dist": "npm run build && electron-builder --config electron-builder.mjs"
+  },
+  "main": "out/main.mjs",
+  "author": "Hussh <support@hussh.ai>",
+  "homepage": "https://one.hussh.ai",
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
   }
 }

@@ -1,0 +1,48 @@
+// SPDX-FileCopyrightText: 2026 Hushh
+// SPDX-License-Identifier: Apache-2.0
+
+import { ipcMain } from "electron";
+import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
+
+import type { DesktopCalls, DesktopEvents } from "../../../lib/desktop/calls";
+import { validateIpcSender } from "./security-policy.mjs";
+
+type Unchecked<Args extends unknown[]> = { [Arg in keyof Args]: unknown };
+type Answer<Name extends keyof DesktopCalls> = (
+  ...args: Unchecked<Parameters<DesktopCalls[Name]>>
+) => ReturnType<DesktopCalls[Name]> | Promise<Awaited<ReturnType<DesktopCalls[Name]>>>;
+
+/** The running app. Every part gets this one object and plugs in through it. */
+export class Desktop {
+  window: BrowserWindow | null = null;
+  private readonly quitHooks: (() => void)[] = [];
+
+  /** Answers a call, only ever from One's own top page. Check the arguments: a page can send anything. */
+  answer<Name extends keyof DesktopCalls>(name: Name, answer: Answer<Name>) {
+    ipcMain.handle(name, (event, ...args) => {
+      const { allowed, code } = validateIpcSender(this.senderOf(event));
+      if (!allowed) throw new Error(code);
+      return answer(...(args as Unchecked<Parameters<DesktopCalls[Name]>>));
+    });
+  }
+
+  tell<Name extends keyof DesktopEvents>(name: Name, message: DesktopEvents[Name]) {
+    this.window?.webContents.send(name, message);
+  }
+
+  /** Stop what you started, such as a server, before the app ends. */
+  onQuit(hook: () => void) {
+    this.quitHooks.push(hook);
+  }
+  quit() {
+    this.quitHooks.forEach((hook) => hook());
+  }
+
+  private senderOf({ sender, senderFrame }: IpcMainInvokeEvent) {
+    return {
+      senderUrl: senderFrame?.url,
+      isMainFrame: senderFrame !== null && senderFrame === sender.mainFrame,
+      ownerMatches: sender === this.window?.webContents,
+    };
+  }
+}
