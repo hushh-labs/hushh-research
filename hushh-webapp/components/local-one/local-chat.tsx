@@ -3,6 +3,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 import { Menu } from "@/components/icons";
@@ -88,14 +89,7 @@ export function LocalChat({
 
   return (
     <div className="flex h-dvh min-h-0 bg-background text-foreground">
-      <div className="hidden w-64 shrink-0 border-r border-border/60 md:block">{sidebar()}</div>
-      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-        <SheetContent side="left" className="w-72 p-0 pt-12 md:hidden">
-          <SheetTitle className="sr-only">Menu</SheetTitle>
-          <SheetDescription className="sr-only">Pages, chats and files</SheetDescription>
-          {sidebar(() => setMenuOpen(false))}
-        </SheetContent>
-      </Sheet>
+      <SidePanels sidebar={sidebar} open={menuOpen} onOpenChange={setMenuOpen} />
 
       <main data-one-chat-surface className="flex min-w-0 flex-1 flex-col">
         <div className="p-2 md:hidden">
@@ -115,5 +109,29 @@ export function LocalChat({
       <LocalPlansSheet agent={agent} open={plansOpen} onOpenChange={setPlansOpen} />
       <LocalFilesSheet agent={agent} open={filesOpen} onOpenChange={setFilesOpen} />
     </div>
+  );
+}
+
+/** The sidebar beside the page, and as a menu in a narrow window. */
+function SidePanels({
+  sidebar,
+  open,
+  onOpenChange,
+}: {
+  sidebar: (close?: () => void) => ReactNode;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <>
+      <div className="hidden w-64 shrink-0 border-r border-border/60 md:block">{sidebar()}</div>
+      <Sheet open={open} onOpenChange={onOpenChange}>
+        <SheetContent side="left" className="w-72 p-0 pt-12 md:hidden">
+          <SheetTitle className="sr-only">Menu</SheetTitle>
+          <SheetDescription className="sr-only">Pages, chats and files</SheetDescription>
+          {sidebar(() => onOpenChange(false))}
+        </SheetContent>
+      </Sheet>
+    </>
   );
 }
