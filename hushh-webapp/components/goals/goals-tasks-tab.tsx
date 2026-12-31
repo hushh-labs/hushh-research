@@ -383,6 +383,10 @@ export function GoalsTasksTab({
       else if (src) parts.push(src);
     } else {
       if (task.date) parts.push(formatGoalDayMonth(task.date));
+      if (mode === "overdue" || mode === "upcoming") {
+        const t = formatDisplayTime(task.time);
+        if (t) parts.push(t);
+      }
       const linked = goalByTaskId.get(task.id);
       if (linked) parts.push(linked.title);
     }
