@@ -165,4 +165,27 @@ describe("VaultLoginSaveCard", () => {
     }
     expect(takeLoginCardPrefill("offer-other", "uid-1")).toBeNull();
   });
+
+  it("fills in instagram.com for a bare site name and saves it", async () => {
+    const { container } = render(<VaultLoginSaveCard offerId="offer-site" website="instagram" live />);
+    const site = screen.getByLabelText("Website") as HTMLInputElement;
+    expect(site.value).toBe("instagram.com");
+    expect(screen.getByTestId("vault-login-save-why").textContent).toBe("Add the password.");
+    fireEvent.change(container.querySelector('input[type="password"]')!, { target: { value: "pw-site-1" } });
+    expect(screen.queryByTestId("vault-login-save-why")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /save to vault/i }));
+    await waitFor(() => expect(fixture.save).toHaveBeenCalledTimes(1));
+    const [input] = fixture.save.mock.calls[0] as unknown as [WebsiteLoginInput];
+    expect(input.boundOrigins).toEqual(["https://instagram.com"]);
+  });
+
+  it("tells the owner how to fix a website it can't save", () => {
+    const { container } = render(<VaultLoginSaveCard offerId="offer-bad" website="netflix.com" live />);
+    fireEvent.change(container.querySelector('input[type="password"]')!, { target: { value: "pw-bad-1" } });
+    const site = screen.getByLabelText("Website");
+    fireEvent.change(site, { target: { value: "my bank" } });
+    expect(screen.getByTestId("vault-login-save-why").textContent).toBe("Use the full website, like netflix.com.");
+    expect(site.getAttribute("aria-invalid")).toBe("true");
+    expect((screen.getByRole("button", { name: /save to vault/i }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });
