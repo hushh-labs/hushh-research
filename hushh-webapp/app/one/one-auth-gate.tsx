@@ -14,6 +14,7 @@ import {
 } from "@/components/observability/location-funnel-observer";
 import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
 import { useAuth } from "@/hooks/use-auth";
+import { isDesktopRuntime } from "@/lib/desktop/runtime";
 import {
   isOneSetupSurfaceRoute,
   isPublicRoute,
@@ -107,8 +108,16 @@ function SignedInGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** Without an account, all of One in the desktop app is at the root. */
+function OpenLocalOne() {
+  const router = useRouter();
+  useEffect(() => router.replace(ROUTES.HOME), [router]);
+  return <HushhLoader stage="redirect" label="Opening One" holdThroughNavigation />;
+}
+
 export function OneAuthGate({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const { user, loading } = useAuth();
 
   // A referral link opened before sign-in left an opaque attribution handle
   // behind. Entering One is where it is redeemed -- the person being referred
@@ -146,6 +155,8 @@ export function OneAuthGate({ children }: { children: ReactNode }) {
       </>
     );
   }
+
+  if (isDesktopRuntime() && !loading && !user) return <OpenLocalOne />;
 
   if (
     isAuthOnlyRoute(pathname ?? "") ||

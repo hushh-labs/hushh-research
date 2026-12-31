@@ -4,16 +4,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   pathname: "/one/location",
+  replace: vi.fn(),
+  user: { uid: "user_1" } as { uid: string } | null,
+  desktop: false,
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => mocks.pathname,
-  useRouter: () => ({ replace: vi.fn() }),
+  useRouter: () => ({ replace: mocks.replace }),
 }));
 
 vi.mock("@/hooks/use-auth", () => ({
-  useAuth: () => ({ user: { uid: "user_1" }, loading: false }),
+  useAuth: () => ({ user: mocks.user, loading: false }),
 }));
+
+vi.mock("@/lib/desktop/runtime", () => ({ isDesktopRuntime: () => mocks.desktop }));
 
 vi.mock("@/components/vault/vault-lock-guard", () => ({
   VaultLockGuard: ({ children }: { children: ReactNode }) => (
@@ -41,6 +46,9 @@ import { OneAuthGate } from "@/app/one/one-auth-gate";
 describe("OneAuthGate", () => {
   beforeEach(() => {
     mocks.pathname = "/one/location";
+    mocks.replace.mockReset();
+    mocks.user = { uid: "user_1" };
+    mocks.desktop = false;
   });
   afterEach(() => {
     window.localStorage.clear();
@@ -74,6 +82,20 @@ describe("OneAuthGate", () => {
     mocks.pathname=pathname;
     render(<OneAuthGate><div>protected connection management</div></OneAuthGate>);
     expect(screen.getByTestId("vault-lock-guard")).toBeTruthy();
+  });
+
+  it.each([
+    [false, "user_1", false],
+    [false, null, false],
+    [true, "user_1", false],
+    [true, null, true],
+  ])("in the desktop app (%s) as %s, opens the local One: %s", (desktop, uid, opensLocal) => {
+    mocks.pathname = "/one";
+    mocks.desktop = desktop;
+    mocks.user = uid ? { uid } : null;
+    render(<OneAuthGate><div>One</div></OneAuthGate>);
+    expect(Boolean(screen.queryByTestId("vault-lock-guard"))).toBe(!opensLocal);
+    expect(mocks.replace.mock.calls).toEqual(opensLocal ? [["/"]] : []);
   });
 
   it("renders public temporary location links without the login guards", () => {
