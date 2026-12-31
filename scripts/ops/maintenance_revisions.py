@@ -485,28 +485,43 @@ def _valid_candidate_probe_revision(plan, target):
     )
 
 
+def _valid_phone_rollback_revision(plan, target):
+    rb = (plan.get("continue_spec") or {}).get("phone_rollback")
+    if not isinstance(rb, dict):
+        return False
+    rev = application(API, target)
+    labels = rev["metadata"]["labels"]
+    return (
+        labels.get("deploy-source") == "deploy-production-phone-rollback"
+        and labels.get("deploy-sha") == rb.get("sha")
+        and labels.get("github-run-id") == plan["run"]
+        and rev["status"]["imageDigest"] == rb.get("image")
+    )
+
+
 def verify(plan, mode, *, probe=True, allow_candidate_tag=False):
     for name in SERVICES:
         active, tags = desired(plan, name, mode)
         if probe and mode == "closed" and name == API and plan.get("candidate_api"):
             tags["account-deletion-" + plan["run"]] = plan["candidate_api"]
         live_active, live_tags = routes(service(name))
-        if (
-            allow_candidate_tag
-            and mode == "closed"
-            and name == API
-            and not plan.get("candidate_api")
-        ):
-            probe_tag = "account-deletion-" + plan["run"]
-            if probe_tag in live_tags and probe_tag not in tags:
-                remaining = {k: v for k, v in live_tags.items() if k != probe_tag}
+        if mode == "closed" and name == API and (probe or allow_candidate_tag):
+            remaining = dict(live_tags)
+            rb_tag = "phone-rollback-" + plan["run"]
+            if rb_tag in remaining and rb_tag not in tags:
                 require(
-                    live_active == active
-                    and remaining == tags
-                    and _valid_candidate_probe_revision(plan, live_tags[probe_tag]),
+                    _valid_phone_rollback_revision(plan, remaining.pop(rb_tag)),
                     "traffic or tag drift",
                 )
-                continue
+            if allow_candidate_tag and not plan.get("candidate_api"):
+                probe_tag = "account-deletion-" + plan["run"]
+                if probe_tag in remaining and probe_tag not in tags:
+                    require(
+                        _valid_candidate_probe_revision(plan, remaining.pop(probe_tag)),
+                        "traffic or tag drift",
+                    )
+            require((live_active, remaining) == (active, tags), "traffic or tag drift")
+            continue
         require((live_active, live_tags) == (active, tags), "traffic or tag drift")
 
 
@@ -518,18 +533,25 @@ def ensure_probe(plan):
     current = service(API)
     active, tags = desired(plan, API, "closed")
     probe = "account-deletion-" + plan["run"]
-    require(probe not in tags, "probe tag collides with prior tag")
-    with_probe = {**tags, probe: plan["candidate_api"]}
+    rb_tag = "phone-rollback-" + plan["run"]
+    require(probe not in tags and rb_tag not in tags, "probe tag collides with prior tag")
     live_active, live_tags = routes(current)
+    extra_tags = {}
+    remaining = dict(live_tags)
+    if rb_tag in remaining:
+        rb_target = remaining.pop(rb_tag)
+        require(_valid_phone_rollback_revision(plan, rb_target), "API traffic or tag drift")
+        extra_tags[rb_tag] = rb_target
+    with_probe = {**tags, **extra_tags, probe: plan["candidate_api"]}
     if (live_active, live_tags) == (active, with_probe):
         pass
-    elif (live_active, live_tags) == (active, tags):
+    elif (live_active, remaining) == (active, tags):
         replace_with_retry(current, current["spec"]["template"], active, with_probe)
     elif (
         live_active == active
-        and probe in live_tags
-        and {k: v for k, v in live_tags.items() if k != probe} == tags
-        and _valid_candidate_probe_revision(plan, live_tags[probe])
+        and probe in remaining
+        and {k: v for k, v in remaining.items() if k != probe} == tags
+        and _valid_candidate_probe_revision(plan, remaining[probe])
     ):
         replace_with_retry(current, current["spec"]["template"], active, with_probe)
     else:

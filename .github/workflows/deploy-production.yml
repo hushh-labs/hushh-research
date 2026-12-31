@@ -888,6 +888,29 @@ jobs:
                   output.writelines(f"{key}={value}\n" for key, value in values.items())
           PY
 
+      - name: Load locked maintenance continue plan
+        id: maintenance-continue-plan
+        if: env.MAINTENANCE_CONTINUE == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$TRAFFIC_POSTURE" == live && "${MAINTENANCE_RUN:-}" =~ ^[1-9][0-9]*$ ]] || exit 1
+          CONTINUE_SPEC_OUT="${RUNNER_TEMP}/maintenance-continue-plan.json" \
+            python3 "${RUNNER_TEMP}/release-tools/production_maintenance.py" continue_plan
+          for pair in \
+            "api=.api" \
+            "web=.web" \
+            "api_image=.api_image" \
+            "web_image=.web_image" \
+            "fence=.fence" \
+            "notice_api=.notice_api" \
+            "notice_image=.notice_image"; do
+            key="${pair%%=*}"
+            expr="${pair#*=}"
+            val="$(jq -er "$expr" "${RUNNER_TEMP}/maintenance-continue-plan.json")"
+            echo "${key}=${val}" >> "$GITHUB_OUTPUT"
+          done
+
       - name: Enforce production database connection budget before deployment
         shell: bash
         env:
@@ -898,9 +921,14 @@ jobs:
           PHONE_ROLLBACK_SHA: ${{ inputs.phone_rollback_sha }}
           RESTORATION_RUN: ${{ inputs.restoration_validation_run }}
           STAGED_WORKER_LOADED: ${{ steps.staged-worker.outputs.loaded }}
+          CONTINUE_NOTICE_API: ${{ steps.maintenance-continue-plan.outputs.notice_api }}
+          CONTINUE_NOTICE_IMAGE: ${{ steps.maintenance-continue-plan.outputs.notice_image }}
         run: |
           set -euo pipefail
           extra=()
+          if [[ "${MAINTENANCE_CONTINUE:-false}" == true ]]; then
+            extra+=(--maintenance-continue-notice "$CONTINUE_NOTICE_API" --maintenance-continue-image "$CONTINUE_NOTICE_IMAGE")
+          fi
           if [[ "$AUTH_DOMAIN_REPAIR" == true ]]; then
             # The exact admitted repair changes no database service. Retain
             # every live/retained workload and reserve, without fictional slots.
@@ -938,19 +966,13 @@ jobs:
           set -euo pipefail
 
           if [[ "${MAINTENANCE_CONTINUE:-false}" == true ]]; then
-            [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$TRAFFIC_POSTURE" == live && "${MAINTENANCE_RUN:-}" =~ ^[1-9][0-9]*$ ]] || exit 1
-            CONTINUE_SPEC_OUT="${RUNNER_TEMP}/maintenance-continue-plan.json" \
-              python3 "${RUNNER_TEMP}/release-tools/production_maintenance.py" continue_plan
-            backend_revision="$(jq -er '.api' "${RUNNER_TEMP}/maintenance-continue-plan.json")"
-            frontend_revision="$(jq -er '.web' "${RUNNER_TEMP}/maintenance-continue-plan.json")"
-            continue_api_image="$(jq -er '.api_image' "${RUNNER_TEMP}/maintenance-continue-plan.json")"
-            continue_web_image="$(jq -er '.web_image' "${RUNNER_TEMP}/maintenance-continue-plan.json")"
-            continue_fence="$(jq -er '.fence' "${RUNNER_TEMP}/maintenance-continue-plan.json")"
+            backend_revision="${{ steps.maintenance-continue-plan.outputs.api }}"
+            frontend_revision="${{ steps.maintenance-continue-plan.outputs.web }}"
             echo "backend_revision=${backend_revision}" >> "$GITHUB_OUTPUT"
             echo "frontend_revision=${frontend_revision}" >> "$GITHUB_OUTPUT"
-            echo "continue_api_image=${continue_api_image}" >> "$GITHUB_OUTPUT"
-            echo "continue_web_image=${continue_web_image}" >> "$GITHUB_OUTPUT"
-            echo "continue_fence=${continue_fence}" >> "$GITHUB_OUTPUT"
+            echo "continue_api_image=${{ steps.maintenance-continue-plan.outputs.api_image }}" >> "$GITHUB_OUTPUT"
+            echo "continue_web_image=${{ steps.maintenance-continue-plan.outputs.web_image }}" >> "$GITHUB_OUTPUT"
+            echo "continue_fence=${{ steps.maintenance-continue-plan.outputs.fence }}" >> "$GITHUB_OUTPUT"
             printf '{}\n' > /tmp/prod-backend-predeploy-service.json
             printf '{}\n' > /tmp/prod-frontend-predeploy-service.json
           else
@@ -1185,6 +1207,8 @@ jobs:
           PHONE_ROLLBACK_QUALIFICATION: ${{ inputs.phone_rollback_qualification || 'uat' }}
           ENABLE_PHONE_RECOVERY: ${{ inputs.phone_phase == 'cold' && 'false' || vars.AUTH_PHONE_RECOVERY_PROD_ENABLED || 'true' }}
           RELEASE_MODE: ${{ steps.dispatch-authority.outputs.mode }}
+          CONTINUE_NOTICE_API: ${{ steps.maintenance-continue-plan.outputs.notice_api }}
+          CONTINUE_NOTICE_IMAGE: ${{ steps.maintenance-continue-plan.outputs.notice_image }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/phone-rollback
@@ -1198,6 +1222,10 @@ jobs:
           if [ "${RELEASE_MODE:-}" = manual-emergency ]; then
             emergency=(--emergency-receipt /tmp/prod-emergency-admission.json)
           fi
+          maint_notice=()
+          if [[ "${MAINTENANCE_CONTINUE:-false}" == true ]]; then
+            maint_notice=(--maintenance-notice "$CONTINUE_NOTICE_API" --maintenance-notice-image "$CONTINUE_NOTICE_IMAGE")
+          fi
           gcloud auth configure-docker gcr.io --quiet
           python3 deploy/phone/plan.py prepare --run-id "${{ env.EFFECTIVE_RUN_ID }}" \
             --primary-sha "${{ inputs.sha }}" --enable-recovery "$ENABLE_PHONE_RECOVERY" \
@@ -1205,6 +1233,7 @@ jobs:
             --fallback-qualification "$PHONE_ROLLBACK_QUALIFICATION" \
             --release-tools "${RUNNER_TEMP}/release-tools" \
             ${emergency[@]+"${emergency[@]}"} \
+            ${maint_notice[@]+"${maint_notice[@]}"} \
             --output /tmp/phone-rollback/plan.json --github-output "$GITHUB_OUTPUT"
 
       - name: Upload immutable recovery baseline
@@ -1990,6 +2019,8 @@ jobs:
           FENCE: ${{ steps.account-deletion-fence-decision.outputs.required }}
           WEB_IMAGE: ${{ steps.build-frontend-image.outputs.image_reference }}
           API_IMAGE: ${{ steps.build-backend-image.outputs.image_reference }}
+          PHONE_ROLLBACK_SHA: ${{ steps.phone-rollback-plan.outputs.fallback_sha }}
+          PHONE_ROLLBACK_IMAGE: ${{ steps.phone-rollback-plan.outputs.fallback_image }}
           POD_BUILD: ${{ steps.start-pod-image-build.outputs.build_id }}
           REUSED_POD: ${{ steps.start-pod-image-build.outputs.reused_image }}
           WINDOW: ${{ vars.PRODUCTION_261219_WINDOW }}
@@ -2008,14 +2039,22 @@ jobs:
           fi
           CONTINUE_SPEC_JSON="$(python3 - <<'PY'
           import json, os
-          print(json.dumps({
+          spec = {
               "api_image": os.environ["API_IMAGE"],
               "web_image": os.environ["WEB_IMAGE"],
-          }, sort_keys=True))
+          }
+          if os.environ.get("PHONE_ROLLBACK_SHA") and os.environ.get("PHONE_ROLLBACK_IMAGE"):
+              spec["phone_rollback"] = {
+                  "sha": os.environ["PHONE_ROLLBACK_SHA"],
+                  "image": os.environ["PHONE_ROLLBACK_IMAGE"],
+              }
+          print(json.dumps(spec, sort_keys=True))
           PY
           )"
           export CONTINUE_SPEC_JSON
           python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" close
+          echo "notice_api=consent-protocol-notice-${EFFECTIVE_RUN_ID}" >> "$GITHUB_OUTPUT"
+          echo "notice_image=$(jq -er '.image' <<< "$WINDOW")" >> "$GITHUB_OUTPUT"
 
       - name: Verify locked maintenance state before continuing
         id: maintenance-continue
@@ -2515,6 +2554,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_MODE: ${{ steps.dispatch-authority.outputs.mode }}
+          MAINTENANCE_NOTICE_API: ${{ steps.maintenance-continue-plan.outputs.notice_api || steps.maintenance-close.outputs.notice_api }}
+          MAINTENANCE_NOTICE_IMAGE: ${{ steps.maintenance-continue-plan.outputs.notice_image || steps.maintenance-close.outputs.notice_image }}
         run: |
           set -euo pipefail
           if [ -n "${{ inputs.restoration_validation_run }}" ]; then
@@ -2528,10 +2569,15 @@ jobs:
           if [ "${RELEASE_MODE:-}" = manual-emergency ]; then
             emergency=(--emergency-receipt /tmp/prod-emergency-admission.json)
           fi
+          maint_notice=()
+          if [ "${MAINTENANCE:-false}" = "true" ]; then
+            maint_notice=(--maintenance-notice "$MAINTENANCE_NOTICE_API" --maintenance-notice-image "$MAINTENANCE_NOTICE_IMAGE")
+          fi
           python3 deploy/phone/plan.py verify --run-id "${{ env.EFFECTIVE_RUN_ID }}" \
             --primary-sha "${{ inputs.sha }}" --plan /tmp/phone-rollback/plan.json \
             --release-tools "${RUNNER_TEMP}/release-tools" \
             ${emergency[@]+"${emergency[@]}"} \
+            ${maint_notice[@]+"${maint_notice[@]}"} \
             --output /tmp/phone-rollback/qualified.json --github-output "$GITHUB_OUTPUT"
           if [ "${MAINTENANCE:-false}" != "true" ]; then
             "${{ env.PROTOCOL_PYTHON }}" deploy/phone/workos_rollout.py \

@@ -73,7 +73,32 @@ def _outputs(path: Path, **values: str) -> None:
         output.writelines(f"{key}={value}\n" for key, value in values.items())
 
 
-def _existing(revision: dict, directory: Path) -> dict | None:
+def _maintenance_notice(args) -> tuple[str, str] | None:
+    notice = str(getattr(args, "maintenance_notice", "") or "").strip()
+    image = str(getattr(args, "maintenance_notice_image", "") or "").strip()
+    if not notice and not image:
+        return None
+    if not notice or not image:
+        raise ValueError("phone_rollback_maintenance_notice_incomplete")
+    return (notice, image)
+
+
+def _call_existing(
+    revision: dict,
+    directory: Path,
+    maintenance_notice: tuple[str, str] | None,
+) -> dict | None:
+    if maintenance_notice is None:
+        return _existing(revision, directory)
+    return _existing(revision, directory, maintenance_notice=maintenance_notice)
+
+
+def _existing(
+    revision: dict,
+    directory: Path,
+    *,
+    maintenance_notice: tuple[str, str] | None = None,
+) -> dict | None:
     labels = (revision.get("metadata") or {}).get("labels") or {}
     sha = str(labels.get("deploy-sha") or "")
     if not _source_supported(sha):
@@ -93,6 +118,7 @@ def _existing(revision: dict, directory: Path) -> dict | None:
         image=image,
         run_id=labels.get("github-run-id", ""),
         source=labels.get("deploy-source", ""),
+        maintenance_notice=maintenance_notice,
     )
     qualify_image.run(
         [
@@ -314,7 +340,12 @@ def prepare(args) -> dict:
         if chosen is None:
             raise ValueError("phone_rollback_operational_reference_required")
     else:
-        chosen = None if restage else _existing(current, args.output.parent)
+        maintenance_notice = _maintenance_notice(args)
+        chosen = (
+            None
+            if restage
+            else _call_existing(current, args.output.parent, maintenance_notice)
+        )
         if chosen is None:
             chosen = _operational()
         if chosen is None:
@@ -421,8 +452,10 @@ def verify(args) -> dict:
         )
         if plan.get("replacement_of") is not None:
             replaced = plan["replacement_of"]
-            previous = _existing(
-                cloud_document("revisions", replaced["revision"]), args.output.parent
+            previous = _call_existing(
+                cloud_document("revisions", replaced["revision"]),
+                args.output.parent,
+                _maintenance_notice(args),
             )
             if previous is None or any(
                 previous[key] != replaced[key] for key in replaced
@@ -435,8 +468,10 @@ def verify(args) -> dict:
             sha=plan["source"], image=plan["image"], run_id=args.run_id
         )
     elif plan["mode"] == "existing":
-        checked = _existing(
-            cloud_document("revisions", plan["revision"]), args.output.parent
+        checked = _call_existing(
+            cloud_document("revisions", plan["revision"]),
+            args.output.parent,
+            _maintenance_notice(args),
         )
         if checked is None or any(
             checked[key] != plan[key] for key in ("source", "image", "revision")
@@ -476,6 +511,8 @@ def main() -> int:
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--operational-only", action="store_true")
     parser.add_argument("--emergency-receipt", type=Path)
+    parser.add_argument("--maintenance-notice", default="")
+    parser.add_argument("--maintenance-notice-image", default="")
     args = parser.parse_args()
     try:
         if not re.fullmatch(r"[1-9][0-9]*", args.run_id):

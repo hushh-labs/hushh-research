@@ -350,8 +350,25 @@ def valid(plan, phase):
         )
     source, head = plan["main"], os.environ["GITHUB_SHA"]
     if source != head:
+        is_continue = os.environ.get("MAINTENANCE_CONTINUE") == "true" or phase in (
+            "continue",
+            "continue_plan",
+        )
         require(
-            phase in ("abort", "refence", "restored", "open", "resume", "continue")
+            (
+                phase
+                in (
+                    "abort",
+                    "refence",
+                    "restored",
+                    "open",
+                    "resume",
+                    "continue",
+                    "continue_plan",
+                    "reclose",
+                )
+                or is_continue
+            )
             and all(
                 isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
                 for sha in (source, head)
@@ -365,6 +382,40 @@ def valid(plan, phase):
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise SystemExit("Maintenance blocked: cannot verify source ancestry") from exc
         require(result.returncode == 0, "source ancestry")
+        if is_continue:
+            try:
+                diff = subprocess.run(
+                    ["git", "diff", "--no-renames", "--name-only", source, head],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise SystemExit(
+                    "Maintenance blocked: cannot verify source ancestry"
+                ) from exc
+            changed = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+            allowed_prefixes = (
+                "scripts/ops/",
+                "scripts/ci/",
+                "deploy/phone/",
+            )
+            allowed_files = {
+                ".github/workflows/deploy-production.yml",
+                ".github/workflows/rehearse-uat-maintenance.yml",
+                "docs/operations/releases/maintenance-261219.md",
+                "consent-protocol/tests/test_account_deletion_release_workflow.py",
+                "config/runtime-capacity.json",
+            }
+            require(
+                diff.returncode == 0
+                and bool(changed)
+                and all(
+                    path.startswith(allowed_prefixes) or path in allowed_files
+                    for path in changed
+                ),
+                "source ancestry",
+            )
     if phase in ("close", "replay", "preflight"):
         require(time.time() < plan["expires"], "expired window")
 
@@ -573,14 +624,26 @@ def main(phase):
         )
         if env.get("CONTINUE_SPEC_JSON"):
             raw_spec = json.loads(env["CONTINUE_SPEC_JSON"])
-            allowed_spec_keys = {"api_image", "web_image"}
+            required_spec_keys = {"api_image", "web_image"}
+            allowed_spec_keys = {"api_image", "web_image", "phone_rollback"}
+            rb = raw_spec.get("phone_rollback")
+            rb_valid = rb is None or (
+                isinstance(rb, dict)
+                and set(rb) == {"sha", "image"}
+                and isinstance(rb["sha"], str)
+                and bool(re.fullmatch(r"[0-9a-f]{40}", rb["sha"]))
+                and isinstance(rb["image"], str)
+                and cfg.current.image(rb["image"])
+                and rb["image"] != plan["image"]
+            )
             require(
                 isinstance(raw_spec, dict)
-                and set(raw_spec) == allowed_spec_keys
+                and required_spec_keys <= set(raw_spec) <= allowed_spec_keys
                 and cfg.current.image(raw_spec.get("api_image", ""))
                 and cfg.current.image(raw_spec.get("web_image", ""))
                 and raw_spec["api_image"] != plan["image"]
-                and raw_spec["web_image"] != plan["image"],
+                and raw_spec["web_image"] != plan["image"]
+                and rb_valid,
                 "invalid continue spec",
             )
             plan["continue_spec"] = raw_spec
@@ -725,7 +788,7 @@ def main(phase):
         )
         spec = plan.get("continue_spec") or {}
         require(
-            set(spec) == {"api_image", "web_image"}
+            {"api_image", "web_image"} <= set(spec) <= {"api_image", "web_image", "phone_rollback"}
             and cfg.current.image(spec["api_image"])
             and cfg.current.image(spec["web_image"]),
             "missing pinned images in continue spec",
@@ -738,8 +801,11 @@ def main(phase):
                     "api": plan["api"],
                     "web": plan["web"],
                     "fence": plan["fence"],
+                    "notice_api": plan["notices"][API],
+                    "notice_image": plan["image"],
                     "api_image": spec["api_image"],
                     "web_image": spec["web_image"],
+                    "phone_rollback": spec.get("phone_rollback"),
                 },
                 sort_keys=True,
             ),
@@ -859,7 +925,19 @@ def main(phase):
         )
         revisions.verify({**plan, "candidate_api": candidate}, "closed")
     elif phase in ("promote", "open"):
-        open_inventory = "paused"
+        receipts = subprocess.check_output(
+            ["gcloud", "storage", "ls", prefix(bucket) + run + "/"],
+            text=True,
+            timeout=30,
+        ).splitlines()
+        open_inventory = (
+            "states"
+            if any(
+                item.startswith(prefix(bucket) + run + "/refenced-")
+                for item in receipts
+            )
+            else "paused"
+        )
         if phase == "promote":
             plan.update(
                 candidate_api=env["CANDIDATE_API"], candidate_web=env["CANDIDATE_WEB"]
@@ -874,16 +952,6 @@ def main(phase):
         else:
             plan = candidate_receipt(plan)
             verify_unrestored(plan)
-            receipts = subprocess.check_output(
-                ["gcloud", "storage", "ls", prefix(bucket) + run + "/"],
-                text=True,
-                timeout=30,
-            ).splitlines()
-            if any(
-                item.startswith(prefix(bucket) + run + "/refenced-")
-                for item in receipts
-            ):
-                open_inventory = "states"
             start_watch(watch)
             (watch / "closed").touch()
             inventory(plan, open_inventory)
