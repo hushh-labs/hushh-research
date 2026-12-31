@@ -2732,7 +2732,11 @@ def create_sandbox_edge_gateway_app(
         gateway_slot = manager.try_acquire_gateway_slot(background=background is not None)
         if gateway_slot is None:
             return _high_demand_response(request)
-        slot = await manager.acquire_owner_slot(owner, background=background is not None)
+        # Every open device holds one live stream, so those are counted apart from requests.
+        live_stream = background is not None and background.max_stream_s is not None
+        slot = await manager.acquire_owner_slot(
+            f"{owner}/live" if live_stream else owner, background=background is not None
+        )
         if slot is None:
             gateway_slot.release()
             return _owner_busy_response(request)

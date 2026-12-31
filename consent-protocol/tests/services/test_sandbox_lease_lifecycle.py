@@ -606,6 +606,31 @@ async def test_chat_events_give_their_slot_back_without_a_disconnect(monkeypatch
     assert manager._leases["alice"].active_http_count == 0
 
 
+async def test_open_devices_leave_every_request_slot_free(monkeypatch):
+    manager = _manager()
+    manager._leases["alice"] = _lease("alice")
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", _proxied(manager))
+    app = edge.create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    held = [
+        manager.try_acquire_owner_slot("alice", background=False)
+        for _ in range(edge.OWNER_INFLIGHT_LIMIT)
+    ]
+    async with _client(app) as client:
+        events = "/u/alice/api/one/pod/agent-chat/events"
+        assert (await client.get(events, headers=_auth("alice"))).status_code == 200
+        live = [
+            manager.try_acquire_owner_slot("alice/live", background=True)
+            for _ in range(edge.OWNER_INFLIGHT_LIMIT - edge.OWNER_RESERVED_INTERACTIVE_SLOTS)
+        ]
+        assert (await client.get(events, headers=_auth("alice"))).status_code == 503
+        held.pop().release()
+        chat = await client.post(f"/u/alice/{_CHAT}", headers=_auth("alice"), content=b"{}")
+        assert chat.status_code == 200
+    for slot in [*held, *live]:
+        slot.release()
+    assert manager._owner_inflight == {}
+
+
 async def test_background_read_on_a_stopped_agent_never_claims(monkeypatch):
     manager = _manager()
     claim = AsyncMock(side_effect=AssertionError("background read claimed a pod"))
