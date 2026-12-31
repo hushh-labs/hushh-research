@@ -845,21 +845,30 @@ for (const width of [390, 820, 1200]) {
         await expect(page.locator("[data-app-top-bar]")).toHaveCSS("background-color", canvas);
         await expect(page.locator("[data-app-shell-root]")).toHaveCSS("background-color", canvas);
         expect((await heroBanner.boundingBox())!.width).toBeLessThanOrEqual(880);
-        const artwork = heroBanner.locator('[aria-hidden="true"] > svg[focusable="false"]').first();
+        const artwork = heroBanner.locator(':scope > div > [aria-hidden="true"] > svg[focusable="false"]');
         await expect(artwork).toBeVisible();
         await expect(artwork).toHaveCSS("pointer-events", "none");
         if (schedule) await expect(artwork.locator("[data-art-day]")).toHaveText("14");
         await expect(heroBanner.locator("img, image")).toHaveCount(0);
         // Measure in a single frame while the tab slides into place.
-        const gaps = await artwork.evaluate(svg => {
+        const { gaps, periodGap, alignment } = await artwork.evaluate(svg => {
           const banner = svg.closest("[data-calendar-hero-banner]")!;
           const frame = banner.getBoundingClientRect();
           const art = svg.getBoundingClientRect();
-          const text = banner.querySelector("[data-calendar-summary]")!.getBoundingClientRect();
-          return [art.left - frame.left, frame.right - art.right, art.top - frame.top, frame.bottom - art.bottom,
-            text.left - art.right];
+          const summary = banner.querySelector("[data-calendar-summary]")!;
+          const text = summary.getBoundingClientRect();
+          const period = summary.nextElementSibling?.getBoundingClientRect();
+          const compact = frame.width <= 540;
+          return {
+            gaps: [art.left - frame.left, frame.right - art.right, art.top - frame.top, frame.bottom - art.bottom, text.left - art.right],
+            periodGap: period && (compact ? period.top - text.bottom : period.left - text.right),
+            alignment: compact && period ? Math.abs(period.left - text.left) : 0,
+          };
         });
-        expect(Math.min(...gaps), "Full drawing fits beside the summary").toBeGreaterThan(0);
+        expect(Math.min(...gaps), "Full drawing fits to the left of the summary").toBeGreaterThan(0);
+        if (tab !== "Insights") expect(periodGap).toBeDefined();
+        if (periodGap !== undefined) expect(periodGap).toBeGreaterThanOrEqual(-1);
+        expect(alignment, "Compact period aligns below the summary").toBeLessThanOrEqual(2);
         await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`banner-${tab}-${width}-${dark}.png`) });
         if (tab !== "Schedule") continue;
         const hero = (await heroBanner.boundingBox())!;
