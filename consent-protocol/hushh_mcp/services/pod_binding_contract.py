@@ -21,8 +21,13 @@ LEGACY_DEV39_POD_DIGEST = "sha256:9f771f108e06ad3fe51a433b6cd3753a0b4f8d5b24a00c
 
 ROLE_DEVICE = "device"
 ROLE_APP = "app"
+DEVICE_PLATFORMS: frozenset[str] = frozenset({"macos", "windows", "linux"})
+CROSS_PLATFORM_DESKTOP_PLATFORMS: frozenset[str] = frozenset({"windows", "linux"})
+POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS = "desktop_device_platforms_v1"
 ROLE_BY_PLATFORM: dict[str, str] = {
     "macos": ROLE_DEVICE,
+    "windows": ROLE_DEVICE,
+    "linux": ROLE_DEVICE,
     "web": ROLE_APP,
     "ios": ROLE_APP,
     "android": ROLE_APP,
@@ -76,6 +81,31 @@ def canonical_json(value: Mapping[str, Any]) -> str:
 
 def role_for_platform(platform: str) -> Optional[str]:
     return ROLE_BY_PLATFORM.get(_clean(platform).lower())
+
+
+def pod_supports_device_platform(row: Mapping[str, Any], platform: str) -> bool:
+    """Gate Hub device-binding issuance by destination Pod verifier support.
+
+    Every deployed Pod already accepts ``macos``. ``windows`` and ``linux``
+    bindings require the destination Pod row to explicitly attest
+    ``desktop_device_platforms_v1`` under ``backend_metadata.podCapabilities``
+    so unupgraded Pods never receive bindings they would refuse as
+    ``forged_role``.
+    """
+    clean_platform = _clean(platform).lower()
+    if role_for_platform(clean_platform) != ROLE_DEVICE:
+        return False
+    if clean_platform not in CROSS_PLATFORM_DESKTOP_PLATFORMS:
+        return True
+    metadata = row.get("backend_metadata")
+    if not isinstance(metadata, Mapping):
+        return False
+    capabilities = metadata.get("podCapabilities")
+    if isinstance(capabilities, Mapping):
+        return capabilities.get(POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS) is True
+    if isinstance(capabilities, (list, tuple, set, frozenset)):
+        return POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS in capabilities
+    return False
 
 
 # -- the binding ----------------------------------------------------------------------

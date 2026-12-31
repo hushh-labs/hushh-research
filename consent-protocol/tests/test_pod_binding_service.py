@@ -288,6 +288,175 @@ async def test_role_follows_the_platform_and_puppy_is_a_device_scope(hub_key):
     assert caught.value.code == "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM"
 
 
+async def test_windows_and_linux_device_bindings_gate_on_pod_capability_and_preserve_withdrawal(
+    hub_key,
+):
+    from hushh_mcp.services.pod_binding_contract import POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS
+
+    _, public = _p256_public_b64()
+    devices = _Devices(
+        {
+            "tdv_win": {"platform": "windows", "device_public_key": public},
+            "tdv_lin": {"platform": "linux", "device_public_key": public},
+            "tdv_bad": {"platform": "solaris", "device_public_key": public},
+        }
+    )
+
+    # Legacy pod without desktop_device_platforms_v1 refuses windows and linux at the Hub.
+    legacy = _service(devices=devices)
+    for device_id in ("tdv_win", "tdv_lin", "tdv_bad"):
+        with pytest.raises(pbs.PodBindingError) as caught:
+            await legacy.issue(user_id=USER, device_id=device_id)
+        assert caught.value.code == "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM"
+    with pytest.raises(pbs.PodBindingError) as caught:
+        await legacy.set_puppy_access(user_id=USER, device_id="tdv_win", enabled=True)
+    assert caught.value.code == "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM" and caught.value.status == 409
+
+    # Spoofed/non-boolean capability shapes stay fail-closed.
+    spoofed_row = _row()
+    spoofed_row["backend_metadata"]["podCapabilities"] = {
+        POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: "true"
+    }
+    spoofed = _service(row=spoofed_row, devices=devices)
+    with pytest.raises(pbs.PodBindingError) as caught:
+        await spoofed.issue(user_id=USER, device_id="tdv_win")
+    assert caught.value.code == "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM"
+
+    # Upgraded pod attesting desktop_device_platforms_v1 unlocks windows and linux device bindings.
+    upgraded_row = _row()
+    upgraded_row["backend_metadata"]["podCapabilities"] = [POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS]
+    upgraded = _service(row=upgraded_row, devices=devices)
+    win_issued = await upgraded.issue(user_id=USER, device_id="tdv_win")
+    lin_issued = await upgraded.issue(user_id=USER, device_id="tdv_lin")
+    assert win_issued["role"] == "device" and win_issued["binding"]["platform"] == "windows"
+    assert lin_issued["role"] == "device" and lin_issued["binding"]["platform"] == "linux"
+    await upgraded.set_puppy_access(user_id=USER, device_id="tdv_win", enabled=True)
+    win_puppy = await upgraded.issue(user_id=USER, device_id="tdv_win", puppy_inference=True)
+    assert win_puppy["scopes"] == ["puppy.inference"]
+
+    # Withdrawal remains available even if capability metadata is later cleared.
+    upgraded_row["backend_metadata"].pop("podCapabilities", None)
+    await upgraded.set_puppy_access(user_id=USER, device_id="tdv_win", enabled=False)
+    assert await upgraded.latest(user_id=USER, device_id="tdv_win") is None
+
+
+async def test_locked_owner_rechecks_desktop_capability_on_commit_and_repo_sql_allows_all_desktop_platforms(
+    hub_key,
+):
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.personal_agent_direct_admission import _binding_matches_locked_owner
+    from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
+    from hushh_mcp.services.pod_binding_contract import POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS
+
+    _, public = _p256_public_b64()
+    attested_row = _row()
+    attested_row["backend_metadata"]["podCapabilities"] = [POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS]
+    service = _service(
+        row=attested_row,
+        devices=_Devices(
+            {
+                "tdv_win": {"platform": "windows", "device_public_key": public},
+                "tdv_mac": {"platform": "macos", "device_public_key": public},
+            }
+        ),
+    )
+    issued = await service.issue(user_id=USER, device_id="tdv_win")
+    record = {"serviceUid": attested_row["backend_metadata"]["serviceUid"]}
+    win_device = {"device_public_key": public, "platform": "windows", "status": "active"}
+
+    # Matches while capability is attested on the locked owner row.
+    assert (
+        _binding_matches_locked_owner(
+            attested_row, win_device, issued["binding"], record, user_id=USER, device_id="tdv_win"
+        )
+        is True
+    )
+
+    # Fails closed if desktop_device_platforms_v1 is lost between pre-check and locked commit.
+    downgraded_row = {
+        **attested_row,
+        "backend_metadata": {
+            k: v for k, v in attested_row["backend_metadata"].items() if k != "podCapabilities"
+        },
+    }
+    assert (
+        _binding_matches_locked_owner(
+            downgraded_row, win_device, issued["binding"], record, user_id=USER, device_id="tdv_win"
+        )
+        is False
+    )
+
+    # macOS remains allowed without desktop_device_platforms_v1.
+    mac_issued = await service.issue(user_id=USER, device_id="tdv_mac")
+    mac_device = {"device_public_key": public, "platform": "macos", "status": "active"}
+    assert (
+        _binding_matches_locked_owner(
+            downgraded_row,
+            mac_device,
+            mac_issued["binding"],
+            record,
+            user_id=USER,
+            device_id="tdv_mac",
+        )
+        is True
+    )
+
+    # Verify the actual repository SQL predicates cover macos, windows, and linux,
+    # gate new Windows/Linux grants on desktop_device_platforms_v1, and keep withdrawals ungated.
+    captured: list[tuple[str, dict]] = []
+
+    class _FakeDb:
+        def execute_raw(self, sql: str, params: dict):
+            captured.append((sql, params))
+            return SimpleNamespace(data=[{"binding_version": 2, "selection": {"id": "cmd_1"}}])
+
+    repo = PersonalAgentRegistryRepo(client=_FakeDb())
+    access = {
+        "enabled": True,
+        "podKeyId": POD_KEY_ID,
+        "serviceUid": attested_row["backend_metadata"]["serviceUid"],
+    }
+    readiness = attested_row["backend_metadata"]["directReadiness"]
+    version = await repo.record_puppy_access(
+        user_id=USER, device_id="tdv_win", access=access, readiness=readiness, previous=None
+    )
+    assert version == 2
+    access_sql, access_params = captured[-1]
+    assert "d.platform IN ('macos', 'windows', 'linux')" in access_sql
+    assert "d.platform = 'macos'" in access_sql and "NOT :enabled" in access_sql
+    assert "jsonb_build_array(CAST(:desktop_platforms_cap AS text))" in access_sql
+    assert access_params["desktop_platforms_cap"] == POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS
+
+    command = {
+        "id": "cmd_1",
+        "hushhId": OWNER,
+        "podKeyId": POD_KEY_ID,
+        "serviceUid": attested_row["backend_metadata"]["serviceUid"],
+        "model": "gemma-4-26b-a4b-qat",
+        "catalogVersion": "v1",
+        "acknowledgedAt": 1_800_000_000_000,
+    }
+    await repo.record_puppy_model_selection(
+        user_id=USER,
+        device_id="tdv_win",
+        command=command,
+        expected_version=0,
+        approval=access,
+        readiness=readiness,
+    )
+    await repo.ack_puppy_model_selection(
+        user_id=USER,
+        device_id="tdv_win",
+        previous=command,
+        settled=command,
+        approval=access,
+        readiness=readiness,
+    )
+    assert "d.platform IN ('macos', 'windows', 'linux')" in captured[-2][0]
+    assert "d.platform IN ('macos', 'windows', 'linux')" in captured[-1][0]
+
+
 async def test_puppy_scope_is_refused_for_non_byoc_pod(hub_key):
     _, public = _p256_public_b64()
     service = _service(
