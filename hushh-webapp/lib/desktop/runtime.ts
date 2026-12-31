@@ -87,7 +87,8 @@ export function isDesktopRuntime(): boolean {
 
 /** Whether this build of the desktop app can sign in, which it does in the browser. */
 export function canSignIn(): boolean {
-  return typeof window !== "undefined" && Boolean(window.__HUSHH_DESKTOP__?.openExternalAuth);
+  const bridge = typeof window === "undefined" ? undefined : window.__HUSHH_DESKTOP__;
+  return Boolean(bridge && "account" in bridge);
 }
 
 /**

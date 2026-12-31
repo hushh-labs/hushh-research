@@ -8,6 +8,7 @@ import { ConnectSearchField } from "@/app/connect/connect-search-field";
 import { Search, Users } from "@/components/icons";
 import { LocalPageHeader } from "@/components/local-one/local-page";
 import { NeedsAccount } from "@/components/local-one/needs-account";
+import { ROUTES } from "@/lib/navigation/routes";
 import { connectUnifiedTabs } from "@/lib/navigation/top-shell-tabs";
 
 const VIEWS = {
@@ -51,6 +52,7 @@ export function LocalConnect() {
       </LocalPageHeader>
       <NeedsAccount
         icon={<Icon className="size-7" />}
+        href={ROUTES.CONNECT}
         title={wanted ? "Nobody to search yet" : title}
         text={wanted ? "People and circles show up here once you have an account." : text}
       />

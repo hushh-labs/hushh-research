@@ -15,16 +15,16 @@ export function NeedsAccount({
   icon,
   title,
   text,
+  href,
 }: {
   icon: ReactNode;
   title: string;
   text: string;
+  /** Its page in One, which opens after signing in. */
+  href: string;
 }) {
   const router = useRouter();
-  const signIn = () => {
-    const { pathname, search } = window.location;
-    router.push(`${ROUTES.LOGIN}?redirect=${encodeURIComponent(pathname + search)}`);
-  };
+  const signIn = () => router.push(`${ROUTES.LOGIN}?redirect=${encodeURIComponent(href)}`);
   return (
     <div className={styles.emptyCentered}>
       <div className={styles.emptyCenteredBadge} aria-hidden="true">

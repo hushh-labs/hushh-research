@@ -149,6 +149,8 @@ describe("the offline chat", () => {
     };
     open("");
     expect((await screen.findByText("saved")).parentElement?.textContent).toContain("2");
+    // The app's page-wide link handler would load the web's page, which locks the vault.
+    for (const tile of screen.getAllByRole("link")) expect(tile.dataset.noRouteTransition).toBe("true");
     fireEvent.click(screen.getByRole("link", { name: "Open Mail" }));
     expect(pushed).toHaveBeenLastCalledWith(null, "", "/one?open=gmail");
     open("open=gmail");

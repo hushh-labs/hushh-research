@@ -88,6 +88,7 @@ export function LocalDashboard({ agent, onFiles, onTasks }: LocalPageProps) {
             />
           }
           title={mode.title}
+          href={ONE_CAPABILITIES.find(({ id }) => id === mode.id)?.href ?? mode.href}
           text={getCapabilitySetupCopy(mode.id)?.setupBlurb ?? mode.description}
         />
       </div>

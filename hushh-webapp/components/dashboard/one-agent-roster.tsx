@@ -677,6 +677,7 @@ function AgentGridItem({
         event.preventDefault();
         onOpen(mode);
       })}
+      data-no-route-transition={onOpen && "true"}
       data-profile-body-swipe=""
       aria-label={`Open ${mode.title}`}
       data-testid={`one-agent-tile-${mode.id}`}
@@ -730,6 +731,7 @@ function AgentListRow({ mode, last, onOpen }: {
         event.preventDefault();
         onOpen(mode);
       })}
+      data-no-route-transition={onOpen && "true"}
       data-profile-body-swipe=""
       aria-label={`Open ${mode.title}`}
       title={mode.description}
