@@ -27,24 +27,47 @@ const before = [row("m1", "user", "first question"), row("m2", "assistant", "fir
 const question = row("m3", "user", "asked on the phone");
 const run = { conversationId: "main", transport: "native-adk-v1", startedAt: 1 };
 
-it("shows a question from another device that is saved after its answer starts", async () => {
+function openMainChat() {
   const events = liveStream();
   const answer = liveStream();
-  let saved = before;
-  let busy = false;
+  const pod = { saved: before, busy: false };
   vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({
     conversations: [{ id: "main", title: "One", is_main_chat: true, status: "active", message_count: 2 }],
   }));
-  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () => busy
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () => pod.busy
     ? Response.json({ code: "SANDBOX_OWNER_BUSY" }, { status: 503 })
-    : Response.json({ conversation_id: "main", messages: saved }));
+    : Response.json({ conversation_id: "main", messages: pod.saved }));
   vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (route) => {
     if (route === "agent-chat/events") return events.response;
     if (route === "agent-chat/runs/main/stream") return answer.response;
     return Response.json({});
   });
-
   render(<AgentDockProvider><AgentChatWorkspace retainedCanonicalRoot /></AgentDockProvider>);
+  return { events, answer, pod };
+}
+
+it("shows a question from another device before One's first words", async () => {
+  const { events, answer, pod } = openMainChat();
+  // The answer to this one was stopped, so nothing follows it.
+  const stopped = [...before, row("stopped", "user", "stopped question")];
+  pod.saved = stopped;
+  await screen.findByText("stopped question");
+  await events.push("snapshot", { active: [] });
+  await events.push("run_started", run);
+  pod.saved = [...stopped, question];
+  const shown = await screen.findByText("asked on the phone", undefined, { timeout: 3_000 });
+
+  await answer.push("start", { sessionId: "main" });
+  await answer.push("message", {
+    author: "one", partial: true, id: "a1", content: { parts: [{ text: "Half an answer" }] },
+  });
+  expect(shown.compareDocumentPosition(await screen.findByText(/Half an answer/)))
+    .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(screen.getAllByText("asked on the phone")).toHaveLength(1);
+}, 20_000);
+
+it("shows a question from another device that is saved after its answer starts", async () => {
+  const { events, answer, pod } = openMainChat();
   await screen.findByText("first answer");
   await events.push("snapshot", { active: [] });
   await events.push("run_started", run);
@@ -55,19 +78,19 @@ it("shows a question from another device that is saved after its answer starts",
   await screen.findByText(/Half an answer/);
   expect(screen.queryByText("asked on the phone")).toBeNull();
 
-  saved = [...before, question];
+  pod.saved = [...before, question];
   const shown = await screen.findByText("asked on the phone", undefined, { timeout: 5_000 });
   expect(shown.compareDocumentPosition(screen.getByText(/Half an answer/)))
     .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
-  busy = true;
+  pod.busy = true;
   await answer.push("message", {
     author: "one", partial: false, id: "a1", content: { parts: [{ text: "The full answer" }] },
   });
   await answer.push("done", {});
   await events.push("run_finished", run);
-  saved = [...before, question, row("m4", "assistant", "The saved answer")];
-  busy = false;
+  pod.saved = [...before, question, row("m4", "assistant", "The saved answer")];
+  pod.busy = false;
   await waitFor(() => expect(screen.getByText("The saved answer")).toBeInTheDocument(), { timeout: 8_000 });
   expect(screen.getAllByText("asked on the phone")).toHaveLength(1);
 }, 20_000);

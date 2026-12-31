@@ -2018,7 +2018,7 @@ function isMissingChat(error: unknown): boolean {
   return error instanceof Error && "status" in error && error.status === 404;
 }
 
-const REMOTE_QUESTION_WAIT_MS = [0, 1_000, 2_000, 4_000, 8_000] as const;
+const REMOTE_QUESTION_WAIT_MS = [0, 500, 500, 1_000, 2_000, 4_000, 8_000] as const;
 const CHAT_RELOAD_RETRY_MS = [2_000, 4_000, 8_000, 15_000, 30_000, 60_000] as const;
 
 export function AgentChatWorkspace({
@@ -17875,7 +17875,7 @@ export function AgentChatWorkspace({
         activeMirrorRef.current?.controller === controller;
 
       let bubbleMounted = false;
-      // The agent can save the question a little after its answer starts streaming.
+      // Looks from the start of the run, because the agent saves the question while it answers.
       const showRemoteQuestion = async () => {
         for (const waitMs of REMOTE_QUESTION_WAIT_MS) {
           await new Promise((resolve) => window.setTimeout(resolve, waitMs));
@@ -17888,18 +17888,15 @@ export function AgentChatWorkspace({
             force: true,
           }).catch(() => []);
           if (!isStillMirroring()) return;
-          const saved = storedMessagesToAgentMessages(history);
-          const question = saved.findLast((item) => item.role === "user");
+          const question = storedMessagesToAgentMessages(history).findLast((item) => item.role === "user");
           const shown = messagesRef.current.findLast((item) => item.role === "user");
           if (question && question.id !== shown?.id && question.text !== shown?.text) {
             setMessages((current) => {
               const answerAt = current.findIndex((item) => item.id === mirrorMessageId);
-              return answerAt < 0 ? current : current.toSpliced(answerAt, 0, question);
+              return current.toSpliced(answerAt < 0 ? current.length : answerAt, 0, question);
             });
             return;
           }
-          // The newest saved message is this question, and it is already on screen.
-          if (question && saved.at(-1) === question) return;
         }
       };
       const ensureBubble = () => {
@@ -17925,7 +17922,6 @@ export function AgentChatWorkspace({
         setIsChatLoading(true);
         setIsStreaming(true);
         setStoppableTurn(true);
-        void showRemoteQuestion();
         const stopMirror = async () => {
           if (!isStillMirroring() || stopActiveTurnRef.current !== stopMirror) return;
           const latestToken = getVaultOwnerToken();
@@ -17949,6 +17945,7 @@ export function AgentChatWorkspace({
         stopActiveTurnRef.current = stopMirror;
       };
 
+      void showRemoteQuestion();
       void (async () => {
         let mirrorHasRenderedAnswer = false;
         const mirrorFinalizationWatchdog = createChatFinalizationWatchdog({
