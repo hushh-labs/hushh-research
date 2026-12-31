@@ -445,7 +445,7 @@ export function ChatSavedGoalsCard({
           ...editor.goal,
           ...(editor.goal.status === "active" && !editor.goal.taskIds.length ? { steps: [""] } : {}),
           ...(!updatesApplied && offer.updates),
-        }} tasks={workspace?.tasks ?? []}
+        }} tasks={(workspace?.tasks ?? []).filter(task => task.status !== "deleted")}
           owner={credentials} matchReview={editor.matchReview} error={null} saving={saving || busy}
           onSave={saveEdit} onCancel={closeEditor} />
       ) : (
