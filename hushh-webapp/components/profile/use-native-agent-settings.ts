@@ -96,6 +96,8 @@ export function useNativeAgentSettings(model: AgentSettingsController, active: b
   } else {
     const summary = agentSettingsSummary(model);
     const current = [read("updates-status", "Status", summary.stateLabel)];
+    if (summary.appVersion) current.push(read("updates-app-version", "App version", summary.appVersion));
+    if (summary.appServer) current.push(read("updates-app-server", "App server", summary.appServer));
     if (isPod) current.push(read("updates-version", "Current version", summary.versionLabel ?? "Unavailable"));
     if (summary.release && update.available) current.push(read("updates-new-version", "New version", releaseLabel(summary.release.version, summary.release.releasedAt)));
     const stage = updateProgressStage(update);
