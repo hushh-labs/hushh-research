@@ -785,7 +785,12 @@ class ProductionVerificationTests(unittest.TestCase):
                     self.assertEqual(ops["backup"].call_count, warm_count)
                     controls["switch"].assert_not_called()
 
-        for running_until, expected in ((0, 420), (500, 560)):
+        for wait, argument, clears_at, expected in (
+            (drain.drain, window, None, 420),
+            (drain.drain, window, 500, 560),
+            (drain.idle_database, 1200, None, 180),
+            (drain.idle_database, 1200, 175, 235),
+        ):
             clock = 0
 
             def advance(seconds):
@@ -795,24 +800,29 @@ class ProductionVerificationTests(unittest.TestCase):
             def clients(sql, timeout):
                 self.assertNotIn("pg_terminate_backend", sql)
                 if sql == drain.CLIENTS:
-                    return "0" if running_until and clock >= running_until else "3"
+                    return "0" if clears_at is not None and clock >= clears_at else "3"
                 self.assertIn("idle in transaction", sql)
                 return "3|2|1"
 
+            def stopped(*_):
+                self.assertIs(wait, drain.drain)
+                return clock >= max(240, clears_at or 0)
+
             with (
+                self.subTest(phase=wait.__name__, clears_at=clears_at),
                 mock.patch.object(drain.time, "monotonic", side_effect=lambda: clock),
                 mock.patch.object(drain.time, "sleep", side_effect=advance),
                 mock.patch.object(drain, "_psql", side_effect=clients),
-                mock.patch.object(drain, "_instances", side_effect=lambda *_: clock >= max(240, running_until)),
+                mock.patch.object(drain, "_instances", side_effect=stopped),
             ):
-                if running_until:
-                    drain.drain(window)
+                if clears_at is not None:
+                    wait(argument)
                 else:
                     with self.assertRaisesRegex(
                         SystemExit,
                         "^database clients remain after the application stopped: 2 idle, 1 in transaction$",
                     ):
-                        drain.drain(window)
+                        wait(argument)
                 self.assertEqual(clock, expected)
 
     def test_maintenance_drain_monitoring_filter_uses_one_of_not_mixed_or(self):
