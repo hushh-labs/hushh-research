@@ -90,7 +90,7 @@ export function MessageAttachMenu({ buttonRef, busy = false, disabled, onPick, o
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent data-testid="message-attach-popover" aria-label="Add to message" side="top" align="start"
         sideOffset={10} swipeToDismiss={false} onCloseAutoFocus={keepFocus}
-        className={`${menuMotion.menu} max-h-(--radix-popover-content-available-height) w-[216px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-[12px] border border-[color:var(--app-glass-border)] bg-popover p-[8px] text-foreground shadow-[0_2px_12px_rgba(0,0,0,0.12)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.45)] [contain:layout_style_paint]`}>
+        className={`${menuMotion.menu} max-h-(--radix-popover-content-available-height) w-[236px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-[12px] border border-[color:var(--app-glass-border)] bg-popover p-[8px] text-foreground shadow-[0_2px_12px_rgba(0,0,0,0.12)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.45)] [contain:layout_style_paint]`}>
         {list}
       </PopoverContent>
     </Popover>

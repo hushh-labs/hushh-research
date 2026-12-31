@@ -4008,9 +4008,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               )}
             </div>
             <div className={styles.inboxHeaderActions}>
-              {!(lane === "people" && showArchivedChats) ? (
-                <button type="button" className={cn(styles.refreshButton, styles.inboxNewChatButton)} aria-label="New chat" title="New chat" onClick={openNewChat}><MessageSquareText className="h-[19px] w-[19px]" aria-hidden="true" /></button>
-              ) : null}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button type="button" className={cn(styles.refreshButton, styles.inboxOverflowTrigger)} aria-label="More options" title="More options">
@@ -4079,6 +4076,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   ) : null}
                 </DropdownMenuContent>
               </DropdownMenu>
+              {!(lane === "people" && showArchivedChats) ? (
+                <button type="button" className={cn(styles.refreshButton, styles.inboxNewChatButton)} aria-label="New chat" title="New chat" onClick={openNewChat}><MessageSquareText className="h-[19px] w-[19px]" aria-hidden="true" /></button>
+              ) : null}
               <span className="sr-only" role="status">{listRefreshing ? "Refreshing conversations" : ""}</span>
               {profileAction}
             </div>
@@ -4120,10 +4120,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 styles.inboxFilterChip,
                 "border transition-colors active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2",
                 inboxFilter === value
-                  ? value === "all"
-                    ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] text-[color:var(--chat-accent-ink,var(--chat-accent))]"
-                    : "border-transparent bg-[color:var(--chat-accent)] text-white"
-                  : "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] text-[color:var(--chat-accent-ink,var(--chat-accent))]"
+                  : "border-[color:var(--chat-line)] bg-transparent text-[color:var(--chat-muted)] hover:bg-[color:var(--chat-surface-2)] hover:text-[color:var(--chat-text)]",
               )}
               onClick={() => setFilterChoice({ ownerId: userId, value })}>
               {value === "all" ? "All" : value === "unread" ? "Unread" : "Favorites"}
