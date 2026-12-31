@@ -30,7 +30,7 @@ npm run engine                             # llama-server, once
 npm start
 ```
 
-`npm run check` checks types and runs the unit tests. `npm run test:window` opens the real app, for the window and the vault. `npm run dist` makes an unsigned installer for this system.
+`npm run check` checks types and runs the unit tests. `npm run test:window` opens the real app, for the window and the vault. `npm run e2e` uses the app like a person does and measures it, by area: see [e2e/README.md](e2e/README.md). `npm run dist` makes an unsigned installer for this system.
 
 ## Where things are
 
