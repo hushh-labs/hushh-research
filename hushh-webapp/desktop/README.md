@@ -12,7 +12,7 @@ Cross-platform native desktop shell (`.dmg`, `.exe`, `.AppImage`/`.deb`) for **P
    - External navigation inside the privileged window is denied; OAuth (`https://id.hussh.ai`) runs exclusively in the OS system browser via S256 PKCE.
 3. **App-Owned TypeScript Supervisor + Native `llama-server`:**
    - Reuses audited TypeScript BYOK vault, SSE, A2UI v1.0, and `puppy_envelope` v1 contracts inside an isolated supervisor process.
-   - Supervises a separate checksum-pinned MIT `llama-server` (`llama.cpp` router mode) strictly on `127.0.0.1` ephemeral port with per-launch bearer token and `--models-max 1` initially.
+   - Supervises a separate checksum-pinned MIT `llama-server` (`llama.cpp`, one model at a time) strictly on `127.0.0.1` ephemeral port with per-launch bearer token. It ends with the app, even when the app is killed.
    - Refuses Linux plaintext keyring backends (`basic_text`, `unknown`, `locked`) fail-closed.
 4. **Phased Roadmap:**
    - **Phase 0 (This Scaffold):** Security policy, `DesktopBridge`, `LocalInferenceEngine`, Ed25519-signed model manifest verifier, cross-language `puppy_envelope` v1 golden vector verification, and Marketplace auto-rotation guard.
@@ -25,7 +25,9 @@ Cross-platform native desktop shell (`.dmg`, `.exe`, `.AppImage`/`.deb`) for **P
 
 ```bash
 cd hushh-webapp && npm run desktop:build   # One's pages, in out/. Needs the NEXT_PUBLIC_FIREBASE_* values
-cd desktop && npm ci && npm start
+cd desktop && npm ci
+npm run engine                             # llama-server, once
+npm start
 ```
 
 `npm run check` checks types and runs the unit tests. `npm run test:window` opens the real app. `npm run dist` makes an unsigned installer for this system.
@@ -55,3 +57,10 @@ desktop/src/preload/  what One's pages can see of the app
 3. One line in `src/preload/one.ts`, and its type in `DesktopBridge` in `lib/desktop/runtime.ts`.
 
 For news without a question, such as progress, use `DesktopEvents` and `desktop.tell`. Stop what you started in `desktop.onQuit`.
+
+## Local models
+
+`src/main/models/` runs in two processes. The main process owns the hardware check, the list and the download (`index.ts`). The agent's process answers with `createLocalEngine(modelFolders())` (`engine.ts`), which reads the person's choice from disk before each request. Nothing here ever asks a cloud model.
+
+- **Which models:** `models/list.json`, best first. Only entries with a passed test run (`harness`) are offered. After a change, run `node scripts/sign-test-list.mjs`. That list is for test builds: a release needs one signed with Hussh's own key.
+- **Which engine:** the llama.cpp build and its checksums in `scripts/get-engine.mjs`. To update it, change both and run `npm run check` and a real chat. There is none for Macs with an Intel chip.

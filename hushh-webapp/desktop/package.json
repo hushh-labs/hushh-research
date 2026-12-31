@@ -8,10 +8,11 @@
   "scripts": {
     "start": "npm run build && electron .",
     "build": "node scripts/build.mjs",
+    "engine": "node scripts/get-engine.mjs",
     "check": "tsc && npm test",
     "test": "node --test \"tests/*.test.mjs\"",
     "test:window": "npm run build && node --test tests/window.e2e.mjs",
-    "dist": "npm run build && electron-builder --config electron-builder.mjs"
+    "dist": "npm run engine && npm run build && electron-builder --config electron-builder.mjs"
   },
   "main": "out/main.mjs",
   "author": "Hussh <support@hussh.ai>",

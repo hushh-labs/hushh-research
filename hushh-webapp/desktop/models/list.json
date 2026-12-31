@@ -1,0 +1,68 @@
+[
+  {
+    "id": "gemma-4-26b-a4b-qat",
+    "displayName": "Gemma 4 26B",
+    "license": "Apache-2.0",
+    "engine": "llama_server",
+    "chatTemplate": "embedded",
+    "quantization": "Q4_K_XL",
+    "bytes": 14249047104,
+    "sha256": "a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891",
+    "minRamBytes": 24696061952,
+    "minVramBytes": 18253611008,
+    "primaryUrl": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+    "mirrorUrls": [],
+    "harness": {
+      "certified": false,
+      "suiteVersion": "none",
+      "toolCalling": false,
+      "jsonSchema": false,
+      "streaming": false,
+      "semanticScorePct": 0
+    }
+  },
+  {
+    "id": "gemma-4-12b-qat",
+    "displayName": "Gemma 4 12B",
+    "license": "Apache-2.0",
+    "engine": "llama_server",
+    "chatTemplate": "embedded",
+    "quantization": "Q4_K_XL",
+    "bytes": 6716356800,
+    "sha256": "90fd44e29e0d7cffeb0fd00dc73cfdab9ed0b0e95306ecf7821ea634c940c370",
+    "minRamBytes": 21474836480,
+    "minVramBytes": 10737418240,
+    "primaryUrl": "https://huggingface.co/unsloth/gemma-4-12B-it-qat-GGUF/resolve/980b060c40a8539ac159e0501a3e0f66a6365af3/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
+    "mirrorUrls": [],
+    "harness": {
+      "certified": false,
+      "suiteVersion": "none",
+      "toolCalling": false,
+      "jsonSchema": false,
+      "streaming": false,
+      "semanticScorePct": 0
+    }
+  },
+  {
+    "id": "gemma-4-e4b-qat",
+    "displayName": "Gemma 4 E4B",
+    "license": "Apache-2.0",
+    "engine": "llama_server",
+    "chatTemplate": "embedded",
+    "quantization": "Q4_K_XL",
+    "bytes": 4215695776,
+    "sha256": "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3",
+    "minRamBytes": 11811160064,
+    "minVramBytes": 6979321856,
+    "primaryUrl": "https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+    "mirrorUrls": [],
+    "harness": {
+      "certified": false,
+      "suiteVersion": "none",
+      "toolCalling": false,
+      "jsonSchema": false,
+      "streaming": false,
+      "semanticScorePct": 0
+    }
+  }
+]

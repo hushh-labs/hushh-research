@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { addContextMenu } from "./context-menu";
 import { Desktop } from "./desktop";
+import { addModels } from "./models";
 import { registerPageScheme, servePages } from "./pages";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
@@ -52,6 +53,7 @@ function start() {
 /** Each part of the app plugs into `desktop`, one line each. */
 function addParts() {
   addKeyring(desktop);
+  addModels(desktop);
 }
 
 function openWindow() {

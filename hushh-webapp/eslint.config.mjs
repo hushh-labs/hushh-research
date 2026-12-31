@@ -321,4 +321,12 @@ export default [
       "@next/next/no-html-link-for-pages": "off",
     },
   },
+  // Override: the desktop app's own process is not a page, so it has no ApiService.
+  {
+    files: ["desktop/**/*"],
+    rules: {
+      "no-restricted-syntax": "off",
+      "react-hooks/rules-of-hooks": "off",
+    },
+  },
 ];

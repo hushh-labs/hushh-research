@@ -26,6 +26,10 @@ const config = {
     { from: "../out", to: "pages" },
     { from: "../assets/android", to: ".", filter: ["play-store-icon-512.png"] },
   ],
+  extraResources: [
+    { from: "engine/${os}-${arch}", to: "engine" },
+    { from: "models/llama.cpp-LICENSE.txt", to: "engine/LICENSE" },
+  ],
   extraMetadata: { desktopName: "one-dev.desktop" },
   electronLanguages: ["en", "en-US"],
   publish: null,
