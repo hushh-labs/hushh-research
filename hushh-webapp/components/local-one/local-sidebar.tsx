@@ -89,8 +89,8 @@ export function LocalSidebar({
       <div className="shrink-0 space-y-0.5 border-t border-[color:var(--one-chat-divider)] px-2.5 py-2">
         <SidebarRow icon={ClipboardList} label="Tasks" small onClick={onTasks} />
         <SidebarRow icon={FileText} label="Your files" small active={page === "files"} onClick={onFiles} />
-        <SidebarRow icon={Cpu} label="Change model" small onClick={onChangeModel} />
         <SidebarRow icon={Download} label="Back up" small onClick={onBackUp} />
+        <SidebarRow icon={Cpu} label="Change model" small onClick={onChangeModel} />
         <SidebarRow icon={Lock} label="Lock" small onClick={onLock} />
       </div>
     </div>

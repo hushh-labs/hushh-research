@@ -130,13 +130,61 @@ export function LocalConversation({
 
   useEffect(() => onChat(chatId), [chatId, onChat]);
 
+  const toEnd = useCallback(
+    () => requestAnimationFrame(() => end.current?.scrollIntoView({ block: "end" })),
+    [],
+  );
+
+  /** Shows what the agent added, unless another chat was opened meanwhile. */
+  const add = useCallback(async (work: () => Promise<LocalChatMessage[]>, to = shown.current, replaced = 0) => {
+    setSending(true);
+    setProblem("");
+    try {
+      const added = await work();
+      const [question, reply] = added as [LocalChatMessage, LocalChatMessage];
+      const id = question.chatId;
+      setAnswering(reply.id);
+      // What waits for the new chat goes there too.
+      setQueue((now) => now.map((item) => (item.place === to ? { ...item, place: id } : item)));
+      if (shown.current === to) {
+        goTo(id);
+        setMessages((now) => [...now.slice(0, now.length - replaced), ...added]);
+        toEnd();
+      }
+      await onChanged();
+    } finally {
+      setSending(false);
+    }
+  }, [goTo, onChanged, toEnd]);
+
+  const deliver = useCallback(async (item: Waiting) => {
+    const { text, files, place: to } = item;
+    try {
+      await add(() => agent.send(text, isNew(to) ? undefined : to, files), to);
+    } catch (error) {
+      if (String(error).includes("AGENT_BUSY")) {
+        // A scheduled prompt came first.
+        setAnswering(SOME_REPLY);
+        setQueue((now) => [item, ...now]);
+        return;
+      }
+      setProblem(
+        String(error).includes("CHAT_UNKNOWN")
+          ? "That chat was deleted, so your message is back here."
+          : "That wasn't sent. Try again.",
+      );
+      setDraft((now) => [text, now].filter((part) => part.trim()).join("\n\n"));
+      setAttached((now) => [...files, ...now]);
+    }
+  }, [add, agent]);
+
   // Everything typed meanwhile goes out one by one, in order.
   useEffect(() => {
     const [next] = queue;
     if (!next || answering || sending) return;
     setQueue(queue.slice(1));
     void deliver(next);
-  });
+  }, [answering, deliver, queue, sending]);
 
   useEffect(
     () =>
@@ -188,51 +236,6 @@ export function LocalConversation({
     if (!files.length) return;
     event.preventDefault();
     void attach(files);
-  }
-
-  const toEnd = () => requestAnimationFrame(() => end.current?.scrollIntoView({ block: "end" }));
-
-  /** Shows what the agent added, unless another chat was opened meanwhile. */
-  async function add(work: () => Promise<LocalChatMessage[]>, to = shown.current, replaced = 0) {
-    setSending(true);
-    setProblem("");
-    try {
-      const added = await work();
-      const [question, reply] = added as [LocalChatMessage, LocalChatMessage];
-      const id = question.chatId;
-      setAnswering(reply.id);
-      // What waits for the new chat goes there too.
-      setQueue((now) => now.map((item) => (item.place === to ? { ...item, place: id } : item)));
-      if (shown.current === to) {
-        goTo(id);
-        setMessages((now) => [...now.slice(0, now.length - replaced), ...added]);
-        toEnd();
-      }
-      await onChanged();
-    } finally {
-      setSending(false);
-    }
-  }
-
-  async function deliver(item: Waiting) {
-    const { text, files, place: to } = item;
-    try {
-      await add(() => agent.send(text, isNew(to) ? undefined : to, files), to);
-    } catch (error) {
-      if (String(error).includes("AGENT_BUSY")) {
-        // A scheduled prompt came first.
-        setAnswering(SOME_REPLY);
-        setQueue((now) => [item, ...now]);
-        return;
-      }
-      setProblem(
-        String(error).includes("CHAT_UNKNOWN")
-          ? "That chat was deleted, so your message is back here."
-          : "That wasn't sent. Try again.",
-      );
-      setDraft((now) => [text, now].filter((part) => part.trim()).join("\n\n"));
-      setAttached((now) => [...files, ...now]);
-    }
   }
 
   /** Goes out now, or when One has finished its answer. */
