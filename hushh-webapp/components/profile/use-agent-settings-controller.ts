@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { nativeServerLabel } from "@/lib/runtime/environment-boundary";
+import { resolveClientVersion } from "@/lib/observability/client-version";
 import { useRouter } from "next/navigation";
 import { useBrowserActivationModel } from "@/components/computer-use/browser-activation-panel";
 import { useAzureHostingNoticeModel } from "./azure-hosting-notice";
@@ -61,7 +63,9 @@ export function agentSettingsSummary(model: Pick<AgentSettingsController, "statu
     : version
       ? (isRawBuildIdentifier(version) ? "Current build" : releaseLabel(version, releasedAt))
       : null;
-  return { stateLabel, release, versionLabel, rawBuildLabel, isPersonalSandbox };
+  const appServer = nativeServerLabel();
+  const appVersion = appServer ? resolveClientVersion() : null;
+  return { stateLabel, release, versionLabel, rawBuildLabel, isPersonalSandbox, appVersion, appServer };
 }
 
 function isHostingMode(value: unknown): value is HostingMode {

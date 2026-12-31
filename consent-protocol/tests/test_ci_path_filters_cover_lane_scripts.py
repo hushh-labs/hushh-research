@@ -254,6 +254,85 @@ def _core_outputs(
     return {name: outputs[name] for name in ("ios", "integration_lane", "mcp_lane")}
 
 
+@pytest.mark.parametrize(
+    "target,lower,upper,expected",
+    [
+        ("dev", "consent-protocol/api/a.py", "hushh-webapp/components/b.tsx", ("true", "true")),
+        ("dev", "hushh-webapp/components/a.tsx", "consent-protocol/api/b.py", ("true", "true")),
+        ("uat", "hushh-webapp/components/a.tsx", "consent-protocol/api/b.py", ("true", "true")),
+        (
+            "main",
+            "hushh-webapp/components/a.tsx",
+            "hushh-webapp/components/b.tsx",
+            ("true", "false"),
+        ),
+        ("missing", "consent-protocol/api/a.py", "hushh-webapp/components/b.tsx", None),
+    ],
+)
+def test_merge_group_filters_cover_the_target_stack(
+    target, lower, upper, expected, tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/ci"))
+    from gha_workflow import evaluate
+
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def git(*args):
+        return subprocess.check_output(  # noqa: S603
+            ["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", *args],
+            cwd=tmp_path,
+            env=env,
+            text=True,
+        ).strip()
+
+    git("init", "-q")
+    git("commit", "--allow-empty", "-qm", "base")
+    if target != "missing":
+        git("update-ref", f"refs/remotes/origin/{target}", "HEAD")
+    for path in (lower, upper):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("change")
+        git("add", path)
+        git("commit", "-qm", path)
+
+    group = {"base_ref": f"refs/heads/{target}", "base_sha": git("rev-parse", "HEAD^")}
+    github = {
+        "event_name": "merge_group",
+        "event": {"merge_group": group},
+        "sha": git("rev-parse", "HEAD"),
+    }
+    ctx = {"github": github, "steps": {}}
+    steps = _workflow()["jobs"]["preflight-checks"]["steps"]
+    step = next(s for s in steps if s.get("id") == "queue-base")
+    assert steps.index(step) < steps.index(_paths_filter_step())
+    assert evaluate(step["if"], ctx)
+    output = tmp_path / "outputs"
+    env.update({name: evaluate(value, ctx) for name, value in step["env"].items()})
+    result = subprocess.run(  # noqa: S603
+        ["bash", "-eo", "pipefail", "-c", step["run"]],
+        cwd=tmp_path,
+        env={**env, "GITHUB_OUTPUT": str(output)},
+        check=False,
+    )
+    if expected is None:
+        assert result.returncode != 0
+        return
+    result.check_returncode()
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    ctx["steps"]["queue-base"] = {"outputs": outputs}
+    inputs = _paths_filter_step()["with"]
+    base, head = (evaluate(inputs[name], ctx) for name in ("base", "ref"))
+    paths = git("diff", "--name-only", f"{base}...{head}").splitlines()
+    values = {
+        name: str(any(owner.match_file(path) for path in paths)).lower()
+        for name, owner in _filters().items()
+    }
+    lanes = _resolve_path_outputs(
+        "merge_group", values, tmp_path, override=False, target=group["base_ref"]
+    )
+    assert (lanes["frontend"], lanes["backend"]) == expected
+
+
 def test_only_dev_pull_requests_leave_unaffected_lanes_to_the_queue(tmp_path: Path) -> None:
     unaffected = {"ios_native": "false", "integration_input": "false", "mcp_input": "false"}
     cases = {
