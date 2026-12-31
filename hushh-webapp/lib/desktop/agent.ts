@@ -23,6 +23,8 @@ export interface LocalAttachment {
 /** Everything attached to one question, in characters. Leaves the model room for the chat. */
 export const LOCAL_ATTACHMENTS_MAX = 40_000;
 
+export type LocalRating = "up" | "down" | null;
+
 export interface LocalChatMessage {
   id: string;
   chatId: string;
@@ -38,6 +40,16 @@ export interface LocalChatMessage {
   model?: string;
   cards: LocalCard[];
   attachments?: LocalAttachment[];
+  /** The person's like or dislike. It stays on this computer. */
+  rating?: LocalRating;
+}
+
+/** The newest message of a chat that has the words, or only the chat when its title has them. */
+export interface LocalSearchResult {
+  chat: LocalChatSummary;
+  messageId: string | null;
+  excerpt: string;
+  createdAt: string;
 }
 
 export interface LocalCard {
@@ -92,9 +104,17 @@ export type LocalNotice = "task_due" | "schedule_done" | "schedule_failed";
 export interface LocalAgentBridge {
   listChats(): Promise<LocalChatSummary[]>;
   openChat(chatId: string): Promise<LocalChatMessage[]>;
+  renameChat(chatId: string, title: string): Promise<void>;
   deleteChat(chatId: string): Promise<void>;
+  /** Newest first, one for each chat. */
+  searchChats(query: string): Promise<LocalSearchResult[]>;
   /** Without a chat id, starts a new chat. The reply arrives through onMessage. */
   send(text: string, chatId?: string, attachments?: LocalAttachment[]): Promise<LocalChatMessage[]>;
+  /** Answers the last question of a chat again. The new exchange takes the place of the old one. */
+  regenerate(replyId: string): Promise<LocalChatMessage[]>;
+  /** Removes a question with its reply. A chat goes with its last exchange. */
+  deleteExchange(messageId: string): Promise<void>;
+  rateReply(replyId: string, rating: LocalRating): Promise<void>;
   stop(): Promise<void>;
   /** A button on a card. The changed message arrives through onMessage. */
   cardAction(messageId: string, intent: string): Promise<void>;

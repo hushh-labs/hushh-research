@@ -67,9 +67,15 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
   "engine:stop": () => engine.stop(),
   "agent:list-chats": () => agent.listChats(),
   "agent:open-chat": (chatId) => agent.openChat(text(chatId)),
+  "agent:rename-chat": (chatId, title) => agent.renameChat(text(chatId), text(title)),
   "agent:delete-chat": (chatId) => agent.deleteChat(text(chatId)),
+  "agent:search-chats": (query) => agent.searchChats(text(query)),
   "agent:send": (message, chatId, files = []) =>
     agent.send(text(message), chatId === undefined ? undefined : text(chatId), attachments(files)),
+  "agent:regenerate": (replyId) => agent.regenerate(text(replyId)),
+  "agent:delete-exchange": (messageId) => agent.deleteExchange(text(messageId)),
+  "agent:rate-reply": (replyId, rating) =>
+    agent.rateReply(text(replyId), rating === "up" || rating === "down" ? rating : null),
   "agent:stop": () => agent.stop(),
   "agent:card-action": (messageId, intent) => agent.cardAction(text(messageId), text(intent)),
   "agent:list-files": () => agent.listFiles(),

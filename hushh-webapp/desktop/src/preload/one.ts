@@ -48,8 +48,13 @@ const bridge: Partial<DesktopBridge> = {
   agent: {
     listChats: call("agent:list-chats"),
     openChat: call("agent:open-chat"),
+    renameChat: call("agent:rename-chat"),
     deleteChat: call("agent:delete-chat"),
+    searchChats: call("agent:search-chats"),
     send: call("agent:send"),
+    regenerate: call("agent:regenerate"),
+    deleteExchange: call("agent:delete-exchange"),
+    rateReply: call("agent:rate-reply"),
     stop: call("agent:stop"),
     cardAction: call("agent:card-action"),
     listFiles: call("agent:list-files"),

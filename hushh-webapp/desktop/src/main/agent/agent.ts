@@ -11,6 +11,8 @@ import type {
   LocalFileName,
   LocalFileSave,
   LocalPlans,
+  LocalRating,
+  LocalSearchResult,
 } from "../../../../lib/desktop/agent";
 import type { LocalInferenceEngine } from "../../../../lib/desktop/local-inference-engine";
 import type { Change } from "../vault/store";
@@ -18,7 +20,7 @@ import type { LocalVault } from "../vault/vault";
 import { card } from "./cards";
 import { fileChange, messageChange, readFile, readFiles, taskChange } from "./records";
 import type { Offer, Schedule, StoredChat, StoredMessage, Task } from "./records";
-import { FILE_MAX, runTool } from "./tools";
+import { excerpt, FILE_MAX, oneLine, runTool } from "./tools";
 import { reviewChat, runTurn, warmUp } from "./turn";
 
 const SHOW_EVERY = 40;
@@ -26,6 +28,9 @@ const SAVE_EVERY = 1_000;
 const QUIET_LIMIT = 180_000;
 const MESSAGE_MAX = 8_000;
 const TITLE_MAX = 48;
+const RENAMED_MAX = 160;
+const SEARCH_MAX = 128;
+const FOUND_MAX = 50;
 /** A chat this quiet counts as finished. */
 const REVIEW_AFTER = 120_000;
 
@@ -62,12 +67,76 @@ export class LocalAgent {
     return (await this.messages(chatId)).map(forPage);
   }
 
+  async renameChat(chatId: string, given: string) {
+    const title = oneLine(given, RENAMED_MAX);
+    if (!title) throw new Error("ARGUMENT_INVALID");
+    await this.inOrder(async () => {
+      const chat = await this.opened.get<StoredChat>(chatId);
+      if (!chat || !chatId.startsWith("chat:")) return;
+      await this.opened.write([{ id: chatId, kind: "chat", value: { ...chat, title } }]);
+    });
+  }
+
+  async searchChats(query: string): Promise<LocalSearchResult[]> {
+    const wanted = oneLine(query, SEARCH_MAX).toLowerCase();
+    if (!wanted) return [];
+    const has = (text: string) => oneLine(text, text.length).toLowerCase().includes(wanted);
+    const newest = new Map<string, StoredMessage>();
+    for (const message of await this.opened.list<StoredMessage>("message"))
+      if (has(message.text)) newest.set(message.chatId, message);
+    return (await this.listChats())
+      .filter(({ id, title }) => newest.has(id) || has(title))
+      .slice(0, FOUND_MAX)
+      .map((chat) => {
+        const message = newest.get(chat.id);
+        return {
+          chat,
+          messageId: message?.id ?? null,
+          excerpt: message ? excerpt(message.text, wanted) : "",
+          createdAt: message?.createdAt ?? chat.updatedAt,
+        };
+      });
+  }
+
   async deleteChat(chatId: string) {
     if (this.active?.reply.chatId === chatId) await this.stop();
     await this.change([{ id: chatId, remove: true }]);
   }
 
-  async send(given: string, chatId?: string, attachments: LocalAttachment[] = [], title?: string) {
+  async deleteExchange(messageId: string) {
+    const { chatId, exchange } = await this.exchangeOf(messageId);
+    if (exchange.some(({ id }) => id === this.active?.reply.id)) await this.stop();
+    // A memory review may be reading these words.
+    this.background.abort();
+    await this.inOrder(async () => {
+      const left = (await this.opened.list("message", chatId)).length - exchange.length;
+      await this.opened.write(left > 0 ? exchange.map(removal) : [{ id: chatId, remove: true }]);
+    });
+  }
+
+  /** Not for a reply with cards: what its tools did would be done twice. */
+  async regenerate(replyId: string) {
+    const { chatId, exchange, isLast } = await this.exchangeOf(replyId);
+    const [question, reply] = exchange;
+    if (!isLast || !reply || reply.cards.length) throw new Error("REPLY_KEPT");
+    return this.send(question.text, chatId, question.attachments, undefined, exchange);
+  }
+
+  async rateReply(replyId: string, rating: LocalRating) {
+    await this.inOrder(async () => {
+      const reply = await this.opened.get<StoredMessage>(replyId);
+      if (reply?.role !== "assistant" || reply.status === "running") return;
+      await this.opened.write([messageChange({ ...reply, rating })]);
+    });
+  }
+
+  async send(
+    given: string,
+    chatId?: string,
+    attachments: LocalAttachment[] = [],
+    title?: string,
+    replaced: StoredMessage[] = [],
+  ) {
     const text = given.trim().slice(0, MESSAGE_MAX);
     if (!text && !attachments.length) throw new Error("MESSAGE_EMPTY");
     if (attachments.reduce((sum, file) => sum + file.text.length, 0) > LOCAL_ATTACHMENTS_MAX)
@@ -80,7 +149,8 @@ export class LocalAgent {
       title: title ?? titleOf(text || attachments[0].name),
       updatedAt: now,
     };
-    const history = await this.messages(chat.id);
+    const gone = new Set(replaced.map(({ id }) => id));
+    const history = (await this.messages(chat.id)).filter(({ id }) => !gone.has(id));
     if (this.active) throw new Error("AGENT_BUSY");
     const question = message(chat.id, "user", text, "done");
     if (attachments.length) question.attachments = attachments;
@@ -91,6 +161,7 @@ export class LocalAgent {
     this.background.abort();
     try {
       await this.change([
+        ...replaced.map(removal),
         { id: chat.id, kind: "chat", value: { ...chat, updatedAt: now } },
         messageChange(question),
         messageChange(reply),
@@ -125,11 +196,13 @@ export class LocalAgent {
     this.background = new AbortController();
     const { signal } = this.background;
     const history = await this.messages(chat.id);
-    const reply = history.findLast(({ role }) => role === "assistant");
-    const found = reply?.status === "done" ? await reviewChat(this.engine, this.opened, history, signal) : null;
+    const last = history.findLast(({ role }) => role === "assistant");
+    const found = last?.status === "done" ? await reviewChat(this.engine, this.opened, history, signal) : null;
     await this.inOrder(async () => {
-      if (signal.aborted || !(await this.opened.get(chat.id))) return;
-      const changes = [{ id: chat.id, kind: "chat" as const, value: { ...chat, reviewedAt: chat.updatedAt } }];
+      const now = await this.opened.get<StoredChat>(chat.id);
+      if (signal.aborted || !now) return;
+      const reply = last && (await this.opened.get<StoredMessage>(last.id));
+      const changes = [{ id: chat.id, kind: "chat" as const, value: { ...now, reviewedAt: chat.updatedAt } }];
       const saved = found ? await runTool("add_to_memory", found, this.opened) : null;
       if (!reply || !saved?.card) return this.opened.write(changes);
       reply.cards.push(saved.card);
@@ -235,6 +308,19 @@ export class LocalAgent {
     return messages.map((saved) => (saved.id === running?.id ? running : saved));
   }
 
+  private async exchangeOf(messageId: string) {
+    const found = await this.opened.get<StoredMessage>(messageId);
+    if (!found || !messageId.startsWith("message:")) throw new Error("MESSAGE_UNKNOWN");
+    const messages = await this.messages(found.chatId);
+    const at = messages.findIndex(({ id }) => id === messageId);
+    const start = found.role === "user" ? at : at - 1;
+    return {
+      chatId: found.chatId,
+      exchange: messages.slice(start, start + 2),
+      isLast: start + 2 === messages.length,
+    };
+  }
+
   private async answer({ reply, stop }: ActiveTurn, history: StoredMessage[], question: StoredMessage) {
     const { signal } = stop;
     let shown: NodeJS.Timeout | undefined;
@@ -303,6 +389,8 @@ function message(
   const createdAt = new Date().toISOString();
   return { id: `message:${crypto.randomUUID()}`, chatId, role, text, createdAt, status, cards: [], offers: {} };
 }
+
+const removal = ({ id }: StoredMessage): Change => ({ id, remove: true });
 
 const forPage = ({ offers: _offers, steps: _steps, ...shown }: StoredMessage): LocalChatMessage => shown;
 

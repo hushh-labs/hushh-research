@@ -24,8 +24,13 @@ export interface DesktopCalls {
   "vault:lock": LocalVaultBridge["lock"];
   "agent:list-chats": LocalAgentBridge["listChats"];
   "agent:open-chat": LocalAgentBridge["openChat"];
+  "agent:rename-chat": LocalAgentBridge["renameChat"];
   "agent:delete-chat": LocalAgentBridge["deleteChat"];
+  "agent:search-chats": LocalAgentBridge["searchChats"];
   "agent:send": LocalAgentBridge["send"];
+  "agent:regenerate": LocalAgentBridge["regenerate"];
+  "agent:delete-exchange": LocalAgentBridge["deleteExchange"];
+  "agent:rate-reply": LocalAgentBridge["rateReply"];
   "agent:stop": LocalAgentBridge["stop"];
   "agent:card-action": LocalAgentBridge["cardAction"];
   "agent:list-files": LocalAgentBridge["listFiles"];

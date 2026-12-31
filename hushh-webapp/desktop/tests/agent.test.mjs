@@ -322,6 +322,58 @@ test("One finds words from an earlier chat", async () => {
   assert.match(engine.requests[2].at(-1).content, /class is about kintsugi/);
 });
 
+test("an exchange can be deleted, answered again and rated, and other messages stay", async () => {
+  const engine = scripted([say("One.")], [say("Two.")], [say("Two again.")]);
+  const { agent } = await start(engine);
+  const first = await ask(agent, "First secret");
+  const second = await ask(agent, "Second", first.chatId);
+  await assert.rejects(agent.regenerate(first.id), /REPLY_KEPT/);
+  await agent.rateReply(first.id, "up");
+  await agent.regenerate(second.id);
+  await agent.active?.finished;
+  assert.doesNotMatch(JSON.stringify(engine.requests.at(-1).slice(1)), /Two\./);
+  let messages = await agent.openChat(first.chatId);
+  assert.deepEqual(messages.map(({ text }) => text), ["First secret", "One.", "Second", "Two again."]);
+  assert.equal(messages[1].rating, "up");
+
+  await agent.deleteExchange(messages[0].id);
+  await ask(agent, "Third", first.chatId);
+  assert.doesNotMatch(JSON.stringify(engine.requests.at(-1).slice(1)), /secret|One\./);
+  messages = await agent.openChat(first.chatId);
+  assert.equal(messages[0].text, "Second");
+  await agent.deleteExchange(messages[1].id);
+  await agent.deleteExchange(messages[2].id);
+  assert.deepEqual(await agent.listChats(), []);
+});
+
+test("deleting an answer that is being written stops it for good", async () => {
+  const engine = scripted(function* () {
+    for (;;) yield say("word ");
+  });
+  const { agent } = await start(engine);
+  const [question] = await agent.send("Go on");
+  await agent.deleteExchange(question.id);
+  assert.equal(agent.busy, false);
+  assert.deepEqual(await agent.openChat(question.chatId), []);
+});
+
+test("a reply whose tools changed something isn't made again", async () => {
+  const { agent } = await start(scripted([call("create_task", { title: "Once" })], [say("Added.")]));
+  await assert.rejects(agent.regenerate((await ask(agent, "Add a task")).id), /REPLY_KEPT/);
+});
+
+test("chats are renamed, and found by their words or their title", async () => {
+  const { agent } = await start(scripted([say("Bergen has\nmany stairs.")], [say("Fine.")]));
+  const bergen = await ask(agent, "Where to go?");
+  const other = await ask(agent, "Hello");
+  await agent.renameChat(other.chatId, "  My   stairs plan ");
+  const found = await agent.searchChats("Stairs");
+  assert.deepEqual(found.map(({ chat }) => chat.title), ["My stairs plan", "Where to go?"]);
+  assert.deepEqual([found[0].messageId, found[1].messageId], [null, bergen.id]);
+  assert.equal((await agent.searchChats("has many"))[0].excerpt, "Bergen has many stairs.");
+  assert.deepEqual(await agent.searchChats(" "), []);
+});
+
 test("a day left in a task's title is asked for as the due date", async () => {
   const engine = scripted(
     [call("create_task", { title: "Book flight on Friday" }, "a")],
