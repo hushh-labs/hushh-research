@@ -117,6 +117,8 @@ def inventory(plan, action="read"):
                     cloud(group, kind, "resume", name, LOCATION)
                 elif before == "PAUSED":
                     require(state == "PAUSED", "unexpected activation")
+            elif action == "retry" and key == "jobs/" + cfg.current.cleanup:
+                require(before == "ENABLED", "cleanup was not enabled before closure")
             elif action == "restored":
                 require(state == before, "producer state not restored")
             else:
@@ -289,6 +291,8 @@ def candidate_images(plan):
 def reclose(plan):
     import maintenance_revisions as revisions
 
+    for name in (API, WEB_SERVICE):
+        revisions.revision(name, plan["notices"][name])
     revisions.switch(plan, "closed")
     revisions.verify(plan, "closed", probe=False)
     poll_closed(plan)
@@ -322,6 +326,9 @@ def candidate_receipt(lock):
         "web",
         "closed_backup",
         "notices",
+        "image",
+        "notice_account",
+        "fence",
         "prior",
         "settings",
         "tags",
@@ -618,25 +625,29 @@ def main(phase):
         review(plan, "resume", plan["candidate_api"], plan["candidate_web"])
         revisions.verify(plan, "open")
         poll_open(plan)
-        key = run + "/resuming"
         receipts = subprocess.check_output(
             ["gcloud", "storage", "ls", prefix(bucket) + run + "/"],
             text=True,
             timeout=30,
         ).splitlines()
-        if prefix(bucket) + key in receipts:
+        resuming = prefix(bucket) + run + "/resuming" in receipts
+        retry = prefix(bucket) + run + "/activating" in receipts
+        if resuming or retry:
+            key = run + ("/resuming" if resuming else "/activating")
             started = json.loads(read(bucket, key))
             pending = started.pop("_pending_delivery", {})
             require(started == plan, "resume receipt mismatch")
             plan["_pending_delivery"] = pending
-        else:
-            inventory(plan, "states")
+        if not resuming:
+            inventory(plan, "retry" if retry else "states")
             for name in plan["queues"]:
                 if plan["prior"]["queues/" + name] == "RUNNING":
                     paused_queue(plan, name, resuming=True)
-            if cfg.current.drive:
+            if cfg.current.drive and not retry:
                 retarget_drive(plan)
             if plan["prior"]["jobs/" + cfg.current.cleanup] == "ENABLED":
+                if not retry:
+                    record(plan, "activating")
                 subprocess.run(
                     [
                         env["PROTOCOL_PYTHON"],
@@ -667,6 +678,16 @@ def main(phase):
                         cfg.current.port,
                         "--fence-required",
                         plan["fence"],
+                        "--resume-paused-scheduler",
+                        *(["--activation-retry"] if retry else []),
+                        "--maintenance-notice",
+                        plan["notices"][API],
+                        "--maintenance-image",
+                        plan["image"],
+                        "--maintenance-account",
+                        plan["notice_account"],
+                        "--maintenance-target",
+                        cfg.current.name,
                         "--evidence-prefix",
                         str(watch.parent / "maintenance-account-deletion"),
                     ],
@@ -674,10 +695,13 @@ def main(phase):
                 )
                 require(
                     json.loads(
-                        (watch.parent / "maintenance-account-deletion-activation.json").read_text()
+                        (
+                            watch.parent
+                            / "maintenance-account-deletion-activation.json"
+                        ).read_text()
                     )["status"]
                     == "activated",
-                    "cleanup pending",
+                    "cleanup must be activated, pending_activation is not accepted",
                 )
             record(plan, "resuming")
         inventory(plan, "resume")

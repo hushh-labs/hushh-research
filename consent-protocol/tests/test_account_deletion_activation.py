@@ -63,6 +63,215 @@ def activation_case(monkeypatch, tmp_path):
     return module, args, calls, deleted
 
 
+@pytest.mark.parametrize(
+    ("resume", "retry", "state", "allowed", "actions"),
+    [
+        (False, False, "ENABLED", True, "describe update describe"),
+        (False, False, "PAUSED", False, "describe update describe"),
+        (True, False, "PAUSED", True, "describe update describe resume describe"),
+        (True, True, "PAUSED", True, "describe update describe resume describe"),
+        (True, False, "ENABLED", False, "describe update describe"),
+        (True, True, "ENABLED", True, "describe update describe describe"),
+        (True, True, "DISABLED", False, "describe update describe"),
+    ],
+)
+def test_scheduler_resume_only_after_update(
+    activation_case, monkeypatch, tmp_path, resume, retry, state, allowed, actions
+):
+    module, args, calls, _ = activation_case
+    args.resume_paused_scheduler = resume
+    args.activation_retry = retry
+    trace = tmp_path / "commands"
+    fake = r"""
+gcloud() {
+    [[ "$1 $2 $3" == "iam service-accounts describe" ]] && return 0
+    [[ "$1 $2" == "scheduler jobs" ]] || return 91
+    echo "$3" >> "$TRACE"
+    case "$3" in
+        update) [[ "$4 $5" == "http $JOB_NAME" ]] ;;
+        resume) [[ "$4" == "$JOB_NAME" && "$STATE" == PAUSED ]] || return 92
+                STATE=ENABLED ;;
+        describe)
+            if [[ "$*" == *"value(state)"* ]]; then
+                echo "$STATE"
+            elif [[ "$*" == *"value(state,"* ]]; then
+                printf '%s\t%s\t%s\tPOST\t%s\t%s\n' "$STATE" "$CRON" "$URI" "$SCHEDULER_SERVICE_ACCOUNT_EMAIL" "$OIDC_AUDIENCE"
+            fi ;;
+        *) return 93 ;;
+    esac
+}
+"""
+    original = module.run
+
+    def run(argv, **kwargs):
+        if argv[0] != "bash":
+            return original(argv, **kwargs)
+        if not resume:
+            assert argv[2:] == []
+        env = {
+            key: kwargs["env"][key]
+            for key in (
+                "PROJECT_ID",
+                "BACKEND_URL",
+                "JOB_NAME",
+                "OIDC_AUDIENCE",
+                "SCHEDULER_SERVICE_ACCOUNT_NAME",
+            )
+        }
+        result = subprocess.run(  # noqa: S603 - isolated setup with only shell builtins and fake gcloud
+            [shutil.which("bash"), "-c", fake + Path(argv[1]).read_text(), *argv[1:]],
+            env={**env, "PATH": str(tmp_path), "STATE": state, "TRACE": str(trace)},
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        return result.stdout
+
+    monkeypatch.setattr(module, "run", run)
+    if allowed:
+        module.configure_scheduler(args, lambda *_: None)
+        assert [argv[3] for argv in calls] == ["describe", "run"]
+    else:
+        with pytest.raises(subprocess.CalledProcessError):
+            module.configure_scheduler(args, lambda *_: None)
+        assert not calls
+    assert trace.read_text().split() == actions.split()
+
+
+@pytest.fixture
+def maintenance_case(activation_case, monkeypatch):
+    module, args, calls, deleted = activation_case
+    args.resume_paused_scheduler = True
+    args.activation_retry = False
+    args.maintenance_notice = "consent-protocol-notice-123"
+    args.maintenance_image = "gcr.io/hushh-pda/notice@sha256:" + "a" * 64
+    args.maintenance_account = "notice@hushh-pda.iam.gserviceaccount.com"
+    args.maintenance_target = "production"
+    notice = {
+        "metadata": {
+            "name": args.maintenance_notice,
+            "uid": "notice",
+            "labels": {"maintenance-notice": "123"},
+        },
+        "status": {"imageDigest": args.maintenance_image},
+        "spec": {
+            "serviceAccountName": args.maintenance_account,
+            "containers": [{"env": [{"name": "MAINTENANCE_TARGET", "value": "production"}]}],
+        },
+    }
+    traffic = {"revisionName": args.maintenance_notice, "percent": 0, "tag": "notice"}
+    candidate = "consent-protocol-00499-ver"
+    service = {
+        "metadata": {"uid": "service"},
+        "status": {
+            "traffic": [
+                {"revisionName": candidate, "percent": 100},
+                traffic,
+            ]
+        },
+    }
+    revisions = [notice]
+    for suffix, source in (
+        ("00461-cat", "c"),
+        ("00498-zos", "b"),
+        ("00499-ver", "a"),
+        ("baseline-123", "b"),
+    ):
+        labels = {"deploy-sha": source * 40, "account-deletion-contract": "v201"}
+        if suffix == "baseline-123":
+            labels["maintenance-base"] = "123"
+        else:
+            labels["github-run-id"] = "123" if source == "a" else "122"
+        revisions.append(
+            {"metadata": {"name": "consent-protocol-" + suffix, "uid": suffix, "labels": labels}}
+        )
+    monkeypatch.setattr(
+        module, "supports_current_contract", lambda sha, **_: sha in {c * 40 for c in "abc"}
+    )
+    original = module.run
+
+    def run(argv, **kwargs):
+        value = original(argv, **kwargs)
+        if argv[:4] == ["gcloud", "run", "services", "describe"]:
+            return json.dumps(service)
+        if argv[:4] == ["gcloud", "run", "revisions", "list"]:
+            return json.dumps(revisions)
+        if argv[-1] == module.FENCE_COUNT_SQL:
+            return str(args.live_fences)
+        return value
+
+    monkeypatch.setattr(module, "run", run)
+    return module, args, calls, deleted, notice, traffic
+
+
+@pytest.mark.parametrize(
+    ("target", "fences"), [("production", None), ("uat", 0), ("production", 2), ("production", 1)]
+)
+def test_maintenance_activation_preserves_notice_and_rechecks_fence(
+    maintenance_case, target, fences
+):
+    module, args, calls, deleted, notice, _ = maintenance_case
+    if target == "uat":
+        args.project = "hushh-pda-uat"
+        args.backend_url = args.oidc_audience = "https://api.uat.hushh.ai"
+        args.maintenance_target = notice["spec"]["containers"][0]["env"][0]["value"] = target
+        args.maintenance_account = notice["spec"]["serviceAccountName"] = (
+            f"notice@{args.project}.iam.gserviceaccount.com"
+        )
+        args.maintenance_image = notice["status"]["imageDigest"] = (
+            f"gcr.io/{args.project}/notice@sha256:" + "a" * 64
+        )
+    args.activation_retry = fences is not None
+    args.live_fences = fences
+    evidence = {"status": "blocked"}
+    if fences == 1:
+        with pytest.raises(RuntimeError, match="fence"):
+            module.activate(args, evidence)
+        assert not any(argv[0] == "bash" for argv in calls)
+        return
+    module.activate(args, evidence)
+    assert evidence["status"] == "activated"
+    assert not deleted and not any("update-traffic" in argv for argv in calls)
+    assert sum(argv[-1].endswith("remove_release_fence.sql") for argv in calls) == (fences != 0)
+    assert sum(argv[-1] == module.CONTRACT_SQL for argv in calls) >= 2
+    if fences == 0:
+        assert all("expected_fence_count=2" not in argv for argv in calls)
+        assert sum("expected_fence_count=0" in argv for argv in calls) >= 2
+
+
+@pytest.mark.parametrize(
+    "changed", ["name", "label", "image", "account", "env", "volumes", "traffic", "ordinary"]
+)
+def test_maintenance_notice_requires_exact_receipt(maintenance_case, changed):
+    module, args, calls, deleted, notice, traffic = maintenance_case
+    spec = notice["spec"]
+    if changed == "name":
+        notice["metadata"]["name"] += "-copy"
+    elif changed == "label":
+        notice["metadata"]["labels"]["maintenance-notice"] = "122"
+    elif changed == "image":
+        notice["status"]["imageDigest"] = "gcr.io/hushh-pda/app@sha256:" + "b" * 64
+    elif changed == "account":
+        spec["serviceAccountName"] = "app@hushh-pda.iam.gserviceaccount.com"
+    elif changed == "env":
+        spec["containers"][0]["env"].append({"name": "EXTRA", "value": "1"})
+    elif changed == "volumes":
+        spec["volumes"] = [{"name": "data"}]
+    elif changed == "traffic":
+        traffic["percent"] = 1
+    else:
+        args.resume_paused_scheduler = False
+        args.maintenance_notice = args.maintenance_image = args.maintenance_account = (
+            args.maintenance_target
+        ) = None
+    reason = (
+        "activation_revision_identity_unknown" if changed == "ordinary" else "maintenance_notice_"
+    )
+    with pytest.raises(ValueError, match=reason):
+        module.activate(args, {"status": "blocked"})
+    assert not deleted and not any(argv[0] == "bash" for argv in calls)
+
+
 def test_production_pending_activation_is_durable_and_never_mutates_readers_or_fence(
     activation_case, monkeypatch, tmp_path
 ):

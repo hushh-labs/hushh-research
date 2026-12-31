@@ -276,6 +276,28 @@ class ProductionVerificationTests(unittest.TestCase):
             self.assertNotIn("name", staged["spec"]["containers"][0])
             self.assertNotIn(ingress, staged["metadata"]["annotations"])
 
+            plan.update(
+                api="notice",
+                stage=None,
+                image=f"gcr.io/hushh-pda-uat/notice@{DIGEST}",
+                notice_account="notice@hushh-pda-uat.iam.gserviceaccount.com",
+            )
+            revision["spec"]["serviceAccountName"] = "app"
+            labels = revision["metadata"]["labels"]
+            labels.update({"deploy-sha": "b" * 40, "github-run-id": "6"})
+            with mock.patch.object(revisions.cfg, "current", revisions.cfg.UAT):
+                with mock.patch.dict(labels, {"account-deletion-contract": "v200"}):
+                    with self.assertRaisesRegex(SystemExit, "cleanup contract"):
+                        revisions.prepare(plan)
+                originals = revisions.prepare(plan)
+                self.assertEqual(
+                    originals[name][1]["metadata"]["labels"],
+                    {
+                        "deploy-sha": "b" * 40,
+                        "account-deletion-contract": "v201",
+                    },
+                )
+
     def test_uat_inventory_requires_both_live_queues(self):
         import sys
 
@@ -322,6 +344,193 @@ class ProductionVerificationTests(unittest.TestCase):
         flt = parse_qs(urlparse(captured["path"]).query)["filter"][0]
         self.assertIn('resource.labels.service_name=one_of("consent-protocol","hushh-webapp")', flt)
         self.assertNotIn(" OR ", flt)
+
+    def test_maintenance_drain_requires_late_metrics_and_sanitizes_failures(self):
+        from scripts.ops import maintenance_drain as drain
+
+        plan = {"api": "a", "web": "w", "tags": {}, "notices": {}, "run": "1"}
+        with (
+            mock.patch.object(drain, "_samples") as samples,
+            mock.patch.object(drain.time, "time", return_value=1000) as now,
+            mock.patch.object(drain.time, "monotonic", return_value=100),
+        ):
+            for missing in ({}, {"a": {}}, {"w": {}}):
+                samples.return_value = missing
+                with self.subTest(missing=missing), self.assertRaises(SystemExit):
+                    drain.snapshot_instances(plan)
+
+            api = {"active": [1060], "idle": [1060]}
+            samples.return_value = {"a": api, "w": {"active": [1060], "idle": [1060]}}
+            drain.snapshot_instances(plan)
+            plan["closed_at"] = 1010
+            now.return_value = 1249
+            with self.subTest("lag"):
+                self.assertFalse(drain._instances(plan, 200, 0))
+            api["running"] = 1120
+            now.return_value = 1250
+            self.assertFalse(drain._instances(plan, 200, 0))
+            api["active"].append(1190)
+            self.assertFalse(drain._instances(plan, 200, 0))
+            api["idle"].append(1190)
+            self.assertTrue(drain._instances(plan, 200, 0))
+
+        with (
+            mock.patch.object(
+                drain.subprocess, "check_output", return_value="fake-token"
+            ),
+            mock.patch.object(drain.http.client, "HTTPSConnection") as connect,
+        ):
+            response = connect.return_value.getresponse.return_value
+            response.status = 400
+            response.read.return_value = (
+                b"Bad\r\nfilter\xff\x00 Authorization: Bearer fake-token"
+            )
+            with self.assertRaisesRegex(ValueError, "400.*Bad.*filter") as error:
+                drain.preflight_monitoring()
+            response.read.assert_called_once_with(300)
+            message = str(error.exception)
+            self.assertTrue(message.isascii() and message.isprintable())
+            self.assertNotIn("fake-token", message)
+            self.assertNotIn("Authorization", message)
+
+    def test_maintenance_activation_retry_binds_cleanup_and_recovery(self):
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_revisions as revisions
+            import production_maintenance as engine
+
+        target = engine.cfg.UAT
+        cleanup = target.cleanup
+        bucket = target.bucket
+        plan = {
+            "bucket": bucket,
+            "project": target.project,
+            "run": "7",
+            "sha": SHA,
+            "candidate_api": "api",
+            "candidate_web": "web",
+            "tags": {engine.API: {}},
+            "notices": {name: name + "-notice-7" for name in revisions.SERVICES},
+            "image": f"gcr.io/{target.project}/notice@{DIGEST}",
+            "notice_account": f"notice@{target.project}.iam.gserviceaccount.com",
+            "fence": "true",
+            "jobs": [cleanup, "other"],
+            "queues": ["q"],
+            "prior": {
+                "jobs/" + cleanup: "ENABLED",
+                "jobs/other": "PAUSED",
+                "queues/q": "RUNNING",
+            },
+        }
+        objects = {"replaying": json.dumps(plan)}
+        states = {cleanup: "PAUSED", "other": "PAUSED", "q": "PAUSED"}
+
+        def cloud(group, kind, action, *args):
+            if action == "list":
+                return [{"name": n, "state": states[n]} for n in plan[kind]]
+            self.assertEqual((group, action, args[0]), ("tasks", "resume", "q"))
+            states["q"] = "RUNNING"
+
+        def record(value, phase):
+            key = "7/" + phase
+            self.assertNotIn(key, objects)
+            objects[key] = json.dumps(value)
+
+        def activate(command, **kwargs):
+            parser = ROOT / "deploy/account-deletion/release_target.py"
+            with mock.patch.object(sys, "argv", command[1:]):
+                args = engine.runpy.run_path(str(parser))["parse_arguments"]()
+            self.assertTrue(args.resume_paused_scheduler)
+            self.assertEqual(args.maintenance_notice, plan["notices"][engine.API])
+            if states[cleanup] == "PAUSED":
+                self.assertFalse(args.activation_retry)
+                states[cleanup] = "ENABLED"
+                raise RuntimeError("after fence removal")
+            self.assertTrue(args.activation_retry)
+            (
+                Path(directory) / "maintenance-account-deletion-activation.json"
+            ).write_text('{"status":"activated"}')
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.dict(
+                engine.os.environ,
+                RUNNER_TEMP=directory,
+                GITHUB_RUN_ID="8",
+                MAINTENANCE_RUN="7",
+                MAINTENANCE_BUCKET=bucket,
+                PROTOCOL_PYTHON="python",
+                ACCOUNT_DELETION_SCHEDULER_SERVICE_ACCOUNT_ID="account-deletion-cleanup",
+            ),
+            mock.patch.object(engine.cfg, "current", target),
+            mock.patch.object(engine.cfg, "check_runner"),
+            mock.patch.multiple(
+                engine,
+                valid=mock.DEFAULT,
+                review=mock.DEFAULT,
+                verify_unrestored=mock.DEFAULT,
+                poll_open=mock.DEFAULT,
+                poll_closed=mock.DEFAULT,
+                verify_overdue=mock.DEFAULT,
+            ) as checks,
+            mock.patch.object(engine, "read", side_effect=lambda _, key: objects[key]),
+            mock.patch.object(
+                engine, "candidate_receipt", side_effect=lambda lock: lock
+            ),
+            mock.patch.object(engine, "record", side_effect=record),
+            mock.patch.object(engine, "cloud", side_effect=cloud),
+            mock.patch.object(engine, "paused_queue") as paused,
+            mock.patch.object(
+                engine.subprocess,
+                "check_output",
+                side_effect=lambda *_a, **_k: "\n".join(
+                    engine.prefix(bucket) + key for key in objects
+                ),
+            ),
+            mock.patch.object(engine.subprocess, "run", side_effect=activate) as called,
+            mock.patch.object(revisions, "verify"),
+            mock.patch.object(revisions, "switch") as switch,
+            mock.patch.object(revisions, "revision") as ready,
+        ):
+            paused.side_effect = lambda p, *a, **k: p.setdefault(
+                "_pending_delivery", {"q": ["since", ["id"]]}
+            )
+            with self.assertRaisesRegex(RuntimeError, "after fence"):
+                engine.main("resume")
+            self.assertIn("7/activating", objects)
+            self.assertNotIn("7/resuming", objects)
+            ready.side_effect = [None, SystemExit("unready web notice")]
+            with self.assertRaisesRegex(SystemExit, "unready web"):
+                engine.main("refence")
+            switch.assert_not_called()
+            ready.side_effect = None
+            engine.main("refence")
+            self.assertEqual(
+                ready.call_args_list[-2:],
+                [mock.call(k, v) for k, v in plan["notices"].items()],
+            )
+            switch.assert_called_once_with(plan, "closed")
+            for name, state in (("other", "ENABLED"), ("q", "RUNNING")):
+                with (
+                    mock.patch.dict(states, {name: state}),
+                    self.assertRaises(SystemExit),
+                ):
+                    engine.main("resume")
+            with (
+                mock.patch.dict(objects, {"7/activating": "{}"}),
+                self.assertRaises(SystemExit),
+            ):
+                engine.main("resume")
+            self.assertEqual(called.call_count, 1)
+            paused.side_effect = None
+            engine.main("resume")
+            self.assertIn("7/resumed", objects)
+            self.assertEqual(states["q"], "RUNNING")
+            self.assertEqual(
+                checks["verify_overdue"].call_args.args[0]["_pending_delivery"]["q"][1],
+                ["id"],
+            )
 
     def test_maintenance_requires_a_live_matching_application_database(self):
         from scripts.ops import maintenance_drain as drain

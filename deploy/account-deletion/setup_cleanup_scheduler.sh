@@ -18,6 +18,12 @@ SCHEDULER_SERVICE_ACCOUNT_NAME="${SCHEDULER_SERVICE_ACCOUNT_NAME:-account-deleti
 SCHEDULER_SERVICE_ACCOUNT_EMAIL="${SCHEDULER_SERVICE_ACCOUNT_EMAIL:-}"
 OIDC_AUDIENCE="${OIDC_AUDIENCE:-${BACKEND_URL%/}}"
 
+if (( $# > 2 )) || [[ $# -ge 1 && "${1:-}" != --resume-paused-scheduler ]] ||
+  [[ $# -eq 2 && "${2:-}" != --activation-retry ]]; then
+  echo "Invalid scheduler resume arguments" >&2
+  exit 1
+fi
+
 if [[ -z "${BACKEND_URL}" ]]; then
   echo "BACKEND_URL is required" >&2
   exit 1
@@ -88,6 +94,21 @@ if gcloud scheduler jobs describe "${JOB_NAME}" \
   # from create. Keep command-specific flags out of the shared arguments.
   gcloud scheduler jobs update http "${JOB_NAME}" "${COMMON_ARGS[@]}" \
     --update-headers="Content-Type=application/json" >/dev/null
+  if (( $# )); then
+    state="$(gcloud scheduler jobs describe "${JOB_NAME}" --project="${PROJECT_ID}" \
+      --location="${SCHEDULER_LOCATION}" --format='value(state)')"
+    case "$state" in
+      PAUSED)
+        gcloud scheduler jobs resume "${JOB_NAME}" --project="${PROJECT_ID}" \
+          --location="${SCHEDULER_LOCATION}" >/dev/null ;;
+      ENABLED)
+        [[ "${2:-}" == --activation-retry ]] || exit 1 ;;
+      *) echo "Unexpected cleanup scheduler state" >&2; exit 1 ;;
+    esac
+  fi
+elif (( $# )); then
+  echo "Maintenance cleanup scheduler missing" >&2
+  exit 1
 else
   gcloud scheduler jobs create http "${JOB_NAME}" "${COMMON_ARGS[@]}" \
     --headers="Content-Type=application/json" >/dev/null

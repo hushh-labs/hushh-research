@@ -200,6 +200,21 @@ def prepare(plan):
         require(latest == status["latestCreatedRevisionName"], "pending deployment")
         original = copy.deepcopy(current["spec"]["template"])
         prior = application(name, latest)
+        labels = prior["metadata"]["labels"]
+        require(
+            re.fullmatch("[0-9a-f]{40}", labels.get("deploy-sha", "")),
+            "missing template source",
+        )
+        if name == API:
+            require(
+                labels.get("account-deletion-contract") == "v201",
+                "missing cleanup contract",
+            )
+        original["metadata"]["labels"] = {
+            key: labels[key]
+            for key in ("deploy-sha", "account-deletion-contract")
+            if key in labels
+        }
         require(
             prior["spec"]["serviceAccountName"] != plan["notice_account"],
             "notice identity",
@@ -226,6 +241,7 @@ def reset_templates(plan, originals):
         template = {
             "metadata": {
                 "name": notice,
+                "labels": {"maintenance-notice": plan["run"]},
                 "annotations": {
                     "autoscaling.knative.dev/minScale": "2",
                     "autoscaling.knative.dev/maxScale": "10",
@@ -255,9 +271,8 @@ def reset_templates(plan, originals):
         )
         # Restore every field before the regular deploy can inherit the notice defaults.
         reset = f"{name}-baseline-{plan['run']}"
-        original["metadata"].update(
-            name=reset, labels={"maintenance-base": plan["run"]}
-        )
+        original["metadata"]["name"] = reset
+        original["metadata"]["labels"]["maintenance-base"] = plan["run"]
         replace_with_retry(updated, original, active, tags)
         restored = service(name)
         require(
