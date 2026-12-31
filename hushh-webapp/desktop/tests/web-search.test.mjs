@@ -101,6 +101,7 @@ test("each problem has its own words for the model", async () => {
     request: async () => { throw new TypeError("no network"); },
   });
   assert.equal(offline.result.code, "WEB_SEARCH_OFFLINE");
+  assert.match(offline.result.message, /name no source\. If you know the answer, give it/);
 });
 
 test("a card number is never searched for", async () => {

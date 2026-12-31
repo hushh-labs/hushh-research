@@ -45,11 +45,14 @@ const say = (text) => ({ text });
 /** Each entry answers one request to the model. */
 function scripted(...answers) {
   const requests = [];
+  const toolNames = [];
   return {
     requests,
+    toolNames,
     listModels: async () => [],
-    async *streamChat({ messages, signal }) {
+    async *streamChat({ messages, tools, signal }) {
       requests.push(structuredClone(messages));
+      toolNames.push(tools.map((tool) => tool.function.name));
       const answer = answers.shift() ?? [say("ok")];
       for (const chunk of typeof answer === "function" ? answer(signal) : answer) {
         await new Promise((next) => setImmediate(next));
@@ -294,6 +297,32 @@ test("the next run skips missed ones and weekends", () => {
   assert.equal(parts.nextRun("2026-12-20T08:00", "daily", friday), "2027-01-02T08:00");
   assert.equal(parts.nextRun("2027-01-01T08:00", "weekdays", friday), "2027-01-04T08:00");
   assert.equal(parts.nextRun("2026-12-20T08:00", "weekly", friday), "2027-01-03T08:00");
+});
+
+test("the model hears of web search only while it is on, and always reads the same start", async () => {
+  const engine = scripted();
+  const { agent } = await start(engine);
+  const lastStart = () => JSON.stringify([engine.requests.at(-1)[0], engine.toolNames.at(-1)]);
+  await agent.warmUp();
+  const off = lastStart();
+  assert.doesNotMatch(off, /web.?search/i);
+  assert.match(off, /add_to_memory/);
+  await ask(agent, "What is the capital of Norway?");
+  assert.equal(lastStart(), off);
+
+  await agent.setWebSearch("wikipedia");
+  await ask(agent, "Any news?");
+  const on = lastStart();
+  assert.match(on, /use web_search/);
+  assert.ok(engine.toolNames.at(-1).includes("web_search"));
+  await agent.warmUp();
+  assert.equal(lastStart(), on);
+
+  // Turning it off after a chat lets the model read the new start right away.
+  await agent.setWebSearch(null);
+  await new Promise((next) => setTimeout(next, 50));
+  assert.equal(engine.requests.at(-1)[1].content, "Hi");
+  assert.equal(lastStart(), off);
 });
 
 test("a finished chat is reviewed once, and what it saves can be undone", async () => {

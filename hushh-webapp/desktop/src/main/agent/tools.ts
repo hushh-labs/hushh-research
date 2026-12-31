@@ -61,6 +61,10 @@ const NO_SEARCH: Record<WebSearchErrorCode, string> = {
   failed: "The search service had a problem.",
 };
 
+/** A failed search is no reason to refuse a question the model can answer. */
+const WITHOUT_SEARCH =
+  "There are no results, so name no source. If you know the answer, give it. If it needs fresh facts, say you couldn't look them up.";
+
 /** The names and arguments match the cloud agent's tools in consent-protocol where one exists. */
 export const TOOLS: Record<string, Tool> = {
   read_core_file: {
@@ -213,7 +217,7 @@ export const TOOLS: Record<string, Tool> = {
 
   web_search: {
     description:
-      "Search the web for fresh or public facts, such as news, prices, opening hours or anything you are not sure about. Only the query leaves the computer, so never put private details about the person in it.",
+      "Search the web for fresh facts, such as news, prices and opening hours, and for facts you don't know. Only the query leaves the computer, so never put private details about the person in it.",
     activity: "Searching the web",
     parameters: { query: { type: "string", description: "A few plain search words." } },
     required: ["query"],
@@ -229,7 +233,7 @@ export const TOOLS: Record<string, Tool> = {
         };
       } catch (error) {
         if (!(error instanceof WebSearchError)) throw error;
-        return refuse(`WEB_SEARCH_${error.code.toUpperCase()}`, NO_SEARCH[error.code]);
+        return refuse(`WEB_SEARCH_${error.code.toUpperCase()}`, `${NO_SEARCH[error.code]} ${WITHOUT_SEARCH}`);
       }
     },
   },
@@ -407,7 +411,7 @@ export const TOOLS: Record<string, Tool> = {
 };
 
 /** In the shape the model server expects. Always the same text, so the model can reuse it. */
-export const TOOL_LIST = Object.entries(TOOLS).map(([name, tool]) => ({
+const TOOL_LIST = Object.entries(TOOLS).map(([name, tool]) => ({
   type: "function",
   function: {
     name,
@@ -415,6 +419,10 @@ export const TOOL_LIST = Object.entries(TOOLS).map(([name, tool]) => ({
     parameters: { type: "object", properties: tool.parameters, required: tool.required },
   },
 }));
+
+/** The model gets web_search only while it is on. */
+export const toolList = (webSearch: boolean) =>
+  webSearch ? TOOL_LIST : TOOL_LIST.filter(({ function: { name } }) => name !== "web_search");
 
 /** Runs one call from the model. Models write the arguments, so nothing in them is trusted. */
 export async function runTool(

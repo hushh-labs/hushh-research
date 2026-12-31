@@ -55,9 +55,10 @@ export class LocalAgent {
     private readonly request: typeof fetch = fetch,
   ) {}
 
-  /** Lets the model read the fixed instructions before the first question. */
+  /** Lets the model read the fixed instructions before the next question, which ends this. */
   async warmUp() {
-    await warmUp(this.engine, this.background.signal).catch(() => {});
+    if (this.background.signal.aborted) this.background = new AbortController();
+    await warmUp(this.engine, this.opened, this.background.signal).catch(() => {});
   }
 
   async listChats() {
@@ -289,8 +290,12 @@ export class LocalAgent {
 
   setWebSearch(service: unknown, key?: unknown) {
     return this.inOrder(async () => {
+      const before = await readChoice(this.opened);
       await this.opened.write([await choose(this.opened, service, key)]);
-      return readChoice(this.opened);
+      const now = await readChoice(this.opened);
+      // The instructions differ now, and reading them takes a slow computer many seconds.
+      if (Boolean(before.service) !== Boolean(now.service) && !this.active) void this.warmUp();
+      return now;
     });
   }
 

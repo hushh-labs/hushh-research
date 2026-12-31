@@ -3,10 +3,11 @@
 
 import type { LocalInferenceEngine } from "../../../../lib/desktop/local-inference-engine";
 import type { Change, OpenVault } from "../vault/store";
-import { INSTRUCTIONS, turnContext } from "./instructions";
+import { instructions, turnContext } from "./instructions";
 import { readFiles } from "./records";
 import type { StoredMessage } from "./records";
-import { runTool, TOOL_LIST, TOOLS } from "./tools";
+import { runTool, toolList, TOOLS } from "./tools";
+import { readChoice } from "./web-search";
 
 type ModelMessage = Record<string, unknown>;
 
@@ -43,13 +44,20 @@ interface Turn {
   save(changes: Change[]): Promise<void>;
 }
 
+/** What every request starts with. One place, so the model can reuse what it read. */
+async function fixedStart(vault: OpenVault) {
+  const webSearch = (await readChoice(vault)).service !== null;
+  return { system: { role: "system", content: instructions(webSearch) }, tools: toolList(webSearch) };
+}
+
 /** Answers one message. Fills `reply` as it goes, so whatever exists survives a stop or a crash. */
 export async function runTurn({ request: reach, engine, vault, question, reply, signal, alive, show, save, history }: Turn) {
+  const { system, tools } = await fixedStart(vault);
   const context = turnContext(await readFiles(vault), new Date());
   const newest = { role: "user", content: `${context}\n\n${withFiles(question, question.text)}` };
   const messages: ModelMessage[] = [
-    { role: "system", content: INSTRUCTIONS },
-    ...fitHistory(history, newest.content.length, await contextTokens(engine)),
+    system,
+    ...fitHistory(history, sizeOf(system, tools, newest.content), await contextTokens(engine)),
     newest,
   ];
   const steps: ModelMessage[] = (reply.steps = []);
@@ -60,7 +68,7 @@ export async function runTurn({ request: reach, engine, vault, question, reply, 
     const before = reply.text ? `${reply.text}\n\n` : "";
     let said = "";
     const toolCalls: { id: string; name: string; argumentsJson: string }[] = [];
-    const request = { messages, tools: TOOL_LIST, maxTokens: REPLY_TOKENS, signal };
+    const request = { messages, tools, maxTokens: REPLY_TOKENS, signal };
     for await (const chunk of engine.streamChat(request)) {
       signal.throwIfAborted();
       alive();
@@ -112,12 +120,13 @@ export async function runTurn({ request: reach, engine, vault, question, reply, 
 }
 
 /** A model on the processor needs many seconds for this part, and keeps it afterwards. */
-export async function warmUp(engine: LocalInferenceEngine, signal: AbortSignal) {
+export async function warmUp(engine: LocalInferenceEngine, vault: OpenVault, signal: AbortSignal) {
+  const { system, tools } = await fixedStart(vault);
   const messages = [
-    { role: "system", content: INSTRUCTIONS },
+    system,
     { role: "user", content: "Hi" },
   ];
-  const request = { messages, tools: TOOL_LIST, maxTokens: 1, signal };
+  const request = { messages, tools, maxTokens: 1, signal };
   for await (const _ of engine.streamChat(request));
 }
 
@@ -131,13 +140,14 @@ export async function reviewChat(
   history: StoredMessage[],
   signal: AbortSignal,
 ) {
+  const { system, tools } = await fixedStart(vault);
   const review = `${turnContext(await readFiles(vault), new Date())}\n\n${REVIEW}`;
   const messages = [
-    { role: "system", content: INSTRUCTIONS },
-    ...fitHistory(history, review.length, await contextTokens(engine)),
+    system,
+    ...fitHistory(history, sizeOf(system, tools, review), await contextTokens(engine)),
     { role: "user", content: review },
   ];
-  const request = { messages, tools: TOOL_LIST, maxTokens: REPLY_TOKENS, signal };
+  const request = { messages, tools, maxTokens: REPLY_TOKENS, signal };
   for await (const { toolCalls } of engine.streamChat(request)) {
     const call = toolCalls?.find(({ name }) => name === "add_to_memory");
     if (call) return call.argumentsJson;
@@ -161,10 +171,11 @@ function withFiles({ attachments = [] }: StoredMessage, text: string) {
   return [...files, text].join("\n\n").trim();
 }
 
+const sizeOf = (...parts: unknown[]) => JSON.stringify(parts).length;
+
 /** Drops the oldest messages four at a time, so the start stays the same for several turns. */
-function fitHistory(history: StoredMessage[], newest: number, context: number): ModelMessage[] {
-  const fixed = INSTRUCTIONS.length + JSON.stringify(TOOL_LIST).length + newest;
-  const room = (context - 2 * REPLY_TOKENS) * CHARS_PER_TOKEN - fixed;
+function fitHistory(history: StoredMessage[], taken: number, context: number): ModelMessage[] {
+  const room = (context - 2 * REPLY_TOKENS) * CHARS_PER_TOKEN - taken;
   let turns = history.map((message) => [
     ...(message.steps ?? []),
     {
