@@ -1784,8 +1784,12 @@ def test_maintenance_continue_uses_single_deploy_path_and_valid_migrate_cli() ->
     step_names = [step.get("name") for step in deploy_job["steps"]]
 
     required_shared_steps = [
-        "Drain writers and close both Cloud Run services",
+        "Load locked maintenance continue plan",
+        "Install database proxy before locked maintenance continue",
         "Verify locked maintenance state before continuing",
+        "Enforce production database connection budget before deployment",
+        "Prepare qualified phone rollback and producer stage",
+        "Drain writers and close both Cloud Run services",
         "Apply production DB migrations behind account deletion fence",
         "Migration governance and DB drift gate",
         "Deploy backend using Cloud Build",
@@ -1811,8 +1815,24 @@ def test_maintenance_continue_uses_single_deploy_path_and_valid_migrate_cli() ->
     indices = [step_names.index(name) for name in required_shared_steps]
     assert indices == sorted(indices)
 
-    for name in required_shared_steps[2:]:
+    for name in required_shared_steps[6:]:
         assert "MAINTENANCE_CONTINUE != 'true'" not in str(deploy_steps[name].get("if", "")), name
+
+    cap_run = deploy_steps["Enforce production database connection budget before deployment"]["run"]
+    assert cap_run.index('elif [ -n "$PHONE_ROLLBACK_SHA" ]') < cap_run.index(
+        "--maintenance-continue-notice"
+    )
+    prepare_step = deploy_steps["Prepare qualified phone rollback and producer stage"]
+    assert (
+        prepare_step["env"]["CONTINUE_RB_SHA"]
+        == "${{ steps.maintenance-continue-plan.outputs.phone_rollback_sha }}"
+    )
+    assert (
+        prepare_step["env"]["CONTINUE_RB_IMAGE"]
+        == "${{ steps.maintenance-continue-plan.outputs.phone_rollback_image }}"
+    )
+    assert "--locked-fallback-sha" in prepare_step["run"]
+    assert "--locked-fallback-image" in prepare_step["run"]
 
     phone_step = deploy_steps["Revalidate actual phone rollback after backend deployment attempt"]
     assert 'if [ "${MAINTENANCE:-false}" != "true" ]; then' in phone_step["run"]

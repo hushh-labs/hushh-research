@@ -829,10 +829,20 @@ def main(phase):
         )
         revisions.verify(plan, "closed", probe=False, allow_candidate_tag=True)
         inventory(plan, pause_mode)
-        review(plan, "continue", plan["notices"][API], plan["notices"][WEB_SERVICE])
+        leftovers = revisions.find_leftovers(plan)
+        retire_names = [rev for _, rev in leftovers]
+        review(
+            plan,
+            "continue",
+            plan["notices"][API],
+            plan["notices"][WEB_SERVICE],
+            *retire_names,
+        )
         revisions.verify(plan, "closed", probe=False, allow_candidate_tag=True)
         inventory(plan, pause_mode)
         verify_unrestored(plan)
+        if leftovers:
+            revisions.retire_leftovers(plan, leftovers)
         poll_closed(plan)
         with maintenance_database() as pg:
             old_env = dict(os.environ)
@@ -848,7 +858,7 @@ def main(phase):
     elif phase == "restored":
         operation = env["RESTORE_OPERATION"]
         verify_restore(plan, operation)
-        revisions.verify(plan, "closed", probe=False)
+        revisions.verify(plan, "closed", probe=False, allow_candidate_tag=True)
         start_watch(watch)
         (watch / "closed").touch()
         inventory(plan, "paused")
@@ -866,7 +876,7 @@ def main(phase):
             plan["web"],
         )
         verify_restore(plan, operation)
-        revisions.verify(plan, "closed", probe=False)
+        revisions.verify(plan, "closed", probe=False, allow_candidate_tag=True)
         inventory(plan, "paused")
         idle_database(plan["drain_seconds"])
         require(count_tables() == plan["table_counts"], "restored database changed")

@@ -525,6 +525,147 @@ def verify(plan, mode, *, probe=True, allow_candidate_tag=False):
         require((live_active, live_tags) == (active, tags), "traffic or tag drift")
 
 
+def find_leftovers(plan):
+    """Return sorted (service, revision) leftovers owned strictly by this locked run at 0% traffic."""
+    run = plan["run"]
+    attempt = os.environ.get("GITHUB_RUN_ID", "")
+    spec = plan.get("continue_spec") or {}
+    rehearsal = plan.get("rehearsal_images") or {}
+    rb = spec.get("phone_rollback")
+    leftovers = []
+    for name, key in SERVICES.items():
+        current = service(name)
+        live_active, _ = routes(current)
+        status = current.get("status") or {}
+        live_latest = {
+            status.get("latestCreatedRevisionName"),
+            status.get("latestReadyRevisionName"),
+        }
+        protected = {
+            live_active,
+            plan[key],
+            plan["notices"][name],
+            f"{name}-baseline-{run}",
+            *(plan.get("templates") or {}).get(name, "").split(),
+            *plan["tags"][name].values(),
+        }
+        if attempt:
+            protected.add(f"{name}-baseline-{run}-{attempt}")
+        if plan.get("stage"):
+            protected.add(plan["stage"])
+        allowed = set()
+        if spec.get(f"{key}_image"):
+            allowed.add(("deploy-production", plan["sha"], spec[f"{key}_image"]))
+        if rehearsal.get(name):
+            allowed.add(("deploy-uat", plan["sha"], rehearsal[name]))
+        if name == API and isinstance(rb, dict) and rb.get("sha") and rb.get("image"):
+            allowed.add(("deploy-production-phone-rollback", rb["sha"], rb["image"]))
+        rows = cloud("run", "revisions", "list", "--service=" + name, REGION) or []
+        for row in rows:
+            meta = row.get("metadata") or {}
+            rev_name = meta.get("name", "")
+            labels = meta.get("labels") or {}
+            digest = (row.get("status") or {}).get("imageDigest")
+            if (
+                not rev_name
+                or rev_name in protected
+                or labels.get("serving.knative.dev/service") != name
+            ):
+                continue
+            is_attempt_candidate = (
+                labels.get("github-run-id") == run
+                and (labels.get("deploy-source"), labels.get("deploy-sha"), digest) in allowed
+            )
+            is_prior_retry_reset = (
+                labels.get("maintenance-base") == run
+                and rev_name.startswith(f"{name}-baseline-{run}-")
+                and rev_name not in live_latest
+            )
+            if is_attempt_candidate or is_prior_retry_reset:
+                leftovers.append((name, rev_name))
+    return sorted(leftovers)
+
+
+def _reset_template_for_retirement(plan, name, current):
+    """Advance spec.template off a leftover latestCreatedRevisionName before deletion."""
+    run = plan["run"]
+    attempt = os.environ["GITHUB_RUN_ID"]
+    require(re.fullmatch(r"[1-9][0-9]*", attempt), "invalid retry run id")
+    baseline = f"{name}-baseline-{run}"
+    saved = application(name, plan["templates"][name])
+    expected = copy.deepcopy(application(name, baseline))
+    require(
+        pinned_spec(expected) == pinned_spec(saved)
+        and template_labels(name, expected, plan) == template_labels(name, saved, plan),
+        "baseline template drift",
+    )
+    annotations = {
+        k: v
+        for k, v in expected["metadata"].get("annotations", {}).items()
+        if not k.startswith("serving.knative.dev/")
+        and k
+        not in {
+            "run.googleapis.com/operation-id",
+            "run.googleapis.com/client-name",
+            "run.googleapis.com/client-version",
+        }
+    }
+    reset_name = f"{name}-baseline-{run}-{attempt}"
+    labels = template_labels(name, expected, plan)
+    labels["maintenance-base"] = run
+    spec = copy.deepcopy(expected["spec"])
+    spec["containers"][0]["image"] = expected["status"]["imageDigest"]
+    template = {
+        "metadata": {"name": reset_name, "annotations": annotations, "labels": labels},
+        "spec": spec,
+    }
+    active, tags = desired(plan, name, "closed")
+    replace_with_retry(current, template, active, tags)
+    updated = service(name)
+    check_deployment(updated, reset_name, active, tags, "retirement template reset drift")
+
+
+def retire_leftovers(plan, approved):
+    """Detach this run's temporary tags, advance latest off leftovers, and delete only approved leftovers."""
+    current_leftovers = find_leftovers(plan)
+    require(current_leftovers == approved, "leftover revision drift before retirement")
+    if not approved:
+        return
+    for name in SERVICES:
+        current = service(name)
+        service_approved = {rev for svc, rev in approved if svc == name}
+        status = current.get("status") or {}
+        template_name = ((current.get("spec") or {}).get("template") or {}).get("metadata", {}).get("name")
+        latest_names = {
+            status.get("latestCreatedRevisionName"),
+            status.get("latestReadyRevisionName"),
+            template_name,
+        }
+        active, tags = desired(plan, name, "closed")
+        if latest_names & service_approved:
+            _reset_template_for_retirement(plan, name, current)
+        elif routes(current) != (active, tags):
+            replace_with_retry(current, current["spec"]["template"], active, tags)
+    verify(plan, "closed", probe=False)
+    for _, rev_name in approved:
+        subprocess.run(
+            [
+                "gcloud",
+                "run",
+                "revisions",
+                "delete",
+                rev_name,
+                REGION,
+                f"--project={cfg.current.project}",
+                "--quiet",
+            ],
+            check=True,
+            timeout=90,
+        )
+    verify(plan, "closed", probe=False)
+    require(find_leftovers(plan) == [], "leftover revisions still present after retirement")
+
+
 def ensure_probe(plan):
     require(
         routes(service(WEB_SERVICE)) == desired(plan, WEB_SERVICE, "closed"),
@@ -588,6 +729,7 @@ def stage_rehearsal(plan):
             latest = current["status"]["latestCreatedRevisionName"]
             require(
                 latest == baseline
+                or latest.startswith(f"{name}-baseline-{run}-")
                 or latest == f"{name}-rehearsal-{run}"
                 or latest.startswith(f"{name}-rehearsal-{run}-"),
                 "UAT baseline drift",

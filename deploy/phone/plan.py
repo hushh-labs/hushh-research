@@ -21,6 +21,7 @@ from operational_reference import current as _operational
 from operational_reference import revalidate as _verify_operational
 from production_receipt import qualify_release
 from replacement_image import (
+    qualify_locked_replacement_image,
     qualify_replacement_image,
     recheck_main_source,
     same_backend,
@@ -81,6 +82,21 @@ def _maintenance_notice(args) -> tuple[str, str] | None:
     if not notice or not image:
         raise ValueError("phone_rollback_maintenance_notice_incomplete")
     return (notice, image)
+
+
+def _locked_fallback(args) -> tuple[str, str] | None:
+    sha = str(getattr(args, "locked_fallback_sha", "") or "").strip()
+    image = str(getattr(args, "locked_fallback_image", "") or "").strip()
+    if not sha and not image:
+        return None
+    if not sha or not image:
+        raise ValueError("phone_rollback_locked_fallback_incomplete")
+    if (
+        getattr(args, "fallback_qualification", "uat") != "main"
+        or args.fallback_sha != sha
+    ):
+        raise ValueError("phone_rollback_locked_fallback_mismatch")
+    return (sha, image)
 
 
 def _call_existing(
@@ -341,6 +357,7 @@ def prepare(args) -> dict:
             raise ValueError("phone_rollback_operational_reference_required")
     else:
         maintenance_notice = _maintenance_notice(args)
+        locked_fallback = _locked_fallback(args)
         chosen = (
             None
             if restage
@@ -349,7 +366,14 @@ def prepare(args) -> dict:
         if chosen is None:
             chosen = _operational()
         if chosen is None:
-            if main_fallback:
+            if locked_fallback is not None:
+                chosen = qualify_locked_replacement_image(
+                    locked_fallback[0],
+                    locked_fallback[1],
+                    args.release_tools,
+                    args.output.parent,
+                )
+            elif main_fallback:
                 chosen = qualify_replacement_image(
                     args.fallback_sha, args.release_tools, args.output.parent
                 )
@@ -368,9 +392,17 @@ def prepare(args) -> dict:
             else:
                 raise ValueError("phone_rollback_independent_source_unnecessary")
             replaced = {key: chosen[key] for key in ("source", "image", "revision")}
-            chosen = qualify_replacement_image(
-                args.fallback_sha, args.release_tools, args.output.parent
-            )
+            if locked_fallback is not None:
+                chosen = qualify_locked_replacement_image(
+                    locked_fallback[0],
+                    locked_fallback[1],
+                    args.release_tools,
+                    args.output.parent,
+                )
+            else:
+                chosen = qualify_replacement_image(
+                    args.fallback_sha, args.release_tools, args.output.parent
+                )
             chosen["replacement_of"] = replaced
     if chosen["mode"] == "operational" and not _source_supported(chosen["source"]):
         raise ValueError("phone_rollback_operational_source_lacks_current_admission")
@@ -513,6 +545,8 @@ def main() -> int:
     parser.add_argument("--emergency-receipt", type=Path)
     parser.add_argument("--maintenance-notice", default="")
     parser.add_argument("--maintenance-notice-image", default="")
+    parser.add_argument("--locked-fallback-sha", default="")
+    parser.add_argument("--locked-fallback-image", default="")
     args = parser.parse_args()
     try:
         if not re.fullmatch(r"[1-9][0-9]*", args.run_id):

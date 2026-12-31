@@ -910,6 +910,28 @@ jobs:
             val="$(jq -er "$expr" "${RUNNER_TEMP}/maintenance-continue-plan.json")"
             echo "${key}=${val}" >> "$GITHUB_OUTPUT"
           done
+          rb_sha="$(jq -r '.phone_rollback.sha // ""' "${RUNNER_TEMP}/maintenance-continue-plan.json")"
+          rb_img="$(jq -r '.phone_rollback.image // ""' "${RUNNER_TEMP}/maintenance-continue-plan.json")"
+          echo "phone_rollback_sha=${rb_sha}" >> "$GITHUB_OUTPUT"
+          echo "phone_rollback_image=${rb_img}" >> "$GITHUB_OUTPUT"
+
+      - name: Install database proxy before locked maintenance continue
+        if: env.MAINTENANCE_CONTINUE == 'true'
+        shell: bash
+        run: &production_sql_proxy |
+          set -euo pipefail
+          curl -fsSL \
+            https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.18.3/cloud-sql-proxy.linux.amd64 \
+            -o /usr/local/bin/cloud-sql-proxy
+          chmod +x /usr/local/bin/cloud-sql-proxy
+
+      - name: Verify locked maintenance state before continuing
+        id: maintenance-continue
+        if: env.MAINTENANCE_CONTINUE == 'true'
+        run: |
+          set -euo pipefail
+          command -v psql >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+          python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" continue
 
       - name: Enforce production database connection budget before deployment
         shell: bash
@@ -926,9 +948,6 @@ jobs:
         run: |
           set -euo pipefail
           extra=()
-          if [[ "${MAINTENANCE_CONTINUE:-false}" == true ]]; then
-            extra+=(--maintenance-continue-notice "$CONTINUE_NOTICE_API" --maintenance-continue-image "$CONTINUE_NOTICE_IMAGE")
-          fi
           if [[ "$AUTH_DOMAIN_REPAIR" == true ]]; then
             # The exact admitted repair changes no database service. Retain
             # every live/retained workload and reserve, without fictional slots.
@@ -956,6 +975,9 @@ jobs:
                   "$PHONE_ROLLBACK_SHA" != "$TARGET_SHA" ]]; then
               extra=(--candidate-service consent-protocol "${extra[@]}" --dark-api-pair)
             fi
+          fi
+          if [[ "${MAINTENANCE_CONTINUE:-false}" == true ]]; then
+            extra+=(--maintenance-continue-notice "$CONTINUE_NOTICE_API" --maintenance-continue-image "$CONTINUE_NOTICE_IMAGE")
           fi
           timeout --signal=TERM --kill-after=2s 295s python3 scripts/ci/runtime-capacity-budget.py --environment production ${extra[@]+"${extra[@]}"}
 
@@ -1171,12 +1193,7 @@ jobs:
       - name: Prepare database client for held dark review
         if: env.TRAFFIC_POSTURE == 'stage_dark' && steps.scope.outputs.deploy_backend == 'true' && steps.predeploy-state.outputs.backend_sha == '4b0575166b3e00fbfb2ed9a052d59b34afd08fbd' && inputs.main_approval_sha != ''
         shell: bash
-        run: &production_sql_proxy |
-          set -euo pipefail
-          curl -fsSL \
-            https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.18.3/cloud-sql-proxy.linux.amd64 \
-            -o /usr/local/bin/cloud-sql-proxy
-          chmod +x /usr/local/bin/cloud-sql-proxy
+        run: *production_sql_proxy
 
       - name: Verify held dark lifecycle before preparing a replacement reader
         id: held-dark
@@ -1209,6 +1226,8 @@ jobs:
           RELEASE_MODE: ${{ steps.dispatch-authority.outputs.mode }}
           CONTINUE_NOTICE_API: ${{ steps.maintenance-continue-plan.outputs.notice_api }}
           CONTINUE_NOTICE_IMAGE: ${{ steps.maintenance-continue-plan.outputs.notice_image }}
+          CONTINUE_RB_SHA: ${{ steps.maintenance-continue-plan.outputs.phone_rollback_sha }}
+          CONTINUE_RB_IMAGE: ${{ steps.maintenance-continue-plan.outputs.phone_rollback_image }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/phone-rollback
@@ -1225,6 +1244,9 @@ jobs:
           maint_notice=()
           if [[ "${MAINTENANCE_CONTINUE:-false}" == true ]]; then
             maint_notice=(--maintenance-notice "$CONTINUE_NOTICE_API" --maintenance-notice-image "$CONTINUE_NOTICE_IMAGE")
+            if [[ -n "$CONTINUE_RB_SHA" || -n "$CONTINUE_RB_IMAGE" ]]; then
+              maint_notice+=(--locked-fallback-sha "$CONTINUE_RB_SHA" --locked-fallback-image "$CONTINUE_RB_IMAGE")
+            fi
           fi
           gcloud auth configure-docker gcr.io --quiet
           python3 deploy/phone/plan.py prepare --run-id "${{ env.EFFECTIVE_RUN_ID }}" \
@@ -2055,14 +2077,6 @@ jobs:
           python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" close
           echo "notice_api=consent-protocol-notice-${EFFECTIVE_RUN_ID}" >> "$GITHUB_OUTPUT"
           echo "notice_image=$(jq -er '.image' <<< "$WINDOW")" >> "$GITHUB_OUTPUT"
-
-      - name: Verify locked maintenance state before continuing
-        id: maintenance-continue
-        if: env.MAINTENANCE_CONTINUE == 'true'
-        run: |
-          set -euo pipefail
-          command -v psql >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
-          python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" continue
 
       - name: Install fail-closed account deletion release fence
         id: install-account-deletion-fence
