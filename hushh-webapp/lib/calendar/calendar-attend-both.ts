@@ -65,11 +65,15 @@ export function setAttendingAll(userId: string, events: readonly CalendarEventSu
   own(userId);
   const members = [...new Set(events.map(markOf))];
   const chosen = new Set(members);
-  // What is over is dropped here. A new choice replaces the ones it contains; Undo takes back every one that
-  // joined two of these meetings.
-  const replaced = (choice: Choice) => attending ? choice.members.every(member => chosen.has(member))
-    : choice.members.filter(member => chosen.has(member)).length > 1;
-  const others = kept.filter(choice => choice.until > now && !replaced(choice)).sort((a, b) => a.until - b.until);
+  // What is over is dropped here. A new choice replaces the ones it contains. Undo takes these meetings out of
+  // every choice that joined two of them, and leaves the rest of that choice, which was about other meetings.
+  const left = (choice: Choice): Choice[] => {
+    const rest = choice.members.filter(member => !chosen.has(member));
+    if (attending) return rest.length ? [choice] : [];
+    if (choice.members.length - rest.length < 2) return [choice];
+    return rest.length > 1 ? [{ ...choice, members: rest }] : [];
+  };
+  const others = kept.filter(choice => choice.until > now).flatMap(left).sort((a, b) => a.until - b.until);
   const next = attending ? [{ until: Math.max(...events.map(event => eventInterval(event)!.end)), members }] : [];
   let held = attending ? members.length : 0;
   for (const choice of others) {
