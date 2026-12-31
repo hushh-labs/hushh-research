@@ -43,6 +43,17 @@ export type SettledMailProposalReceipt = {
   result: Record<string, unknown>;
 };
 
+export const CALENDAR_UNCERTAIN_MESSAGE =
+  "We could not confirm this. Check your calendar before trying again.";
+const uncertainCalendarProposals = new Set<string>();
+const refusedCalendarProposals = new Map<string, string>();
+export function isCalendarConfirmationUncertain(proposalId: string): boolean {
+  return uncertainCalendarProposals.has(proposalId);
+}
+export function getCalendarProposalRefusalMessage(proposalId: string): string | null {
+  return refusedCalendarProposals.get(proposalId) ?? null;
+}
+
 const settledCalendarProposals = new Map<string, SettledCalendarProposalReceipt>();
 const inFlightCalendarConfirmations = new Map<string, Promise<Record<string, unknown>>>();
 
@@ -60,6 +71,8 @@ export function getSettledCalendarProposal(
 }
 
 export function resetSettledCalendarProposalsForTests(): void {
+  uncertainCalendarProposals.clear();
+  refusedCalendarProposals.clear();
   settledCalendarProposals.clear();
   inFlightCalendarConfirmations.clear();
 }
@@ -379,35 +392,6 @@ export function createSettledCalendarProposalSurface(
   };
 }
 
-function settleCalendarProposalSurface(
-  surface: A2uiSurface | null | undefined,
-  options: {
-    status?: "confirmed" | "dismissed";
-    calendarAction: string;
-    confirmationMessage: string;
-  },
-): A2uiSurface | null {
-  if (!surface) return null;
-  const settled = createSettledCalendarProposalSurface(surface, {
-    status: options.status ?? "confirmed",
-    calendarAction: options.calendarAction,
-    confirmationMessage: options.confirmationMessage,
-  });
-  try {
-    const mutableComponents = surface.components as Map<string, A2uiComponent>;
-    for (const [id, comp] of settled.components.entries()) {
-      mutableComponents.set(id, comp);
-    }
-    const mutableDataModel = surface.dataModel as A2uiJsonObject;
-    mutableDataModel.settledStatus = options.status ?? "confirmed";
-    mutableDataModel.confirmationMessage = options.confirmationMessage;
-    notifyActiveA2uiBridgeChanged();
-  } catch {
-    // Keep confirmation resilient even if a caller passes a frozen surface snapshot.
-  }
-  return settled;
-}
-
 function emitSettledCalendarSurface(
   ctx: A2uiIntentDispatchContext,
   proposalId: string,
@@ -419,13 +403,10 @@ function emitSettledCalendarSurface(
     typeof result.action === "string" && result.action.trim()
       ? result.action.trim().toLowerCase()
       : stringDataField(ctx.surface, "calendarAction").trim().toLowerCase() || "create";
-  const settledSurface = settleCalendarProposalSurface(ctx.surface, {
-    status,
-    calendarAction,
-    confirmationMessage,
-  });
-  if (settledSurface) {
-    ctx.onUpdateSurface?.(settledSurface);
+  if (ctx.surface && ctx.onUpdateSurface) {
+    ctx.onUpdateSurface(createSettledCalendarProposalSurface(ctx.surface, {
+      status, calendarAction, confirmationMessage,
+    }));
   }
   ctx.onSettleSurface?.({
     surfaceId: ctx.surfaceId,
@@ -1352,9 +1333,25 @@ export async function dispatchA2uiSurfaceIntent(
   // 5. Calendar proposals & schedule workspace
   if (head.startsWith("calendar.")) {
     const action = head.slice("calendar.".length);
+    const targetId = normalizeValidatedCalendarProposalId(target);
+    const modelId = normalizeValidatedCalendarProposalId(stringDataField(ctx.surface, "proposalId"));
+    const proposalId = targetId ?? modelId;
+    if (action === "confirm_proposal" || action === "dismiss_proposal") {
+      if ((targetId && modelId && targetId !== modelId) || (ctx.surface && !proposalId)) {
+        ctx.notifyError?.("Could not verify this proposal. Ask One to prepare it again.");
+        return { handled: true, domain: "calendar", action, target };
+      }
+      if (proposalId && uncertainCalendarProposals.has(proposalId)) {
+        ctx.notifyError?.(CALENDAR_UNCERTAIN_MESSAGE);
+        return { handled: true, domain: "calendar", action, target: proposalId };
+      }
+      if (action === "confirm_proposal" && proposalId && refusedCalendarProposals.has(proposalId)) {
+        ctx.notifyError?.(refusedCalendarProposals.get(proposalId)!);
+        return { handled: true, domain: "calendar", action, target: proposalId };
+      }
+    }
     if (action === "confirm_proposal") {
-      const proposalId = target || stringDataField(ctx.surface, "proposalId");
-      if (ctx.vaultAccess && /^gcal_[A-Za-z0-9_-]{16,64}$/.test(proposalId)) {
+      if (ctx.vaultAccess && proposalId) {
         const existing = settledCalendarProposals.get(proposalId);
         if (existing) {
           emitSettledCalendarSurface(ctx, proposalId, existing.message, existing.result);
@@ -1370,10 +1367,9 @@ export async function dispatchA2uiSurfaceIntent(
         try {
           let pending = inFlightCalendarConfirmations.get(proposalId);
           if (!pending) {
-            const { confirmPrivateGoogleAction } = await import(
-              "@/lib/services/private-google-connections"
+            pending = import("@/lib/services/private-google-connections").then(
+              ({ confirmPrivateGoogleAction }) => confirmPrivateGoogleAction(proposalId, "calendar", 1),
             );
-            pending = confirmPrivateGoogleAction(proposalId, "calendar", 1);
             inFlightCalendarConfirmations.set(proposalId, pending);
           }
           let result: Record<string, unknown>;
@@ -1407,11 +1403,24 @@ export async function dispatchA2uiSurfaceIntent(
             confirmationMessage,
           };
         } catch (err) {
-          ctx.notifyError?.(
-            err instanceof Error ? err.message : "Could not save this Google Calendar event right now.",
-          );
+          if (err && typeof err === "object" && "beforeExecution" in err && err.beforeExecution === true) {
+            ctx.notifyError?.("Could not save this event. Please try again.");
+          } else if (
+            err && typeof err === "object" && "calendarRefusal" in err && err.calendarRefusal === true &&
+            err instanceof Error && err.message.trim()
+          ) {
+            refusedCalendarProposals.set(proposalId, err.message);
+            ctx.notifyError?.(err.message);
+          } else {
+            uncertainCalendarProposals.add(proposalId);
+            ctx.notifyError?.(CALENDAR_UNCERTAIN_MESSAGE);
+          }
           return { handled: true, domain: "calendar", action, target: proposalId };
         }
+      }
+      if (ctx.surface || proposalId) {
+        ctx.notifyError?.("Could not confirm this event. Unlock your vault and try again.");
+        return { handled: true, domain: "calendar", action, target };
       }
       emitFollowUp(
         ctx,
@@ -1446,22 +1455,19 @@ export async function dispatchA2uiSurfaceIntent(
       }
     }
     if (action === "dismiss_proposal") {
-      const proposalId = target || stringDataField(ctx.surface, "proposalId");
-      if (/^gcal_[A-Za-z0-9_-]{16,64}$/.test(proposalId)) {
+      if (proposalId) {
         // Say it is dismissed only once the agent can no longer run it.
         try {
           const { cancelPrivateCalendarAction } = await import(
             "@/lib/services/private-google-connections"
           );
           await cancelPrivateCalendarAction(proposalId);
-        } catch (err) {
-          ctx.notifyError?.(
-            err instanceof Error ? err.message : "Could not cancel this Calendar review.",
-          );
+        } catch {
+          ctx.notifyError?.("Could not dismiss this proposal. Check your calendar.");
           return { handled: true, domain: "calendar", action, target: proposalId };
         }
       }
-      if (ctx.surface || ctx.onSettleSurface) {
+      if (proposalId && (ctx.surface || ctx.onSettleSurface)) {
         const title = readCalendarSurfaceTitle(ctx.surface);
         const dismissMessage = title
           ? `Dismissed calendar proposal: ${title}. Nothing was changed.`

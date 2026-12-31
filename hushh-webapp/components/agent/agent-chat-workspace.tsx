@@ -1858,10 +1858,13 @@ export function settleCalendarProposalSurfacesInMessages(
     if (options.messageId && message.id !== options.messageId && !hasValidProposalId) {
       return message;
     }
+    const scoped = options.messageId && message.id !== options.messageId
+      ? { ...options, surfaceId: undefined }
+      : options;
     let messageChanged = false;
     let nextNativeSurfaces = message.nativeSurfaces;
     if (message.nativeSurfaces?.size) {
-      const settledMap = settleCalendarProposalSurfacesInMap(message.nativeSurfaces, options);
+      const settledMap = settleCalendarProposalSurfacesInMap(message.nativeSurfaces, scoped);
       if (settledMap.changed) {
         nextNativeSurfaces = settledMap.surfaces;
         matchedSurface ??= settledMap.matchedSurface;
@@ -1876,7 +1879,7 @@ export function settleCalendarProposalSurfacesInMessages(
         const settled = settleSingleA2uiSurface(
           entry.experience.surfaceId,
           entry.experience.surface,
-          options,
+          scoped,
         );
         if (!settled) return entry;
         expChanged = true;
@@ -1894,10 +1897,22 @@ export function settleCalendarProposalSurfacesInMessages(
         messageChanged = true;
       }
     }
+    let structuredExperience = message.structuredExperience;
+    if (structuredExperience?.type === "one.a2ui_surface.v1") {
+      const settled = settleSingleA2uiSurface(
+        structuredExperience.surfaceId, structuredExperience.surface, scoped,
+      );
+      if (settled) {
+        matchedSurface ??= structuredExperience.surface;
+        structuredExperience = { ...structuredExperience, surface: settled };
+        messageChanged = true;
+      }
+    }
     if (!messageChanged) return message;
     changed = true;
     return {
       ...message,
+      structuredExperience,
       nativeSurfaces: nextNativeSurfaces,
       structuredExperiences: nextStructuredExperiences,
     };
@@ -5384,7 +5399,7 @@ export function AgentChatWorkspace({
       setVisualTurn((current) => {
         if (!current?.nativeVisual?.surfaces.size) return current;
         const settledMap = settleCalendarProposalSurfacesInMap(current.nativeVisual.surfaces, {
-          surfaceId: input.surfaceId,
+          surfaceId: current.nativeVisual.assistantMessageId === input.messageId ? input.surfaceId : undefined,
           proposalId: input.proposalId,
           status: input.status,
           confirmationMessage: input.message,

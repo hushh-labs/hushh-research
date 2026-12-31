@@ -4,7 +4,7 @@ import { afterCalendarCard } from "@/lib/agent/calendar-card-queue";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
@@ -21,6 +21,7 @@ import {
   createSettledCalendarProposalSurface,
   dispatchA2uiSurfaceIntent,
   formatCalendarConfirmationMessage,
+  isCalendarConfirmationUncertain,
   isPendingCalendarProposalSurface,
   resetSettledCalendarProposalsForTests,
 } from "@/lib/a2ui/intent-registry";
@@ -97,83 +98,365 @@ function buildCalendarProposalSurface(
 }
 
 describe("Fix 1: Calendar proposal A2UI settlement and durable confirmation wiring", () => {
-  it("wires AgentBubble onA2uiSettleSurface and onA2uiAppendConfirmationMessage for confirm and dismiss", async () => {
-    const privateGoogle = await import("@/lib/services/private-google-connections");
+  it.each([
+    {
+      label: "Add to Calendar",
+      progress: "Adding to Calendar",
+      status: "confirmed",
+      receipt: "Added to Calendar",
+      message: "Added to your calendar: Design Review on Tue, Dec 22 · 4:00 PM - 4:30 PM IST.",
+    },
+    {
+      label: "Not now",
+      progress: "Dismissing",
+      status: "dismissed",
+      receipt: "Dismissed",
+      message: "Dismissed calendar proposal: Design Review. Nothing was changed.",
+    },
+  ])("locks $label immediately, recovers on failure and settles the memoized bubble on retry", async ({
+    label, progress, status, receipt, message,
+  }) => {
+    const service = await import("@/lib/services/private-google-connections");
     resetSettledCalendarProposalsForTests();
     const proposalId = "gcal_BubbleConfirm_1234567890";
-    const confirmSpy = vi.spyOn(privateGoogle, "confirmPrivateGoogleAction").mockResolvedValue({
+    const surfaceId = "cal_surface_confirm";
+    const surface = buildCalendarProposalSurface(surfaceId, proposalId);
+    const initial: AgentMessage = {
+      id: "msg-cal-1",
+      role: "assistant",
+      text: "Ready to schedule your meeting.",
+      timestamp: "4:00 PM",
+      status: "done",
+      nativeSurfaces: new Map([[surfaceId, surface]]),
+    };
+    const first = Promise.withResolvers<never>();
+    const confirm = vi.spyOn(service, "confirmPrivateGoogleAction").mockResolvedValue({
       status: "confirmed",
       action: "create",
       event: { title: "Design Review" },
     });
+    const dismiss = vi.spyOn(service, "cancelPrivateCalendarAction").mockResolvedValue(undefined);
+    const request = status === "confirmed" ? confirm : dismiss;
+    request.mockReturnValueOnce(first.promise);
+    const append = vi.fn();
+    const settled = vi.fn();
+    function Transcript() {
+      const [row, setRow] = React.useState(initial);
+      const settle = React.useCallback<
+        NonNullable<React.ComponentProps<typeof AgentBubble>["onA2uiSettleSurface"]>
+      >((detail) => {
+        settled(detail);
+        setRow((prior) => settleCalendarProposalSurfacesInMessages([prior], {
+          ...detail, confirmationMessage: detail.message,
+        }).messages[0]!);
+      }, []);
+      return (
+        <AgentBubble
+          message={row}
+          nativeSurfaces={row.nativeSurfaces}
+          vaultOwnerToken="cap_token_test"
+          onA2uiSettleSurface={settle}
+          onA2uiAppendConfirmationMessage={append}
+        />
+      );
+    }
 
     try {
-      const surface = buildCalendarProposalSurface("cal_surface_confirm", proposalId);
-      const nativeSurfaces = new Map<string, A2uiSurface>([["cal_surface_confirm", surface]]);
-      const message: AgentMessage = {
-        id: "msg-cal-1",
-        role: "assistant",
-        text: "Ready to schedule your meeting.",
-        timestamp: "4:00 PM",
-        status: "done",
-        nativeSurfaces,
-      };
-      const onA2uiSettleSurface = vi.fn();
-      const onA2uiAppendConfirmationMessage = vi.fn();
-
-      const { rerender } = render(
-        <AgentBubble
-          message={message}
-          nativeSurfaces={nativeSurfaces}
-          vaultOwnerToken="cap_token_test"
-          onA2uiSettleSurface={onA2uiSettleSurface}
-          onA2uiAppendConfirmationMessage={onA2uiAppendConfirmationMessage}
-        />,
-      );
-
+      render(<Transcript />);
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      const pending = screen.getByRole("button", { name: progress });
+      const sibling = screen.getByRole("button", {
+        name: status === "confirmed" ? "Not now" : "Add to Calendar",
+      });
+      expect(pending).toHaveAttribute("aria-busy", "true");
+      expect(pending).toBeDisabled();
+      expect(sibling).toBeDisabled();
+      fireEvent.click(pending);
+      fireEvent.click(sibling);
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+      expect(status === "confirmed" ? dismiss : confirm).not.toHaveBeenCalled();
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Add to Calendar" }));
+        first.reject(Object.assign(new Error("calendar_internal_error"), { beforeExecution: true }));
       });
+      expect(screen.getByRole("alert")).toHaveTextContent(/Could not/);
+      expect(screen.queryByText(/calendar_internal_error/)).not.toBeInTheDocument();
+      expect(settled).not.toHaveBeenCalled();
+      expect(append).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Add to Calendar" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Not now" })).toBeEnabled();
 
-      const expectedMsg =
-        "Added to your calendar: Design Review on Tue, Dec 22 · 4:00 PM - 4:30 PM IST.";
-      expect(confirmSpy).toHaveBeenCalledTimes(1);
-      expect(onA2uiSettleSurface).toHaveBeenCalledWith({
-        messageId: "msg-cal-1",
-        surfaceId: "cal_surface_confirm",
-        status: "confirmed",
-        message: expectedMsg,
-        proposalId,
-      });
-      expect(onA2uiAppendConfirmationMessage).toHaveBeenCalledWith(expectedMsg);
-
-      // Re-rendering with an immutably settled surface disables the CTA and removes Not now.
-      const settled = settleCalendarProposalSurfacesInMessages([message], {
-        messageId: "msg-cal-1",
-        surfaceId: "cal_surface_confirm",
-        proposalId,
-        status: "confirmed",
-        confirmationMessage: expectedMsg,
-      });
-      expect(settled.changed).toBe(true);
-      expect(settled.messages[0]).not.toBe(message);
-      expect(settled.messages[0]!.nativeSurfaces).not.toBe(nativeSurfaces);
-
-      rerender(
-        <AgentBubble
-          message={settled.messages[0]!}
-          nativeSurfaces={settled.messages[0]!.nativeSurfaces}
-          vaultOwnerToken="cap_token_test"
-          onA2uiSettleSurface={onA2uiSettleSurface}
-          onA2uiAppendConfirmationMessage={onA2uiAppendConfirmationMessage}
-        />,
-      );
-      expect(screen.getByRole("button", { name: "Added to Calendar" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      expect(await screen.findByRole("button", { name: receipt })).toBeDisabled();
+      expect(screen.getByRole("alert")).toHaveTextContent(message);
       expect(screen.queryByRole("button", { name: "Not now" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add to Calendar" })).not.toBeInTheDocument();
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(settled).toHaveBeenCalledWith({
+        messageId: initial.id, surfaceId, status, message, proposalId,
+      });
+      expect(append).toHaveBeenCalledWith(message);
+      expect(surface.dataModel.settledStatus).toBeUndefined();
+      expect(surface.components.has("calendar_confirmation_receipt")).toBe(false);
     } finally {
-      confirmSpy.mockRestore();
+      confirm.mockRestore();
+      dismiss.mockRestore();
       resetSettledCalendarProposalsForTests();
     }
+  });
+
+  it("keeps Add to Calendar disabled after losing the answer to a dispatched request", async () => {
+    const service = await import("@/lib/services/private-google-connections");
+    const confirm = vi.spyOn(service, "confirmPrivateGoogleAction")
+      .mockRejectedValue(new TypeError("network_request_failed"));
+    const surfaceId = "cal_lost_response";
+    const surface = buildCalendarProposalSurface(surfaceId, "gcal_LostResponse_1234567890");
+    const settled = vi.fn();
+    try {
+      render(
+        <AgentBubble
+          message={{ id: "lost", role: "assistant", text: "", timestamp: "4:00 PM", status: "done" }}
+          nativeSurfaces={new Map([[surfaceId, surface]])}
+          vaultOwnerToken="cap_token_test"
+          onA2uiSettleSurface={settled}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Add to Calendar" }));
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "We could not confirm this. Check your calendar before trying again.",
+      );
+      expect(screen.queryByText(/network_request_failed/)).not.toBeInTheDocument();
+      const button = screen.getByRole("button", { name: "Add to Calendar" });
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(settled).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+      resetSettledCalendarProposalsForTests();
+    }
+  });
+
+  it("allows a 40s sleeping-agent wake answer to settle as Added to Calendar instead of timing out at 15s", async () => {
+    vi.useFakeTimers();
+    const { ApiService } = await import("@/lib/services/api-service");
+    const proposalId = "gcal_SleepWake40s_1234567890";
+    const surfaceId = "cal_sleep_wake_40s";
+    const surface = buildCalendarProposalSurface(surfaceId, proposalId);
+    let capturedSignal: AbortSignal | undefined;
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("The operation timed out.", "TimeoutError")), ms);
+      return controller.signal;
+    });
+    const ownerPodSpy = vi.spyOn(ApiService, "ownerPodRequest").mockImplementation((_path, init) => {
+      capturedSignal = init?.signal as AbortSignal | undefined;
+      return new Promise<Response>((resolve, reject) => {
+        const onAbort = () => reject(capturedSignal?.reason ?? new DOMException("Aborted", "AbortError"));
+        capturedSignal?.addEventListener("abort", onAbort, { once: true });
+        setTimeout(() => {
+          capturedSignal?.removeEventListener("abort", onAbort);
+          resolve(
+            Response.json({
+              proposalId,
+              kind: "calendar",
+              result: {
+                status: "confirmed",
+                action: "create",
+                event: { title: "Design Review" },
+              },
+            }),
+          );
+        }, 40_000);
+      });
+    });
+    const settled = vi.fn();
+    try {
+      render(
+        <AgentBubble
+          message={{ id: "wake-40s", role: "assistant", text: "", timestamp: "4:00 PM", status: "done" }}
+          nativeSurfaces={new Map([[surfaceId, surface]])}
+          vaultOwnerToken="cap_token_test"
+          onA2uiSettleSurface={settled}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Add to Calendar" }));
+      expect(screen.getByRole("button", { name: "Adding to Calendar" })).toBeDisabled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(40_000);
+      });
+      expect(timeoutSpy).toHaveBeenCalledWith(100_000);
+      expect(capturedSignal?.aborted).toBe(false);
+      expect(isCalendarConfirmationUncertain(proposalId)).toBe(false);
+      expect(screen.getByRole("button", { name: "Added to Calendar" })).toBeDisabled();
+      expect(settled).toHaveBeenCalledTimes(1);
+    } finally {
+      timeoutSpy.mockRestore();
+      ownerPodSpy.mockRestore();
+      vi.useRealTimers();
+      resetSettledCalendarProposalsForTests();
+    }
+  });
+
+  it.each([
+    {
+      group: "time became busy",
+      code: "calendar_availability_changed",
+      expected: "That time became busy, so nothing was added. Ask One for newly available times.",
+    },
+    {
+      group: "accounts changed",
+      code: "calendar_accounts_changed",
+      expected: "Your Calendar changed after this review, so nothing was added. Ask One to prepare the meeting again.",
+    },
+    {
+      group: "selection changed",
+      code: "calendar_selection_changed",
+      expected: "Your Calendar changed after this review, so nothing was added. Ask One to prepare the meeting again.",
+    },
+    {
+      group: "booking cancelled",
+      code: "calendar_cancelled_requires_review",
+      expected: "The existing booking changed or was cancelled. Review it again.",
+    },
+    {
+      group: "booking changed",
+      code: "calendar_diverged_requires_review",
+      expected: "The existing booking changed or was cancelled. Review it again.",
+    },
+  ])("shows plain refusal for 409 ($group) without marking uncertain while keeping Add disabled", async ({
+    code,
+    expected,
+  }) => {
+    const { ApiService } = await import("@/lib/services/api-service");
+    const proposalId = `gcal_Refuse_${code.slice(0, 12)}_123456`;
+    const surfaceId = `cal_409_${code}`;
+    const surface = buildCalendarProposalSurface(surfaceId, proposalId);
+    const ownerPodSpy = vi.spyOn(ApiService, "ownerPodRequest").mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: { code } }), { status: 409 }),
+    );
+    const settled = vi.fn();
+    try {
+      render(
+        <AgentBubble
+          message={{ id: `msg-${code}`, role: "assistant", text: "", timestamp: "4:00 PM", status: "done" }}
+          nativeSurfaces={new Map([[surfaceId, surface]])}
+          vaultOwnerToken="cap_token_test"
+          onA2uiSettleSurface={settled}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Add to Calendar" }));
+      expect((await screen.findByRole("alert")).textContent).toBe(expected);
+      expect(isCalendarConfirmationUncertain(proposalId)).toBe(false);
+      const addButton = screen.getByRole("button", { name: "Add to Calendar" });
+      expect(addButton).toBeDisabled();
+      fireEvent.click(addButton);
+      expect(ownerPodSpy).toHaveBeenCalledTimes(1);
+      expect(settled).not.toHaveBeenCalled();
+    } finally {
+      ownerPodSpy.mockRestore();
+      resetSettledCalendarProposalsForTests();
+    }
+  });
+
+  it.each([
+    {
+      group: "5xx server error",
+      setup: async () => {
+        const { ApiService } = await import("@/lib/services/api-service");
+        return vi.spyOn(ApiService, "ownerPodRequest").mockResolvedValueOnce(
+          new Response(JSON.stringify({ detail: { code: "PROVIDER_FAILED" } }), { status: 502 }),
+        );
+      },
+    },
+    {
+      group: "timeout abort",
+      setup: async () => {
+        const { ApiService } = await import("@/lib/services/api-service");
+        return vi.spyOn(ApiService, "ownerPodRequest").mockRejectedValueOnce(
+          new DOMException("The operation timed out.", "TimeoutError"),
+        );
+      },
+    },
+    {
+      group: "dropped connection",
+      setup: async () => {
+        const { ApiService } = await import("@/lib/services/api-service");
+        return vi.spyOn(ApiService, "ownerPodRequest").mockRejectedValueOnce(
+          new TypeError("Failed to fetch"),
+        );
+      },
+    },
+  ])("marks proposal uncertain and keeps Add off on $group", async ({ group, setup }) => {
+    const proposalId = `gcal_Unc_${group.replace(/\W+/g, "").slice(0, 10)}_1234567890`;
+    const surfaceId = `cal_unc_${proposalId}`;
+    const surface = buildCalendarProposalSurface(surfaceId, proposalId);
+    const spy = await setup();
+    try {
+      render(
+        <AgentBubble
+          message={{ id: `msg-${proposalId}`, role: "assistant", text: "", timestamp: "4:00 PM", status: "done" }}
+          nativeSurfaces={new Map([[surfaceId, surface]])}
+          vaultOwnerToken="cap_token_test"
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Add to Calendar" }));
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "We could not confirm this. Check your calendar before trying again.",
+      );
+      expect(isCalendarConfirmationUncertain(proposalId)).toBe(true);
+      expect(screen.getByRole("button", { name: "Add to Calendar" })).toBeDisabled();
+    } finally {
+      spy.mockRestore();
+      resetSettledCalendarProposalsForTests();
+    }
+  });
+
+  it("clears busy state on any A2UI card when onSurfaceAction throws synchronously", () => {
+    const store = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "generic_sync_throw",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Quick Action",
+            capabilityAccent: "neutral",
+            semanticRole: "action",
+            children: ["actions"],
+          },
+          {
+            id: "actions",
+            component: "ActionRow",
+            align: "end",
+            actions: [
+              { label: "Run Check", intent: "generic.run_check", variant: "primary" },
+            ],
+          },
+        ],
+        dataModel: {},
+      },
+    });
+    const genericSurface = store.get("generic_sync_throw")!;
+    const handler = vi.fn()
+      .mockImplementationOnce(() => {
+        throw new Error("sync boom");
+      })
+      .mockImplementationOnce(() => undefined);
+
+    render(
+      <A2uiSurfaceView
+        surfaceId="generic_sync_throw"
+        surface={genericSurface}
+        onSurfaceAction={handler}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Run Check" });
+    fireEvent.click(button);
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(handler).toHaveBeenCalledTimes(2);
   });
 
   it("settles a calendar_proposal surface cleanly on dismiss_proposal without leaving stuck buttons", async () => {
@@ -232,7 +515,7 @@ describe("Fix 1: Calendar proposal A2UI settlement and durable confirmation wiri
     });
     expect(outcome).not.toHaveProperty("settled");
     expect(onSettleSurface).not.toHaveBeenCalled();
-    expect(notifyError).toHaveBeenCalledWith("It may still be open.");
+    expect(notifyError).toHaveBeenCalledWith(expect.stringMatching(/Could not/));
     cancelSpy.mockRestore();
   });
 
