@@ -12,6 +12,7 @@ import {
   type LocalVaultBridge,
   type LocalVaultState,
 } from "@/lib/desktop/vault";
+import { VAULT_UNLOCK_TITLE } from "@/lib/vault/vault-copy";
 import { Button } from "@hushh/morphy/ui/morphy";
 
 const SHORT = `Use at least ${LOCAL_VAULT_PASSWORD_MIN} characters.`;
@@ -70,7 +71,7 @@ export function LocalVaultGate({
   return (
     <GateForm
       key="unlock"
-      title="Unlock One"
+      title={VAULT_UNLOCK_TITLE}
       text="Enter the vault password for this computer."
       fields={["password"]}
       action="Unlock"
