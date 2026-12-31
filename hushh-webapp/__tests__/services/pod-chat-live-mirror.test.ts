@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiService } from "@/lib/services/api-service";
 import {
   attachPodChatLiveStream,
+  busyRetryDelayMs,
   POD_EVENTS_SILENT_MS,
   stopMirroredPodTurn,
   subscribePodChatRunEvents,
@@ -309,6 +310,10 @@ describe("pod-chat-live-mirror", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("slows down while the gateway stays busy", () => {
+    expect([0, 1, 2, 9].map(busyRetryDelayMs)).toEqual([1_500, 3_000, 6_000, 6_000]);
   });
 
   it("keeps trying to follow a turn while the gateway is busy", async () => {

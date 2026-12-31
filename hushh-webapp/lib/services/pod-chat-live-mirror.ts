@@ -60,7 +60,9 @@ const BACKOFF_MS = [1_500, 3_000, 6_000, 15_000] as const;
 export const POD_EVENTS_SILENT_MS = 60_000;
 
 const STOP_RETRIES = 3;
-const BUSY_RETRY_MS = 2_000;
+
+/** Waits 1.5, 3, then 6 seconds: quick enough to follow a chat, slow enough for a full gateway. */
+export const busyRetryDelayMs = (attempt: number) => Math.min(1_500 * 2 ** attempt, 6_000);
 
 function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -386,8 +388,8 @@ export async function attachPodChatLiveStream(input: {
   );
   let response = await attach();
   // Busy is temporary, and once the turn ends the agent answers 204.
-  while (response.status === 503 && active()) {
-    await sleepWithAbort(BUSY_RETRY_MS, signal);
+  for (let attempt = 0; response.status === 503 && active(); attempt += 1) {
+    await sleepWithAbort(busyRetryDelayMs(attempt), signal);
     if (!active()) break;
     response = await attach();
   }

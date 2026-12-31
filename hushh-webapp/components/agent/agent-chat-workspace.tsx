@@ -667,6 +667,7 @@ import {
 import { buildPendingEmailDraftContext, type PendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
 import {
   attachPodChatLiveStream,
+  busyRetryDelayMs,
   stopMirroredPodTurn,
   subscribePodChatRunEvents,
   type PodChatRunEvent,
@@ -2019,7 +2020,7 @@ function isMissingChat(error: unknown): boolean {
 }
 
 const REMOTE_QUESTION_WAIT_MS = [0, 500, 500, 1_000, 2_000, 4_000, 8_000] as const;
-const CHAT_RELOAD_RETRY_MS = [2_000, 4_000, 8_000, 15_000, 30_000, 60_000] as const;
+const CHAT_RELOAD_ATTEMPTS = 20;
 
 export function AgentChatWorkspace({
   className,
@@ -17826,7 +17827,7 @@ export function AgentChatWorkspace({
       chatSessionRef.current.isCurrent(chatEpoch) &&
       conversationIdRef.current === openId;
     dispatchAgentChatHistoryInvalidated(ownerId);
-    for (const retryAfterMs of CHAT_RELOAD_RETRY_MS) {
+    for (let attempt = 0; attempt < CHAT_RELOAD_ATTEMPTS; attempt += 1) {
       const token = getVaultOwnerToken();
       if (!token) return;
       try {
@@ -17835,7 +17836,7 @@ export function AgentChatWorkspace({
         );
         return;
       } catch {
-        await new Promise((resolve) => window.setTimeout(resolve, retryAfterMs));
+        await new Promise((resolve) => window.setTimeout(resolve, busyRetryDelayMs(attempt)));
       }
       if (!isOpen()) return;
       if (isLocalTurnBusyRef.current) {
