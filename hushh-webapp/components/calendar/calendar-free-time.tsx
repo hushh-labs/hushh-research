@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowRight, CheckCircle, ChevronLeft, ChevronRight, Clock } from "@/components/icons";
+import { ArrowRight, CheckCircle, ChevronLeft, ChevronRight, Clock, Globe } from "@/components/icons";
 import {
   clockLabel, dayBounds, eventInterval, isBusyMeeting, occurrenceKey, openingSlots, rangeLabel, shiftDate, sortByStart,
   timeSensitiveMeetings,
@@ -10,6 +10,7 @@ import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import type { CalendarBoardAccount, CalendarEventSummary, CalendarOpening } from "@/lib/services/google-calendar-service";
 import type { CalendarScheduleViewProps } from "./calendar-schedule-view";
 import { meetingProvider } from "./calendar-schedule-presentation";
+import { BookingArt } from "./calendar-booking-art";
 import { OpeningList } from "./calendar-opening-list";
 import styles from "./calendar-free-time.module.css";
 
@@ -104,13 +105,9 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
     </button>}
     <div className={styles.sheet}>
       <div className={styles.when}>
-        <div className={styles.stamp} aria-hidden>
-          <span>{stamp.toLocaleDateString("en-US", { timeZone: "UTC", month: "short" })}</span>
-          {stamp.getUTCDate()}
-        </div>
         <div className={styles.context} aria-live="polite" aria-atomic="true">
           <h3>{day}</h3>
-          <span>{zoneLabel}</span>
+          <span><Globe size={14} aria-hidden />{zoneLabel}</span>
         </div>
         <div className={styles.dateNav}>
           <button type="button" aria-label="Previous day" disabled={date <= today} onClick={() => navigate(shiftDate(date, -1))}>
@@ -120,6 +117,7 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
             <ChevronRight size={18} aria-hidden />
           </button>
         </div>
+        <BookingArt start={slot?.start} zone={zone} />
       </div>
       {checked ? <>
         <div className={styles.layout}>

@@ -77,51 +77,39 @@
 .signal[data-phase="soon"] .signalState { background: var(--s-brief-surface); color: var(--s-link); }
 .sheet {
   --inset: clamp(16px, 3.16cqw, 24px);
-  padding: 20px var(--inset) 16px;
+  padding: 0 var(--inset) 16px;
   border-radius: 20px;
   background: var(--s-paper);
   box-shadow: var(--s-panel-shadow);
 }
-.when { padding-bottom: 16px; }
-.stamp {
+.when {
   display: grid;
-  flex: none;
-  grid-template-rows: 17px 29px;
-  width: 44px;
-  border-radius: 10px;
-  box-shadow: inset 0 0 0 1px var(--s-line), var(--s-shadow);
-  text-align: center;
-  font-size: 16px;
-  line-height: 29px;
-  font-weight: 650;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 20px;
+  min-height: 112px;
+  margin-inline: calc(-1 * var(--inset));
+  padding: 4px var(--inset);
+  background: #def4e4;
+  border-radius: inherit;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
 }
-.stamp span {
-  border-radius: 10px 10px 0 0;
-  background: var(--s-selected);
-  color: var(--s-on-selected);
-  font-size: 12px;
-  line-height: 18px;
-  text-transform: uppercase;
-  letter-spacing: .04em;
-}
-.context { flex: 1; min-width: 0; }
-.context span { display: block; color: var(--s-muted); margin-top: 2px; }
-.dateNav {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
+:global(.dark) .when { background: #1b342b; }
+.when > svg { width: min(100%, 173px); justify-self: end; }
+.context { min-width: 0; overflow-wrap: anywhere; }
+.free .context h3 { font-size: 20px; line-height: 1.3; letter-spacing: -.035em; }
+.context span { display: flex; align-items: center; gap: 5px; color: var(--s-muted); margin-top: 4px; }
+.context span svg { flex: none; }
+.dateNav { display: flex; gap: 2px; }
 .dateNav button {
   display: grid;
   place-items: center;
   width: 44px;
   border-radius: 50%;
-  color: var(--s-link);
+  color: var(--s-ink);
+  background: var(--s-wash);
+  box-shadow: var(--s-shadow);
 }
-.dateNav { gap: 0; }
-.dateNav button { position: relative; isolation: isolate; }
-.dateNav button::before { content: ""; position: absolute; inset: 4px; z-index: -1; border-radius: 50%; background: color-mix(in srgb, var(--s-link) 6%, transparent); }
 .layout {
   display: grid;
   grid-template-columns: 39% minmax(0, 1fr);
@@ -255,8 +243,10 @@
 }
 @media (prefers-reduced-motion: reduce) { .free button { transition: none; } }
 @container free-time (max-width: 649px) {
-  .sheet { --inset: 12px; padding-block: 14px; border-radius: 16px; }
-  .when { padding-bottom: 12px; gap: 8px; }
+  .sheet { --inset: 12px; padding-bottom: 14px; border-radius: 16px; }
+  .when { grid-template-columns: minmax(0, 1fr) 40%; gap: 8px; padding-block: 12px; }
+  .when > svg { grid-area: 1 / 2 / 3 / 3; align-self: center; }
+  .free .context h3 { font-size: 16px; line-height: 1.3; }
   .dateNav { gap: 0; }
   .layout { display: block; padding-block: 8px 12px; }
   .settings { padding: 0; }
@@ -282,18 +272,14 @@
   .selection { display: flex; flex-wrap: wrap; justify-content: center; width: 100%; }
   .footer { gap: 8px; }
   .context span { line-height: 15px; }
-  .free .context h3 { font-size: 14px; line-height: 18px; }
 }
 @container free-time (max-width: 340px) {
   .sheet { --inset: 8px; }
   .when { gap: 6px; }
-  .stamp { width: 38px; }
-  .dateNav button::before { background: transparent; }
   .selection span { display: none; }
   .lengths button { letter-spacing: -.03em; }
   .lengths { column-gap: 0; }
 }
 @container free-time (max-width: 289px) {
   .lengths { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 4px; }
-  .stamp { display: none; }
 }
