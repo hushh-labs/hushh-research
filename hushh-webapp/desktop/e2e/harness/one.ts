@@ -11,7 +11,8 @@ type Bridge = Required<DesktopBridge>;
 type Result<Call> = Call extends (...args: never[]) => infer Value ? Awaited<Value> : never;
 type AnyCalls = Record<string, Record<string, (...args: unknown[]) => unknown>>;
 
-export const PASSWORD = "a password for tests";
+/** With --profile, the one of that account. It never goes into a file or a log. */
+export const PASSWORD = process.env.ONE_E2E_VAULT_PASSWORD ?? "a password for tests";
 
 export interface Answer extends LocalChatMessage {
   /** All from the press of Enter. */

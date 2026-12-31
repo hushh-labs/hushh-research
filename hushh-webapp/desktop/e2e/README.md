@@ -40,7 +40,9 @@ Every area says so in its file, and `--list` shows it.
 - `area("local")`: a real model on this computer. Free. Runs only with `--model`.
 - `area("cloud")`: a paid model. Runs only with `--cloud`, and reports its cost with `metric("Cost", dollars, "$")`. There is none yet, because the app can't sign in yet.
 
-A test fails when the page asks the internet for anything, unless it is marked `cloud` or `ONLINE`. The area `offline` checks the whole app, not only the page. `ONLINE` is for tests that need the internet or an account, and they run only with `--online`. Use test accounts, and never put a password in a file here.
+A test fails when the page asks the internet for anything, unless it is marked `cloud`, `ONLINE` or `ACCOUNT`. The area `offline` checks the whole app, not only the page. `ONLINE` is for tests that need the internet, and they run only with `--online`.
+
+`ACCOUNT` is for tests that need a signed-in account. Sign in once by hand with a test account, starting the app with `--user-data-dir=FOLDER`, and on a Mac also `--use-mock-keychain`. Then run `npm run e2e -- --profile FOLDER`, with that account's vault password in `ONE_E2E_VAULT_PASSWORD`. Only `ACCOUNT` tests run then, so nothing else touches the account. Never put a password in a file here.
 
 ## What it measures
 

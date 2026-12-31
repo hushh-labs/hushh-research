@@ -79,8 +79,10 @@ export function area(ai: "no" | "local" | "cloud", tests: () => void) {
 
 /** Needs somebody to answer: the scripted model, or a real one with --model. */
 export const ANSWERS = { tag: "@answers" };
-/** Needs the internet or an account. Runs only with --online. */
+/** Needs the internet. Runs only with --online. */
 export const ONLINE = { tag: "@online" };
+/** Needs a signed-in account. Runs only with --profile, and is the only kind that runs then. */
+export const ACCOUNT = { tag: ["@online", "@account"] };
 /** Only with the scripted model, for what a real one can't be told to do. */
 export const SCRIPTED = { tag: ["@answers", "@scripted"] };
 

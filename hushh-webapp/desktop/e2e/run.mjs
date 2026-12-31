@@ -23,7 +23,8 @@ npm run e2e -- --compare             the last two runs side by side, or name two
 --app FILE       an installed or packaged One, instead of this code. Without --model only areas that need no answers
 --model FILE     a .gguf file. With it, the areas "answers" and "speed" run too
 --cloud          also allow areas that use paid cloud AI
---online         also allow tests that need the internet or an account
+--online         also allow tests that need the internet
+--profile DIR    only tests that need an account, with a folder where a test account signed in before
 --repeat N       every test N times, for steadier numbers
 --window X,Y     where to open the window, for example on a second screen`;
 
@@ -45,6 +46,7 @@ const { values: options, positionals: wanted } = parseArgs({
     cloud: { type: "boolean" },
     online: { type: "boolean" },
     repeat: { type: "string", default: "1" },
+    profile: { type: "string" },
     window: { type: "string" },
     list: { type: "boolean" },
     compare: { type: "boolean" },
@@ -73,28 +75,31 @@ const missing = wanted.filter((area) => needsModel.includes(area));
 if (missing.length && !options.model && !options.list)
   fail(`${missing.join(" and ")} need a real model: add --model and a .gguf file. It runs on this computer and costs nothing.`);
 
+if (options.profile && !existsSync(options.profile)) fail(`There is no folder at ${options.profile}.`);
+if (options.profile && !process.env.ONE_E2E_VAULT_PASSWORD) fail("Put the vault password of that account in ONE_E2E_VAULT_PASSWORD.");
 const screen = process.platform === "linux" && !process.env.DISPLAY && !options.list ? await openScreen() : null;
 
 const SYSTEMS = { darwin: "mac", win32: "win", linux: "linux" };
 const name = new Date().toISOString().slice(0, 19).replaceAll(":", "-");
 const folder = path.join(results, name);
 const work = options.list ? tmpdir() : mkdtempSync(path.join(tmpdir(), "one-e2e-"));
-const profile = path.join(work, "profile");
+const profile = options.profile ? path.resolve(options.profile) : path.join(work, "profile");
 const git = (...args) => execFileSync("git", args, { cwd: desktop, encoding: "utf8" }).trim();
 let started = { command: "", args: [] };
 
 if (!options.list) {
   mkdirSync(folder, { recursive: true });
-  prepareProfile();
+  if (!options.profile) prepareProfile();
   started = options.app ? installedApp() : appFromHere();
-  if (process.getuid?.() === 0) giveAway(work);
+  if (process.getuid?.() === 0) [work, profile].forEach(giveAway);
 }
 
 const without = ["@local-ai", "@cloud-ai"];
 if (options.model) without.splice(0, 1, "@scripted");
 if (options.app && !options.model) without.push("@answers");
 if (options.cloud) without.splice(without.indexOf("@cloud-ai"), 1);
-without.push(options.online ? "@offline" : "@online");
+without.push(options.online || options.profile ? "@offline" : "@online");
+if (!options.profile) without.push("@account");
 if (options.list) without.length = 0;
 
 const run = {
@@ -118,6 +123,7 @@ const status = await runUntilDone(
     "test",
     `--config=${path.join(here, "playwright.config.ts")}`,
     `--repeat-each=${options.repeat}`,
+    ...(options.profile ? ["--grep=@account"] : []),
     ...(without.length ? [`--grep-invert=${without.join("|")}`] : []),
     ...(options.list ? ["--list", "--reporter=./harness/report.ts"] : []),
     ...wanted.map((area) => `${area}.spec.ts`),
