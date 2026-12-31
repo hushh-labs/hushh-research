@@ -43,6 +43,8 @@
   width: 100%;
   max-width: 218px;
   height: auto;
+  /* Reserve the original drawing area even when the SVG uses a different viewBox. */
+  aspect-ratio: 360 / 200;
 }
 .banner:not([data-calendar-hero-banner="schedule"]) .art :is(path, circle, ellipse, rect) {
   vector-effect: non-scaling-stroke;
