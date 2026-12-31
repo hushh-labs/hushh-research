@@ -216,14 +216,11 @@ export function notifyPendingConflictOverflow(leftOutCount: number): void {
   if (leftOutCount <= 0) return;
   const generation = snapshotVaultUnlockGeneration();
   const label = leftOutCount === 1
-    ? "1 more memory change was left out and did not modify your memory."
-    : `${leftOutCount} more memory changes were left out and did not modify your memory.`;
+    ? "1 more memory change was left out. Answer open questions first."
+    : `${leftOutCount} more memory changes were left out. Answer open questions first.`;
   void toaster().then((toast) => {
     if (!isVaultUnlockGenerationCurrent(generation)) return;
-    toast(label, {
-      position: MEMORY_POSITION,
-      description: "Answer the open questions first, then send any remaining updates.",
-    });
+    toast(label, { position: MEMORY_POSITION });
   });
 }
 

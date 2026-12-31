@@ -5829,12 +5829,14 @@ class PKMAgentLabService:
 
             if (
                 split_recommended
+                and total_segments_detected > _MAX_PREVIEW_CARDS
                 and not segmentation_used_fallback
                 and allow_split_short_circuit
                 and memory_profile != "wiki_claim_projection_v1"
             ):
-                # Short-circuit before running 24 downstream LLM calls on 8 preview cards
-                # that the client splitter immediately discards when split_recommended=True.
+                # Short-circuit only when detected segments exceed _MAX_PREVIEW_CARDS
+                # so unsplittable <=8-segment blocks (which the client accepts on
+                # cannot_split) always keep their preview cards.
                 preview_entries: list[dict[str, Any] | None] = []
             else:
 

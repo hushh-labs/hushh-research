@@ -2787,19 +2787,22 @@ async def test_generate_structure_preview_keeps_eight_segment_imports(
             }
         ),
     )
-    downstream = AsyncMock(
-        return_value={
-            "intent_frame": {"save_class": "durable", "intent_class": "preference"},
-            "merge_decision": {"merge_mode": "create_entity"},
-            "candidate_payload": {"preferences": {"value": "saved"}},
-            "structure_decision": {"target_domain": "preferences"},
-            "write_mode": "can_save",
-            "primary_json_path": "preferences",
-            "target_entity_scope": "preferences",
-            "manifest_draft": {"domain": "preferences", "segment_ids": []},
-        }
+    monkeypatch.setattr(
+        service,
+        "_generate_single_structure_preview",
+        AsyncMock(
+            return_value={
+                "intent_frame": {"save_class": "durable", "intent_class": "preference"},
+                "merge_decision": {"merge_mode": "create_entity"},
+                "candidate_payload": {"preferences": {"value": "saved"}},
+                "structure_decision": {"target_domain": "preferences"},
+                "write_mode": "can_save",
+                "primary_json_path": "preferences",
+                "target_entity_scope": "preferences",
+                "manifest_draft": {"domain": "preferences", "segment_ids": []},
+            }
+        ),
     )
-    monkeypatch.setattr(service, "_generate_single_structure_preview", downstream)
 
     message = " ".join(segment["source_text"] for segment in segments)
     result = await service.generate_structure_preview(
@@ -2808,26 +2811,10 @@ async def test_generate_structure_preview_keeps_eight_segment_imports(
         current_domains=[],
     )
 
+    assert len(result["preview_cards"]) == 8
+    assert result["preview_summary"]["card_count"] == 8
     assert result["preview_summary"]["total_segments_detected"] == 8
     assert result["preview_summary"]["split_recommended"] is has_more_candidates
-    if has_more_candidates:
-        # Short-circuit before running 24 wasted downstream LLM calls when client will split.
-        assert result["preview_cards"] == []
-        assert result["preview_summary"]["card_count"] == 0
-        assert result["used_fallback"] is False
-        assert result["error"] is None
-        downstream.assert_not_awaited()
-        # Callers that cannot split further may explicitly opt out of short-circuiting.
-        capped = await service.generate_structure_preview(
-            user_id=f"user-8-overflow-nosplit-{has_more_candidates}",
-            message=message,
-            current_domains=[],
-            allow_split_short_circuit=False,
-        )
-        assert len(capped["preview_cards"]) == 8
-    else:
-        assert len(result["preview_cards"]) == 8
-        assert result["preview_summary"]["card_count"] == 8
 
 
 @pytest.mark.asyncio
