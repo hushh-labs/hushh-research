@@ -291,6 +291,38 @@ class ProductionVerificationTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "inventory drift"):
                 maintenance.inventory({**plan, "queues": queues[1:]})
 
+    def test_maintenance_drain_monitoring_filter_uses_one_of_not_mixed_or(self):
+        # Guards Cloud Monitoring v3 timeSeries filter syntax during the 26.12.19 drain.
+        from urllib.parse import parse_qs, urlparse
+        from scripts.ops import maintenance_drain as drain
+
+        captured = {}
+
+        class _Resp:
+            status = 200
+            def read(self):
+                return b'{"timeSeries": []}'
+
+        class _Conn:
+            def __init__(self, host, timeout=None):
+                captured["host"] = host
+            def request(self, method, path, headers=None):
+                captured["path"] = path
+            def getresponse(self):
+                return _Resp()
+            def close(self):
+                pass
+
+        with (
+            mock.patch.object(drain.subprocess, "check_output", return_value="tok\n"),
+            mock.patch.object(drain.http.client, "HTTPSConnection", _Conn),
+        ):
+            drain.preflight_monitoring()
+
+        flt = parse_qs(urlparse(captured["path"]).query)["filter"][0]
+        self.assertIn('resource.labels.service_name=one_of("consent-protocol","hushh-webapp")', flt)
+        self.assertNotIn(" OR ", flt)
+
     def test_maintenance_requires_a_live_matching_application_database(self):
         from scripts.ops import maintenance_drain as drain
 
