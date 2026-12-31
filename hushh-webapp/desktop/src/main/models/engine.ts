@@ -138,6 +138,7 @@ export class LocalEngine implements LocalInferenceEngine {
         reasoning_effort: reasoningEffort,
         reasoning_budget_tokens: THINKING_TOKENS,
         stream: true,
+        return_progress: true,
       },
       signal,
     );

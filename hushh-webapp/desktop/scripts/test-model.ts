@@ -4,9 +4,9 @@
 /** Runs a model through One's real instructions, tools and engine. See test-model.mjs. */
 
 import type { LocalFile } from "../../lib/desktop/agent";
-import { fileId } from "../src/main/agent/records";
+import { fileId, readFiles } from "../src/main/agent/records";
 import type { Schedule, StoredMessage, Task } from "../src/main/agent/records";
-import { runTurn } from "../src/main/agent/turn";
+import { runTurn, warmUp } from "../src/main/agent/turn";
 import { TOOL_LIST } from "../src/main/agent/tools";
 import { createLocalEngine } from "../src/main/models/engine";
 import type { OpenVault } from "../src/main/vault/store";
@@ -96,6 +96,8 @@ async function run(engine: Engine, item: Case): Promise<Outcome & { error?: stri
       }
     },
   });
+  // As the app does after unlocking.
+  await warmUp(engine, await readFiles(vault as unknown as OpenVault), AbortSignal.timeout(300_000));
   let error: string | undefined;
   try {
     await runTurn({

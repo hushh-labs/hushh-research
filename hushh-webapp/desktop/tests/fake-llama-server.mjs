@@ -22,6 +22,7 @@ const part = (index, fields) => ({ tool_calls: [{ index, ...fields }] });
 const server = createServer((request, response) => {
   if (request.headers.authorization !== `Bearer ${key}`) return response.writeHead(401).end("{}");
   if (onGraphics && fault === "graphics-answer") process.exit(1);
+  response.write(`data: ${JSON.stringify({ choices: [{ delta: {} }], prompt_progress: { total: 9, processed: 3 } })}\n\n`);
   response.write(event({ reasoning_content: "Hm" }));
   if (fault === "crash") return setTimeout(() => process.exit(1), 50);
   if (fault === "slow") return;

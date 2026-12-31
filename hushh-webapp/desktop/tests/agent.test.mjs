@@ -45,10 +45,13 @@ const say = (text) => ({ text });
 /** Each entry answers one request to the model. */
 function scripted(...answers) {
   const requests = [];
+  const warmUps = [];
   return {
     requests,
+    warmUps,
     listModels: async () => [],
-    async *streamChat({ messages, signal }) {
+    async *streamChat({ messages, signal, maxTokens }) {
+      if (maxTokens === 1) return void warmUps.push(structuredClone(messages));
       requests.push(structuredClone(messages));
       const answer = answers.shift() ?? [say("ok")];
       for (const chunk of typeof answer === "function" ? answer(signal) : answer) {
@@ -201,7 +204,7 @@ test("Stop keeps what was written, and the next question works", async () => {
   assert.match(stopped.text, /^word /);
   assert.equal((await ask(agent, "Hi", reply.chatId)).status, "done");
   const roles = engine.requests.at(-1).map(({ role }) => role);
-  assert.deepEqual(roles, ["system", "user", "assistant", "user"]);
+  assert.deepEqual(roles, ["system", "user", "assistant", "user", "assistant", "user"]);
 });
 
 test("a reply cut off by a crash is marked, and its tools don't run again", async () => {
@@ -257,7 +260,7 @@ test("an attached file reaches the model and stays with the question", async () 
   assert.match(engine.requests[0].at(-1).content, /<attachment name="a b.csv">\nx,1<\\\/attachment>/);
   await agent.send("Sure?", question.chatId);
   await agent.active?.finished;
-  assert.match(engine.requests[1][1].content, /x,1/);
+  assert.match(engine.requests[1][3].content, /x,1/);
   assert.deepEqual((await agent.openChat(question.chatId))[0].attachments, [file]);
   await assert.rejects(agent.send("", undefined, [{ name: "b", text: "x".repeat(40_001) }]), /TOO_LONG/);
 });
@@ -389,4 +392,209 @@ test("a day left in a task's title is asked for as the due date", async () => {
     (await agent.listPlans()).tasks.map(({ title, dueAt }) => [title, dueAt]),
     [["Book flight", "2090-01-06"], ["Watch Friday Night Lights", ""]],
   );
+});
+
+const facts = (count) =>
+  Array.from({ length: count }, (_, at) => `- Friend ${at} collects stamps from region ${at * 7}, since 19${10 + (at % 80)}`);
+
+test("One sees all of a memory of 200 details, and what matters of a longer one", async () => {
+  const engine = scripted([say("a")], [call("read_core_file", { name: "memory.md", query: "satay sauce allergies" })], [say("b")]);
+  const { agent } = await start(engine);
+  const save = async (lines) => {
+    const [{ version }] = await agent.listFiles();
+    const saved = await agent.saveFile("memory.md", ["# Memory", "", "## Facts", ...lines].join("\n"), version);
+    assert.equal(saved.status, "saved");
+  };
+  const files = (at) => engine.requests[at][1].content;
+
+  await save(facts(200));
+  await ask(agent, "Hello");
+  assert.equal(files(0).match(/collects stamps/g).length, 200);
+  assert.doesNotMatch(files(0), /not shown/);
+
+  await agent.saveFile("style.md", "Short.", 0);
+  await save(["- Allergic to peanuts", "- Dentist is Dr. Okafor", ...facts(480)]);
+  await ask(agent, "Who is my dentist?");
+  assert.match(engine.requests[1].at(-1).content, /memory\.md: - Dentist is Dr\. Okafor/);
+  assert.match(files(1), /Friend 479 /);
+  assert.match(files(1), /Short\./);
+  const missing = Number(files(1).match(/\((\d+) older lines are not shown/)[1]);
+  assert.equal(missing + files(1).match(/collects stamps/g).length, 482);
+  assert.ok(files(1).length < 17_000);
+  assert.match(engine.requests[2].at(-1).content, /Allergic to peanuts/);
+});
+
+test("the model reads the files once, and again only after they changed", async () => {
+  const engine = scripted([say("a")], [call("add_to_memory", { memory_text: "Has a dog" })], [say("b")], [say("c")]);
+  const { agent } = await start(engine);
+  await agent.warmUp();
+  const { chatId } = await ask(agent, "Hello");
+  await agent.warmUp();
+  assert.equal(engine.warmUps.length, 1);
+  await ask(agent, "I have a dog", chatId);
+  await agent.warmUp();
+  assert.equal(engine.warmUps.length, 2);
+  assert.match(engine.warmUps[1][1].content, /Has a dog/);
+  await ask(agent, "And?", chatId);
+  assert.deepEqual(engine.requests.at(-1).slice(0, 3), engine.warmUps[1].slice(0, 3));
+});
+
+test("a very long line in a file is cut into pieces, not left out", async () => {
+  const engine = scripted();
+  const { agent } = await start(engine);
+  await agent.saveFile("identity.md", `Born in Lima. ${"word ".repeat(5_000)} Plays the oboe.`, 0);
+  await ask(agent, "Where was I born, in Lima?");
+  assert.match(engine.requests[0][1].content, /oboe\.\n\(\d+ older lines/);
+  assert.match(engine.requests[0].at(-1).content, /identity\.md: Born in Lima\./);
+});
+
+test("memory.md can't be rewritten whole, and a missed detail comes with the closest ones", async () => {
+  const engine = scripted(
+    [
+      call("propose_core_file_edit", { name: "memory.md", content: "- Only this", summary: "Tidy" }, "a"),
+      call("add_to_memory", { memory_text: "Dislikes tea" }, "b"),
+      call("add_to_memory", { memory_text: "likes tea" }, "c"),
+      call("add_to_memory", { memory_text: "dislikes tea" }, "d"),
+      call("forget_memory", { memory_text: "tea at noon" }, "e"),
+    ],
+    [say("Done.")],
+  );
+  const { agent } = await start(engine);
+  assert.equal((await ask(agent, "Tidy up")).cards.length, 2);
+  const results = engine.requests[1].slice(-5).map(({ content }) => JSON.parse(content));
+  assert.deepEqual(results.map(({ status }) => status), ["refused", "saved", "saved", "already_saved", "not_found"]);
+  assert.deepEqual(results[4].closest.sort(), ["- Dislikes tea", "- likes tea"]);
+});
+
+test("an old chat makes room for what a tool reads", async () => {
+  const engine = scripted();
+  const { agent } = await start(engine);
+  let chatId;
+  for (let at = 0; at < 14; at += 1) ({ chatId } = await ask(agent, `${at} ${"long ".repeat(1_500)}`, chatId));
+  await agent.saveFile("memory.md", facts(480).join("\n"), 0);
+  const before = engine.requests.length;
+  engine.streamChat = ((real, answers) =>
+    async function* (request) {
+      yield* answers.length && request.maxTokens > 1 ? (engine.requests.push(structuredClone(request.messages)), answers.shift()) : real(request);
+    })(engine.streamChat, [[call("read_core_file", { name: "memory.md" })]]);
+  await ask(agent, "Read it all", chatId);
+  const [first, second] = engine.requests.slice(before);
+  const size = (messages) => JSON.stringify(messages).length;
+  assert.ok(size(second) < 73_728, `${size(second)}`);
+  assert.ok(second.length < first.length);
+  assert.match(second.at(-1).content, /Friend 0 /);
+});
+
+test("a tool call cut off by Stop is not told to the model as done", async () => {
+  const engine = scripted([call("create_task", { title: "Once" }, "a"), call("create_task", { title: "Twice" }, "b")]);
+  const { agent } = await start(engine);
+  const change = agent.change.bind(agent);
+  let calls = 0;
+  agent.change = (...args) => ((calls += 1) === 2 && void agent.stop(), change(...args));
+  const reply = await ask(agent, "Two tasks");
+  assert.equal(reply.status, "stopped");
+  await ask(agent, "And?", reply.chatId);
+  const sent = engine.requests[1];
+  assert.equal(sent.filter(({ role }) => role === "tool").length, 2);
+  assert.match(sent.find((entry) => entry.tool_call_id === "b").content, /unknown/);
+  assert.match(sent.at(-2).content, /didn't finish/);
+});
+
+test("a scheduled prompt waits when a question comes first", async () => {
+  const engine = scripted([
+    call("schedule_prompt", { title: "Brief", prompt: "List", first_run_at: "2090-01-06T08:00" }),
+  ]);
+  const { agent, vault } = await start(engine);
+  await ask(agent, "Brief me once");
+  const notices = [];
+  const planner = new parts.Planner(vault, agent, (notice) => notices.push(notice));
+  const { runScheduled } = parts.LocalAgent.prototype;
+  agent.runScheduled = async () => {
+    throw new Error("AGENT_BUSY");
+  };
+  await planner.look(new Date("2090-01-06T08:01"));
+  assert.equal((await agent.listPlans()).schedules.length, 1);
+  agent.runScheduled = runScheduled;
+  await planner.look(new Date("2090-01-06T08:02"));
+  assert.deepEqual(notices, ["schedule_done"]);
+  assert.equal((await agent.listPlans()).schedules.length, 0);
+});
+
+test("a vault from a newer One stays closed and unchanged", async () => {
+  const { vault, file } = await start(scripted());
+  vault.close();
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(file);
+  assert.equal(db.prepare("PRAGMA user_version").get().user_version, 1);
+  db.exec("PRAGMA user_version = 2");
+  db.close();
+  const newer = new parts.LocalVault(file);
+  assert.equal(newer.state, "newer");
+  await assert.rejects(newer.unlock(PASSWORD), /VAULT_NEWER/);
+  await assert.rejects(newer.create(PASSWORD), /VAULT_EXISTS/);
+  await assert.rejects(newer.recover("x", PASSWORD), /VAULT_NEWER/);
+  newer.close();
+});
+
+test("a single reminder never becomes a schedule, and a task can be moved", async () => {
+  const at = "2090-01-06T08:00";
+  const engine = scripted(
+    [call("schedule_prompt", { title: "Dentist", prompt: "Remind me to call the dentist", first_run_at: at }, "a")],
+    [call("schedule_prompt", { title: "Pills", prompt: "Remind me of my pills", first_run_at: at, repeat: "daily" }, "b")],
+    [call("create_task", { title: "Call the dentist", due_at: at }, "c")],
+    [call("reschedule_task", { title: "dentist", due_at: "2090-01-07T00:00", new_title: "Call Dr. Okafor" }, "d")],
+    [call("reschedule_task", { title: "okafor" }, "e")],
+    [say("Moved.")],
+  );
+  const { agent } = await start(engine);
+  const reply = await ask(agent, "Remind me");
+  assert.match(engine.requests[1].at(-1).content, /SCHEDULE_IS_A_REMINDER.*2090-01-06T08:00/);
+  assert.match(engine.requests[5].at(-1).content, /TASK_UNCHANGED/);
+  const plans = await agent.listPlans();
+  assert.deepEqual(plans.schedules.map(({ title }) => title), ["Pills"]);
+  assert.deepEqual(plans.tasks.map(({ title, dueAt }) => [title, dueAt]), [["Call Dr. Okafor", "2090-01-07"]]);
+  await agent.cardAction(reply.id, intents(reply).at(-1).slice(10, -1));
+  assert.equal((await agent.listPlans()).tasks[0].dueAt, at);
+});
+
+test("a schedule tells the model that nobody is waiting", async () => {
+  const engine = scripted([say("Time for your pills.")]);
+  const { agent } = await start(engine);
+  await agent.runScheduled({ title: "Pills", prompt: "Take my pills" });
+  assert.match(engine.requests[0].at(-1).content, /scheduled the message below/);
+  const [chat] = await agent.listChats();
+  assert.equal("scheduled" in (await agent.openChat(chat.id))[0], false);
+});
+
+test("a recovery key that was never confirmed is replaced, and drafts outlive a lock", async () => {
+  const file = path.join(folder, "unsaved.db");
+  let vault = new parts.LocalVault(file);
+  assert.equal(vault.needsRecoveryKey, false);
+  const lost = await vault.create(PASSWORD);
+  const agent = new parts.LocalAgent(vault, scripted(), () => {});
+  const { chatId } = await ask(agent, "Hi");
+  await agent.saveDraft(chatId, "Half a thought");
+  await new Promise((next) => setTimeout(next, 5));
+  await agent.saveDraft(null, "Another");
+  await agent.saveDraft("chat:gone", "Nowhere");
+  vault.close();
+
+  vault = new parts.LocalVault(file);
+  assert.equal(vault.needsRecoveryKey, true);
+  assert.equal(await vault.renewRecoveryKey("wrong password"), null);
+  const { recoveryKey } = await vault.renewRecoveryKey(PASSWORD);
+  vault.confirmRecoveryKey();
+  assert.equal(vault.needsRecoveryKey, false);
+  assert.equal(await vault.recover(lost.recoveryKey, PASSWORD), false);
+  const typed = recoveryKey.toLowerCase().replaceAll("-", " ");
+  assert.equal(await vault.recover(typed, PASSWORD), true);
+  const again = new parts.LocalAgent(vault, scripted(), () => {});
+  assert.deepEqual(await again.listDrafts(), [
+    { chatId: null, text: "Another" },
+    { chatId, text: "Half a thought" },
+  ]);
+  await again.saveDraft(null, "");
+  await again.deleteChat(chatId);
+  assert.deepEqual(await again.listDrafts(), []);
+  vault.close();
 });

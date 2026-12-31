@@ -58,6 +58,9 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
   "vault:create": (password) => opening(vault.create(text(password))),
   "vault:unlock": (password) => opening(vault.unlock(text(password))),
   "vault:recover": (key, password) => opening(vault.recover(text(key), text(password))),
+  "vault:needs-recovery-key": () => vault.needsRecoveryKey,
+  "vault:renew-recovery-key": (password) => vault.renewRecoveryKey(text(password)),
+  "vault:confirm-recovery-key": () => vault.confirmRecoveryKey(),
   "vault:lock": async () => {
     planner.stop();
     await agent.stop();
@@ -78,6 +81,9 @@ const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
     agent.rateReply(text(replyId), rating === "up" || rating === "down" ? rating : null),
   "agent:stop": () => agent.stop(),
   "agent:card-action": (messageId, intent) => agent.cardAction(text(messageId), text(intent)),
+  "agent:list-drafts": () => agent.listDrafts(),
+  "agent:save-draft": (chatId, draft) =>
+    agent.saveDraft(chatId === null ? null : text(chatId), text(draft)),
   "agent:list-files": () => agent.listFiles(),
   "agent:save-file": (name, content, version) =>
     agent.saveFile(text(name) as never, text(content), Number(version)),
