@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./helpers/test";
 import path from "node:path";
+import { calendarBoardDayFixture } from "./fixtures/calendar-board-day";
 import {
   registerCalendarConnectedFixture,
   openFixture,
@@ -135,46 +136,60 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
     await expect(question).toBeHidden();
     await expect(keep).toBeEnabled();
 
-    // A Saturday: its afternoon opening is outside weekday hours, so it is one tap away.
+    // Saturday is outside weekday hours. Changing the filter must keep the selected day.
     await page.locator('[data-date="2026-10-17"]').first().click();
     await expect(page.locator('[data-date="2026-10-17"]').first()).toHaveAttribute("aria-pressed", "true");
-    await page.getByRole("button", { name: "Find free time" }).click();
+    const artDay = page.locator('svg[data-calendar-art="pencil-in"] [data-art-day]');
+    await expect(artDay).toHaveText("17");
+    const toggle = page.getByRole("button", { name: "Find free time" });
+    await toggle.click();
     const free = page.getByRole("region", { name: "Free time" });
-    await free.getByRole("button", { name: "Weekday hours" }).click();
-    const all = free.getByRole("button", { name: "All hours" });
+    const duration = free.getByRole("combobox", { name: "Duration", exact: true });
+    const availability = free.getByRole("combobox", { name: "Availability", exact: true });
+    await expect(duration).toContainText("30 min");
+    await expect(availability).toContainText("Weekday hours");
+    await expect(free.locator("select")).toHaveCount(0);
     await expect(free.getByText("No openings in weekday hours, 9 am to 6 pm.")).toBeVisible();
+    const centered = await free.evaluate(card => {
+      const center = (el: Element) => {
+        const rect = el.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      };
+      const count = [...card.querySelectorAll("h3")].find(heading => heading.textContent?.includes("openings"))!;
+      return Math.abs(center(count) - center(card.querySelector("summary")!));
+    });
+    expect(centered).toBeLessThanOrEqual(1);
     await expect(free.locator("[data-opening]")).toHaveCount(0);
-    await all.scrollIntoViewIfNeeded();
-    expect((await all.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`free-weekday-${width}-${theme}.png`) });
-    await all.click();
-    await expect(free.locator("[data-opening]")).toHaveCount(2);
+    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`free-weekday-${width}-${theme}.png`) });
+    for (const control of [availability, duration]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await availability.click();
+    await expect(page.getByRole("option")).toHaveCount(3);
+    await expect(page.getByRole("searchbox")).toHaveCount(0);
+    await page.getByRole("option", { name: "All hours", exact: true }).click();
+    const openings = free.locator("button[data-opening]");
+    await expect(openings).toHaveCount(2);
     await expect(free.locator("[data-opening-list]")).toBeVisible();
     await expect(free.getByRole("slider")).toHaveCount(0);
-    const later = free.locator("[data-opening]").last();
-    await later.click();
-    const start = (await later.getAttribute("data-opening"))!;
+    await expect(free.getByRole("button", { name: /Orbit|View list/i })).toHaveCount(0);
+    const clock = free.locator('svg[data-calendar-art="quick-pick"]');
+    await expect(clock).toBeVisible();
+    await expect(clock).toHaveAttribute("aria-hidden", "true");
+    // Check the clock hands against the civil time, including the hour hand at half past.
+    const angles = () => clock.locator('path[transform^="rotate("]').evaluateAll(hands =>
+      hands.map(hand => Number(hand.getAttribute("transform")!.slice(7, -1)) % 360));
+    await expect.poll(angles).toEqual([90, 0]);
+    await openings.last().click();
+    const start = (await openings.last().getAttribute("data-opening"))!;
     const book = free.getByRole("button", { name: "Schedule meeting" });
     await expect(book).toHaveAttribute("data-book-start", start);
-    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`list-${width}-${theme}.png`) });
-    await free.getByRole("button", { name: "View Orbit" }).click();
-    const orbit = free.getByRole("slider", { name: "Free opening" });
-    await expect(orbit).toHaveAttribute("aria-valuenow", "2");
-    await expect(free.locator("[data-opening-list]")).toHaveCount(0);
-    await expect(book).toHaveAttribute("data-book-start", start);
-    const firstMark = orbit.locator('[data-tick="0"]');
-    const lastMark = orbit.locator('[data-tick="1"]');
-    await lastMark.dragTo(firstMark);
-    await expect(orbit).toHaveAttribute("aria-valuenow", "1");
-    await lastMark.click();
-    await expect(orbit).toHaveAttribute("aria-valuenow", "2");
-    await expect(book).toHaveAttribute("data-book-start", start);
-    await orbit.press("ArrowLeft");
-    await expect(orbit).toHaveAttribute("aria-valuenow", "1");
-    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`orbit-${width}-${theme}.png`) });
-    await free.getByRole("button", { name: "View list" }).click();
-    await expect(free.locator("[data-opening]").first()).toHaveAttribute("aria-pressed", "true");
-    const first = Number(await free.locator("[data-opening]").first().getAttribute("data-opening"));
+    await expect.poll(angles).toEqual([105, 180]);
+    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`quick-pick-${width}-${theme}.png`) });
+    await openings.last().press("ArrowLeft");
+    await expect(openings.first()).toBeFocused();
+    await expect(openings.first()).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(angles).toEqual([90, 0]);
+    const first = Number(await openings.first().getAttribute("data-opening"));
+    await expect(book).toHaveAttribute("data-book-start", String(first));
     await book.click();
     const booking = page.getByRole("dialog", { name: "Schedule meeting", exact: true });
     const local = (ms: number) => page.evaluate(value => {
@@ -187,14 +202,16 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
     await expect(booking).toBeHidden();
     await free.getByRole("button", { name: "Next day" }).click();
     await expect(page.locator('[data-calendar-day-strip] [data-date="2026-10-18"]').first()).toHaveAttribute("aria-pressed", "true");
-    await expect(free.getByRole("button", { name: "All hours" })).toHaveAttribute("aria-pressed", "true");
+    await expect(artDay).toHaveText("18");
+    await expect(free.getByRole("heading", { name: /Sunday.*18 Oct/ })).toBeVisible();
+    await expect(availability).toContainText("All hours");
     await free.getByRole("button", { name: "Previous day" }).click();
-    await expect(free.locator("[data-opening]")).toHaveCount(2);
-    await free.getByRole("button", { name: "View Orbit" }).click();
+    await expect(artDay).toHaveText("17");
+    await expect(openings).toHaveCount(2);
     await free.getByRole("button", { name: "Back to schedule" }).click();
-    await page.getByRole("button", { name: "Find free time" }).click();
-    await expect(free.getByRole("slider")).toHaveCount(0);
-    await expect(free.getByRole("button", { name: "Weekday hours" })).toBeVisible();
+    await expect(toggle).toBeFocused();
+    await toggle.click();
+    await expect(availability).toContainText("Weekday hours");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     const home = page.locator("[data-calendar-today]");
     await expect(home).toContainText("14");
@@ -205,6 +222,7 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
       nodes.some(node => getComputedStyle(node, "::after").content === '""'))).toBe(false);
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`today-${width}-${theme}.png`) });
     await home.click();
+    await expect(artDay).toHaveText("14");
     await expect(page.getByRole("heading", { name: "Today's schedule" })).toBeVisible();
     await expect(home).toHaveCount(0);
     await expect(free).toHaveCount(0);
@@ -212,6 +230,91 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
     expect(errors).toEqual([]);
   });
 }
+
+test("Free time follows the visible columns for keyboard movement and filters the same day", async ({ page }, testInfo) => {
+  // Six half-hour openings in a single afternoon, with all three accounts checked.
+  const beforeOpen = () => page.route(/\/api\/one\/calendar\/board\/day(\?.*)?$/, route => {
+    const { date, time_zone: zone, duration_minutes: durationMinutes } = route.request().postDataJSON();
+    const instant = (day: string, clock: string) => Date.parse(`${day}T${clock}:00+05:30`);
+    const board = calendarBoardDayFixture({ day: date, zone, durationMinutes, now: qaNow, busy: false, instant });
+    const windowAt = (from: string, to: string) => ({
+      start_at: new Date(instant(date, from)).toISOString(), end_at: new Date(instant(date, to)).toISOString(),
+    });
+    const opening = date === "2026-10-15"
+      ? [windowAt("09:00", "10:00"), windowAt("11:30", "12:00"), windowAt("14:00", "18:00")]
+      : [windowAt("14:00", "17:00")];
+    board.shared_free_windows = opening;
+    for (const account of board.accounts) account.free_windows = opening;
+    return route.fulfill({ json: board });
+  });
+  const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true, { beforeOpen });
+  await page.getByRole("button", { name: "Find free time" }).click();
+  const free = page.getByRole("region", { name: "Free time" });
+  const times = free.locator("button[data-opening]");
+  const book = free.getByRole("button", { name: "Schedule meeting", exact: true });
+  const duration = free.getByRole("combobox", { name: "Duration", exact: true });
+  const availability = free.getByRole("combobox", { name: "Availability", exact: true });
+  const columns = () => times.evaluateAll(items => {
+    const top = items[0]!.getBoundingClientRect().top;
+    return items.filter(item => Math.abs(item.getBoundingClientRect().top - top) < 1).length;
+  });
+  await expect(times).toHaveCount(6);
+  for (const [width, count] of [[390, 3], [1280, 5]] as const) {
+    await page.setViewportSize({ width, height: 950 });
+    await expect.poll(columns).toBe(count);
+    await times.first().press("ArrowDown");
+    await expect(times.nth(count)).toBeFocused();
+    await expect(times.nth(count)).toHaveAttribute("aria-pressed", "true");
+    await expect(book).toHaveAttribute("data-book-start", (await times.nth(count).getAttribute("data-opening"))!);
+    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`quick-pick-grid-${width}.png`) });
+    await times.nth(count).press("ArrowUp");
+    await expect(times.first()).toBeFocused();
+    await expect(times.first()).toHaveAttribute("aria-pressed", "true");
+    expect(await free.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  }
+  await availability.click();
+  await page.getByRole("option", { name: "Next openings", exact: true }).click();
+  await expect(times).toHaveCount(3);
+  await expect.poll(columns).toBe(3);
+  await availability.click();
+  await page.getByRole("option", { name: "Weekday hours", exact: true }).click();
+  await expect(times).toHaveCount(6);
+  // Wait for the closing popover to release focus before opening the next one.
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  for (const [label, count] of [["1 hr", 5], ["2 hr", 3], ["30 min", 6]] as const) {
+    await duration.click();
+    const search = page.getByRole("searchbox", { name: "Search durations", exact: true });
+    await expect(search).toBeFocused();
+    await search.fill(label);
+    await expect(page.getByRole("option", { name: label, exact: true })).toBeVisible();
+    await search.press("Enter");
+    await expect(search).toHaveCount(0);
+    await expect(duration).toBeFocused();
+    await expect(duration).toContainText(label);
+    await expect(times).toHaveCount(count);
+  }
+  // The following day has openings on both sides of the afternoon.
+  await free.getByRole("button", { name: "Next day" }).click();
+  const dayparts = free.getByRole("group", { name: "Time of day" });
+  await expect(dayparts.getByRole("button", { name: "Morning" })).toHaveAttribute("aria-pressed", "true");
+  await expect(times).toHaveCount(3);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 950 });
+    await dayparts.getByRole("button", { name: "Afternoon" }).click();
+    await expect(times).toHaveCount(6);
+    await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`quick-pick-periods-${width}.png`) });
+    await dayparts.getByRole("button", { name: "Evening" }).click();
+    await expect(times).toHaveCount(2);
+    await expect(book).toHaveAttribute("data-book-start", (await times.first().getAttribute("data-opening"))!);
+    await free.getByText("Busy times", { exact: true }).click();
+    await expect(free.getByRole("button", { name: /^QA Design Review/ })).toBeVisible();
+    await free.getByText("Busy times", { exact: true }).click();
+    await expect(free.getByRole("button", { name: /^QA Design Review/ })).toBeHidden();
+  }
+  await expect(page.getByRole("dialog", { name: "Schedule meeting" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(unexpectedRequests).toEqual([]);
+});
 
 for (const width of [390, 1440]) {
   test(`cross-account overlap review resolves inline from the Schedule at ${width}px`, async ({ page }) => {
@@ -732,6 +835,7 @@ for (const width of [390, 820, 1200]) {
         const banner = heroBanner.locator("[data-calendar-summary]");
         await expect(page.locator('[role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"]').first())
           .toHaveCSS("color", dark ? "rgb(145, 201, 255)" : "rgb(7, 85, 168)");
+        const schedule = tab === "Schedule";
         await expect(banner.locator("h2")).toHaveCSS("font-size", "16px");
         await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(248, 248, 251)" : "rgb(28, 35, 47)");
         await expect(heroBanner.locator(":scope > div")).toHaveCSS("background-color", dark ? "rgb(27, 52, 43)" : "rgb(222, 244, 228)");
@@ -741,18 +845,22 @@ for (const width of [390, 820, 1200]) {
         await expect(page.locator("[data-app-top-bar]")).toHaveCSS("background-color", canvas);
         await expect(page.locator("[data-app-shell-root]")).toHaveCSS("background-color", canvas);
         expect((await heroBanner.boundingBox())!.width).toBeLessThanOrEqual(880);
-        const artwork = heroBanner.locator('svg[viewBox="0 0 360 200"]');
+        const artwork = heroBanner.locator(schedule
+          ? 'svg[data-calendar-art="pencil-in"][viewBox="0 0 250 148"]'
+          : 'svg[viewBox="0 0 360 200"]');
         await expect(artwork).toBeVisible();
         await expect(artwork).toHaveCSS("pointer-events", "none");
+        if (schedule) await expect(artwork.locator("[data-art-day]")).toHaveText("14");
         await expect(heroBanner.locator("img, image")).toHaveCount(0);
         // Measure in a single frame while the tab slides into place.
-        const gaps = await artwork.evaluate(svg => {
+        const gaps = await artwork.evaluate((svg, onRight) => {
           const banner = svg.closest("[data-calendar-hero-banner]")!;
           const frame = banner.getBoundingClientRect();
           const art = svg.getBoundingClientRect();
           const text = banner.querySelector("[data-calendar-summary]")!.getBoundingClientRect();
-          return [art.left - frame.left, art.top - frame.top, frame.bottom - art.bottom, text.left - art.right];
-        });
+          return [art.left - frame.left, frame.right - art.right, art.top - frame.top, frame.bottom - art.bottom,
+            onRight ? art.left - text.right : text.left - art.right];
+        }, schedule);
         expect(Math.min(...gaps), "Full drawing fits beside the summary").toBeGreaterThan(0);
         await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`banner-${tab}-${width}-${dark}.png`) });
         if (tab !== "Schedule") continue;
@@ -763,7 +871,19 @@ for (const width of [390, 820, 1200]) {
         const toggle = page.getByRole("button", { name: "Find free time" });
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
         await toggle.click();
-        await expect(page.getByRole("group", { name: "Meeting length" })).toBeVisible();
+        const free = panel.getByRole("region", { name: "Free time" });
+        await expect(free.getByRole("combobox", { name: "Duration", exact: true })).toBeVisible();
+        await expect(free.getByRole("combobox", { name: "Availability", exact: true })).toBeVisible();
+        const clock = free.locator('svg[data-calendar-art="quick-pick"]');
+        await expect(clock).toBeVisible();
+        const date = free.getByRole("heading", { name: /Wednesday.*14 Oct/ });
+        const right = free.getByRole("button", { name: "Next day" });
+        const artBox = (await clock.boundingBox())!;
+        for (const control of [date, right]) {
+          const bounds = (await control.boundingBox())!;
+          expect(bounds.x + bounds.width).toBeLessThanOrEqual(artBox.x);
+        }
+        await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`free-time-${width}-${dark}.png`) });
         await page.getByRole("button", { name: /^QA Design Review/ }).click();
         const dialog = page.getByRole("dialog");
         const brief = dialog.getByRole("button", { name: "Prep brief" });
