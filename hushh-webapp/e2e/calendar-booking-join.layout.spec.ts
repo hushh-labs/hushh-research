@@ -267,7 +267,30 @@ for (const [width, height, dark] of [[390, 844, false], [1280, 900, true], [390,
     await slot.scrollIntoViewIfNeeded();
     await shot("openings");
     await openFirstSlot(page);
-    await expect(page.getByRole("dialog", { name: "Schedule meeting" })).toBeVisible();
+    const booking = page.getByRole("dialog", { name: "Schedule meeting" });
+    await expect(booking).toBeVisible();
+    await expect.poll(() => booking.evaluate(element => element.getAnimations().filter(animation => animation.playState === "running").length)).toBe(0);
+    const actions = booking.locator("[data-calendar-booking-actions]");
+    const cancel = booking.getByRole("button", { name: "Cancel", exact: true });
+    const schedule = booking.getByRole("button", { name: "Schedule meeting", exact: true });
+    const description = booking.getByRole("textbox", { name: "Description" });
+    await expect(actions).toHaveCSS("justify-content", "flex-end");
+    await expect(actions).toHaveCSS("gap", "8px");
+    const [actionsBox, cancelBox, scheduleBox, descBox] = await Promise.all([
+      actions.boundingBox(),
+      cancel.boundingBox(),
+      schedule.boundingBox(),
+      description.boundingBox(),
+    ]);
+    expect(cancelBox!.height).toBeGreaterThanOrEqual(44);
+    expect(scheduleBox!.height).toBeGreaterThanOrEqual(44);
+    expect(cancelBox!.y).toBeGreaterThanOrEqual(actionsBox!.y);
+    expect(scheduleBox!.y).toBeGreaterThanOrEqual(actionsBox!.y);
+    expect(Math.abs(cancelBox!.y - scheduleBox!.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs((scheduleBox!.x - (cancelBox!.x + cancelBox!.width)) - 8)).toBeLessThanOrEqual(1);
+    expect(Math.abs((scheduleBox!.x + scheduleBox!.width) - (descBox!.x + descBox!.width))).toBeLessThanOrEqual(1);
+    expect(await booking.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    expect(await actions.evaluate(element => element.scrollWidth <= element.clientWidth + 1 && element.scrollHeight <= element.clientHeight + 1)).toBe(true);
     await shot("booking");
     expect(errors).toEqual([]);
     expect(unexpectedRequests).toEqual([]);
