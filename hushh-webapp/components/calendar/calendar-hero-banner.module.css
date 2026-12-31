@@ -177,3 +177,30 @@
 @media (pointer: coarse) {
   .mast { min-height: 146px; padding-block: 7px; }
 }
+
+/* Pencil in keeps the meeting, its shortcut and the month on one reading edge. */
+.banner[data-calendar-hero-banner="schedule"] .mast {
+  grid-template-columns: minmax(0, 1fr) 36%;
+  align-content: center;
+  min-height: 152px;
+  column-gap: 12px;
+  padding: 10px 4.7cqi 10px 5.7cqi;
+}
+.banner[data-calendar-hero-banner="schedule"] .art { grid-area: 1 / 2 / 3 / 3; }
+.banner[data-calendar-hero-banner="schedule"] .summary { align-self: end; }
+.banner[data-calendar-hero-banner="schedule"] .summary h2 { font-size: 22px; letter-spacing: -.035em; }
+.banner[data-calendar-hero-banner="schedule"] .count:not(:hover) { text-decoration: none; }
+.banner[data-calendar-hero-banner="schedule"] .trailing {
+  align-self: start;
+  justify-self: start;
+  --banner-link: var(--banner-secondary);
+}
+@container calendar-banner (max-width: 540px) {
+  .banner[data-calendar-hero-banner="schedule"] .mast {
+    grid-template-columns: minmax(0, 1fr) 42%;
+    min-height: 146px;
+    padding: 9px 2.5cqi 9px 5.5cqi;
+    column-gap: 4px;
+  }
+  .banner[data-calendar-hero-banner="schedule"] .summary h2 { font-size: 18px; }
+}
