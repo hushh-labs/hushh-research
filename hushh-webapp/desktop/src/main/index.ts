@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
+import type { Session } from "electron";
 import path from "node:path";
 
 import { addAgent } from "./agent";
@@ -47,11 +48,18 @@ function start() {
 
   void app.whenReady().then(() => {
     limitPermissions(session.defaultSession);
+    if (process.platform !== "darwin") turnOffSpelling(session.defaultSession);
     servePages(pages);
     addParts();
     addMenus();
     openWindow();
   });
+}
+
+/** Chromium fetches its dictionary from Google, even with spelling off in the window. The Mac has its own. */
+function turnOffSpelling(pages: Session) {
+  pages.setSpellCheckerLanguages([]);
+  pages.setSpellCheckerEnabled(false);
 }
 
 /** Each part of the app plugs into `desktop`, one line each. */
