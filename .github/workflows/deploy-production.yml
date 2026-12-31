@@ -11,6 +11,12 @@ on:
         type: choice
         options:
           - deploy
+          - maintenance_261219
+          - maintenance_abort
+          - maintenance_resume
+          - maintenance_open
+          - maintenance_restored
+          - maintenance_refence
           - verify_current
           - reconcile_fence_49081022416
       sha:
@@ -249,7 +255,7 @@ jobs:
   deployment-security:
     needs: validate-dispatch
     name: Deployment security
-    if: needs.validate-dispatch.outputs.operation == 'deploy' || needs.validate-dispatch.outputs.operation == 'reconcile_fence_49081022416'
+    if: startsWith(needs.validate-dispatch.outputs.operation, 'maintenance_') || needs.validate-dispatch.outputs.operation == 'deploy' || needs.validate-dispatch.outputs.operation == 'reconcile_fence_49081022416'
     uses: ./.github/workflows/deployment-security.yml
     secrets:
       GH_SECURITY_ALERTS_TOKEN: ${{ secrets.GH_SECURITY_ALERTS_TOKEN }}
@@ -340,6 +346,11 @@ jobs:
   deploy:
     needs: [validate-dispatch, deployment-security]
     name: Deploy Production Scope
+    env:
+      MAINTENANCE_ENVIRONMENT: production
+      MAINTENANCE_BUCKET: ${{ vars.PRODUCTION_MAINTENANCE_BUCKET }}
+      MAINTENANCE: ${{ inputs.operation == 'maintenance_261219' && 'true' || 'false' }}
+      APPLICATION_SHA: ${{ inputs.sha }}
     permissions:
       contents: write
       checks: read
@@ -600,6 +611,9 @@ jobs:
           cp scripts/ci/verify_release_cycle_guard.py "${RUNNER_TEMP}/release-tools/"
           cp deploy/drive/rollback_after_worker_failure.sh "${RUNNER_TEMP}/release-tools/"
           cp scripts/ops/dark_stage_schema.py "${RUNNER_TEMP}/release-tools/"
+          if [[ "${MAINTENANCE:-false}" == true ]]; then
+            cp scripts/ops/production_maintenance.py scripts/ops/maintenance_{backup,checks,drain,revisions,tasks,target}.py scripts/ops/verify_passkey_domain_associations.py "${RUNNER_TEMP}/release-tools/"
+          fi
           mkdir -p "${RUNNER_TEMP}/release-tools/db"
           touch "${RUNNER_TEMP}/release-tools/db/__init__.py"
           cp consent-protocol/db/mixed_writer_erasure_adoption.py "${RUNNER_TEMP}/release-tools/db/"
@@ -673,6 +687,10 @@ jobs:
           done
           cp "${RUNNER_TEMP}/release-tools/verify-env-secrets-parity.py" \
             scripts/ops/verify-env-secrets-parity.py
+          if [[ "${MAINTENANCE:-false}" == true ]]; then
+            cp "${RUNNER_TEMP}/release-tools/verify_passkey_domain_associations.py" \
+              scripts/ops/verify_passkey_domain_associations.py
+          fi
           for tool in cloudrun-retention.py process_group.py github_team_authority.py github_security_receipt.py uat-retention-maintenance.py retention_publication.py retention_publication_source.py retention_preflight_evidence.py retention_production_evidence.py retention_pass_diagnostics.py retention_production_clock_evidence.py retention_production_clock_records.py retention_production_profile_evidence.py retention_uat_guard_evidence.py \
             production_template_restore.py production_emergency.py production_auth_domain_refresh.py production_phone_receipt.py production_phone_lease.py production_phone_lease_receipts.py production_phone_nonproducer.py production_backend_successor.py production_backend_successor_proof.py production_backend_successor_control.py production_pending_activation.py production_activation_continuation.py production_staged_worker.py production_worker_basis.py production_worker_emergency.py production_backend_inheritance.py production_retention_context.py production_restoration_receipt.py production_restoration_continuation.py retention_admission.py tag-last-known-good.sh resolve-rollback-target.sh production-capacity-bridge.py production_capacity_bridge_contract.py production_recovery_capacity.py \
             release_artifact_receipts.py release_cadence.py release_cadence_github.py \
@@ -952,6 +970,11 @@ jobs:
               --format='value(metadata.labels.deploy-sha)' 2>/dev/null || true)"
           fi
 
+          if [[ "$MAINTENANCE" == true ]]; then
+            [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$TRAFFIC_POSTURE" == live &&
+               "$backend_sha" == 8ad5c7d4e86d38f8876633a4213a88c0e4abba63 &&
+               "$frontend_sha" == 35ce1508753ecd6464f134ce9fbc4a88e4f4289d ]] || exit 1
+          fi
           # 26.12.5 writers must be drained in a separate cutover before strict replay.
           if [[ "$TRAFFIC_POSTURE" == stage_dark &&
                 ( -f consent-protocol/db/migrations/505_connection_request_budgets.sql ||
@@ -965,7 +988,7 @@ jobs:
               exit 1
             }
           fi
-          if [[ "$backend_sha" == 8ad5c7d4e86d38f8876633a4213a88c0e4abba63 &&
+          if [[ "${MAINTENANCE:-false}" != true && "$backend_sha" == 8ad5c7d4e86d38f8876633a4213a88c0e4abba63 &&
                 ( -f consent-protocol/db/migrations/503_gmail_request_monitor_expand.sql ||
                   -f consent-protocol/db/migrations/504_omnichannel_push_preferences_and_telemetry.sql ||
                   -f consent-protocol/db/migrations/505_connection_request_budgets.sql ||
@@ -1446,7 +1469,7 @@ jobs:
           retention-days: 30
 
       - name: Optional predeploy logical backup run
-        if: steps.scope.outputs.deploy_backend == 'true' && github.event.inputs.run_predeploy_backup_job == 'true' && (env.PHONE_DEPLOY_PHASE != 'cold' || steps.cold-schema-intent.outcome == 'success')
+        if: env.MAINTENANCE != 'true' && steps.scope.outputs.deploy_backend == 'true' && github.event.inputs.run_predeploy_backup_job == 'true' && (env.PHONE_DEPLOY_PHASE != 'cold' || steps.cold-schema-intent.outcome == 'success')
         run: |
           set -euo pipefail
           gcloud sql backups create \
@@ -1850,9 +1873,34 @@ jobs:
           fi
           echo "required=true" >> "$GITHUB_OUTPUT"
 
+      - name: Drain writers and close both Cloud Run services
+        id: maintenance-close
+        if: env.MAINTENANCE == 'true'
+        env:
+          FENCE: ${{ steps.account-deletion-fence-decision.outputs.required }}
+          WEB_IMAGE: ${{ steps.build-frontend-image.outputs.image_reference }}
+          API_IMAGE: ${{ steps.build-backend-image.outputs.image_reference }}
+          POD_BUILD: ${{ steps.start-pod-image-build.outputs.build_id }}
+          REUSED_POD: ${{ steps.start-pod-image-build.outputs.reused_image }}
+          WINDOW: ${{ vars.PRODUCTION_261219_WINDOW }}
+          PRIOR_API: ${{ steps.predeploy-state.outputs.backend_revision }}
+          PRIOR_WEB: ${{ steps.predeploy-state.outputs.frontend_revision }}
+          PREVIOUS_ACTIVE: ${{ steps.drive-mode.outputs.previous_active }}
+          ACTIVE: ${{ steps.drive-mode.outputs.active }}
+          STAGED: ${{ steps.staged-worker.outputs.loaded || 'false' }}
+        run: |
+          set -euo pipefail
+          [[ "$WEB_IMAGE" =~ @sha256:[a-f0-9]{64}$ && "$API_IMAGE" =~ @sha256:[a-f0-9]{64}$ ]] || exit 1
+          if [[ -n "$POD_BUILD" ]]; then
+            bash "$RUNNER_TEMP/release-tools/await-prebuilt-image.sh" --project "$GCP_PROJECT_ID" --build-id "$POD_BUILD" --wait-only
+          else
+            [[ "$REUSED_POD" =~ @sha256:[a-f0-9]{64}$ ]] || exit 1
+          fi
+          python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" close
+
       - name: Install fail-closed account deletion release fence
         id: install-account-deletion-fence
-        if: steps.scope.outputs.deploy_backend == 'true' && steps.account-deletion-fence-decision.outputs.required == 'true' && (env.PHONE_DEPLOY_PHASE != 'cold' || steps.cold-schema-intent.outcome == 'success')
+        if: env.MAINTENANCE != 'true' && steps.scope.outputs.deploy_backend == 'true' && steps.account-deletion-fence-decision.outputs.required == 'true' && (env.PHONE_DEPLOY_PHASE != 'cold' || steps.cold-schema-intent.outcome == 'success')
         shell: bash
         run: |
           set -euo pipefail
@@ -1979,6 +2027,10 @@ jobs:
             "$PROTOCOL_PYTHON" "${RUNNER_TEMP}/release-tools/dark_stage_schema.py" \
               --target-sha "${{ inputs.sha }}" --output-dir "${RUNNER_TEMP}/dark-508"
           fi
+          if [[ "$MAINTENANCE" == true ]]; then
+            [[ "${{ steps.maintenance-close.outcome }}" == success && "${{ steps.backup-gate.outcome }}" == success ]] || exit 1
+            python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" replay
+          fi
           # Reassert the fence only when crossing an unproven lifecycle boundary.
           if [ "${{ steps.account-deletion-fence-decision.outputs.required }}" = "true" ]; then
             psql --no-psqlrc \
@@ -2021,7 +2073,7 @@ jobs:
             export GOOGLE_CLOUD_PROJECT="${{ env.GCP_PROJECT_ID }}"
             (
               cd consent-protocol
-              if [[ "$TRAFFIC_POSTURE" != stage_dark ]]; then
+              if [[ "$TRAFFIC_POSTURE" != stage_dark && "$MAINTENANCE" != true ]]; then
                 "${{ env.PROTOCOL_PYTHON }}" scripts/ops/reconcile_google_drive_prod_connector.py --activate
               fi
               "${{ env.PROTOCOL_PYTHON }}" scripts/ops/reconcile_google_drive_prod_connector.py
@@ -2281,7 +2333,7 @@ jobs:
           drive_work_enabled=false
           if [ "${{ steps.drive-mode.outputs.active }}" = "true" ] || [ "${{ steps.document-mode.outputs.configured }}" = "true" ]; then
             DRIVE_SUBSTITUTIONS+=",_GOOGLE_DRIVE_OAUTH_CLIENT_ID_SECRET=GOOGLE_DRIVE_OAUTH_CLIENT_ID,_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET_SECRET=GOOGLE_DRIVE_OAUTH_CLIENT_SECRET,_GOOGLE_DRIVE_PICKER_API_KEY_SECRET=GOOGLE_DRIVE_PICKER_API_KEY,_EXTERNAL_CONNECTOR_CREDENTIAL_KEY_SECRET=EXTERNAL_CONNECTOR_CREDENTIAL_KEY,_DRIVE_DOCUMENT_KEY_V1_SECRET=DRIVE_DOCUMENT_KEY_V1,_DRIVE_SHARING_KEY_V1_SECRET=DRIVE_SHARING_KEY_V1,_DRIVE_WORK_DRAIN_SCHEDULER_PROJECT_ID=hushh-pda,_DRIVE_WORK_DRAIN_SCHEDULER_SERVICE_ACCOUNT_EMAIL=drive-work-drain-sched@hushh-pda.iam.gserviceaccount.com,_DRIVE_WORK_DRAIN_SCHEDULER_AUDIENCE=https://api.hushh.ai"
-            if [ -z "${{ inputs.restoration_validation_run }}" ]; then drive_work_enabled=true; fi
+            if [[ -z "${{ inputs.restoration_validation_run }}" && "${MAINTENANCE:-false}" != true ]]; then drive_work_enabled=true; fi
           elif [ "${{ steps.prod-curated-secrets.outputs.enabled }}" = "true" ]; then
             DRIVE_SUBSTITUTIONS+=",_EXTERNAL_CONNECTOR_CREDENTIAL_KEY_SECRET=EXTERNAL_CONNECTOR_CREDENTIAL_KEY"
           fi
@@ -2347,6 +2399,10 @@ jobs:
           READINESS_LEGACY_EXCEPTION: 'false'
         run: |
           python3 scripts/ci/capture_managed_provider_receipt.py --output /tmp/prod-managed-provider-readiness.json
+
+      - name: Confirm the notice still owns all traffic before rollback qualification
+        if: env.MAINTENANCE == 'true'
+        run: python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" boundary
 
       - name: Revalidate actual phone rollback after backend deployment attempt
         id: phone-rollback-qualified
@@ -2613,6 +2669,8 @@ jobs:
                   "GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_SERVICE_ACCOUNT_EMAIL"
               ) == "gmail-personal-monitor-sched@hushh-pda.iam.gserviceaccount.com",
           }
+          if os.environ.get("MAINTENANCE") == "true":
+              checks["drive_off"] = env.get("DRIVE_WORK_DRAIN_ENABLED") == "false"
           if os.environ.get("RESTORATION_MODE") == "true":
               for key in ("AUTH_PHONE_RECOVERY_ENABLED", "WORKOS_SSO_ENABLED",
                           "ACCOUNT_GENERATION_ADMISSION_ENABLED", "PROTECTED_DOCUMENT_DELIVERY_ENABLED",
@@ -2968,9 +3026,14 @@ jobs:
         env:
           PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
           DISPATCH_MODE: ${{ steps.dispatch-authority.outputs.mode }}
+          CANDIDATE_API: ${{ steps.candidate-state.outputs.backend_revision }}
+          CANDIDATE_WEB: ${{ steps.candidate-state.outputs.frontend_revision }}
           RESTORATION_VALIDATION_RUN: ${{ inputs.restoration_validation_run }}
         run: |
           set -euo pipefail
+          if [[ "$MAINTENANCE" == true ]]; then
+            exec python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" promote
+          fi
           # Only governed retention can prove that an idle revision is not a rollback.
           if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             if [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ]; then
@@ -3011,6 +3074,13 @@ jobs:
             # Both stage tags stay pinned to the isolated pair until explicit retirement.
           fi
 
+      - name: Stop vault probes after promotion or an interrupted window
+        if: always() && env.MAINTENANCE == 'true'
+        run: |
+          if [[ -d "$RUNNER_TEMP/maintenance-vault" ]]; then
+            touch "$RUNNER_TEMP/maintenance-vault/stop"
+          fi
+
       - name: Quarantine production Drive jobs after disabling live Drive
         id: pause-drive-worker
         if: env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (steps.drive-mode.outputs.active != 'true' && steps.scope.outputs.deploy_backend == 'true' && steps.promote-traffic.outcome == 'success')
@@ -3018,6 +3088,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$MAINTENANCE" == true ]]; then
+            exec python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" opened
+          fi
           # Never pause jobs while the previous live-Drive backend still serves.
           # Save exact fixed-job state so a failed health gate can restore it.
           snapshot=/tmp/prod-drive-scheduler-before-disable.json
@@ -3105,11 +3178,20 @@ jobs:
 
       - name: Verify production account-session contract
         id: health-account-session-contract
+        env:
+          CANDIDATE_API: ${{ steps.candidate-state.outputs.backend_revision }}
+          CANDIDATE_WEB: ${{ steps.candidate-state.outputs.frontend_revision }}
         if: env.PHONE_DEPLOY_PHASE != 'cold' && (steps.promote-traffic.outcome == 'success')
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$MAINTENANCE" == true ]]; then
+            [[ "${{ steps.health-backend.outcome }}" == success && "${{ steps.health-frontend.outcome }}" == success &&
+               "${{ steps.verify-backend-provenance.outcome }}" == success && "${{ steps.verify-frontend-provenance.outcome }}" == success &&
+               "${{ steps.pause-drive-worker.outcome }}" == success ]] || exit 1
+            exit 0
+          fi
           # The session-status endpoint is a mandatory cross-service contract for
           # every restored web session. With no bearer token, a compatible backend
           # must reject the request as 401. A 404 proves frontend/backend version
@@ -3129,6 +3211,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$MAINTENANCE" == true ]]; then
+            [[ "${{ steps.health-account-session-contract.outcome }}" == success ]]
+            exit
+          fi
           python3 scripts/ops/verify_passkey_domain_associations.py \
             --project "${{ env.GCP_PROJECT_ID }}" \
             --origin "${{ env.APP_FRONTEND_ORIGIN }}"
@@ -3301,7 +3387,7 @@ jobs:
 
       - name: Roll back backend revision
         id: rollback-backend
-        if: env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (always() && steps.classify.outputs.backend_failure == 'true' && steps.scope.outputs.deploy_backend == 'true' && steps.phone-rollback-qualified.outputs.revision != '')
+        if: env.MAINTENANCE != 'true' && env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (always() && steps.classify.outputs.backend_failure == 'true' && steps.scope.outputs.deploy_backend == 'true' && steps.phone-rollback-qualified.outputs.revision != '')
         shell: bash
         run: |
           set -euo pipefail
@@ -3403,7 +3489,7 @@ jobs:
 
       - name: Roll back frontend revision
         id: rollback-frontend
-        if: env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (always() && steps.classify.outputs.frontend_failure == 'true' && steps.scope.outputs.deploy_frontend == 'true' && (steps.phone-rollback-plan.outputs.frontend_revision || steps.predeploy-state.outputs.frontend_revision) != '')
+        if: env.MAINTENANCE != 'true' && env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (always() && steps.classify.outputs.frontend_failure == 'true' && steps.scope.outputs.deploy_frontend == 'true' && (steps.phone-rollback-plan.outputs.frontend_revision || steps.predeploy-state.outputs.frontend_revision) != '')
         shell: bash
         run: |
           set -euo pipefail
@@ -3412,7 +3498,7 @@ jobs:
 
       - name: Restore production Drive worker after paired release failure
         id: rollback-drive-worker
-        if: env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (always() && steps.classify.outputs.release_failed == 'true' && steps.deploy-drive-worker.outcome == 'success')
+        if: env.MAINTENANCE != 'true' && env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (always() && steps.classify.outputs.release_failed == 'true' && steps.deploy-drive-worker.outcome == 'success')
         shell: bash
         run: |
           set -euo pipefail
@@ -3422,7 +3508,7 @@ jobs:
 
       - name: Restore production Drive jobs after disabled release failure
         id: rollback-paused-drive-worker
-        if: env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (always() && steps.classify.outputs.release_failed == 'true' && steps.pause-drive-worker.outputs.snapshot != '' && steps.rollback-backend.outcome == 'success')
+        if: env.MAINTENANCE != 'true' && env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (always() && steps.classify.outputs.release_failed == 'true' && steps.pause-drive-worker.outputs.snapshot != '' && steps.rollback-backend.outcome == 'success')
         shell: bash
         run: |
           set -euo pipefail
@@ -3432,7 +3518,7 @@ jobs:
 
       - name: Restore cleanup only on the verified original recovery pair
         id: restore-recovery-cleanup
-        if: always() && env.TRAFFIC_POSTURE != 'stage_dark' && inputs.restoration_validation_run != '' && steps.classify.outputs.release_failed == 'true' && (steps.install-account-deletion-fence.outcome == 'success' || steps.install-account-deletion-fence.outcome == 'failure')
+        if: env.MAINTENANCE != 'true' && always() && env.TRAFFIC_POSTURE != 'stage_dark' && inputs.restoration_validation_run != '' && steps.classify.outputs.release_failed == 'true' && (steps.install-account-deletion-fence.outcome == 'success' || steps.install-account-deletion-fence.outcome == 'failure')
         shell: bash
         run: |
           set -euo pipefail
@@ -3440,12 +3526,22 @@ jobs:
             --sha "${{ inputs.sha }}" --run-id "$GITHUB_RUN_ID" \
             --plan /tmp/restoration-operation/acceptance.json
 
+      - name: Reclose both services on a failed public release
+        if: always() && env.MAINTENANCE == 'true' && steps.promote-traffic.outcome != 'skipped' && (steps.promote-traffic.outcome != 'success' || steps.classify.outputs.release_failed != 'false')
+        run: python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" reclose
+
       - name: Activate tombstone-aware account deletion
         id: activate-account-deletion
         if: env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (steps.classify.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true')
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$MAINTENANCE" == true ]]; then
+            python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" published
+            echo "activated=false" >> "$GITHUB_OUTPUT"
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           restoration=()
           if [ -n "${{ inputs.restoration_validation_run }}" ]; then restoration=(--production-restoration); fi
           "${{ env.PROTOCOL_PYTHON }}" deploy/account-deletion/activate_release.py "${restoration[@]}" \
@@ -3474,7 +3570,7 @@ jobs:
 
       - name: Reconcile account deletion fence after non-activated v201 settlement
         id: reconcile-account-deletion-fence
-        if: always() && env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && inputs.restoration_validation_run == '' && steps.scope.outputs.deploy_backend == 'true' && steps.activate-account-deletion.outcome != 'success' && (steps.install-account-deletion-fence.outcome == 'success' || steps.account-deletion-fence-decision.outputs.required == 'true')
+        if: env.MAINTENANCE != 'true' && always() && env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && inputs.restoration_validation_run == '' && steps.scope.outputs.deploy_backend == 'true' && steps.activate-account-deletion.outcome != 'success' && (steps.install-account-deletion-fence.outcome == 'success' || steps.account-deletion-fence-decision.outputs.required == 'true')
         continue-on-error: true
         shell: bash
         run: |
@@ -5495,3 +5591,62 @@ jobs:
       id-token: write
       issues: write
     uses: ./.github/workflows/release-control-center-sync.yml
+
+
+  maintenance-control:
+    needs: [validate-dispatch, deployment-security]
+    if: startsWith(needs.validate-dispatch.outputs.operation, 'maintenance_')
+    environment: production
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MAINTENANCE_ENVIRONMENT: production
+      MAINTENANCE_BUCKET: ${{ vars.PRODUCTION_MAINTENANCE_BUCKET }}
+      RESTORE_OPERATION: ${{ vars.PRODUCTION_MAINTENANCE_RESTORE_OPERATION }}
+      MAINTENANCE_RUN: ${{ vars.PRODUCTION_MAINTENANCE_SOURCE_RUN }}
+      APPLICATION_SHA: ${{ inputs.sha }}
+      OPERATION: ${{ needs.validate-dispatch.outputs.operation }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the approved source and current security attempt
+        env:
+          SECURITY_ATTEMPT: ${{ needs.deployment-security.outputs.attempt }}
+          RELEASE_AUTHORIZATION: ${{ needs.deployment-security.outputs.authorization }}
+          RELEASE_APPLICATION_SHA: ${{ needs.deployment-security.outputs.application_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$SECURITY_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          python3 scripts/ci/assert-governed-actor.py --surface production --actor "$GITHUB_ACTOR"
+          python3 scripts/ci/uat-retention-maintenance.py --environment production --check-mutations --state-dir "$RUNNER_TEMP/production-maintenance-guard"
+      - uses: ./consent-protocol/.github/actions/setup-python-uv
+        if: env.OPERATION == 'maintenance_resume' || env.OPERATION == 'maintenance_restored'
+        with:
+          python-version: "3.13"
+          protocol-dir: ./consent-protocol
+      - name: Install database proxy for cleanup qualification
+        if: env.OPERATION == 'maintenance_resume' || env.OPERATION == 'maintenance_restored'
+        run: *production_sql_proxy
+      - name: Prepare the local database client for restored counts
+        if: env.OPERATION == 'maintenance_restored'
+        run: command -v psql || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: ${{ env.GCP_PROJECT_ID }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Run only the reviewed maintenance operation
+        run: python3 scripts/ops/production_maintenance.py "${OPERATION#maintenance_}"
+      - name: Stop vault probes after the reviewed operation
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/maintenance-vault" ]]; then
+            touch "$RUNNER_TEMP/maintenance-vault/stop"
+          fi

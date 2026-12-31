@@ -1273,9 +1273,70 @@ def test_production_release_orders_image_fence_schema_runtime_and_activation() -
     ):
         assert _production_step(name).get("if") == expected
     assert _production_step("Install fail-closed account deletion release fence").get("if") == (
-        "steps.scope.outputs.deploy_backend == 'true' && steps.account-deletion-fence-decision.outputs.required == 'true' && "
+        "env.MAINTENANCE != 'true' && steps.scope.outputs.deploy_backend == 'true' && steps.account-deletion-fence-decision.outputs.required == 'true' && "
         "(env.PHONE_DEPLOY_PHASE != 'cold' || steps.cold-schema-intent.outcome == 'success')"
     )
+    close = names.index("Drain writers and close both Cloud Run services")
+    assert (
+        names.index("Wait for frontend image and pin its digest")
+        < close
+        < names.index("Apply production DB migrations behind account deletion fence")
+    )
+    migration = _production_step("Apply production DB migrations behind account deletion fence")[
+        "run"
+    ]
+    assert migration.index('production_maintenance.py" replay') < migration.index(
+        "install_release_fence.sql"
+    )
+
+
+def test_production_maintenance_reclose_skips_ordinary_rollback_and_isolates_control_job() -> None:
+    workflow = _load_yaml(ROOT / ".github" / "workflows" / "deploy-production.yml")
+    deploy_job = workflow["jobs"]["deploy"]
+    control_job = workflow["jobs"]["maintenance-control"]
+
+    # Deploy and maintenance-control are strictly mutually exclusive:
+    # validate_dispatch maps maintenance_261219 -> "deploy" and control ops -> "maintenance_*".
+    assert "needs.validate-dispatch.outputs.operation == 'deploy'" in str(deploy_job["if"])
+    assert (
+        str(control_job["if"])
+        == "startsWith(needs.validate-dispatch.outputs.operation, 'maintenance_')"
+    )
+    assert deploy_job["env"]["MAINTENANCE_ENVIRONMENT"] == "production"
+    assert control_job["env"]["MAINTENANCE_ENVIRONMENT"] == "production"
+
+    # Reclose runs on promotion failure OR post-promotion health failure when MAINTENANCE == true.
+    reclose_step = _production_step("Reclose both services on a failed public release")
+    reclose_if = str(reclose_step.get("if"))
+    assert "always()" in reclose_if
+    assert "env.MAINTENANCE == 'true'" in reclose_if
+    assert "steps.promote-traffic.outcome != 'skipped'" in reclose_if
+    assert (
+        "steps.promote-traffic.outcome != 'success' || steps.classify.outputs.release_failed != 'false'"
+        in reclose_if
+    )
+    assert 'production_maintenance.py" reclose' in str(reclose_step.get("run"))
+
+    # All ordinary rollback, backup, fence-install, and fence-reconcile steps are skipped in maintenance mode.
+    for skipped_name in (
+        "Optional predeploy logical backup run",
+        "Install fail-closed account deletion release fence",
+        "Roll back backend revision",
+        "Roll back frontend revision",
+        "Restore production Drive worker after paired release failure",
+        "Restore production Drive jobs after disabled release failure",
+        "Restore cleanup only on the verified original recovery pair",
+        "Reconcile account deletion fence after non-activated v201 settlement",
+    ):
+        step_if = str(_production_step(skipped_name).get("if"))
+        assert "env.MAINTENANCE != 'true'" in step_if, (
+            f"{skipped_name} must skip under maintenance mode"
+        )
+
+    # Main's reviewed passkey verifier is staged and restored alongside the maintenance engine.
+    deploy_runs = "\n".join(str(step.get("run", "")) for step in deploy_job["steps"])
+    assert "scripts/ops/verify_passkey_domain_associations.py" in deploy_runs
+    assert 'cp "${RUNNER_TEMP}/release-tools/verify_passkey_domain_associations.py"' in deploy_runs
 
 
 def test_production_fence_and_migration_target_only_the_production_database() -> None:

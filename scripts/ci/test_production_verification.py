@@ -1795,6 +1795,84 @@ class ProductionVerificationTests(unittest.TestCase):
             finally:
                 os.chdir(orig_cwd)
 
+    def test_overdue_task_delivery_uses_cloud_tasks_attempt_response_log_schema(self):
+        import hashlib
+        import sys
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_tasks as tasks
+            import production_maintenance as maintenance
+
+        task_name = "projects/hushh-pda-uat/locations/us-central1/queues/hussh-sandbox-schedules/tasks/drill3-health-probe-53033114699"
+        due_key = hashlib.sha256(b"drill3-health-probe-53033114699").hexdigest()
+        real_row = {
+            "jsonPayload": {
+                "@type": "type.googleapis.com/google.cloud.tasks.logging.v1.TaskActivityLog",
+                "attemptResponseLog": {
+                    "dispatchCount": "1",
+                    "responseCount": "1",
+                    "status": "OK",
+                },
+                "task": task_name,
+            }
+        }
+        failed_row = {
+            "jsonPayload": {
+                "@type": "type.googleapis.com/google.cloud.tasks.logging.v1.TaskActivityLog",
+                "attemptResponseLog": {
+                    "dispatchCount": "1",
+                    "responseCount": "1",
+                    "status": "UNAVAILABLE",
+                },
+                "task": task_name,
+            }
+        }
+
+        queries = []
+
+        def fake_cloud(*args):
+            if args[:2] == ("logging", "read"):
+                queries.append(args[2])
+                return [failed_row, real_row]
+            if args[:2] == ("tasks", "list"):
+                return []
+            raise AssertionError(f"unexpected cloud call: {args}")
+
+        plan = {
+            "_pending_delivery": {
+                "hussh-sandbox-schedules": ["2026-12-31T20:41:04+00:00", [due_key]]
+            }
+        }
+        with mock.patch.object(maintenance, "cloud", side_effect=fake_cloud):
+            tasks.verify_overdue(plan)
+        self.assertEqual(plan["overdue_delivered"], {"hussh-sandbox-schedules": 1})
+        self.assertNotIn("_pending_delivery", plan)
+        self.assertEqual(len(queries), 1)
+        self.assertIn("jsonPayload.attemptResponseLog:*", queries[0])
+        self.assertNotIn("jsonPayload.attemptResponse:*", queries[0])
+
+        def duplicate_ok_cloud(*args):
+            if args[:2] == ("logging", "read"):
+                return [real_row, real_row]
+            if args[:2] == ("tasks", "list"):
+                return []
+            if args[:3] == ("tasks", "queues", "pause"):
+                return {}
+            raise AssertionError(f"unexpected cloud call: {args}")
+
+        dup_plan = {
+            "_pending_delivery": {
+                "hussh-sandbox-schedules": ["2026-12-31T20:41:04+00:00", [due_key]]
+            }
+        }
+        with mock.patch.object(maintenance, "cloud", side_effect=duplicate_ok_cloud):
+            with self.assertRaisesRegex(
+                SystemExit, "repeated successful overdue task delivery"
+            ):
+                tasks.verify_overdue(dup_plan)
+
 
 if __name__ == "__main__":
     unittest.main()
