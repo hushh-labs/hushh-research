@@ -30,6 +30,7 @@ import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import styles from "./person-profile-page.module.css";
 import { Button } from "@hushh/morphy/ui/button";
+import { getDesktopBridge } from "@/lib/desktop/runtime";
 import { navigateDirectMessage } from "@/lib/direct-messages/navigate-direct-message";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
@@ -259,7 +260,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
   const resolvedPersonRef = useMemo(() => {
     const isNativeIOS =
       Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
-    if (!isNativeIOS || embedded) return personRef;
+    if (!(isNativeIOS || getDesktopBridge()) || embedded) return personRef;
     return resolvePersonRefFromProfilePathname(pathname) || personRef;
   }, [pathname, personRef, embedded]);
   const displayCopy = useMemo(() => userId && user?.uid ? personProfileDisplay(userId, resolvedPersonRef) : null,
