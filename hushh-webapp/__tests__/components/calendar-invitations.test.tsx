@@ -662,6 +662,7 @@ it("says how far This and following reaches before a reply, and how far it went 
   const dialog = within(screen.getByRole("dialog"));
   fireEvent.click(dialog.getByRole("button", { name: "This and following" }));
   expect(dialog.getByText("Up to 60 dates in the next year.")).toBeVisible();
+  expect(dialog.getByRole("group", { name: "Reply to" })).toHaveAccessibleDescription("Up to 60 dates in the next year.");
   fireEvent.click(dialog.getByRole("button", { name: "Accept" }));
   expect(await screen.findByText(/Yes saved for 60 dates, up to Dec 12, 2030\./)).toBeVisible();
 });

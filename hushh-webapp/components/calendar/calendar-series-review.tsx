@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -156,6 +156,8 @@ function SignedReview({
     ];
   });
   const selected = rows.find((row) => row.ref === focus);
+  const hintId = useId();
+  const hint = selected?.event.recurring_event_id ? SCOPE_HINTS[selected.choice.scope] : "";
   const pending = rows.filter((row) => !row.settled);
   const batch =
     complete &&
@@ -352,7 +354,7 @@ function SignedReview({
               {selected.canAct && (
                 <>
                   {selected.event.recurring_event_id && (
-                    <fieldset className={styles.pair}>
+                    <fieldset className={styles.pair} aria-describedby={hint ? hintId : undefined}>
                       <legend>Reply to</legend>
                       {SCOPES.map((option) => option.value)
                         .filter((scope) => scope !== "following" || selected.event.following_available)
@@ -369,9 +371,7 @@ function SignedReview({
                       ))}
                     </fieldset>
                   )}
-                  {selected.event.recurring_event_id && SCOPE_HINTS[selected.choice.scope] && (
-                    <p className={styles.info}>{SCOPE_HINTS[selected.choice.scope]}</p>
-                  )}
+                  {hint && <p id={hintId} className={styles.info}>{hint}</p>}
                   <label>
                     Note to organiser (optional)
                     <input

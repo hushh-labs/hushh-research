@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import type { Scope } from "@/lib/calendar/invitation-review";
 import { SCOPES } from "@/lib/calendar/invitation-series";
 import { moveRadioFocus } from "./calendar-meeting-parts";
@@ -23,9 +24,10 @@ export function SeriesScope({ scope, date, following = true, off = [], busy, onS
   busy: boolean; onScope: (scope: Scope) => void;
 }) {
   const hint = scope === "instance" ? date : SCOPE_HINTS[scope];
+  const hintId = useId();
   return (
     <div className={styles.group}>
-      <div className={styles.options} role="radiogroup" aria-label="Reply to" onKeyDown={moveRadioFocus}>
+      <div className={styles.options} role="radiogroup" aria-label="Reply to" aria-describedby={hint ? hintId : undefined} onKeyDown={moveRadioFocus}>
         {SCOPES.filter(option => following || option.value !== "following").map(option => (
           <button key={option.value} type="button" role="radio" aria-checked={scope === option.value} className={styles.option}
             disabled={busy || off.includes(option.value)} onClick={() => onScope(option.value)}>
@@ -33,7 +35,7 @@ export function SeriesScope({ scope, date, following = true, off = [], busy, onS
           </button>
         ))}
       </div>
-      {hint ? <p className={styles.hint}>{hint}</p> : null}
+      {hint ? <p id={hintId} className={styles.hint}>{hint}</p> : null}
     </div>
   );
 }
