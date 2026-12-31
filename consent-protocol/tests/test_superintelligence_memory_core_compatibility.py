@@ -34,7 +34,7 @@ from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 from hushh_mcp.services.pod_config import record_pod_config
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_REDACTION_CATALOG_SHA256 = "9e59eaed4cdc522819af08fe14057b2bd15ecdbe06a8c1571cf06b2eb9dd031f"
+_REDACTION_CATALOG_SHA256 = "574312316dc4f2ec8a266ec2380e01c730511d31c826e48d462bd57efa69f407"
 
 _OWNER = {"hushh_id": "test-pod", "owner_user_id": "test-owner"}
 # Legacy 47c209a982b2 writers guaranteed only these three core pages (predating style.md).

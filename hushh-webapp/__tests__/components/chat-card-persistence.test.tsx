@@ -50,7 +50,9 @@ type Turn = { say: string; frames?: string[]; card?: Card; cards?: Card[]; steps
   /** The Pod reports an error after the cards. */
   fails?: true;
   /** The whole answer arrives, then the connection closes before the Pod says it is done. */
-  closesEarly?: true };
+  closesEarly?: true;
+  /** When the Pod's history says the reply was made, in epoch seconds. */
+  at?: number };
 
 const frame = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
 const toolFrame = (card: Card, name = card.tool) => frame("message", { author: "one", content: { role: "user", parts: [
@@ -148,7 +150,7 @@ function pod(script: Turn[]) {
       const turn = script[index] ?? { say: `Reply ${index + 1}` };
       const row = { conversation_id: conversationId, status: "complete" };
       return [{ ...row, id: `u${index}`, role: "user", content: `Question ${index + 1}` },
-        { ...row, id: `a${index}`, role: "assistant", content: turn.say,
+        { ...row, id: `a${index}`, role: "assistant", content: turn.say, ...(turn.at ? { created_at: turn.at } : {}),
           // The server returns every goal draft, and any other card for the newest reply only.
           metadata: turn.cards && index === asked.length - 1 ? { actionCards: turn.cards }
             : turn.card && (turn.card.tool === "propose_goal_plan" || index === asked.length - 1)
@@ -1815,3 +1817,75 @@ describe("several cards in one reply", { timeout: 20000 }, () => {
     await waitFor(() => expect(emails()).toEqual(["maya@example.test", "sam@example.test"]));
   });
 });
+
+/** One offers a secure login card, as the Pod streams it live and as its history restores it. */
+function loginCardTurn(n: number, offer: string, at = Math.floor(Date.now() / 1000), share = false): Turn {
+  const structured = share
+    ? { type: "one.vault_login_share.v1", offerId: offer.repeat(32), person: "Maya", website: "lenr.com", minutes: 10 }
+    : { type: "one.vault_login_save.v1", offerId: offer.repeat(32), website: "lenr.com" };
+  const callId = uuid(n);
+  const tool = share ? "show_share_login_card" : "show_save_login_card";
+  const response = { status: "card_offered", structured };
+  return {
+    say: `Fill in your login for lenr.com in the secure card below (${n}).`,
+    frames: [frame("message", { id: `ev${n}`, author: "one", content: { role: "user", parts: [
+      { functionResponse: { id: callId, name: tool, response } }] } })],
+    at,
+    // The Pod's history re-validates the card and marks it historical; the app decides from when it was offered.
+    metadata: { structuredExperiences: [{ id: `ev${n}:${callId}`, activityType: structured.type,
+      content: { ...structured, historical: true } }] },
+  };
+}
+const loginCards = () => screen.queryAllByTestId("vault-login-save-card");
+const shareCards = () => screen.queryAllByTestId("vault-login-share-card");
+const earlierLoginCards = () => screen.queryAllByText("This card is from an earlier chat. Ask One again to save a login.");
+
+describe("One's Save a login card in chat", { timeout: 20000 }, () => {
+  it("stays usable after each reply and a reload, and every request gets its own card", async () => {
+    pod([loginCardTurn(31, "a"), loginCardTurn(32, "b")]);
+    const view = render(ui());
+    await ask("Can you help me with lenr.com?", /secure card below \(31\)/);
+    await waitFor(() => expect(loginCards()).toHaveLength(1));
+    expect(earlierLoginCards()).toHaveLength(0);
+    await ask("One more for lenr.com please", /secure card below \(32\)/);
+    await waitFor(() => expect(loginCards()).toHaveLength(2));
+    expect(earlierLoginCards()).toHaveLength(0);
+    await reload(view);
+    await screen.findByText(/secure card below \(32\)/);
+    await waitFor(() => expect(loginCards()).toHaveLength(2));
+    expect(earlierLoginCards()).toHaveLength(0);
+  });
+
+  it("reads as from an earlier chat when the offer is days old", async () => {
+    pod([loginCardTurn(33, "c", Math.floor(Date.now() / 1000) - 2 * 24 * 60 * 60)]);
+    const view = render(ui());
+    await ask("Can you help me with lenr.com?", /secure card below \(33\)/);
+    await reload(view);
+    await screen.findByText(/secure card below \(33\)/);
+    await waitFor(() => expect(earlierLoginCards()).toHaveLength(1));
+  });
+
+  it("shows One's Send a login card under the reply, still usable after a reload", async () => {
+    pod([loginCardTurn(34, "e", undefined, true)]);
+    const view = render(ui());
+    await ask("Can you give Maya my lenr.com login?", /secure card below \(34\)/);
+    await waitFor(() => expect(shareCards()).toHaveLength(1));
+    await reload(view);
+    await screen.findByText(/secure card below \(34\)/);
+    await waitFor(() => expect(shareCards()).toHaveLength(1));
+    expect(screen.queryByText("This card is from an earlier chat. Ask One again to send a login.")).toBeNull();
+  });
+
+  it("keeps a typed password off the chat: nothing reaches One and the secure card opens", async () => {
+    const asked = pod([]);
+    render(ui());
+    const secret = ["Fake", "-pass-", "42"].join("");
+    await type(`Hi I want to store my password for lenr.com as ${secret}`);
+    await screen.findByText(/Please don't type passwords in chat/);
+    await quiet();
+    expect(asked).toHaveLength(0);
+    await waitFor(() => expect(loginCards()).toHaveLength(1));
+    expect(document.body.textContent ?? "").not.toContain(secret);
+  });
+});
+
