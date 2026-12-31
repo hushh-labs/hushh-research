@@ -158,6 +158,32 @@ describe("Yes, No or Maybe", () => {
     expect(mocks.confirmRsvp).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("sends no Yes when a No arrives while the connection is still opening (private agent: %s)", async privateOwner => {
+    mocks.privateOwner = privateOwner;
+    // The transport asks its guard in the same step that sends, after a wait of its own.
+    let open!: () => void;
+    const dispatched = vi.fn();
+    const transport = async (stillReady?: () => boolean) => {
+      await new Promise<void>(resolve => { open = resolve; });
+      if (stillReady?.() === false) throw new DOMException("The effect session changed.", "AbortError");
+      dispatched();
+      return { ok: true, json: async () => ({ calendar: "accepted" }), calendar: "accepted" };
+    };
+    mocks.podRequest.mockImplementation((...args: unknown[]) => transport(args[5] as () => boolean));
+    mocks.confirmRsvp.mockImplementation(({ isEffectCurrent }: { isEffectCurrent: () => boolean }) => transport(isEffectCurrent));
+    const onAnswered = vi.fn();
+    const view = render(reply({ organizerEmail: null, onAnswered }));
+    pick("Yes");
+    send();
+    await waitFor(() => expect(open).toBeTypeOf("function"));
+    view.rerender(reply({ organizerEmail: null, onAnswered, current: "declined" }));
+    await act(async () => { open(); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Calendar already has your reply: No.");
+    expect(dispatched).not.toHaveBeenCalled();
+    expect(onAnswered).not.toHaveBeenCalled();
+    mocks.podRequest.mockReset();
+  });
+
   it("sends the answer alone when the note is empty or the owner is the organiser", async () => {
     const onAnswered = vi.fn();
     const view = render(reply({ onAnswered }));
@@ -200,7 +226,7 @@ describe("Yes, No or Maybe", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Maybe" }));
     expect(mocks.podRequest).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(mocks.podRequest).toHaveBeenCalledWith("actions/calendar/meeting-response", expect.anything()));
+    await waitFor(() => expect(mocks.podRequest).toHaveBeenCalledWith("actions/calendar/meeting-response", expect.anything(), false, undefined, undefined, expect.any(Function)));
     expect(JSON.parse(mocks.podRequest.mock.calls[0]![1].body)).toEqual({ account_id: "work", time_zone: "UTC", event_ref: invite.id, date: "2026-12-28", response_status: "tentative" });
     expect(await screen.findByText("Sent")).toBeInTheDocument();
     expect(mocks.mailbox).toHaveBeenCalledWith("b", "c2", expect.anything());
@@ -304,7 +330,7 @@ describe("overlaps", () => {
     const onKeep = vi.fn(async () => {});
     render(<CalendarOverlapCard userId="owner" now={0} events={[first, second]} zone="UTC" disabled={false} onKeep={onKeep} />);
     fireEvent.click(screen.getByRole("button", { name: "Keep only this: Planning" }));
-    expect(screen.getByRole("alertdialog", { name: "Keep only Planning?" })).toHaveTextContent("Client call will be declined.");
+    expect(screen.getByRole("alertdialog", { name: "Keep only Planning?" })).toHaveTextContent("Client call will be declined on me@example.com.");
     expect(onKeep).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Go back" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -320,7 +346,7 @@ describe("overlaps", () => {
     const onKeep = vi.fn(async () => {});
     render(<CalendarOverlapCard userId="owner" now={0} events={[first, hosted]} zone="UTC" disabled={false} onKeep={onKeep} />);
     fireEvent.click(screen.getByRole("button", { name: "Keep only this: Planning" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be cancelled. Google will email any guests.");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be cancelled on me@example.com. Google will email any guests.");
     fireEvent.click(screen.getByRole("button", { name: "Go back" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(onKeep).not.toHaveBeenCalled();
@@ -335,7 +361,7 @@ describe("overlaps", () => {
     const onKeep = vi.fn(async () => {});
     render(<CalendarOverlapCard userId="owner" now={0} events={[hosted, second]} zone="UTC" disabled={false} onKeep={onKeep} />);
     fireEvent.click(screen.getByRole("button", { name: "Keep only this: Planning" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be declined.");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be declined on me@example.com.");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep only this" })); });
     expect(onKeep).toHaveBeenCalledExactlyOnceWith(hosted, [goes(second)], expect.any(Function));
   });
@@ -346,8 +372,8 @@ describe("overlaps", () => {
     const onKeep = vi.fn(async () => {});
     const view = render(<CalendarOverlapCard userId="owner" now={0} events={[...trio()]} zone="UTC" disabled={false} onKeep={onKeep} />);
     fireEvent.click(screen.getByRole("button", { name: "Keep only this: Planning" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be cancelled.");
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Hiring will be declined.");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be cancelled on me@example.com.");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Hiring will be declined on me@example.com.");
 
     const [kept, mine, theirs] = trio();
     view.rerender(<CalendarOverlapCard userId="owner" now={0} events={[kept, mine, theirs]} zone="UTC" disabled={false} onKeep={onKeep} />);
@@ -397,7 +423,7 @@ describe("overlaps", () => {
     const onKeep = vi.fn(async () => {});
     render(<CalendarOverlapCard userId="owner" now={0} events={[early, middle, late]} zone="UTC" disabled={false} onKeep={onKeep} removalsOf={item => item.id === "c" ? [] : removalsFor(item, meetingCopies([]))} />);
     fireEvent.click(screen.getByRole("button", { name: "Keep only this: Planning" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be declined.");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be declined on me@example.com.");
     expect(screen.getByRole("alertdialog")).not.toHaveTextContent("Hiring");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep only this" })); });
     expect(onKeep).toHaveBeenCalledExactlyOnceWith(early, [goes(middle)], expect.any(Function));
@@ -434,6 +460,22 @@ describe("overlaps", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Attending both");
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(screen.getByRole("button", { name: "Attend both" })).toHaveFocus();
+    expect(window.localStorage.getItem("one:calendar-attend-both:owner")).toBeNull();
+  });
+
+  it("takes back only its own meetings when a larger choice is undone, also after a reload", async () => {
+    const at = (id: string, from: string, to: string) => event(id, id, `2026-12-28T${from}:00Z`, `2026-12-28T${to}:00Z`);
+    const early = [at("a", "09:00", "10:00"), at("b", "09:30", "10:30")];
+    const late = [at("d", "11:30", "12:30"), at("e", "12:00", "13:00")];
+    const bridge = at("c", "10:15", "11:45");
+    setAttendingAll("owner", [...early, bridge, ...late], true, 0);
+    setAttendingAll("owner", early, false, 0);
+    expect(isAttendingAll("owner", early)).toBe(false);
+    vi.resetModules();
+    const reloaded = await import("@/lib/calendar/calendar-attend-both");
+    expect(reloaded.isAttendingAll("owner", late)).toBe(true);
+    expect(reloaded.isAttendingAll("owner", early)).toBe(false);
+    setAttendingAll("owner", late, false, 0);
     expect(window.localStorage.getItem("one:calendar-attend-both:owner")).toBeNull();
   });
 
