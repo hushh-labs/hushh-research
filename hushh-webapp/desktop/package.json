@@ -23,5 +23,15 @@
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "typescript": "5.9.3"
+  },
+  "overrides": {
+    "tar": "8.2.3",
+    "@electron/universal": {
+      "minimatch": "11.0.31"
+    },
+    "app-builder-lib": {
+      "minimatch": "11.0.31",
+      "semver": "7.8.6"
+    }
   }
 }
