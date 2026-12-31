@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useRouter } from "next/navigation";
 
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { EncryptedFilePreviewDialog } from "@/components/consent/encrypted-file-preview-dialog";
 import { RowDescription, RowLabel, SectionLabel } from "@/components/app-ui/typography";
 import { ChevronDown } from "@/components/icons";
@@ -635,7 +636,7 @@ function CompactActivityReceipt({
         className={
           grouped
             ? "min-w-0"
-            : "one-card-swap-enter min-w-0 rounded-[14px] border border-[color:var(--app-separator)]/55 bg-card/75 dark:bg-white/[0.03]"
+            : `one-card-swap-enter ${ONE_CHAT_MUSE_CARD_CLASSNAME}`
         }
       >
         <button
@@ -643,7 +644,7 @@ function CompactActivityReceipt({
           aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
           className={`flex min-h-[40px] w-full items-center justify-between gap-3 px-4 py-2 text-left transition-colors [@media(hover:hover)]:hover:bg-foreground/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] ${
-            grouped ? "" : "rounded-[14px]"
+            grouped ? "" : "rounded-[inherit]"
           }`}
         >
           <span className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -704,7 +705,7 @@ function CompactActivityReceipt({
     <div
       data-testid="compact-activity-receipt"
       data-compact-receipt={compactRecord ? JSON.stringify(compactRecord) : undefined}
-      className="one-card-swap-enter min-w-0 rounded-[14px] border border-[color:var(--app-separator)]/60 bg-card/80 dark:bg-white/[0.035]"
+      className={`one-card-swap-enter ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
         <div className="min-w-[min(100%,11.5rem)] flex-1 space-y-0.5">
@@ -896,7 +897,7 @@ export function OpenEndedAskA2uiView({
     if (renderLiveRequest) {
       return (
         <div
-          className="one-card-swap-enter min-w-0 overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/65 bg-[color:var(--app-card-surface-default-solid)] dark:border-white/[0.09]"
+          className={`one-card-swap-enter ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
           data-testid={`open-ended-sent-live-${sentReceipt.requestId}`}
           data-compact-receipt={JSON.stringify(compactRecord)}
         >
@@ -1981,7 +1982,7 @@ export function OpenEndedOwnerFulfillmentCard({
 
   return (
     <div
-      className="one-card-swap-enter min-w-0 overflow-hidden rounded-[var(--app-card-radius-feature,20px)] bg-[color:var(--app-card-surface-default-solid)] shadow-[0_1px_2px_rgba(20,20,22,0.035),0_12px_32px_-18px_rgba(20,20,22,0.11)] dark:shadow-none dark:ring-1 dark:ring-white/[0.08]"
+      className={`one-card-swap-enter ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
       data-testid={`open-ended-owner-card-${request.requestId}`}
     >
       <input
@@ -1996,7 +1997,7 @@ export function OpenEndedOwnerFulfillmentCard({
         }}
       />
       {/* 1. Header & Request */}
-      <div className="[&_[data-slot=card-content]]:!pb-4 [&_[data-slot=card]]:!rounded-none [&_[data-slot=card]]:!border-0 [&_[data-slot=card]]:!bg-transparent [&_[data-slot=card]]:!shadow-none">
+      <div className="[&_[data-slot=card-content]]:!pb-3.5 [&_[data-slot=card]]:!max-w-none [&_[data-slot=card]]:!rounded-none [&_[data-slot=card]]:!border-0 [&_[data-slot=card]]:!bg-transparent [&_[data-slot=card]]:!shadow-none">
         <A2uiSurfaceView
           key={activeSurface.id}
           surfaceId={activeSurface.id}
@@ -2007,7 +2008,7 @@ export function OpenEndedOwnerFulfillmentCard({
       {/* 2. Offer & Status row (single source of truth) */}
       {stage !== "release" ? (
         <div
-          className="border-t border-[color:var(--app-separator)]/55 px-5 py-3.5"
+          className="border-t border-[color:var(--app-separator)]/55 px-4 py-3.5"
           data-testid="owner-offer-status-row"
         >
           {negotiationState === "accepted" ? (
@@ -2114,7 +2115,7 @@ export function OpenEndedOwnerFulfillmentCard({
       {/* 3. Local Private Files row (dashed subtle divider) */}
       {vaultInspection.status !== "vault_locked" && stage !== "release" ? (
         <div
-          className="flex flex-wrap items-center justify-between gap-2.5 border-t border-dashed border-[color:var(--app-separator)]/70 px-5 py-3.5"
+          className="flex flex-wrap items-center justify-between gap-2.5 border-t border-dashed border-[color:var(--app-separator)]/70 px-4 py-3.5"
           data-testid="zero-token-vault-status-row"
         >
           <span className="inline-flex items-center gap-2 text-[12px] font-semibold text-muted-foreground">
@@ -2165,7 +2166,7 @@ export function OpenEndedOwnerFulfillmentCard({
       {/* 4. Negotiation actions, 5. Optional direction input, 6. Commitment footer */}
       {stage !== "release" ? (
         <div
-          className="space-y-3.5 border-t border-[color:var(--app-separator)]/55 px-5 py-4"
+          className="space-y-3.5 border-t border-[color:var(--app-separator)]/55 px-4 py-4"
           data-testid="open-ended-owner-controls"
         >
           {canNegotiate && currentOfferCents > 0 ? (
@@ -2599,7 +2600,7 @@ export function OpenEndedOwnerFulfillmentCard({
               aria-label="Tell One where to look (optional)"
               placeholder="Tell One where to look (optional)"
               data-testid="owner-check-direction-input"
-              className="h-10 w-full rounded-full border border-[color:var(--app-separator)]/70 bg-foreground/[0.035] px-4 text-[16px] text-foreground placeholder:text-muted-foreground focus:border-[color:var(--app-accent)]/60 focus:outline-none dark:bg-white/[0.05] sm:text-[13px]"
+              className="h-10 w-full rounded-full border border-foreground/[0.1] bg-background/80 px-4 text-[16px] text-foreground placeholder:text-muted-foreground focus:border-[color:var(--app-accent)]/60 focus:outline-none dark:border-white/[0.12] dark:bg-background/40 sm:text-[13px]"
             />
           </div>
 
@@ -2759,7 +2760,7 @@ export function OpenEndedOwnerFulfillmentCard({
       ) : null}
       {stage === "release" && liveGrantsSupported ? (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-[color:var(--app-separator)]/70 px-5 py-3.5"
+          className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-[color:var(--app-separator)]/70 px-4 py-3.5"
           data-testid="owner-share-mode-toggle"
         >
           <div className="min-w-0">

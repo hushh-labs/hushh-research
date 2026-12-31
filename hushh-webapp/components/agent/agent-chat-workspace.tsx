@@ -943,7 +943,7 @@ import {
   chatHeaderSubtitle,
 } from "./workspace/agent-bubble";
 import { ChatOpeningPlaceholder } from "@/components/agent/chat-opening-placeholder";
-import { CHAT_JUMP_CLASSNAME, CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME, OneChatBubble } from "@/components/agent/chat-message-styles";
+import { CHAT_JUMP_CLASSNAME, CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME, ONE_CHAT_MUSE_CARD_CLASSNAME, OneChatBubble } from "@/components/agent/chat-message-styles";
 import {
   ChatAuxiliarySectionErrorBoundary,
   StructuredExperienceErrorBoundary,
@@ -17691,9 +17691,7 @@ export function AgentChatWorkspace({
               <div
                 data-testid="open-ended-timeline-item"
                 data-open-ended-closed={closed ? "true" : undefined}
-                className={closed
-                  ? "overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/50 bg-card/75 dark:bg-white/[0.03]"
-                  : undefined}
+                className={closed ? ONE_CHAT_MUSE_CARD_CLASSNAME : undefined}
               >
                 {card}
               </div>
@@ -20403,7 +20401,7 @@ export function AgentChatWorkspace({
                         key={`rolled-open-ended-${rolledReq.requestId}`}
                         role="note"
                         data-testid="open-ended-rolled-receipt"
-                        className="my-1.5 flex min-h-[42px] items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/45 bg-foreground/[0.02] px-3.5 py-2 text-xs text-muted-foreground"
+                        className={`my-1.5 flex min-h-[42px] items-center justify-between gap-2 px-4 py-2 text-xs text-muted-foreground ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
                       >
                         <span className="min-w-0 break-words font-medium text-foreground/85">
                           {rolledReq.requesterDisplayName?.trim()
@@ -21160,7 +21158,7 @@ export function AgentChatWorkspace({
                 : null}
 
               {requestChoice && requestChoice.isCurrent() ? (
-                <section aria-label="Choose a request" className="grid gap-2 rounded-2xl bg-card p-3">
+                <section aria-label="Choose a request" className={`grid gap-2 p-3 ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}>
                   {requestChoice.choices.map((choice, index) => (
                     <Button key={index} type="button" variant="subdued" className="min-h-11"
                       onClick={async () => {
@@ -22067,7 +22065,7 @@ export function AgentChatWorkspace({
                 <div
                   role="status"
                   data-testid="agent-inline-delivery-unconfirmed"
-                  className="my-2 flex min-h-[42px] items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/55 bg-foreground/[0.03] px-3.5 py-2 text-xs text-muted-foreground"
+                  className={`my-2 flex min-h-[42px] items-center justify-between gap-3 px-4 py-2 text-xs text-muted-foreground ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
                 >
                   <span>Delivery is unconfirmed. New messages are held until checked.</span>
                   <Button
@@ -22086,7 +22084,7 @@ export function AgentChatWorkspace({
                   data-testid="agent-web-update-inline"
                   role="status"
                   aria-live="polite"
-                  className="my-2 flex min-h-[42px] items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/55 bg-foreground/[0.025] px-3.5 py-2 text-xs text-foreground"
+                  className={`my-2 flex min-h-[42px] items-center justify-between gap-3 px-4 py-2 text-xs text-foreground ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
                 >
                   <span className="min-w-0 break-words font-medium text-muted-foreground">
                     New version of One ready
