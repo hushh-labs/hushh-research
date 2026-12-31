@@ -304,7 +304,7 @@ export function DirectMessageLocationShareCard({
       <div className="flex flex-wrap items-center gap-[9px] pt-2">
         {ended && senderIsViewer && isVaultUnlocked && onShareAgain ? (
           <Button type="button" variant="none" size="sm"
-            className="min-h-[44px] flex-auto rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
+            className="min-h-[44px] flex-auto rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white hover:text-white [@media(hover:hover)_and_(pointer:fine)]:hover:text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
             onClick={() => { if (currentScope.current === scopeKey) onShareAgain(); }}>
             Share again
           </Button>
