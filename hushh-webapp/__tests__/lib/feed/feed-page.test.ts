@@ -152,6 +152,18 @@ describe("ensureFeedPage", () => {
 });
 
 describe("readPodForYou", () => {
+  it("keeps a news card's https picture and never gives an idea one", () => {
+    const read = readPodForYou({
+      status: "ready",
+      cards: [
+        { id: "a", kind: "news", title: "Story", url: "https://news.example/a", source: "news.example", image: "https://cdn.example/a.jpg" },
+        { id: "b", kind: "news", title: "Plain", url: "https://news.example/b", source: "news.example", image: "http://cdn.example/b.jpg" },
+        { id: "c", kind: "idea", title: "Idea", image: "https://cdn.example/c.jpg" },
+      ],
+    });
+    expect(read?.cards.map((card) => card.image)).toEqual(["https://cdn.example/a.jpg", null, null]);
+  });
+
   it("keeps news only with an https link and ideas without one", () => {
     const read = readPodForYou({
       status: "ready", generatedAt: "2026-12-28T09:00:00Z", running: false,
