@@ -30,6 +30,7 @@ import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import styles from "./person-profile-page.module.css";
 import { Button } from "@hushh/morphy/ui/button";
+import { oneWebOrigin } from "@/lib/desktop/account";
 import { getDesktopBridge } from "@/lib/desktop/runtime";
 import { navigateDirectMessage } from "@/lib/direct-messages/navigate-direct-message";
 import { useAuth } from "@/hooks/use-auth";
@@ -1330,7 +1331,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               ref={requestScopeReturnFocusRef}
               aria-label="Share profile"
               onClick={() => {
-                void copyToClipboard(new URL(buildPersonProfileRoute(resolvedPersonRef), window.location.origin).href)
+                void copyToClipboard(new URL(buildPersonProfileRoute(resolvedPersonRef), oneWebOrigin()).href)
                   .then((copied) => {
                     if (copied) toast.success("Link copied.");
                     else toast.error("Could not copy the profile link. Try again.");

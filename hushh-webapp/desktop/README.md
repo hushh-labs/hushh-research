@@ -43,7 +43,7 @@ desktop/src/main/     the app's own process
   desktop.ts          `Desktop`, the one object every part gets
   pages.ts            serves One's packaged pages at hussh-app://one.local, with the security policy
   window-rules.ts     links, and bringing back a crashed or frozen page
-  permissions.ts      microphone, camera, location and the rest, for One's own page only
+  permissions.ts      what One's own page may use, such as your location
   consent.ts          asks the person, and remembers a yes or no
   window-place.ts     remembers where the window was
   context-menu.ts     the right-click menu
