@@ -28,6 +28,7 @@ import { meetingFeedLine } from "@/lib/calendar/meeting-file-copy";
 import {
   consentInformationLabel,
   joinInformationLabels,
+  ownerInformationPhrase,
   reasonMidSentence,
 } from "@/lib/consent/consent-owner-copy";
 import { documentShareNotificationSelection, documentShareRequestId } from "@/lib/consent/document-share-consent";
@@ -71,6 +72,8 @@ export type FeedItemPresentation = {
     displayName: string;
     photoUrl: string | null;
   } | null;
+  /** The face for a row whose label already names the person. */
+  avatar?: FeedItemPresentation["person"];
 };
 
 const DOMAIN_ICON: Record<FeedSourceDomain, FeedItemPresentation["icon"]> = {
@@ -539,7 +542,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
   const who = resolveCounterpartName(item.metadata);
   const location = locationFeedPresentation(item, { who, amount: metadataDurationLabel(item.metadata, "duration"),
     requested: metadataDurationLabel(item.metadata, "requested_duration"), added: metadataDurationLabel(item.metadata, "added_duration") });
-  if (location) return location;
+  if (location) return { ...location, avatar: counterpartPerson(item.metadata, who) };
   if (item.activity_group_id?.startsWith("document:") && item.event_type !== "document_share_files_sent") {
     const selection = documentShareRequestId(
       `document_share_request:${metadataString(item.metadata, "request_id")}`,
@@ -854,7 +857,8 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
     case "consent_granted":
     case "consent_revoked": {
       const requester = consentRequesterName(item);
-      const what = joinInformationLabels(consentRowLabels(item.metadata), 2);
+      const shared = joinInformationLabels(consentRowLabels(item.metadata), 2);
+      const what = ownerInformationPhrase(shared);
       const reason = reasonMidSentence(metadataString(item.metadata, "reason"));
       const bundleId = metadataString(item.metadata, "bundle_id") || undefined;
       const requestId = metadataString(item.metadata, "request_id") || undefined;
@@ -867,7 +871,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
           domainLabel,
           label: requester || "Information request",
           person,
-          description: `${requester ? "Asked" : "Someone asked"} for your ${what}${reason ? ` · ${reason}` : ""}`,
+          description: `${requester ? "Asked" : "Someone asked"} for ${what}${reason ? ` · ${reason}` : ""}`,
           href: buildConsentCenterHref("pending", {
             bundleId,
             requestId,
@@ -884,7 +888,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
             domainLabel: "Consent",
             label: requester ? `${requester} shared information with you` : "Information shared with you",
             person: counterpartPerson(item.metadata, requester || who),
-            description: `Granted access to ${what}. Tap to view.`,
+            description: `Granted access to ${shared}. Tap to view.`,
             href: personRef
               ? `/people/${encodeURIComponent(personRef)}?section=shared`
               : buildConsentCenterHref("active", {
@@ -902,7 +906,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
           domainLabel,
           label: requester || "Sharing started",
           person,
-          description: `You shared your ${what}`,
+          description: `You shared ${what}`,
           href: buildConsentCenterHref("active", {
             bundleId,
             requestId,
@@ -916,7 +920,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
         domainLabel,
         label: requester || "Sharing ended",
         person,
-        description: `You stopped sharing your ${what}`,
+        description: `You stopped sharing ${what}`,
         href: buildConsentCenterHref("previous", {
           bundleId,
           requestId,
