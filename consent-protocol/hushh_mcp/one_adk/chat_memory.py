@@ -641,6 +641,16 @@ def _fit_puppy_history(
     return fixed + size, prefix + size
 
 
+def _running_turn_start(contents: list[Any], session: Any, invocation_id: str | None) -> int | None:
+    """Where the running turn begins in the request, or None when it cannot be placed."""
+    if session is None or not invocation_id:
+        return None
+    from hushh_mcp.one_adk.consent_redaction import _align_turns
+
+    turns, _ = _align_turns(contents, session.events)
+    return turns.index(invocation_id) if invocation_id in turns else None
+
+
 def fit_recent_context(
     request: Any,
     budget: ContextBudget,
@@ -648,8 +658,15 @@ def fit_recent_context(
     summary_applied: bool,
     token_ratio: float = 1.0,
     estimated_bytes: int | None = None,
+    session: Any = None,
+    invocation_id: str | None = None,
 ) -> int:
     """Drop only complete oldest request groups; keep summary and newest turn.
+
+    With ``session`` and ``invocation_id`` the newest turn is the running one,
+    whole. A private read is delivered as user-role text after the turn's tool
+    results, so by role alone it looks like a newer turn, and the question and
+    a public search result from the same step were dropped in its favour.
 
     Returns the final request byte estimate so callers avoid re-serializing
     the entire request multiple times per model step.
@@ -660,7 +677,9 @@ def fit_recent_context(
     reserve = getattr(request.config, "max_output_tokens", None) or budget.output
     if math.ceil(current_bytes * token_ratio) + reserve <= budget.context:
         return current_bytes
-    groups = _groups(list(request.contents or []))
+    contents = list(request.contents or [])
+    start = _running_turn_start(contents, session, invocation_id)
+    groups = _groups(contents) if start is None else [*_groups(contents[:start]), contents[start:]]
     protected = groups.pop(0) if summary_applied and groups else []
     while len(groups) > 1 and math.ceil(current_bytes * token_ratio) + reserve > budget.context:
         groups.pop(0)
@@ -898,6 +917,8 @@ def chat_memory_before_model(callback_context: Any, llm_request: Any) -> None:
             summary_applied=applied,
             token_ratio=ratio,
             estimated_bytes=estimated_bytes,
+            session=session,
+            invocation_id=str(callback_context.invocation_id),
         )
         input_tokens = math.ceil(final_bytes * ratio)
     invocation_id = str(callback_context.invocation_id)

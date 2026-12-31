@@ -24,6 +24,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Iterable, Mapping
+from datetime import date
 from typing import Any
 
 from google.adk.apps.base_events_summarizer import BaseEventsSummarizer
@@ -85,18 +86,35 @@ _PLAID_TOKEN_RE = re.compile(
 )
 _API_KEY_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_\-]{16,}|AIza[0-9A-Za-z_\-]{20,})\b")
 # Payment card PAN (13-19 digits, optionally grouped by space or hyphen) and
-# standalone 8-17 digit bank/account/routing identifiers, contiguous or
-# split into groups by a single space/hyphen between digits (e.g. "1234
-# 5678" or "1234-5678"). The exemption for an ordinary public ISO date
-# is intentionally strict: only a hyphenated YYYY-MM-DD with a valid
-# calendar month (01-12) and day (01-31) is left alone, so a space-
-# separated or an invalid-calendar-value "date-shaped" 8-digit number
-# (which is not actually a date) still gets blocked.
+# standalone 8-17 digit bank/account/routing identifiers, contiguous or split
+# by single spaces/hyphens. Slash and dot are matched only as the 8-digit 4+4
+# and 4+2+2 groupings, so an amount such as 1234567.89 is not an identifier.
+# Real hyphenated ISO dates are let through by _redact_account_digits.
 _PAN_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 _LONG_ACCOUNT_DIGITS_RE = re.compile(
-    r"(?<!\d)(?!\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d))"
-    r"\d(?:[ -]?\d){7,16}(?!\d)"
+    r"(?<!\d)(?:\d(?:[ -]?\d){7,16}|\d{4}[./]\d{2}[./]?\d{2})(?!\d)"
 )
+
+
+def _redact_account_digits(match: re.Match[str]) -> str:
+    """Redact an account-like run, keeping only a real hyphenated YYYY-MM-DD date.
+
+    The calendar decides, so 2026-02-29 and 2026-04-31 are redacted. The hyphens
+    are checked first because date.fromisoformat also accepts a bare YYYYMMDD.
+    A match can run on past the date ("2026-12-30 14" in a timestamp), so what
+    follows a real date is checked on its own.
+    """
+    text = match.group(0)
+    head, rest = text[:10], text[10:]
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", head) and not rest[:1].isdigit():
+        try:
+            date.fromisoformat(head)
+        except ValueError:
+            return "[REDACTED_ACCOUNT]"
+        return head + _LONG_ACCOUNT_DIGITS_RE.sub(_redact_account_digits, rest)
+    return "[REDACTED_ACCOUNT]"
+
+
 _LABELED_SECRET_RE = re.compile(
     r"(?i)\b(cvv|cvc|cid|security\s*code|pin|passphrase|vault[_\s-]*key|password|"
     r"consent[_\s-]*token|access[_\s-]*token|routing[_\s-]*number|account[_\s-]*number|"
@@ -165,7 +183,7 @@ def scrub_sensitive_text(text: str) -> str:
     cleaned = _API_KEY_RE.sub("[REDACTED_KEY]", cleaned)
     cleaned = _LABELED_SECRET_RE.sub(lambda m: f"{m.group(1)}=[REDACTED]", cleaned)
     cleaned = _PAN_RE.sub("[REDACTED_CARD_OR_ACCOUNT]", cleaned)
-    cleaned = _LONG_ACCOUNT_DIGITS_RE.sub("[REDACTED_ACCOUNT]", cleaned)
+    cleaned = _LONG_ACCOUNT_DIGITS_RE.sub(_redact_account_digits, cleaned)
     return cleaned
 
 

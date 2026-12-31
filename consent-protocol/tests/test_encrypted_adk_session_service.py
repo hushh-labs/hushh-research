@@ -1293,6 +1293,48 @@ def test_stm_counts_system_tools_and_ltm_and_never_cuts_a_tool_pair():
     assert [part.text for content in request.contents for part in content.parts] == ["newest"]
 
 
+def test_stm_keeps_the_running_turn_whole_when_private_facts_follow_its_tool_results():
+    """Trimming drops the older turn, never this turn's question or search result."""
+    from types import SimpleNamespace
+
+    from google.adk.models.llm_request import LlmRequest
+
+    from hushh_mcp.one_adk.chat_memory import ContextBudget, fit_recent_context
+
+    def said(role, text):
+        return types.Content(role=role, parts=[types.Part(text=text)])
+
+    old, question = said("user", "old " * 100), said("user", "my total and the rate?")
+    call = types.Part(function_call=types.FunctionCall(id="s", name="google_search", args={}))
+    result = types.Part(
+        function_response=types.FunctionResponse(
+            id="s", name="google_search", response={"result": "6.1%"}
+        )
+    )
+    running = [
+        question,
+        types.Content(role="model", parts=[call]),
+        types.Content(role="user", parts=[result]),
+        said("user", "private facts for this answer"),
+    ]
+    session = SimpleNamespace(
+        events=[
+            SimpleNamespace(author="user", invocation_id="turn-1", content=old),
+            SimpleNamespace(author="user", invocation_id="turn-2", content=question),
+        ]
+    )
+    request = LlmRequest(model="fixture", contents=[old, said("model", "ok"), *running])
+    fit_recent_context(
+        request,
+        # Smaller than the running turn alone, so trimming goes as far as it can.
+        ContextBudget(200, 100),
+        summary_applied=False,
+        session=session,
+        invocation_id="turn-2",
+    )
+    assert request.contents == running
+
+
 def test_azure_usage_reconciles_input_once_without_adding_cached_or_reasoning_tokens(monkeypatch):
     from hushh_mcp.one_adk import chat_memory as stm
     from hushh_mcp.runtime_providers.azure_response_codec import _response
