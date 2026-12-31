@@ -153,7 +153,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
       expect((opened.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ personRef: "Second", networkList: "mutuals" });
       fireEvent.click(screen.getByRole("button", { name: "Open Direct's profile" }));
       expect((opened.mock.calls[1][0] as CustomEvent).detail).toMatchObject({ personRef: "Direct" });
-      const throughConnections = screen.getByRole("button", { name: "Through connections", exact: true });
+      const throughConnections = screen.getByRole("button", { name: "Through", exact: true });
       fireEvent.click(throughConnections);
       expect(throughConnections).toHaveAttribute("aria-pressed", "true");
       expect(screen.queryByText("People who share a connection with you.")).toBeNull();
@@ -239,21 +239,21 @@ describe("network permission and journey return @feature_connected_profiles", ()
     await screen.findByRole("button", { name: "Open Peer's profile" });
     expect(state.list.mock.calls.map(([options]) => options.degree)).toEqual([undefined, 1, 2, 3]);
     act(() => window.dispatchEvent(new Event("focus")));
-    fireEvent.click(screen.getByRole("button", { name: "My connections" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connections" }));
     expect(screen.getByRole("button", { name: "Open Direct's profile" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Through connections" }));
+    fireEvent.click(screen.getByRole("button", { name: "Through" }));
     const peer = screen.getByRole("button", { name: "Open Peer's profile" });
     fireEvent.click(screen.getByRole("button", { name: "Connect with Peer" }));
     await screen.findByText("Request sent");
     expect(screen.getByRole("button", { name: "Open Peer's profile" })).toBe(peer);
-    fireEvent.click(screen.getByRole("button", { name: "Extended network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extended" }));
     expect(screen.getByText("Request sent")).toBeVisible();
     expect(state.list).toHaveBeenCalledTimes(4);
 
     state.list.mockResolvedValue({ ...page(), hasMore: false, items: [] });
     act(() => dispatchConnectionGraphChanged("acct_recreated_owner"));
     expect(screen.queryByRole("button", { name: "Open Peer's profile" })).toBeNull();
-    await screen.findByText("No extended network yet");
+    await screen.findByText("No more people yet");
   });
 
   it("revalidates every discovery filter after a stream gap without blanking retained rows", async () => {
@@ -267,7 +267,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
     const cache = discoveryNetworkPages(owner);
     await waitFor(() => expect(cache.peek(thirdRead)).toBeDefined());
     render(<NetworkPeopleList mode="discovery" visitKey="stream-gap" embedded retainedPages={cache} />);
-    fireEvent.click(screen.getByRole("button", { name: "Extended network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extended" }));
     expect(screen.getByText("Third before")).toBeVisible();
     const pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: unknown) => void }>();
     state.list.mockImplementation(({ degree }) => new Promise((resolve, reject) => {
@@ -341,7 +341,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
       await waitFor(() => expect(cache.peek({ mode: "discovery", query: "", degree: 3, page: 1 })).toBeDefined());
       const view = (onReady?: () => void) => <div data-network-scroll-owner><NetworkPeopleList mode="discovery" visitKey="expired-discovery" embedded retainedPages={cache} onReady={onReady} /></div>;
       const first = render(view());
-      fireEvent.click(screen.getByRole("button", { name: "Extended network" }));
+      fireEvent.click(screen.getByRole("button", { name: "Extended" }));
       fireEvent.click(screen.getByRole("button", { name: "Load more people" }));
       fireEvent.click(await screen.findByRole("button", { name: "Open Person 2's profile" }));
       first.unmount();
@@ -373,7 +373,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
       fireEvent.click(screen.getByRole("button", { name: "All" }));
       await waitFor(() => expect(screen.getByRole("list")).not.toHaveAttribute("aria-busy", "true"));
       clock.mockReturnValue(now + 240_002);
-      fireEvent.click(screen.getByRole("button", { name: "Extended network" }));
+      fireEvent.click(screen.getByRole("button", { name: "Extended" }));
       expect(screen.getByRole("button", { name: "Open Refreshed's profile" })).toBeVisible();
       expect(screen.queryByText("Loading connections")).toBeNull();
       await waitFor(() => expect(deny).toBeDefined());
@@ -394,7 +394,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
     const view = () => <NetworkPeopleList mode="discovery" visitKey="preloaded-return" embedded retainedPages={cache} />;
     const first = render(view());
     expect(screen.getByRole("button", { name: "Open Person 1's profile" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Extended network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extended" }));
     expect(screen.getByRole("button", { name: "Open Person 1's profile" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Load more people" }));
     fireEvent.click(await screen.findByRole("button", { name: "Open Person 2's profile" }));
@@ -447,10 +447,10 @@ describe("network permission and journey return @feature_connected_profiles", ()
     ] });
     const dismiss = vi.fn();
     render(<NetworkPeopleList mode="discovery" visitKey="new-network" onDismiss={dismiss} />);
-    fireEvent.click(screen.getByRole("button", { name: "Extended network" }));
-    const heading = await screen.findByText("No extended network yet");
+    fireEvent.click(screen.getByRole("button", { name: "Extended" }));
+    const heading = await screen.findByText("No more people yet");
     const empty = heading.closest('[role="status"]');
-    expect(empty).toHaveTextContent("Connect with people you know to grow your network.");
+    expect(empty).toHaveTextContent("People further out in your network will show up here.");
     expect(empty?.querySelector('[data-slot="empty-icon"] svg')).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Extended network people" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back to Find people" }));
@@ -474,7 +474,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
       };
     });
     render(<NetworkPeopleList mode="discovery" visitKey="extended-pages" />);
-    fireEvent.click(screen.getByRole("button", { name: "Extended network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extended" }));
     await screen.findByRole("button", { name: "Open Third degree's profile" });
     expect(screen.queryByRole("button", { name: "Open Advisor's profile" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Load more people" }));
@@ -495,7 +495,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
         : [third(`Third degree ${number}`)],
     }));
     const view = render(<NetworkPeopleList mode="discovery" visitKey="public-pages-return" />);
-    fireEvent.click(screen.getByRole("button", { name: "Extended network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extended" }));
     const first = await screen.findByRole("button", { name: "Open New person's profile" });
     expect(first).not.toHaveAccessibleDescription();
     expect(screen.getAllByRole("button", { name: "Open New person's profile" })).toHaveLength(1);
@@ -518,12 +518,12 @@ describe("network permission and journey return @feature_connected_profiles", ()
   it("returns focus to search when a remembered public profile becomes unavailable", async () => {
     state.list.mockResolvedValue({ ...page(), hasMore: false, items: [{ ...row("Public person"), networkDegree: 3 }] });
     const view = render(<NetworkPeopleList mode="discovery" visitKey="unlisted-return" />);
-    fireEvent.click(screen.getByRole("button", { name: "Extended network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extended" }));
     fireEvent.click(await screen.findByRole("button", { name: "Open Public person's profile" }));
     view.unmount();
     state.list.mockResolvedValue({ ...page(), hasMore: false, items: [] });
     render(<NetworkPeopleList mode="discovery" visitKey="unlisted-return" />);
-    await screen.findByText("No extended network yet");
+    await screen.findByText("No more people yet");
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Search people by name" })).toHaveFocus());
     expect(screen.queryByRole("button", { name: "Open Public person's profile" })).toBeNull();
   });
