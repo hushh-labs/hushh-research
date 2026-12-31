@@ -115,7 +115,7 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
     <div className={styles.sheet}>
       <div className={styles.when}>
         <div className={styles.context} aria-live="polite" aria-atomic="true">
-          <h3>{day}</h3>
+          <h3 data-one-type-role="title">{day}</h3>
           <span><Globe size={14} aria-hidden />{zoneLabel}</span>
         </div>
         <div className={styles.dateNav}>

@@ -14,7 +14,7 @@
   font-weight: 650;
   letter-spacing: -.01em;
 }
-.free h2, .free .context h3 { font-size: 16px; line-height: 22px; }
+.free h2 { font-size: 16px; line-height: 22px; }
 .free :where(button) {
   min-height: 44px;
   min-width: 0;
@@ -34,7 +34,7 @@
 .free button:disabled { opacity: .42; cursor: default; }
 .free button:active:not(:disabled) { opacity: .6; transition: none; }
 .free :is(button, summary):focus-visible { outline: 2px solid var(--s-link); outline-offset: 1px; }
-.line, .when, .footer, .empty {
+.line, .footer, .empty {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -85,6 +85,7 @@
 .when {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
   gap: 20px;
   min-height: 112px;
   margin-inline: calc(-1 * var(--inset));
@@ -97,10 +98,10 @@
 :global(.dark) .when { background: #1b342b; }
 .when > svg { width: min(100%, 173px); justify-self: end; }
 .context { min-width: 0; overflow-wrap: anywhere; }
-.free .context h3 { font-size: 20px; line-height: 1.3; letter-spacing: -.035em; }
+.free .context h3 { font-size: var(--one-type-title-size, 16px); line-height: 1.3; }
 .context span { display: flex; align-items: center; gap: 5px; color: var(--s-muted); margin-top: 4px; }
 .context span svg { flex: none; }
-.dateNav { display: flex; gap: 2px; }
+.dateNav { display: flex; gap: 6px; }
 .dateNav button {
   display: grid;
   place-items: center;
@@ -156,9 +157,12 @@
 .label { display: grid; align-items: start; }
 .label h3 {
   grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   padding-inline-end: 100px;
   font-size: 16px;
-  line-height: 44px;
+  line-height: 20px;
 }
 .label .busy { grid-area: 1 / 1; min-width: 0; }
 .busy summary { margin-inline-start: auto; }
@@ -241,8 +245,6 @@
   .sheet { --inset: 12px; padding-bottom: 14px; border-radius: 16px; }
   .when { grid-template-columns: minmax(0, 1fr) 40%; gap: 8px; padding-block: 12px; }
   .when > svg { grid-area: 1 / 2 / 3 / 3; align-self: center; }
-  .free .context h3 { font-size: 16px; line-height: 1.3; }
-  .dateNav { gap: 0; }
   .settings { margin: 14px 0 6px; gap: 8px; }
   .label h3 { font-size: 14px; }
   .footer { padding-top: 12px; }
