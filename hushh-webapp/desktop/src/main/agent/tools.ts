@@ -62,7 +62,10 @@ export const TOOLS: Record<string, Tool> = {
       "Save one lasting detail to memory.md. Use it when the person asks to remember something.",
     activity: "Saving to memory",
     parameters: {
-      memory_text: { type: "string", description: "The detail, as one short sentence." },
+      memory_text: {
+        type: "string",
+        description: "The detail, as one short sentence. Keep who it is about, such as \"My brother Leo\".",
+      },
       section: { type: "string", description: "Where it belongs.", enum: SECTIONS },
     },
     required: ["memory_text"],
