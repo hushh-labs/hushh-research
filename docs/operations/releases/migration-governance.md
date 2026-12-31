@@ -327,6 +327,26 @@ migrations must check index validity and document explicit rebuild instructions.
 The Feed 203–204 sequence and its recovery are documented in
 [Feed notification model](../../architecture/one/feed-notification-model.md).
 
+### Consent audit history index (509)
+
+The concurrent build adds `public.idx_consent_audit_owner_issued_id` on
+`public.consent_audit (user_id, issued_at DESC, id DESC)`. Owner-history readers
+can use this index after it is valid, ready and live. If the build is interrupted,
+a same-name index can remain invalid and `IF NOT EXISTS` will leave it in place.
+The catalog exposes its readiness and full definition.
+
+```sql
+SELECT indisvalid, indisready, indislive, pg_get_indexdef(indexrelid)
+FROM pg_index
+WHERE indexrelid = to_regclass('public.idx_consent_audit_owner_issued_id');
+```
+
+For an invalid instance of this index, use the paired 509 rollback and forward SQL
+under the release operator's maintenance procedure. Run each outside a transaction,
+then recheck the flags and the full index definition. Escalate a different same-name
+object to the database owner before modifying it. These operations preserve audit
+rows. The held 508 production train continues to use its reviewed deployment SHA.
+
 ### Replay and table locks
 
 Because `replay` re-runs every file on every deploy, a statement that is a no-op

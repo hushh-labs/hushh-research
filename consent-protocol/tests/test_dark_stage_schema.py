@@ -16,16 +16,50 @@ DARK = _load_ops_module("schema_508", "scripts/ops/dark_stage_schema.py")
 GUARD = _load_ops_module("guard_508", "scripts/ops/db_migration_release_guard.py")
 
 
-def current_inputs():
+def checkout_inputs():
     return (
         json.loads((DB_DIR / "release_migration_manifest.json").read_bytes()),
         json.loads((DB_DIR / "contracts/prod_core_schema.json").read_bytes()),
     )
 
 
+AUDIT_INDEX = "509_consent_audit_owner_history_index.sql"
+
+
+def held_508_inputs():
+    # Production checks out inputs.sha before reading the schema. Rebuild that exact
+    # checkout's two fixtures and verify their complete content against the reviewed 508.
+    manifest, contract = checkout_inputs()
+    assert manifest["ordered_migrations"].pop() == AUDIT_INDEX
+    assert manifest["groups"]["iam"].pop() == AUDIT_INDEX
+    assert (
+        manifest["rollback_migrations"].pop(AUDIT_INDEX)
+        == "rollback/509_consent_audit_owner_history_index.rollback.sql"
+    )
+    for field in ("expected_schema_head", "expected_migration_version"):
+        assert contract[field] == 509
+        contract[field] = 508
+    for doc, digest in (
+        (manifest, "d8018f9c9d88e8ae38203d48de3ad9ea3bf448cace21f4f08ab5dac2c7d45716"),
+        (contract, "b20594f080b1c9e94a50aba6c7fc949c5b60cb359ba713f7b02432957299f1d5"),
+    ):
+        assert (
+            hashlib.sha256(
+                json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest()
+            == digest
+        )
+    return manifest, contract
+
+
+def test_current_schema_cannot_use_held_508_stage():
+    with pytest.raises(ValueError, match="unexpected canonical 508"):
+        DARK.dark_view(*checkout_inputs())
+
+
 def historical_inputs():
     """Rebuild only the reviewed 504 fixture. The production pin must still reject drift."""
-    manifest, contract = current_inputs()
+    manifest, contract = held_508_inputs()
     for group, name in (
         ("iam", "505_connection_request_budgets.sql"),
         ("iam", "506_one_owner_preference_budget.sql"),
@@ -46,7 +80,7 @@ def historical_inputs():
 
 
 def test_dark_view_rejects_migrations_outside_the_reviewed_pin():
-    manifest, contract = current_inputs()
+    manifest, contract = held_508_inputs()
     old_manifest, old_contract = historical_inputs()
     for pair in ((old_manifest, old_contract), (manifest, old_contract), (old_manifest, contract)):
         with pytest.raises(ValueError, match="unexpected canonical 508"):
@@ -54,7 +88,7 @@ def test_dark_view_rejects_migrations_outside_the_reviewed_pin():
 
 
 def test_observe_only_projection_passes_the_production_guard(tmp_path):
-    manifest, contract = current_inputs()
+    manifest, contract = held_508_inputs()
     original = copy.deepcopy((manifest, contract))
     projected, schema = DARK.dark_view(manifest, contract)
     assert (manifest, contract) == original
@@ -70,6 +104,9 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
     contract_path.write_text(json.dumps(schema))
     files, errors = GUARD._parse_migration_files(DB_DIR / "migrations")
     assert not errors
+    # The target checkout at the approved 508 SHA contains exactly the earlier migration files.
+    assert files[-1].filename == AUDIT_INDEX
+    files = files[:-1]
     selected, _, errors = GUARD._load_release_lane(
         manifest_path, release_environment="production", migration_files=files
     )
@@ -107,7 +144,7 @@ def test_production_hold_for_26_12_13():
 
 
 def test_dark_view_rejects_an_unexpected_base_or_incomplete_contract():
-    m, c = current_inputs()
+    m, c = held_508_inputs()
     for index in (0, -8, -2, -1):
         broken = copy.deepcopy(m)
         broken["ordered_migrations"].pop(index)
@@ -124,7 +161,7 @@ def test_dark_view_rejects_an_unexpected_base_or_incomplete_contract():
 
 @pytest.mark.parametrize("table", ("user_push_installations", *DARK.PUSH_TABLES))
 def test_projection_requires_push_columns(table):
-    manifest, contract = current_inputs()
+    manifest, contract = held_508_inputs()
     column = "time_zone" if table == "user_push_installations" else "user_id"
     contract["required_tables"][table].remove(column)
     with pytest.raises(ValueError):
@@ -142,7 +179,7 @@ def test_projection_requires_push_columns(table):
     ],
 )
 def test_projection_requires_new_owner_columns(table, column):
-    manifest, contract = current_inputs()
+    manifest, contract = held_508_inputs()
     contract["required_tables"][table].remove(column)
     with pytest.raises(ValueError, match="508"):
         DARK.dark_view(manifest, contract)
