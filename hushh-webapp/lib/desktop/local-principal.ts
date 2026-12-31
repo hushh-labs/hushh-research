@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useSyncExternalStore } from "react";
-
 import { isDesktopRuntime, type DesktopLocalPrincipalState } from "./runtime";
 
 /**
@@ -57,14 +55,9 @@ export async function startLocal(): Promise<void> {
   publish(fromState(state));
 }
 
-function subscribe(listener: () => void) {
+export function subscribeLocalPrincipal(listener: () => void) {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 }
 
-const onServer = () => (isDesktopRuntime() ? LOADING : NONE);
-
-export function useLocalPrincipal(): LocalPrincipal {
-  useEffect(() => void readLocalPrincipal(), []);
-  return useSyncExternalStore(subscribe, getLocalPrincipal, onServer);
-}
+export const getInitialLocalPrincipal = (): LocalPrincipal => (isDesktopRuntime() ? LOADING : NONE);

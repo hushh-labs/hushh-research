@@ -6,7 +6,8 @@ import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { LocalModelSetup } from "@/components/local-one/local-model-setup";
 import { LocalOneChat } from "@/components/local-one/local-one-chat";
 import { LocalStart, LocalStartProblem } from "@/components/local-one/local-start";
-import { readLocalPrincipal, useLocalPrincipal } from "@/lib/desktop/local-principal";
+import { readLocalPrincipal } from "@/lib/desktop/local-principal";
+import { useLocalPrincipal } from "@/lib/desktop/use-local-principal";
 import { useLocalModels } from "@/lib/desktop/use-local-models";
 
 /** One in the desktop app without an account: start, get a model, then the chat on this computer. */
