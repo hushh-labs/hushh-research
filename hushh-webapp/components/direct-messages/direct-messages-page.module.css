@@ -3020,6 +3020,10 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
 .messageBubble[data-edge-media="true"] .voiceSpeedButton { color: var(--chat-text); }
 .messageBubble[data-edge-media="true"] .voiceWaveform,
 .messageBubble[data-edge-media="true"] .messageAttachment .fileMessageCard span { color: var(--chat-muted); }
+.messageBubble[data-edge-media="true"] :global([data-testid^="dm-answer-request-card-"]) button {
+  min-height: 44px;
+  border-radius: 999px;
+}
 .photoMessage:focus-visible { outline: 2px solid var(--chat-accent); outline-offset: 2px; }
 /* Keep the peer avatar attached to the bubble, independently of reaction rows.
    Preserve the original article-relative width caps after the 38px avatar gutter. */

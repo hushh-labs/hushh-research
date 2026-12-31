@@ -473,10 +473,10 @@ export function DirectMessageInfoRequestCard({
   return (
     <div
       data-testid={`dm-info-request-card-${bundleId}`}
-      className="min-w-[220px] max-w-[320px] space-y-2 rounded-xl border border-border bg-card p-3 text-left text-foreground"
+      className="w-[min(320px,100%)] min-w-[260px] space-y-2 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold tracking-tight text-muted-foreground">
+      <div className="flex items-center justify-between gap-2.5">
+        <span className="text-[13px] font-semibold tracking-tight text-muted-foreground">
           {senderIsViewer ? "Information request sent" : "Information request"}
         </span>
         {badge ? (
@@ -487,9 +487,9 @@ export function DirectMessageInfoRequestCard({
       </div>
 
       {view?.purpose ? (
-        <p className="text-sm leading-snug text-foreground">{view.purpose}</p>
+        <p className="text-[16px] font-semibold leading-[1.35] break-words text-foreground">{view.purpose}</p>
       ) : (
-        <p className="text-sm leading-snug text-foreground">
+        <p className="text-[16px] font-semibold leading-[1.35] break-words text-foreground">
           {senderIsViewer
             ? "You sent an information request."
             : "Information was requested."}
@@ -497,14 +497,14 @@ export function DirectMessageInfoRequestCard({
       )}
 
       {view?.labels.length ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-[13px] leading-[1.45] text-muted-foreground">
           {view.labels.slice(0, 3).join(" · ")}
           {view.labels.length > 3 ? ` +${view.labels.length - 3} more` : ""}
         </p>
       ) : null}
 
       {view?.event ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-[13px] leading-[1.45] text-muted-foreground">
           {view.event.label} <time dateTime={view.event.at}>
             {new Intl.DateTimeFormat(undefined, {
               year: "numeric", month: "short", day: "numeric",
@@ -515,7 +515,7 @@ export function DirectMessageInfoRequestCard({
       ) : null}
 
       {view?.accessEndsAt ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-[13px] leading-[1.45] text-muted-foreground">
           Access ends <time dateTime={view.accessEndsAt}>
             {new Intl.DateTimeFormat(undefined, {
               year: "numeric", month: "short", day: "numeric",
@@ -526,13 +526,13 @@ export function DirectMessageInfoRequestCard({
       ) : null}
 
       {senderIsViewer && !isVaultUnlocked && !view ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-[13px] leading-[1.45] text-muted-foreground">
           Unlock to see the latest request details.
         </p>
       ) : null}
 
       {unavailable && !error ? (
-        <p role="status" className="text-xs text-muted-foreground">Live status is unavailable here.</p>
+        <p role="status" className="text-[13px] leading-[1.45] text-muted-foreground">Live status is unavailable here.</p>
       ) : null}
 
       {!locked && error ? (
@@ -542,39 +542,40 @@ export function DirectMessageInfoRequestCard({
       ) : null}
 
       {admitted ? (
-      <div className="flex flex-wrap items-center gap-2 pt-1">
+      <div className="flex flex-wrap items-center gap-[9px] pt-2">
         {senderIsViewer && isVaultUnlocked && onRequestAnother && view &&
           ["cancelled", "denied", "expired", "revoked"].includes(view.status) ? (
           <Button type="button" variant="none" size="sm" disabled={busy}
             onClick={() => { if (isCurrentScope() && !busy) onRequestAnother(); }}
-            className="min-h-11 px-2.5 text-xs">
+            className="min-h-[44px] flex-1 rounded-full border border-transparent bg-[linear-gradient(180deg,#1a88ff,#007aff_58%,#006ee8)] px-3.5 text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)] whitespace-nowrap">
             Request another
           </Button>
         ) : null}
         {!locked && (useOwnerEndpoint || user) && userId && (unavailable || view?.status === "mixed" || readError || retrying) ? (
           <Button type="button" variant="none" size="sm" disabled={loading || retrying}
-            onClick={() => void retry()} className="min-h-11 px-2.5 text-xs">
+            onClick={() => void retry()}
+            className="min-h-[44px] flex-1 rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-3.5 text-[14px] font-semibold text-foreground whitespace-nowrap">
             {loading || retrying ? <span role="status">Retrying</span> : "Try again"}
           </Button>
         ) : null}
         {view?.canReview ? (
           <Link
             href={reviewHref}
-            className="inline-flex min-h-9 items-center rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground"
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full border border-transparent bg-[linear-gradient(180deg,#1a88ff,#007aff_58%,#006ee8)] px-3.5 text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)] whitespace-nowrap"
           >
             Review &amp; respond
           </Link>
         ) : view?.status === "granted" || view?.status === "partially_granted" ? (
           <Link
             href={profileSharedHref}
-            className="inline-flex min-h-9 items-center rounded-lg border border-border px-3 text-xs font-semibold text-foreground"
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full border border-transparent bg-[linear-gradient(180deg,#1a88ff,#007aff_58%,#006ee8)] px-3.5 text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)] whitespace-nowrap"
           >
             View shared access
           </Link>
         ) : !senderIsViewer && !view ? (
           <Link
             href={reviewHref}
-            className="inline-flex min-h-9 items-center rounded-lg border border-border px-3 text-xs font-semibold text-foreground"
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full border border-transparent bg-[linear-gradient(180deg,#1a88ff,#007aff_58%,#006ee8)] px-3.5 text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)] whitespace-nowrap"
           >
             View request
           </Link>
@@ -587,7 +588,7 @@ export function DirectMessageInfoRequestCard({
             size="sm"
             disabled={busy}
             onClick={() => void handleCancel()}
-            className="h-9 px-2.5 text-xs text-muted-foreground hover:text-destructive"
+            className="min-h-[44px] flex-1 rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-3.5 text-[14px] font-semibold text-foreground hover:text-destructive whitespace-nowrap"
           >
             {busy ? <span role="status">Cancelling</span> : "Cancel request"}
           </Button>
