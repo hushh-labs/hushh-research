@@ -477,7 +477,7 @@ def main(phase):
         inventory(plan, "pause")
         review(plan, "drained", plan["api"], plan["web"])
         inventory(plan, "states")
-        revisions.abortable(plan)
+        revisions.verify_prepared(plan)
         unlocked(bucket)
         start_watch(watch)
         snapshot_instances(plan)
