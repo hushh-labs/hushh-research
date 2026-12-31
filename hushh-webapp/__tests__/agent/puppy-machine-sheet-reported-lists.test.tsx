@@ -403,7 +403,7 @@ describe("PuppyMachineSheet reported scheduled work and conversations", () => {
     expect(within(sheet).queryByText("Chat 10")).not.toBeInTheDocument();
   });
 
-  it("truncates a long name and a long title instead of widening the panel", async () => {
+  it("wraps a long name and a long title instead of widening the panel", async () => {
     const longName = "Reconcile ".repeat(24).trim();
     const longTitle = "Everything about the pod migration ".repeat(12).trim();
     await mount({
@@ -421,17 +421,17 @@ describe("PuppyMachineSheet reported scheduled work and conversations", () => {
     const sheet = await open();
 
     const name = within(sheet).getByText(longName);
-    expect(name.className).toContain("truncate");
-    // The clipping box, without which `truncate` cannot clip inside a flex row.
+    expect(name.className).toContain("break-words");
+    // Without `min-w-0` the text cannot wrap inside a flex row.
     expect((name.parentElement as HTMLElement).className).toContain("min-w-0");
-    // A schedule too long to translate is printed verbatim, and clipped.
+    // A schedule too long to translate is printed verbatim, and wrapped.
     const detail = within(sheet).getByText(
       /every 15 minutes on weekdays and hourly at weekends/,
     );
-    expect(detail.className).toContain("truncate");
+    expect(detail.className).not.toContain("truncate");
 
     const title = within(sheet).getByText(longTitle);
-    expect(title.className).toContain("truncate");
+    expect(title.className).toContain("break-words");
     expect(title.className).toContain("min-w-0");
     // The count and the time never give up their space to the title.
     const row = rowFor(title);
