@@ -7,7 +7,6 @@ export default function StartScreen({ busy, failed, termsHref, privacyHref, onSt
       <p className="s">
         Use One on this computer without an account. Your chats and files stay here, and it works without the internet.
       </p>
-      <p className="b">Signing in, to use One on your phone too, isn’t in this app yet.</p>
       <div className="keys">
         <Key disabled={busy} onClick={onStartLocal}>
           Start Local
