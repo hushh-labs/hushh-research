@@ -250,8 +250,8 @@ describe("DurationSelector button layout", () => {
   });
 });
 
-describe("ReasonChips inline picker", () => {
-  it("mounts choices only while open and preserves Other as the controlled value", () => {
+describe("ReasonChips dropdown menu", () => {
+  it("mounts options only while open and preserves Other as the controlled value", () => {
     const onChange = vi.fn();
     function ControlledReason() {
       const [value, setValue] = useState<ReasonValue>("Safety check-in");
@@ -265,37 +265,37 @@ describe("ReasonChips inline picker", () => {
         />
       );
     }
-    const { container } = render(<ControlledReason />);
-    const trigger = screen.getByRole("button", { name: "Reason" });
+    render(<ControlledReason />);
+    const trigger = screen.getByRole("combobox", { name: "Reason" });
 
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(trigger).toHaveAccessibleDescription("Safety check-in");
-    expect(screen.queryByRole("radiogroup", { name: "Reason" })).toBeNull();
-    expect(container.querySelector('[role="radio"]')).toBeNull();
+    expect(screen.queryByRole("listbox", { name: "Reason" })).toBeNull();
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
 
     fireEvent.click(trigger);
 
     expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getAllByRole("radio").map((option) => option.textContent)).toEqual([
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
       "Safety check-in",
       "Meeting nearby",
       "Pick-up",
       "Other",
     ]);
-    expect(screen.getByRole("radio", { name: "Safety check-in" })).toHaveAttribute(
-      "aria-checked",
+    expect(screen.getByRole("option", { name: "Safety check-in" })).toHaveAttribute(
+      "aria-selected",
       "true",
     );
-    fireEvent.click(screen.getByRole("radio", { name: "Other" }));
+    fireEvent.click(screen.getByRole("option", { name: "Other" }));
 
     expect(onChange).toHaveBeenCalledExactlyOnceWith("Other");
     expect(trigger).toHaveAccessibleDescription("Other");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(trigger).toHaveFocus();
-    expect(container.querySelector('[role="radio"]')).toBeNull();
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
 
     fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("radio", { name: "Other" }));
+    fireEvent.click(screen.getByRole("option", { name: "Other" }));
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(trigger).toHaveAccessibleDescription("Other");
   });
@@ -303,20 +303,20 @@ describe("ReasonChips inline picker", () => {
   it("opens from the keyboard and dismisses without changing the chosen reason", async () => {
     const onChange = vi.fn();
     render(<ReasonChips value="Safety check-in" onChange={onChange} />);
-    const trigger = screen.getByRole("button", { name: "Reason" });
+    const trigger = screen.getByRole("combobox", { name: "Reason" });
     trigger.focus();
 
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
-    const selected = screen.getByRole("radio", { name: "Safety check-in" });
+    const selected = screen.getByRole("option", { name: "Safety check-in" });
     expect(selected).toHaveFocus();
-    fireEvent.keyDown(selected, { key: "ArrowRight" });
-    const nextOption = screen.getByRole("radio", { name: "Meeting nearby" });
+    fireEvent.keyDown(selected, { key: "ArrowDown" });
+    const nextOption = screen.getByRole("option", { name: "Meeting nearby" });
     await waitFor(() => expect(nextOption).toHaveFocus());
     expect(onChange).not.toHaveBeenCalled();
 
     fireEvent.keyDown(nextOption, { key: "Escape" });
 
-    expect(screen.queryByRole("radiogroup", { name: "Reason" })).toBeNull();
+    expect(screen.queryByRole("listbox", { name: "Reason" })).toBeNull();
     expect(trigger).toHaveFocus();
     expect(trigger).toHaveAccessibleDescription("Safety check-in");
     expect(onChange).not.toHaveBeenCalled();
@@ -324,13 +324,13 @@ describe("ReasonChips inline picker", () => {
 
   it("limits its Back layer to Ask and removes it after closing or unmounting", () => {
     const { unmount } = render(<ReasonChips value={null} onChange={vi.fn()} />);
-    const trigger = screen.getByRole("button", { name: "Reason" });
+    const trigger = screen.getByRole("combobox", { name: "Reason" });
     fireEvent.click(trigger);
 
     expect(
       unwindBackLayer(ROUTES.ONE_LOCATION, new URLSearchParams("action=share")),
     ).toBe(false);
-    expect(screen.getByRole("radiogroup", { name: "Reason" })).toBeTruthy();
+    expect(screen.getByRole("listbox", { name: "Reason" })).toBeTruthy();
     act(() => {
       expect(
         unwindBackLayer(ROUTES.ONE_LOCATION, new URLSearchParams("action=ask")),
