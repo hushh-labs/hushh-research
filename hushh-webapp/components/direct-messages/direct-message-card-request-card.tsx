@@ -182,7 +182,7 @@ export function DirectMessageCardRequestCard({
   return (
     <div
       data-testid={`dm-card-request-${requestId}`}
-      className="w-[min(320px,100%)] min-w-[260px] space-y-2 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
+      className="w-full max-w-[320px] min-w-0 space-y-2 rounded-[20px] border border-[color:var(--chat-line,var(--border))] bg-[color:var(--chat-surface,var(--card))] p-4 text-left text-[color:var(--chat-text,var(--foreground))]"
     >
       <div className="flex items-center justify-between gap-2.5">
         <span className="text-[13px] font-semibold tracking-tight text-muted-foreground">
@@ -231,7 +231,7 @@ export function DirectMessageCardRequestCard({
             size="sm"
             variant="bare"
             disabled={busy}
-            className="min-h-[44px] flex-1 rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-3.5 text-[14px] font-semibold text-foreground whitespace-nowrap"
+            className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal"
             onClick={() => void decide("cancel")}
           >
             {busy ? <span role="status">Withdrawing</span> : "Withdraw request"}
@@ -240,14 +240,14 @@ export function DirectMessageCardRequestCard({
         {isPending && !isRequester ? (
           <>
             <Button type="button" size="sm" variant="bare" disabled={!isVaultUnlocked || !vault?.vaultKey}
-              className="min-h-[44px] flex-1 rounded-full border border-transparent bg-[linear-gradient(180deg,#1a88ff,#007aff_58%,#006ee8)] px-3.5 text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)] whitespace-nowrap"
+              className="min-h-[44px] flex-auto rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
               onClick={() => setReviewOpen(true)}>Choose card</Button>
             <Button
               type="button"
               size="sm"
               variant="bare"
               disabled={busy}
-              className="min-h-[44px] flex-1 rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-3.5 text-[14px] font-semibold text-foreground whitespace-nowrap"
+              className="min-h-[44px] flex-auto rounded-full bg-[color:var(--chat-surface-2,var(--muted))] px-4 py-2 text-center text-[14px] font-semibold text-foreground whitespace-normal"
               onClick={() => void decide("decline")}
             >
               {busy ? <span role="status">Declining</span> : "Decline"}
@@ -255,10 +255,10 @@ export function DirectMessageCardRequestCard({
           </>
         ) : (
           <Button type="button" size="sm" variant="bare" disabled={!isVaultUnlocked || !vault?.vaultKey}
-            className="min-h-[44px] flex-1 rounded-full border border-transparent bg-[linear-gradient(180deg,#1a88ff,#007aff_58%,#006ee8)] px-3.5 text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,122,255,0.28)] whitespace-nowrap"
+            className="min-h-[44px] flex-auto rounded-full border border-transparent bg-[linear-gradient(180deg,#0062d6,#0058c4_58%,#004eb0)] px-4 py-2 text-center text-[14px] font-semibold text-white shadow-[0_8px_20px_rgba(0,98,214,0.28)] whitespace-normal"
             onClick={() => setReviewOpen(true)}>View card request</Button>
         )}
-        <Link className="inline-flex min-h-[44px] items-center px-1 text-[13px] font-medium text-muted-foreground underline underline-offset-4" href={href}>Open in Wallet</Link>
+        <Link className="inline-flex min-h-[44px] items-center px-1 text-[13px] font-medium text-[#525660] underline underline-offset-4 dark:text-[#b5bac4]" href={href}>Open in Wallet</Link>
       </div>
       {reviewOpen && user && userId && vault?.vaultKey && vaultOwnerToken && isVaultUnlocked ? (
         <MessagesWalletRequestReview key={`${scope}:${requestId}`} requestId={requestId}
