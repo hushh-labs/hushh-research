@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
@@ -12,6 +13,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 /** The first screens of the desktop app: welcome, then Start Local. */
 export function LocalStart() {
   const [step, setStep] = useState<"welcome" | "choose">("welcome");
+  const router = useRouter();
   const [state, setState] = useState<"ready" | "starting" | "failed">("ready");
 
   useBackLayer(ROUTES.HOME, step === "choose" ? 1 : 0, () => {
@@ -40,6 +42,7 @@ export function LocalStart() {
             termsHref={ROUTES.TERMS}
             privacyHref={ROUTES.PRIVACY}
             onBack={() => setStep("welcome")}
+            onSignIn={() => router.push(ROUTES.LOGIN)}
             onStartLocal={() => void start()}
           />
         </div>

@@ -1,9 +1,4 @@
 /** The browser side of signing in to the One desktop app. No token travels in an address. */
-import { DESKTOP_SIGN_IN_PATH } from "@/lib/navigation/routes";
-
-const PROVIDERS = ["google", "apple", "microsoft"] as const;
-export type DesktopSignInProvider = (typeof PROVIDERS)[number];
-
 export type DesktopSignInRequest = { challenge: string; state: string; port: number };
 
 export function readDesktopSignInRequest(params: {
@@ -22,10 +17,10 @@ export function desktopCallbackUrl(request: DesktopSignInRequest, code: string):
   return `http://127.0.0.1:${request.port}/done?${new URLSearchParams({ code, state: request.state })}`;
 }
 
-/** The provider already chosen in the desktop app, when sign-in will return to its approval. */
-export function desktopProviderFromRedirect(redirectPath: string): DesktopSignInProvider | null {
-  const [path, query] = redirectPath.split("?", 2);
-  if (path !== DESKTOP_SIGN_IN_PATH) return null;
-  const requested = new URLSearchParams(query).get("provider");
-  return PROVIDERS.find((provider) => provider === requested) ?? null;
+/** Present when the app asks for Google access instead of a sign-in. */
+export function readDesktopGoogleRequest(params: { get(name: string): string | null }) {
+  const clientId = params.get("client") ?? "";
+  const scopes = (params.get("scopes") ?? "").split(" ").filter(Boolean);
+  if (!/^[0-9]{4,32}-[a-z0-9]{8,64}\.apps\.googleusercontent\.com$/.test(clientId) || !scopes.length) return null;
+  return { clientId, scopes };
 }

@@ -4,6 +4,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { absoluteUrl, PUBLIC_CANONICAL_PATHS, isIndexablePath, isProductionIndexing } from "./lib/seo/site";
+import { desktopBrowserReturn } from "./lib/desktop/browser-return";
 import { isOneProductionAlias, ONE_PRODUCTION_ORIGIN } from "./lib/one/app-origin";
 import { applyWebSecurityHeaders } from "./lib/security/headers";
 import { ROUTES, buildOneChatEntry, buildKaiMarketRoute, isAnalyticsExemptRoute, isPublicRoute } from "./lib/navigation/routes";
@@ -275,7 +276,7 @@ function routeRequest(request: NextRequest) {
 
 /** Indexing protection supplements, and never replaces, auth/vault checks. */
 export function proxy(request: NextRequest) {
-  const response = canonicalEntry(request) ?? routeRequest(request);
+  const response = canonicalEntry(request) ?? desktopBrowserReturn(request) ?? routeRequest(request);
   const incomingPath = request.nextUrl.pathname;
   if (!incomingPath.startsWith(API_PREFIX) && !isAnalyticsExemptRoute(incomingPath)) {
     const attId = sanitizePendingAttributionId(

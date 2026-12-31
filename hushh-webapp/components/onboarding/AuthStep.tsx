@@ -8,6 +8,8 @@ import { AuthService, type AuthResult } from "@/lib/services/auth-service";
 import { EmailSignInSection } from "@/components/onboarding/EmailSignInSection";
 import { InitialContactsOnboardingService } from "@/lib/services/initial-contacts-onboarding-service";
 import { hasEnterpriseSsoCallbackParams, isEnterpriseSsoEnabled } from "@/lib/auth/enterprise-sso";
+import { DesktopSignIn } from "@/components/onboarding/desktop-sign-in";
+import { desktopAccount } from "@/lib/desktop/account";
 import { preloadGoogleSignupAuth } from "@/lib/auth/google-signup-token";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ApiService } from "@/lib/services/api-service";
@@ -224,7 +226,7 @@ function signInDestinationLabel(redirectPath: string): string | null {
 
 export function AuthStep({
   redirectPath,
-  browserHandoff,
+  browserHandoff: inAppBrowserHandoff,
   notice,
 }: {
   browserHandoff?: React.ReactElement | null;
@@ -234,6 +236,10 @@ export function AuthStep({
   compact?: boolean;
 }) {
   const [hydrated, setHydrated] = useState(false);
+  const desktop = desktopAccount();
+  const browserHandoff = desktop ? (
+    <DesktopSignIn account={desktop} onAuthenticated={(token) => handleEmailAuthenticated(token)} />
+  ) : inAppBrowserHandoff;
   const [findInitialContacts, setFindInitialContacts] = useState(false);
   const initialContactsEnabled = !browserHandoff && AuthService.canRequestInitialGoogleContacts();
   const nativeTestConfig = useNativeTestConfig();
@@ -1219,7 +1225,7 @@ export function AuthStep({
             ) : null
           }
           emailSlot={
-            isWeb() ? (
+            isWeb() && !desktop ? (
               <EmailSignInSection
                 disabled={Boolean(providerAttempt)}
                 onBusyChange={setEmailOperationBusy}

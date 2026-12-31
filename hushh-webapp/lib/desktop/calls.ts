@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
+import type { DesktopAccountBridge } from "./account";
 import type { LocalModelsBridge, LocalModelsStatus } from "./models";
 import type { LocalAgentBridge, LocalChatMessage, LocalNotice } from "./agent";
 import type { DesktopKeyringStatus, DesktopLocalPrincipalState } from "./runtime";
@@ -11,6 +12,11 @@ import type { LocalVaultBridge, LocalVaultState } from "./vault";
  * `desktop.answer`, and the preload exposes it. Give each call one narrow purpose.
  */
 export interface DesktopCalls {
+  "account:report": DesktopAccountBridge["report"];
+  "account:sign-in": DesktopAccountBridge["signIn"];
+  "account:cancel": DesktopAccountBridge["cancel"];
+  "account:google-code": DesktopAccountBridge["googleCode"];
+  "account:expect-return": DesktopAccountBridge["expectReturn"];
   "keyring:status"(): DesktopKeyringStatus;
   "models:status": LocalModelsBridge["getStatus"];
   "models:download": LocalModelsBridge["download"];
@@ -44,6 +50,7 @@ export interface DesktopCalls {
 
 /** Everything the desktop app tells One's pages without being asked, such as download progress. */
 export interface DesktopEvents {
+  "account:return": string;
   "models:status": LocalModelsStatus;
   "vault:state": LocalVaultState;
   "agent:message": LocalChatMessage;

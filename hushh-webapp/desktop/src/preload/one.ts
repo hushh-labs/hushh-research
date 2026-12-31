@@ -29,6 +29,15 @@ const bridge: Partial<DesktopBridge> = {
   bridgeVersion: 1,
   platform: PLATFORMS[process.platform],
   getKeyringStatus: call("keyring:status"),
+  account: {
+    site: ONE_SITE,
+    report: call("account:report"),
+    signIn: call("account:sign-in"),
+    cancel: call("account:cancel"),
+    googleCode: call("account:google-code"),
+    expectReturn: call("account:expect-return"),
+    onReturn: on("account:return"),
+  },
   models: {
     getStatus: call("models:status"),
     onStatus: on("models:status"),

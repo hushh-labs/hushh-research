@@ -26,6 +26,8 @@ import { useRouter } from "next/navigation";
 import { announceCommerceReturn, commerceReturnAttempt } from "@/lib/services/scope-commerce-browser";
 import { APP_FRONTEND_ORIGIN } from "@/lib/config";
 import { isNativePlaidLinkOpen } from "@/lib/finance/brokerage/native-plaid-session";
+import { desktopAccount } from "@/lib/desktop/account";
+import { DESKTOP_RETURN_EVENT } from "@/lib/desktop/provider-return";
 import { ROUTES } from "@/lib/navigation/routes";
 import { markDriveChatRecoveryReturned } from "@/lib/agent/drive-oauth-chat-recovery";
 import { buildOneInviteLandingPath } from "@/lib/one-location/circle-join-url";
@@ -245,8 +247,22 @@ export function resolveNativeDrivePickerReturn(
   return { attemptId, outcome };
 }
 
+/** The desktop app hands over a provider return. One never left, so payout and
+ * card setup refresh in place; the other returns open the page that reports them. */
+export function followDesktopReturn(rawPath: string, router: { replace: (path: string) => void }): void {
+  if (!rawPath.startsWith("/")) return;
+  // Resolving, not joining, keeps "//host" from reading as a One path.
+  const path = resolveDeepLinkPath(new URL(rawPath, "https://one.hussh.ai").href);
+  if (!path) return;
+  window.dispatchEvent(new CustomEvent<string>(DESKTOP_RETURN_EVENT, { detail: path }));
+  if (commerceReturnAttempt(path)) announceCommerceReturn(path);
+  else if (path.split(/[?#]/)[0] !== ROUTES.ONE_MARKETPLACE) followDeepLink(path, router);
+}
+
 export function useDeepLinkReturn(): void {
   const router = useRouter();
+
+  useEffect(() => desktopAccount()?.onReturn((path) => followDesktopReturn(path, router)), [router]);
 
   useEffect(() => {
     let disposed = false;

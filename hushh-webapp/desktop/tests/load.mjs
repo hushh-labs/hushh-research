@@ -16,6 +16,7 @@ export async function load(file) {
     bundle: true,
     platform: "node",
     format: "esm",
+    define: { ONE_SITE: '"https://one.example"' },
     outfile,
     logLevel: "warning",
   });

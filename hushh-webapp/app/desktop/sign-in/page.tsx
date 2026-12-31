@@ -6,9 +6,15 @@ import { useSearchParams } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
-import { desktopCallbackUrl, readDesktopSignInRequest } from "@/lib/auth/desktop-sign-in";
+import {
+  desktopCallbackUrl,
+  readDesktopGoogleRequest,
+  readDesktopSignInRequest,
+  type DesktopSignInRequest,
+} from "@/lib/auth/desktop-sign-in";
 import { useSessionChromeSuppression } from "@/lib/auth/use-session-chrome-suppression";
 import { useSessionHydration } from "@/lib/auth/use-session-hydration";
+import { requestHostedBrowserGoogleCode } from "@/lib/one/google-mail-browser-connect";
 import { DESKTOP_SIGN_IN_PATH, ROUTES } from "@/lib/navigation/routes";
 import { ApiService } from "@/lib/services/api-service";
 import { assignWindowLocation } from "@/lib/utils/browser-navigation";
@@ -22,6 +28,37 @@ function Frame({ title, children }: { title: string; children?: React.ReactNode 
   );
 }
 
+/** Google answers only One's website, so the app's request for Mail, Calendar or Drive runs here. */
+function GoogleAccess({ request, google }: {
+  request: DesktopSignInRequest;
+  google: { clientId: string; scopes: string[] };
+}) {
+  const [error, setError] = useState("");
+  const [asking, setAsking] = useState(false);
+  const ask = async () => {
+    setAsking(true);
+    setError("");
+    try {
+      const code = await requestHostedBrowserGoogleCode(google.clientId, google.scopes, () => true);
+      assignWindowLocation(desktopCallbackUrl(request, code));
+    } catch {
+      setError("Google did not finish. Try again.");
+      setAsking(false);
+    }
+  };
+  return (
+    <Frame title="Connect Google to the One desktop app?">
+      <p className="mt-4 text-sm text-muted-foreground">
+        Continue only if you just started this from the app on this computer.
+      </p>
+      {error ? <p role="alert" className="mt-4 text-sm text-destructive">{error}</p> : null}
+      <Button className="mt-6 min-h-11 w-full" disabled={asking} onClick={() => void ask()}>
+        Continue with Google
+      </Button>
+    </Frame>
+  );
+}
+
 function DesktopSignInContent() {
   useSessionChromeSuppression(true);
   const searchParams = useSearchParams();
@@ -30,6 +67,7 @@ function DesktopSignInContent() {
   const [approving, setApproving] = useState(false);
   const [error, setError] = useState("");
   const request = readDesktopSignInRequest(searchParams);
+  const googleRequest = readDesktopGoogleRequest(searchParams);
   const signInHref = `${ROUTES.LOGIN}?redirect=${encodeURIComponent(
     `${DESKTOP_SIGN_IN_PATH}?${searchParams}`,
   )}`;
@@ -43,6 +81,7 @@ function DesktopSignInContent() {
       </Frame>
     );
   }
+  if (googleRequest) return <GoogleAccess request={request} google={googleRequest} />;
   if (loading || hydrating) return <Frame title="Checking sign-in" />;
   if (!user) {
     return (
@@ -64,17 +103,17 @@ function DesktopSignInContent() {
       const code = await ApiService.approveDesktopSignIn(request.challenge);
       assignWindowLocation(desktopCallbackUrl(request, code));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Couldn’t approve this sign-in. Try again.");
+      setError(cause instanceof Error ? cause.message : "Couldn’t authorize this computer. Try again.");
       setApproving(false);
     }
   };
 
   return (
-    <Frame title="Sign in to the One desktop app?">
-      <p className="mt-4 text-sm text-muted-foreground">The app will be signed in as</p>
+    <Frame title="Authorize the One desktop app?">
+      <p className="mt-4 text-sm text-muted-foreground">One on this computer will be signed in as</p>
       <p className="mt-1 font-medium break-words">{user.email || user.displayName || "Your One account"}</p>
       <p className="mt-4 text-sm text-muted-foreground">
-        Approve only if you just started this from the app on this computer.
+        Continue only if you just started this from the app on this computer.
       </p>
       {error ? (
         <p role="alert" className="mt-4 text-sm text-destructive">
@@ -82,7 +121,7 @@ function DesktopSignInContent() {
         </p>
       ) : null}
       <Button className="mt-6 min-h-11 w-full" disabled={approving} onClick={() => void approve()}>
-        Approve
+        Authorize
       </Button>
       <Button
         variant="ghost"
