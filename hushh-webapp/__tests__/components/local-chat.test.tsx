@@ -26,6 +26,7 @@ const agent = {
   rateReply: vi.fn(async () => {}),
   renameChat: vi.fn(async () => {}),
   searchChats: vi.fn(async () => []),
+  getWebSearch: vi.fn(async () => ({ service: null, withKey: [] })),
   onNotice: () => () => {},
   onMessage: () => () => {},
 };
@@ -101,6 +102,17 @@ describe("the offline chat", () => {
     fireEvent.change(field, { target: { value: "Why?" } });
     await act(async () => void fireEvent.submit(field.closest("form")!));
     expect(agent.send).toHaveBeenCalledWith("> One: Uno\n\nWhy?", "chat:1", []);
+  });
+
+  it("gives the keyboard back to the sidebar after Search and voice", async () => {
+    await show();
+    const row = screen.getByRole("button", { name: "Search and voice" });
+    row.focus();
+    fireEvent.click(row);
+    const sheet = await screen.findByRole("dialog", { name: "Search and voice" });
+    await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(row));
   });
 
   it("opens Dashboard, Connect and Feed, and keeps the draft", async () => {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import { Input } from "@/components/ui/input";
@@ -53,9 +53,18 @@ export function LocalToolsSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const opener = useRef<Element | null>(null);
   return (
     <Sheet open={open} onOpenChange={onOpenChange} modal>
-      <SheetContent side="right" className="flex w-full flex-col gap-4 sm:max-w-lg">
+      <SheetContent
+        side="right"
+        className="flex w-full flex-col gap-4 sm:max-w-lg"
+        onOpenAutoFocus={() => void (opener.current = document.activeElement)}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (opener.current instanceof HTMLElement) opener.current.focus();
+        }}
+      >
         <SheetHeader>
           <SheetTitle>Search and voice</SheetTitle>
           <SheetDescription>Both are optional. One works without them.</SheetDescription>
