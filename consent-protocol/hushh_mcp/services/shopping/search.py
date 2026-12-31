@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from urllib.parse import urlencode
 
@@ -63,7 +64,12 @@ def _relevant_listing(product: str, title: str, kind: str) -> bool:
 
 
 async def search_offers(
-    product: str, catalog: str, budget_cents: int | None = None, *, owner_id: str
+    product: str,
+    catalog: str,
+    budget_cents: int | None = None,
+    *,
+    owner_id: str,
+    can_dispatch: Callable[[], Awaitable[bool]],
 ) -> dict:
     host = STORES.get(catalog)
     product = " ".join(product.split())
@@ -78,8 +84,10 @@ async def search_offers(
         )
     ):
         return {"status": "invalid_request"}
-    result = await quote_cache.read(
-        owner_id, f"{catalog}/{product.casefold()}", lambda: _catalog_quotes(product, host)
+    result: dict = await quote_cache.read(
+        owner_id,
+        f"{catalog}/{product.casefold()}",
+        lambda: _catalog_quotes(product, host, can_dispatch),
     )
     if result.get("status") == "found" and budget_cents is not None:
         result["offers"] = [row for row in result["offers"] if row["cents"] <= budget_cents]
@@ -88,7 +96,9 @@ async def search_offers(
     return result
 
 
-async def _catalog_quotes(product: str, host: str) -> dict:
+async def _catalog_quotes(
+    product: str, host: str, can_dispatch: Callable[[], Awaitable[bool]]
+) -> dict:
     root = f"https://{host}"
     lookup = (
         root
@@ -104,6 +114,10 @@ async def _catalog_quotes(product: str, host: str) -> dict:
     async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
         try:
             async with asyncio.timeout(12):
+                if not await can_dispatch():
+                    return {"status": "unavailable"}
+                currency: dict | BaseException
+                result: dict | BaseException
                 currency, result = await asyncio.gather(
                     _json(client, root + "/cart.js"), _json(client, lookup), return_exceptions=True
                 )
@@ -128,6 +142,8 @@ async def _catalog_quotes(product: str, host: str) -> dict:
                         )
                     )
                 )[:MAX_PRODUCT_PAGES]
+                if handles and not await can_dispatch():
+                    return {"status": "unavailable"}
                 pages = await asyncio.gather(
                     *(_json(client, root + "/products/" + h + ".js") for h in handles),
                     return_exceptions=True,

@@ -1,6 +1,6 @@
 """Shopping reads run after owner admission and stay inside the personal workspace."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 from fastapi import FastAPI
@@ -97,5 +97,5 @@ def test_owner_body_limits_and_valid_search(shopping_api, monkeypatch, placement
     response = client.post(endpoint, content=body)
     assert response.status_code == 200 and response.json() == {"status": "no_match"}
     assert response.headers["Cache-Control"] == "private, no-store"
-    search.assert_awaited_once_with("kettle", "kitchen", None, owner_id="owner")
+    search.assert_awaited_once_with("kettle", "kitchen", None, owner_id="owner", can_dispatch=ANY)
     assert received

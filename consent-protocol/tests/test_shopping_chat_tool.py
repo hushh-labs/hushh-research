@@ -1,7 +1,7 @@
 """Private retail reads require an active owner Pod session and use the shared A2UI presenter."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 from google.adk.events import Event
@@ -131,7 +131,7 @@ async def test_price_card_uses_native_stream_and_encrypted_history(monkeypatch, 
     assert before_external_read_tool(tool, args, ctx) is None
     with pod_chat_session_scope(PodChatSessionAccess("owner", None, AsyncMock())):
         result = await shopping_tool.search_product_offers(**args, tool_context=ctx)
-    read.assert_awaited_once_with("kettle", "kitchen", 10000, owner_id="owner")
+    read.assert_awaited_once_with("kettle", "kitchen", 10000, owner_id="owner", can_dispatch=ANY)
 
     after_external_read_tool(tool, args, ctx, result)
     assert before_external_read_tool(tool, args, ctx)["resultsReady"] is True
@@ -190,3 +190,25 @@ def test_catalog_tool_is_disclosed_only_by_private_chat_skill(
         assert tool_scoping.scope_declarations(
             [declaration], tool_scoping.active_tool_families({}, history)
         ) == [declaration]
+
+
+async def test_revoked_chat_access_stops_before_variant_pages(monkeypatch):
+    from hushh_mcp.services.shopping import search
+    from hushh_mcp.services.shopping.quote_cache import QuoteCache
+
+    monkeypatch.setattr(shopping_tool, "owner_shopping_available", lambda: True)
+    monkeypatch.setattr(search, "quote_cache", QuoteCache())
+    urls = []
+
+    async def document(client, url):
+        urls.append(url)
+        if url.endswith("/cart.js"):
+            return {"currency": "USD"}
+        return {"resources": {"results": {"products": [{"handle": "kettle"}]}}}
+
+    monkeypatch.setattr(search, "_json", document)
+    access = AsyncMock(side_effect=[None, None, PermissionError(), PermissionError()])
+    with pod_chat_session_scope(PodChatSessionAccess("owner", None, access)):
+        reply = await shopping_tool.search_product_offers("kettle", "kitchen", _context())
+    assert reply["status"] == "blocked" and "surface" not in reply
+    assert len(urls) == 2 and all("/products/" not in url for url in urls)

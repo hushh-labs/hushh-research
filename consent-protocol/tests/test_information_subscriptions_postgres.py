@@ -63,6 +63,15 @@ def _apply(engine, path: Path) -> None:
         raw.close()
 
 
+def _audit_ddl() -> str:
+    legacy = (ROOT / "db/legacy/init_legacy_schema.sql").read_text()
+    return legacy[
+        legacy.index("CREATE TABLE IF NOT EXISTS consent_audit (") : legacy.index(
+            "-- NOTIFY on consent_audit"
+        )
+    ]
+
+
 def _shape(engine) -> tuple:
     with engine.connect() as connection:
         columns = connection.execute(
@@ -229,15 +238,9 @@ async def test_shopping_transparency_pages_bound_owner_scope_and_event_history(
 
     # Use the release's existing ledger table/indexes and 507 subscription schema.
     # 508 adds an account-erasure hook, without changing either read projection.
-    legacy = (ROOT / "db/legacy/init_legacy_schema.sql").read_text()
-    audit_ddl = legacy[
-        legacy.index("CREATE TABLE IF NOT EXISTS consent_audit (") : legacy.index(
-            "-- NOTIFY on consent_audit"
-        )
-    ]
     _apply(subscription_db, MIGRATION)
     with subscription_db.begin() as conn:
-        conn.exec_driver_sql(audit_ddl)
+        conn.exec_driver_sql(_audit_ddl())
         for number in range(3):
             _insert(
                 conn, "shopper", f"merchant-{number}", scope="attr.shopping.preferences.product"
@@ -281,6 +284,23 @@ async def test_shopping_transparency_pages_bound_owner_scope_and_event_history(
 
     service = InformationSubscriptionService(store=IsolatedStore())
     try:
+        # A 508 installation and an incorrectly shaped index must never trigger
+        # a lifetime ledger scan. The same app starts serving after the index is ready.
+        for index_sql in (
+            None,
+            "CREATE INDEX idx_consent_audit_owner_issued_id ON consent_audit(user_id)",
+        ):
+            if index_sql:
+                await pool.execute(index_sql)
+            with pytest.raises(SubscriptionError) as unavailable:
+                await service.shopping_report_page("shopper", None, 2)
+            assert unavailable.value.code == "SHOPPING_HISTORY_UNAVAILABLE"
+            assert unavailable.value.status_code == 503
+        await pool.execute("DROP INDEX idx_consent_audit_owner_issued_id")
+        await pool.execute(
+            "CREATE INDEX idx_consent_audit_owner_issued_id "
+            "ON consent_audit(user_id, issued_at DESC, id DESC)"
+        )
         initial = await pool.fetchval("SHOW statement_timeout")
         monkeypatch.setattr(subscriptions, "_SHOPPING_READ_TIMEOUT_MS", 100)
         # A real table lock cancels the page query. Both tables exercise their distinct read.
@@ -351,3 +371,59 @@ async def test_shopping_transparency_pages_bound_owner_scope_and_event_history(
         assert found == [6, 5, 4, 3, 2, 1, 7]
     finally:
         await pool.close()
+
+
+@pytest.mark.asyncio
+async def test_live_flow_query_seeks_in_the_owner_index_on_first_and_deep_pages(subscription_db):
+    """The real application query must avoid a global time scan even with heavily mixed owners."""
+    import asyncio
+    import json
+    from contextlib import asynccontextmanager
+
+    import asyncpg
+
+    from hushh_mcp.services.information_subscription_service import PostgresSubscriptionStore
+
+    with subscription_db.begin() as connection:
+        connection.exec_driver_sql(_audit_ddl())
+        connection.exec_driver_sql(
+            "CREATE INDEX idx_consent_audit_owner_issued_id "
+            "ON consent_audit(user_id, issued_at DESC, id DESC)"
+        )
+        connection.exec_driver_sql("""
+            INSERT INTO consent_audit(token_id, user_id, agent_id, scope, action, issued_at)
+            SELECT 'fixture', 'owner-' || mod(i,16), 'merchant', 'public', 'OTHER', i/128
+            FROM generate_series(1,160000) i
+        """)
+        connection.exec_driver_sql("ANALYZE consent_audit")
+
+    dsn = subscription_db.url.set(drivername="postgresql").render_as_string(hide_password=False)
+    conn = await asyncpg.connect(dsn)
+
+    class ObservedStore(PostgresSubscriptionStore):
+        @asynccontextmanager
+        async def _shopping_read(self):
+            yield conn
+
+    try:
+        for cursor in (None, 32129):
+            calls = []
+            with conn.query_logger(calls.append):
+                rows, frontier = await ObservedStore().flow_page("owner-1", ["absent"], cursor, 4)
+                await asyncio.sleep(0)  # asyncpg schedules query log callbacks on the event loop.
+            assert rows == [] and frontier is not None
+            query = next(call for call in calls if "WITH candidates AS MATERIALIZED" in call.query)
+            plan = json.loads(
+                await conn.fetchval("EXPLAIN (ANALYZE, FORMAT JSON) " + query.query, *query.args)
+            )[0]["Plan"]
+            candidates = next(n for n in plan["Plans"] if n.get("Subplan Name") == "CTE candidates")
+            assert candidates["Node Type"] == "Limit" and candidates["Actual Rows"] == 257
+            (seek,) = [
+                node
+                for node in candidates["Plans"]
+                if node.get("Parent Relationship") != "InitPlan"
+            ]
+            assert seek["Index Name"] == "idx_consent_audit_owner_issued_id"
+            assert seek["Actual Rows"] == 257 and seek.get("Rows Removed by Filter", 0) == 0
+    finally:
+        await conn.close()

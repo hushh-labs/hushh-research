@@ -30,13 +30,24 @@ async def search_product_offers(
         type(reward_basis_points) is not int or not 0 <= reward_basis_points <= 10000
     ):
         return {"status": "invalid_request"}
+
+    async def current_refusal() -> dict[str, Any] | None:
+        if not owner_shopping_available():
+            return {"status": "unavailable"}
+        current, error = await _require_session_access(tool_context)
+        if current is not access:
+            return error or {"status": "blocked", "code": "POD_CHAT_OWNER_MISMATCH"}
+        return None
+
+    async def can_dispatch() -> bool:
+        return await current_refusal() is None
+
     result: dict[str, Any] = await search_offers(
-        product, catalog, budget_cents, owner_id=access.owner_id
+        product, catalog, budget_cents, owner_id=access.owner_id, can_dispatch=can_dispatch
     )
     # A vault lock or session change during the retailer read must withhold the result.
-    current, error = await _require_session_access(tool_context)
-    if current is not access:
-        return error or {"status": "blocked", "code": "POD_CHAT_OWNER_MISMATCH"}
+    if refusal := await current_refusal():
+        return refusal
     if result["status"] != "found":
         return result
     rows = [

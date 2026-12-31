@@ -1,5 +1,7 @@
 """Product lookup runs on the owner's private agent, using its locally verified app session."""
 
+import asyncio
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -14,6 +16,7 @@ router = APIRouter(prefix="/api/one/pod/shopping", tags=["Pod shopping"])
 
 
 MAX_SEARCH_BODY_BYTES = 2048
+SEARCH_BODY_TIMEOUT_SECONDS = 5.0
 
 
 async def shopping_owner(
@@ -21,16 +24,25 @@ async def shopping_owner(
     authorization: str | None = Header(default=None),
     x_consent_token: str | None = Header(default=None),
 ) -> str:
+    owner = await _admit_shopping_owner(authorization, x_consent_token)
+    response.headers["Cache-Control"] = "private, no-store"
+    return owner
+
+
+async def _admit_shopping_owner(
+    authorization: str | None, x_consent_token: str | None, *, force_held: bool = False
+) -> str:
     if not owner_shopping_available():
         raise HTTPException(404, detail="Shopping unavailable")
-    door = await owner_local_door(x_consent_token, authorization, scope=SCOPE_POD_ACT, held=True)
+    door = await owner_local_door(
+        x_consent_token, authorization, scope=SCOPE_POD_ACT, held=True, force_held=force_held
+    )
     if not door.get("consent_token"):
         raise HTTPException(401, detail="Owner session required")
     claims = await admit_owner_local(scope=SCOPE_POD_ACT, **door)
     owner: str | None = pod_owner_user_id()
     if not owner or claims.get("user_id") != owner:
         raise HTTPException(403, detail="Owner session unavailable")
-    response.headers["Cache-Control"] = "private, no-store"
     return owner
 
 
@@ -56,14 +68,40 @@ async def shopping_catalogs() -> dict:
     },
 )
 async def product_search(request: Request, owner: str = Depends(shopping_owner)) -> dict:
-    raw = await _bounded_body(request, MAX_SEARCH_BODY_BYTES, "SHOPPING_SEARCH_TOO_LARGE")
+    try:
+        async with asyncio.timeout(SEARCH_BODY_TIMEOUT_SECONDS):
+            raw = await _bounded_body(request, MAX_SEARCH_BODY_BYTES, "SHOPPING_SEARCH_TOO_LARGE")
+    except TimeoutError:
+        raise HTTPException(408, detail="Shopping request timed out") from None
     try:
         query = ProductSearch.model_validate_json(raw)
     except ValidationError:
         raise HTTPException(422, detail="Enter product terms and a supported catalog") from None
+    authorization = request.headers.get("authorization")
+    consent = request.headers.get("x-consent-token")
+
+    async def require_access() -> None:
+        current = await _admit_shopping_owner(authorization, consent, force_held=True)
+        if current != owner:
+            raise HTTPException(403, detail="Owner session unavailable")
+
+    async def can_dispatch() -> bool:
+        # A shared quote must not carry this session's refusal into another caller.
+        try:
+            await require_access()
+        except HTTPException:
+            return False
+        return True
+
+    await require_access()
     result: dict = await search_offers(
-        query.product, query.catalog, query.budget_cents, owner_id=owner
+        query.product,
+        query.catalog,
+        query.budget_cents,
+        owner_id=owner,
+        can_dispatch=can_dispatch,
     )
+    await require_access()
     if result["status"] == "invalid_request":
         raise HTTPException(422, detail="Enter product terms and a supported catalog")
     return result

@@ -41,7 +41,12 @@ async def admit_owner_local(
 
 
 async def owner_local_door(
-    x_consent_token: Optional[str], authorization: Optional[str], *, scope: str, held: bool
+    x_consent_token: Optional[str],
+    authorization: Optional[str],
+    *,
+    scope: str,
+    held: bool,
+    force_held: bool = False,
 ) -> dict[str, Any]:
     """Resolve the owner-local session; a hub token is refused, not merely ignored."""
     from api.routes.one import pod_turn as _turn  # noqa: PLC0415
@@ -59,7 +64,10 @@ async def owner_local_door(
     authority, claims = verified_session(authorization, role=ROLE_APP, scope=scope)
     if held:
         try:
-            await authority.require_held()
+            if force_held:
+                await authority.require_held(force=True)
+            else:
+                await authority.require_held()
         except PodSessionRefused as exc:
             raise _refuse(exc) from exc
     return {

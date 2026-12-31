@@ -899,9 +899,26 @@ class PostgresSubscriptionStore:
     async def flow_page(
         self, owner: str, ids: list[str], cursor: int | None, per_subscription: int
     ) -> tuple[list[dict[str, Any]], int | None]:
-        # Resolve a cursor only in the owner's ledger. Keep non-shopping activity
-        # inside the physical window so sparse pages can advance without leaking peers.
+        # A partial rollout or an interrupted concurrent build must not fall back
+        # to sorting the owner's entire ledger. This catalog lookup is by index OID.
         async with self._shopping_read() as conn:
+            index_ready = await conn.fetchval(
+                """
+                SELECT indisvalid AND indisready AND indislive
+                    AND pg_get_indexdef(indexrelid) =
+                        'CREATE INDEX idx_consent_audit_owner_issued_id ON public.consent_audit '
+                        'USING btree (user_id, issued_at DESC, id DESC)'
+                FROM pg_catalog.pg_index
+                WHERE indexrelid = to_regclass('public.idx_consent_audit_owner_issued_id')
+                  AND indrelid = 'public.consent_audit'::regclass
+                """
+            )
+            if not index_ready:
+                raise SubscriptionError(
+                    "SHOPPING_HISTORY_UNAVAILABLE",
+                    "Shopping activity is temporarily unavailable. Try again later.",
+                    status_code=503,
+                )
             stamp: int | None = None
             if cursor is not None:
                 stamp = await conn.fetchval(
@@ -917,12 +934,14 @@ class PostgresSubscriptionStore:
                 """
                 WITH candidates AS MATERIALIZED (
                     SELECT id, action, agent_id, scope, issued_at, metadata
-                    FROM public.consent_audit WHERE user_id = $1
+                    FROM public.consent_audit
+                    -- Keep the owner as the leading sort key and plan the cursor
+                    -- once, even on deep pages or when owner activity is sparse.
+                    WHERE user_id >= $1 AND user_id <= $1
                       AND (issued_at, id) <= (
-                          COALESCE($6::bigint, 9223372036854775807),
-                          COALESCE($7::bigint, 9223372036854775807))
-                      AND id IS DISTINCT FROM $7
-                    ORDER BY issued_at DESC, id DESC LIMIT $4
+                          SELECT COALESCE($6::bigint, 9223372036854775807),
+                                 COALESCE($7::bigint - 1, 9223372036854775807) OFFSET 0)
+                    ORDER BY user_id, issued_at DESC, id DESC LIMIT $4
                 ), scanned AS MATERIALIZED (
                     SELECT * FROM candidates ORDER BY issued_at DESC, id DESC LIMIT $5
                 ), ranked AS (

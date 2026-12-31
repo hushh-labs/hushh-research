@@ -1564,3 +1564,72 @@ def test_shopping_runs_only_for_this_pods_held_owner_app_session(pod, monkeypatc
     assert client.get(url, headers=_auth(owner)).status_code == 403
     assert client.post(search_url, headers=_auth(owner), json=body).status_code == 403
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize(
+    ("change", "status"),
+    [
+        ("stalled", 408),
+        ("trickling", 408),
+        ("revoked", 403),
+        ("expired", 401),
+        ("fenced", 503),
+        ("placement", 404),
+        ("inflight", 403),
+    ],
+)
+async def test_shopping_rechecks_owner_after_request_body(pod, monkeypatch, change, status):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from httpx import ASGITransport, AsyncClient
+
+    from api.routes.one import pod_shopping
+    from hushh_mcp.services import pod_authority_store
+
+    app = pod["client"].app
+    app.include_router(pod_shopping.router)
+    monkeypatch.setenv("HUSSH_POD_KMS_KEY", "fixture-owner-kms-key")
+    monkeypatch.setattr(pod_authority_store, "active_authority_store", lambda: pod["store"])
+    subject = Subject("shopping_stream_owner", "web")
+    session = _admit(pod["client"], subject)
+    authority = pod["authority"]
+
+    async def completed_quote(*args, **kwargs):
+        if change == "inflight":
+            await authority.revoke_subject(subject.subject_id)
+        return {"status": "found", "offers": [{"product": "kettle"}]}
+
+    lookup = AsyncMock(side_effect=completed_quote)
+    monkeypatch.setattr(pod_shopping, "search_offers", lookup)
+
+    async def chunks():
+        yield b'{"product":"kettle",'
+        if change == "stalled":
+            await asyncio.Event().wait()
+        elif change == "trickling":
+            for _ in range(20):
+                await asyncio.sleep(0.01)
+                yield b" "
+        elif change == "revoked":
+            await authority.revoke_subject(subject.subject_id)
+        elif change == "expired":
+            monkeypatch.setattr(authority, "_clock", lambda: time.time() + 86400)
+        elif change == "fenced":
+            await claim_incarnation(authority.lease._store, DEK, instance_id="replacement")
+        elif change == "placement":
+            monkeypatch.delenv("HUSSH_POD_KMS_KEY")
+        yield b'"catalog":"kitchen"}'
+
+    if change in {"stalled", "trickling"}:
+        monkeypatch.setattr(pod_shopping, "SEARCH_BODY_TIMEOUT_SECONDS", 0.05)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://pod") as client:
+        response = await asyncio.wait_for(
+            client.post("/api/one/pod/shopping/search", headers=_auth(session), content=chunks()), 2
+        )
+    assert response.status_code == status, response.text
+    if change == "inflight":
+        lookup.assert_awaited_once()
+        assert "offers" not in response.json()
+    else:
+        lookup.assert_not_awaited()

@@ -8,6 +8,10 @@ from hushh_mcp.services.shopping import search
 from hushh_mcp.services.shopping.quote_cache import QuoteCache
 
 
+async def allowed():
+    return True
+
+
 def retailer_json(data):
     return httpx.Response(200, stream=httpx.ByteStream(json.dumps(data).encode()))
 
@@ -61,7 +65,9 @@ def requests(monkeypatch):
 
 @pytest.mark.parametrize(("budget", "expected"), [(1599, "found"), (1598, "unavailable")])
 def test_live_catalog_contract(requests, budget, expected):
-    result = asyncio.run(search.search_offers("kettle", "kitchen", budget, owner_id="one"))
+    result = asyncio.run(
+        search.search_offers("kettle", "kitchen", budget, owner_id="one", can_dispatch=allowed)
+    )
     assert result["status"] == expected and result["partial"]
     assert "cardOffers" not in result
     assert len(requests) == 4
@@ -81,25 +87,25 @@ def test_live_catalog_contract(requests, budget, expected):
     ],
 )
 def test_invalid_inputs_do_not_read_merchants(requests, term, catalog, budget):
-    assert asyncio.run(search.search_offers(term, catalog, budget, owner_id="one")) == {
-        "status": "invalid_request"
-    }
+    assert asyncio.run(
+        search.search_offers(term, catalog, budget, owner_id="one", can_dispatch=allowed)
+    ) == {"status": "invalid_request"}
     assert not requests
 
 
 @pytest.mark.asyncio
 async def test_coalesces_lookups_and_keeps_owner_budget_out_of_cache(requests):
     result, tight = await asyncio.gather(
-        search.search_offers("kettle", "kitchen", 1600, owner_id="one"),
-        search.search_offers("kettle", "kitchen", 1000, owner_id="one"),
+        search.search_offers("kettle", "kitchen", 1600, owner_id="one", can_dispatch=allowed),
+        search.search_offers("kettle", "kitchen", 1000, owner_id="one", can_dispatch=allowed),
     )
     assert len(requests) == 4
     assert result["offers"][0]["cents"] == 1599 and not tight["offers"]
     result["offers"].clear()
-    again = await search.search_offers("kettle", "kitchen", owner_id="one")
+    again = await search.search_offers("kettle", "kitchen", owner_id="one", can_dispatch=allowed)
     assert len(requests) == 4 and again["offers"]
     assert again["checkedAt"] == result["checkedAt"]
-    await search.search_offers("kettle", "kitchen", owner_id="two")
+    await search.search_offers("kettle", "kitchen", owner_id="two", can_dispatch=allowed)
     assert len(requests) == 8
 
 
@@ -136,7 +142,9 @@ async def test_caps_requests_and_refuses_ambiguous_and_sold_out_quotes(monkeypat
         return {"handle": handle, "title": "Pen", "variants": variants[handle]}
 
     monkeypatch.setattr(search, "_json", document)
-    result = await search.search_offers("pen", "kitchen", owner_id="local-owner")
+    result = await search.search_offers(
+        "pen", "kitchen", owner_id="local-owner", can_dispatch=allowed
+    )
     if currency == "USD":
         assert len(calls) == 5 and result["partial"]
         assert [row["url"].split("?")[0].split("/")[-1] for row in result["offers"]] == ["pen-2"]
@@ -194,3 +202,25 @@ async def test_raw_retailer_document_budget_across_chunks(monkeypatch, extra):
                 await search._json(client, "https://fellowproducts.com/cart.js")
         else:
             assert await search._json(client, "https://fellowproducts.com/cart.js") == {"a": 123}
+
+
+@pytest.mark.parametrize("allowed_batches", [0, 1])
+async def test_shared_cache_fetch_rechecks_access_before_each_retailer_batch(
+    requests, allowed_batches
+):
+    checks = 0
+
+    async def can_dispatch():
+        nonlocal checks
+        checks += 1
+        return checks <= allowed_batches
+
+    result = await search.search_offers(
+        "kettle", "kitchen", owner_id="one", can_dispatch=can_dispatch
+    )
+    assert result == {"status": "unavailable"}
+    assert [req.url.path for req in requests] == (
+        ["/cart.js", "/search/suggest.json"] if allowed_batches else []
+    )
+    assert not search.quote_cache._in_flight
+    assert not search.quote_cache._quotes
