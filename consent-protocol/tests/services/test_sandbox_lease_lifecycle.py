@@ -579,6 +579,33 @@ async def test_owner_slot_is_released_when_the_client_disconnects_mid_stream(mon
     await _wait_for(lambda: manager._leases["alice"].active_http_count == 0)
 
 
+async def test_chat_events_give_their_slot_back_without_a_disconnect(monkeypatch):
+    now = [1000.0]
+    manager = _manager()
+    manager._clock_s = lambda: now[0]
+    manager._leases["alice"] = _lease("alice")
+
+    class Keepalives(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            while True:
+                yield b": keepalive\n\n"
+                now[0] += 25
+
+    async def send(request, **kwargs):
+        headers = {"content-type": "text/event-stream"}
+        return httpx.Response(200, headers=headers, stream=Keepalives(), request=request)
+
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", send)
+    app = edge.create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    async with _client(app) as client:
+        response = await asyncio.wait_for(
+            client.get("/u/alice/api/one/pod/agent-chat/events", headers=_auth("alice")), 2
+        )
+    assert response.text.count("keepalive") == 4
+    assert manager.owner_inflight("alice") == 0
+    assert manager._leases["alice"].active_http_count == 0
+
+
 async def test_background_read_on_a_stopped_agent_never_claims(monkeypatch):
     manager = _manager()
     claim = AsyncMock(side_effect=AssertionError("background read claimed a pod"))
@@ -698,6 +725,8 @@ async def test_background_read_on_a_running_agent_does_not_keep_it_awake(monkeyp
         ("POST", "api/one/pod/read-only/gmail/followups/draft", False),
         ("POST", "api/one/pod/read-only/gmail/followups/inbox/extra", False),
         ("POST", "api/one/pod/agent-chat", False),
+        ("GET", "api/one/pod/agent-chat/events", True),
+        ("GET", "api/one/pod/agent-chat/runs/c1/stream", False),
         ("GET", "health", False),
         ("POST", "api/one/pod/tasks/worker", False),
     ],
