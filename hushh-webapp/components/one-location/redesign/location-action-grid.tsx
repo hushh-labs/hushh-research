@@ -74,7 +74,7 @@ export function LocationActionGrid({ items }: { items: LocationActionGridItem[] 
               <span
                 aria-hidden
                 data-one-location-action-icon=""
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive-tint)] text-[color:var(--app-destructive)] transition-transform"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)] text-[color:var(--app-destructive-fg)] transition-transform"
             >
               {emergencyItem.icon}
             </span>

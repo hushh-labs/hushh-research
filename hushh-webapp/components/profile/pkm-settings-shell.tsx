@@ -23,6 +23,7 @@ export function PkmSettingsShell({
   shellWidth = "agent",
   titleRole = "page",
   titleVisuallyHidden = false,
+  tightTopExtension = false,
   children,
 }: {
   title: string;
@@ -30,6 +31,8 @@ export function PkmSettingsShell({
   eyebrow?: string;
   /** Keeps a semantic heading available without drawing it in a focused subroute. */
   titleVisuallyHidden?: boolean;
+  /** Pulls the shell up when the route pins tabs in TopBarRouteExtension. */
+  tightTopExtension?: boolean;
   actions?: ReactNode;
   innerClassName?: string;
   shellWidth?: AppPageShellWidth;
@@ -37,23 +40,33 @@ export function PkmSettingsShell({
   children: ReactNode;
 }) {
   const pathname = normalizeStaticExportPathname(usePathname() ?? "/");
-  const isMemoryWorkspace = pathname === ROUTES.PKM;
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const visuallyHiddenOnlyHeader =
+    titleVisuallyHidden && !eyebrow && !description && !actions;
 
   return (
-    <AppPageShell as="div" width={shellWidth} headerContentSpacing={titleRole === "agent" && !isMemoryWorkspace ? "compact" : "standard"}>
-      <AppPageHeaderRegion>
-        <div className={cn("w-full", innerClassName)}>
-          <PageHeader
-            eyebrow={eyebrow}
-            title={title}
-            titleRole={titleRole}
-            titleVisuallyHidden={titleVisuallyHidden}
-            description={description}
-            actions={actions}
-          />
-        </div>
-      </AppPageHeaderRegion>
+    <AppPageShell
+      as="div"
+      width={shellWidth}
+      headerContentSpacing={titleRole === "agent" ? "compact" : "standard"}
+      data-top-extension-tight={tightTopExtension ? "true" : undefined}
+    >
+      {visuallyHiddenOnlyHeader ? (
+        <h1 className="sr-only">{title}</h1>
+      ) : (
+        <AppPageHeaderRegion>
+          <div className={cn("w-full", innerClassName)}>
+            <PageHeader
+              eyebrow={eyebrow}
+              title={title}
+              titleRole={titleRole}
+              titleVisuallyHidden={titleVisuallyHidden}
+              description={description}
+              actions={actions}
+            />
+          </div>
+        </AppPageHeaderRegion>
+      )}
 
       <AppPageContentRegion>
         <div ref={shellRef} className={cn("w-full space-y-4", innerClassName)}>

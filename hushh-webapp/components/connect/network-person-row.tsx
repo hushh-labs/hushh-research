@@ -50,21 +50,21 @@ export function NetworkPersonRow({ person, onOpen, onRemember, onConnect, connec
   };
   const hasMutuals = (person.mutualConnectionCount ?? 0) > 0;
   const trailingClassName = "col-span-full mb-2 justify-self-end @min-[17rem]:mb-0 @min-[17rem]:col-span-1 @min-[17rem]:col-start-2 @min-[17rem]:row-start-1";
-  return <li className="@container grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 px-3 sm:gap-x-4 sm:px-4">
-    <div className={cn("relative col-span-full min-w-0 @min-[17rem]:col-span-1", !hasMutuals && "py-2")}>
+  return <li className="@container grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-0.5 px-3 py-1.5 sm:gap-x-3.5 sm:px-3.5">
+    <div className="relative col-span-full flex min-h-9 min-w-0 flex-col justify-center @min-[17rem]:col-span-1">
       <button
         type="button"
         data-network-person={person.publicPersonRef}
         aria-label={`Open ${name}'s profile`}
         aria-describedby={person.suggestionReason ? suggestionId : undefined}
         className={cn(
-          "group/network-person flex min-h-11 w-full min-w-0 items-center rounded-lg py-1 ps-[2.875rem] text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:opacity-80 sm:ps-[3.25rem]",
-          hasMutuals && "items-end pt-2 pb-0.5",
+          "group/network-person flex w-full min-w-0 items-center rounded-lg ps-[2.75rem] text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:opacity-80 sm:ps-[3rem]",
+          hasMutuals ? "py-0.5" : "min-h-9 py-0.5",
         )}
         onClick={event => onOpen(event.currentTarget)}
       >
         <span className="absolute start-0 top-1/2 -translate-y-1/2">
-          <ConnectionPersonAvatar label={name} photoUrl={person.photoUrl} size="list" className="!size-9 sm:!size-10" />
+          <ConnectionPersonAvatar label={name} photoUrl={person.photoUrl} size="list" className="!size-9" />
         </span>
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
           <span data-connect-role="name" dir="auto" className="min-w-0 text-[14px] leading-snug font-medium group-hover/network-person:text-[color:var(--app-accent)] [overflow-wrap:anywhere]">{name}</span>
@@ -76,7 +76,7 @@ export function NetworkPersonRow({ person, onOpen, onRemember, onConnect, connec
       <DirectoryMutualLine
         person={person}
         networkPersonRef={person.publicPersonRef}
-        className="ui-text-row-description ms-[2.875rem] items-start pt-0.5 pb-2 text-xs leading-snug text-muted-foreground sm:ms-[3.25rem]"
+        className="ui-text-row-description ms-[2.75rem] min-h-0 items-center py-0.5 text-xs leading-snug text-muted-foreground sm:ms-[3rem]"
         onOpenMutual={element => void openMutual(element)}
       />
     </div>

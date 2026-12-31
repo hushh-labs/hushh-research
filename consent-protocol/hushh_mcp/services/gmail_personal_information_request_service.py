@@ -583,7 +583,11 @@ class PersonalGmailInformationRequestService:
         if enabled:
             await self._require_private_vault(user_id=user_id)
             if not mailbox_grant_revision:
-                raise self._monitoring_changed_error()
+                raise PersonalGmailInformationRequestError(
+                    "Update the app to turn on Gmail monitoring.",
+                    code="PERSONAL_GMAIL_MONITORING_CHANGED",
+                    status_code=409,
+                )
             subject = await self.gmail_service.verify_personal_monitor_subject(
                 user_id=user_id, mailbox_grant_revision=mailbox_grant_revision
             )

@@ -13,11 +13,10 @@ import { VaultContext } from "@/lib/vault/vault-context";
 import { useRouter, useSearchParams } from "next/navigation";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import {
+  ArrowRight,
   ContactsBookIcon,
   Check,
   ChevronDown,
-  ChevronRight,
-  UsersRound,
   Loader2,
   RefreshCw,
   MoreHorizontal,
@@ -3856,15 +3855,16 @@ export default function ConnectPageClient() {
     <div className="flex justify-center py-2">
       <Button
         type="button"
-        variant="plain"
+        variant="link"
         size="compact"
-        className="min-h-11 text-[color:var(--app-accent)]"
+        disableHoverRipple
+        className="min-h-11 rounded-none bg-transparent px-1 font-medium text-[color:var(--app-accent)] underline decoration-[color:var(--app-accent)]/60 underline-offset-4 hover:bg-transparent hover:text-[color:var(--app-accent-hover)] hover:decoration-[color:var(--app-accent-hover)]"
         aria-haspopup="dialog"
         data-voice-control-id="connect-explore-network"
         onClick={(event) => openPersonProfilePreview({ networkList: "discovery" }, event.currentTarget)}
       >
         Explore the network
-        <ChevronRight aria-hidden="true" className="ml-1 size-4 shrink-0" />
+        <ArrowRight aria-hidden="true" className="ml-1 size-3.5 shrink-0" />
       </Button>
     </div>
   );
@@ -4124,16 +4124,17 @@ export default function ConnectPageClient() {
                             {sortedConnections.length > 0 ? (
                               <Button
                                 type="button"
-                                variant="muted"
+                                variant="link"
                                 size="compact"
+                                disableHoverRipple
                                 aria-label="Explore the network"
                                 aria-haspopup="dialog"
                                 data-voice-control-id="connect-explore-network"
                                 onClick={(event) => openPersonProfilePreview({ networkList: "discovery" }, event.currentTarget)}
-                                className="min-h-11"
+                                className="min-h-11 rounded-none bg-transparent px-1 font-medium text-[color:var(--app-accent)] underline decoration-[color:var(--app-accent)]/60 underline-offset-4 hover:bg-transparent hover:text-[color:var(--app-accent-hover)] hover:decoration-[color:var(--app-accent-hover)]"
                               >
-                                <UsersRound aria-hidden="true" className="mr-1.5 size-4 shrink-0" />
                                 Explore Network
+                                <ArrowRight aria-hidden="true" className="ml-1 size-3.5 shrink-0" />
                               </Button>
                             ) : null}
                             <Button type="button" variant="plain" size="compact"

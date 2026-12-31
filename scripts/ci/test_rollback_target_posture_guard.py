@@ -223,6 +223,30 @@ bash() { [[ "$1" == scripts/ci/cloudrun-http-health.sh && "$2" != "$FAIL_HEALTH"
                     if name == "former stage":
                         self.assertIn("STAGE_BACKEND_URL", result.stderr)
 
+    def test_phone_reader_can_only_take_live_traffic_with_live_posture(self):
+        name = "consent-protocol-00123-abc"
+        service = {
+            "status": {
+                "traffic": [
+                    {"revisionName": "consent-protocol-00124-def", "percent": 100},
+                    {"revisionName": name, "percent": 0, "tag": "phone-rollback-42"},
+                ]
+            }
+        }
+        for posture in ("stage_dark", "phone_fallback_isolated", "live"):
+            with self.subTest(posture=posture):
+                env = [{"name": "HUSHH_TRAFFIC_POSTURE", "value": posture}]
+                result, calls = self._run_resolve(
+                    lane="backend",
+                    revision=name,
+                    service_doc=service,
+                    revision_doc={"spec": {"containers": [{"env": env}]}},
+                )
+                self.assertEqual(
+                    result.returncode == 0, posture == "live", result.stderr
+                )
+                self.assertFalse(any("update-traffic" in line for line in calls))
+
     def test_staging_context_cannot_move_live_traffic_even_to_a_live_revision(self):
         with patch.dict(os.environ, TRAFFIC_POSTURE="stage_dark"):
             result, calls = self._run_cloudrun_rollback(

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Lock, ShieldCheck, ArrowUpRight } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { SettingsGroup, SettingsPresentationProvider, SettingsRow } from "@/components/profile/settings-ui";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
 import { useConsentActions } from "@/lib/consent/use-consent-actions";
@@ -140,33 +141,73 @@ export function useWalletSharingOwner({ cardDetails = false, active = true, getH
 export function WalletSharing({ cardDetails = false, active = true, getHistoryContext, receivedHistory = true }: WalletSharingProps = {}) {
   const { owner, current, selection, setSelection, busy, actionError, confirmRevoke, setConfirmRevoke, duration, setDuration, setRevision, vaultKey, open, mutate, reviewTrigger } = useWalletSharingOwner({ cardDetails, active, getHistoryContext });
   const renderGroup = (title: string, entries: ConsentCenterEntry[], active: boolean) => (
-    <section className="space-y-3" aria-label={title}>
-      <h3 className="ui-text-section-title">{title} <span className="ml-1 text-sm font-normal text-muted-foreground">{current && !current.error ? entries.length : "—"}</span></h3>
-      <div className={styles.group}>
-        {!current || current.error ? <div className={styles.empty}><ShieldCheck aria-hidden="true" className="size-6 shrink-0 text-muted-foreground" /><p className="text-sm text-muted-foreground">{current?.error ? "Could not load shared access." : "Loading shared access…"}</p></div> : entries.length ? entries.map((entry) => {
+    <SettingsPresentationProvider density="compact">
+      <SettingsGroup
+        title={`${title} | ${current && !current.error ? entries.length : "—"}`}
+        separatorInset
+        className="[&>[data-settings-group-header]]:mt-0"
+      >
+        {!current ? (
+          <SettingsRow title={<span role="status">Loading shared access…</span>} />
+        ) : current.error ? (
+          <SettingsRow title="Could not load shared access." />
+        ) : entries.length ? entries.map((entry) => {
           const details = walletSharingKind(entry) === "details";
           const name = entry.counterpart_label || "Requester";
-          return <div key={entry.request_id || entry.id} className={styles.row}>
-            <PersonProfileButton userId={["person", "investor", "ria"].includes(entry.counterpart_type) ? entry.counterpart_id : undefined} label={name} className={styles.avatar}>{name.slice(0, 1).toUpperCase()}</PersonProfileButton>
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="break-words text-sm font-semibold">{name}</p>
-              <p className="text-sm">{details ? "Card details" : "Card summary"}</p>
-              {cardDetails ? <p className="text-xs text-muted-foreground">{expiryLabel(entry.expires_at).replace("Check access duration in Manage", "Access duration unavailable")}</p> : null}
-            </div>
-            {!cardDetails ? <Button variant="ghost" size="compact" className={`${presentationStyles.quietAction} shrink-0`} onClick={(event) => {
-              reviewTrigger.current = event.currentTarget;
-              open(entry, active);
-            }}>{active ? "Manage" : "Review"}<ArrowUpRight aria-hidden="true" className="size-4" /></Button> : null}
-          </div>;
-        }) : <div className={styles.empty}><p className="text-sm text-muted-foreground">Not shared with anyone yet.</p></div>}
-
-      </div>
-    </section>
+          const description = cardDetails ? (
+            <>
+              <span className="block">{details ? "Card details" : "Card summary"}</span>
+              <span className="block">{expiryLabel(entry.expires_at).replace("Check access duration in Manage", "Access duration unavailable")}</span>
+            </>
+          ) : details ? (
+            "Card details"
+          ) : (
+            "Card summary"
+          );
+          return (
+            <SettingsRow
+              key={entry.request_id || entry.id}
+              leadingInteractive
+              trailingInteractive={!cardDetails}
+              leading={
+                <PersonProfileButton
+                  userId={["person", "investor", "ria"].includes(entry.counterpart_type) ? entry.counterpart_id : undefined}
+                  label={name}
+                  className={styles.avatar}
+                >
+                  {name.slice(0, 1).toUpperCase()}
+                </PersonProfileButton>
+              }
+              title={name}
+              description={description}
+              trailing={
+                !cardDetails ? (
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    className={`${presentationStyles.quietAction} shrink-0`}
+                    onClick={(event) => {
+                      reviewTrigger.current = event.currentTarget;
+                      open(entry, active);
+                    }}
+                  >
+                    {active ? "Manage" : "Review"}
+                    <ArrowUpRight aria-hidden="true" className="size-4" />
+                  </Button>
+                ) : undefined
+              }
+            />
+          );
+        }) : (
+          <SettingsRow title="Not shared with anyone yet." />
+        )}
+      </SettingsGroup>
+    </SettingsPresentationProvider>
   );
 
-  return <div className={`${styles.content} ${presentationStyles.walletSurface} w-full space-y-6 pb-4`} data-testid="wallet-sharing-content">
+  return <div className={`${styles.content} ${styles.history} ${presentationStyles.walletSurface} w-full space-y-4 pb-4`} data-testid="wallet-sharing-content">
     {cardDetails ? <p className="text-xs text-muted-foreground">These recipients have Wallet-wide access, including this card.</p> : null}
-    {!current ? <p role="status" className="text-sm text-muted-foreground">Loading shared access…</p> : current.error ? <div role="alert" className="space-y-3 rounded-2xl border border-border p-5"><p className="text-sm">Couldn&apos;t load shared access.</p><Button variant="secondary" size="compact" className={presentationStyles.quietAction} onClick={() => setRevision(value => value + 1)}>Try again</Button></div> : renderGroup(cardDetails ? "Wallet access" : "Wallet-wide access", current.grants, true)}
+    {!current ? renderGroup(cardDetails ? "Wallet access" : "Wallet-wide access", [], true) : current.error ? <div role="alert" className="space-y-3 rounded-2xl border border-border p-5"><p className="text-sm">Couldn&apos;t load shared access.</p><Button variant="secondary" size="compact" className={presentationStyles.quietAction} onClick={() => setRevision(value => value + 1)}>Try again</Button></div> : renderGroup(cardDetails ? "Wallet access" : "Wallet-wide access", current.grants, true)}
     {!cardDetails && owner && getHistoryContext ? <>
       <WalletSharingHistory ownerId={owner} active={active} getContext={getHistoryContext} />
       {receivedHistory ? <WalletSharingHistory ownerId={owner} active={active} getContext={getHistoryContext} direction="received" /> : null}
