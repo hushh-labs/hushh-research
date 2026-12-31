@@ -19,6 +19,7 @@ import {
   isValidatedAuthSessionOwnerCurrent,
   matchesValidatedFirebaseIdentity,
 } from "@/lib/auth/session-owner";
+import { desktopAccount, oneWebOrigin } from "@/lib/desktop/account";
 import { Capacitor } from "@capacitor/core";
 import { preloadGoogleIdentityServices } from "@/lib/contacts/google-contacts-token";
 import { ApiService } from "@/lib/services/api-service";
@@ -32,7 +33,7 @@ import type { MailAccountIntent } from './connector-credential-seal';
 
 /** Prepare the browser SDK without starting OAuth or changing grant custody. */
 export function preloadHostedGoogleConnect(): void {
-  if (typeof window === "undefined" || Capacitor.isNativePlatform() || !isHostedWebOAuthOrigin(window.location.origin)) return;
+  if (typeof window === "undefined" || Capacitor.isNativePlatform() || desktopAccount() || !isHostedWebOAuthOrigin(oneWebOrigin())) return;
   void preloadGoogleIdentityServices().catch(() => {
     // The initiating connect action can retry SDK loading.
   });
@@ -274,7 +275,7 @@ export async function connectGoogleConnector(
   deps: GoogleConnectorConnectOptions = {},
 ): Promise<ConnectOutcome> {
   const platform = deps.platform ?? Capacitor.getPlatform();
-  const webOrigin = typeof window !== "undefined" ? window.location.origin : "";
+  const webOrigin = typeof window !== "undefined" ? oneWebOrigin() : "";
   const browserSupported =
     platform === "web" &&
     (HOSTED_WEB_GOOGLE_CONNECTORS as readonly string[]).includes(connector) &&

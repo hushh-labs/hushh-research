@@ -6,6 +6,7 @@ import {
 } from "@/lib/contacts/google-contacts-token";
 
 import { morphyToast } from "@hushh/morphy/ui/toast-utils";
+import { desktopAccount } from "@/lib/desktop/account";
 import { isHostedWebOAuthOrigin } from "./hosted-web-oauth-origins";
 
 export { HOSTED_WEB_OAUTH_ORIGINS, isHostedWebOAuthOrigin, UAT_MAIL_ORIGIN } from "./hosted-web-oauth-origins";
@@ -40,6 +41,14 @@ export async function requestHostedBrowserGoogleCode(
   current: () => boolean,
   connector = "gmail",
 ): Promise<string> {
+  const desktop = desktopAccount();
+  if (desktop) {
+    const code = await desktop.googleCode(clientId, scopes.join(" ")).catch(() => {
+      throw new Error("SIGN_IN_INCOMPLETE");
+    });
+    if (code && current()) return code;
+    throw new Error("SIGN_IN_CANCELLED");
+  }
   if (!getGoogleIdentityServices()?.accounts?.oauth2) await preloadGoogleIdentityServices();
   const oauth = getGoogleIdentityServices()?.accounts?.oauth2 as
     | { initCodeClient?: (options: CodeClientOptions) => { requestCode(): void } }
