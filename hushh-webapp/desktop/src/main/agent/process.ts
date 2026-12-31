@@ -18,6 +18,7 @@ export type FromAgent =
   | { id: number; value: unknown }
   | { id: number; error: string }
   | { engine: LocalEngineStatus }
+  | { server: number | null }
   | { [Name in keyof DesktopEvents]: { event: Name; message: DesktopEvents[Name] } }[keyof DesktopEvents];
 
 const [vaultFile, dataDir, engineDir] = process.argv.slice(2);
@@ -27,6 +28,7 @@ const engine = createLocalEngine({
   dataDir,
   engineDir,
   onStatus: (status) => post({ engine: status }),
+  onServer: (server) => post({ server }),
 });
 const vault = new LocalVault(vaultFile);
 const agent = new LocalAgent(vault, engine, (message) => post({ event: "agent:message", message }));
