@@ -853,14 +853,14 @@ for (const width of [390, 820, 1200]) {
         if (schedule) await expect(artwork.locator("[data-art-day]")).toHaveText("14");
         await expect(heroBanner.locator("img, image")).toHaveCount(0);
         // Measure in a single frame while the tab slides into place.
-        const gaps = await artwork.evaluate((svg, onRight) => {
+        const gaps = await artwork.evaluate(svg => {
           const banner = svg.closest("[data-calendar-hero-banner]")!;
           const frame = banner.getBoundingClientRect();
           const art = svg.getBoundingClientRect();
           const text = banner.querySelector("[data-calendar-summary]")!.getBoundingClientRect();
           return [art.left - frame.left, frame.right - art.right, art.top - frame.top, frame.bottom - art.bottom,
-            onRight ? art.left - text.right : text.left - art.right];
-        }, schedule);
+            text.left - art.right];
+        });
         expect(Math.min(...gaps), "Full drawing fits beside the summary").toBeGreaterThan(0);
         await heroBanner.screenshot({ animations: "disabled", path: testInfo.outputPath(`banner-${tab}-${width}-${dark}.png`) });
         if (tab !== "Schedule") continue;
