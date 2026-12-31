@@ -171,7 +171,7 @@ function InvitationsBanner({ accounts, scopeKnown, date, today, summaries, onSho
   const overlaps = ready ? entries.reduce((total, entry) => total + entry.overlaps, 0) : null;
   const day = date === today ? null : new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(date));
   const complete = scopeKnown && ready && !failed;
-  const badge = ready && !failed && overlaps ? "overlap" : complete && !needs ? "check" : "clock";
+  const badge = !complete ? "clock" : overlaps ? "overlap" : needs ? "clock" : "check";
   return <CalendarHeroBanner kind="invitations" badge={badge} trailing={trailing}>
     <CalendarBannerSummary busy={!ready}
       headline={needs ? <CalendarBannerCount onClick={onShow}>{needs} {needs === 1 ? "invitation" : "invitations"}</CalendarBannerCount>
@@ -231,7 +231,11 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   }), []);
   const visibleAccounts = (status.accounts || []).filter(account => scope === "all" || scope === account.account_id).slice(0, 3);
   const invitationAccounts = visibleAccounts.filter(account => account.connected);
-  const invitationScopeKnown = connectionLive && invitationAccounts.length > 0 && invitationAccounts.length === visibleAccounts.length;
+  // The board can show three accounts even when the provider reports more.
+  const allAccountsCovered = visibleAccounts.length === status.accounts?.length && status.account_list !== "unavailable"
+    && !status.over_limit && !status.unsupported_account_count;
+  const invitationScopeKnown = connectionLive && invitationAccounts.length > 0
+    && invitationAccounts.length === visibleAccounts.length && (scope !== "all" || allAccountsCovered);
   const invitationAccount = scope === "all" ? undefined : scope;
   const selectedInsightsAccount = visibleAccounts.find(account => account.connected);
   const insightsAccount = selectedInsightsAccount?.account_id ?? scope;
