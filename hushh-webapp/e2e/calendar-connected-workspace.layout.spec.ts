@@ -687,12 +687,15 @@ for (const width of [320, 375, 390, 1440]) {
   });
 }
 
-for (const [pending, headline] of [[0, "No pending invitations"], [1, "1 invitation"], [2, "2 invitations"]] as const) {
-  test(`Invitations banner shows ${headline} across accounts`, async ({ page }) => {
+// Only the first fixture event overlaps, so leave it pending only in the two-invitation case.
+for (const [pending, headline, badge] of [
+  [0, "No pending invitations", "check"], [1, "1 invitation", "clock"], [2, "2 invitations", "overlap"],
+] as const) {
+  test(`Invitations banner shows ${headline} across accounts`, async ({ page }, testInfo) => {
     const beforeOpen = () => page.route("**/api/one/calendar/invitations", route => {
       const { account_id, time_zone } = route.request().postDataJSON();
       const events = account_id ? [] : dayEvents("2026-10-14").slice(0, 2).map((event, index) => ({
-        ...event, response_status: index < pending ? "needsAction" : "accepted", can_respond: true, conflicts: [],
+        ...event, response_status: index >= 2 - pending ? "needsAction" : "accepted", can_respond: true, conflicts: [],
       }));
       return route.fulfill({ json: {
         events, pending_count: account_id ? 0 : pending, complete: true, unreadable_calendars: [], time_zone,
@@ -702,6 +705,9 @@ for (const [pending, headline] of [[0, "No pending invitations"], [1, "1 invitat
     await openFixture(page, 390, false, "standard", false, true, { beforeOpen });
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
     await expect(invitationsHeadline(page)).toHaveText(headline);
+    const banner = page.locator('[data-calendar-hero-banner="invitations"]');
+    await expect(banner.locator("[data-invitation-art]")).toHaveAttribute("data-invitation-art", badge);
+    await banner.screenshot({ animations: "disabled", path: testInfo.outputPath(`invitation-${badge}.png`) });
     if (!pending) await expect(page.getByRole("heading", { name: "Responded" })).toBeVisible();
   });
 }
