@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import subprocess
@@ -266,6 +267,7 @@ def _core_outputs(
             "hushh-webapp/components/b.tsx",
             ("true", "false"),
         ),
+        ("landed", "consent-protocol/api/a.py", "hushh-webapp/components/b.tsx", None),
         ("missing", "consent-protocol/api/a.py", "hushh-webapp/components/b.tsx", None),
     ],
 )
@@ -295,6 +297,8 @@ def test_merge_group_filters_cover_the_target_stack(
         git("add", path)
         git("commit", "-qm", path)
 
+    if target == "landed":
+        git("update-ref", f"refs/remotes/origin/{target}", "HEAD")
     group = {"base_ref": f"refs/heads/{target}", "base_sha": git("rev-parse", "HEAD^")}
     github = {
         "event_name": "merge_group",
@@ -302,9 +306,11 @@ def test_merge_group_filters_cover_the_target_stack(
         "sha": git("rev-parse", "HEAD"),
     }
     ctx = {"github": github, "steps": {}}
-    steps = _workflow()["jobs"]["preflight-checks"]["steps"]
+    jobs = _workflow()["jobs"]
+    steps = jobs["preflight-checks"]["steps"]
     step = next(s for s in steps if s.get("id") == "queue-base")
-    assert steps.index(step) < steps.index(_paths_filter_step())
+    fetch = next(s for s in steps if s.get("id") == "fetch-history")
+    assert steps.index(fetch) < steps.index(step) < steps.index(_paths_filter_step())
     assert evaluate(step["if"], ctx)
     output = tmp_path / "outputs"
     env.update({name: evaluate(value, ctx) for name, value in step["env"].items()})
@@ -322,7 +328,60 @@ def test_merge_group_filters_cover_the_target_stack(
     ctx["steps"]["queue-base"] = {"outputs": outputs}
     inputs = _paths_filter_step()["with"]
     base, head = (evaluate(inputs[name], ctx) for name in ("base", "ref"))
+    assert base == git("rev-parse", "HEAD^^")
     paths = git("diff", "--name-only", f"{base}...{head}").splitlines()
+    assert set(paths) == {lower, upper}
+
+    def binding(job, key):
+        return next(s["env"][key] for s in jobs[job]["steps"] if key in s.get("env", {}))
+
+    dco = next(s for s in steps if s.get("id") == "dco-check")
+    assert steps.index(step) < steps.index(dco)
+    assert evaluate(dco["env"]["GITHUB_BASE_SHA"], ctx) == base
+    assert evaluate(binding("preflight-checks", "WEB_CORE_BASE_SHA"), ctx) == base
+    assert evaluate(binding("preflight-checks", "CI_IMPACT_BASE_SHA"), ctx) == base
+    for job in ("preflight-checks", "preflight-gate"):
+        sha = evaluate(jobs[job]["outputs"]["queue_base"], ctx)
+        assert sha == base
+        ctx = {"github": github, "needs": {job: {"outputs": {"queue_base": sha}}}}
+        if job == "preflight-checks":
+            assert evaluate(binding("preflight-gate", "DEPENDENCY_BASE"), ctx) == base
+
+    for job in ("repo-governance", "web-full-suite-check", "web-targeted-check"):
+        assert evaluate(binding(job, "CAPABILITY_GRAPH_BASE_REF"), ctx) == base
+    for job in ("repo-governance", "web-full-suite-check"):
+        assert evaluate(binding(job, "CI_IMPACT_BASE_SHA"), ctx) == base
+    env.update(
+        GITHUB_ACTIONS="true",
+        GITHUB_EVENT_NAME="merge_group",
+        GITHUB_EVENT_PATH=str(tmp_path / "event.json"),
+        WEB_CORE_BASE_SHA=evaluate(binding("web-core-check", "WEB_CORE_BASE_SHA"), ctx),
+        WEB_TARGETED_BASE_SHA=evaluate(binding("web-targeted-check", "WEB_TARGETED_BASE_SHA"), ctx),
+        WEB_TARGETED_HEAD_SHA=evaluate(binding("web-targeted-check", "WEB_TARGETED_HEAD_SHA"), ctx),
+    )
+    assert env["WEB_TARGETED_BASE_SHA"] == env["WEB_CORE_BASE_SHA"] == base
+    assert env["WEB_TARGETED_HEAD_SHA"] == head
+    (tmp_path / "event.json").write_text(json.dumps(github["event"]))
+    ui_base = subprocess.check_output(  # noqa: S603
+        [sys.executable, ROOT / "scripts/ci/resolve-ui-contract-base.py"],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+    )
+    assert ui_base.strip() == base
+    targeted = subprocess.check_output(  # noqa: S603
+        [
+            "bash",
+            "-ec",
+            'source "$1"; web_ci_changed_files',
+            "_",
+            ROOT / "scripts/ci/web-common.sh",
+        ],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+    )
+    assert set(targeted.splitlines()) == {lower, upper}
     values = {
         name: str(any(owner.match_file(path) for path in paths)).lower()
         for name, owner in _filters().items()
