@@ -2,6 +2,7 @@
 
 import { useRedeemReferralAttribution } from "@/lib/referral/use-redeem-referral-attribution";
 
+import dynamic from "next/dynamic";
 import type { ReactNode } from "react";
 import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
@@ -14,6 +15,7 @@ import {
 } from "@/components/observability/location-funnel-observer";
 import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
 import { useAuth } from "@/hooks/use-auth";
+import { localPageOf } from "@/lib/desktop/local-pages";
 import { isDesktopRuntime } from "@/lib/desktop/runtime";
 import {
   isOneSetupSurfaceRoute,
@@ -23,6 +25,11 @@ import {
 } from "@/lib/navigation/routes";
 import { useSessionChromeSuppression } from "@/lib/auth/use-session-chrome-suppression";
 import { ScopeCommerceHostedReturn } from "@/components/consent/scope-commerce-hosted-return";
+
+// Only the desktop app loads these screens.
+const LocalEntry = dynamic(() =>
+  import("@/components/local-one/local-entry").then((module) => module.LocalEntry),
+);
 
 /**
  * OneAuthGate - conditionally applies the vault + phone + onboarding guards to
@@ -108,7 +115,7 @@ function SignedInGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-/** Without an account, all of One in the desktop app is at the root. */
+/** Without an account, the desktop app has no other pages than the ones in local-pages.ts. */
 function OpenLocalOne() {
   const router = useRouter();
   useEffect(() => router.replace(ROUTES.HOME), [router]);
@@ -147,6 +154,9 @@ export function OneAuthGate({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
+  const withoutAccount = isDesktopRuntime() && !loading && !user;
+  if (withoutAccount && localPageOf(pathname)) return <LocalEntry />;
+
   if (isPublicRoute(pathname ?? "")) {
     return (
       <>
@@ -156,7 +166,7 @@ export function OneAuthGate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (isDesktopRuntime() && !loading && !user) return <OpenLocalOne />;
+  if (withoutAccount) return <OpenLocalOne />;
 
   if (
     isAuthOnlyRoute(pathname ?? "") ||

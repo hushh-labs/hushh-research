@@ -18,6 +18,7 @@ vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({ user: mocks.user, loading: false }),
 }));
 
+vi.mock("@/components/local-one/local-entry", () => ({ LocalEntry: () => <div>local One</div> }));
 vi.mock("@/lib/desktop/runtime", () => ({ isDesktopRuntime: () => mocks.desktop }));
 
 vi.mock("@/components/vault/vault-lock-guard", () => ({
@@ -85,17 +86,22 @@ describe("OneAuthGate", () => {
   });
 
   it.each([
-    [false, "user_1", false],
-    [false, null, false],
-    [true, "user_1", false],
-    [true, null, true],
-  ])("in the desktop app (%s) as %s, opens the local One: %s", (desktop, uid, opensLocal) => {
-    mocks.pathname = "/one";
+    [false, "user_1", "/one", null],
+    [false, null, "/one", null],
+    [true, "user_1", "/one", null],
+    [true, null, "/one", "here"],
+    [true, null, "/one/connect/", "here"],
+    [true, null, "/one/feed", "here"],
+    [true, null, "/", "here"],
+    [true, null, "/one/location", "root"],
+  ])("in the desktop app (%s) as %s, %s opens the local One: %s", async (desktop, uid, pathname, opensLocal) => {
+    mocks.pathname = pathname;
     mocks.desktop = desktop;
     mocks.user = uid ? { uid } : null;
     render(<OneAuthGate><div>One</div></OneAuthGate>);
     expect(Boolean(screen.queryByTestId("vault-lock-guard"))).toBe(!opensLocal);
-    expect(mocks.replace.mock.calls).toEqual(opensLocal ? [["/"]] : []);
+    expect(mocks.replace.mock.calls).toEqual(opensLocal === "root" ? [["/"]] : []);
+    if (opensLocal === "here") expect(await screen.findByText("local One")).toBeTruthy();
   });
 
   it("renders public temporary location links without the login guards", () => {
