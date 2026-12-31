@@ -403,7 +403,7 @@ export function CalendarMeetingInspector({
       <div className={styles.body}>
         {canReply && local ? <CalendarMeetingReply key={key} organizerEmail={organizer?.email ?? null}
           current={answered === "accepted" || answered === "declined" || answered === "tentative" ? answered : null} disabled={disabled}
-          target={{ userId, accountId: event.account_id || account?.account_id || "default", accountEmail: email, event, date: local.date, zone, getIdToken, getVaultOwnerToken }}
+          target={{ userId, accountId: event.account_id || account?.account_id || "default", accountEmail: email, event, date: local.date, zone, getIdToken, getVaultOwnerToken, answered }}
           onAnswered={answer => onAnswered?.(answer)} onConnectMail={onConnectMail} /> : null}
 
         {!resolving && conferenceUrl && !ended ? (

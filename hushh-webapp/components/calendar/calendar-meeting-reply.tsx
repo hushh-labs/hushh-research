@@ -1,6 +1,6 @@
 "use client";
 
-import { canReplyToInvitation } from "@/lib/calendar/calendar-event-status";
+import { canReplyToInvitation, isFinalInvitationResponse } from "@/lib/calendar/calendar-event-status";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -25,7 +25,8 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
   target: MeetingTarget; organizerEmail: string | null; current: MeetingAnswer | null; disabled: boolean;
   onAnswered: (answer: MeetingAnswer) => void; onConnectMail?: () => Promise<void>;
 }) {
-  const [saved, setSaved] = useState(current);
+  /** The answer this screen saved itself. Only this one may have its note sent, or tried again, on its own. */
+  const [confirmed, setConfirmed] = useState<MeetingAnswer | null>(null);
   const [stale, setStale] = useState(false);
   const [draft, setDraft] = useState<{ answer: MeetingAnswer; body: string } | null>(null);
   const [step, setStep] = useState<"idle" | "saving" | "sending">("idle");
@@ -38,14 +39,29 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
   const busy = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => { if (!busy.current) setSaved(current); }, [current]);
+
+  // What Calendar says now. A late read never takes back the answer just saved, and a final one always wins.
+  const saved = isFinalInvitationResponse(current) ? current : confirmed ?? current;
+  const latest = useRef(saved);
+  latest.current = saved;
 
   const to = organizerEmail && organizerEmail.toLowerCase() !== target.accountEmail.toLowerCase() ? organizerEmail : null;
   const title = target.event.title ?? "";
-  const picked = draft?.answer ?? saved;
-  /** The answer is in Calendar already and only its note is left. */
-  const noteOnly = Boolean(draft && draft.answer === saved);
   const working = step !== "idle";
+  // The guest list can arrive after a pick and say the invitation was answered already. That pick is dropped.
+  const outdated = Boolean(draft && !working && (confirmed === draft.answer ? saved !== draft.answer : !canReplyToInvitation(saved, draft.answer)));
+  const shown = outdated ? null : draft;
+  const picked = shown?.answer ?? saved;
+  /** This screen saved the answer and only its note is left. */
+  const noteOnly = Boolean(shown && confirmed === shown.answer);
+  useEffect(() => {
+    if (!outdated || !saved) return;
+    attempt.current += 1;
+    setDraft(null);
+    setNote(null);
+    setNeedsMail(false);
+    setError(confirmed ? null : `Calendar already has your reply: ${labelOf(saved)}. Nothing was sent.`);
+  }, [outdated, saved, confirmed]);
 
   const pick = (next: MeetingAnswer) => {
     if (busy.current || disabled || stale || next === draft?.answer || !canReplyToInvitation(saved, next)) return;
@@ -72,7 +88,7 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
   };
 
   const send = async () => {
-    if (busy.current || disabled || stale || !draft) return;
+    if (busy.current || disabled || stale || !draft || outdated) return;
     const { answer } = draft;
     const body = draft.body.trim();
     busy.current = true;
@@ -82,9 +98,11 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
     try {
       if (!answered) {
         setStep("saving");
-        await answerMeeting(target, answer);
+        await answerMeeting({ ...target, answered: latest.current, check: () => {
+          if (!canReplyToInvitation(latest.current, answer)) throw new Error("You already answered this invitation.");
+        } }, answer);
         answered = true;
-        if (mounted.current) setSaved(answer);
+        if (mounted.current) setConfirmed(answer);
         onAnswered(answer);
       }
       // An emptied note means the answer goes on its own.
@@ -122,19 +140,19 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
       {ANSWERS.map(option => <button key={option.value} type="button" role="radio" aria-checked={picked === option.value}
         disabled={disabled || working || stale || !canReplyToInvitation(saved, option.value)} onClick={() => pick(option.value)}>{option.label}</button>)}
     </MeetingReplyRow>
-    {!draft && error ? <p className={styles.error} role="alert">{error}</p> : null}
-    {draft ? <div className={styles.note}>
+    {!shown && error ? <p className={styles.error} role="alert">{error}</p> : null}
+    {shown ? <div className={styles.note}>
       {to ? <p className={styles.to}>To: {to}</p> : null}
       {note === "sent" ? <p className={styles.sent} role="status">Sent</p>
         : note === "unconfirmed" ? <p className={styles.error} role="status">Not confirmed. Check Sent Mail.</p>
-          : to ? <textarea aria-label="Note to the organiser" rows={2} maxLength={1000} value={draft.body} disabled={working}
-            onChange={event => { setDraft({ ...draft, body: event.target.value }); setError(null); }} /> : null}
-      {noteOnly && !note && !working ? <p className={styles.sent} role="status">{labelOf(draft.answer)} is saved.{needsMail ? " Connect Gmail to send your note." : " Your note was not sent."}
+          : to ? <textarea aria-label="Note to the organiser" rows={2} maxLength={1000} value={shown.body} disabled={working}
+            onChange={event => { setDraft({ ...shown, body: event.target.value }); setError(null); }} /> : null}
+      {noteOnly && !note && !working ? <p className={styles.sent} role="status">{labelOf(shown.answer)} is saved.{needsMail ? " Connect Gmail to send your note." : " Your note was not sent."}
         {needsMail && onConnectMail ? <button type="button" className={styles.link} onClick={() => void onConnectMail()}>Connect</button> : null}</p> : null}
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
       {settled ? null : <div className={styles.actions}>
         <button type="button" className={styles.quiet} disabled={working} onClick={cancel}>Not now</button>
-        <button type="button" className={styles.send} disabled={disabled || working || (noteOnly && !draft.body.trim())} onClick={() => void send()}>
+        <button type="button" className={styles.send} disabled={disabled || working || (noteOnly && !shown.body.trim())} onClick={() => void send()}>
           {working ? "Sending" : "Send"}
         </button>
       </div>}
