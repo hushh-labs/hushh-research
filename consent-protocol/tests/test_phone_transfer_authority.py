@@ -143,6 +143,25 @@ def test_cold_fallback_preserves_primary_bindings_without_enabling_phone_or_sso(
         assert setting in settings.split("|")
 
 
+def test_dark_phone_fallback_refuses_live_bindings_and_removes_warm_minimum(cold_deployment):
+    module, command, identity = cold_deployment
+    with pytest.raises(ValueError, match="environment_identity"):
+        module.cold_command(command, **identity, posture="stage_dark")
+    dark = [
+        arg.replace("--min-instances=0", "--min-instances=1").replace(
+            "ENVIRONMENT=production", "ENVIRONMENT=production|HUSHH_TRAFFIC_POSTURE=stage_dark"
+        )
+        for arg in command
+    ]
+    result = module.cold_command(dark, **identity, posture="stage_dark")
+    assert "--min-instances=0" in result and "--min-instances=1" not in result
+    assert "--min-instances=1" in dark
+    settings = next(arg for arg in result if arg.startswith("--set-env-vars="))
+    assert "HUSHH_TRAFFIC_POSTURE=stage_dark" in settings.split("|")
+    with pytest.raises(ValueError, match="environment_identity"):
+        module.cold_command(dark, **identity)
+
+
 @pytest.mark.parametrize(
     "before,after",
     [

@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import re
 import time
 from typing import Any, Dict
@@ -24,6 +25,7 @@ from api.utils.consent_notifications import next_pending_notification
 from api.utils.fcm_messages import build_push_message
 from db import listener_connection as listener_transport
 from db.db_client import DatabaseExecutionError
+from hushh_mcp.services import omnichannel_notification_engine as notifications
 from hushh_mcp.services.actor_identity_service import ActorIdentityService
 from hushh_mcp.services.consent_delivery_claims import (
     claim_delivery,
@@ -539,7 +541,7 @@ def _user_state_notify_callback(connection, pid, channel, payload: str) -> None:
                         "answer_doorbell:"
                         + sha256(f"{user_id}|{data['event_id']}".encode()).hexdigest()
                     )
-                    if await claim_delivery(key):
+                    if await _claim_push_delivery(key):
                         await _send_fcm_for_user(user_id, data)
 
             task = asyncio.create_task(dispatch_state())
@@ -558,6 +560,19 @@ def _user_state_notify_callback(connection, pid, channel, payload: str) -> None:
         logger.warning("user_state.notify_invalid_json")
     except Exception as exc:  # noqa: BLE001 - listener callbacks must never raise
         logger.warning("user_state.notify_dispatch_failed error=%s", exc)
+
+
+def _push_suppressed() -> bool:
+    if notifications.background_push_disabled():
+        logger.info("consent.push_skipped reason=background_push_disabled")
+        return True
+    return False
+
+
+async def _claim_push_delivery(key: str) -> bool:
+    if _push_suppressed():
+        return False
+    return await claim_delivery(key) and not _push_suppressed()
 
 
 async def _handle_notify(payload_str: str):
@@ -596,7 +611,7 @@ async def _handle_notify(payload_str: str):
         )
         await _push_to_consent_queue(user_id, owner_payload)
         doorbell = await _information_requester_doorbell(data)
-        claimed = await claim_delivery(consent_event_delivery_key(data))
+        claimed = await _claim_push_delivery(consent_event_delivery_key(data))
         if doorbell is not None:
             requester_user_id, doorbell_payload = doorbell
             if claimed or await _has_local_consent_queue(requester_user_id):
@@ -610,7 +625,9 @@ async def _handle_notify(payload_str: str):
             # Shared with the backfill job, so the job never repeats sequence 1
             # for a request this handler is still delivering.
             request_id = str(data.get("request_id") or "").strip()
-            if request_id and not await claim_delivery(request_notification_key(request_id, 1)):
+            if request_id and not await _claim_push_delivery(
+                request_notification_key(request_id, 1)
+            ):
                 return
             await _send_fcm_for_user(user_id, owner_payload)
             await _record_notification_event(owner_payload, action_name="NOTIFICATION_SENT")
@@ -632,6 +649,8 @@ async def _record_notification_event(
     *,
     action_name: str,
 ) -> None:
+    if _push_suppressed():
+        return
     from hushh_mcp.services.consent_db import ConsentDBService
 
     try:
@@ -1066,12 +1085,7 @@ async def _send_fcm_for_user(user_id: str, data: Dict[str, Any]):
 def _send_fcm_for_user_sync(user_id: str, data: Dict[str, Any]):
     """Fetch tokens from user_push_tokens and send FCM data message."""
     try:
-        from hushh_mcp.services.omnichannel_notification_engine import (
-            background_push_disabled,
-            check_transactional_push_allowed_sync,
-        )
-
-        if background_push_disabled():
+        if _push_suppressed():
             return
         from db.db_client import get_db
 
@@ -1097,7 +1111,7 @@ def _send_fcm_for_user_sync(user_id: str, data: Dict[str, Any]):
         from firebase_admin import messaging
 
         title, body, message_data, show_alert = build_consent_push_content(user_id, data)
-        if not check_transactional_push_allowed_sync(
+        if not notifications.check_transactional_push_allowed_sync(
             user_id,
             notification_type=str(message_data.get("type") or "consent_request"),
             data=message_data,
@@ -1151,6 +1165,8 @@ async def _notification_job_loop():
     while True:
         try:
             await asyncio.sleep(NOTIFICATION_JOB_INTERVAL)
+            if notifications.background_push_disabled():
+                continue
             service = ConsentDBService()
             pending_requests = await service.get_pending_notification_candidates()
             if not pending_requests:
@@ -1215,7 +1231,7 @@ async def _notification_job_loop():
                 # Every worker runs this job. Each wakes the streams it holds;
                 # one worker per request and sequence sends the push and record.
                 await _push_to_consent_queue(owner_id, payload)
-                if not await claim_delivery(request_notification_key(request_id, sequence)):
+                if not await _claim_push_delivery(request_notification_key(request_id, sequence)):
                     continue
                 await _send_fcm_for_user(owner_id, payload)
                 await _record_notification_event(
@@ -1236,6 +1252,15 @@ async def _notification_job_loop():
             logger.warning("Consent notification job error: %s", exc)
 
 
+def _timeout_job_allowed() -> bool:
+    """Consent expiry runs unless Production is in a non-live posture."""
+    env = str(os.getenv("ENVIRONMENT") or "").strip().lower()
+    posture = os.getenv("HUSHH_TRAFFIC_POSTURE")
+    if env == "production":
+        return posture == "live"
+    return posture != "stage_dark"
+
+
 async def _timeout_job_loop():
     """Periodically emit TIMEOUT events for expired REQUESTED rows (NOTIFY → SSE)."""
     from hushh_mcp.services.consent_db import ConsentDBService
@@ -1243,6 +1268,8 @@ async def _timeout_job_loop():
     while True:
         try:
             await asyncio.sleep(TIMEOUT_JOB_INTERVAL)
+            if not _timeout_job_allowed():
+                continue
             count = await ConsentDBService().emit_timeout_events()
             if count:
                 logger.info("Timeout job: emitted %d TIMEOUT event(s)", count)
@@ -1291,9 +1318,12 @@ async def run_consent_listener():
     # by retaining this process's serving loop through the startup window.
     _serving_loop = asyncio.get_running_loop()
 
-    # Start timeout + reminder jobs in background.
-    timeout_task = asyncio.create_task(_timeout_job_loop())
-    notification_task = asyncio.create_task(_notification_job_loop())
+    # Expiry follows traffic posture; reminder pushes follow push eligibility.
+    jobs = []
+    if _timeout_job_allowed():
+        jobs.append(asyncio.create_task(_timeout_job_loop()))
+    if os.getenv("HUSHH_TRAFFIC_POSTURE") == "live" or not notifications.background_push_disabled():
+        jobs.append(asyncio.create_task(_notification_job_loop()))
     try:
         from db.connection import get_pool
 
@@ -1349,13 +1379,8 @@ async def run_consent_listener():
         logger.info("Consent listener cancelled")
     finally:
         _listener_active = False
-        timeout_task.cancel()
-        notification_task.cancel()
-        try:
-            await timeout_task
-        except asyncio.CancelledError:
-            pass
-        try:
-            await notification_task
-        except asyncio.CancelledError:
-            pass
+        for job in jobs:
+            job.cancel()
+        for job in jobs:
+            with contextlib.suppress(asyncio.CancelledError):
+                await job

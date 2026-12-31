@@ -80,7 +80,18 @@ async def claim_delivery(key: str) -> bool:
                RETURNING delivery_key""",
             normalized,
         )
-        return claimed is not None
+        if claimed is None:
+            return False
+        kind = normalized.partition(":")[0]
+        if kind in {
+            "consent_audit",
+            "consent_audit_payload",
+            "request_notification",
+            "answer_doorbell",
+            "request_timeout",
+        }:
+            logger.info("consent.delivery_claim_won kind=%s", kind)
+        return True
     except Exception as exc:  # noqa: BLE001 - delivery must survive a claim failure
         logger.warning("consent.delivery_claim_unavailable error=%s", type(exc).__name__)
         return True

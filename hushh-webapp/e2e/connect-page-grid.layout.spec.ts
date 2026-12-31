@@ -417,7 +417,7 @@ for (const dark of [false, true]) {
       await expect(explore).toBeHidden();
       const connectionGroup = page.getByTestId("connect-my-connections-group");
       await expect(connectionGroup.getByRole("heading", { name: "From contacts", exact: true })).toHaveCount(0);
-      const contactBadge = connectionGroup.getByRole("button", { name: "Via contacts" });
+      const contactBadge = connectionGroup.getByRole("button", { name: "From contacts" });
       await expect(contactBadge).toHaveCount(1);
       const contactIcon = await contactBadge.locator("svg").evaluate((icon) => {
         const box = icon.getBoundingClientRect();
@@ -441,7 +441,7 @@ for (const dark of [false, true]) {
       const connectionRows = connectionGroup.getByTestId("connect-person-row");
       const jordan = connectionRows.filter({ hasText: "Jordan Lee" });
       const avatar = jordan.locator('[data-avatar-size="compact"]');
-      const avatarContactBadge = avatar.getByRole("button", { name: "Via contacts" });
+      const avatarContactBadge = avatar.getByRole("button", { name: "From contacts" });
       const riaBadge = avatar.getByRole("button", { name: "Verified Advisor" });
       await expect(avatarContactBadge).toBeVisible();
       await expect(riaBadge).toBeVisible();
@@ -451,16 +451,17 @@ for (const dark of [false, true]) {
       expect(advisor.y + advisor.height / 2).toBeLessThan(face.y + face.height / 2);
       expect(contact.y + contact.height / 2).toBeGreaterThan(face.y + face.height / 2);
       expect(advisor.y + advisor.height).toBeLessThanOrEqual(contact.y);
-      await expect(connectionRows.filter({ hasText: "Alex Chen" }).getByRole("button", { name: "Via contacts" })).toHaveCount(0);
+      await expect(connectionRows.filter({ hasText: "Alex Chen" }).getByRole("button", { name: "From contacts" })).toHaveCount(0);
       if (width === WIDTHS[0]) {
         const glyph = contactBadge.locator("svg");
         if (testInfo.project.use.hasTouch) await glyph.tap();
         else await glyph.hover();
-        const contactDetails = page.locator('[data-slot="tooltip-content"]').filter({ hasText: "Via contacts" });
+        const contactDetails = page.locator('[data-slot="tooltip-content"]').filter({ hasText: "From contacts" });
         await expect(contactDetails).toBeVisible();
-        await expect(contactDetails).toContainText("Matched from your contacts.");
-        const descriptionLines = await contactDetails.locator(":scope > span").nth(1).evaluate(node => node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight));
-        expect(descriptionLines).toBeLessThanOrEqual(1.1);
+        await expect(contactDetails).toHaveText("From contacts");
+        await expect(contactDetails.locator(":scope > span")).toHaveCount(1);
+        const labelLines = await contactDetails.locator(":scope > span").first().evaluate(node => node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight));
+        expect(labelLines).toBeLessThanOrEqual(1.1);
         const bounds = (await contactDetails.boundingBox())!;
         expect(bounds.x).toBeGreaterThanOrEqual(0);
         expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);

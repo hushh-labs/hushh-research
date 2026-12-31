@@ -135,7 +135,9 @@ def _closing_paren(sql: str, start: int) -> int:
 
 
 def _split_top_level(body: str) -> list[str]:
-    parts, current, depth, quoted = [], [], 0, False
+    parts: list[str] = []
+    current: list[str] = []
+    depth, quoted = 0, False
     for char in body:
         if char == "'":
             quoted = not quoted
@@ -186,7 +188,10 @@ class Schema:
                     column.strip().strip('"').lower() for column in match.group(2).split(",")
                 ]
                 name = (match.group(1) or f"{table}_{'_'.join(columns)}_fkey").strip('"').lower()
-                self._add_foreign_key(table, name, columns, _REFERENCES.search(match.group(3)))
+                reference = _REFERENCES.search(match.group(3))
+                if reference is None:
+                    raise ValueError(f"Invalid foreign key on {table}")
+                self._add_foreign_key(table, name, columns, reference)
             return
         self.tables[table].columns.add(head)
         reference = _REFERENCES.search(element)
@@ -300,6 +305,10 @@ def erasure_delete_targets() -> set[str]:
         ERASURE_METHODS,
         (
             DRIVE_ERASURE,
+            (
+                "hushh_mcp/services/account_connection_sharing_erasure.py",
+                ("connection_sharing_erasure_queries", "erase_fragment_viewer"),
+            ),
             ("hushh_mcp/services/document_delivery/lifecycle.py", ("erase_participant_custody",)),
         ),
         _string_constants,
@@ -501,3 +510,72 @@ def test_advisory_mode_warns_instead_of_failing(monkeypatch):
     monkeypatch.setenv("ACCOUNT_ERASURE_COVERAGE_ENFORCE", "1")
     with pytest.raises(pytest.fail.Exception):
         report({"future_user_notes": ["owner_user_id"]})
+
+
+def test_integrated_identity_tables_have_a_lifecycle_path(schema, deleted):
+    """Check the live-derived inventory, including payment guards and delegated cleanup."""
+    contract = json.loads((DB_ROOT / "contracts/uat_integrated_schema.json").read_text())[
+        "required_tables"
+    ]
+    integrated = Schema()
+    for name, columns in contract.items():
+        keys = schema.tables[name].foreign_keys
+        integrated.tables[name] = Table(set(columns), keys)
+    assert_identity_lifecycle_paths(integrated, deleted)
+
+
+def assert_identity_lifecycle_paths(schema: Schema, deleted: set[str]) -> None:
+    services = BACKEND_ROOT / "hushh_mcp/services"
+    paths = [*services.glob("account_*erasure.py"), services / "scope_commerce/erasure.py"]
+    statements = "\n".join(
+        sql for path in paths for sql in _string_constants(ast.parse(path.read_text()))
+    )
+    handled = deleted | set(re.findall(r"\bDELETE\s+FROM\s+(\w+)", statements, re.I))
+    for table, assignments in re.findall(
+        r"\bUPDATE\s+(scope_commerce_\w+)\s+SET\s+(.+?)\s+WHERE\b", statements, re.I
+    ):
+        if table not in schema.tables:
+            continue
+        identities = schema.identity_columns(table)
+        if identities and all(
+            re.search(
+                rf"\b{col}\s*=\s*(?:NULL|CASE\s+WHEN\s+{col}\s*=\s*\$\d+\s+THEN\s+NULL)",
+                assignments,
+                re.I,
+            )
+            for col in identities
+        ):
+            handled.add(table)
+    assert re.search(
+        r"UPDATE shared_cipher_objects\s+SET state = 'deleting'.*?WHERE owner_user_id = :user",
+        statements,
+        re.S,
+    )
+    handled.add("shared_cipher_objects")
+    for guarded in ("pkm_answer_payment_orders", "pod_migration_jobs"):
+        assert f"FROM {guarded}" in statements
+        handled.add(guarded)
+
+    # These event and escrow rows take their identity from the parent.
+    for child, parent in (
+        ("direct_message_push_outbox", "messages"),
+        ("document_delivery_background_requests", "drive_share_requests"),
+        ("document_delivery_background_activity", "document_delivery_background_requests"),
+        ("hussh_coin_escrows", "pkm_answer_requests"),
+    ):
+        if child not in schema.tables:
+            continue
+        assert parent in handled
+        assert any(
+            fk.parent == parent and fk.on_delete == "CASCADE"
+            for fk in schema.tables[child].foreign_keys.values()
+        )
+        handled.add(child)
+
+    # An account reference cleared by its FK no longer carries the erased identity.
+    for table in schema.tables.values():
+        for fk in table.foreign_keys.values():
+            if fk.parent == "actor_profiles" and fk.on_delete == "SET NULL":
+                table.columns.difference_update(fk.columns)
+
+    assert not uncovered_identity_tables(schema, handled, set(_declared_tables()))

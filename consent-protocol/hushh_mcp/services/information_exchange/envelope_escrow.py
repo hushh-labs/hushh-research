@@ -17,12 +17,15 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from hushh_mcp.services.connection_graph_service import lock_connection_graph_users_async
+
 from .contracts import (
     EnvelopeAllowRequest,
     ExchangeError,
     canonical_digest,
     is_information_exchange_enabled,
 )
+from .secret_share_connections import require_active_connection
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +145,9 @@ class EnvelopeEscrowService:
         sealed_artifacts = [art.model_dump(mode="json") for art in payload.artifacts]
 
         async def _op(c: Any) -> dict[str, Any]:
+            await lock_connection_graph_users_async(
+                c, user_ids=(owner_user_id, payload.recipient_user_id)
+            )
             await c.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
                 f"ie-request:{owner_user_id}:{payload.request_id}",
@@ -173,6 +179,12 @@ class EnvelopeEscrowService:
                     row["status"] = "expired"
                 return _serialize_envelope_row(row, include_sealed_payload=False)
 
+            await require_active_connection(
+                c,
+                owner_user_id,
+                payload.recipient_user_id,
+                error_code="envelope_connection_required",
+            )
             inserted = await c.fetchrow(
                 """INSERT INTO information_exchange_envelopes (
                     envelope_id, request_id, owner_user_id, recipient_user_id,

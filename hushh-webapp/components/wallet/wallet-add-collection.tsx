@@ -118,8 +118,8 @@ export function WalletAddCollection({ cards, selectedCardId, onSelect, onAdd, on
       const visibleEdges = Math.min(2, cards.length - 1);
       // Reserve two real edge strips and a little air above the shared dock.
       // Only short windows use the smaller card measure; ordinary laptops and
-      // phones keep their full available width, with a readable 260px floor.
-      const fitWidth = Math.min(420, hostWidth, Math.max(260, (room - detailsHeight - visibleEdges * 12 - 8) * 85.6 / 53.98));
+      // phones fill their host column width, with a readable 260px floor.
+      const fitWidth = Math.min(hostWidth, Math.max(260, (room - detailsHeight - visibleEdges * 12 - 8) * 85.6 / 53.98));
       const cardHeight = fitWidth * 53.98 / 85.6;
       edgeStep = Math.max(12, Math.min(28, (room - cardHeight - detailsHeight - 8) / Math.max(1, visibleEdges)));
       foldedGap = detailsHeight + Math.max(0, Math.min(36, room - cardHeight - detailsHeight - visibleEdges * edgeStep - 8));
@@ -259,7 +259,7 @@ export function WalletAddCollection({ cards, selectedCardId, onSelect, onAdd, on
   };
 
   return (
-    <section ref={collectionRef} style={scrollReveal ? { maxWidth: "var(--wallet-deck-max-width, 420px)" } : undefined} className={`motion-step-enter mx-auto w-full max-w-[420px] space-y-5 ${scrollReveal ? "py-0" : "py-4"}`} data-testid={preview ? "wallet-preview-collection" : "wallet-add-collection"} aria-label={preview && !renderCard ? "Example cards" : "Your cards"}>
+    <section ref={collectionRef} style={scrollReveal ? { maxWidth: "var(--wallet-deck-max-width, 100%)" } : undefined} className={`motion-step-enter mx-auto w-full ${scrollReveal ? "py-0" : "max-w-[420px] py-4"} space-y-5`} data-testid={preview ? "wallet-preview-collection" : "wallet-add-collection"} aria-label={preview && !renderCard ? "Example cards" : "Your cards"}>
       {!preview && !scrollReveal ? <div className="space-y-1">
         <h2 className={TYPOGRAPHY_CLASSNAMES.mediumRowLabel}>Your cards</h2>
         <p className={TYPOGRAPHY_CLASSNAMES.helperText}>

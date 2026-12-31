@@ -293,7 +293,7 @@ export function WalletSharingHistory({ ownerId, active, getContext, direction = 
   useLayoutEffect(() => { nativeSnapshotRef.current = { actions: nativeActions, projection: nativeProjection }; });
   useLayoutEffect(() => { onNativeProjection?.(nativeSnapshotRef.current.projection); }, [onNativeProjection, nativeSignature]);
   if (nativePresentation && direction === "received") return null;
-  return <SettingsPresentationProvider density="compact"><section aria-label={direction === "outgoing" ? "Card sharing history" : "Received card history"} className={`space-y-3.5 ${styles.history}`}>
+  return <SettingsPresentationProvider density="compact"><section aria-label={direction === "outgoing" ? "Card sharing history" : "Received card history"} className={`space-y-4 ${styles.history}`}>
     {direction === "outgoing" && active && profile?.context.isCurrent() && profile.context.userId === ownerId ? <WalletSavedCardSharing card={{ cardId: profile.cardId }} getContext={getContext} disabled={Boolean(busy)} showHistory={false} /> : null}
     {presentation === "cards" && direction === "received" ? <>
       <h2 className="sr-only">Cards shared with you</h2>
@@ -317,7 +317,7 @@ export function WalletSharingHistory({ ownerId, active, getContext, direction = 
         }}><SharedCardPreview item={item} /><span className={styles.receivedCaption}><span><strong>From {item.senderName}</strong><small>{item.displayLabel}</small></span><span className={styles.accessStatus} data-ended="true">{accessLabel(item, current.page.serverNow)}</span></span></button>)}
       </div></details> : null}
     </> : <>
-    <SettingsGroup title={direction === "outgoing" ? `Shared cards${current?.page.recipientCount != null ? ` | ${current.page.recipientCount}` : ""}` : "Cards shared with you"}>
+    <SettingsGroup title={direction === "outgoing" ? `Shared cards${current?.page.recipientCount != null ? ` | ${current.page.recipientCount}` : ""}` : "Cards shared with you"} className="[&>[data-settings-group-header]]:mt-0">
       {current?.page.items.map(item => <SettingsRow key={`${item.cardType}:${item.id}`} asChild icon={ProfilePaneAccountIcon} iconTone="transparent"
         title={direction === "outgoing" ? item.recipientName : item.senderName}
         description={<time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString([], { dateStyle: "medium" })}</time>}
