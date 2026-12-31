@@ -18,7 +18,6 @@ from hushh_mcp.one_adk import memory_page_tools as mpt
 from hushh_mcp.services import pod_feed_for_you as feed
 from hushh_mcp.services import pod_memory_compaction as compaction
 from hushh_mcp.services import pod_memory_document as store
-from hushh_mcp.services.pkm_agent_lab_service import PKMAgentLabService
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 
 SYNTHETIC_DOC = """<!-- PAGE: memory | updated: 2026-12-30 -->
@@ -275,41 +274,6 @@ async def test_forget_strips_feed_scrubs_revisions_and_blocks_restore(tmp_path):
     assert "Racing Sim 2" not in restored
     assert "Prefers walnut wood furniture" in restored
     store.clear_deletion_fence_cache()
-
-
-@pytest.mark.asyncio
-async def test_split_recommended_short_circuits_before_downstream_llm_calls(monkeypatch):
-    service = PKMAgentLabService()
-    segments = [
-        {"source_text": f"Synthetic fact number {i} for split test.", "confidence": 0.9}
-        for i in range(1, 11)
-    ]
-    monkeypatch.setattr(
-        service,
-        "_run_agent_contract",
-        AsyncMock(
-            return_value={
-                "segments": segments,
-                "contract_version": 1,
-                "has_more_candidates": True,
-                "source_agent": "memory_segmentation_agent",
-            }
-        ),
-    )
-    downstream = AsyncMock()
-    monkeypatch.setattr(service, "_generate_single_structure_preview", downstream)
-
-    result = await service.generate_structure_preview(
-        user_id="synthetic-split-owner",
-        message=" ".join(item["source_text"] for item in segments),
-        current_domains=[],
-    )
-    assert result["preview_summary"]["split_recommended"] is True
-    assert result["preview_summary"]["total_segments_detected"] == 10
-    assert result["preview_cards"] == []
-    assert result["used_fallback"] is False
-    assert result["error"] is None
-    downstream.assert_not_awaited()
 
 
 def test_private_notes_and_last_page_footer_spoof_cannot_leak_in_chat_or_voice():

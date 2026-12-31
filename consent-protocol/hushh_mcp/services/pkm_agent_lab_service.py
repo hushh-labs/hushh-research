@@ -5635,7 +5635,6 @@ class PKMAgentLabService:
         memory_profile: str = "general",
         continuation_scope: str | None = None,
         allow_identifier_processing: bool = False,
-        allow_split_short_circuit: bool = True,
     ) -> dict[str, Any]:
         # Refuse before segmentation or any model invocation. Credentials never qualify.
         candidates = (simulated_state or {}).get("memories", [])
@@ -5700,7 +5699,6 @@ class PKMAgentLabService:
             [
                 continuation_scope,
                 allow_identifier_processing,
-                allow_split_short_circuit,
                 _PREVIEW_TOTAL_BUDGET_SECONDS,
                 _AGENT_CONTRACT_TIMEOUT_SECONDS,
                 _AGENT_CONTRACT_MAX_ATTEMPTS,
@@ -5827,96 +5825,83 @@ class PKMAgentLabService:
             preview_cards: list[dict[str, Any]] = []
             preview_latencies_ms: list[float] = []
 
-            if (
-                split_recommended
-                and total_segments_detected > _MAX_PREVIEW_CARDS
-                and not segmentation_used_fallback
-                and allow_split_short_circuit
-                and memory_profile != "wiki_claim_projection_v1"
-            ):
-                # Short-circuit only when detected segments exceed _MAX_PREVIEW_CARDS
-                # so unsplittable <=8-segment blocks (which the client accepts on
-                # cannot_split) always keep their preview cards.
-                preview_entries: list[dict[str, Any] | None] = []
-            else:
-
-                async def _build_preview_entry(
-                    index: int, segment: dict[str, Any]
-                ) -> dict[str, Any] | None:
-                    source_text = segment["source_text"]
-                    context_quotes = list(segment.get("context_quotes") or [])
-                    if not source_text:
-                        return None
-                    source_key = hashlib.sha256(source_text.encode()).hexdigest()
-                    multiple = total_segments_detected > 1
-                    segment_trace: list[dict[str, Any]] = []
-                    segment_continuation = continuation
-                    if multiple:
-                        # Never share mutable agent-ID records across concurrent
-                        # candidates. Exact prompt fingerprints still gate reuse.
-                        segment_continuation = PreviewContinuation(
-                            run=run_preparation_contract,
-                            resolve_model=resolve_model,
-                            records=(prefix or {}).get("__segments", {}).get(source_key),
-                        )
-                        segmentation_record = continuation.records.get("agent_memory_segmentation")
-                        if segmentation_record is not None:
-                            segment_continuation.records["agent_memory_segmentation"] = deepcopy(
-                                segmentation_record
-                            )
-                    preview_started_at = time.perf_counter()
-                    preview = await self._generate_single_structure_preview(
-                        user_id=user_id,
-                        message=source_text,
-                        context_quotes=context_quotes,
-                        current_domains=normalized_domains,
-                        current_manifests=current_manifests,
-                        simulated_state=simulated_state,
-                        model_override=model_override,
-                        strict_small_model=strict_small_model,
-                        domain_registry_override=domain_registry_override,
-                        deadline=preview_deadline,
-                        execution_trace=segment_trace if multiple else execution_trace,
-                        contract_runner=segment_continuation.run,
-                        memory_profile=memory_profile,
-                        allow_identifier_processing=allow_identifier_processing,
+            async def _build_preview_entry(
+                index: int, segment: dict[str, Any]
+            ) -> dict[str, Any] | None:
+                source_text = segment["source_text"]
+                context_quotes = list(segment.get("context_quotes") or [])
+                if not source_text:
+                    return None
+                source_key = hashlib.sha256(source_text.encode()).hexdigest()
+                multiple = total_segments_detected > 1
+                segment_trace: list[dict[str, Any]] = []
+                segment_continuation = continuation
+                if multiple:
+                    # Never share mutable agent-ID records across concurrent
+                    # candidates. Exact prompt fingerprints still gate reuse.
+                    segment_continuation = PreviewContinuation(
+                        run=run_preparation_contract,
+                        resolve_model=resolve_model,
+                        records=(prefix or {}).get("__segments", {}).get(source_key),
                     )
-                    if multiple:
-                        execution_trace.extend(
-                            {**row, "candidate_index": index} for row in segment_trace
+                    segmentation_record = continuation.records.get("agent_memory_segmentation")
+                    if segmentation_record is not None:
+                        segment_continuation.records["agent_memory_segmentation"] = deepcopy(
+                            segmentation_record
                         )
-                    preview_latency_ms = round((time.perf_counter() - preview_started_at) * 1000, 2)
-                    card_id = f"card_{index:02d}"
-                    card = self._build_preview_card(
-                        card_id=card_id,
-                        source_text=source_text,
-                        preview=preview,
-                        simulated_state=simulated_state,
-                    )
-                    card["context_quotes"] = context_quotes
-                    return {
-                        "preview": preview,
-                        "latency_ms": preview_latency_ms,
-                        "card": card,
-                        "source_key": source_key,
-                        "checkpoint": segment_continuation.checkpoint(
-                            message=message,
-                            segment_source=source_text,
-                            response={**preview, "preview_cards": [card]},
-                            trace=segment_trace,
-                        )
-                        if multiple and continuation_scope and not segmentation_used_fallback
-                        else None,
-                    }
-
-                preview_entries = await asyncio.gather(
-                    *[
-                        _build_preview_entry(index, segment)
-                        for index, segment in enumerate(
-                            segmented_messages[:_MAX_PREVIEW_CARDS], start=1
-                        )
-                    ]
+                preview_started_at = time.perf_counter()
+                preview = await self._generate_single_structure_preview(
+                    user_id=user_id,
+                    message=source_text,
+                    context_quotes=context_quotes,
+                    current_domains=normalized_domains,
+                    current_manifests=current_manifests,
+                    simulated_state=simulated_state,
+                    model_override=model_override,
+                    strict_small_model=strict_small_model,
+                    domain_registry_override=domain_registry_override,
+                    deadline=preview_deadline,
+                    execution_trace=segment_trace if multiple else execution_trace,
+                    contract_runner=segment_continuation.run,
+                    memory_profile=memory_profile,
+                    allow_identifier_processing=allow_identifier_processing,
                 )
+                if multiple:
+                    execution_trace.extend(
+                        {**row, "candidate_index": index} for row in segment_trace
+                    )
+                preview_latency_ms = round((time.perf_counter() - preview_started_at) * 1000, 2)
+                card_id = f"card_{index:02d}"
+                card = self._build_preview_card(
+                    card_id=card_id,
+                    source_text=source_text,
+                    preview=preview,
+                    simulated_state=simulated_state,
+                )
+                card["context_quotes"] = context_quotes
+                return {
+                    "preview": preview,
+                    "latency_ms": preview_latency_ms,
+                    "card": card,
+                    "source_key": source_key,
+                    "checkpoint": segment_continuation.checkpoint(
+                        message=message,
+                        segment_source=source_text,
+                        response={**preview, "preview_cards": [card]},
+                        trace=segment_trace,
+                    )
+                    if multiple and continuation_scope and not segmentation_used_fallback
+                    else None,
+                }
+
+            preview_entries = await asyncio.gather(
+                *[
+                    _build_preview_entry(index, segment)
+                    for index, segment in enumerate(
+                        segmented_messages[:_MAX_PREVIEW_CARDS], start=1
+                    )
+                ]
+            )
 
             for entry in preview_entries:
                 if entry is None:
