@@ -7300,11 +7300,11 @@ describe("OneLocationAgentPage", () => {
     expect(screen.queryByRole("textbox", { name: "Hours" })).toBeNull();
     expect(screen.queryByRole("spinbutton", { name: "Minutes" })).toBeNull();
     const navigateBack = vi.fn();
-    fireEvent.click(screen.getByRole("button", { name: "Reason" }));
-    expect(screen.getByRole("radiogroup", { name: "Reason" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("combobox", { name: "Reason" }));
+    expect(screen.getByRole("listbox", { name: "Reason" })).toBeTruthy();
     act(() => { navigateTopShellBack({ pathname: ROUTES.ONE_LOCATION, searchParams: new URLSearchParams("action=ask"), navigate: navigateBack }); });
-    expect(screen.queryByRole("radiogroup", { name: "Reason" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Reason" })).toHaveFocus();
+    expect(screen.queryByRole("listbox", { name: "Reason" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Reason" })).toHaveFocus();
     expect(screen.getByRole("heading", { name: "How long should they share?" })).toBeTruthy();
     expect(navigateBack).not.toHaveBeenCalled();
     act(() => { navigateTopShellBack({ pathname: ROUTES.ONE_LOCATION, searchParams: new URLSearchParams("action=ask"), navigate: navigateBack }); });
