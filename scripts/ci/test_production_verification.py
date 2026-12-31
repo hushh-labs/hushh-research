@@ -455,7 +455,6 @@ class ProductionVerificationTests(unittest.TestCase):
                         r.prepare(plan)
                 originals = r.prepare(plan)
                 self.assertEqual(plan["templates"], stages)
-                saved_services = copy.deepcopy(services)
                 fail = plan["notices"][r.WEB_SERVICE]
                 with self.assertRaises(TimeoutError):
                     r.reset_templates(plan, originals)
@@ -466,15 +465,37 @@ class ProductionVerificationTests(unittest.TestCase):
                         revisions[stages[name]]["spec"],
                     )
                 recovered = revisions[f"{r.API}-baseline-7"]
-                with mock.patch.dict(
-                    recovered["metadata"]["labels"], {"deploy-sha": SHA}
-                ):
+                for sha in (SHA, "e" * 40):
+                    with mock.patch.dict(
+                        recovered["metadata"]["labels"], {"deploy-sha": sha}
+                    ):
+                        with self.assertRaisesRegex(SystemExit, "baseline source"):
+                            r.prepare(dict(plan))
+                with mock.patch.dict(recovered["spec"], timeoutSeconds=31):
                     with self.assertRaisesRegex(SystemExit, "baseline source"):
                         r.prepare(dict(plan))
-                services.update(saved_services)
+
+                moved = f"{r.API}-next-stage"
+                next_stage = copy.deepcopy(revisions[stages[r.API]])
+                next_stage["metadata"]["name"] = moved
+                next_stage["metadata"]["labels"]["deploy-sha"] = "f" * 40
+                revisions[moved] = next_stage
+                tag = next(
+                    row
+                    for row in services[r.API]["status"]["traffic"]
+                    if row.get("tag") == "stage"
+                )
+                with mock.patch.dict(tag, revisionName=moved):
+                    with self.assertRaisesRegex(SystemExit, "baseline source"):
+                        r.prepare(dict(plan, stage=moved, sha="f" * 40))
+
                 fail = None
                 plan["run"] = "8"
-                r.reset_templates(plan, r.prepare(plan))
+                originals = r.prepare(plan)
+                self.assertEqual(
+                    plan["templates"], {name: f"{name}-baseline-7" for name in stages}
+                )
+                r.reset_templates(plan, originals)
                 r.abortable(plan)
                 for name in stages:
                     template = services[name]["spec"]["template"]

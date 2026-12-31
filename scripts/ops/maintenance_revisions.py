@@ -252,18 +252,25 @@ def prepare(plan):
         else:
             newest = application(name, latest)
             labels = template_labels(name, newest, plan)
+        accepted = pinned_spec(newest)
+        if latest not in (active, tags.get("stage")):
             run = newest["metadata"]["labels"].get("maintenance-base", "")
             require(
                 re.fullmatch("[0-9]+", run)
                 and latest == f"{name}-baseline-{run}"
-                and labels == prior_labels
-                and pinned_spec(newest) == pinned_spec(prior),
+                and (
+                    (labels == prior_labels and accepted == pinned_spec(prior))
+                    or (
+                        stage is not None
+                        and labels == template_labels(name, stage, plan)
+                        and accepted == pinned_spec(stage)
+                    )
+                ),
                 "unrecognized baseline source",
             )
         original["metadata"]["labels"] = labels.copy()
         require(len(original["spec"]["containers"]) == 1, "multiple app containers")
         (container,) = original["spec"]["containers"]
-        accepted = pinned_spec(newest)
         source = newest["spec"]["containers"][0]
         require(
             container["image"]
