@@ -6,6 +6,9 @@ tests/test_choice_answer.py
 tests/test_runtime_readiness.py
 tests/test_server_startup_guards.py
 
+# A desktop sign-in code works once, for one computer, and only while its account is current.
+tests/test_desktop_sign_in.py
+
 # PLG exports are signed, production-only and limited to enrolled task metadata.
 tests/services/test_calendar_undo.py
 tests/services/test_calendar_guest_notice.py
