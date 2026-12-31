@@ -5,6 +5,7 @@ import { Lock, RefreshCw, Store } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import Link from "next/link";
+import { shoppingComparisonEnabled } from "@/lib/shopping-availability";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { DEFAULT_REQUEST_DURATION_HOURS, REQUEST_DURATION_OPTIONS } from "@/lib/agent/action-directive-summary";
 import { OneKycClientZkService } from "@/lib/services/one-kyc-client-zk-service";
@@ -1014,6 +1015,12 @@ function OneMarketplacePageImpl() {
         Consent-first · private sections always require approval. Publishing creates only a safe
         public summary; buyer delivery still needs your approval. Prices are suggestions only.
       </div>
+
+      {shoppingComparisonEnabled() && (
+        <Link href="/one/shopping" className="mb-5 inline-block text-sm underline">
+          Open shopping
+        </Link>
+      )}
 
       {/* Personal Information Agent — the marketplace chatbot. Ask what you've
           published and what it's worth; read-only and consent-scoped. */}

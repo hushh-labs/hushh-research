@@ -2992,8 +2992,13 @@ def _one_roster_tools(
             terminal_stop,
             terminal_write,
         )
+        from hushh_mcp.services.shopping.availability import owner_shopping_available
 
         tools.extend([ChatManagementToolset(), ChatInspectionToolset(), TasksAndFeedToolset()])
+        if allow_planning_review and owner_shopping_available():
+            from hushh_mcp.one_adk.shopping_tool import ShoppingCatalogTool
+
+            tools.append(ShoppingCatalogTool())
         if browser_task_hand_available():
             from hushh_mcp.one_adk.browser_task_wait import wait_for_browser_task
 

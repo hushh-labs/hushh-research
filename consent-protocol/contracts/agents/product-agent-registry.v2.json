@@ -6214,9 +6214,15 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "6ce2df2bfe21f4abf5a73d504bec37ad6a5a3bec78ddff61e4c8c5f73aa54c30",
+      "system_instruction_sha256": "a3c10cf7702b7413cc8336a25d9744681c28ea2b6a6a2721f60971af74d1de63",
       "telemetry_namespace": "agent.one",
       "tools": [
+        {
+          "description": "Read available public product variants inside an authenticated owner Pod chat.",
+          "name": "search_product_offers",
+          "py_func": "hushh_mcp.one_adk.shopping_tool.search_product_offers",
+          "required_scope": "vault.owner"
+        },
         {
           "description": "Delegate one explicit owner-authorized browser task to the qualified native private-pod specialist; return task metadata only, with private model/screen and website reviews handled in the owner UI.",
           "name": "start_browser_task",

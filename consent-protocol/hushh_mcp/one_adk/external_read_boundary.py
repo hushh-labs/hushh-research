@@ -209,6 +209,7 @@ READ_TOOLS = {
     # Browser findings are website text. Nothing after this read in the same
     # model turn may act on it; the tool also raises the barrier itself.
     "wait_for_browser_task": None,
+    "search_product_offers": None,
 }
 # Text other people wrote inside One. It sets the same barrier as a connector read and is
 # redacted from saved chat the same way (external_read_projection.py). It is not in

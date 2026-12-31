@@ -962,6 +962,23 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     },
   },
   {
+    id: "one-shopping",
+    resolve: (pathname, searchParams) => {
+      if (pathname !== ROUTES.ONE_SHOPPING) return undefined;
+      const fromChat = searchParams?.get("from") === ROUTES.AGENT;
+      const backHref = fromChat ? ROUTES.AGENT : ROUTES.ONE_MARKETPLACE;
+      return {
+        backHref,
+        width: "agent",
+        align: "center",
+        items: [
+          { label: fromChat ? "Agent One" : "Marketplace", href: backHref },
+          { label: "Shopping" },
+        ],
+      };
+    },
+  },
+  {
     id: "one-marketplace",
     resolve: (pathname, searchParams) => {
       if (pathname !== ROUTES.ONE_MARKETPLACE) return undefined;

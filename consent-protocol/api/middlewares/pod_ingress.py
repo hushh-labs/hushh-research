@@ -167,6 +167,8 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/read-only/calendar/schedule/availability",
         "/api/one/pod/read-only/gmail/followups/account",
         "/api/one/pod/read-only/gmail/followups/inbox",
+        "/api/one/pod/shopping/search",
+        "/api/one/pod/shopping/catalogs",
         "/api/one/pod/calendar/booking/owner-grant",
         "/api/one/pod/calendar/booking/owner-review",
         "/api/one/pod/calendar/schedule/today",

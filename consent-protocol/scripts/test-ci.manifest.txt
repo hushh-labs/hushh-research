@@ -2073,6 +2073,12 @@ tests/test_information_subscriptions.py
 tests/test_information_subscriptions_postgres.py
 tests/test_mixed_writer_erasure_postgres.py
 
+# Private Pod shopping uses bounded merchant reads, the agent tool and the owner consent ledger.
+tests/test_shopping_search.py
+tests/test_pod_shopping_admission.py
+tests/test_shopping_api.py
+tests/test_shopping_chat_tool.py
+
 # Added or changed since the 26.12.13 cut and missing here, so CI never ran them.
 tests/services/test_chat_agent_telemetry.py
 tests/services/vault_delegation/test_actor.py

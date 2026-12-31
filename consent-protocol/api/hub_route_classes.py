@@ -275,6 +275,9 @@ POST /api/pkm/get-context
 POST /api/pkm/memory/proposals
 POST /api/pkm/memory/rewrite
 [AUTHORITY]
+GET /api/one/shopping/subscriptions
+GET /api/one/shopping/subscriptions/{subscription_id}/flows
+POST /api/one/shopping/subscriptions/{subscription_id}/stop
 GET /api/one/answer-requests/runtime
 POST /api/one/answer-requests/{request_id}/pod-composition-receipt
 GET /api/one/finance/shares/active-recipients

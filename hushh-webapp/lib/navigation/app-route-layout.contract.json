@@ -2489,6 +2489,72 @@
     }
   },
   {
+    "route": "/one/shopping",
+    "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
+    "shellVerification": {
+      "file": "components/profile/pkm-settings-shell.tsx",
+      "includes": [
+        "AppPageShell",
+        "AppPageHeaderRegion",
+        "AppPageContentRegion",
+        "PageHeader",
+        "SurfaceStack"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.shopping",
+      "purpose": "Compare verified retailer prices and estimated card rewards in the typed shopping flow.",
+      "screen": "one_shopping",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
+      "nextRoute": null,
+      "returnPolicy": "stay",
+      "outOfScopeBehavior": "Answer naturally without inventing a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/shopping",
+          "expected": {
+            "href": "/one/marketplace",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/shopping?from=/agent",
+          "expected": {
+            "href": "/agent",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/shopping?from=https://example.org",
+          "expected": {
+            "href": "/one/marketplace",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        }
+      ],
+      "kind": "parent"
+    }
+  },
+  {
     "route": "/one/wallet-card",
     "mode": "standard",
     "shellVerification": {

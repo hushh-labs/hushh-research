@@ -457,9 +457,10 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "computer": (
-        "browser tasks and terminal sessions on the person's agent",
+        "public product lookups, browser tasks and terminal sessions on the person's agent",
         frozenset(
             {
+                "search_product_offers",
                 "start_browser_task",
                 "wait_for_browser_task",
                 "terminal_start",

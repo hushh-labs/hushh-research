@@ -10,8 +10,8 @@ after any route's authored Back case changes; do not hand-edit this file.
 
 ## Visual Map
 
-183 authored routes, 11 of them section/app
-roots. 19 routes additionally branch on query (an action sheet,
+184 authored routes, 11 of them section/app
+roots. 20 routes additionally branch on query (an action sheet,
 a tab, a detail view) -- those sub-flows are counted on their edge label, not
 drawn individually, so the diagram reads as the hierarchy rather than every
 authored test fixture. See the JSON contract directly for the full
@@ -74,6 +74,7 @@ flowchart TD
   r_one_pkm_location["/one/pkm/location"]
   r_one_pkm_location_detail["/one/pkm/location/detail"]
   r_one_marketplace["/one/marketplace"]
+  r_one_shopping["/one/shopping"]
   r_one_wallet_card["/one/wallet-card"]
   r_one_wallet["/one/wallet"]
   r_one_files["/one/files"]
@@ -237,6 +238,7 @@ flowchart TD
   r_one_pkm_location -->|push| r_one_pkm
   r_one_pkm_location_detail -->|push| r_one_pkm_location
   r_one_marketplace -->|push| r_one
+  r_one_shopping -->|push, +2 cases| r_one_marketplace
   r_one_wallet_card -->|push| r_one_profile_account
   r_one_wallet -->|push, +1 case| r_one
   r_one_files -->|push| r_one
