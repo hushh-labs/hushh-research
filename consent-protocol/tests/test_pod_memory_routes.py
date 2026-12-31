@@ -1890,6 +1890,7 @@ def test_the_memory_doors_are_on_the_app_surface_and_the_wall_no_longer_covers_t
         "/api/one/pod/memory/revoke",
         "/api/one/pod/memory/provider-consent",
         "/api/one/pod/memory/document",
+        "/api/one/pod/memory/document/capabilities",
     }
     for path in ("/api/one/pod/conversation/abc/close", *memory_doors):
         assert is_app_surface(path), path

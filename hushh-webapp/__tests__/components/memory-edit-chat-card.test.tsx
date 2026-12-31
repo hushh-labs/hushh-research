@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const edits = vi.hoisted(() => ({ propose: vi.fn(), save: vi.fn(), wiki: vi.fn() }));
+const edits = vi.hoisted(() => ({ propose: vi.fn(), save: vi.fn(), resolveConflict: vi.fn(), wiki: vi.fn() }));
 vi.mock("@/lib/agent/memory-edit", () => ({
   MemoryEditError: class extends Error {},
   proposeMemoryEdit: edits.propose,
   saveMemoryEdit: edits.save,
+  resolveMemoryEditConflict: edits.resolveConflict,
   applyMemoryEditToWiki: edits.wiki,
 }));
 const session = vi.hoisted(() => ({ owner: "owner" as string | null, epochOk: true }));
@@ -38,6 +39,7 @@ beforeEach(() => {
   session.epochOk = true;
   edits.propose.mockReset();
   edits.save.mockReset().mockResolvedValue({ wiki: true });
+  edits.resolveConflict.mockReset().mockResolvedValue({ ok: true });
   edits.wiki.mockResolvedValue({ uncheckedFiles: 0, unlisted: [] });
 });
 
@@ -136,5 +138,67 @@ describe("MemoryEditChatCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Added 1 fact.")).toBeInTheDocument();
     expect(edits.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces Pending conflict questions when a proposal has only pendingConflicts (never falsely saying nothing changed)", async () => {
+    const conflict = {
+      id: "about:abc:123",
+      page: "about",
+      existing: "- Has no kids",
+      proposed: "- Expecting a baby in June",
+      baseRevisionHash: "s1:0123456789abcdef",
+      baseUpdated: "2026-12-31",
+      question: 'Replace "Has no kids" with "Expecting a baby in June" on About?',
+    };
+    edits.propose.mockResolvedValue({ ...proposal([]), pendingConflicts: [conflict] });
+    open(); ask("We're having a baby in June");
+    expect(await screen.findByText(conflict.question)).toBeInTheDocument();
+    expect(screen.queryByText("Nothing in your memory needed changing.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    expect(await screen.findByText('Updated "Has no kids" to "Expecting a baby in June".')).toBeInTheDocument();
+    expect(edits.resolveConflict).toHaveBeenCalledWith(expect.anything(), conflict);
+  });
+
+  it("refreshes a stale Pending conflict card with the current line instead of announcing a false update", async () => {
+    const staleConflict = {
+      id: "about:abc:123",
+      page: "about",
+      existing: "- Is 30 years old",
+      proposed: "- Is 31 years old",
+      baseRevisionHash: "s1:0123456789abcdef",
+      baseUpdated: "2026-12-31",
+      question: 'Replace "Is 30 years old" with "Is 31 years old" on about?',
+    };
+    const refreshedConflict = {
+      ...staleConflict,
+      id: "about:xyz:999",
+      existing: "- Is 32 years old",
+      question: 'Replace "Is 32 years old" with "Is 31 years old" on about?',
+    };
+    edits.propose.mockResolvedValue({ ...proposal([]), pendingConflicts: [staleConflict] });
+    edits.resolveConflict.mockResolvedValueOnce({ ok: false, reason: "stale_revision", refreshed: refreshedConflict });
+    open(); ask("I turned 31");
+    expect(await screen.findByText(staleConflict.question)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    expect(await screen.findByText(refreshedConflict.question)).toBeInTheDocument();
+    expect(screen.queryByText(/Updated "Is 30 years old"/)).not.toBeInTheDocument();
+  });
+
+  it("keeps existing memory intact when Keep existing is clicked on a Pending conflict", async () => {
+    const conflict = {
+      id: "about:def:456",
+      page: "about",
+      existing: "- Eats chicken often",
+      proposed: "- Is vegetarian",
+      baseRevisionHash: "s1:0123456789abcdef",
+      baseUpdated: "2026-12-31",
+      question: 'Replace "Eats chicken often" with "Is vegetarian" on About?',
+    };
+    edits.propose.mockResolvedValue({ ...proposal([]), pendingConflicts: [conflict] });
+    open(); ask("I am vegetarian now");
+    expect(await screen.findByText(conflict.question)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Keep existing" }));
+    expect(await screen.findByText("Okay, kept your existing memory.")).toBeInTheDocument();
+    expect(edits.save).not.toHaveBeenCalled();
   });
 });

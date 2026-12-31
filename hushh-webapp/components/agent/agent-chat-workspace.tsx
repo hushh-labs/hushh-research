@@ -86,7 +86,7 @@ import {
   type PkmSaveReceipt,
 } from "@/lib/agent/agent-pkm-explicit-save";
 import { explicitSaveReceiptPhase } from "@/lib/agent/pkm-save-receipt";
-import { composeAgentPkmContext } from "@/lib/pkm/live-activity/live-activity-agent-context";
+import { composeAgentPkmContextWithBoundary } from "@/lib/pkm/live-activity/live-activity-agent-context";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
@@ -12848,6 +12848,24 @@ export function AgentChatWorkspace({
       const toldEmailDraft = options.calendarMeeting ? null : pendingEmailDraftContext(Boolean(
         pendingAppActionsRef.current.length || pendingSpecialistDirectiveRef.current || openAsks().length));
       const openReply = onlyOpenReply(toldEmailDraft);
+      const rawMemoryText = agentPkmContext.text || "";
+      // Strictly bind the policy paired at capture time (explicit {} fail-closed if absent; never read a later cache).
+      const turnPageSensitivity = agentPkmContext.pageSensitivity ?? {};
+      const liveMirrorBlock = agentPkmContext.liveMirrorText ?? "";
+      const memoryWithoutMirror =
+        liveMirrorBlock && rawMemoryText.endsWith(liveMirrorBlock)
+          ? rawMemoryText.slice(0, rawMemoryText.length - liveMirrorBlock.length).trimEnd()
+          : rawMemoryText;
+      const composedPkm = composeAgentPkmContextWithBoundary({
+        receipt: [latestPkmSaveReceiptRef.current ? formatPkmSaveReceiptForAgent(latestPkmSaveReceiptRef.current) : "",
+          memoryRemovalForAgent(turnConversationId)].filter(Boolean).join("\n\n"),
+        memory: memoryWithoutMirror, liveMirror: liveMirrorBlock, events: peekLiveActivity(userId), now: Date.now(),
+        // v2 owners: raw unsaved turns from other chats are not injected; the
+        // single memory.md is the only long-term memory a fresh chat reads.
+        pendingTurns: isMemoryV2Markdown(peekMarkdownMemory(userId)?.markdown)
+          ? []
+          : chatMemory.peekPendingMessages(activeSessionBinding.conversationId),
+      });
       const streamResult = await streamAgentChat({
         userId,
         message: text,
@@ -12861,16 +12879,9 @@ export function AgentChatWorkspace({
         vaultKey: vaultKeyRef.current ?? "",
         loadConnectorConfigurations,
         // Receipt, Soul.md (or the memory-unavailable status), today's activity, then the Live Mirror block, last.
-        pkmContext: composeAgentPkmContext({
-          receipt: [latestPkmSaveReceiptRef.current ? formatPkmSaveReceiptForAgent(latestPkmSaveReceiptRef.current) : "",
-            memoryRemovalForAgent(turnConversationId)].filter(Boolean).join("\n\n"),
-          memory: agentPkmContext.text || "", events: peekLiveActivity(userId), now: Date.now(),
-          // v2 owners: raw unsaved turns from other chats are not injected; the
-          // single memory.md is the only long-term memory a fresh chat reads.
-          pendingTurns: isMemoryV2Markdown(peekMarkdownMemory(userId)?.markdown)
-            ? []
-            : chatMemory.peekPendingMessages(activeSessionBinding.conversationId),
-        }),
+        pkmContext: composedPkm.text,
+        ...(composedPkm.memoryEnd !== undefined ? { pkmMemoryEnd: composedPkm.memoryEnd } : {}),
+        ...(turnPageSensitivity ? { pkmPageSensitivity: turnPageSensitivity } : {}),
         emailMemoryProjection: projectEmailMemoryMdFromRam(userId, () =>
           chatSessionRef.current.isCurrent(chatEpoch) && !streamAbortController.signal.aborted),
         // Settings style choices ride beside the packet, never inside it.

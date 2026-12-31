@@ -217,10 +217,10 @@ describe("what the app says after One is asked to forget something", () => {
     ["a fact replaced by a longer one", "Forget where I live. My sister lives in Pune",
       ["Lives in Pune"], ["Sister lives in Pune"], UPDATED],
     ["a fact split", "Forget my shoe size", ["Likes roses and lilies"], ["Likes roses", "Likes lilies"], NOTHING],
-    ["an unrelated line trimmed", "Forget my shoe size", ["Works at Acme now"], ["Works at Acme"], UPDATED],
+    ["an unrelated line trimmed", "Forget my shoe size", ["Works at Acme now"], ["Works at Acme"], NOTHING],
     ["the asked fact kept", "Forget my job at Acme", ["Works at Acme now"], ["Works at Acme"], UPDATED, true],
-    ["a fact in other words, vouched for", "Forget my old job", ["Drives a van for Acme"], [], REMOVED, true],
-    ["a fact in other words, not vouched for", "Forget my old job", ["Drives a van for Acme"], [], UPDATED],
+    ["a fact in other words, vouched for", "Forget my old job", ["Drives a van for Acme"], [], 'Done, I\'ve removed "Drives a van for Acme" from your memory.', true],
+    ["a fact in other words, not vouched for", "Forget my old job", ["Drives a van for Acme"], [], NOTHING],
   ] as const)("reports %s", async (_case, ask, before, after, expected, vouched?: boolean) => {
     const page = (facts: readonly string[]) => pages(...facts.map((fact) => `- ${fact}`), "- Speaks Hindi");
     markdown = page(before);
@@ -418,5 +418,40 @@ describe("where the line goes", () => {
     ["goes to the end when nothing is recognised", [user("x"), one("y")], null],
   ])("%s", (_case, messages, place) => {
     expect(memoryRemovalPlace(spot, messages)).toBe(place);
+  });
+});
+
+describe("paraphrase removal naming and Undo toast", () => {
+  it("names the exact deleted fact in BOTH the chat receipt and Undo toast on zero-word-overlap paraphrase removal", async () => {
+    const page = (facts: readonly string[]) => pages(...facts.map((fact) => `- ${fact}`), "- Speaks Hindi");
+    markdown = page(["Drives a van for Acme"]);
+    const run = createChatMemoryRuntime({
+      getSession: () => ({ userId: "owner", vaultKey: "key", vaultOwnerToken: "token" }),
+      memoryFormat: async () => "v2",
+      onV2RemovalStarted: startMemoryRemoval,
+      onV2Removal: (result) => reportMemoryRemoval(
+        "owner",
+        result,
+        () => unlocked,
+        () => ({ userId: "owner", vaultKey: "key", vaultOwnerToken: "token" }),
+      ),
+      rewrite: async () => ({
+        markdown: page([]),
+        ownerRequests: [{ page: "memory", action: "remove", quote: "Forget my old job" }],
+      }),
+    });
+    runtime = run;
+    await run.registerSnapshot({
+      conversationId: "chat",
+      messages: [{ id: "m-job", conversationId: "chat", role: "user", content: "Forget my old job" }],
+    });
+    await run.trigger("remember").catch(() => undefined);
+    await vi.waitFor(() =>
+      expect(said.map((s) => s.text)).toEqual(['Done, I\'ve removed "Drives a van for Acme" from your memory.']),
+    );
+    expect(mocks.toast).toHaveBeenCalledWith(
+      "Removed: Drives a van for Acme",
+      expect.objectContaining({ action: expect.objectContaining({ label: "Undo forget" }) }),
+    );
   });
 });

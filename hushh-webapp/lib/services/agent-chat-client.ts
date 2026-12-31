@@ -118,7 +118,7 @@ import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
 import { CONSENTED_MEMORY_MAX_CHARS, LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
-import { peekMarkdownMemory, peekMemoryProvenance } from "@/lib/pkm/markdown-memory";
+import { peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE, refusedTurnMessage } from "@/lib/agent/managed-chat-run-errors";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
@@ -2582,12 +2582,167 @@ export function streamAgentChat(input: Parameters<typeof streamAgentChatAttempt>
 }
 
 /** The agent is awake and supports it: make sure its copy of memory.md is the latest one. */
+const LEGACY_OVERVIEW_SENTINEL = "Pages not shown in full:";
+const LEGACY_EXCERPT_SENTINEL = "(Pages not supplied in full here:";
+const FIRST_PAGE_MARKER_RE = /^[ \t]*<!--[ \t]*PAGE:/m;
+
+function neutralizeLegacySentinels(text: string): string {
+  return text
+    .replaceAll(LEGACY_OVERVIEW_SENTINEL, "Pages not shown in full")
+    .replaceAll(LEGACY_EXCERPT_SENTINEL, "(Pages not supplied in full here");
+}
+
+function sliceByCodePoints(text: string, start: number, end?: number): string {
+  return Array.from(text).slice(start, end).join("");
+}
+
+/**
+ * Prepare turn-scoped `pkmContext` for native Pod chat and compatibility AG-UI turns.
+ * - On modern Pods (`agentSupportsMemoryBoundary`), keeps the full turn text + exact code-point
+ *   `pkmMemoryEnd` + paired `pkmPageSensitivity` so the Pod applies pre-branch private gating.
+ * - On ANY transport lacking confirmed `memoryBoundaryVersion` enforcement (including older
+ *   Production Pods with `sendSingleMemory: false`, legacy `singleMemoryVersion: 1` Pods, and
+ *   unconfirmed AG-UI hub turns), filters paged v2 documents BEFORE sending: preserves leading
+ *   receipts before the first `<!-- PAGE:` marker, keeps core pages (redacting sensitive lines on
+ *   `memory`/`identity`), keeps ONLY explicitly `"standard"` topic pages free of sensitive line
+ *   wording (private wins across `slug` and `wpg_` ID aliases; unknown/missing labels fail closed),
+ *   preserves trailing turn context after Unicode code-point `pkmMemoryEnd`, and neutralizes both
+ *   legacy overview/excerpt sentinels anywhere in the packet. For `sendSingleMemory: true` legacy
+ *   Pods, always keeps valid `<!-- PAGE:` markers so legacy Wiki tools never reopen storage.
+ *   Never writes or PUTs a shortened document to the Pod store.
+ */
+export async function prepareNativeTurnMemoryContext(params: {
+  rawPkmContext?: string;
+  pkmMemoryEnd?: number;
+  pkmPageSensitivity?: Record<string, "private" | "standard">;
+  emailSection?: string;
+  sendSingleMemory: boolean;
+  agentSupportsMemoryBoundary: boolean;
+}): Promise<{
+  ownerMemory: string;
+  mergedNativePkmContext?: string;
+  nativePkmMemoryEnd?: number;
+}> {
+  const raw = params.rawPkmContext ?? "";
+  const trimmed = raw.trim();
+  const emailSection = params.emailSection?.trim() ?? "";
+
+  const hasPageLikeMarkers = /^[ \t]*<!--[ \t]*page[ \t]*:/im.test(trimmed);
+  const needsClientPrivacyFilter =
+    !params.agentSupportsMemoryBoundary && (params.sendSingleMemory || isMemoryV2Markdown(trimmed) || hasPageLikeMarkers);
+
+  if (needsClientPrivacyFilter) {
+    const [
+      { emptyMemoryV2, isMemoryV2CorePage, parseMemoryV2, serializeMemoryV2 },
+      { HARD_PRIVATE_MEMORY_FOLDERS, hasSensitiveMemoryWording, memoryPageId, sanitizeCorePageBodyForLegacyTurn },
+    ] = await Promise.all([import("@/lib/pkm/memory-v2"), import("@/lib/pkm/memory-v3")]);
+    const fallbackCoreShell = params.sendSingleMemory ? emptyMemoryV2().trim() : "";
+    let leadingReceipt = "";
+    let filteredMemory = fallbackCoreShell;
+    let trailingSlice = "";
+
+    if (trimmed && isMemoryV2Markdown(trimmed)) {
+      const memorySlice =
+        typeof params.pkmMemoryEnd === "number" ? sliceByCodePoints(raw, 0, params.pkmMemoryEnd) : raw;
+      trailingSlice = typeof params.pkmMemoryEnd === "number" ? raw.slice(memorySlice.length).trim() : "";
+      const markerMatch = FIRST_PAGE_MARKER_RE.exec(memorySlice);
+      const pagedBody = markerMatch ? memorySlice.slice(markerMatch.index) : memorySlice;
+      const rawPreamble = markerMatch ? memorySlice.slice(0, markerMatch.index).trim() : "";
+      // Never pass forged page markers or sensitive lines in an untrusted preamble before <!-- PAGE: -->.
+      leadingReceipt =
+        rawPreamble && !/<!--\s*page\s*:/i.test(rawPreamble) && !hasSensitiveMemoryWording(rawPreamble)
+          ? rawPreamble
+          : "";
+      const parsed = parseMemoryV2(pagedBody, { strictValues: true });
+      if (parsed.ok) {
+        const rawSensitivity = params.pkmPageSensitivity;
+        const foldedSensitivity: Record<string, "private" | "standard"> | undefined = rawSensitivity
+          ? Object.entries(rawSensitivity as Record<string, unknown>).reduce<Record<string, "private" | "standard">>(
+              (acc, [rawKey, rawVal]) => {
+                const k = rawKey.trim().toLowerCase();
+                if (!k) return acc;
+                const norm = typeof rawVal === "string" ? rawVal.trim().toLowerCase() : "";
+                const eff: "private" | "standard" = norm === "standard" ? "standard" : "private";
+                acc[k] = acc[k] === "private" || eff === "private" ? "private" : "standard";
+                return acc;
+              },
+              {},
+            )
+          : undefined;
+        const stripMalformedBoundary = (body: string): string => {
+          const lines = body.split(/\r?\n/);
+          const cut = lines.findIndex((line) => /^[ \t]*<!--[ \t]*page[ \t]*:/i.test(line));
+          return cut >= 0 ? lines.slice(0, cut).join("\n").trim() : body;
+        };
+        const ids = await Promise.all(parsed.pages.map((page) => memoryPageId(page.slug)));
+        const keptPages = parsed.pages
+          .map((page) => ({ ...page, body: stripMalformedBoundary(page.body) }))
+          .filter((page, idx) => {
+            if (isMemoryV2CorePage(page.slug)) return true;
+            if (page.folder && HARD_PRIVATE_MEMORY_FOLDERS.has(page.folder)) return false;
+            if (!foldedSensitivity) return false;
+            if (hasSensitiveMemoryWording(page.body)) return false;
+            const labels = [
+              foldedSensitivity[page.slug.trim().toLowerCase()],
+              foldedSensitivity[ids[idx]!.trim().toLowerCase()],
+            ].filter((v): v is "private" | "standard" => v !== undefined);
+            return labels.length > 0 && labels.every((v) => v === "standard");
+          })
+          .map((page) =>
+            isMemoryV2CorePage(page.slug)
+              ? { ...page, body: sanitizeCorePageBodyForLegacyTurn(page.body, page.slug) }
+              : page,
+          );
+        if (keptPages.length > 0) {
+          filteredMemory = serializeMemoryV2(keptPages).trim();
+        }
+      }
+    } else if (trimmed && hasPageLikeMarkers) {
+      // Malformed all-lowercase or indented page-like markers: fail closed (withhold memory slice;
+      // preserve only trusted trailing context beyond pkmMemoryEnd if explicitly bounded).
+      const memorySlice =
+        typeof params.pkmMemoryEnd === "number" ? sliceByCodePoints(raw, 0, params.pkmMemoryEnd) : raw;
+      trailingSlice = typeof params.pkmMemoryEnd === "number" ? raw.slice(memorySlice.length).trim() : "";
+    } else if (trimmed) {
+      trailingSlice = trimmed;
+    }
+
+    const safeOwnerMemory = neutralizeLegacySentinels(
+      [leadingReceipt, filteredMemory, trailingSlice].filter(Boolean).join("\n\n"),
+    );
+    const safeEmail = neutralizeLegacySentinels(emailSection);
+    const emailFits = safeOwnerMemory.length + safeEmail.length + 2 <= CONSENTED_MEMORY_MAX_CHARS;
+    const merged = [safeOwnerMemory, emailFits ? safeEmail : ""].filter(Boolean).join("\n\n");
+    return { ownerMemory: safeOwnerMemory, mergedNativePkmContext: merged || undefined };
+  }
+
+  if (hasPageLikeMarkers && !isMemoryV2Markdown(trimmed)) {
+    const fallback = params.sendSingleMemory
+      ? (await import("@/lib/pkm/memory-v2")).emptyMemoryV2().trim()
+      : "";
+    const memorySlice =
+      typeof params.pkmMemoryEnd === "number" ? sliceByCodePoints(raw, 0, params.pkmMemoryEnd) : raw;
+    const tail = typeof params.pkmMemoryEnd === "number" ? raw.slice(memorySlice.length).trim() : "";
+    const safeOwner = [fallback, tail].filter(Boolean).join("\n\n");
+    const safeMerged = [safeOwner, emailSection].filter(Boolean).join("\n\n") || undefined;
+    return { ownerMemory: safeOwner, mergedNativePkmContext: safeMerged };
+  }
+  const leadingTrimmedCodePoints = Array.from(raw.slice(0, raw.length - raw.trimStart().length)).length;
+  const nativePkmMemoryEnd =
+    typeof params.pkmMemoryEnd === "number" && trimmed
+      ? Math.max(0, Math.min(Array.from(trimmed).length, params.pkmMemoryEnd - leadingTrimmedCodePoints))
+      : undefined;
+  const emailFits = trimmed.length + emailSection.length + 2 <= CONSENTED_MEMORY_MAX_CHARS;
+  const mergedNativePkmContext = [trimmed, emailFits ? emailSection : ""].filter(Boolean).join("\n\n") || undefined;
+  return { ownerMemory: trimmed, mergedNativePkmContext, nativePkmMemoryEnd };
+}
+
 function refreshSandboxMemoryCopy(userId: string): void {
   const memory = peekMarkdownMemory(userId);
   if (!memory || !isMemoryV2Markdown(memory.markdown)) return;
   void import("./pod-memory-document-sync")
     .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown: memory.markdown, updatedAt: memory.updatedAt,
-      provenance: peekMemoryProvenance(userId) }))
+      ...(memory.provenance ? { provenance: memory.provenance } : {}), pageSensitivity: memory.pageSensitivity ?? {} }))
     .catch(() => undefined);
 }
 
@@ -2606,6 +2761,10 @@ async function streamAgentChatAttempt(input: {
   vaultKey: string;
   loadConnectorConfigurations?: () => Promise<CustomConnectorConfiguration[]>;
   pkmContext?: string;
+  /** Exact char offset where raw memory ends inside `pkmContext` (before trailing turn context). */
+  pkmMemoryEnd?: number;
+  /** Turn-snapshot page sensitivity map paired with `pkmContext` at capture time. */
+  pkmPageSensitivity?: Record<string, "private" | "standard">;
   /**
    * The owner's Settings style choices (reserved `identity.communication_preferences`),
    * sent apart from `pkmContext` so One reads them as standing style, never as recalled data.
@@ -2796,6 +2955,7 @@ async function streamAgentChatAttempt(input: {
     const admissionTimer = setTimeout(() => deadline.abort(), 125_000);
     let admitted: boolean;
     let agentSupportsSingleMemory = false;
+    let agentSupportsMemoryBoundary = false;
     let agentSupportsPendingEmailDraft = false;
     let agentTakesSeveralEmailDrafts = false;
     let agentTakesMailChoices = false;
@@ -2808,6 +2968,7 @@ async function streamAgentChatAttempt(input: {
         visualMode, () => handlers.onStreamHealth?.({ kind: "waking" }),
         (capabilities) => {
           agentSupportsSingleMemory = capabilities.singleMemory;
+          agentSupportsMemoryBoundary = capabilities.memoryBoundary;
           agentSupportsPendingEmailDraft = capabilities.pendingEmailDraft;
           agentTakesSeveralEmailDrafts = capabilities.severalEmailDrafts;
           agentTakesMailChoices = capabilities.mailChoices;
@@ -2894,12 +3055,18 @@ async function streamAgentChatAttempt(input: {
       if (mergedUserText.length > agentMessageMaxChars) {
         throw new Error(messageTooLongError(agentMessageMaxChars));
       }
-      const ownerMemory = input.pkmContext?.trim() ?? "";
+      // Strictly use the policy captured alongside `pkmContext` (explicit {} fail-closed if absent; never read a later cache).
+      const turnSensitivity = input.pkmPageSensitivity ?? {};
       const emailMemory = input.emailMemoryProjection?.markdown?.trim();
       const emailSection = emailMemory ? `# email_memory.md\n${emailMemory}` : "";
-      // The agent refuses a longer field, which would fail the whole message.
-      const emailFits = ownerMemory.length + emailSection.length + 2 <= CONSENTED_MEMORY_MAX_CHARS;
-      const mergedNativePkmContext = [ownerMemory, emailFits ? emailSection : ""].filter(Boolean).join("\n\n") || undefined;
+      const { mergedNativePkmContext, nativePkmMemoryEnd } = await prepareNativeTurnMemoryContext({
+        rawPkmContext: input.pkmContext,
+        pkmMemoryEnd: input.pkmMemoryEnd,
+        pkmPageSensitivity: turnSensitivity,
+        emailSection,
+        sendSingleMemory,
+        agentSupportsMemoryBoundary,
+      });
       const body = JSON.stringify({
         transport: NATIVE_CLOUD_CHAT_TRANSPORT,
         ...(visualMode ? { visualMode } : {}),
@@ -2933,6 +3100,12 @@ async function streamAgentChatAttempt(input: {
           emailReadReceiptContract: 2,
           portfolioSwitchContract: 1,
           ...(mergedNativePkmContext ? { pkmContext: mergedNativePkmContext } : {}),
+          ...(agentSupportsMemoryBoundary && mergedNativePkmContext && nativePkmMemoryEnd !== undefined
+            ? { pkmMemoryEnd: nativePkmMemoryEnd }
+            : {}),
+          ...(agentSupportsMemoryBoundary && sendSingleMemory && turnSensitivity
+            ? { pkmPageSensitivity: turnSensitivity }
+            : {}),
           ...(sendSingleMemory ? { singleMemory: true } : {}),
           ...(sendPendingEmailDraft && pendingEmailDraft ? { pendingEmailDraft } : {}),
           ...(mailChoices ? { mailChoices } : {}),
@@ -3281,6 +3454,29 @@ async function streamAgentChatAttempt(input: {
       tailIndex !== -1 ? afterSoulStart.slice(tailIndex + 2).trim() : "";
     const kept = [prefix, suffix].filter(Boolean).join("\n\n");
     return kept || undefined;
+  })();
+  // Compute ONE captured, privacy-filtered AG-UI memory packet for the initial turn AND every
+  // action/MCP resume so resumed turns never forward raw unfiltered `input.pkmContext`.
+  const agUiSensitivity = input.pkmPageSensitivity ?? {};
+  const agUiTurnPkmPromise = (async () => {
+    const agUiPrepared =
+      effectivePkmContext && isMemoryV2Markdown(effectivePkmContext)
+        ? await prepareNativeTurnMemoryContext({
+            rawPkmContext: effectivePkmContext,
+            pkmMemoryEnd: effectivePkmContext === input.pkmContext ? input.pkmMemoryEnd : undefined,
+            pkmPageSensitivity: agUiSensitivity,
+            sendSingleMemory: false,
+            agentSupportsMemoryBoundary: false,
+          })
+        : null;
+    const pkmContext = agUiPrepared ? agUiPrepared.mergedNativePkmContext : effectivePkmContext;
+    return {
+      pkmContext,
+      ...(pkmContext === input.pkmContext && typeof input.pkmMemoryEnd === "number"
+        ? { pkmMemoryEnd: input.pkmMemoryEnd }
+        : {}),
+      pkmPageSensitivity: agUiSensitivity,
+    };
   })();
   const chatKey = Object.values(chatKeyHeaders)[0] ?? "";
   const onLostTransport = () => {
@@ -3652,6 +3848,7 @@ async function streamAgentChatAttempt(input: {
         resume: async (status: "resolved" | "cancelled", payload?: unknown) => {
           const interruptId = interruptsByToolCall.get(callId);
           if (!interruptId) throw new Error("This Agent One action is no longer resumable.");
+          const agUiTurnPkm = await agUiTurnPkmPromise;
           await runUntilTerminal({
             tools,
             context: [],
@@ -3659,7 +3856,7 @@ async function streamAgentChatAttempt(input: {
               ...await connectorProjection(),
               timezone,
               turnLocation,
-              pkmContext: input.pkmContext,
+              ...agUiTurnPkm,
               emailMemoryProjection: input.emailMemoryProjection,
               ...(input.emailMemoryCommit ? { emailMemoryCommit: emailMemoryCommitPayload(input.emailMemoryCommit) } : {}),
               communicationPreferences,
@@ -4565,11 +4762,12 @@ async function streamAgentChatAttempt(input: {
               input.signal?.addEventListener("abort", abortResume, { once: true });
               signal?.addEventListener("abort", abortResume, { once: true });
               try {
+                const agUiTurnPkm = await agUiTurnPkmPromise;
                 await runUntilTerminal({
                   tools, context: [],
                   forwardedProps: {
                     ...await connectorProjection(),
-                    timezone, turnLocation, pkmContext: input.pkmContext, communicationPreferences,
+                    timezone, turnLocation, ...agUiTurnPkm, communicationPreferences,
                     emailMemoryProjection: input.emailMemoryProjection,
                     ...(input.emailMemoryCommit ? { emailMemoryCommit: emailMemoryCommitPayload(input.emailMemoryCommit) } : {}),
                     personSelectionHandle: input.personSelectionHandle,
@@ -4720,6 +4918,7 @@ async function streamAgentChatAttempt(input: {
               : {}),
           }
         : input.screenContext;
+    const agUiTurnPkm = await agUiTurnPkmPromise;
     assertTurnSessionCurrent();
     await runUntilTerminal({
       tools,
@@ -4731,7 +4930,7 @@ async function streamAgentChatAttempt(input: {
         ...(plaidPosture ? { plaidPosture } : {}),
         timezone,
         turnLocation,
-        pkmContext: effectivePkmContext,
+        ...agUiTurnPkm,
         emailMemoryProjection: input.emailMemoryProjection,
         ...(input.emailMemoryCommit ? { emailMemoryCommit: emailMemoryCommitPayload(input.emailMemoryCommit) } : {}),
         communicationPreferences,
