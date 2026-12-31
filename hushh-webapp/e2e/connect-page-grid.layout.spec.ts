@@ -212,8 +212,8 @@ test("Connect preloads Explore before opening and keeps warmed tabs ready", asyn
   await source.click();
   const preview = page.getByRole("dialog", { name: "Your network" });
   await expect(preview.getByText("No connections yet")).toBeVisible();
-  await preview.getByRole("button", { name: "Through connections" }).click();
-  await expect(preview.getByText("No introductions yet")).toBeVisible();
+  await preview.getByRole("button", { name: "Through" }).click();
+  await expect(preview.getByText("No one here yet")).toBeVisible();
   await preview.getByRole("button", { name: "Back to previous screen" }).click();
   await expect(preview).toHaveCount(0);
   await source.click();
