@@ -7,15 +7,18 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gha_workflow as gha  # noqa: E402
 import owner_route_selection as selection  # noqa: E402
 
 WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -42,6 +45,93 @@ class OwnerRouteSelectionTests(unittest.TestCase):
         values = run_main("pull_request", "dev", json.dumps(FRONTEND_ONLY))
         self.assertEqual(values["owner_route"], "false")
         self.assertEqual(values["unit_selection"], "dev-pull-request")
+
+    def test_integration_skip_needs_a_complete_dev_ui_diff(self) -> None:
+        ui = [
+            "hushh-webapp/components/direct-messages/thread.tsx",
+            "hushh-webapp/components/calendar/chip.module.css",
+            "hushh-webapp/app/(home)/feed/page.tsx",
+            "hushh-webapp/app/globals.css",
+            "hushh-webapp/lib/copy/mail-terminology.ts",
+            "hushh-webapp/lib/calendar/invite-copy.ts",
+        ]
+        mixed = [
+            "consent-protocol/api/service.py", "db/migration.sql", ".github/workflows/ci.yml",
+            "hushh-webapp/app/api/data/page.tsx", "hushh-webapp/app/api/route.ts",
+            "hushh-webapp/proxy.ts", "hushh-webapp/components/proxy/display.tsx",
+            "hushh-webapp/components/user/SessionCard.tsx", "hushh-webapp/components/auth/logo.css",
+            "hushh-webapp/components/list.test.tsx", "hushh-webapp/components/__tests__/helper.tsx",
+            "hushh-webapp/components/passkey-prompt.tsx", "hushh-webapp/app/signup/page.tsx",
+            "hushh-webapp/components/form-schema.tsx", "hushh-webapp/lib/auth/login-copy.ts",
+            "hushh-webapp/components/routes/route.contract.tsx", "hushh-webapp/app/login/page.tsx",
+            "hushh-webapp/components/account-deletion.tsx", "hushh-webapp/lib/services/client.ts",
+            "hushh-webapp/components/../other.tsx", "hushh-webapp/package.json", "docs/guide.md",
+        ]
+        for event, base in (("pull_request", "dev"), ("merge_group", "refs/heads/dev"),
+                            ("merge_group", "dev")):
+            with self.subTest(event=event, base=base):
+                self.assertEqual(run_main(event, base, json.dumps(ui))["dev_ui_only"], "true")
+                for path in mixed:
+                    with self.subTest(path=path):
+                        values = run_main(event, base, json.dumps([path, *ui]))
+                        self.assertEqual(values["dev_ui_only"], "false")
+                for raw in ("", "[]", "null", "bad", json.dumps(ui * 500)):
+                    self.assertEqual(run_main(event, base, raw)["dev_ui_only"], "false")
+        for event in ("pull_request", "merge_group", "workflow_dispatch", "push"):
+            for base in ("uat", "refs/heads/main", "dev-other", ""):
+                self.assertEqual(run_main(event, base, json.dumps(ui))["dev_ui_only"], "false")
+        for event in ("workflow_dispatch", "push"):
+            self.assertEqual(run_main(event, "dev", json.dumps(ui))["dev_ui_only"], "false")
+
+    def test_merge_group_integration_covers_the_whole_dev_stack(self) -> None:
+        job = gha.load_yaml(ROOT / ".github/workflows/ci.yml")["jobs"]["preflight-checks"]
+        step = next(s for s in job["steps"] if s.get("id") == "unit-owner-route")
+        migration = "consent-protocol/db/migrations/999_example.sql"
+        ui = "hushh-webapp/components/card.tsx"
+        css = "hushh-webapp/components/card.css"
+        for lower, upper, has_dev, required in (
+            (migration, ui, True, "true"),
+            (ui, migration, True, "true"),
+            (ui, css, True, "false"),
+            (ui, css, False, "true"),
+        ):
+            with self.subTest(lower=lower, upper=upper, has_dev=has_dev), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                env = {"HOME": tmp, "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+
+                def git(*args: str) -> None:
+                    subprocess.run(
+                        ["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", *args],
+                        check=True, cwd=root, env=env, capture_output=True,
+                    )
+
+                git("init", "-q")
+                git("commit", "--allow-empty", "-qm", "base")
+                if has_dev:
+                    git("update-ref", "refs/remotes/origin/dev", "HEAD")
+                for path in (lower, upper):
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).write_text("change")
+                    git("add", path)
+                    git("commit", "-qm", path)
+
+                (root / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
+                (root / "top").write_text(upper + "\n")
+                env.update(
+                    EVENT_NAME="merge_group", BASE_REF="refs/heads/dev", BASE_MANIFEST="manifest",
+                    CI_CHANGED_FILES_FILE="top", CHANGED_FILES="files.json", GITHUB_OUTPUT="out",
+                )
+                subprocess.run(["bash", "-ec", step["run"]], cwd=root, env=env, check=True)
+                outputs = dict(line.split("=", 1) for line in (root / "out").read_text().splitlines())
+                context = {
+                    "github": {"event_name": "merge_group"},
+                    "steps": {
+                        "unit-owner-route": {"outputs": outputs},
+                        "resolve": {"outputs": {"frontend": "true", "backend": "false", "document": "false"}},
+                        "filter": {"outputs": {"integration_input": "false"}},
+                    },
+                }
+                self.assertEqual(gha.evaluate(job["outputs"]["integration_lane"], context), required)
 
     def test_protected_pipeline_path_runs_every_lane(self) -> None:
         for path in (".github/workflows/ci.yml", "scripts/ci/queue_combined_result.py",
