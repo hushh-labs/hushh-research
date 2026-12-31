@@ -101,7 +101,9 @@ def _probe(
         ):
             return False
         if not vault:
-            body = result.read(4096)
+            body = result.read(4097)
+            if len(body) > 4096 or b"404" in body or "404" in result.reason:
+                return False
         if method == "HEAD":
             return not body
         if media == "text/html":
@@ -114,6 +116,29 @@ def _probe(
         return valid and (not opened or transitioning)
     finally:
         connection.close()
+
+
+def probe_notice(name, tag, url):
+    if name not in ("consent-protocol", "hushh-webapp") or not re.fullmatch(
+        "[a-z0-9][a-z0-9-]{0,62}", tag
+    ):
+        raise SystemExit("Maintenance blocked: invalid notice tag or service")
+    host = tag + "---" + cfg.current.hashed.replace("consent-protocol", name, 1)
+    if url != f"https://{host}":
+        raise SystemExit("Maintenance blocked: notice tag address drift")
+    path = SESSION if name == "consent-protocol" else "/"
+    deadline = time.monotonic() + 45
+    for attempt in range(4):
+        try:
+            if _probe(deadline, host, path):
+                return
+        except (OSError, http.client.HTTPException, ValueError):
+            pass
+        if attempt < 3:
+            time.sleep(2**attempt)
+    raise SystemExit(
+        f"Maintenance blocked: {name} notice did not serve maintenance 503"
+    )
 
 
 def vault_round(deadline, *, opened, transitioning=False):
