@@ -122,7 +122,7 @@ export {
 
 /* ── Constants ─────────────────────────────────────────────────────── */
 export const TOP_SHELL_ICON_BUTTON_CLASSNAME = SHELL_ICON_BUTTON_CLASSNAME;
-const TOP_SHELL_TITLE_PILL_CLASSNAME = SHELL_PILL_TRIGGER_CLASSNAME;
+const TOP_SHELL_TITLE_PILL_CLASSNAME = cn(SHELL_PILL_TRIGGER_CLASSNAME, "text-base");
 
 /* ── Stubs (kept for import stability) ─────────────────────────────── */
 export function TopBarBackground() {
@@ -1270,6 +1270,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                           <DropdownMenuTrigger asChild>
                             <ShellActionSurface
                               variant="pill"
+                              className="text-base"
                               data-tour-id="nav-role-switch"
                               data-testid="top-app-bar-title"
                         data-top-bar-heading=""
