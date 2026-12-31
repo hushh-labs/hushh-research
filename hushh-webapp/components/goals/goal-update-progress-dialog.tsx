@@ -130,10 +130,10 @@ export function GoalUpdateProgressDialog({
           <ActionButton
             type="submit"
             size="prominent"
-            disabled={saving}
+            disabled={saving || !rawValue.trim()}
             className="w-full justify-center"
           >
-            {saving ? "Saving" : "Save"}
+            {saving ? "Saving…" : "Save"}
           </ActionButton>
         </TaskSurfaceFooter>
       </form>
