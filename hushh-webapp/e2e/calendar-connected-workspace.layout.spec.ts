@@ -279,6 +279,8 @@ test("Free time follows the visible columns for keyboard movement and filters th
   await availability.click();
   await page.getByRole("option", { name: "Weekday hours", exact: true }).click();
   await expect(times).toHaveCount(6);
+  // Wait for the closing popover to release focus before opening the next one.
+  await expect(page.getByRole("listbox")).toHaveCount(0);
   for (const [label, count] of [["1 hr", 5], ["2 hr", 3], ["30 min", 6]] as const) {
     await duration.click();
     const search = page.getByRole("searchbox", { name: "Search durations", exact: true });
@@ -286,6 +288,8 @@ test("Free time follows the visible columns for keyboard movement and filters th
     await search.fill(label);
     await expect(page.getByRole("option", { name: label, exact: true })).toBeVisible();
     await search.press("Enter");
+    await expect(search).toHaveCount(0);
+    await expect(duration).toBeFocused();
     await expect(duration).toContainText(label);
     await expect(times).toHaveCount(count);
   }
