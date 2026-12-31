@@ -1,5 +1,7 @@
 """One 26.12.19 window. Never restore traffic, jobs or data on failure."""
 
+from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import importlib.util
 import json
@@ -52,9 +54,126 @@ def require(condition, reason):
 
 def cloud(*args):
     output = subprocess.check_output(
-        ["gcloud", *args, f"--project={cfg.current.project}", "--quiet", "--format=json"], timeout=90
+        ["gcloud", *args, f"--project={cfg.current.project}", "--quiet", "--format=json"],
+        stderr=subprocess.DEVNULL if args[0] == "logging" else None,
+        timeout=90,
     )
     return json.loads(output) if output.strip() else None
+
+
+def audit_time(value):
+    # Cloud Logging can distinguish reconnects within the same microsecond.
+    if isinstance(value, str):
+        match = re.fullmatch(
+            r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]{1,9})?(?:Z|\+00:00)",
+            value,
+        )
+        if match:
+            try:
+                second = datetime.fromisoformat(match[1]).replace(tzinfo=timezone.utc)
+                return Decimal(int(second.timestamp())) + Decimal(match[2] or "0")
+            except (ValueError, OverflowError, OSError):
+                pass
+    raise SystemExit("Invalid database client timestamp")
+
+
+def client_email(value):
+    require(
+        isinstance(value, str) and len(value) <= 254
+        and re.fullmatch(
+            r"[a-zA-Z0-9_+%-]+(?:\.[a-zA-Z0-9_+%-]+)*@"
+            r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}",
+            value,
+        ),
+        "invalid database client principal",
+    )
+    return value
+
+
+def client_clearances(entries):
+    target = cfg.current
+    reserved = {target.runtime_account, target.maintenance_account, target.deployer_account}
+    now = Decimal(str(time.time()))
+    cleared = {}
+    require(isinstance(entries, list), "invalid client clearances")
+    for entry in entries:
+        require(
+            isinstance(entry, dict) and set(entry) == {"principal", "cleared_at"},
+            "invalid client clearance",
+        )
+        principal = client_email(entry["principal"])
+        require(
+            principal not in cleared and principal not in reserved,
+            "duplicate or reserved client clearance",
+        )
+        value = entry["cleared_at"]
+        when = Decimal(str(value)) if type(value) in (int, float) else audit_time(value)
+        require(when.is_finite() and now - 5400 <= when <= now, "invalid client clearance time")
+        cleared[principal] = when
+    return cleared
+
+
+def check_clients(plan):
+    import maintenance_revisions as revisions
+
+    target = cfg.current
+    allowed = {target.runtime_account, target.maintenance_account}
+    cleared = client_clearances(plan["cleared_clients"])
+    log = f"projects/{target.project}/logs/cloudaudit.googleapis.com%2Factivity"
+    database = f"{target.project}:{target.instance}"
+    method = "cloudsql.instances.connect"
+    query = (
+        f'logName="{log}" AND resource.type="cloudsql_database" '
+        f'AND resource.labels.database_id="{database}" AND protoPayload.methodName="{method}"'
+    )
+    limit = 1000
+    start = Decimal(str(time.time())) - 5400
+    try:
+        rows = cloud("logging", "read", query, "--freshness=90m", f"--limit={limit}")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise SystemExit("Database client audit unavailable") from None
+    require(isinstance(rows, list) and len(rows) < limit, "incomplete database client audit")
+    now = Decimal(str(time.time()))
+    require(all(when >= now - 5400 for when in cleared.values()), "expired client clearance")
+    latest = {}
+    for row in rows:
+        try:
+            resource = row["resource"]
+            payload = row["protoPayload"]
+            require(
+                row["logName"] == log and resource["type"] == "cloudsql_database"
+                and resource["labels"]["database_id"] == database and payload["methodName"] == method,
+                "unexpected database client audit entry",
+            )
+            principal = client_email(payload["authenticationInfo"]["principalEmail"])
+            stamp = row["timestamp"]
+        except (KeyError, TypeError):
+            raise SystemExit("Incomplete database client audit entry") from None
+        when = audit_time(stamp)
+        require(start <= when <= now, "database client timestamp outside audit window")
+        if principal not in latest or when > latest[principal][0]:
+            latest[principal] = when, stamp
+
+    require(target.runtime_account in latest, "missing application database connection evidence")
+    if target.deployer_account not in allowed and target.deployer_account in latest:
+        for name, key in revisions.SERVICES.items():
+            current = revisions.service(name)
+            conditions = current["status"].get("conditions", [])
+            require(
+                any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions),
+                "pending deployment",
+            )
+            if "warm" in plan:
+                expected = f"{name}-baseline-{plan['run']}"
+                active, tags = revisions.desired(plan, name, "prepared")
+            else:
+                expected = plan["templates"][name]
+                active, tags = plan[key], plan["tags"][name]
+            revisions.check_deployment(current, expected, active, tags, "pending deployment")
+        allowed.add(target.deployer_account)
+    for principal, (when, stamp) in latest.items():
+        if principal not in allowed and (principal not in cleared or when > cleared[principal]):
+            raise SystemExit(f"Outside database client: {principal} {stamp}")
 
 
 def private_probe(revision, tag, sha):
@@ -409,9 +528,11 @@ def main(phase):
             bucket=bucket,
             project=cfg.current.project,
             stage=window.get("stage"),
+            cleared_clients=window.get("cleared_clients", []),
             previous_drive_active=env["PREVIOUS_ACTIVE"],
             fence=env["FENCE"],
         )
+        client_clearances(plan["cleared_clients"])
         valid(plan, phase)
         require(
             json.loads(Path("config/release-version.json").read_text())["version"]
@@ -470,6 +591,7 @@ def main(phase):
         preflight_monitoring()
         preflight_tasks(plan)
         restore_audit()
+        check_clients(plan)
         review(plan, "prepare", plan["api"], plan["web"])
         plan["warm"] = backup(plan, "warm")
         record(plan, "prepared")
@@ -477,8 +599,9 @@ def main(phase):
         inventory(plan, "pause")
         review(plan, "drained", plan["api"], plan["web"])
         inventory(plan, "states")
-        revisions.abortable(plan)
+        revisions.verify_prepared(plan)
         unlocked(bucket)
+        check_clients(plan)
         start_watch(watch)
         snapshot_instances(plan)
         valid(plan, "close")

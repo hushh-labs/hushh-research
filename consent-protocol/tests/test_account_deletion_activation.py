@@ -216,17 +216,16 @@ def maintenance_case(activation_case, monkeypatch):
             "containers": [{"env": [{"name": "MAINTENANCE_TARGET", "value": "production"}]}],
         },
     }
-    traffic = {"revisionName": args.maintenance_notice, "percent": 0, "tag": "notice"}
     candidate = "consent-protocol-00499-ver"
     service = {
         "metadata": {"uid": "service"},
         "status": {
             "traffic": [
                 {"revisionName": candidate, "percent": 100},
-                traffic,
             ]
         },
     }
+    traffic = service["status"]["traffic"]
     revisions = [notice]
     for suffix, source in (
         ("00461-cat", "c"),
@@ -315,7 +314,7 @@ def test_maintenance_notice_requires_exact_receipt(maintenance_case, changed):
     elif changed == "volumes":
         spec["volumes"] = [{"name": "data"}]
     elif changed == "traffic":
-        traffic["percent"] = 1
+        traffic.append({"revisionName": args.maintenance_notice, "percent": 1})
     else:
         args.resume_paused_scheduler = False
         args.maintenance_notice = args.maintenance_image = args.maintenance_account = (

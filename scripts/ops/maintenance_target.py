@@ -16,6 +16,7 @@ class Target:
     numbered: str
     hashed: str
     web: tuple[str, ...]
+    web_redirects: tuple[str, ...]
     cleanup: str
     drive: frozenset[str]
     jobs: frozenset[str]
@@ -27,6 +28,9 @@ class Target:
     runtime_ref: str
     app_registry: str | None
     port: str
+    runtime_account: str
+    maintenance_account: str
+    deployer_account: str
 
     @property
     def connection(self):
@@ -49,7 +53,8 @@ PRODUCTION = Target(
     "api.hushh.ai",
     "consent-protocol-1006304528804.us-central1.run.app",
     "consent-protocol-rpphvsc3tq-uc.a.run.app",
-    ("one.hussh.ai", "one.hussh.si", "one.hushh.ai"),
+    ("one.hussh.ai", "one.hussh.si"),
+    ("one.hushh.ai",),
     "account-deletion-cleanup-production",
     frozenset(
         {
@@ -67,6 +72,9 @@ PRODUCTION = Target(
     "BACKEND_RUNTIME_CONFIG_JSON_DRIVE_{run}_1",
     None,
     "6544",
+    runtime_account="consent-protocol-runtime@hushh-pda.iam.gserviceaccount.com",
+    maintenance_account="github-actions-prod-deployer@hushh-pda.iam.gserviceaccount.com",
+    deployer_account="github-actions-prod-deployer@hushh-pda.iam.gserviceaccount.com",
 )
 UAT = Target(
     "uat",
@@ -79,10 +87,10 @@ UAT = Target(
     (
         "uat.one.hussh.ai",
         "uat.one.hussh.si",
-        "uat.one.hushh.ai",
         "hushh-webapp-745506018753.us-central1.run.app",
         "hushh-webapp-f2gsa4kfsq-uc.a.run.app",
     ),
+    ("uat.one.hushh.ai",),
     "account-deletion-cleanup-uat",
     frozenset(),
     frozenset(
@@ -109,6 +117,9 @@ UAT = Target(
     "BACKEND_RUNTIME_CONFIG_JSON",
     "gcr.io/hushh-pda-uat",
     "6543",
+    runtime_account="consent-protocol-runtime@hushh-pda-uat.iam.gserviceaccount.com",
+    maintenance_account="maintenance-rehearsal-uat@hushh-pda-uat.iam.gserviceaccount.com",
+    deployer_account="github-actions-uat-deployer@hushh-pda-uat.iam.gserviceaccount.com",
 )
 TARGETS = {t.name: t for t in (PRODUCTION, UAT)}
 current = PRODUCTION

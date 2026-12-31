@@ -139,6 +139,79 @@ def validate_dispatch(
 
 
 class ProductionVerificationTests(unittest.TestCase):
+    def test_maintenance_web_alias_requires_notice_or_verified_permanent_redirect(self):
+        from scripts.ops import maintenance_checks as checks
+
+        run_hosts = (
+            "hushh-webapp-745506018753.us-central1.run.app",
+            "hushh-webapp-f2gsa4kfsq-uc.a.run.app",
+        )
+        deadline = checks.time.monotonic() + 60
+        notice = checks.NOTICE.encode()
+        self.addCleanup(checks.configure_hosts, ("stage",))
+        for target, prefix, extra in (
+            (checks.cfg.PRODUCTION, "", ()),
+            (checks.cfg.UAT, "uat.", run_hosts),
+        ):
+            with mock.patch.object(checks.cfg, "current", target):
+                checks.configure_hosts(("stage",))
+            alias = prefix + "one.hushh.ai"
+            ai, si = prefix + "one.hussh.ai", prefix + "one.hussh.si"
+            self.assertEqual(checks.WEB, (ai, si, *extra))
+            self.assertEqual(checks.WEB_REDIRECTS, (alias,))
+            for host in (ai, si, alias):
+                self.assertIn("https://" + host, checks.ORIGINS)
+            for host in extra:
+                self.assertNotIn("https://" + host, checks.ORIGINS)
+
+            required = [(host, "/") for host in (*checks.WEB, alias)]
+            for failed in [*required, (alias, checks.SESSION)]:
+                with self.subTest(failed=failed), mock.patch.object(
+                    checks, "_probe", side_effect=lambda _, host, path, fail=failed, **kw: (host, path) != fail
+                ):
+                    self.assertFalse(checks._closed(deadline))
+
+            root = f"https://{ai}/"
+            other = "https://one.hussh.ai/" if prefix else "https://uat.one.hussh.ai/"
+            for status, location, body, reason, accepted in (
+                (301, root, b"", "Moved", True),
+                (308, f"https://{si}/", b"", "Moved", True),
+                (503, None, notice, "Unavailable", True),
+                (503, None, b"missing notice", "Unavailable", False),
+                (200, root, notice, "OK", False),
+                (404, root, b"", "Missing", False),
+                (302, root, b"", "Moved", False),
+                (307, root, b"", "Moved", False),
+                (301, None, b"", "Moved", False),
+                (301, other, b"", "Moved", False),
+                (301, f"https://{alias}/", b"", "Moved", False),
+                (301, "https://evil.example/", b"", "Moved", False),
+                (301, f"https://{run_hosts[0]}/", b"", "Moved", False),
+                (301, f"http://{ai}/", b"", "Moved", False),
+                (301, root + "login", b"", "Moved", False),
+                (301, root, b"404", "Moved", False),
+                (301, root, b"", "ref404", False),
+            ):
+                with self.subTest(alias=alias, status=status, location=location, body=body, reason=reason):
+                    headers = {"Retry-After": "60", "Content-Type": "text/html", "Cache-Control": "no-store"}
+                    if location:
+                        headers["Location"] = location
+                    with mock.patch.object(checks.http.client, "HTTPSConnection") as connect:
+                        conn = connect.return_value
+                        response = conn.getresponse.return_value
+                        response.status, response.reason = status, reason
+                        response.read.return_value = body
+                        response.getheader.side_effect = headers.get
+                        self.assertEqual(checks._probe_web_redirect(deadline, alias), accepted)
+                        connect.assert_called_once_with(alias, timeout=mock.ANY)
+                        conn.request.assert_called_once_with(
+                            "GET", "/", headers={"Accept": "text/html", "Cache-Control": "no-cache"}
+                        )
+                        if status in (301, 308):
+                            response.read.assert_called_once_with(4096)
+                            self.assertFalse(checks._probe(deadline, ai, "/"))
+                            self.assertFalse(checks._probe(deadline, alias, checks.SESSION))
+
     def test_maintenance_vault_probes_never_signal_a_missing_vault(self):
         from scripts.ops import maintenance_checks as checks
 
@@ -237,10 +310,11 @@ class ProductionVerificationTests(unittest.TestCase):
             ]}]},
         }
         service = {
-            "metadata": {"annotations": {}},
+            "metadata": {"annotations": {}, "generation": 2},
             "spec": {"template": template},
             "status": {
-                "latestReadyRevisionName": baseline,
+                "observedGeneration": 2,
+                "latestReadyRevisionName": "notice",
                 "latestCreatedRevisionName": baseline,
                 "traffic": [{"revisionName": "notice", "percent": 100}],
             },
@@ -282,9 +356,12 @@ class ProductionVerificationTests(unittest.TestCase):
                 image=f"gcr.io/hushh-pda-uat/notice@{DIGEST}",
                 notice_account="notice@hushh-pda-uat.iam.gserviceaccount.com",
             )
+            template["spec"]["serviceAccountName"] = "app"
             revision["spec"]["serviceAccountName"] = "app"
             labels = revision["metadata"]["labels"]
-            labels.update({"deploy-sha": "b" * 40, "github-run-id": "6"})
+            labels.update(
+                {"deploy-sha": "b" * 40, "github-run-id": "6", "maintenance-base": "7"}
+            )
             with mock.patch.object(revisions.cfg, "current", revisions.cfg.UAT):
                 with mock.patch.dict(labels, {"account-deletion-contract": "v200"}):
                     with self.assertRaisesRegex(SystemExit, "cleanup contract"):
@@ -297,6 +374,269 @@ class ProductionVerificationTests(unittest.TestCase):
                         "account-deletion-contract": "v201",
                     },
                 )
+
+    def test_maintenance_proves_tagged_notices_and_recovers_unrouted_templates(self):
+        self._exercise_maintenance(staged=False)
+
+    def test_maintenance_restores_only_the_reviewed_stage_or_serving_baseline(self):
+        self._exercise_maintenance(staged=True)
+
+    def _exercise_maintenance(self, *, staged):
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_revisions as r
+            import maintenance_checks as checks
+
+        target = r.cfg.PRODUCTION if staged else r.cfg.UAT
+        registry = f"gcr.io/{target.project}"
+        plan = {
+            "run": "7",
+            "sha": SHA,
+            "stage": None,
+            "settings": {},
+            "rehearsal_images": {},
+            "image": f"{registry}/notice@{DIGEST}",
+            "notice_account": f"notice@{target.project}.iam.gserviceaccount.com",
+        }
+        services, revisions, probes = {}, {}, []
+        fail = unready = None
+        probe_status = 503
+
+        def replace(current, template, active, tags):
+            name = current["metadata"]["name"]
+            latest = template["metadata"]["name"]
+            routed = latest in (active, *tags.values())
+            generation = current["metadata"]["generation"] + 1
+            rows = [{"revisionName": active, "percent": 100}]
+            host = target.hashed.replace(r.API, name)
+            rows.extend(
+                {"revisionName": rev, "tag": tag, "url": f"https://{tag}---{host}"}
+                for tag, rev in tags.items()
+            )
+            services[name] = {
+                "metadata": {"name": name, "generation": generation, "annotations": {}},
+                "spec": {"template": copy.deepcopy(template)},
+                "status": {
+                    "traffic": rows,
+                    "observedGeneration": generation,
+                    "latestCreatedRevisionName": latest,
+                    "latestReadyRevisionName": latest
+                    if routed
+                    else current["status"]["latestReadyRevisionName"],
+                },
+            }
+            rev = copy.deepcopy(template)
+            rev["metadata"]["labels"]["serving.knative.dev/service"] = name
+            rev["status"] = {
+                "imageDigest": rev["spec"]["containers"][0]["image"],
+                "conditions": [
+                    {
+                        "type": "Ready",
+                        "status": "True",
+                        "reason": "Active" if routed else "Retired",
+                    }
+                ],
+            }
+            revisions[latest] = rev
+            if latest == unready:
+                rev["status"]["conditions"][0]["status"] = "False"
+            if latest == fail:
+                raise TimeoutError("lost replace response")
+
+        def connect(host, timeout):
+            name = next(n for n in r.SERVICES if f"---{n}-" in host)
+            self.assertEqual(
+                r.routes(services[name]), r.desired(plan, name, "prepared")
+            )
+            probes.append(host)
+            web = name == r.WEB_SERVICE
+            detail = {"code": "MAINTENANCE", "message": checks.NOTICE}
+            response = mock.Mock(status=probe_status, reason="Service Unavailable")
+            response.getheader.side_effect = {
+                "Retry-After": "60",
+                "Cache-Control": "no-store",
+                "Content-Type": "text/html" if web else "application/json",
+            }.get
+            response.read.return_value = (
+                checks.NOTICE.encode()
+                if web
+                else json.dumps({**detail, "detail": detail}).encode()
+            )
+            conn = mock.Mock()
+            conn.getresponse.return_value = response
+            return conn
+
+        for name, key in r.SERVICES.items():
+            active = plan[key] = name + "-app"
+            image = plan["rehearsal_images"][name] = f"{registry}/{name}@{DIGEST}"
+            template = {
+                "metadata": {
+                    "name": active,
+                    "annotations": {},
+                    "labels": {"deploy-sha": SHA, "account-deletion-contract": "v201"},
+                },
+                "spec": {
+                    "serviceAccountName": f"{name}-runtime@{target.project}.iam.gserviceaccount.com",
+                    "containers": [{"image": image}],
+                },
+            }
+            replace(
+                {"metadata": {"name": name, "generation": 0}},
+                template,
+                active,
+                {"prior": active},
+            )
+            plan["settings"][name] = r.settings(services[name], revisions[active], "7")
+
+        with (
+            mock.patch.object(r.cfg, "current", target),
+            mock.patch.object(
+                r, "service", side_effect=lambda n: copy.deepcopy(services[n])
+            ),
+            mock.patch.object(r, "cloud", side_effect=lambda *args: revisions[args[3]]),
+            mock.patch.object(r, "replace", side_effect=replace),
+            mock.patch.object(
+                checks.http.client, "HTTPSConnection", side_effect=connect
+            ),
+        ):
+            if staged:
+                stages = {name: f"{name}-stage" for name in r.SERVICES}
+                plan.update(stage=stages[r.API], sha="c" * 40)
+                for name, key in r.SERVICES.items():
+                    stage = copy.deepcopy(services[name]["spec"]["template"])
+                    stage["metadata"]["name"] = stages[name]
+                    stage["metadata"]["labels"]["deploy-sha"] = plan["sha"]
+                    stage["spec"]["containers"][0]["image"] = (
+                        f"{registry}/{name}@sha256:" + "d" * 64
+                    )
+                    replace(services[name], stage, plan[key], {"stage": stages[name]})
+                del services[r.WEB_SERVICE]["spec"]["template"]["metadata"]["name"]
+                labels = revisions[stages[r.API]]["metadata"]["labels"]
+                with mock.patch.dict(labels, {"deploy-sha": SHA}):
+                    with self.assertRaisesRegex(SystemExit, "stage source"):
+                        r.prepare(plan)
+                with mock.patch.dict(labels, {"account-deletion-contract": "v200"}):
+                    with self.assertRaisesRegex(SystemExit, "cleanup contract"):
+                        r.prepare(plan)
+                web = services[r.WEB_SERVICE]["status"]
+                with mock.patch.dict(web, traffic=web["traffic"][:1]):
+                    with self.assertRaisesRegex(SystemExit, "baseline source"):
+                        r.prepare(plan)
+                with mock.patch.dict(web, latestReadyRevisionName=plan["web"]):
+                    with self.assertRaisesRegex(SystemExit, "pending deployment"):
+                        r.prepare(plan)
+                originals = r.prepare(plan)
+                self.assertEqual(plan["templates"], stages)
+                fail = plan["notices"][r.WEB_SERVICE]
+                with self.assertRaises(TimeoutError):
+                    r.reset_templates(plan, originals)
+                r.verify(plan, "abort")
+                for name in stages:
+                    self.assertEqual(
+                        services[name]["spec"]["template"]["spec"],
+                        revisions[stages[name]]["spec"],
+                    )
+                recovered = revisions[f"{r.API}-baseline-7"]
+                for sha in (SHA, "e" * 40):
+                    with mock.patch.dict(
+                        recovered["metadata"]["labels"], {"deploy-sha": sha}
+                    ):
+                        with self.assertRaisesRegex(SystemExit, "baseline source"):
+                            r.prepare(dict(plan))
+                with mock.patch.dict(recovered["spec"], timeoutSeconds=31):
+                    with self.assertRaisesRegex(SystemExit, "baseline source"):
+                        r.prepare(dict(plan))
+
+                moved = f"{r.API}-next-stage"
+                next_stage = copy.deepcopy(revisions[stages[r.API]])
+                next_stage["metadata"]["name"] = moved
+                next_stage["metadata"]["labels"]["deploy-sha"] = "f" * 40
+                revisions[moved] = next_stage
+                tag = next(
+                    row
+                    for row in services[r.API]["status"]["traffic"]
+                    if row.get("tag") == "stage"
+                )
+                with mock.patch.dict(tag, revisionName=moved):
+                    with self.assertRaisesRegex(SystemExit, "baseline source"):
+                        r.prepare(dict(plan, stage=moved, sha="f" * 40))
+
+                fail = None
+                plan["run"] = "8"
+                originals = r.prepare(plan)
+                self.assertEqual(
+                    plan["templates"], {name: f"{name}-baseline-7" for name in stages}
+                )
+                r.reset_templates(plan, originals)
+                r.abortable(plan)
+                for name in stages:
+                    template = services[name]["spec"]["template"]
+                    self.assertEqual(template["spec"], revisions[stages[name]]["spec"])
+                    self.assertEqual(
+                        template["metadata"]["labels"]["deploy-sha"], plan["sha"]
+                    )
+                return
+
+            with mock.patch.dict(services[r.API]["status"], observedGeneration=0):
+                with self.assertRaisesRegex(SystemExit, "pending deployment"):
+                    r.prepare(plan)
+            with mock.patch.dict(
+                services[r.API]["spec"]["template"]["spec"], timeoutSeconds=30
+            ):
+                with self.assertRaisesRegex(SystemExit, "does not match"):
+                    r.prepare(plan)
+            originals = r.prepare(plan)
+            fail = plan["notices"][r.WEB_SERVICE]
+            with self.assertRaises(TimeoutError):
+                r.reset_templates(plan, originals)
+            for name, key in r.SERVICES.items():
+                self.assertEqual(
+                    r.routes(services[name]), r.desired(plan, name, "abort")
+                )
+                self.assertEqual(
+                    services[name]["spec"]["template"]["spec"],
+                    revisions[plan[key]]["spec"],
+                )
+            fail = None
+            with mock.patch.dict(
+                revisions[f"{r.API}-baseline-7"]["metadata"]["labels"],
+                {"maintenance-base": ""},
+            ):
+                with self.assertRaisesRegex(SystemExit, "baseline source"):
+                    r.prepare(dict(plan))
+            plan["run"] = "70"
+            probe_status = 404
+            with mock.patch.object(checks.time, "sleep"):
+                with self.assertRaisesRegex(SystemExit, "did not serve"):
+                    r.reset_templates(plan, r.prepare(plan))
+            r.verify(plan, "abort")
+            probe_status = 503
+            for run, mode in (("8", "abort"), ("9", "open")):
+                plan["run"] = run
+                probes.clear()
+                originals = r.prepare(plan)
+                r.reset_templates(plan, originals)
+                self.assertEqual(len(set(probes)), 2)
+                r.abortable(plan)
+                with self.assertRaisesRegex(SystemExit, "notice tag collision"):
+                    r.prepare(dict(plan))
+                if mode == "open":
+                    r.switch(plan, "closed")
+                    r.stage_rehearsal(plan)
+                r.switch(plan, mode)
+                r.verify(plan, mode)
+                for name in r.SERVICES:
+                    active, tags = r.routes(services[name])
+                    self.assertNotIn(plan["notices"][name], (active, *tags.values()))
+                    self.assertEqual(set(tags), {"prior"})
+
+            plan.update(run="71", api=plan["candidate_api"], web=plan["candidate_web"])
+            unready = f"{r.API}-baseline-71"
+            with self.assertRaisesRegex(
+                SystemExit, "recovery failed for consent-protocol"
+            ):
+                r.reset_templates(plan, r.prepare(plan))
 
     def test_uat_inventory_requires_both_live_queues(self):
         import sys
@@ -312,6 +652,178 @@ class ProductionVerificationTests(unittest.TestCase):
             maintenance.inventory(plan)
             with self.assertRaisesRegex(SystemExit, "inventory drift"):
                 maintenance.inventory({**plan, "queues": queues[1:]})
+
+    def test_outside_clients_block_preparation_closure_and_drain(self):
+        with mock.patch.object(sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]):
+            import maintenance_revisions as revisions
+            import production_maintenance as engine
+        from scripts.ops import maintenance_drain as drain
+
+        target = engine.cfg.UAT
+        outside = "outside@example.test"
+        now = 1_800_000_000
+        database = f"{target.project}:{target.instance}"
+
+        def connect(principal, stamp="2027-01-15T07:59:00Z", instance=database):
+            return {
+                "logName": f"projects/{target.project}/logs/cloudaudit.googleapis.com%2Factivity",
+                "resource": {"type": "cloudsql_database", "labels": {"database_id": instance}},
+                "timestamp": stamp,
+                "protoPayload": {
+                    "methodName": "cloudsql.instances.connect",
+                    "authenticationInfo": {"principalEmail": principal},
+                    "requestMetadata": {"callerIp": "192.0.2.1", "callerSuppliedUserAgent": "private-agent"},
+                },
+            }
+
+        runtime = connect(target.runtime_account)
+        other = connect(outside)
+        deployer = connect(target.deployer_account)
+        cleared = {"principal": outside, "cleared_at": now - 60}
+        window = dict(
+            main=SHA, sha=SHA, expires=now + 3600, drain_seconds=1200, api="api", web="web",
+            jobs=sorted(target.jobs), queues=sorted(target.queues), image=DIGEST,
+            notice_account="notice", settings={}, cleared_clients=[cleared],
+        )
+        env = dict(
+            GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA=SHA, APPLICATION_SHA=SHA,
+            RUNNER_TEMP=".", MAINTENANCE_BUCKET=target.bucket, MAINTENANCE_ENVIRONMENT="uat",
+            PRIOR_API="api", PRIOR_WEB="web", ACTIVE="false", STAGED="false",
+            PREVIOUS_ACTIVE="false", FENCE="false", WINDOW=json.dumps(window),
+        )
+        window["templates"] = revisions.SERVICES.copy()
+        window["tags"] = dict.fromkeys(revisions.SERVICES, {})
+        pending = None
+
+        def service(name):
+            rev = revisions.SERVICES[name]
+            return {
+                "metadata": {"generation": 2},
+                "status": {
+                    "observedGeneration": 1 if pending == "generation" else 2,
+                    "conditions": [{"type": "Ready", "status": "Unknown" if pending == "status" else "True"}],
+                    "latestCreatedRevisionName": rev, "latestReadyRevisionName": rev,
+                    "traffic": [{"revisionName": rev, "percent": 100}],
+                },
+            }
+
+        with (
+            mock.patch.object(engine.cfg, "current", target),
+            mock.patch.object(engine.time, "time", return_value=now),
+            mock.patch.object(revisions, "service", side_effect=service),
+            mock.patch.object(engine, "cloud") as read,
+        ):
+            read.return_value = [runtime, other, connect(target.maintenance_account), deployer]
+            engine.check_clients(window)
+            query = read.call_args.args
+            self.assertIn(f'resource.labels.database_id="{database}"', query[2])
+            self.assertIn("--freshness=90m", query)
+            self.assertIn("--limit=1000", query)
+            for pending in ("generation", "status"):
+                with self.assertRaisesRegex(SystemExit, "pending deployment"):
+                    engine.check_clients(window)
+            pending = None
+            for case, rows in enumerate((
+                [], None, {}, [other], [runtime] * 1000, [runtime, {}],
+                [runtime, connect("")], [runtime, connect(outside, "bad")],
+                [runtime, dict(other, logName="wrong")], [runtime, connect(outside, instance="other")],
+                [runtime, connect(outside, "2027-01-15T07:59:00.000000001Z")],
+            )):
+                read.return_value = rows
+                with self.subTest(audit_case=case), self.assertRaises(SystemExit):
+                    engine.check_clients(window)
+            read.return_value = [runtime, other]
+            for stamp in ("2027-01-15T07:59:00Z", now - 59.5):
+                engine.check_clients(dict(window, cleared_clients=[dict(cleared, cleared_at=stamp)]))
+            for failure in (OSError(), ValueError()):
+                read.side_effect = failure
+                with self.assertRaisesRegex(SystemExit, "audit unavailable"):
+                    engine.check_clients(window)
+            read.side_effect = None
+            read.return_value = [runtime]
+            for case, invalid in enumerate((
+                None, {}, [cleared, cleared], [dict(cleared, extra=True)],
+                [dict(cleared, principal="*@example.test")], [dict(cleared, principal=target.deployer_account)],
+                [dict(cleared, cleared_at=now + 1)], [dict(cleared, cleared_at=now - 5401)],
+                [dict(cleared, cleared_at="2027-01-15T07:59:00")],
+            )):
+                with self.subTest(clearance_case=case), self.assertRaises(SystemExit):
+                    engine.check_clients(dict(window, cleared_clients=invalid))
+
+            def filtered(*args):
+                return [
+                    row for row in events
+                    if f'resource.labels.database_id="{row["resource"]["labels"]["database_id"]}"' in args[2]
+                ]
+
+            events = [runtime, connect(outside, instance="elsewhere"), other]
+            read.side_effect = filtered
+            with (
+                mock.patch.dict("os.environ", env, clear=True),
+                mock.patch.multiple(engine, **dict.fromkeys((
+                    "unlocked", "inventory", "configure_hosts", "maintenance_database",
+                    "preflight_database", "preflight_monitoring", "preflight_tasks", "restore_audit",
+                    "review", "backup", "record", "start_watch", "snapshot_instances",
+                ), mock.DEFAULT)) as ops,
+                mock.patch.multiple(revisions, **dict.fromkeys((
+                    "prepare", "probe_tags", "application", "reset_templates", "verify_prepared", "switch",
+                ), mock.DEFAULT)) as controls,
+            ):
+                def approve(plan, phase, *_):
+                    self.assertEqual(plan["cleared_clients"], [cleared])
+                    if phase == "drained":
+                        events.append(connect(outside, "2027-01-15T07:59:45Z"))
+
+                ops["review"].side_effect = approve
+                for warm_count in (1, 0):
+                    ops["backup"].reset_mock()
+                    with self.subTest(warm_backups=warm_count), self.assertRaises(SystemExit) as blocked:
+                        engine.main("close")
+                    self.assertEqual(
+                        str(blocked.exception), f"Outside database client: {outside} 2027-01-15T07:59:45Z"
+                    )
+                    self.assertEqual(ops["backup"].call_count, warm_count)
+                    controls["switch"].assert_not_called()
+
+        for wait, argument, clears_at, expected in (
+            (drain.drain, window, None, 420),
+            (drain.drain, window, 500, 560),
+            (drain.idle_database, 1200, None, 180),
+            (drain.idle_database, 1200, 175, 235),
+        ):
+            clock = 0
+
+            def advance(seconds):
+                nonlocal clock
+                clock += seconds
+
+            def clients(sql, timeout):
+                self.assertNotIn("pg_terminate_backend", sql)
+                if sql == drain.CLIENTS:
+                    return "0" if clears_at is not None and clock >= clears_at else "3"
+                self.assertIn("idle in transaction", sql)
+                return "3|2|1"
+
+            def stopped(*_):
+                self.assertIs(wait, drain.drain)
+                return clock >= max(240, clears_at or 0)
+
+            with (
+                self.subTest(phase=wait.__name__, clears_at=clears_at),
+                mock.patch.object(drain.time, "monotonic", side_effect=lambda: clock),
+                mock.patch.object(drain.time, "sleep", side_effect=advance),
+                mock.patch.object(drain, "_psql", side_effect=clients),
+                mock.patch.object(drain, "_instances", side_effect=stopped),
+            ):
+                if clears_at is not None:
+                    wait(argument)
+                else:
+                    with self.assertRaisesRegex(
+                        SystemExit,
+                        "^database clients remain after the application stopped: 2 idle, 1 in transaction$",
+                    ):
+                        wait(argument)
+                self.assertEqual(clock, expected)
 
     def test_maintenance_drain_monitoring_filter_uses_one_of_not_mixed_or(self):
         # Guards Cloud Monitoring v3 timeSeries filter syntax during the 26.12.19 drain.
