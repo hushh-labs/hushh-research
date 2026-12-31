@@ -85,9 +85,11 @@ export class OpenVault {
     return value ?? null;
   }
 
-  /** Oldest first. */
-  list<Value>(kind: Entry["kind"], parent = ""): Promise<Value[]> {
-    return this.read<Value>("WHERE kind = ? AND parent = ? ORDER BY place", kind, parent);
+  /** Oldest first. Without a parent, all of that kind. */
+  list<Value>(kind: Entry["kind"], parent?: string): Promise<Value[]> {
+    return parent === undefined
+      ? this.read<Value>("WHERE kind = ? ORDER BY place", kind)
+      : this.read<Value>("WHERE kind = ? AND parent = ? ORDER BY place", kind, parent);
   }
 
   /** All of it or none of it, also when the app dies halfway. */

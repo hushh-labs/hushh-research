@@ -314,6 +314,14 @@ test("a finished chat is reviewed once, and what it saves can be undone", async 
   assert.doesNotMatch((await agent.listFiles())[0].text, /Oslo/);
 });
 
+test("One finds words from an earlier chat", async () => {
+  const engine = scripted([say("Noted.")], [call("search_chats", { query: "kintsugi" })], [say("Yes.")]);
+  const { agent } = await start(engine);
+  await ask(agent, "The class is about kintsugi");
+  await ask(agent, "What was the class about?");
+  assert.match(engine.requests[2].at(-1).content, /class is about kintsugi/);
+});
+
 test("a day left in a task's title is asked for as the due date", async () => {
   const engine = scripted(
     [call("create_task", { title: "Book flight on Friday" }, "a")],
