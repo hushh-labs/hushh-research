@@ -7,7 +7,7 @@ import { eventInterval, isBusyMeeting, occurrenceKey, overlaps, rangeLabel, sort
 import { attendingVersion, attendPlan, isAttendingAll, setAttendingAll, subscribeAttending } from "@/lib/calendar/calendar-attend-both";
 import { calendarResponse } from "@/lib/calendar/calendar-event-status";
 import { ownerSession, ownsMeeting } from "@/lib/calendar/calendar-meeting-reply";
-import { byMeeting, meetingCopies, nameOf, removalMark, removalsFor, type Removal } from "@/lib/calendar/calendar-removal";
+import { byMeeting, fullNameOf, meetingCopies, nameOf, removalMark, removalsFor, tellApart, type Removal } from "@/lib/calendar/calendar-removal";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import styles from "./calendar-overlap-cards.module.css";
 
@@ -40,7 +40,9 @@ export type KeepMeeting = (kept: CalendarEventSummary, going: Removal[], owner: 
 /** What removing a meeting would change in Google. Empty when it can't be declined or cancelled. */
 export type RemovalsOf = (event: CalendarEventSummary) => Removal[];
 /** What the owner is being asked, held still while the question is open. */
-type Asked = { key: string; title: string; going: Removal[]; mark: string; owner: () => boolean; changed?: boolean };
+type Asked = { key: string; title: string; going: Removal[]; lines: Line[]; mark: string; owner: () => boolean; changed?: boolean };
+/** One meeting that goes, and the accounts it goes from. */
+type Line = { key: string; name: string; cancels: boolean; accounts: string[] };
 
 function hostContext(event: CalendarEventSummary): string {
   const guests = (event.attendees ?? []).filter(person => !person.self && person.email?.toLowerCase() !== event.account_email?.toLowerCase());
@@ -90,12 +92,18 @@ export function CalendarOverlapCard({ userId, events, zone, now, disabled, remov
   }, [events, removalsOf]);
   const canRemove = (event: CalendarEventSummary) => Boolean(removals.get(occurrenceKey(event))?.length);
   const goingFor = (kept: CalendarEventSummary) => clashingWith(kept, events).flatMap(event => removals.get(occurrenceKey(event)) ?? []);
+  /** The name, with what tells it from another meeting of the same name on this card. */
+  const fullName = (event: CalendarEventSummary) => fullNameOf(event, events, zone);
+  const linesFor = (going: Removal[]): Line[] => byMeeting(going).map(group => ({
+    key: occurrenceKey(group[0]!.event), name: fullName(group[0]!.event), cancels: group[0]!.action === "cancel",
+    accounts: group.map(removal => removal.accountEmail).filter(Boolean),
+  }));
   const [asked, setAsked] = useState<Asked | null>(null);
   const askedFrom = useRef<HTMLButtonElement | null>(null);
   const tapKeep = (kept: CalendarEventSummary, button: HTMLButtonElement) => {
     const going = goingFor(kept);
     askedFrom.current = button;
-    setAsked({ key: occurrenceKey(kept), title: nameOf(kept), going, mark: removalMark(going), owner: ownerSession(userId) });
+    setAsked({ key: occurrenceKey(kept), title: fullName(kept), going, lines: linesFor(going), mark: removalMark(going), owner: ownerSession(userId) });
   };
   const confirm = async () => {
     if (busy || !asked) return;
@@ -103,7 +111,7 @@ export function CalendarOverlapCard({ userId, events, zone, now, disabled, remov
     const kept = events.find(event => occurrenceKey(event) === asked.key);
     const going = kept && clashingWith(kept, events).every(canRemove) ? goingFor(kept) : [];
     if (!kept || removalMark(going) !== asked.mark) {
-      setAsked({ ...asked, going, mark: removalMark(going), changed: true });
+      setAsked({ ...asked, ...(kept ? { title: fullName(kept) } : {}), going, lines: linesFor(going), mark: removalMark(going), changed: true });
       return;
     }
     setAsked(null);
@@ -129,11 +137,14 @@ export function CalendarOverlapCard({ userId, events, zone, now, disabled, remov
       const interval = eventInterval(event)!;
       const title = nameOf(event);
       const context = hostContext(event);
-      const meta = [rangeLabel(interval.start, interval.end, zone), context].filter(Boolean).join(" · ");
+      const range = rangeLabel(interval.start, interval.end, zone);
+      // The row already says the time and the host. Two dates of one series on one slot also need their first date.
+      const apart = tellApart(event, events, zone).filter(fact => fact.startsWith("first planned"));
+      const meta = [range, ...apart, context].filter(Boolean).join(" · ");
       const copy = <><strong>{title}</strong><small>{meta}</small></>;
       return <li key={occurrenceKey(event)}>
-        {onOpen ? <button type="button" className={styles.copy} aria-haspopup="dialog" aria-label={`Open ${title}, ${rangeLabel(interval.start, interval.end, zone)}`} onClick={click => onOpen(event, click.currentTarget)}>{copy}</button> : <span className={styles.copy}>{copy}</span>}
-        {offered.has(event) ? <button type="button" className={styles.keep} disabled={disabled || Boolean(busy)} aria-label={`Keep only this: ${title}`} onClick={click => tapKeep(event, click.currentTarget)}>
+        {onOpen ? <button type="button" className={styles.copy} aria-haspopup="dialog" aria-label={["Open " + title, range, ...apart].join(", ")} onClick={click => onOpen(event, click.currentTarget)}>{copy}</button> : <span className={styles.copy}>{copy}</span>}
+        {offered.has(event) ? <button type="button" className={styles.keep} disabled={disabled || Boolean(busy)} aria-label={`Keep only this: ${fullName(event)}`} onClick={click => tapKeep(event, click.currentTarget)}>
           {busy === occurrenceKey(event) ? "Keeping" : "Keep only this"}
         </button> : null}
       </li>;
@@ -156,10 +167,10 @@ export function CalendarOverlapCard({ userId, events, zone, now, disabled, remov
           <AlertDialogTitle className={styles.confirmTitle}>Keep only {asked.title}?</AlertDialogTitle>
           <AlertDialogDescription className={styles.confirmDetail}>
             {asked.changed ? <span role="alert">{asked.going.length ? "Your calendar changed. Check this again." : "Your calendar changed, so there is nothing to decline here now."}</span> : null}
-            {byMeeting(asked.going).map(group => <span key={occurrenceKey(group[0]!.event)}>
-              {nameOf(group[0]!.event)}{group[0]!.action === "cancel" ? " will be cancelled. Google will email any guests."
-                : ` will be declined${group.length > 1 ? " on " : "."}`}
-              {group.length > 1 ? group.map((removal, index) => <bdi key={removal.accountEmail}>{index ? "and " : ""}{removal.accountEmail}{index === group.length - 1 ? "." : index === group.length - 2 ? " " : ", "}</bdi>) : null}
+            {asked.lines.map(({ key, name, cancels, accounts }) => <span key={key}>
+              {name} will be {cancels ? "cancelled" : "declined"}{accounts.length ? " on " : "."}
+              {accounts.map((email, index) => <bdi key={email}>{index && index === accounts.length - 1 ? "and " : ""}{email}{index === accounts.length - 1 ? "." : index === accounts.length - 2 ? " " : ", "}</bdi>)}
+              {cancels ? " Google will email any guests." : null}
             </span>)}
           </AlertDialogDescription>
         </AlertDialogHeader>

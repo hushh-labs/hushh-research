@@ -70,12 +70,12 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
   return <>
     {accessory(single ? <button type="button" className={`${SHELL_PILL_TRIGGER_CLASSNAME} ${own.pill}`} disabled={disabled} aria-haspopup="dialog" aria-label={`Your calendar, ${label}`} data-testid="calendar-account-chip" onClick={() => setManaging(true)}>
       <i className={own.pillDot} style={dotOf(accounts[0]!.account_id)} aria-hidden="true" />
-      <CalendarAccountLabel key={label} label={label} className={own.pillLabel} />
+      <CalendarAccountLabel label={label} />
     </button> : <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" className={`${SHELL_PILL_TRIGGER_CLASSNAME} ${own.pill}`} disabled={disabled} aria-label={`${includeAll ? "Show schedule for" : "Manage accounts,"} ${label}`} data-testid="calendar-account-chip">
           {chosen ? <i className={own.pillDot} style={dotOf(chosen.account_id)} aria-hidden="true" /> : null}
-          <CalendarAccountLabel key={label} label={label} className={own.pillLabel} />
+          <CalendarAccountLabel label={label} arrow />
           <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
         </button>
       </DropdownMenuTrigger>

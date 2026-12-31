@@ -5,6 +5,7 @@ import { calendarResponse, meetingProvider } from "./calendar-schedule-presentat
 import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
 import type { RemovalsOf } from "./calendar-overlap-cards";
 import { declineLabel } from "@/lib/calendar/calendar-decline-label";
+import { tellApart } from "@/lib/calendar/calendar-removal";
 import { meetingPhase, occurrenceKey, overlappingEvents, rangeLabel, type MeetingPhase } from "@/lib/calendar/calendar-schedule-model";
 import { hourLabel, timelineFocusMinute, timelineScrollTop, type TimelineBlock, type TimelineLayout, type TimelineVariant } from "@/lib/calendar/calendar-timeline-model";
 import type { CalendarBoardAccount, CalendarEventSummary } from "@/lib/services/google-calendar-service";
@@ -71,7 +72,10 @@ function Block({ block, startHour, hours, events, accounts, now, zone, nextKey, 
   const removals = onRemove && removalsOf ? removalsOf(event) : [];
   if (onRemove && removals.length) {
     const own = removals[0]!.action === "cancel";
-    const accounts = removals.length > 1 ? `, on ${removals.map(removal => removal.accountEmail).join(" and ")}` : "";
+    // The account it changes, always, and what tells it from another meeting of the same name.
+    const emails = removals.map(removal => removal.accountEmail).filter(Boolean);
+    const apart = tellApart(event, events, zone).filter(fact => fact !== range).map(fact => `, ${fact}`).join("");
+    const accounts = `${apart}${emails.length ? `, on ${emails.join(" and ")}` : ""}`;
     return <SwipeKeepRemoveRow className={styles.item} surfaceClassName={styles.block} rowProps={rowProps} label={label}
       surfaceProps={{ title: tooltip, "aria-haspopup": "dialog", "aria-pressed": selected }} onOpen={trigger => onOpen(event, trigger)}
       confirmOnSwipe

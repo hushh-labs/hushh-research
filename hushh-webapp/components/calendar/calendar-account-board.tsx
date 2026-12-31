@@ -33,7 +33,8 @@ import type { CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import { type CalendarBoardConflict, type CalendarBoardDay, type CalendarBoardRange, type CalendarEventSummary, type CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { CalendarOverlapCard, overlapClusters } from "./calendar-overlap-cards";
 import { ownerSession, OWNER_CHANGED, ownsMeeting, removeMeeting } from "@/lib/calendar/calendar-meeting-reply";
-import { copiesOf, meetingCopies, removalMark, removalsFor, removedLines, type Removal } from "@/lib/calendar/calendar-removal";
+import { forgetConfirmedChange, isChangeConfirmed, recordConfirmedChange, settleConfirmedChanges, withConfirmedChanges } from "@/lib/calendar/calendar-confirmed-changes";
+import { copiesOf, fullNameOf, meetingCopies, removalMark, removalsFor, removedLines, type Removal } from "@/lib/calendar/calendar-removal";
 import { forgetMeeting, rememberMeetings } from "@/lib/calendar/calendar-reminders";
 import { safeMeetingUrl as meetingLink } from "@/lib/calendar/calendar-url";
 import { CalendarConflictPanel } from "./calendar-conflict-panel";
@@ -277,7 +278,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   // restores after this screen opened arrives here too.
   const remembered = useStaleResource<CalendarBoardDay | null>({ cacheKey: scheduleDayCacheKey(key), enabled: false, load: noRead }).data;
   const answered = snapshot.key === viewKey;
-  const board = (answered ? snapshot.value : null) ?? remembered;
+  const readBoard = (answered ? snapshot.value : null) ?? remembered;
+  // A read that has not caught up yet never brings back what Google already confirmed.
+  const board = useMemo(() => readBoard && withConfirmedChanges(ownerKey, readBoard), [readBoard, ownerKey]);
   const error = answered ? snapshot.error : null;
   const loading = !answered && !board;
   // Free time, checks and every action need a read in this session. An old copy only paints.
@@ -358,8 +361,13 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       try {
         const firebaseIdToken = await tokenGetter.current();
         if (!isCurrent()) return;
-        const value = await readScheduleDay({ firebaseIdToken, date, timeZone: zone, durationMinutes: BOARD_MIN_OPENING_MINUTES, accounts: readAccounts.current, unsupportedAccountCount, signal: controller.signal, isEffectCurrent: isCurrent });
-        if (isCurrent()) { setSnapshot({ key: viewKey, value, error: null, read: snapshotVaultUnlockGeneration() }); if (value.complete) storeScheduleDay(key, value); }
+        const read = await readScheduleDay({ firebaseIdToken, date, timeZone: zone, durationMinutes: BOARD_MIN_OPENING_MINUTES, accounts: readAccounts.current, unsupportedAccountCount, signal: controller.signal, isEffectCurrent: isCurrent });
+        if (isCurrent()) {
+          settleConfirmedChanges(ownerKey, read);
+          const value = withConfirmedChanges(ownerKey, read);
+          setSnapshot({ key: viewKey, value, error: null, read: snapshotVaultUnlockGeneration() });
+          if (value.complete) storeScheduleDay(key, value);
+        }
       } catch (failure) {
         if (!isCurrent()) return;
         const ended = accessEnded(failure);
@@ -369,7 +377,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       }
     })();
     return () => { controller.abort(); request.current += 1; };
-  }, [requestKey, key, viewKey, readSession, date, zone, unsupportedAccountCount, revision, connectionRevision, userId]);
+  }, [requestKey, key, viewKey, ownerKey, readSession, date, zone, unsupportedAccountCount, revision, connectionRevision, userId]);
   // Week and Month need the days around the selected one. Re-read only when the visible
   // window, the owner or an account changes, not when another day in it is picked or tabs switch.
   const rangeFrom = period === "month" ? monthGrid(date)[0]! : weekStart(date);
@@ -600,6 +608,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     // A day read started before confirmation must not restore or cache the old RSVP.
     request.current += 1;
     const { accountId, accountEmail } = targetOf(event);
+    if (answer === "declined") recordConfirmedChange(ownerKey, event, "decline"); else forgetConfirmedChange(ownerKey, event);
     setSnapshot(previous => previous.key !== viewKey || !previous.value ? previous
       : { ...previous, value: applyReply(previous.value, { accountId, calendarId: event.calendar_id || "primary", eventId: event.id || "", email: accountEmail, answer }) });
     if (answer === "declined") rememberMeetings(userId, [], [occurrenceKey(event)]);
@@ -629,15 +638,10 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     const event = dayCopies.byKey.get(occurrenceKey(removal.event));
     return Boolean(live && event && canRemoveCopy(event) && removalMark([{ event, accountEmail: event.account_email ?? "", action: ownsMeeting(event, event.account_email ?? "") ? "cancel" : "decline" }]) === removalMark([removal]));
   };
-  /** Declines Google confirmed here, so a day read too early to show one never makes its retry look like a failure. */
-  const confirmedDeclines = useRef(new Set<string>());
   const showRemoved = ({ event, action }: Removal) => {
-    if (action === "decline") {
-      confirmedDeclines.current.add(removalMark([{ event, accountEmail: event.account_email ?? "", action }]));
-      showReply(event, "declined");
-      return;
-    }
+    if (action === "decline") { showReply(event, "declined"); return; }
     const gone = copiesOf(event, dayCopies.copies);
+    for (const copy of gone) recordConfirmedChange(ownerKey, copy, "cancel");
     request.current += 1;
     setSnapshot(previous => previous.key !== viewKey || !previous.value ? previous
       : { ...previous, value: gone.reduce((day, copy) => applyConfirmedChange(day, { action: "cancel", accountId: targetOf(copy).accountId, event: copy }), previous.value) });
@@ -645,7 +649,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   };
   /**
    * Exactly the changes the owner was shown, one at a time. Each one Google confirms is recorded there and then,
-   * and the first that fails stops the rest, so trying again asks only for what is left.
+   * and the first that fails stops the rest, so trying again asks only for what is left. One that is already
+   * confirmed is never sent again, even while a slow read still shows it as waiting.
    */
   const removeAsked = async (asked: readonly Removal[], owner: () => boolean, reason: string): Promise<{ done: Removal[]; failure: unknown }> => {
     const done: Removal[] = [];
@@ -655,19 +660,22 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         if (!stillAsked.current(removal)) throw new Error("This meeting changed. Check it, then try again.");
       };
       try {
+        if (!owner()) throw new Error(OWNER_CHANGED);
+        if (isChangeConfirmed(ownerKey, removal.event)) { done.push(removal); continue; }
         check();
         await removeMeeting({ ...targetOf(removal.event), check }, reason);
       } catch (failure) {
-        const already = failure && typeof failure === "object" && "reasonCode" in failure && failure.reasonCode === "calendar_invitation_already_responded";
-        if (!already || !confirmedDeclines.current.has(removalMark([removal]))) return { done, failure };
+        return { done, failure };
       }
       done.push(removal);
       showRemoved(removal);
     }
     return { done, failure: null };
   };
+  /** A meeting's name, with what tells it from another of the same name on this day. */
+  const nameHere = (event: CalendarEventSummary) => fullNameOf(event, [...dayCopies.byKey.values()], zone);
   const changeFailed = (failure: unknown, done: readonly Removal[], asked: readonly Removal[]) => morphyToast.error(
-    [...removedLines(done, asked).map(line => `${line}.`), userSafeToastErrorMessage(failure, "Calendar couldn't be changed. Try again.")].join(" "),
+    [...removedLines(done, asked, nameHere).map(line => `${line}.`), userSafeToastErrorMessage(failure, "Calendar couldn't be changed. Try again.")].join(" "),
     { className: presentationStyles.toast });
   const keepMeeting = async (kept: CalendarEventSummary, going: Removal[], owner: () => boolean) => {
     if (busy || actionBusy || !live || !going.length) return;
@@ -677,7 +685,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       // Someone else is signed in now: none of this is theirs to read.
       if (!owner()) return;
       if (failure) { changeFailed(failure, done, going); return; }
-      setOverlapConfirmation({ id: `${occurrenceKey(kept)}:${Date.now()}`, message: `Kept ${kept.title || "meeting"}; ${removedLines(done, going).join(", ")}.` });
+      setOverlapConfirmation({ id: `${occurrenceKey(kept)}:${Date.now()}`, message: `Kept ${nameHere(kept)}; ${removedLines(done, going, nameHere).join(", ")}.` });
     } finally {
       setActionBusy(false);
       settleChange();

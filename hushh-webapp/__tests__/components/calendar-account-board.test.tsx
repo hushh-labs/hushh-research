@@ -6,6 +6,7 @@ import { cloneElement, useEffect, useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as replies from "@/lib/calendar/calendar-meeting-reply";
+import { clearConfirmedChanges } from "@/lib/calendar/calendar-confirmed-changes";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
@@ -178,6 +179,7 @@ describe("three-account Calendar board", () => {
 
   beforeEach(() => {
     window.sessionStorage.clear();
+    clearConfirmedChanges();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(`${date}T08:00:00Z`));
     vi.clearAllMocks();
@@ -1384,9 +1386,10 @@ describe("three-account Calendar board", () => {
         : account.account_id === "third" ? { ...account, events: [copy("third", "copy")] } : account) };
     });
 
-    it.each(["Keep only this", "swipe"])("records each account Google confirms and retries only the rest (%s)", async way => {
+    // "slow": every read still shows both as waiting, so only what was confirmed here can stop a second decline.
+    it.each([["Keep only this", "live"], ["swipe", "live"], ["Keep only this", "slow"], ["swipe", "slow"]])("records each account Google confirms and retries only the rest (%s, %s read)", async (way, read) => {
       const done: string[] = [];
-      twoCopies(() => done);
+      twoCopies(() => read === "live" ? done : []);
       const remove = vi.spyOn(replies, "removeMeeting").mockImplementation(async ({ event: meeting }) => {
         if (meeting.id === "copy" && remove.mock.calls.length < 3) throw new Error("Calendar refused that.");
         done.push(meeting.id!);
@@ -1408,13 +1411,38 @@ describe("three-account Calendar board", () => {
         await waitFor(() => expect(failed).toHaveBeenCalledWith("Client call declined on second@example.com. Calendar refused that.", expect.anything()));
         await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
         await waitFor(() => expect(screen.getByRole("button", { name: "Keep only this: Planning review" })).toBeEnabled());
+        const reads = mocks.boardDay.mock.calls.length;
+        await act(async () => {});
+        expect(reads).toBeGreaterThan(1);
         await ask();
         await waitFor(() => expect(remove).toHaveBeenCalledTimes(3));
         expect(remove.mock.calls.map(([target]) => target.event.id)).toEqual(["two", "copy", "copy"]);
+        // Both are settled now, whatever the read says.
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Keep only this: Planning review" })).toBeNull());
       } finally {
         remove.mockRestore();
         failed.mockRestore();
       }
+    });
+
+    it("names the account and the first date when two dates of one series sit on the same time", async () => {
+      const dated = (id: string, day: string) => ({ ...meetingB, id, title: "Weekly sync", recurring_event_id: "weekly", ical_uid: "weekly", start: { dateTime: "2026-10-21T10:30:00Z" }, end: { dateTime: "2026-10-21T11:30:00Z" },
+        original_start_time: { dateTime: `2026-10-${day}T10:30:00Z` }, attendees: [{ email: "second@example.com", self: true, response_status: "needsAction" }] });
+      mocks.boardDay.mockImplementation(async ({ date: day, timeZone }: { date: string; timeZone: string }) => ({ ...board, date: day, time_zone: timeZone,
+        accounts: board.accounts.map(account => account.account_id === "second" ? { ...account, events: [dated("moved", "14"), dated("own", "21")] } : { ...account, events: [] }) }));
+      const planned = (day: string) => new RegExp(`first planned for Wed,? ${day} Oct, \\d`);
+      render(page());
+      const keep = await screen.findByRole("button", { name: /^Keep only this: Weekly sync \(first planned for Wed,? 21 Oct/ });
+      expect(screen.getByRole("button", { name: /^Keep only this: Weekly sync \(first planned for Wed,? 14 Oct/ })).toBeInTheDocument();
+      fireEvent.click(keep);
+      const question = await screen.findByRole("alertdialog");
+      expect(within(question).getByRole("heading")).toHaveTextContent(planned("21"));
+      expect(within(question).getByText(/will be declined on/)).toHaveTextContent(planned("14"));
+      expect(within(question).getByText(/will be declined on/)).toHaveTextContent("second@example.com");
+      fireEvent.click(within(question).getByRole("button", { name: "Go back" }));
+      const swiped = screen.getAllByRole("button", { name: /^Weekly sync/ }).find(button => button.closest("[data-calendar-timeline]"))!;
+      fireEvent.keyDown(swiped, { key: "Delete" });
+      expect((await screen.findByRole("button", { name: "Decline" })).closest('[role="alertdialog"], [role="dialog"], li')).toHaveTextContent(/first planned for .*, on second@example\.com/);
     });
 
     it("stops between accounts when someone else signs in, and tells them nothing", async () => {

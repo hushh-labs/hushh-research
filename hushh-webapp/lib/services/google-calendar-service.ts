@@ -498,7 +498,7 @@ export class GoogleCalendarService {
       throw new DOMException("The Calendar account changed.", "AbortError");
     }
     if (privateOwner) {
-      const value = await confirmPrivateGoogleAction(params.proposalId, 'calendar', params.reviewContract, params.accountId);
+      const value = await confirmPrivateGoogleAction(params.proposalId, 'calendar', params.reviewContract, params.accountId, params.isEffectCurrent);
       if (!['create', 'reschedule', 'cancel'].includes(String(value.action)) || !value.event || typeof value.event !== 'object') throw new Error('Your agent could not confirm the Calendar outcome.');
       return value as CalendarExecution;
     }
