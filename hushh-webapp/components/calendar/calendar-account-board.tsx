@@ -5,7 +5,7 @@ import { NativeCalendarLayer, NativeCalendarBoardScope, NativeCalendarReactOnly,
 import { shiftCalendarDate } from "./calendar-schedule-presentation";
 import { Browser } from "@capacitor/browser";
 import presentationStyles from "./calendar-presentation.module.css";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Cake, Confetti } from "@/components/icons/ui/calendar-occasion-icons";
 import { AppPageContentRegion, AppPageHeaderRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
@@ -154,7 +154,15 @@ export function invitationsEmpty(accounts: GoogleCalendarAccount[], date: string
   return entries.every(entry => Boolean(entry) && entry!.date === date && entry!.ready && !entry!.failed && entry!.total === 0);
 }
 
-function InvitationsSummary({ accounts, scopeKnown, date, today, summaries, onShow }: { today: string; accounts: GoogleCalendarAccount[]; scopeKnown: boolean; date: string; summaries: Record<string, InvitationSummary>; onShow: () => void }) {
+function InvitationsBanner({ accounts, scopeKnown, date, today, summaries, onShow, trailing }: {
+  accounts: GoogleCalendarAccount[];
+  scopeKnown: boolean;
+  date: string;
+  today: string;
+  summaries: Record<string, InvitationSummary>;
+  onShow: () => void;
+  trailing: ReactNode;
+}) {
   const entries = accounts.map(account => summaries[account.account_id]).filter((entry): entry is InvitationSummary => Boolean(entry) && entry!.date === date);
   const ready = accounts.length === 0 || (entries.length === accounts.length && entries.every(entry => entry.ready));
   const failed = entries.some(entry => entry.failed);
@@ -162,10 +170,14 @@ function InvitationsSummary({ accounts, scopeKnown, date, today, summaries, onSh
   const needs = entries.reduce((total, entry) => total + (entry.ready ? entry.needs : 0), 0);
   const overlaps = ready ? entries.reduce((total, entry) => total + entry.overlaps, 0) : null;
   const day = date === today ? null : new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(date));
-  return <CalendarBannerSummary busy={!ready}
-    headline={needs ? <CalendarBannerCount onClick={onShow}>{needs} {needs === 1 ? "invitation" : "invitations"}</CalendarBannerCount>
-      : scopeKnown && ready && !failed ? "No pending invitations" : "Invitations"}
-    detail={!ready ? "Checking" : failed ? "Some invitations unavailable" : overlaps ? (day ? day + " · " : "") + overlaps + (overlaps === 1 ? " overlaps your schedule" : " overlap your schedule") : day} />;
+  const complete = scopeKnown && ready && !failed;
+  const badge = !complete ? "clock" : overlaps ? "overlap" : needs ? "clock" : "check";
+  return <CalendarHeroBanner kind="invitations" badge={badge} trailing={trailing}>
+    <CalendarBannerSummary busy={!ready}
+      headline={needs ? <CalendarBannerCount onClick={onShow}>{needs} {needs === 1 ? "invitation" : "invitations"}</CalendarBannerCount>
+        : complete ? "No pending invitations" : "Invitations"}
+      detail={!ready ? "Checking" : failed ? "Some invitations unavailable" : overlaps ? (day ? day + " · " : "") + overlaps + (overlaps === 1 ? " overlaps your schedule" : " overlap your schedule") : day} />
+  </CalendarHeroBanner>;
 }
 
 export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionLive = true, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, ownerName, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
@@ -219,7 +231,11 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   }), []);
   const visibleAccounts = (status.accounts || []).filter(account => scope === "all" || scope === account.account_id).slice(0, 3);
   const invitationAccounts = visibleAccounts.filter(account => account.connected);
-  const invitationScopeKnown = connectionLive && invitationAccounts.length > 0 && invitationAccounts.length === visibleAccounts.length;
+  // The board can show three accounts even when the provider reports more.
+  const allAccountsCovered = visibleAccounts.length === status.accounts?.length && status.account_list !== "unavailable"
+    && !status.over_limit && !status.unsupported_account_count;
+  const invitationScopeKnown = connectionLive && invitationAccounts.length > 0
+    && invitationAccounts.length === visibleAccounts.length && (scope !== "all" || allAccountsCovered);
   const invitationAccount = scope === "all" ? undefined : scope;
   const selectedInsightsAccount = visibleAccounts.find(account => account.connected);
   const insightsAccount = selectedInsightsAccount?.account_id ?? scope;
@@ -760,15 +776,14 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         <>{visitedTabs.has("board") ? scheduleView : null}</>
         <>{visitedTabs.has("invitations") ? (
           <section ref={invitationList} className={styles.secondary} aria-label="Invitations">
-            <CalendarHeroBanner kind="invitations"
+            <InvitationsBanner today={today} accounts={invitationAccounts} scopeKnown={invitationScopeKnown}
+              date={invitationDate} summaries={invitationSummaries} onShow={showInvitations}
               trailing={<div className={heroStyles.trailingGroup}>
                 {invitationDate !== today ? <CalendarBannerToday onClick={() => setInvitationDate(today)} /> : null}
                 <CalendarDateTrigger size="title" disabled={busy || actionBusy} onClick={() => setInvitationPicking(true)}>
                   <time dateTime={invitationDate.slice(0, 7)}>{new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "short", year: "numeric" }).format(new Date(`${invitationDate}T12:00:00Z`))}</time>
                 </CalendarDateTrigger>
-              </div>}>
-              <InvitationsSummary today={today} accounts={invitationAccounts} scopeKnown={invitationScopeKnown} date={invitationDate} summaries={invitationSummaries} onShow={showInvitations} />
-            </CalendarHeroBanner>
+              </div>} />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[13px] font-medium text-[color:var(--app-secondary-label)]">
                 {new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(`${invitationDate}T12:00:00Z`))}
