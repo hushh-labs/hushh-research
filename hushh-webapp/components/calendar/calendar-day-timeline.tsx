@@ -3,8 +3,9 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
 import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
-import { ownsMeeting } from "@/lib/calendar/calendar-meeting-reply";
+import type { RemovalsOf } from "./calendar-overlap-cards";
 import { declineLabel } from "@/lib/calendar/calendar-decline-label";
+import { tellApart } from "@/lib/calendar/calendar-removal";
 import { meetingPhase, occurrenceKey, overlappingEvents, rangeLabel, type MeetingPhase } from "@/lib/calendar/calendar-schedule-model";
 import { hourLabel, timelineFocusMinute, timelineScrollTop, type TimelineBlock, type TimelineLayout, type TimelineVariant } from "@/lib/calendar/calendar-timeline-model";
 import type { CalendarBoardAccount, CalendarEventSummary } from "@/lib/services/google-calendar-service";
@@ -33,12 +34,15 @@ function blockFacts({ event, events, account, now, zone, nextKey, multiAccount, 
   return { label, status };
 }
 
-function Block({ block, startHour, hours, events, accounts, now, zone, nextKey, multiAccount, selected, onOpen, onRemove, canRemove }: {
+function Block({ block, startHour, hours, events, accounts, now, zone, nextKey, multiAccount, selected, onOpen, onRemove, onAskRemove, removalsOf }: {
   block: TimelineBlock; startHour: number; hours: number; events: CalendarEventSummary[]; accounts: CalendarBoardAccount[]; now: number; zone: string;
   nextKey: string | null; multiAccount: boolean; selected: boolean;
   onOpen: (event: CalendarEventSummary, trigger: HTMLButtonElement) => void;
   onRemove?: (event: CalendarEventSummary) => Promise<void>;
-  canRemove?: (event: CalendarEventSummary) => boolean;
+  /** The question is opening: hold what it is about, so the answer covers only that. */
+  onAskRemove?: (event: CalendarEventSummary) => void;
+  /** What removing it would change. Empty when it can't be removed. */
+  removalsOf?: RemovalsOf;
 }) {
   const { event } = block;
   const phase = meetingPhase(event, now);
@@ -65,13 +69,18 @@ function Block({ block, startHour, hours, events, accounts, now, zone, nextKey, 
     <span className={styles.meta}><span className={styles.range}>{range}</span>{status ? <span className={styles.status}>{status}</span> : null}</span>
   </>;
   // Swipe or hold, as in Feed: one way removes (after asking), the other keeps the meeting as it is.
-  if (onRemove && canRemove?.(event)) {
-    const own = ownsMeeting(event, email);
+  const removals = onRemove && removalsOf ? removalsOf(event) : [];
+  if (onRemove && removals.length) {
+    const own = removals[0]!.action === "cancel";
+    // The account it changes, always, and what tells it from another meeting of the same name.
+    const emails = removals.map(removal => removal.accountEmail).filter(Boolean);
+    const apart = tellApart(event, events, zone).filter(fact => fact !== range).map(fact => `, ${fact}`).join("");
+    const accounts = `${apart}${emails.length ? `, on ${emails.join(" and ")}` : ""}`;
     return <SwipeKeepRemoveRow className={styles.item} surfaceClassName={styles.block} rowProps={rowProps} label={label}
       surfaceProps={{ title: tooltip, "aria-haspopup": "dialog", "aria-pressed": selected }} onOpen={trigger => onOpen(event, trigger)}
       confirmOnSwipe
-      confirmTitle={own ? "Cancel this meeting?" : "Decline this meeting?"} confirmDetail={`${name}, ${range}`} confirmAction={own ? "Cancel meeting" : "Decline"}
-      onRemove={() => onRemove(event)} onKeep={() => {}}>{content}</SwipeKeepRemoveRow>;
+      confirmTitle={own ? "Cancel this meeting?" : "Decline this meeting?"} confirmDetail={`${name}, ${range}${accounts}`} confirmAction={own ? "Cancel meeting" : "Decline"}
+      onAskRemove={() => onAskRemove?.(event)} onRemove={() => onRemove(event)} onKeep={() => {}}>{content}</SwipeKeepRemoveRow>;
   }
   return <li className={styles.item} {...rowProps}>
     <button type="button" className={styles.block} aria-haspopup="dialog" aria-pressed={selected} title={tooltip}
@@ -101,12 +110,15 @@ export function CalendarDayTimelineSkeleton() {
   </div>;
 }
 
-export function CalendarDayTimeline({ layout, accounts, now, zone, date, today, nextKey, multiAccount, selectedKey, onOpen, onRemove, canRemove, emptyText }: {
+export function CalendarDayTimeline({ layout, accounts, now, zone, date, today, nextKey, multiAccount, selectedKey, onOpen, onRemove, onAskRemove, removalsOf, emptyText }: {
   layout: TimelineLayout; accounts: CalendarBoardAccount[]; now: number; zone: string; date: string; today: string; nextKey: string | null;
   multiAccount: boolean; selectedKey: string | null; emptyText: string;
   onOpen: (event: CalendarEventSummary, trigger: HTMLButtonElement) => void;
   onRemove?: (event: CalendarEventSummary) => Promise<void>;
-  canRemove?: (event: CalendarEventSummary) => boolean;
+  /** The question is opening: hold what it is about, so the answer covers only that. */
+  onAskRemove?: (event: CalendarEventSummary) => void;
+  /** What removing it would change. Empty when it can't be removed. */
+  removalsOf?: RemovalsOf;
 }) {
   const { startHour, endHour, blocks } = layout;
   const hours = endHour - startHour;
@@ -136,7 +148,7 @@ export function CalendarDayTimeline({ layout, accounts, now, zone, date, today, 
           {layout.nowOffset !== null ? <div className={styles.now} style={{ top: `${layout.nowOffset}%` }} data-now-line aria-hidden="true"><i /></div> : null}
           <ol className={styles.blocks} aria-label="Meetings">
             {blocks.map(block => <Block key={block.key} block={block} startHour={startHour} hours={hours} events={events} accounts={accounts} now={now} zone={zone}
-              nextKey={nextKey} multiAccount={multiAccount} selected={selectedKey === block.key} onOpen={onOpen} onRemove={onRemove} canRemove={canRemove} />)}
+              nextKey={nextKey} multiAccount={multiAccount} selected={selectedKey === block.key} onOpen={onOpen} onRemove={onRemove} onAskRemove={onAskRemove} removalsOf={removalsOf} />)}
           </ol>
         </div>
       </div>

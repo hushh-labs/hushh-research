@@ -749,11 +749,7 @@ for (const width of [390, 1280]) {
       await showConnectTab(page, "Find people");
       const findPeople = page.getByRole("textbox", { name: "Search people", exact: true });
       await expect(findPeople).toHaveAttribute("placeholder", "Search by name or mail");
-      const filters = page.getByRole("group", { name: "Filter people search" });
-      await expect(filters.getByRole("button")).toHaveText(["All", "Name", "Mail"]);
-      await filters.getByRole("button", { name: "Mail" }).click();
-      await expect(findPeople).toHaveAttribute("placeholder", "Search by mail");
-      await filters.getByRole("button", { name: "All" }).click();
+      await expect(page.getByRole("group", { name: "Filter people search" })).toHaveCount(0);
       const discovery = await check(findPeople);
       await page.screenshot({ path: testInfo.outputPath("find-people.png") });
       await showConnectTab(page, "Connections");

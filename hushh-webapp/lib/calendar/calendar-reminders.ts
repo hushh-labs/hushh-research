@@ -42,7 +42,7 @@ const KEPT_LIMIT = 200, KEPT_AFTER_MS = 24 * 60 * 60_000;
 let kept: Kept = {};
 
 /** A short one-way mark for a meeting key, which can hold a calendar's address. */
-function mark(key: string): string {
+export function mark(key: string): string {
   let high = 0xdeadbeef, low = 0x41c6ce57;
   for (let index = 0; index < key.length; index += 1) {
     const code = key.charCodeAt(index);

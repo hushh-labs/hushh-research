@@ -1,7 +1,6 @@
 "use client";
 
-import { emailHtmlToText } from "@/lib/mail/email-html";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, Copy, MoreHorizontal, Pencil, X } from "@/components/icons";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup,
@@ -15,22 +14,20 @@ import { upperMeridiem, zoneAbbreviation } from "@/lib/calendar/calendar-insight
 import { friendlyName } from "@/lib/calendar/calendar-invitation-model";
 import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import {
-  eventInterval, isBusyMeeting, isCivilDate, occurrenceKey, rangeLabel, seriesKey, shiftDate, sortByStart, type ScheduleInterval,
+  eventInterval, isCivilDate, occurrenceKey, rangeLabel, seriesKey, type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
-import { CalendarMeetingBriefContext } from "./calendar-meeting-brief-context";
 import { CalendarMeetingReply } from "./calendar-meeting-reply";
 import { ownsMeeting, type MeetingAnswer } from "@/lib/calendar/calendar-meeting-reply";
 import { REMINDER_CHOICES, reminderChoice, setReminderChoice } from "@/lib/calendar/calendar-reminders";
-import { readScheduleRange, readPrivateEventDetail, type CalendarEventDetail } from "@/lib/calendar/calendar-schedule-reads";
-import { CacheService } from "@/lib/services/cache-service";
+import { readPrivateEventDetail, type CalendarEventDetail } from "@/lib/calendar/calendar-schedule-reads";
 import { clashesFor } from "@/lib/calendar/calendar-timeline-model";
 import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-schedule-tasks";
 import type {
-  CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary,
+  CalendarBoardAccount, CalendarBoardDay, CalendarEventSummary,
 } from "@/lib/services/google-calendar-service";
-import { CANCEL_GUEST_NOTE, NO_CANCEL_REASON } from "./calendar-cancel-copy";
+import { cancelGuestNote, NO_CANCEL_REASON } from "./calendar-cancel-copy";
 import { MeetingBellIcon, MeetingBinIcon } from "./calendar-meeting-icons";
-import { MeetingBriefDisclosure, MeetingCalendar, MeetingCall, MeetingGuests, MeetingHeader } from "./calendar-meeting-parts";
+import { MeetingCalendar, MeetingCall, MeetingGuests, MeetingHeader } from "./calendar-meeting-parts";
 import styles from "./calendar-meeting-dialog.module.css";
 
 type Mode = "view" | "move" | "cancel";
@@ -64,7 +61,7 @@ function shortDateFormat(isoDate: string): string {
 /**
  * The meeting window: one centred dialog on every screen size.
  * Preserves live cross-calendar Move clash checks, 1-line Cancel review-first flow, real follow-ups
- * (`Still open` + `Mark done`), recurring series disclosure, and Mail/Drive-safe Meeting Brief preview.
+ * (`Still open` + `Mark done`).
  */
 export function CalendarMeetingInspector({
   event,
@@ -72,7 +69,6 @@ export function CalendarMeetingInspector({
   zone,
   now,
   board,
-  range,
   people,
   followups = [],
   taskActions = null,
@@ -80,7 +76,6 @@ export function CalendarMeetingInspector({
   userId,
   getVaultOwnerToken,
   getIdToken,
-  onChat,
   disabled,
   resolving = false,
   readDay,
@@ -97,7 +92,6 @@ export function CalendarMeetingInspector({
   zone: string;
   now: number;
   board: CalendarBoardDay | null;
-  range?: CalendarBoardRange | null;
   people?: CalendarHusshPeople;
   followups?: readonly FollowupTask[];
   taskActions?: ScheduleTaskActions | null;
@@ -105,13 +99,12 @@ export function CalendarMeetingInspector({
   userId: string;
   getIdToken: () => Promise<string>;
   getVaultOwnerToken?: () => string | null;
-  onChat?: (prompt?: string) => void;
   disabled: boolean;
   resolving?: boolean;
   readDay?: (date: string, signal: AbortSignal) => Promise<CalendarBoardDay>;
   onClose: () => void;
   onReviewMove?: (slot: ScheduleInterval, trigger: HTMLButtonElement) => void;
-  onReviewCancel?: (reason: string, trigger: HTMLButtonElement) => void;
+  onReviewCancel?: (reason: string, trigger: HTMLButtonElement, guests?: number) => void;
   /** Open the full edit form, with the meeting's own words and guests. Organisers only. */
   onEdit?: (details: { description: string; location: string; attendees: string[] }, trigger: HTMLButtonElement) => void;
   onAnswered?: (answer: MeetingAnswer) => void;
@@ -241,61 +234,11 @@ export function CalendarMeetingInspector({
       .filter(Boolean).join(" · ");
   }, [guests]);
   const otherGuests = useMemo(() => guests.filter(g => !g.isSelf), [guests]);
-  const affectedGuestsLabel = otherGuests.length === 0
-    ? ""
-    : otherGuests.length === 1
-      ? otherGuests[0]!.name
-      : otherGuests.length === 2
-        ? `${otherGuests[0]!.name} and ${otherGuests[1]!.name}`
-        : `${otherGuests[0]!.name} and ${otherGuests.length - 1} others`;
+  // Unknown until the private agent has sent the guest list, so the form never says there is nobody to tell.
+  const affectedGuests = guestsKnown ? otherGuests.length : undefined;
 
   const guestCount = guests.length || (event.attendee_count ?? 0);
   const series = seriesKey(event);
-  const [briefOpen, setBriefOpen] = useState(false);
-  const agenda = useMemo(() => {
-    if (!briefOpen) return "";
-    const text = /<[a-z][^>]*>/i.test(description) ? emailHtmlToText(description) : description;
-    return text.trim();
-  }, [briefOpen, description]);
-  const [instances, setInstances] = useState<CalendarEventSummary[]>([]);
-  const token = useRef(getIdToken);
-  useEffect(() => { token.current = getIdToken; });
-  // Load surrounding recurring-series dates only when the brief opens,
-  // cached for 60s so opening a meeting never triggers a redundant schedule/today refetch.
-  const accountId = account?.account_id;
-  useEffect(() => {
-    if (!series || !local?.date || !accountId || !briefOpen) return;
-    const day = local.date;
-    const cacheKey = `calendar_inspector_series:${userId}:${accountId}:${day}:${zone}`;
-    const cached = CacheService.getInstance().peek<CalendarEventSummary[]>(cacheKey);
-    if (cached?.isFresh) {
-      setInstances(cached.data);
-      return;
-    }
-    const controller = new AbortController();
-    const { signal } = controller;
-    void token.current().then(firebaseIdToken => readScheduleRange({
-      firebaseIdToken, startDate: shiftDate(day, -14), endDate: shiftDate(day, 14), timeZone: zone,
-      accounts: [{ account_id: accountId, google_email: email, connected: true }],
-      signal, isEffectCurrent: () => !signal.aborted,
-    })).then(result => {
-      if (!signal.aborted) {
-        const events = result.accounts.find(row => row.account_id === accountId)?.events ?? [];
-        if (result.complete) CacheService.getInstance().set(cacheKey, events, 60_000);
-        setInstances(events);
-      }
-    }).catch(() => { /* Keep the dates already on the Schedule. */ });
-    return () => controller.abort();
-  }, [series, local?.date, zone, accountId, email, userId, briefOpen]);
-  const family = useMemo(() => {
-    if (!series) return [event];
-    const visible = range?.accounts.find(row => row.account_id === accountId)?.events ?? [];
-    const matches = [...visible, ...instances, event].filter(item =>
-      seriesKey(item) === series && item.status !== "cancelled" && eventInterval(item));
-    return sortByStart([...new Map(matches.map(item => [occurrenceKey(item), item])).values()]);
-  }, [event, series, range, instances, accountId]);
-  const briefSource = ended ? event : family.filter(item =>
-    isBusyMeeting(item, email) && (eventInterval(item)?.end ?? Infinity) <= now).at(-1);
   const openFollowups = followups.filter(task => {
     const saved = task.item.meetingFollowup;
     return !task.done && task.item.status === "pending" && saved &&
@@ -406,11 +349,6 @@ export function CalendarMeetingInspector({
     }
   };
 
-  const openChatBrief = () => {
-    if (!onChat) return;
-    onChat(`Prepare a concise meeting brief for "${headingText}" (${when})${guests.length ? ` with ${guests.map(g => g.name).join(", ")}` : ""}. Use only my already-connected Calendar, Mail, and Drive context; do not ask to connect any new service.`);
-  };
-
   return (
     <div className={styles.dialogRoot} data-calendar-inspector data-calendar-meeting-dialog data-mode={mode}>
       <MeetingHeader title={headingText} when={when} date={local?.date ?? event.start?.date} compact={mode !== "view"}
@@ -465,7 +403,7 @@ export function CalendarMeetingInspector({
       <div className={styles.body}>
         {canReply && local ? <CalendarMeetingReply key={key} organizerEmail={organizer?.email ?? null}
           current={answered === "accepted" || answered === "declined" || answered === "tentative" ? answered : null} disabled={disabled}
-          target={{ userId, accountId: event.account_id || account?.account_id || "default", accountEmail: email, event, date: local.date, zone, getIdToken, getVaultOwnerToken }}
+          target={{ userId, accountId: event.account_id || account?.account_id || "default", accountEmail: email, event, date: local.date, zone, getIdToken, getVaultOwnerToken, answered }}
           onAnswered={answer => onAnswered?.(answer)} onConnectMail={onConnectMail} /> : null}
 
         {!resolving && conferenceUrl && !ended ? (
@@ -601,13 +539,12 @@ export function CalendarMeetingInspector({
           <form className={styles.form} aria-label="Cancel meeting" onSubmit={submit => {
             submit.preventDefault();
             const submitter = (submit.nativeEvent as SubmitEvent).submitter;
-            if (submitter instanceof HTMLButtonElement) onReviewCancel?.(reason.trim() || NO_CANCEL_REASON, submitter);
+            if (submitter instanceof HTMLButtonElement) onReviewCancel?.(reason.trim() || NO_CANCEL_REASON, submitter, affectedGuests);
           }}>
-            {affectedGuestsLabel ? (
-              <p className={styles.cancelAffected}>This cancels the meeting and notifies <strong>{affectedGuestsLabel}</strong>.</p>
-            ) : (
-              <p className={styles.cancelAffected}>This removes the meeting from your calendar.</p>
-            )}
+            <p className={styles.cancelAffected}>{affectedGuests === 0 ? "This removes the meeting from your calendar."
+              : affectedGuests === 1 ? <>This cancels the meeting with <strong>{otherGuests[0]!.name}</strong>.</>
+                : affectedGuests ? <>This cancels the meeting for <strong>all {affectedGuests} guests</strong>.</>
+                  : "This cancels the meeting for everyone."}</p>
             <label className={styles.field} htmlFor={`${ids}-reason`}>
               Reason (optional)
               <input
@@ -621,11 +558,11 @@ export function CalendarMeetingInspector({
                 onChange={change => setReason(change.target.value)}
               />
             </label>
-            <p id={`${ids}-cancel-note`} className={styles.muted}>{CANCEL_GUEST_NOTE}</p>
+            <p id={`${ids}-cancel-note`} className={styles.muted}>{cancelGuestNote(affectedGuests)}</p>
             <div className={styles.formActions}>
               <button type="button" className={styles.pillSoft} onClick={() => setMode("view")}>Keep meeting</button>
               <button type="submit" className={styles.pillRose} aria-haspopup="dialog" disabled={disabled}>
-                {otherGuests.length === 1 ? `Cancel and tell ${otherGuests[0]!.name}` : otherGuests.length > 1 ? `Cancel and tell ${otherGuests.length} guests` : "Cancel meeting"}
+                Cancel meeting
               </button>
             </div>
           </form>
@@ -633,26 +570,6 @@ export function CalendarMeetingInspector({
 
         {children ? <div className={styles.extra}>{children}</div> : null}
 
-        {!resolving && !isDeclined && mode === "view" ? (
-          <MeetingBriefDisclosure open={briefOpen} onChange={setBriefOpen} label="Meeting brief">
-            <ul>
-              {agenda ? <li>{agenda}</li> : null}
-              {openFollowups.length ? <li>{openFollowups.length} open {openFollowups.length === 1 ? "follow-up" : "follow-ups"} from earlier meetings.</li> : null}
-              {rsvpSummary ? <li>RSVPs: {rsvpSummary}.</li> : null}
-            </ul>
-            {account ? <CalendarMeetingBriefContext key={JSON.stringify([userId, account.account_id, account.google_email, event.title, organizer?.email])}
-              userId={userId} account={account}
-              event={{ ...event, organizer }} source={briefSource} zone={zone} getIdToken={getIdToken}
-              getVaultOwnerToken={getVaultOwnerToken} /> : null}
-            {onChat ? (
-              <div className={styles.briefCardActions}>
-                <button type="button" className={styles.pillPrimary} onClick={openChatBrief}>
-                  Ask One for deeper brief
-                </button>
-              </div>
-            ) : null}
-          </MeetingBriefDisclosure>
-        ) : null}
       </div>
     </div>
   );

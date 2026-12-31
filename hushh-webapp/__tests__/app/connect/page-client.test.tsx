@@ -1156,26 +1156,15 @@ describe("Connect — People", () => {
 
 
 
-  it("keeps one search filter selected and updates the field hint", async () => {
+  it("searches by name or mail with no filter chips", async () => {
     render(<ConnectPageClient />);
-    const filters = within(screen.getByRole("group", { name: "Filter people search" }));
+    expect(screen.queryByRole("group", { name: "Filter people search" })).toBeNull();
     const field = screen.getByLabelText("Search people");
-    expect(filters.getByRole("button", { pressed: true })).toHaveTextContent("All");
     expect(field).toHaveAttribute("placeholder", "Search by name or mail");
     fireEvent.change(field, { target: { value: "Avery" } });
-    for (const [label, hint, filter] of [
-      ["Name", "Search by name", { nameOnly: true }],
-      ["Mail", "Search by mail", { mailOnly: true }],
-      ["All", "Search by name or mail", {}],
-    ] as const) {
-      mocks.searchDirectory.mockClear();
-      fireEvent.click(filters.getByRole("button", { name: label }));
-      expect(filters.getByRole("button", { pressed: true })).toHaveTextContent(label);
-      expect(field).toHaveAttribute("placeholder", hint);
-      await waitFor(() => expect(mocks.searchDirectory).toHaveBeenLastCalledWith(
-        expect.objectContaining({ query: "Avery", typedSearch: true, page: 1, ...filter }),
-      ));
-    }
+    await waitFor(() => expect(mocks.searchDirectory).toHaveBeenLastCalledWith(expect.objectContaining({ query: "Avery", typedSearch: true, page: 1 })));
+    expect(mocks.searchDirectory.mock.lastCall![0]).not.toHaveProperty("nameOnly");
+    expect(mocks.searchDirectory.mock.lastCall![0]).not.toHaveProperty("mailOnly");
   });
 
   it("keeps discovery and saved queries independent without searching to send", async () => {
