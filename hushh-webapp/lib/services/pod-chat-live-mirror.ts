@@ -22,7 +22,12 @@ export type ActivePodRunSummary = {
 };
 
 export type PodChatRunEvent =
-  | { type: "snapshot"; active: ActivePodRunSummary[] }
+  | {
+      type: "snapshot";
+      active: ActivePodRunSummary[];
+      /** An earlier connection ended, so turns may have finished unseen. */
+      resumed: boolean;
+    }
   | { type: "conversation_title_changed"; conversationId: string }
   | {
       type: "run_started";
@@ -51,6 +56,8 @@ export type PodChatMirrorHandlers = {
 };
 
 const BACKOFF_MS = [1_500, 3_000, 6_000, 15_000] as const;
+/** Two missed keepalives from the pod, plus a margin. */
+export const POD_EVENTS_SILENT_MS = 60_000;
 
 function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -89,6 +96,29 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** Ends a connection that sleep or a network change left open but dead. */
+function watchEventsConnection(signal: AbortSignal) {
+  const connection = new AbortController();
+  const end = () => connection.abort();
+  let lastBytesAtMs = Date.now();
+  const timer = setInterval(() => {
+    if (Date.now() - lastBytesAtMs >= POD_EVENTS_SILENT_MS) end();
+  }, 5_000);
+  signal.addEventListener("abort", end, { once: true });
+  window.addEventListener("online", end);
+  return {
+    signal: connection.signal,
+    touch: () => {
+      lastBytesAtMs = Date.now();
+    },
+    stop: () => {
+      clearInterval(timer);
+      signal.removeEventListener("abort", end);
+      window.removeEventListener("online", end);
+    },
+  };
+}
+
 /**
  * Subscribe to the owner's pod-scoped live turn lifecycle stream (`GET /agent-chat/events`)
  * so other signed-in devices (e.g. Web while iPhone sends a turn) mirror turns in real time.
@@ -102,8 +132,10 @@ export async function subscribePodChatRunEvents(input: {
 }): Promise<void> {
   const { vaultOwnerToken, isCurrent, signal, onEvent } = input;
   let attempt = 0;
+  let resumed = false;
 
   while (!signal.aborted && isCurrent()) {
+    const connection = watchEventsConnection(signal);
     try {
       const response = await ApiService.ownerPodRequest(
         "agent-chat/events",
@@ -113,13 +145,13 @@ export async function subscribePodChatRunEvents(input: {
             Authorization: `Bearer ${vaultOwnerToken}`,
             Accept: "text/event-stream",
           },
-          signal,
+          signal: connection.signal,
           cache: "no-store",
         },
         true,
         undefined,
         undefined,
-        () => isCurrent() && !signal.aborted,
+        () => isCurrent() && !connection.signal.aborted,
       );
 
       if (!response || typeof response.status !== "number") {
@@ -136,13 +168,17 @@ export async function subscribePodChatRunEvents(input: {
       }
 
       attempt = 0;
+      connection.touch();
       const reader = response.body.pipeThrough(boundedAgentEvents()).getReader();
+      const endRead = () => void reader.cancel().catch(() => undefined);
+      connection.signal.addEventListener("abort", endRead, { once: true });
       const decoder = new TextDecoder("utf-8", { fatal: false });
       let remainder = "";
       try {
         while (!signal.aborted && isCurrent()) {
           const { value, done } = await reader.read();
           if (done) break;
+          connection.touch();
           const parsed = parseSSEBlocks(decoder.decode(value, { stream: true }), remainder, "message");
           remainder = parsed.remainder;
           for (const block of parsed.events) {
@@ -159,7 +195,8 @@ export async function subscribePodChatRunEvents(input: {
               const active = payload.active
                 .map(parseActiveSummary)
                 .filter((item): item is ActivePodRunSummary => item !== null);
-              onEvent({ type: "snapshot", active });
+              onEvent({ type: "snapshot", active, resumed });
+              resumed = true;
             } else if (block.event === "conversation_title_changed") {
               const conversationId = payload.conversationId;
               if (typeof conversationId === "string" && conversationId.trim() && conversationId.length <= 256) {
@@ -188,11 +225,14 @@ export async function subscribePodChatRunEvents(input: {
           }
         }
       } finally {
+        connection.signal.removeEventListener("abort", endRead);
         await reader.cancel().catch(() => undefined);
         reader.releaseLock();
       }
     } catch {
       if (signal.aborted || !isCurrent()) return;
+    } finally {
+      connection.stop();
     }
     if (signal.aborted || !isCurrent()) return;
     const waitMs = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 15_000;

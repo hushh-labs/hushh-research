@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiService } from "@/lib/services/api-service";
 import {
   attachPodChatLiveStream,
+  POD_EVENTS_SILENT_MS,
   subscribePodChatRunEvents,
   type PodChatRunEvent,
 } from "@/lib/services/pod-chat-live-mirror";
@@ -67,11 +68,51 @@ describe("pod-chat-live-mirror", () => {
       {
         type: "snapshot",
         active: [{ conversationId: "conv-1", transport: "native-adk-v1", startedAt: 123 }],
+        resumed: false,
       },
       { type: "run_started", conversationId: "conv-2", transport: "ag-ui", startedAt: 456 },
       { type: "run_finished", conversationId: "conv-2", transport: "ag-ui" },
       { type: "conversation_title_changed", conversationId: "conv-2" },
     ]);
+  });
+
+  function openStream(): Response {
+    const snapshot = new TextEncoder().encode('event: snapshot\ndata: {"active":[]}\n\n');
+    return new Response(
+      new ReadableStream<Uint8Array>({ start: (controller) => controller.enqueue(snapshot) }),
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+  }
+
+  it.each([
+    ["goes silent, as after a sleep", async () => vi.advanceTimersByTimeAsync(POD_EVENTS_SILENT_MS + 5_000)],
+    ["is on a network that changed", async () => void window.dispatchEvent(new Event("online"))],
+  ])("reconnects a stream that %s, and says that turns may have been missed", async (_name, happen) => {
+    vi.useFakeTimers();
+    try {
+      const abort = new AbortController();
+      const resumed: boolean[] = [];
+      const spy = vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async () => openStream());
+      const running = subscribePodChatRunEvents({
+        vaultOwnerToken: "tok",
+        isCurrent: () => true,
+        signal: abort.signal,
+        onEvent: (event) => { if (event.type === "snapshot") resumed.push(event.resumed); },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(resumed).toEqual([false]);
+
+      await happen();
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(resumed).toEqual([false, true]);
+
+      abort.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      await running;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("attaches to an active native-adk-v1 turn and mirrors tool activity and text", async () => {

@@ -18135,6 +18135,20 @@ export function AgentChatWorkspace({
     ],
   );
 
+  const reloadOpenChat = (openId: string, ownerId: string, stillCurrent: () => boolean) => {
+    const latestToken = getVaultOwnerToken();
+    if (!latestToken) return;
+    const chatEpoch = chatSessionRef.current.value;
+    dispatchAgentChatHistoryInvalidated(ownerId);
+    void restoreConversationMessages(
+      openId,
+      latestToken,
+      () => stillCurrent() && chatSessionRef.current.isCurrent(chatEpoch) &&
+        conversationIdRef.current === openId && !isLocalTurnBusyRef.current,
+      true,
+    ).catch(() => undefined);
+  };
+
   const onOwnerChatEvent = useEffectEvent((
     event: PodChatRunEvent,
     ownerId: string,
@@ -18145,6 +18159,9 @@ export function AgentChatWorkspace({
       activeRemoteRunsRef.current = new Set(event.active.map((item) => item.conversationId));
       const currentConv = conversationIdRef.current;
       if (currentConv && activeRemoteRunsRef.current.has(currentConv)) attachRemoteLiveTurn(currentConv);
+      else if (currentConv && event.resumed && !isLocalTurnBusyRef.current) {
+        reloadOpenChat(currentConv, ownerId, stillCurrent);
+      }
       // A title change may have committed before this subscription or while it reconnected.
       dispatchAgentChatTitlesChanged(ownerId);
       void loadConversationList(true).catch(() => undefined);
@@ -18174,18 +18191,7 @@ export function AgentChatWorkspace({
       wasRemoteRun &&
       !isRecentLocalTurn
     ) {
-      const latestToken = getVaultOwnerToken();
-      if (latestToken) {
-        const chatEpoch = chatSessionRef.current.value;
-        dispatchAgentChatHistoryInvalidated(ownerId);
-        void restoreConversationMessages(
-          event.conversationId,
-          latestToken,
-          () => stillCurrent() && chatSessionRef.current.isCurrent(chatEpoch) &&
-            conversationIdRef.current === event.conversationId && !isLocalTurnBusyRef.current,
-          true,
-        ).catch(() => undefined);
-      }
+      reloadOpenChat(event.conversationId, ownerId, stillCurrent);
     }
     void loadConversationList(true).catch(() => undefined);
   });
