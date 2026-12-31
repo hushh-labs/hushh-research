@@ -13,7 +13,11 @@ import {
   PROFILE_DISCOVERY_DECLINED_ID,
   PreVaultUserStateService,
 } from "@/lib/services/pre-vault-user-state-service";
-import { PublicProfileDiscoveryService, type PublicProfileDiscoveryJob } from "@/lib/services/public-profile-discovery-service";
+import {
+  profileDiscoveryErrorCopy,
+  PublicProfileDiscoveryService,
+  type PublicProfileDiscoveryJob,
+} from "@/lib/services/public-profile-discovery-service";
 import { Button } from "@hushh/morphy/ui/button";
 import { AdaptiveDetailSurface, SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 
@@ -450,7 +454,7 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
       });
       setJob(next);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "We couldn’t start the search. Please try again.");
+      setError(profileDiscoveryErrorCopy(cause));
     } finally {
       setStarting(false);
     }
@@ -501,7 +505,7 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
                     ...(city.trim() ? { city: city.trim() } : {}),
                   }));
                 } catch (cause) {
-                  setError(cause instanceof Error ? cause.message : "We couldn’t resume the search. Please try again.");
+                  setError(profileDiscoveryErrorCopy(cause));
                 } finally {
                   setStarting(false);
                 }

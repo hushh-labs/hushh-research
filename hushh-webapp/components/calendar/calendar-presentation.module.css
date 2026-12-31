@@ -256,6 +256,13 @@
   overflow-wrap: anywhere;
 }
 
+.scope .setup .connectCta {
+  width: 100%;
+  max-width: 244px;
+  min-height: 44px;
+  height: 44px;
+}
+
 .portal { composes: scope; }
 .calendarDirective { composes: scope; }
 .calendarPrompt { composes: scope; }

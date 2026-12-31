@@ -5,6 +5,7 @@ import { DialogTitle } from "@/components/ui/dialog";
 import { ProfileConnectorsLink } from "@/components/profile/profile-connectors-link";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { nativeServerLabel } from "@/lib/runtime/environment-boundary";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
@@ -237,20 +238,20 @@ export function CalendarInsightsActivity({
       if (!isCurrent()) return;
       const retryBudget = deliberate || limited || Date.now() - startedAt >= SLOW_READ_MS ? 0 : QUIET_RETRY_DELAYS_MS.length;
       if (retryBudget > 0 && (needsRetry(activitySlice) || needsRetry(historySlice))) {
-        if (!needsRetry(activitySlice)) {
+        if (!needsRetry(activitySlice) || activitySlice.updateRequired) {
           setResult(previous => {
             const old = previous.key === identity ? previous.data : rememberedRef.current;
             return { key: identity, data: { ...old, [accountId]: { ...old[accountId], activity: activitySlice } } };
           });
-        } else if (!activitySlice.updateRequired) {
+        } else {
           void load(account, "activity", retryBudget - 1, true);
         }
-        if (!needsRetry(historySlice)) {
+        if (!needsRetry(historySlice) || historySlice.updateRequired) {
           setResult(previous => {
             const old = previous.key === identity ? previous.data : rememberedRef.current;
             return { key: identity, data: { ...old, [accountId]: { ...old[accountId], history: historySlice } } };
           });
-        } else if (!historySlice.updateRequired) {
+        } else {
           void load(account, "history", retryBudget - 1, true);
         }
         return;
@@ -284,7 +285,8 @@ export function CalendarInsightsActivity({
     const slices = data[account.account_id];
     // Optional change receipts affect cache freshness, never Google coverage.
     const modes = readModes.filter(mode => needsRetry(slices?.[mode]));
-    return !account.connected || modes.length ? [{ account, slices, modes }] : [];
+    const updateRequired = account.connected && modes.some(mode => slices?.[mode]?.updateRequired);
+    return !account.connected || modes.length ? [{ account, updateRequired, modes }] : [];
   });
   const activityEvents = useMemo(() => selected.flatMap(account => data[account.account_id]?.activity?.events ?? []), [selected, data]);
   const historyEvents = useMemo(() => selected.flatMap(account => data[account.account_id]?.history?.events ?? []), [selected, data]);
@@ -558,16 +560,23 @@ export function CalendarInsightsActivity({
   const requestedRow = requested ? rowFor(requested.id) : undefined;
   const requestedQuote = requested ? quoteFor(requested.id) : "";
   // Why Notes or Recordings has nothing to show, and the one tap that moves the owner on.
-  const outdated = failed.some(({ slices, modes }) => modes.some(mode => slices?.[mode]?.updateRequired));
+  const outdated = failed.some(item => item.updateRequired);
   const signedOut = failed.find(({ account }) => !account.connected)?.account;
   const libraryStep = (kind: "notes" | "recordings") =>
     outdated ? { text: `Your private agent needs an update to show your ${kind}.`, label: "Update agent", run: () => { close(); openAgentUpdates(); } }
     : signedOut && onReconnect ? { text: `${label(signedOut)} needs you to sign in again.`, label: "Sign in", run: () => { close(); onReconnect(signedOut.account_id); } }
     : failed.length ? { text: "Couldn’t check all your meetings.", label: "Try again", run: () => failed.forEach(({ account, modes }) => retryRead.current?.(account, modes, true)) }
     : null;
+  const server = failed.length ? nativeServerLabel() : null;
+  const unsupported = server ? failed.filter(item => item.updateRequired) : [];
   const banner = <>
-    {failed.map(({ account: failure, slices, modes }) => {
-      const updateRequired = modes.some(mode => slices?.[mode]?.updateRequired);
+    {unsupported.length > 0 && <div className={styles.feedback} role="status">
+      <span>Your private agent doesn’t support full meeting history yet. App server · {server}</span>
+      <CalendarCompactAction onClick={() => unsupported.forEach(({ account, modes }) =>
+        retryRead.current?.(account, modes, true))}>Retry</CalendarCompactAction>
+    </div>}
+    {failed.map(({ account: failure, updateRequired, modes }) => {
+      if (server && updateRequired) return null;
       return <div key={failure.account_id} className={styles.feedback} role="status">
         <span>{!failure.connected ? label(failure) + " needs you to sign in again."
           : updateRequired ? "Your private agent needs an update to show past meetings." : "Some meetings may be missing."}</span>

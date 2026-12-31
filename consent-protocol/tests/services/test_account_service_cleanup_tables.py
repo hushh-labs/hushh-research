@@ -1,7 +1,8 @@
 import argparse
 import importlib.util
 import json
-from contextlib import contextmanager
+import sqlite3
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -187,6 +188,53 @@ async def test_persona_only_delete_does_not_run_full_account_delete(monkeypatch)
     assert result["account_deleted"] is False
 
 
+def _assert_exchange_erased(conn, user_id):
+    """Replay the actual account transaction's exchange statements against both roles."""
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript("""
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE information_exchange_secret_shares (
+                share_id TEXT PRIMARY KEY, owner_user_id TEXT, recipient_user_id TEXT
+            );
+            CREATE TABLE information_exchange_secret_share_audit (
+                share_id TEXT REFERENCES information_exchange_secret_shares ON DELETE CASCADE,
+                actor_user_id TEXT
+            );
+            CREATE TABLE information_exchange_envelopes (owner_user_id TEXT, recipient_user_id TEXT);
+        """)
+        db.executemany(
+            "INSERT INTO information_exchange_secret_shares VALUES (?, ?, ?)",
+            [
+                ("sent", user_id, "peer"),
+                ("received", "peer", user_id),
+                ("link", user_id, None),
+                ("other", "peer", None),
+            ],
+        )
+        db.executemany(
+            "INSERT INTO information_exchange_secret_share_audit VALUES (?, ?)",
+            [("sent", "peer"), ("received", user_id), ("link", "peer"), ("other", "viewer")],
+        )
+        db.executemany(
+            "INSERT INTO information_exchange_envelopes VALUES (?, ?)",
+            [(user_id, "peer"), ("peer", user_id), ("peer", "other")],
+        )
+        for call in conn.execute.call_args_list:
+            sql = str(call.args[0])
+            if sql.startswith("DELETE FROM information_exchange_"):
+                db.execute(sql, call.args[1])
+
+        assert db.execute("SELECT * FROM information_exchange_secret_shares").fetchall() == [
+            ("other", "peer", None)
+        ]
+        assert db.execute("SELECT * FROM information_exchange_secret_share_audit").fetchall() == [
+            ("other", "viewer")
+        ]
+        assert db.execute("SELECT * FROM information_exchange_envelopes").fetchall() == [
+            ("peer", "other")
+        ]
+
+
 @pytest.mark.asyncio
 async def test_full_account_deletion_covers_account_owned_tables(monkeypatch):
     service = AccountService()
@@ -245,6 +293,7 @@ async def test_full_account_deletion_covers_account_owned_tables(monkeypatch):
         )
 
     assert result["success"] is True
+    _assert_exchange_erased(conn, user_id)
     assert result["account_deleted"] is True
     assert notifications == [{"connected-peer", "circle-peer", "pending-peer"}]
     assert result["details"]["external_connectors"] is True
@@ -982,6 +1031,7 @@ async def test_reset_account_clears_data_but_keeps_account_spine(monkeypatch):
         result = await service.reset_account(user_id, RESET_OPERATION)
 
     assert result["success"] is True
+    _assert_exchange_erased(conn, user_id)
     assert result["account_deleted"] is False
     assert result["account_reset"] is True
     assert result["details"]["external_connectors"] is True

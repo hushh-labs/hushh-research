@@ -75,18 +75,27 @@ export function systemCircleDetails(circle: SmsCircleIdentity, memberCount: numb
     `${count} ${count === 1 ? "member" : "members"} including ${owner ? "you" : "the owner"}`;
   const purpose = sms
     ? (owner ? "Save My Soul emergency alerts" : "Save My Soul emergency contacts for the owner")
-    : (owner ? "People you choose" : "People the owner chose");
+    : (owner ? "Trusted account privileges" : "Trusted account privileges for the owner");
   const summary = sms
     ? (owner
         ? "Add emergency contacts here to alert them with your live location during a Save My Soul emergency."
         : "You can receive Save My Soul emergency alerts from the owner here.")
-    : `${purpose}. Joining doesn’t share live location.`;
+    : (owner
+        ? "People in your Trusted Circle receive trusted privileges on your account, including viewing shared Wallet cards without extra identity verification and faster access to shared information. Add members carefully."
+        : "You are in the owner's Trusted Circle with trusted sharing privileges on their account.");
   const roster = sms && owner
-    ? `${members} · ${contacts} ${contacts === 1 ? "contact" : "contacts"}` : members;
+    ? `${members} · ${contacts} ${contacts === 1 ? "contact" : "contacts"}`
+    : !sms && owner && count <= 1
+      ? ""
+      : members;
   return {
     purpose,
     roster,
     summary,
-    description: sms ? `${summary} · ${roster}.` : `${purpose} · ${roster}. Joining doesn’t share live location.`,
+    description: sms
+      ? `${summary} · ${roster}.`
+      : (owner
+          ? "Trusted account and sharing privileges. Add members carefully."
+          : "Trusted sharing privileges for the owner."),
   };
 }

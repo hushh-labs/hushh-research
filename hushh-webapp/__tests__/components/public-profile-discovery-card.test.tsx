@@ -17,7 +17,8 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.routerPush, replace: vi.fn(), prefetch: vi.fn() }),
 }));
 vi.mock("@/lib/firebase/auth-context", () => ({ useAuth: () => ({ user: mocks.user, userId: mocks.user?.uid ?? null }) }));
-vi.mock("@/lib/services/public-profile-discovery-service", () => ({
+vi.mock("@/lib/services/public-profile-discovery-service", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/services/public-profile-discovery-service")>(),
   PublicProfileDiscoveryService: { getStatus: mocks.getStatus, start: mocks.start },
 }));
 vi.mock("@/lib/services/pre-vault-user-state-service", async (importOriginal) => {
@@ -64,6 +65,19 @@ describe("PublicProfileDiscoveryCard", () => {
       consentVersion: "public_profile_discovery_v3",
       externalPhoneConsent: false,
     }));
+  });
+
+  it("keeps an unavailable search code out of the claim dialog", async () => {
+    mocks.start.mockRejectedValueOnce(new Error("profile_discovery_unavailable"));
+    render(<PublicProfileDiscoveryEntry userId="owner-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Claim your profile" }));
+    fireEvent.click(await screen.findByLabelText(/I agree to a one-time public web search/));
+    fireEvent.click(screen.getByRole("button", { name: "Start search" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Public profile search is currently unavailable. Please try again later.",
+    );
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("profile_discovery_unavailable");
   });
 
   it("does not render for a cohort where discovery is disabled", async () => {

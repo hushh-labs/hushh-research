@@ -9,7 +9,13 @@ from typing import Any
 from .contracts import ExchangeError
 
 
-async def require_active_connection(c: Any, owner_user_id: str, recipient_user_id: str) -> None:
+async def require_active_connection(
+    c: Any,
+    owner_user_id: str,
+    recipient_user_id: str,
+    *,
+    error_code: str = "secret_share_connection_required",
+) -> None:
     """Raise 403 unless the two people are actively connected and neither blocked the other."""
     row = await c.fetchrow(
         """SELECT id FROM connections
@@ -25,4 +31,4 @@ async def require_active_connection(c: Any, owner_user_id: str, recipient_user_i
         recipient_user_id,
     )
     if row is None:
-        raise ExchangeError("secret_share_connection_required", status=403)
+        raise ExchangeError(error_code, status=403)

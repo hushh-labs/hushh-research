@@ -52,6 +52,34 @@ function publishLifecyclePreferenceUpdate(
   }
 }
 
+function writeLifecycleWarmCache(
+  userId: string,
+  generation: number,
+  value: LifecycleEmailPreference,
+): void {
+  const existing = lifecyclePreferenceWarmCache.get(userId);
+  if (
+    existing &&
+    existing.generation === generation &&
+    value.revision < existing.value.revision
+  ) {
+    return;
+  }
+  lifecyclePreferenceWarmCache.set(userId, { generation, value });
+}
+
+type LifecycleFieldKey = keyof LifecycleEmailDraft;
+type LifecycleFieldRevisions = Record<LifecycleFieldKey, number>;
+
+function zeroLifecycleFieldRevisions(): LifecycleFieldRevisions {
+  return {
+    actionRemindersEnabled: 0,
+    nudgesAndGuidesEnabled: 0,
+    quietHoursEnabled: 0,
+    timeZone: 0,
+  };
+}
+
 export function useLifecycleEmailPreference(userId: string | null) {
   const generation = getAuthSessionGeneration();
   const scope = useMemo(
@@ -62,6 +90,9 @@ export function useLifecycleEmailPreference(userId: string | null) {
       owner: snapshotValidatedAuthSessionOwner(),
       sequence: 0,
       action: 0,
+      draftRevision: 0,
+      fieldRevision: zeroLifecycleFieldRevisions(),
+      syncedRevision: zeroLifecycleFieldRevisions(),
       saving: false,
       toast: undefined as ReturnType<typeof morphyToast.promise> | undefined,
     }),
@@ -102,17 +133,32 @@ export function useLifecycleEmailPreference(userId: string | null) {
       }
       scope.sequence++;
       scope.action++;
-      setSnapshot({
-        scope,
-        value,
-        actionRemindersDraft: value.actionRemindersEnabled,
-        nudgesAndGuidesDraft: value.nudgesAndGuidesEnabled,
-        quietHoursDraft: value.quietHoursEnabled,
-        timeZoneDraft: value.timeZone,
-        loading: false,
-        busy: false,
-        error: null,
-        saved: false,
+      setSnapshot((s) => {
+        if (s.scope === scope && s.value && value.revision < s.value.revision) {
+          return s;
+        }
+        const actionDirty =
+          scope.fieldRevision.actionRemindersEnabled > scope.syncedRevision.actionRemindersEnabled;
+        const nudgesDirty =
+          scope.fieldRevision.nudgesAndGuidesEnabled > scope.syncedRevision.nudgesAndGuidesEnabled;
+        const quietDirty =
+          scope.fieldRevision.quietHoursEnabled > scope.syncedRevision.quietHoursEnabled;
+        const tzDirty = scope.fieldRevision.timeZone > scope.syncedRevision.timeZone;
+        return {
+          scope,
+          value,
+          actionRemindersDraft:
+            s.scope === scope && actionDirty ? s.actionRemindersDraft : value.actionRemindersEnabled,
+          nudgesAndGuidesDraft:
+            s.scope === scope && nudgesDirty ? s.nudgesAndGuidesDraft : value.nudgesAndGuidesEnabled,
+          quietHoursDraft:
+            s.scope === scope && quietDirty ? s.quietHoursDraft : value.quietHoursEnabled,
+          timeZoneDraft: s.scope === scope && tzDirty ? s.timeZoneDraft : value.timeZone,
+          loading: false,
+          busy: false,
+          error: null,
+          saved: false,
+        };
       });
     };
     lifecyclePreferenceListeners.add(onPeerUpdate);
@@ -198,6 +244,7 @@ export function useLifecycleEmailPreference(userId: string | null) {
   const refresh = useCallback(async () => {
     if (!current() || scope.saving) return;
     const attempt = ++scope.sequence;
+    const startDraftRevision = scope.draftRevision;
     scope.action++;
     const isCurrent = () => current() && scope.sequence === attempt;
     const cachedEntry = userId ? lifecyclePreferenceWarmCache.get(userId) : undefined;
@@ -208,24 +255,60 @@ export function useLifecycleEmailPreference(userId: string | null) {
       const value = await LifecycleEmailPreferenceService.read(userId!, isCurrent);
       if (isCurrent()) {
         if (userId && generation !== null) {
-          lifecyclePreferenceWarmCache.set(userId, { generation, value });
+          writeLifecycleWarmCache(userId, generation, value);
         }
-        setSnapshot({
-          ...empty(),
-          value,
-          actionRemindersDraft: value.actionRemindersEnabled,
-          nudgesAndGuidesDraft: value.nudgesAndGuidesEnabled,
-          quietHoursDraft: value.quietHoursEnabled,
-          timeZoneDraft: value.timeZone,
-          loading: false,
+        setSnapshot((s) => {
+          if (s.scope !== scope) {
+            return {
+              ...empty(),
+              value,
+              actionRemindersDraft: value.actionRemindersEnabled,
+              nudgesAndGuidesDraft: value.nudgesAndGuidesEnabled,
+              quietHoursDraft: value.quietHoursEnabled,
+              timeZoneDraft: value.timeZone,
+              loading: false,
+            };
+          }
+          // Never regress baseline state to an older server revision.
+          if (s.value && value.revision < s.value.revision) {
+            return { ...s, loading: false };
+          }
+          // Merge only fields the user explicitly edited locally; adopt fresh
+          // server values for untouched fields so cross-device opt-outs survive.
+          const keepAction =
+            scope.fieldRevision.actionRemindersEnabled > scope.syncedRevision.actionRemindersEnabled;
+          const keepNudges =
+            scope.fieldRevision.nudgesAndGuidesEnabled > scope.syncedRevision.nudgesAndGuidesEnabled;
+          const keepQuiet =
+            scope.fieldRevision.quietHoursEnabled > scope.syncedRevision.quietHoursEnabled;
+          const keepTz = scope.fieldRevision.timeZone > scope.syncedRevision.timeZone;
+          return {
+            ...s,
+            value,
+            actionRemindersDraft: keepAction
+              ? s.actionRemindersDraft
+              : value.actionRemindersEnabled,
+            nudgesAndGuidesDraft: keepNudges
+              ? s.nudgesAndGuidesDraft
+              : value.nudgesAndGuidesEnabled,
+            quietHoursDraft: keepQuiet ? s.quietHoursDraft : value.quietHoursEnabled,
+            timeZoneDraft: keepTz ? s.timeZoneDraft : value.timeZone,
+            loading: false,
+            error: null,
+          };
         });
       }
     } catch {
       if (isCurrent()) {
-        setSnapshot({
-          ...empty(),
-          loading: false,
-          error: "Couldn't load reminder email preferences. Try again later.",
+        setSnapshot((s) => {
+          if (s.scope === scope && s.value && scope.draftRevision !== startDraftRevision) {
+            return { ...s, loading: false };
+          }
+          return {
+            ...empty(),
+            loading: false,
+            error: "Couldn't load reminder email preferences. Try again later.",
+          };
         });
       }
     }
@@ -236,7 +319,20 @@ export function useLifecycleEmailPreference(userId: string | null) {
   }, [refresh]);
 
   const edit = (patch: Partial<LifecycleEmailDraft>) => {
-    if (!canAct() || action !== scope.action || !visible.value || scope.saving) return;
+    if (!canAct() || !visible.value) return;
+    const rev = ++scope.draftRevision;
+    if (patch.actionRemindersEnabled !== undefined) {
+      scope.fieldRevision.actionRemindersEnabled = rev;
+    }
+    if (patch.nudgesAndGuidesEnabled !== undefined) {
+      scope.fieldRevision.nudgesAndGuidesEnabled = rev;
+    }
+    if (patch.quietHoursEnabled !== undefined) {
+      scope.fieldRevision.quietHoursEnabled = rev;
+    }
+    if (patch.timeZone !== undefined) {
+      scope.fieldRevision.timeZone = rev;
+    }
     scope.action++;
     setSnapshot((s) => {
       if (s.scope !== scope) return s;
@@ -244,6 +340,7 @@ export function useLifecycleEmailPreference(userId: string | null) {
       let nextTz = patch.timeZone !== undefined ? patch.timeZone : s.timeZoneDraft;
       if (nextQuiet && !nextTz) {
         nextTz = detectLocalIanaTimeZone() ?? "America/Los_Angeles";
+        scope.fieldRevision.timeZone = rev;
       }
       return {
         ...s,
@@ -270,7 +367,9 @@ export function useLifecycleEmailPreference(userId: string | null) {
       quietHoursEnabled: visible.quietHoursDraft,
       timeZone: visible.quietHoursDraft ? visible.timeZoneDraft : visible.value.timeZone,
     };
-    const attempt = scope.sequence;
+    // Invalidate any earlier in-flight background GET so a slower read can
+    // never clobber the newer write's cache or baseline state.
+    const attempt = ++scope.sequence;
     const savedOwner = scope.owner;
     const savedUserId = userId;
     const savedGeneration = generation;
@@ -296,6 +395,7 @@ export function useLifecycleEmailPreference(userId: string | null) {
       );
     };
 
+    const saveDraftRevision = scope.draftRevision;
     scope.saving = true;
     scope.action++;
     setSnapshot((s) => ({ ...s, busy: true, error: null, saved: false }));
@@ -318,19 +418,37 @@ export function useLifecycleEmailPreference(userId: string | null) {
       const stillValid = keepAlive ? isOwnerCurrent() : isCurrent();
       if (stillValid) {
         if (savedUserId && savedGeneration !== null) {
-          lifecyclePreferenceWarmCache.set(savedUserId, { generation: savedGeneration, value });
+          writeLifecycleWarmCache(savedUserId, savedGeneration, value);
         }
         if (isCurrent()) {
-          setSnapshot((s) => ({
-            ...s,
-            value,
-            actionRemindersDraft: value.actionRemindersEnabled,
-            nudgesAndGuidesDraft: value.nudgesAndGuidesEnabled,
-            quietHoursDraft: value.quietHoursEnabled,
-            timeZoneDraft: value.timeZone,
-            busy: false,
-            saved: true,
-          }));
+          const keepAction = scope.fieldRevision.actionRemindersEnabled > saveDraftRevision;
+          const keepNudges = scope.fieldRevision.nudgesAndGuidesEnabled > saveDraftRevision;
+          const keepQuiet = scope.fieldRevision.quietHoursEnabled > saveDraftRevision;
+          const keepTz = scope.fieldRevision.timeZone > saveDraftRevision;
+          if (!keepAction) scope.syncedRevision.actionRemindersEnabled = saveDraftRevision;
+          if (!keepNudges) scope.syncedRevision.nudgesAndGuidesEnabled = saveDraftRevision;
+          if (!keepQuiet) scope.syncedRevision.quietHoursEnabled = saveDraftRevision;
+          if (!keepTz) scope.syncedRevision.timeZone = saveDraftRevision;
+          const editedDuringSave = keepAction || keepNudges || keepQuiet || keepTz;
+          setSnapshot((s) => {
+            if (s.value && value.revision < s.value.revision) {
+              return { ...s, busy: false };
+            }
+            return {
+              ...s,
+              value,
+              actionRemindersDraft: keepAction
+                ? s.actionRemindersDraft
+                : value.actionRemindersEnabled,
+              nudgesAndGuidesDraft: keepNudges
+                ? s.nudgesAndGuidesDraft
+                : value.nudgesAndGuidesEnabled,
+              quietHoursDraft: keepQuiet ? s.quietHoursDraft : value.quietHoursEnabled,
+              timeZoneDraft: keepTz ? s.timeZoneDraft : value.timeZone,
+              busy: false,
+              saved: !editedDuringSave,
+            };
+          });
         }
         if (savedUserId && savedGeneration !== null) {
           publishLifecyclePreferenceUpdate(scope, savedUserId, savedGeneration, value);
@@ -340,14 +458,29 @@ export function useLifecycleEmailPreference(userId: string | null) {
     } catch (error) {
       if (isCurrent()) {
         const verificationRequired = error instanceof EmailVerificationRequired;
-        // Revert switches to last verified state on failure; never silently enroll.
+        const keepAction = scope.fieldRevision.actionRemindersEnabled > saveDraftRevision;
+        const keepNudges = scope.fieldRevision.nudgesAndGuidesEnabled > saveDraftRevision;
+        const keepQuiet = scope.fieldRevision.quietHoursEnabled > saveDraftRevision;
+        const keepTz = scope.fieldRevision.timeZone > saveDraftRevision;
+        if (!keepAction) scope.syncedRevision.actionRemindersEnabled = saveDraftRevision;
+        if (!keepNudges) scope.syncedRevision.nudgesAndGuidesEnabled = saveDraftRevision;
+        if (!keepQuiet) scope.syncedRevision.quietHoursEnabled = saveDraftRevision;
+        if (!keepTz) scope.syncedRevision.timeZone = saveDraftRevision;
+        // Revert unmodified fields to last verified state on failure; preserve
+        // any newer mid-flight edits made after the failed write began.
         setSnapshot((s) => ({
           ...s,
           busy: false,
-          actionRemindersDraft: s.value?.actionRemindersEnabled ?? false,
-          nudgesAndGuidesDraft: s.value?.nudgesAndGuidesEnabled ?? false,
-          quietHoursDraft: s.value?.quietHoursEnabled ?? false,
-          timeZoneDraft: s.value?.timeZone ?? null,
+          actionRemindersDraft: keepAction
+            ? s.actionRemindersDraft
+            : (s.value?.actionRemindersEnabled ?? false),
+          nudgesAndGuidesDraft: keepNudges
+            ? s.nudgesAndGuidesDraft
+            : (s.value?.nudgesAndGuidesEnabled ?? false),
+          quietHoursDraft: keepQuiet
+            ? s.quietHoursDraft
+            : (s.value?.quietHoursEnabled ?? false),
+          timeZoneDraft: keepTz ? s.timeZoneDraft : (s.value?.timeZone ?? null),
           error: verificationRequired
             ? "Verify your account email before turning on reminder emails. You can still turn them off."
             : error instanceof Error && error.message

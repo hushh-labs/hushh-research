@@ -76,7 +76,28 @@ async def test_postgres_bank_checkout_replays_and_refunds_late_debit(
         assert await connection.fetchval("SELECT count(*) FROM scope_commerce_funding_lots") == 0
 
     if invalidated_by == "erasure":
-        await store.erase_account("payer")
+        from hushh_mcp.services.account_connection_sharing_erasure import (
+            connection_sharing_erasure_queries,
+        )
+
+        async with pool.acquire() as connection, connection.transaction():
+            await connection.execute("""
+                CREATE TABLE information_exchange_envelopes (
+                  owner_user_id text, recipient_user_id text, status text, funding_id text,
+                  purchase_id text, expires_at timestamptz, released_at timestamptz, payment_event_id text
+                )""")
+            await connection.execute(
+                """INSERT INTO information_exchange_envelopes
+                   VALUES ('seller','payer','escrowed',$1,$2,now()+interval '1 day',NULL,NULL)""",
+                funding_id,
+                quote_id,
+            )
+            await store.erase_account("payer", conn=connection)
+            delete = connection_sharing_erasure_queries()["information_exchange_envelopes"]
+            assert (
+                await connection.execute(str(delete).replace(":user_id", "$1"), "payer")
+                == "DELETE 1"
+            )
     else:
         store.enabled = False
 
@@ -90,6 +111,11 @@ async def test_postgres_bank_checkout_replays_and_refunds_late_debit(
     ] == "duplicate"
     await service._settle_funding_session(session, event_id="reconcile:bank")
     async with pool.acquire() as connection:
+        if invalidated_by == "erasure":
+            assert (
+                await connection.fetchval("SELECT count(*) FROM information_exchange_envelopes")
+                == 0
+            )
         assert await connection.fetchval("SELECT count(*) FROM scope_commerce_funding_lots") == 1
         assert await connection.fetchval("SELECT frozen FROM scope_commerce_funding_lots") is True
         assert (

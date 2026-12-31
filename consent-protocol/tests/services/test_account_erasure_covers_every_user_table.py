@@ -19,7 +19,7 @@ import inspect
 import pathlib
 import re
 from contextlib import contextmanager
-from unittest.mock import MagicMock
+from unittest.mock import DEFAULT, MagicMock
 
 import pytest
 
@@ -35,14 +35,25 @@ MIGRATIONS = SERVICE_ROOT / "db" / "migrations"
 DRIVE_ERASE = drive_sharing_retention.erase_drive_account_in_transaction
 
 _CREATE = re.compile(
-    r'CREATE TABLE (?:IF NOT EXISTS )?"?([a-z_0-9]+)"?\s*\((.*?)\n\)\s*;', re.S | re.I
+    r'CREATE TABLE (?:IF NOT EXISTS )?(?:"?public"?\s*\.\s*)?"?([a-z_0-9]+)"?\s*\((.*?)\n\)\s*;',
+    re.S | re.I,
 )
 _USER_KEY = re.compile(r'^\s*"?(user_id|owner_user_id)"?\s', re.M | re.I)
-_DROP = re.compile(r'DROP TABLE (?:IF EXISTS )?"?([a-z_0-9]+)"?', re.I)
+_DROP = re.compile(r'DROP TABLE (?:IF EXISTS )?(?:"?public"?\s*\.\s*)?"?([a-z_0-9]+)"?', re.I)
 
 # Every edge is checked against the creating migration below. The parent must
 # itself be deleted or lead to another checked cascade edge.
 _CASCADE_PARENT = {
+    "account_device_actions": "actor_profiles",
+    "account_phone_transfers": "actor_profiles",
+    "direct_call_commands": "actor_profiles",
+    "direct_call_slots": "actor_profiles",
+    "direct_call_voip_tokens": "actor_profiles",
+    "direct_communication_keys": "actor_profiles",
+    "direct_message_conversation_preferences": "actor_profiles",
+    "direct_message_reactions": "actor_profiles",
+    "hussh_coin_escrows": "pkm_answer_requests",
+    "information_exchange_secret_share_audit": "information_exchange_secret_shares",
     "feed_attention_activations": "actor_profiles",
     "feed_attention_case_state": "actor_profiles",
     "feed_attention_favourites": "actor_profiles",
@@ -159,6 +170,19 @@ def erased_tables(monkeypatch, legacy_account_without_shared_files) -> set[str]:
     conn.execute.return_value.first.return_value = None
     conn.execute.return_value.mappings.return_value.first.return_value = None
     monkeypatch.setattr(service, "_table_exists", lambda _conn, _table: True)
+
+    def shared_tables(statement, *_args, **_kwargs):
+        if str(statement) in {
+            "SELECT to_regclass('public.shared_cipher_envelopes')",
+            "SELECT to_regclass('public.shared_cipher_objects')",
+            "SELECT to_regclass('public.shared_file_grants')",
+        }:
+            present = MagicMock()
+            present.scalar.return_value = "present"
+            return present
+        return DEFAULT
+
+    conn.execute.side_effect = shared_tables
     drive_calls = []
 
     def record_drive_erasure(conn, *, user_id, permanent):
@@ -201,6 +225,11 @@ def erased_tables(monkeypatch, legacy_account_without_shared_files) -> set[str]:
             if f"DELETE FROM {table} " in " ".join(sql.split()) + " "
         )
 
+    assert any(
+        "UPDATE shared_cipher_objects SET state = 'deleting'" in " ".join(sql.split())
+        and "WHERE owner_user_id = :user" in sql
+        for sql in statements
+    )
     assert deletion_index("ria_pick_legacy_retirements") < deletion_index("ria_profiles")
     assert deletion_index("advisor_investor_relationships") < deletion_index("ria_profiles")
     assert deletion_index("ria_profiles") < deletion_index("actor_profiles")
@@ -215,6 +244,11 @@ def test_the_migration_scan_finds_a_real_population(erased_tables) -> None:
         "broken and this suite would pass while proving nothing"
     )
     assert "personal_agent_registry" in tables
+    assert {
+        "information_exchange_envelopes",
+        "information_exchange_secret_shares",
+        "information_exchange_secret_share_audit",
+    } <= tables.keys()
     assert erased_tables, "full deletion executed no DELETE statements"
 
 
@@ -249,7 +283,9 @@ def test_no_user_keyed_table_is_silently_left_behind(erased_tables) -> None:
     assert "r.recipient_user_id=:user" in helper_source
     for table in _DRIVE_SPECIALIZED_TABLES:
         assert re.search(rf"DELETE FROM {table}\b", helper_source)
-    commerce_source = inspect.getsource(inspect.getmodule(ScopeCommerceService.erase_account))
+    commerce_module = inspect.getmodule(ScopeCommerceService.erase_account)
+    assert commerce_module is not None
+    commerce_source = inspect.getsource(commerce_module)
     for table in _COMMERCE_SPECIALIZED_TABLES:
         assert re.search(rf"DELETE FROM {table}\b", commerce_source)
     for table, parent in _CASCADE_PARENT.items():
@@ -258,13 +294,22 @@ def test_no_user_keyed_table_is_silently_left_behind(erased_tables) -> None:
         source = (MIGRATIONS / tables[table]).read_text(errors="ignore")
         body = next(match.group(2) for match in _CREATE.finditer(source) if match.group(1) == table)
         assert re.search(
-            rf"REFERENCES\s+{parent}\s*\([^)]*\)\s+ON DELETE CASCADE",
+            rf'REFERENCES\s+(?:"?public"?\s*\.\s*)?"?{parent}"?\s*\([^)]*\)\s+ON DELETE CASCADE',
             body,
             re.I,
         ), f"{table} has no checked cascade to {parent}"
+    standby = "personal_agent_standby_placements"
+    assert "personal_agent_registry" in erased_tables
+    source = (MIGRATIONS / "parked" / tables[standby]).read_text()
+    assert re.search(
+        r"user_id TEXT PRIMARY KEY\s+REFERENCES public\.personal_agent_registry\(user_id\) ON DELETE RESTRICT",
+        source,
+        re.I,
+    )
     unaccounted = sorted(
         set(tables)
         - erased_tables
+        - {standby, "shared_cipher_objects"}
         - set(_CASCADE_PARENT)
         - _DRIVE_SPECIALIZED_TABLES
         - _COMMERCE_SPECIALIZED_TABLES

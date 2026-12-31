@@ -6,9 +6,9 @@ import {
   KeyRound,
   Plus,
   ShieldCheck,
-  Siren,
   Trash2,
 } from "@/components/icons";
+import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 import { cn } from "@/lib/utils";
 import { Button } from "@hushh/morphy/ui/button";
 import styles from "../connect-workspace.module.css";
@@ -165,14 +165,14 @@ export function ConnectCircleRow({
             className={cn(
               styles.circleIcon,
               iconKind === "sms"
-                ? "bg-[#FFEBEB] text-[#D70015] dark:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive)]"
+                ? "!rounded-full bg-[color:var(--app-destructive)] text-[color:var(--app-destructive-fg)]"
                 : iconKind === "trusted"
                   ? "bg-[#E8F2FF] text-[#0071E3] dark:bg-[color:var(--app-accent-soft)] dark:text-[color:var(--app-accent)]"
                   : circleInitialTone(title),
             )}
           >
             {iconKind === "sms" ? (
-              <Siren className="size-[18px]" />
+              <SmsTextIcon bare className="text-[11px] tracking-[-0.02em]" />
             ) : iconKind === "trusted" ? (
               <ShieldCheck className="size-[18px]" />
             ) : (

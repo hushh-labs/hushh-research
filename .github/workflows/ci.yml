@@ -86,6 +86,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
+      queue_base: ${{ steps.queue-base.outputs.sha }}
       frontend: ${{ steps.resolve.outputs.frontend }}
       backend: ${{ steps.resolve.outputs.backend }}
       backend_required: ${{ github.event_name == 'pull_request' && (github.event.pull_request.draft || steps.resolve.outputs.auth_health_only == 'true') && 'false' || steps.resolve.outputs.backend }}
@@ -105,9 +106,14 @@ jobs:
       backend_tests: ${{ steps.backend-tests.outputs.backend_tests || 'all' }}
       backend_test_files: ${{ steps.backend-tests.outputs.backend_test_files }}
       database_reason: ${{ steps.database.outputs.database_reason }}
-      # `false` only on a pull request to dev that changes none of the lane's
-      # own inputs. The merge queue, uat, main and dispatch always run both.
-      integration_lane: ${{ steps.resolve.outputs.integration_lane }}
+      # Integration can be skipped only for a proven UI-only diff against dev.
+      dev_ui_only: ${{ steps.unit-owner-route.outputs.dev_ui_only }}
+      integration_lane: >-
+        ${{ steps.unit-owner-route.outputs.dev_ui_only == 'true' &&
+            steps.resolve.outputs.frontend == 'true' && steps.resolve.outputs.backend == 'false' &&
+            steps.resolve.outputs.document == 'false' && steps.filter.outputs.integration_input == 'false' &&
+            (github.event_name == 'merge_group' || steps.resolve.outputs.integration_lane == 'false') &&
+            'false' || 'true' }}
       mcp_lane: ${{ steps.resolve.outputs.mcp_lane }}
       # `true` when a pull request to dev touches a protected pipeline path. Those
       # land through the owner route (admin-merge), which never runs a merge-queue
@@ -207,6 +213,22 @@ jobs:
             fi
           done
 
+      - name: Resolve the full queue diff against the fetched target
+        id: queue-base
+        if: github.event_name == 'merge_group'
+        shell: bash
+        env:
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          target="${BASE_REF#refs/heads/}"
+          git check-ref-format "refs/heads/$target"
+          base="$(git merge-base "refs/remotes/origin/$target" HEAD)"
+          if [ "$base" = "$(git rev-parse HEAD)" ]; then
+            echo "::error::Queue head is already on the target branch."
+            exit 1
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+
       # ---- Authority Check 1: Secret Scan ----
       - name: Install gitleaks OSS CLI (license-free)
         id: install-gitleaks
@@ -242,16 +264,7 @@ jobs:
               LOG_OPTS="$(resolve_from_default_branch)"
             fi
           elif [ "${{ github.event_name }}" = "merge_group" ]; then
-            BASE_SHA="${{ github.event.merge_group.base_sha }}"
-            HEAD_SHA="${{ github.event.merge_group.head_sha }}"
-            if [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ] \
-              && git rev-parse "$BASE_SHA" >/dev/null 2>&1 \
-              && git rev-parse "$HEAD_SHA" >/dev/null 2>&1 \
-              && git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
-              LOG_OPTS="${BASE_SHA}..${HEAD_SHA}"
-            else
-              LOG_OPTS="$(resolve_from_default_branch)"
-            fi
+            LOG_OPTS="${{ steps.queue-base.outputs.sha }}..${{ github.sha }}"
           elif [ "${{ github.event_name }}" = "push" ]; then
             LOG_OPTS="$(resolve_from_default_branch)"
           elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -289,7 +302,7 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group'
         env:
           PRODUCTION_RECOVERY_SHA: *recovery_sha
-          GITHUB_BASE_SHA: ${{ inputs.uat_base_sha || github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          GITHUB_BASE_SHA: ${{ inputs.uat_base_sha || steps.queue-base.outputs.sha || github.event.pull_request.base.sha }}
           GITHUB_HEAD_SHA: ${{ inputs.uat_candidate_sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
           GITHUB_BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -360,15 +373,8 @@ jobs:
           python3 scripts/ci/verify-protected-pipeline-edits.py
 
       # ---- Authority Check 4: Path Filters & Lane Selection ----
-      # A dispatch with scope `auto` runs these same filters. paths-filter v4
-      # has no pull request to ask the API about then, so it diffs `ref`
-      # against its merge-base with `base` (git three-dot), deepening the
-      # shallow clone until it finds one. `ref` is the dispatched commit, not
-      # the branch name, so a branch that moves mid-run cannot select lanes for
-      # a commit this run does not test. Both are passed only on dispatch,
-      # because v4 ignores them on a pull_request event and warns on every run.
-      # Explicit release qualification keeps application core checks broad, but
-      # native work is selected against the actual candidate's changed inputs.
+      # Pin the diff to this run. The event base can be another queued entry.
+      # Dispatch compares the exact candidate against the requested release base.
       - uses: dorny/paths-filter@v4
         id: filter
         if: >-
@@ -376,7 +382,7 @@ jobs:
           (github.event_name == 'workflow_dispatch' && ((inputs.scope == 'all' && inputs.uat_base_sha != '') ||
           (inputs.scope == 'auto' && github.ref_name != github.event.repository.default_branch)))
         with:
-          base: ${{ github.event.merge_group.base_sha || github.event_name == 'workflow_dispatch' && (inputs.uat_base_sha || github.event.repository.default_branch) || '' }}
+          base: ${{ steps.queue-base.outputs.sha || github.event_name == 'workflow_dispatch' && (inputs.uat_base_sha || github.event.repository.default_branch) || '' }}
           ref: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group') && (inputs.production_recovery_sha || inputs.uat_candidate_sha || github.sha) || '' }}
           # A leading '!' pattern removes files from its own filter only; the
           # filters below without one behave exactly as under the default
@@ -619,7 +625,6 @@ jobs:
               - 'hushh-webapp/capacitor.config.ts'
               - 'scripts/ci/resolve-ios-packages.sh'
             # Inputs of the account deletion, PKM upgrade and route contracts.
-            # Other pull requests to dev leave this lane to the merge queue.
             integration_input:
               - '.github/workflows/**'
               - 'scripts/ci/**'
@@ -1044,6 +1049,7 @@ jobs:
       - name: Resolve UI review base from the checked-out merge
         id: ui-base
         env:
+          WEB_CORE_BASE_SHA: ${{ steps.queue-base.outputs.sha }}
           PRODUCTION_RECOVERY_SHA: *recovery_sha
         run: |
           if [ -n "$PRODUCTION_RECOVERY_SHA" ]; then
@@ -1065,12 +1071,11 @@ jobs:
         env:
           UI_CONTRACT_BASE_SHA: ${{ steps.ui-base.outputs.sha }}
 
-      - &ci_impact
-        id: ci-impact
+      - id: ci-impact
         name: Resolve exact changed contract input
         if: inputs.production_recovery_sha == ''
         env:
-          CI_IMPACT_BASE_SHA: ${{ github.event.merge_group.base_sha || inputs.uat_base_sha || github.event.pull_request.base.sha }}
+          CI_IMPACT_BASE_SHA: ${{ steps.queue-base.outputs.sha || inputs.uat_base_sha || github.event.pull_request.base.sha }}
           CI_IMPACT_HEAD_SHA: ${{ inputs.uat_candidate_sha || github.sha }}
         run: bash scripts/ci/resolve-ci-changed-files.sh
 
@@ -1080,15 +1085,21 @@ jobs:
         id: unit-owner-route
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
+          BASE_REF: ${{ github.event.merge_group.base_ref || github.base_ref }}
           BASE_MANIFEST: ${{ runner.temp }}/base-manifest.txt
           CHANGED_FILES: ${{ runner.temp }}/unit-owner-route.json
         run: |
-          if git rev-parse --verify --quiet HEAD^2 >/dev/null; then
-            git diff --no-renames --name-only HEAD^1 HEAD \
-              | python3 -c 'import json, sys; print(json.dumps([line for line in sys.stdin.read().splitlines() if line]))' \
-              > "$CHANGED_FILES"
-          else
+          set -o pipefail
+          base=
+          if [ "$EVENT_NAME" = merge_group ]; then
+            # fetch-history refreshes Dev. The event base can be the previous queue entry.
+            base="$(git merge-base refs/remotes/origin/dev HEAD)" || base=
+          elif git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+            base=HEAD^1
+          fi
+          if [ -z "$base" ] || ! git diff --no-renames --name-only -z "$base" HEAD -- \
+            | python3 -c 'import json, sys; print(json.dumps(sys.stdin.buffer.read().decode().split("\0")[:-1]))' \
+            > "$CHANGED_FILES"; then
             : > "$CHANGED_FILES"
           fi
           python3 scripts/ci/owner_route_selection.py --event "$EVENT_NAME" \
@@ -1208,6 +1219,7 @@ jobs:
       actions: read
       id-token: write
     outputs:
+      queue_base: ${{ needs['preflight-checks'].outputs.queue_base }}
       frontend: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs['preflight-checks'].outputs.frontend }}
       backend: ${{ needs['preflight-checks'].outputs.backend_required }}
       ios: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs['preflight-checks'].outputs.ios }}
@@ -1230,6 +1242,8 @@ jobs:
     steps:
       - name: Validate cheap authority checks before expensive lanes
         shell: bash
+        env:
+          QUEUE_BASE: ${{ needs['preflight-checks'].outputs.queue_base }}
         run: |
           PREFLIGHT_CHECKS="${{ needs['preflight-checks'].result }}"
           printf 'preflight-checks=%s\n' "$PREFLIGHT_CHECKS"
@@ -1249,6 +1263,10 @@ jobs:
               ;;
           esac
 
+          if [[ "$GITHUB_EVENT_NAME" == merge_group && ! "$QUEUE_BASE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Missing queue comparison base."
+            fail=1
+          fi
           if [ "$fail" -ne 0 ]; then
             echo "Preflight failed; skipping expensive web/protocol/integration lanes."
             exit 1
@@ -1267,7 +1285,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          DEPENDENCY_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          DEPENDENCY_BASE: ${{ needs['preflight-checks'].outputs.queue_base || github.event.pull_request.base.sha }}
           DEPENDENCY_HEAD: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -1509,7 +1527,14 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           protocol-dir: ./consent-protocol
 
-      - *ci_impact
+      - &ci_impact
+        id: ci-impact
+        name: Resolve exact changed contract input
+        if: inputs.production_recovery_sha == ''
+        env:
+          CI_IMPACT_BASE_SHA: ${{ needs['preflight-gate'].outputs.queue_base || inputs.uat_base_sha || github.event.pull_request.base.sha }}
+          CI_IMPACT_HEAD_SHA: ${{ inputs.uat_candidate_sha || github.sha }}
+        run: bash scripts/ci/resolve-ci-changed-files.sh
 
       # Governance runs Main tooling, but its impact is the admitted application delta.
       - name: Resolve exact recovery change inventory
@@ -1525,7 +1550,7 @@ jobs:
           PRODUCTION_RECOVERY_SHA: *recovery_sha
           CI_GOVERNANCE_BASE_REF: ${{ github.event.merge_group.base_ref || github.base_ref }}
           CI_PROTOCOL_CONTROLLER_OWNER: ${{ inputs.production_recovery_sha == '' && needs['preflight-gate'].outputs.backend || 'false' }}
-          CAPABILITY_GRAPH_BASE_REF: ${{ inputs.uat_candidate_sha && inputs.uat_base_sha || github.event.merge_group.base_sha || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/uat' || github.ref == 'refs/heads/uat-isolated') && inputs.scope == 'all' && inputs.uat_base_sha || format('origin/{0}', github.base_ref || 'main') }}
+          CAPABILITY_GRAPH_BASE_REF: ${{ inputs.uat_candidate_sha && inputs.uat_base_sha || needs['preflight-gate'].outputs.queue_base || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/uat' || github.ref == 'refs/heads/uat-isolated') && inputs.scope == 'all' && inputs.uat_base_sha || format('origin/{0}', github.base_ref || 'main') }}
           # Protected pipeline edit classification already ran in the GitHub
           # PR Base Policy preflight job with pull-requests: read, keeping
           # Governance secret-free so it can mirror cleanly onto Cloud Build.
@@ -1612,7 +1637,7 @@ jobs:
           PRODUCTION_RECOVERY_SHA: *recovery_sha
           CI_NATIVE_PARITY_REQUIRED: ${{ env.CI_NATIVE_PARITY_REQUIRED }}
           WEB_CORE_FAST_DEV_PR: ${{ needs['preflight-gate'].outputs.web_core_fast_dev_pr || '0' }}
-          WEB_CORE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          WEB_CORE_BASE_SHA: ${{ github.event.pull_request.base.sha || needs['preflight-gate'].outputs.queue_base }}
           WEB_CORE_HEAD_SHA: ${{ github.sha }}
           NEXT_PUBLIC_BACKEND_URL: https://api.example.com
           NEXT_PUBLIC_DEVELOPER_API_URL: https://api.example.com
@@ -1656,8 +1681,8 @@ jobs:
         env:
           WEB_TARGETED_PART: node
           WEB_TARGETED_FULL_SUITE_OWNED: ${{ inputs.production_recovery_sha == '' && 'static' || '0' }}
-          WEB_TARGETED_BASE_SHA: ${{ github.event.merge_group.base_sha || inputs.uat_base_sha || github.event.pull_request.base.sha }}
-          CAPABILITY_GRAPH_BASE_REF: &application_capability_graph_base ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha) && inputs.uat_base_sha || github.event.merge_group.base_sha || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/uat' || github.ref == 'refs/heads/uat-isolated') && inputs.scope == 'all' && inputs.uat_base_sha || format('origin/{0}', github.base_ref || 'main') }}
+          WEB_TARGETED_BASE_SHA: ${{ needs['preflight-gate'].outputs.queue_base || inputs.uat_base_sha || github.event.pull_request.base.sha }}
+          CAPABILITY_GRAPH_BASE_REF: &application_capability_graph_base ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha) && inputs.uat_base_sha || needs['preflight-gate'].outputs.queue_base || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/uat' || github.ref == 'refs/heads/uat-isolated') && inputs.scope == 'all' && inputs.uat_base_sha || format('origin/{0}', github.base_ref || 'main') }}
           WEB_TARGETED_HEAD_SHA: ${{ inputs.uat_candidate_sha || inputs.production_recovery_sha || github.sha }}
           WEB_TARGETED_BASE_REF: ${{ github.base_ref || 'main' }}
 
@@ -2586,7 +2611,7 @@ jobs:
             base_sha="$(python3 scripts/ci/resolve-ui-contract-base.py)"
             target_sha="$(git rev-parse HEAD)"
           elif [ "${{ github.event_name }}" = merge_group ]; then
-            base_sha="${{ github.event.merge_group.base_sha }}"
+            base_sha="${{ needs['preflight-gate'].outputs.queue_base }}"
             target_sha="${{ github.event.merge_group.head_sha }}"
           elif [ -n "$PRODUCTION_RECOVERY_SHA" ]; then
             base_sha="$UAT_CI_BASE"
@@ -2986,8 +3011,13 @@ jobs:
             case "${lane#*=}" in
               true) ;;
               false)
+                if [ "$lane" = integration_lane=false ] && [ "$EVENT_NAME" = merge_group ] &&
+                  [ "${{ needs['preflight-checks'].outputs.dev_ui_only }}" = true ] &&
+                  [ "$FRONTEND_SELECTED:$BACKEND_SELECTED:$DOCUMENT_SELECTED" = true:false:false ]; then
+                  continue
+                fi
                 if [ "$EVENT_NAME" != "pull_request" ] || [ "$BASE_REF" != "dev" ]; then
-                  echo "${lane%%=*} may be deferred only on a pull request to dev; this ${EVENT_NAME} run must run it."
+                  echo "Missing evidence to skip ${lane%%=*} on this ${EVENT_NAME} run."
                   fail=1
                 fi
                 ;;
@@ -3146,7 +3176,7 @@ jobs:
               echo "| MCP package | deferred to the merge queue | no package input changed |"
             fi
             if [ "$INTEGRATION_SELECTED" = "true" ] && [ "$INTEGRATION_LANE" = "false" ]; then
-              echo "| Integration | deferred to the merge queue | no integration input changed |"
+              echo "| Integration | skipped | UI-only change to dev |"
             fi
             echo "| iOS | $(selection_state "$IOS_SELECTED") | export=$IOS_WEB_EXPORT; native=$IOS_NATIVE |"
             echo "| Android | $(selection_state "$ANDROID_SELECTED") | native=$ANDROID_NATIVE |"

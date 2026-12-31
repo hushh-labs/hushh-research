@@ -1291,7 +1291,7 @@ const CIRCLE_INVITE_MAX_DURATION_HOURS = 24;
  * post 24 — and the backend accepts it (`le=24`). The UI cap was the only
  * thing enforcing this, and it was not enforcing it.
  */
-const PUBLIC_INVITE_MAX_DURATION_HOURS = 3;
+const PUBLIC_INVITE_MAX_DURATION_HOURS = 2;
 
 function publicInviteDurationHours(value: string): number {
   return inviteDurationHours(value, PUBLIC_INVITE_MAX_DURATION_HOURS);

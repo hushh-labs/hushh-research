@@ -67,6 +67,11 @@ ANONYMIZED_ON_ACCOUNT_DELETION: Mapping[str, str] = MappingProxyType(
 # Removed by a scoped delete of the owning parent rather than by its own id.
 DELETED_WITH_OWNED_PARENT: Mapping[str, str] = MappingProxyType(
     {
+        "information_exchange_secret_share_audit": (
+            "Deleting an owned or received share cascades its entire audit. On another "
+            "owner's fragment link, the signed viewer identity is replaced with the "
+            "anonymous fragment actor, or the chain is removed if its key is unavailable."
+        ),
         "drive_share_events": (
             "Rows are written for either participant of a share request. "
             "erase_drive_account_in_transaction deletes every event of each request the "
