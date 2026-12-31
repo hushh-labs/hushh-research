@@ -5,8 +5,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
-import { marketplaceRecipientKeyId } from "@/lib/one-marketplace/encryption";
-import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketplace/key-bootstrap";
+import { bootstrapCurrentUserMarketplaceRecipientKey, canReceiveWithMarketplaceKey } from "@/lib/one-marketplace/key-bootstrap";
 import { AnswerRequestService, type AnswerRequestState } from "@/lib/services/answer-request-service";
 import { AuthService } from "@/lib/services/auth-service";
 import { useVault } from "@/lib/vault/vault-context";
@@ -76,28 +75,29 @@ export function useAnswerRequestReceiving({ state, requestId, run, coverageVerif
   onUnlock: () => void;
 }) {
   const { userId } = useAuth();
-  const { isVaultUnlocked, vaultOwnerToken } = useVault();
+  const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const [deviceKeyReady, setDeviceKeyReady] = useState(false);
   const stagedKeyId = state?.deliveryRecipientKeyId;
   const requester = state?.role === "requester";
   useEffect(() => {
     setDeviceKeyReady(false);
-    if (!userId || !isVaultUnlocked || !requester || !stagedKeyId) return;
+    if (!userId || !isVaultUnlocked || !vaultOwnerToken || !requester || !stagedKeyId) return;
     let retired = false;
     const epoch = snapshotVaultSessionEpoch();
-    void marketplaceRecipientKeyId(userId).then(keyId => {
-      if (!retired && isVaultSessionEpochCurrent(epoch)) setDeviceKeyReady(keyId === stagedKeyId);
+    void canReceiveWithMarketplaceKey({ userId, vaultOwnerToken, vaultKey, keyId: stagedKeyId }).then(ready => {
+      if (!retired && isVaultSessionEpochCurrent(epoch)) setDeviceKeyReady(ready);
     }).catch(() => { /* Unavailable local custody cannot authorize payment. */ });
     return () => { retired = true; };
-  }, [stagedKeyId, requester, userId, isVaultUnlocked, vaultOwnerToken]);
+  }, [stagedKeyId, requester, userId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
 
   const openCheckout = () => run(async (token, _epoch, current) => {
     if (!coverageVerified) throw new Error("Answer coverage could not be verified. Refresh this question before paying.");
     if (!userId || !isVaultUnlocked) throw new Error("Unlock your vault before paying for this answer.");
     const fresh = await AnswerRequestService.state(token, requestId);
-    const keyId = await marketplaceRecipientKeyId(userId);
+    const keyId = fresh.deliveryRecipientKeyId;
+    const ready = Boolean(keyId) && await canReceiveWithMarketplaceKey({ userId, vaultOwnerToken: token, vaultKey, keyId: keyId! });
     if (!current()) return;
-    if (!fresh.deliveryRecipientKeyId || fresh.deliveryRecipientKeyId !== keyId || fresh.requesterKeyReady === false)
+    if (!ready || fresh.requesterKeyReady === false)
       throw new Error("This device cannot receive the prepared answer. Open this question on the device that sent it before paying.");
     const url = await AnswerRequestService.checkout(token, requestId);
     if (current()) window.location.assign(url);
@@ -106,9 +106,9 @@ export function useAnswerRequestReceiving({ state, requestId, run, coverageVerif
     if (!isVaultUnlocked || !vaultOwnerToken) { onUnlock(); return; }
     void run(async (_token, _epoch, current) => {
       if (!userId || state?.role !== "requester") throw new Error("Open your own request to enable receiving.");
-      if (stagedKeyId && state.deliveryRecipientKeyActive !== false && await marketplaceRecipientKeyId(userId) !== stagedKeyId)
+      if (stagedKeyId && state.deliveryRecipientKeyActive !== false && !await canReceiveWithMarketplaceKey({ userId, vaultOwnerToken, vaultKey, keyId: stagedKeyId }))
         throw new Error("Use the device that sent this request. Creating a new key cannot unlock an already prepared answer.");
-      await bootstrapCurrentUserMarketplaceRecipientKey({ userId, vaultOwnerToken, isCurrent: current });
+      await bootstrapCurrentUserMarketplaceRecipientKey({ userId, vaultOwnerToken, vaultKey, isCurrent: current });
     });
   };
   return { deviceKeyReady, openCheckout, setupReceiving };

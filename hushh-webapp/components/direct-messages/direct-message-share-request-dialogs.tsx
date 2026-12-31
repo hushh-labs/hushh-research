@@ -161,7 +161,7 @@ export function DirectMessageAnswerRequestDialog({
   presentation?: "question" | "document";
 }) {
   const { user, userId } = useAuth();
-  const { isVaultUnlocked, vaultOwnerToken } = useVault();
+  const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const scope = useRef({ user, userId, peerPersonRef, open, isVaultUnlocked, vaultOwnerToken, presentation });
   scope.current = { user, userId, peerPersonRef, open, isVaultUnlocked, vaultOwnerToken, presentation };
   const lifetime = useRef(0);
@@ -230,7 +230,7 @@ export function DirectMessageAnswerRequestDialog({
     setError(null);
     try {
       if (presentation === "question") {
-        await bootstrapCurrentUserMarketplaceRecipientKey({ userId, vaultOwnerToken, isCurrent });
+        await bootstrapCurrentUserMarketplaceRecipientKey({ userId, vaultOwnerToken, vaultKey, isCurrent });
         if (!isCurrent()) return;
       }
       const idToken = await user.getIdToken();

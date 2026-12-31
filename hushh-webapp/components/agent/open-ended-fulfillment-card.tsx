@@ -783,7 +783,7 @@ export function OpenEndedAskA2uiView({
 }) {
   const router = useRouter();
   const { userId } = useAuth();
-  const { isVaultUnlocked, vaultOwnerToken } = useVault();
+  const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const [submitting, setSubmitting] = useState(false);
   const [cancelled, setCancelled] = useState(false);
   const [liveExpanded, setLiveExpanded] = useState(true);
@@ -824,6 +824,7 @@ export function OpenEndedAskA2uiView({
           await bootstrapCurrentUserMarketplaceRecipientKey({
             userId,
             vaultOwnerToken,
+            vaultKey,
           });
         }
         const fmtRaw = payload.fieldValues.formatPreference;
@@ -862,7 +863,7 @@ export function OpenEndedAskA2uiView({
         setSubmitting(false);
       }
     },
-    [experience, isVaultUnlocked, onRequestSent, submitting, userId, vaultOwnerToken],
+    [experience, isVaultUnlocked, onRequestSent, submitting, userId, vaultKey, vaultOwnerToken],
   );
 
   if (cancelled) {
@@ -3079,7 +3080,7 @@ export function DocumentRequestA2uiBridgeCard({
 }) {
   const router = useRouter();
   const { userId } = useAuth();
-  const { isVaultUnlocked, vaultOwnerToken } = useVault();
+  const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentRequestId, setSentRequestId] = useState<string | null>(null);
@@ -3161,6 +3162,7 @@ export function DocumentRequestA2uiBridgeCard({
           await bootstrapCurrentUserMarketplaceRecipientKey({
             userId,
             vaultOwnerToken,
+            vaultKey,
           });
         }
         const usdRaw = Number(payload.fieldValues.offeredAmountUsd ?? 0);
@@ -3185,7 +3187,7 @@ export function DocumentRequestA2uiBridgeCard({
         setSubmitting(false);
       }
     },
-    [isVaultUnlocked, periodEnd, periodStart, personRef, purpose, submitting, userId, vaultOwnerToken],
+    [isVaultUnlocked, periodEnd, periodStart, personRef, purpose, submitting, userId, vaultKey, vaultOwnerToken],
   );
 
   if (sentRequestId) {

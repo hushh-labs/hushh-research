@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  adoptMarketplaceRecipientKey,
   decryptEnvelopeWithPrivateKey,
   encryptSliceForRecipient,
   ensureMarketplaceRecipientKey,
   decryptMarketplaceEnvelope,
+  sealMarketplaceRecipientKey,
   type MarketplaceEncryptedEnvelope,
 } from "@/lib/one-marketplace/encryption";
 
@@ -23,10 +25,11 @@ it("times out an unresponsive key store without poisoning the next setup attempt
   expect(open).toHaveBeenCalledTimes(2);
 });
 
-it("preserves the one device key across simultaneous setup and refuses storage failure", async () => {
+/** A key store that holds its records in memory, one per device. */
+function stubKeyStore() {
   const records = new Map<string, unknown>();
-  let failRead = false;
-  let writes = 0;
+  const store = { failRead: false, writes: 0 };
+  const save = (record: { userId: string }) => { store.writes++; records.set(record.userId, record); };
   vi.stubGlobal("indexedDB", { open: () => {
     const request: Record<string, unknown> = {};
     const database = { close() {}, transaction: () => {
@@ -35,7 +38,7 @@ it("preserves the one device key across simultaneous setup and refuses storage f
         get: (id: string) => {
           const read: Record<string, unknown> = {};
           setTimeout(() => {
-            if (failRead) {
+            if (store.failRead) {
               read.error = new Error("Storage unavailable");
               (read.onerror as (() => void) | undefined)?.();
               (transaction.onabort as (() => void) | undefined)?.();
@@ -47,21 +50,53 @@ it("preserves the one device key across simultaneous setup and refuses storage f
           }, 0);
           return read;
         },
-        add: (record: { userId: string }) => { writes++; records.set(record.userId, record); },
+        add: save,
+        put: save,
       });
       return transaction;
     } };
     queueMicrotask(() => { request.result = database; (request.onsuccess as (() => void) | undefined)?.(); });
     return request;
   } });
+  return store;
+}
+
+it("preserves the one device key across simultaneous setup and refuses storage failure", async () => {
+  const store = stubKeyStore();
   const keys = await Promise.all(Array.from({ length: 5 }, () => ensureMarketplaceRecipientKey("concurrent-requester")));
   expect(new Set(keys.map(key => key.keyId)).size).toBe(1);
-  expect(writes).toBe(1);
+  expect(store.writes).toBe(1);
   const envelope = await encryptSliceForRecipient({ payload: { approved: "synthetic answer" }, recipientKeyId: keys[0]!.keyId, recipientPublicKeyJwk: keys[0]!.publicKeyJwk });
   await expect(decryptMarketplaceEnvelope({ userId: "concurrent-requester", envelope })).resolves.toEqual({ approved: "synthetic answer" });
-  failRead = true;
+  store.failRead = true;
   await expect(ensureMarketplaceRecipientKey("concurrent-requester")).rejects.toThrow("Storage unavailable");
-  expect(writes).toBe(1);
+  expect(store.writes).toBe(1);
+});
+
+it("opens files on a second device, and still opens what that device received before", async () => {
+  const userId = "two-devices";
+  const vaultKey = "ab".repeat(32);
+  stubKeyStore();
+  const phone = await ensureMarketplaceRecipientKey(userId);
+  const encryptedPrivateKey = await sealMarketplaceRecipientKey(userId, vaultKey);
+  const backup = { ...phone, active: true, encryptedPrivateKey };
+  const seal = (key: typeof phone, payload: string) =>
+    encryptSliceForRecipient({ payload, recipientKeyId: key.keyId, recipientPublicKeyJwk: key.publicKeyJwk });
+
+  stubKeyStore();
+  const laptop = await ensureMarketplaceRecipientKey(userId);
+  const toPhone = await seal(phone, "to the phone");
+  const toLaptop = await seal(laptop, "to the laptop");
+  await expect(decryptMarketplaceEnvelope({ userId, envelope: toPhone })).rejects.toThrow("unavailable");
+
+  await expect(adoptMarketplaceRecipientKey({ userId, vaultKey: "cd".repeat(32), backup })).resolves.toBe(false);
+  await expect(adoptMarketplaceRecipientKey({ userId, vaultKey, backup: { ...backup, publicKeyJwk: laptop.publicKeyJwk } })).resolves.toBe(false);
+  expect((await ensureMarketplaceRecipientKey(userId)).keyId).toBe(laptop.keyId);
+
+  await expect(adoptMarketplaceRecipientKey({ userId, vaultKey, backup })).resolves.toBe(true);
+  expect((await ensureMarketplaceRecipientKey(userId)).keyId).toBe(phone.keyId);
+  await expect(decryptMarketplaceEnvelope({ userId, envelope: toPhone })).resolves.toBe("to the phone");
+  await expect(decryptMarketplaceEnvelope({ userId, envelope: toLaptop })).resolves.toBe("to the laptop");
 });
 
 /**
