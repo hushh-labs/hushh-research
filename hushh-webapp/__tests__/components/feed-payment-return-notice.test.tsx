@@ -47,6 +47,16 @@ describe("Feed payment return", () => {
     expect(mocks.dispatchConsentStateChanged).toHaveBeenCalledOnce();
   });
 
+  it("notices a desktop return while Feed is open", async () => {
+    mocks.status.mockResolvedValue({ status: "paid", amountCents: 1000, currency: "usd" });
+    render(<FeedPaymentReturnNotice />);
+    expect(screen.queryByRole("status")).toBeNull();
+    act(() => { window.dispatchEvent(new CustomEvent("hushh:desktop-return", {
+      detail: "/one/feed?paymentRequestId=11111111-1111-4111-8111-111111111111&checkout=success",
+    })); });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Payment confirmed"));
+  });
+
   it("does not promise sharing when a paid request needs reconciliation", async () => {
     window.history.replaceState({}, "", "/one/feed?paymentRequestId=11111111-1111-4111-8111-111111111111&checkout=success");
     mocks.status.mockResolvedValueOnce({

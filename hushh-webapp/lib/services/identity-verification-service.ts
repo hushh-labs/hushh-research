@@ -4,6 +4,8 @@ import {
   isValidatedAuthSessionOwnerCurrent,
   type AuthSessionOwnerSnapshot,
 } from "@/lib/auth/session-owner";
+import { leaveForProvider } from "@/lib/desktop/provider-return";
+import { ROUTES } from "@/lib/navigation/routes";
 import { ApiError, apiJson } from "@/lib/services/api-client";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 
@@ -137,7 +139,7 @@ export async function openIdentityVerificationSession(
 ): Promise<void> {
   if (!isCurrent()) return;
   if (!Capacitor.isNativePlatform()) {
-    window.location.assign(url);
+    if (await leaveForProvider(url, `${ROUTES.ONE_IDENTITY_VERIFICATION}?stripe_return=1`) && isCurrent()) onDismiss();
     return;
   }
 

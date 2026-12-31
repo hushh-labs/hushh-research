@@ -1,5 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { openOAuthWindow } from "@/lib/connections/oauth-window";
+import { desktopAccount, oneWebOrigin } from "@/lib/desktop/account";
+import { expectPopupReturn } from "@/lib/desktop/provider-return";
 import { waitForOAuthPopup } from "@/lib/profile/drive-oauth-popup";
 import { parseCommerceReturn, type CommerceHostedSession, type CommerceReturn, type CommerceReturnSource } from "./scope-commerce-return";
 export { commerceReturnAction, commerceReturnAttempt } from "./scope-commerce-return";
@@ -75,10 +77,14 @@ export async function openCommerceHostedUrl(session: CommerceHostedSession, purp
     await Browser.open({ url });
     return;
   }
-  if (callback.origin !== window.location.origin || !popup || popup.closed ||
+  if (callback.origin !== oneWebOrigin() || !popup || popup.closed ||
       arrival?.attemptId !== session.attemptId || arrival.source !== session.source ||
       (session.source && purpose !== "onboarding")) {
     throw new Error("Stripe cannot return to this window. Refresh before trying again.");
+  }
+  if (desktopAccount()) {
+    await expectPopupReturn(url, callback.pathname + callback.search);
+    if (signal.aborted) return;
   }
   const marker: PopupMarker = { attemptId: session.attemptId, purpose, expiresAt: Date.now() + WINDOW_LIFETIME_MS, ...(session.source ? { source: session.source } : {}) };
   const key = markerKey(marker.attemptId, marker.source);
