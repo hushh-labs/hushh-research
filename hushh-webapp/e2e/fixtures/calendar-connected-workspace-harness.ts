@@ -146,7 +146,7 @@ export function combinedMeetings(account_id: string, archive: unknown[] = [], ac
 export async function openFixture(page: Page, width: number, locked = false, variant: "standard" | "long" | "empty" | "busy" = "standard", replay: false | "future" | "today" = false, boardMode = false, options: {
   workPhoto?: "normal" | "broken" | "transparent";
   workMeetingTitle?: string;
-  coverage?: "fourth" | "over-limit" | "unsupported";
+  coverage?: "fourth" | "over-limit" | "unsupported" | "unavailable";
   beforeOpen?: () => Promise<void>;
 } = {}) {
   const { workPhoto = "normal", workMeetingTitle, beforeOpen } = options;

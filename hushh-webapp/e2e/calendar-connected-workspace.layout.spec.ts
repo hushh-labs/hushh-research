@@ -716,7 +716,7 @@ for (const { pending, headline, badge, complete } of [
   });
 }
 
-for (const coverage of ["fourth", "over-limit", "unsupported"] as const) {
+for (const coverage of ["fourth", "over-limit", "unsupported", "unavailable"] as const) {
   test(`Invitations requires full coverage for All calendars (${coverage})`, async ({ page }) => {
     const checked = new Set<string>();
     const beforeOpen = () => page.route("**/api/one/calendar/invitations", route => {

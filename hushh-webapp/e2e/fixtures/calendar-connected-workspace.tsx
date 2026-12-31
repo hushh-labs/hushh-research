@@ -25,8 +25,10 @@ function Fixture() {
     .map((google_email, index) => ({ account_id: index === 0 ? "default" : index === 1 ? "work" : "projects", google_email, google_email_verified: index < 2, status: "connected" as const, connected: true, access_level: "manage" as const, calendar_list_access: true }));
   if (coverage === "fourth") boardAccounts.push({ ...boardAccounts[2]!, account_id: "fourth", google_email: "qa-fourth@example.com" });
   const boardStatus = {
-    accounts: boardAccounts, account_limit: 3, over_limit: coverage === "over-limit",
-    unsupported_account_count: coverage === "unsupported" ? 1 : 0,
+    accounts: boardAccounts, account_limit: 3,
+    ...(coverage === "over-limit" ? { over_limit: true } : {}),
+    ...(coverage === "unsupported" ? { unsupported_account_count: 1 } : {}),
+    ...(coverage === "unavailable" ? { account_list: "unavailable" as const } : {}),
   };
   return <div data-app-shell-root="true" className="contents">
     <Toaster />
