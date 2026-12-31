@@ -130,6 +130,56 @@ describe("Yes, No or Maybe", () => {
     expect(mocks.executeProposal).not.toHaveBeenCalled();
   });
 
+  describe("on a repeating meeting", () => {
+    const weekly = () => ({ target: target({ ...invite, recurring_event_id: "weekly", series_reply: true }) });
+
+    it.each([
+      ["shared", "This and following", "following", { scope: "following", saved: 12, failed: 0, through: "2027-03-15" }, "Yes saved for 12 dates, up to Mar 15, 2027."],
+      ["shared", "All events", "series", { scope: "series", settled: true }, "Yes saved for all events."],
+      ["private", "This and following", "following", { scope: "following", saved: 10, failed: 2, through: "2027-03-01" }, "Yes saved for 10 dates. 2 dates couldn't be saved."],
+      ["private", "All events", "series", { scope: "series", settled: true }, "Yes saved for all events."],
+    ] as const)("sends the %s owner's choice of %s only on Send and says what was saved", async (owner, label, scope, series, words) => {
+      mocks.privateOwner = owner === "private";
+      mocks.confirmRsvp.mockResolvedValue({ calendar: "accepted", series });
+      mocks.podRequest.mockResolvedValue(new Response(JSON.stringify({ calendar: "accepted", series })));
+      render(reply({ ...weekly(), organizerEmail: null }));
+      expect(screen.queryByRole("radio", { name: "All events" })).toBeNull();
+      pick("Yes");
+      expect(screen.getByRole("radio", { name: "This event" })).toBeChecked();
+      pick(label);
+      expect(mocks.reviewRsvp).not.toHaveBeenCalled();
+      expect(mocks.podRequest).not.toHaveBeenCalled();
+      send();
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      if (owner === "private") expect(JSON.parse(mocks.podRequest.mock.calls[0]![1].body)).toMatchObject({ scope, response_status: "accepted" });
+      else expect(mocks.reviewRsvp).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scope }));
+      expect(screen.queryByRole("radio", { name: "All events" })).toBeNull();
+      expect(screen.getByRole("radio", { name: "No" })).toBeDisabled();
+    });
+
+    it("needs only Yes and Send for one date, and Not now changes nothing", async () => {
+      mocks.privateOwner = true;
+      mocks.podRequest.mockResolvedValue(new Response(JSON.stringify({ calendar: "accepted" })));
+      render(reply({ ...weekly(), organizerEmail: null }));
+      pick("Yes");
+      pick("All events");
+      fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+      expect(mocks.podRequest).not.toHaveBeenCalled();
+      pick("Yes");
+      expect(screen.getByRole("radio", { name: "This event" })).toBeChecked();
+      send();
+      await waitFor(() => expect(mocks.podRequest).toHaveBeenCalledOnce());
+      // An agent that has not been updated refuses a field it does not know, so one date never sends it.
+      expect(JSON.parse(mocks.podRequest.mock.calls[0]![1].body)).not.toHaveProperty("scope");
+    });
+
+    it("does not ask on a server that answers one date only", () => {
+      render(reply({ target: target({ ...invite, recurring_event_id: "weekly" }) }));
+      pick("Yes");
+      expect(screen.queryByRole("radio", { name: "This event" })).toBeNull();
+    });
+  });
+
   it("sends the answer alone when the note is empty or the owner is the organiser", async () => {
     const onAnswered = vi.fn();
     const view = render(reply({ onAnswered }));

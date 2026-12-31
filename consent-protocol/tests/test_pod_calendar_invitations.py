@@ -1030,6 +1030,24 @@ def test_tool_to_pod_series_reply_and_sealed_receipt_across_new_requests(monkeyp
     app.google.on("GET", url, {"items": [item], "timeZone": "UTC"})
     app.google.on("GET", url + "/instance", item)
     app.google.on("GET", url + "/series", master)
+    # Google answers every date with its series, so the date itself is never written.
+    app.google.on(
+        "GET",
+        url + "/series/instances",
+        lambda req: {
+            "items": [
+                {
+                    **item,
+                    "attendees": [
+                        {**item["attendees"][0], "responseStatus": "accepted"},
+                        item["attendees"][1],
+                    ],
+                }
+                if app.google.calls("PATCH", url + "/series")
+                else item
+            ]
+        },
+    )
     app.google.on(
         "PATCH", url + "/series", lambda req: {**master, "attendees": h.body(req)["attendees"]}
     )

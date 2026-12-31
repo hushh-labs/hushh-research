@@ -68,6 +68,7 @@ from hushh_mcp.services.calendar_rsvp_batch import (
     restore_receipts,
 )
 from hushh_mcp.services.calendar_schedule_service import whole_local_day
+from hushh_mcp.services.calendar_series_reply import SeriesScope
 from hushh_mcp.services.pod_connector_credentials import read_login
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
@@ -158,6 +159,8 @@ class MeetingReply(BaseModel):
     event_ref: str = Field(pattern=r"^[a-f0-9]{64}$")
     date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     response_status: Literal["accepted", "declined", "tentative"]
+    # This date, this and the later ones, or the whole repeating meeting.
+    scope: SeriesScope = "instance"
 
     @model_validator(mode="after")
     def real_day(self) -> MeetingReply:
@@ -236,6 +239,7 @@ def _invitation(item: dict[str, Any], owner: str, account: str) -> dict[str, Any
         "review_ref",
         "review_revision",
         "series_available",
+        "following_available",
         "instance_count",
         "recurrence_summary",
         "conflict_summary",
@@ -717,6 +721,11 @@ async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
         if ids is None:
             raise _refuse(404, "CALENDAR_EVENT_NOT_FOUND")
         calendar_id, event_id = ids
+
+        async def current() -> None:
+            # Each date of a longer reply is written only while the owner still holds this pod.
+            await _admit_act(door)
+
         result = await schedule.respond_direct(
             user_id=owner,
             event_id=event_id,
@@ -725,6 +734,9 @@ async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
             time_zone=reply.time_zone,
             # The meeting is already on the owner's calendar; any clash is shown on their day.
             accept_conflicts=True,
+            **(
+                {"scope": reply.scope, "before_write": current} if reply.scope != "instance" else {}
+            ),
         )
         await _admit_act(door)
         await read_login(calendar.connections.require_current)
@@ -733,6 +745,7 @@ async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
             "email": "not_sent",
             "calendar_error": result.get("calendar_error"),
             "email_error": None,
+            **({"series": result["series"]} if result.get("series") else {}),
         }
     except HTTPException:
         raise

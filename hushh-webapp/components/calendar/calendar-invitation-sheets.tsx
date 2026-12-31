@@ -18,6 +18,7 @@ import { InvitationGlyph } from "./calendar-invitation-glyphs";
 
 import type { Scope } from "@/lib/calendar/invitation-review";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
+import { nextDate } from "@/lib/calendar/invitation-series";
 import { SeriesScope } from "./calendar-series-scope";
 import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-invitations-board.module.css";
@@ -77,7 +78,7 @@ export function AcceptSheet({ clashes, unchecked, zone, busy, onConfirm, onClose
   </Sheet>;
 }
 
-/** The owner's answer to a repeating invitation: every date, or only the next one. Only a tap here sends it. */
+/** The owner's answer to a repeating invitation, and which dates it is for. Only Send sends it. */
 export function SeriesReplySheet({ event, response, incomplete, started, busy, onConfirm, onClose }: {
   event: CalendarInvitation; response: "accepted" | "tentative";
   /** Some calendars could not be read, so accepting every date at once would be a guess. */
@@ -85,14 +86,14 @@ export function SeriesReplySheet({ event, response, incomplete, started, busy, o
 }) {
   const accepting = response === "accepted", blocked = accepting && incomplete;
   const [scope, setScope] = useState<Scope>(blocked && !started ? "instance" : "series");
-  const verb = accepting ? "Accept" : "Maybe for";
   return <Sheet title={accepting ? "Accept invitation" : "Reply Maybe"} onClose={onClose} busy={busy}
     footer={<div className={styles.replyFooter}>
       <button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button>
-      <button type="button" className={styles.primary} disabled={busy || (scope === "series" && blocked)} onClick={() => onConfirm(scope)}>{busy ? "Sending" : scope === "series" ? `${verb} whole series` : `${verb} this date`}</button>
+      <button type="button" className={styles.primary} disabled={busy || (scope !== "instance" && blocked)} onClick={() => onConfirm(scope)}>{busy ? "Sending" : "Send"}</button>
     </div>}>
     <p className={styles.sheetCopy}><strong>{event.title}</strong></p>
-    <SeriesScope event={event} scope={scope} started={started} seriesDisabled={blocked} busy={busy} onScope={setScope} />
+    <SeriesScope scope={scope} date={nextDate(event)} busy={busy} onScope={setScope}
+      off={[...(started ? ["instance", "following"] as const : []), ...(blocked ? ["series", "following"] as const : [])]} following={event.following_available === true} />
     {accepting && event.conflicts?.length ? <p className={styles.sheetCopy}>{event.conflict_summary}</p> : null}
     {blocked ? <p className={styles.sheetCopy}>I couldn’t confirm every date in this series.</p> : null}
   </Sheet>;

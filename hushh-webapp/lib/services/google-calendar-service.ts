@@ -135,7 +135,7 @@ export type CalendarConflictOutcome = {
 export type CalendarConflictResult = { results: CalendarConflictOutcome[]; complete: boolean };
 export type CalendarInvitation = CalendarEventSummary & {
   next_time?: string; recurrence_summary?: string; instance_count?: number; conflict_summary?: string;
-  review_ref?: string; review_revision?: string; series_available?: boolean; daily_block?: boolean;
+  review_ref?: string; review_revision?: string; series_available?: boolean; following_available?: boolean; daily_block?: boolean;
   /** The name its email in the Inbox carries for it. */ mail_ref?: string;
   attendees_omitted?: boolean;
  id: string; calendar_id: string; response_status: "needsAction" | "accepted" | "declined" | "tentative"; can_respond: boolean; conflicts: CalendarEventSummary[] };
@@ -153,7 +153,7 @@ export type CalendarSyncResult = { sync: { state: "ready" | "busy" | "failed" | 
 const SYNC_STATES = ["ready", "busy", "failed", "gone"];
 const HOLD_STATES = ["creating", "active", "releasing", "uncertain", "released", "expired", "confirmed", "failed"];
 export type CalendarAttendanceReview = { exact_time?: boolean; /** Present only when a private hold of the offered time was requested. */ hold?: { hours: number }; response_status?: "accepted" | "declined" | "tentative"; calendar_id?: string; conflicts?: (CalendarEventSummary & { account_id?: string; account_email?: string })[]; unchecked_calendars?: string[]; availability?: CalendarInvitationAvailability | null; openings?: CalendarOpening[]; review_id: string; review_token: string; title: string; start?: CalendarEventTime; end?: CalendarEventTime; recipient: string | null; subject: string | null; message: string | null; rescheduling_link: string | null; sender_label: string | null; expires_at: string };
-export type CalendarAttendanceResult = { hold?: CalendarHold; calendar: "accepted" | "declined" | "tentative" | "failed" | "unknown"; email: "not_sent" | "sent" | "failed" | "unknown"; calendar_error: string | null; email_error: string | null };
+export type CalendarAttendanceResult = { hold?: CalendarHold; calendar: "accepted" | "declined" | "tentative" | "failed" | "unknown"; email: "not_sent" | "sent" | "failed" | "unknown"; calendar_error: string | null; email_error: string | null; /** What a reply to more than one date did. */ series?: unknown };
 export type CalendarWindowParams = { vaultOwnerToken: string; date: string; timeZone: string; startTime: string; endTime: string; durationMinutes: 15 | 30 | 60 };
 type AttendanceReviewInput = Omit<CalendarWindowParams, "durationMinutes"> & { durationMinutes: number; accountId?: string; expectedAccountEmail?: string; responseStatus?: "accepted" | "declined" | "tentative"; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; eventId: string; calendarId?: string; offerTimes: boolean; sendMessage?: boolean; mailOnlyRetry?: boolean; exactTime?: boolean; message: string; declineReason?: string; composeMessage?: boolean; hold?: boolean; signature?: string };
 
@@ -618,8 +618,9 @@ export class GoogleCalendarService {
     return scheduleRequest("attendance/workspace/review", null, this.attendanceReviewBody(params), params);
   }
 
-  static reviewRsvp(params: { firebaseIdToken: string; eventId: string; calendarId: string; accountId?: string; expectedAccountEmail?: string; responseStatus: "accepted" | "declined" | "tentative"; timeZone: string; allowChange?: boolean; declineReason?: string; isEffectCurrent?: () => boolean }): Promise<CalendarAttendanceReview> {
+  static reviewRsvp(params: { firebaseIdToken: string; eventId: string; calendarId: string; accountId?: string; expectedAccountEmail?: string; responseStatus: "accepted" | "declined" | "tentative"; timeZone: string; scope?: "instance" | "following" | "series"; allowChange?: boolean; declineReason?: string; isEffectCurrent?: () => boolean }): Promise<CalendarAttendanceReview> {
     return scheduleRequest("attendance/rsvp/review", null, {
+      ...(params.scope && params.scope !== "instance" ? { scope: params.scope } : {}),
       ...(params.declineReason ? { decline_reason: params.declineReason } : {}),
       ...(params.allowChange ? { allow_change: true } : {}),
       event_id: params.eventId, calendar_id: params.calendarId,

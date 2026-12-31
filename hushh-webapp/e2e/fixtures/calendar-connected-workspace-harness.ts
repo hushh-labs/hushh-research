@@ -332,7 +332,8 @@ export async function openFixture(page: Page, width: number, locked = false, var
     if (routePath.includes("/attendance/") && routePath.endsWith("/confirm")) {
       const review = attendanceReviews.get(String(body.review_id))!;
       invitationResponses.set(String(review.event_id), String(review.response_status || "declined"));
-      return route.fulfill({ json: { calendar: review.response_status || "declined", email: (review.offer_times || review.send_message) ? mailFailure ? "failed" : "sent" : "not_sent", calendar_error: null, email_error: mailFailure ? "Synthetic Mail failure. Your RSVP is saved." : null } });
+      return route.fulfill({ json: { calendar: review.response_status || "declined", email: (review.offer_times || review.send_message) ? mailFailure ? "failed" : "sent" : "not_sent", calendar_error: null, email_error: mailFailure ? "Synthetic Mail failure. Your RSVP is saved." : null,
+        ...(review.scope === "following" ? { series: { scope: "following", saved: 12, failed: 0, through: "2026-12-30" } } : review.scope === "series" ? { series: { scope: "series", settled: true } } : {}) } });
     }
     if (replay && routePath.endsWith("/schedule/availability")) {
       const bundle = JSON.parse(fs.readFileSync(process.env.CALENDAR_PROVIDER_REPLAY_PATH!, "utf8"));

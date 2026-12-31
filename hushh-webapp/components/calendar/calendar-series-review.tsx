@@ -15,11 +15,12 @@ import {
   type Decision,
   type ReviewSession,
   type Result,
+  type Scope,
   type Selection,
 } from "@/lib/calendar/invitation-review";
 import { canReplyToInvitation } from "@/lib/calendar/calendar-event-status";
 import { readInvitationOpenings } from "@/lib/calendar/calendar-invitation-reads";
-import { repeatLabel } from "@/lib/calendar/invitation-series";
+import { repeatLabel, SCOPES, seriesOutcome } from "@/lib/calendar/invitation-series";
 import {
   draftEmail,
   sendEmailReply,
@@ -32,7 +33,7 @@ import { calendarDate } from "./calendar-schedule-presentation";
 import styles from "./calendar-series-review.module.css";
 
 const past = { accepted: "Accepted", declined: "Declined", tentative: "Tentative" };
-const scopes = { series: "Whole series", instance: "This one" };
+const scopes = Object.fromEntries(SCOPES.map((scope) => [scope.value, scope.label])) as Record<Scope, string>;
 // Read-only outcomes from cards that previously supported Undo.
 const undoOutcome: Partial<Record<Result["status"], string>> = {
   needsAction: "Undone. This invitation is waiting for your reply again.",
@@ -219,6 +220,9 @@ function SignedReview({
           {settled.map((r) => (
             <p key={r.ref}>
               {past[r.answer!]} · {r.event.title} · {scopes[r.result!.scope]}
+              {r.result!.dates && !seriesOutcome(r.answer!, r.result!.dates, zone)?.ok
+                ? " · " + (seriesOutcome(r.answer!, r.result!.dates, zone)?.text ?? "")
+                : ""}
             </p>
           ))}
         </div>
@@ -340,7 +344,9 @@ function SignedReview({
                   {selected.event.recurring_event_id && (
                     <fieldset className={styles.pair}>
                       <legend>Reply to</legend>
-                      {(["series", "instance"] as const).map((scope) => (
+                      {SCOPES.map((option) => option.value)
+                        .filter((scope) => scope !== "following" || selected.event.following_available)
+                        .map((scope) => (
                         <Button
                           disabled={busy || (scope === "series" && !selected.event.series_available)}
                           key={scope}

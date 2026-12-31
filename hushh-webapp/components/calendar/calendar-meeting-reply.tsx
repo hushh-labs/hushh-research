@@ -6,7 +6,9 @@ import { useEffect, useRef, useState } from "react";
 import {
   answerMeeting, MailNotConnectedError, noteState, replyNote, sendReplyNote, type MeetingAnswer, type MeetingTarget, type NoteState,
 } from "@/lib/calendar/calendar-meeting-reply";
+import type { Scope } from "@/lib/calendar/invitation-review";
 import { MeetingReplyRow } from "./calendar-meeting-parts";
+import { SeriesScope } from "./calendar-series-scope";
 import styles from "./calendar-meeting-reply.module.css";
 
 const ANSWERS: { value: MeetingAnswer; label: string }[] = [
@@ -20,6 +22,7 @@ const labelOf = (answer: MeetingAnswer) => ANSWERS.find(option => option.value =
  * Yes, No or Maybe on an invitation. A tap only picks an answer: nothing reaches Calendar until Send, and
  * Not now puts the saved answer back. Send saves the answer first, then sends the note, so a note that
  * fails never loses the answer and can be tried again on its own.
+ * A repeating meeting also asks which dates are meant, with this one already picked.
  */
 export function CalendarMeetingReply({ target, organizerEmail, current, disabled, onAnswered, onConnectMail }: {
   target: MeetingTarget; organizerEmail: string | null; current: MeetingAnswer | null; disabled: boolean;
@@ -27,12 +30,14 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
 }) {
   const [saved, setSaved] = useState(current);
   const [stale, setStale] = useState(false);
-  const [draft, setDraft] = useState<{ answer: MeetingAnswer; body: string } | null>(null);
+  const [draft, setDraft] = useState<{ answer: MeetingAnswer; body: string; scope: Scope } | null>(null);
   const [step, setStep] = useState<"idle" | "saving" | "sending">("idle");
   /** What became of the note, once there is one. */
   const [note, setNote] = useState<NoteState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [needsMail, setNeedsMail] = useState(false);
+  /** What a reply to more than one date did, once Calendar has said so. */
+  const [dates, setDates] = useState<{ ok: boolean; text: string } | null>(null);
   // Moves with every new pick, so a slow send or lookup can never mark a later one.
   const attempt = useRef(0);
   const busy = useRef(false);
@@ -50,7 +55,8 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
   const pick = (next: MeetingAnswer) => {
     if (busy.current || disabled || stale || next === draft?.answer || !canReplyToInvitation(saved, next)) return;
     const mine = ++attempt.current;
-    setDraft({ answer: next, body: to ? replyNote(next, title).body : "" });
+    setDraft({ answer: next, body: to ? replyNote(next, title).body : "", scope: draft && !noteOnly ? draft.scope : "instance" });
+    setDates(null);
     setNote(null);
     setError(null);
     setNeedsMail(false);
@@ -73,7 +79,7 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
 
   const send = async () => {
     if (busy.current || disabled || stale || !draft) return;
-    const { answer } = draft;
+    const { answer, scope } = draft;
     const body = draft.body.trim();
     busy.current = true;
     setError(null);
@@ -82,9 +88,9 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
     try {
       if (!answered) {
         setStep("saving");
-        await answerMeeting(target, answer);
+        const outcome = await answerMeeting(target, answer, scope);
         answered = true;
-        if (mounted.current) setSaved(answer);
+        if (mounted.current) { setSaved(answer); setDates(outcome); }
         onAnswered(answer);
       }
       // An emptied note means the answer goes on its own.
@@ -122,7 +128,10 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
       {ANSWERS.map(option => <button key={option.value} type="button" role="radio" aria-checked={picked === option.value}
         disabled={disabled || working || stale || !canReplyToInvitation(saved, option.value)} onClick={() => pick(option.value)}>{option.label}</button>)}
     </MeetingReplyRow>
+    {dates ? <p className={`${dates.ok ? styles.sent : styles.error} ${styles.dates}`} role="status">{dates.text}</p> : null}
     {!draft && error ? <p className={styles.error} role="alert">{error}</p> : null}
+    {draft && target.event.recurring_event_id && target.event.series_reply && !noteOnly
+      ? <SeriesScope scope={draft.scope} busy={working} onScope={scope => { setDraft({ ...draft, scope }); setError(null); }} /> : null}
     {draft ? <div className={styles.note}>
       {to ? <p className={styles.to}>To: {to}</p> : null}
       {note === "sent" ? <p className={styles.sent} role="status">Sent</p>

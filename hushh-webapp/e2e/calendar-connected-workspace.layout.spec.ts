@@ -1255,3 +1255,49 @@ for (const width of [390, 1280]) {
     expect(unexpectedRequests).toEqual([]);
   });
 }
+
+for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
+  test(`a repeating meeting asks which dates and saves only on Send at ${width}px ${theme}`, async ({ page }, testInfo) => {
+    const { errors, unexpectedRequests, calls } = await openFixture(page, width, false, "standard", false, true);
+    if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await page.getByRole("button", { name: /^QA Design Review,/ }).first().click();
+    const panel = page.getByRole("dialog");
+    const choice = (name: string) => panel.getByRole("radio", { name, exact: true });
+    const shot = (name: string) => panel.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `series-reply-${name}-${testInfo.project.name}-${width}-${theme}.png`) });
+    await expect(choice("All events")).toHaveCount(0);
+    await shot("start");
+    await choice("Yes").click();
+    // One date stays two taps: This event is already picked and Send is ready.
+    await expect(choice("This event")).toBeChecked();
+    await expect(panel.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    await choice("This and following").click();
+    await shot("choice");
+    const bounds = (await panel.boundingBox())!;
+    const options = await panel.getByRole("radiogroup", { name: "Reply to" }).getByRole("radio").evaluateAll(nodes => nodes.map(node => {
+      const { x, y, width: wide, height } = node.getBoundingClientRect();
+      return { x, y, right: x + wide, height, cut: node.scrollWidth > node.clientWidth + 1 };
+    }));
+    expect(options).toHaveLength(3);
+    for (const option of options) {
+      expect(option.height).toBeGreaterThanOrEqual(44);
+      expect(option.y).toBeCloseTo(options[0]!.y, 0);
+      expect(option.cut).toBe(false);
+      expect(option.x).toBeGreaterThanOrEqual(bounds.x);
+      expect(option.right).toBeLessThanOrEqual(bounds.x + bounds.width);
+    }
+    await panel.getByRole("button", { name: "Not now", exact: true }).click();
+    const writes = () => calls.filter(call => call.path.includes("/attendance/rsvp/"));
+    expect(writes()).toHaveLength(0);
+    await choice("Yes").click();
+    await choice("This and following").click();
+    await panel.getByLabel("Note to the organiser").fill("");
+    await panel.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(panel.getByText("Yes saved for 12 dates, up to Dec 30, 2026.", { exact: true })).toBeVisible();
+    await expect(panel.locator('[role="radio"]:enabled')).toHaveCount(0);
+    await shot("saved");
+    expect(writes().map(call => call.path.split("/").at(-1))).toEqual(["review", "confirm"]);
+    expect(writes()[0]!.body).toMatchObject({ scope: "following", response_status: "accepted" });
+    expect(errors).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
+  });
+}

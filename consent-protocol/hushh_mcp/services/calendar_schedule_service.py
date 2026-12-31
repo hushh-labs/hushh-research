@@ -38,6 +38,7 @@ from hushh_mcp.services.calendar_attendance_confirmation import (
 from hushh_mcp.services.calendar_decline_comment import clean_decline_reason, patch_with_comment
 from hushh_mcp.services.calendar_holds import CalendarHoldService, hold_hours, holds_enabled
 from hushh_mcp.services.calendar_invitations import can_reply, own_attendee
+from hushh_mcp.services.calendar_series_reply import SeriesReply, SeriesScope
 from hushh_mcp.services.gmail_delivery_service import get_gmail_delivery_service
 from hushh_mcp.services.google_calendar_service import (
     GoogleCalendarService,
@@ -319,6 +320,9 @@ class CalendarScheduleService:
                 event["event_color"] = colors[identifier]
             else:
                 event["event_color"] = event.get("calendar_color")
+            if event.get("recurring_event_id"):
+                # Tells the app this server can answer more than one date. An older one says nothing.
+                event["series_reply"] = True
         events.sort(
             key=lambda event: (
                 self._event_sort_time(event, time_zone),
@@ -1449,8 +1453,12 @@ class CalendarScheduleService:
         accept_conflicts=False,
         expected_account_email=None,
         allow_change=False,
+        scope: SeriesScope = "instance",
+        before_write=None,
     ):
         """Answer one invitation on the owner's own calendar: no email, no hold, no stored review.
+
+        ``scope`` also answers the dates after this one, or the whole repeating meeting.
 
         The provider's current answer determines what can be sent. Older clients may still
         pass allow_change, which never grants an override. A conditional write protects the
@@ -1481,6 +1489,17 @@ class CalendarScheduleService:
                 )
         await self.calendar._check_read_binding(user_id, binding)
         comment = clean_decline_reason(reason, response_status)
+        target, patch, series = await self._series_target(
+            scope,
+            event,
+            patch,
+            response_status,
+            user_id=user_id,
+            calendar_id=calendar_id,
+            email=email,
+            binding=binding,
+            before_write=before_write,
+        )
         result: dict[str, Any] = {
             "calendar": "failed",
             "email": "not_sent",
@@ -1491,9 +1510,9 @@ class CalendarScheduleService:
             response = await self.calendar._request(
                 user_id=user_id,
                 method="PATCH",
-                path=f"/calendars/{quote(calendar_id, safe='')}/events/{quote(event_id, safe='')}",
+                path=f"/calendars/{quote(calendar_id, safe='')}/events/{quote(target.get('id') or event_id, safe='')}",
                 access="manage",
-                headers={"If-Match": event["etag"]},
+                headers={"If-Match": target["etag"]},
                 params={"sendUpdates": "all"},
                 payload=patch_with_comment(patch, comment),
                 expected_binding=binding,
@@ -1513,7 +1532,31 @@ class CalendarScheduleService:
             )
             return result
         result["calendar"] = response_status
+        if series:
+            result["series"] = await series.finish(scope, event)
         return result
+
+    async def _series_target(
+        self, scope: SeriesScope, event, patch, response_status, **owner
+    ) -> tuple[dict[str, Any], dict[str, Any], SeriesReply | None]:
+        """What the first write answers: this date, or the series itself once it is checked."""
+        if scope == "instance":
+            return event, patch, None
+        if not event.get("recurringEventId"):
+            raise _error(
+                "This meeting does not repeat any more. Open it again.",
+                409,
+                "calendar_connection_changed",
+            )
+        series = SeriesReply(self, response=response_status, **owner)
+        if scope == "following":
+            return event, patch, series
+        master = await series.master(event)
+        return (
+            master,
+            self.attendance_patch(master, response_status, owner["email"], verified_series=True),
+            series,
+        )
 
     async def _proposed_time(self, *, user_id, date, time_zone, start_time, end_time):
         """An exact proposal, never represented as a free opening when busy."""
@@ -1571,6 +1614,7 @@ class CalendarScheduleService:
         hold: bool = False,
         signature: str = "",
         allow_change: bool = False,
+        scope: SeriesScope = "instance",
     ):
         # Older clients still send allow_change. Only the live invitation grants a reply.
         if hold and not (
@@ -1604,6 +1648,8 @@ class CalendarScheduleService:
         require_review_account_email(expected_account_email, email)
         current_status = (own_attendee(event, email, raw=True) or {}).get("responseStatus")
         _require_reply(current_status, response_status, mail_only_retry=mail_only_retry)
+        if scope != "instance" and (review_kind != "rsvp" or not event.get("recurringEventId")):
+            raise _error("Only a repeating meeting can be answered for more than one date.", 409)
         conflicts, unchecked, availability = [], [], None
         if response_status == "accepted":
             checked = await self._invitation_availability(
@@ -1627,6 +1673,7 @@ class CalendarScheduleService:
             "event_id": event_id,
             "calendar_id": calendar_id,
             "response_status": response_status,
+            "scope": scope,
             "mail_only_retry": mail_only_retry,
             "conflicts": conflicts,
             "unchecked_calendars": unchecked,
@@ -1928,13 +1975,24 @@ class CalendarScheduleService:
                         "calendar_hold_unavailable",
                     )
             if not mail_only_retry:
+                scope = plan.get("scope", "instance")
+                target, patch, series = await self._series_target(
+                    scope,
+                    current,
+                    patch,
+                    target_status,
+                    user_id=user_id,
+                    calendar_id=plan.get("calendar_id", "primary"),
+                    email=email,
+                    binding=tuple(plan["binding"]),
+                )
                 patch_attempted = True
                 response = await self.calendar._request(
                     user_id=user_id,
                     method="PATCH",
-                    path=f"/calendars/{quote(plan.get('calendar_id', 'primary'), safe='')}/events/{quote(plan['event_id'], safe='')}",
+                    path=f"/calendars/{quote(plan.get('calendar_id', 'primary'), safe='')}/events/{quote(target.get('id') or plan['event_id'], safe='')}",
                     access="manage",
-                    headers={"If-Match": current["etag"]},
+                    headers={"If-Match": target["etag"]},
                     params={"sendUpdates": "all"},
                     payload=patch_with_comment(patch, plan.get("decline_reason")),
                     expected_binding=tuple(plan["binding"]),
@@ -1952,6 +2010,9 @@ class CalendarScheduleService:
                         "Calendar did not confirm your reason. Check the invitation before retrying.",
                         502,
                     )
+                result["calendar"] = target_status
+                if series:
+                    result["series"] = await series.finish(scope, current)
             result["calendar"] = target_status
         except Exception as exc:
             if (

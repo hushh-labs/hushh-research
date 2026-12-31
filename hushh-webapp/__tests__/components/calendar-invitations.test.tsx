@@ -630,7 +630,7 @@ it("applies only reviewed choices on tap and retries the failed row alone", asyn
   expect(dialog.getByText("Overlaps Growth")).toBeVisible();
   expect(dialog.getByText(/organiser receives your reply and any note/)).toBeVisible();
   expect(dialog.queryByText("Join meeting")).toBeNull();
-  fireEvent.click(dialog.getByRole("button",{name:"This one"}));
+  fireEvent.click(dialog.getByRole("button",{name:"This event"}));
   fireEvent.keyDown(document,{key:"Escape"});
   expect(requests).toHaveLength(0);
   const apply=screen.getByRole("button",{name:"Apply 4 replies"});
@@ -735,7 +735,7 @@ it("only allows a final answer to Maybe on a new signed review of the changed in
   expect(dialog.queryByRole("button", { name: /Maybe|Tentative/ })).toBeNull();
   expect(dialog.queryByText("Offer another time")).toBeNull();
   expect(dialog.getByRole("button", { name: "Accept" })).toBeEnabled();
-  fireEvent.click(dialog.getByRole("button", { name: "This one" }));
+  fireEvent.click(dialog.getByRole("button", { name: "This event" }));
   fireEvent.click(dialog.getByRole("button", { name: "Decline" }));
   expect(await screen.findByText("1 reply confirmed")).toBeVisible();
   expect(mock.pod).toHaveBeenCalledTimes(2);
@@ -834,9 +834,9 @@ it("restores only read-only replies and checks today's event before showing Join
   vi.stubGlobal("IntersectionObserver", undefined);
   try {
     render(<CalendarReplyHistory locator={locator} chat="chat" />);
-    fireEvent.click(await screen.findByText("Accepted · Client Sync · Whole series"));
-    expect(screen.getByText("Undone · Invitation · This one")).toBeVisible();
-    expect(screen.getByText("Declined · Invitation · This one")).toBeVisible();
+    fireEvent.click(await screen.findByText("Accepted · Client Sync · All events"));
+    expect(screen.getByText("Undone · Invitation · This event")).toBeVisible();
+    expect(screen.getByText("Declined · Invitation · This event")).toBeVisible();
     expect(read).toHaveBeenCalledWith(expect.objectContaining({ review: { card: locator.card, chat: "chat" } }));
     expect(screen.getByText("Attendees (2)")).toBeVisible();
     expect(screen.queryByText("Join meeting")).toBeNull();
