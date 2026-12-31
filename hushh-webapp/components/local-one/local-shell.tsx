@@ -56,7 +56,7 @@ export function LocalShell({
         id="local-sidebar"
         inert={closed}
         className={cn(
-          "hidden shrink-0 overflow-hidden transition-[width] duration-[180ms] ease-[var(--ease-out)] motion-reduce:transition-none md:block",
+          "hidden shrink-0 overflow-clip transition-[width] duration-[180ms] ease-[var(--ease-out)] motion-reduce:transition-none md:block",
           closed ? "w-0" : "w-64",
         )}
       >
