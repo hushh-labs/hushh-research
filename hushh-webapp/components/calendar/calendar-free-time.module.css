@@ -41,7 +41,7 @@
   gap: 12px;
 }
 .line { margin-bottom: 6px; }
-.line button, .label button, .empty button {
+.line button, .empty button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -106,13 +106,13 @@
 }
 .context { flex: 1; min-width: 0; }
 .context span { display: block; color: var(--s-muted); margin-top: 2px; }
-.dateNav, .stepper {
+.dateNav {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
 }
-.dateNav button, .stepper button {
+.dateNav button {
   display: grid;
   place-items: center;
   width: 44px;
@@ -180,8 +180,6 @@
 .filters small { margin-inline-start: auto; font-size: 12px; font-weight: 450; color: var(--s-muted); }
 .pick { min-width: 0; padding-inline-start: calc(var(--inset) - 2px); border-inline-start: 1px solid var(--s-line); }
 .none { color: var(--s-muted); margin: 8px 0; }
-.instrument { width: min(100%, 308px); margin: 6px auto 0; }
-.stepper { margin-top: 4px; color: var(--s-muted); font-variant-numeric: tabular-nums; }
 .footer { padding-top: 16px; flex-wrap: wrap; }
 .selection {
   display: grid;
@@ -250,8 +248,8 @@
 .busy li span:last-child { flex: none; white-space: nowrap; }
 .busy li small { display: block; color: var(--s-muted); font-size: 12px; }
 @media (hover: hover) {
-  .line button:hover, .label button:hover, .empty button:hover, .busy summary:hover { text-decoration: underline; }
-  .dateNav button:hover:enabled, .stepper button:hover:enabled { background: var(--s-brief-surface); }
+  .line button:hover, .empty button:hover, .busy summary:hover { text-decoration: underline; }
+  .dateNav button:hover:enabled { background: var(--s-brief-surface); }
   .filters button:hover:enabled, .lengths button:hover:enabled, .busy li button:hover { color: var(--s-link); }
   .book:hover:enabled { background: color-mix(in srgb, var(--s-selected) 90%, var(--s-ink)); }
 }

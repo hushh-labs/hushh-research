@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowRight, CheckCircle, ChevronLeft, ChevronRight, Clock, List } from "@/components/icons";
+import { ArrowRight, CheckCircle, ChevronLeft, ChevronRight, Clock } from "@/components/icons";
 import {
   clockLabel, dayBounds, eventInterval, isBusyMeeting, occurrenceKey, openingSlots, rangeLabel, shiftDate, sortByStart,
   timeSensitiveMeetings,
@@ -11,7 +11,6 @@ import type { CalendarBoardAccount, CalendarEventSummary, CalendarOpening } from
 import type { CalendarScheduleViewProps } from "./calendar-schedule-view";
 import { meetingProvider } from "./calendar-schedule-presentation";
 import { OpeningList } from "./calendar-opening-list";
-import { CalendarOrbit } from "./calendar-orbit";
 import styles from "./calendar-free-time.module.css";
 
 const lengths = [[15, "15 min"], [30, "30 min"], [60, "1 hr"], [90, "90 min"], [120, "2 hr"], [180, "3 hr"]] as const;
@@ -30,7 +29,6 @@ type FreeTimeProps = {
 
 export function FreeTime({ props, events, openings, complete, accountId, scoped, onBack, onNavigate }: FreeTimeProps) {
   const { date, today, now, zone, disabled } = props;
-  const [orbit, setOrbit] = useState(false);
   const [duration, setDuration] = useState<number>(30);
   const [filter, setHours] = useState<Hours>("Weekday hours");
   const [preferred, choose] = useState<{ date: string; start: number } | null>(null);
@@ -38,7 +36,7 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
   const past = date < today;
   const checked = complete && !past && props.live !== false && !props.error;
   // The server's shared windows, including accounts outside the display filter,
-  // are the only source of availability for both views.
+  // are the only source of availability.
   const slots = useMemo(() => {
     if (!checked) return [];
     const day = dayBounds(date, zone);
@@ -104,7 +102,7 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
       <span className={styles.signalState}><i aria-hidden />{signal.phase === "live" ? "Live now" : "In " + signal.startsInMinutes + " min"}</span>
       <strong>{signal.meetings.length === 1 ? signal.meetings[0]!.title : signal.meetings.length + " meetings"}</strong>
     </button>}
-    <div className={styles.sheet} data-view={orbit ? "orbit" : "list"}>
+    <div className={styles.sheet}>
       <div className={styles.when}>
         <div className={styles.stamp} aria-hidden>
           <span>{stamp.toLocaleDateString("en-US", { timeZone: "UTC", month: "short" })}</span>
@@ -142,26 +140,10 @@ export function FreeTime({ props, events, openings, complete, accountId, scoped,
           <div className={styles.pick}>
             <div className={styles.label}>
               <h3>{slots.length} {slots.length === 1 ? "opening" : "openings"}</h3>
-              {slot && <button type="button" onClick={() => setOrbit(!orbit)}>
-                {orbit ? <><List size={16} aria-hidden />View list</> : <><Clock size={16} aria-hidden />View Orbit</>}
-              </button>}
             </div>
             {!slot ? <p className={styles.none} role="status">
               {filter === "Weekday hours" ? "No openings in weekday hours, 9 am to 6 pm." : "No openings this long."}
-            </p> : orbit ? <>
-              <div className={styles.instrument}>
-                <CalendarOrbit key={slots.map(item => item.start).join(",")} slots={slots} index={index} zone={zone} disabled={disabled} onSelect={select} />
-              </div>
-              <div className={styles.stepper}>
-                <button type="button" aria-label="Earlier opening" disabled={disabled || index === 0} onClick={() => select(index - 1)}>
-                  <ChevronLeft size={17} aria-hidden />
-                </button>
-                <span><strong>{index + 1}</strong> of {slots.length}</span>
-                <button type="button" aria-label="Later opening" disabled={disabled || index === slots.length - 1} onClick={() => select(index + 1)}>
-                  <ChevronRight size={17} aria-hidden />
-                </button>
-              </div>
-            </> : <OpeningList slots={slots} index={index} zone={zone} disabled={disabled} onSelect={select} />}
+            </p> : <OpeningList slots={slots} index={index} zone={zone} disabled={disabled} onSelect={select} />}
           </div>
         </div>
         {slot && <footer className={styles.footer}>
