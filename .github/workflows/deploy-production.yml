@@ -2479,9 +2479,11 @@ jobs:
             --release-tools "${RUNNER_TEMP}/release-tools" \
             ${emergency[@]+"${emergency[@]}"} \
             --output /tmp/phone-rollback/qualified.json --github-output "$GITHUB_OUTPUT"
-          "${{ env.PROTOCOL_PYTHON }}" deploy/phone/workos_rollout.py \
-            --project "${{ env.GCP_PROJECT_ID }}" --output /tmp/phone-rollback/workos-after.json \
-            ${emergency[@]+"${emergency[@]}"}
+          if [ "${MAINTENANCE:-false}" != "true" ]; then
+            "${{ env.PROTOCOL_PYTHON }}" deploy/phone/workos_rollout.py \
+              --project "${{ env.GCP_PROJECT_ID }}" --output /tmp/phone-rollback/workos-after.json \
+              ${emergency[@]+"${emergency[@]}"}
+          fi
           if [ "${{ steps.document-mode.outputs.configured }}" = "true" ]; then
             "${{ env.PROTOCOL_PYTHON }}" deploy/drive/resolve_protected_document_release.py \
               --project "${{ env.GCP_PROJECT_ID }}" --environment production \
@@ -2722,6 +2724,7 @@ jobs:
           }
           if os.environ.get("MAINTENANCE") == "true":
               checks["drive_off"] = env.get("DRIVE_WORK_DRAIN_ENABLED") == "false"
+              checks["workos_off"] = env.get("WORKOS_SSO_ENABLED") == "false"
           if os.environ.get("RESTORATION_MODE") == "true":
               for key in ("AUTH_PHONE_RECOVERY_ENABLED", "WORKOS_SSO_ENABLED",
                           "ACCOUNT_GENERATION_ADMISSION_ENABLED", "PROTECTED_DOCUMENT_DELIVERY_ENABLED",
@@ -5753,14 +5756,11 @@ jobs:
           PY
           export DB_HOST=127.0.0.1 DB_PORT=6544 DB_NAME="${{ env.PROD_DB_NAME }}" DB_USER DB_PASSWORD
           export PGHOST=127.0.0.1 PGPORT=6544 PGDATABASE="${{ env.PROD_DB_NAME }}" PGUSER="$DB_USER" PGPASSWORD="$DB_PASSWORD"
-          if [[ "$FENCE" == true ]]; then
-            psql --no-psqlrc --file deploy/account-deletion/install_release_fence.sql
-          fi
           (cd consent-protocol && "${{ env.PROTOCOL_PYTHON }}" db/migrate.py --release --release-environment production --migration-mode apply)
           kill "${PROXY_PID}" >/dev/null 2>&1 || true
 
           # Deploy pinned backend and frontend candidates under the original locked source run ID.
-          DRIVE_SUBS=",_BACKEND_RUNTIME_CONFIG_JSON_SECRET=BACKEND_RUNTIME_CONFIG_JSON_DRIVE_${SOURCE_RUN}_1,_STRIPE_MODE=live,_STRIPE_CONNECT_MODE=live,_PHONE_DEPLOY_PHASE=standard,_GITHUB_RUN_ATTEMPT=1,_AUTH_PHONE_RECOVERY_ENABLED=${PHONE_RECOVERY_ENABLED},_WORKOS_SSO_ENABLED=false,_PHONE_ROLLBACK_SHA=${PHONE_ROLLBACK_SHA},_PHONE_ROLLBACK_IMAGE_REFERENCE=${PHONE_ROLLBACK_IMAGE},_PROTECTED_DOCUMENT_DELIVERY_ENABLED=${DOCUMENT_DELIVERY_ENABLED},_CURATED_CONNECTOR_SECRETS=${CURATED_SECRETS},_STRIPE_CONNECT_WEBHOOK_SECRET_SECRET=STRIPE_CONNECT_WEBHOOK_SECRET,_PKM_ANSWER_REQUESTS_ENABLED=${{ vars.PKM_ANSWER_REQUESTS_PROD_ENABLED || 'true' }},_PKM_ANSWER_PAYMENTS_ENABLED=${ANSWER_PAYMENTS},_PKM_ANSWER_COMPOSER_ENABLED=${ANSWER_COMPOSER},_PKM_ANSWER_LIVE_PROVIDER_REVIEWED=${ANSWER_REVIEWED},_PKM_ANSWER_STRIPE_MODE=live,_PKM_ANSWER_STRIPE_SECRET_KEY_SECRET=STRIPE_SECRET_KEY,_PKM_ANSWER_STRIPE_WEBHOOK_SECRET_SECRET=STRIPE_WEBHOOK_SECRET,_ANSWER_WORK_DRAIN_ENABLED=${{ vars.ANSWER_WORK_DRAIN_PROD_ENABLED || 'false' }},_ANSWER_WORK_DRAIN_AUDIENCE=https://api.hushh.ai,_GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUTH_ENABLED=true,_GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUDIENCE=${{ env.CONSENT_API_PUBLIC_ORIGIN }},_GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_SERVICE_ACCOUNT_EMAIL=${{ env.GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_SCHEDULER_SERVICE_ACCOUNT_ID }}@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com,_DRIVE_WORK_DRAIN_ENABLED=false,_ONE_EMAIL_ADDRESS=one@hushh.ai,_SUPPORT_EMAIL_MODE_SECRET=SUPPORT_EMAIL_MODE,_SUPPORT_EMAIL_DELEGATED_USER_SECRET=SUPPORT_EMAIL_DELEGATED_USER,_SUPPORT_EMAIL_FROM_SECRET=SUPPORT_EMAIL_FROM,_ACCOUNT_GENERATION_ADMISSION_ENABLED=false"
+          DRIVE_SUBS=",_BACKEND_RUNTIME_CONFIG_JSON_SECRET=BACKEND_RUNTIME_CONFIG_JSON_DRIVE_${SOURCE_RUN}_1,_STRIPE_MODE=live,_STRIPE_CONNECT_MODE=live,_PHONE_DEPLOY_PHASE=standard,_GITHUB_RUN_ATTEMPT=1,_AUTH_PHONE_RECOVERY_ENABLED=${PHONE_RECOVERY_ENABLED},_WORKOS_SSO_ENABLED=false,_PHONE_ROLLBACK_SHA=${PHONE_ROLLBACK_SHA},_PHONE_ROLLBACK_IMAGE_REFERENCE=${PHONE_ROLLBACK_IMAGE},_PROTECTED_DOCUMENT_DELIVERY_ENABLED=${DOCUMENT_DELIVERY_ENABLED},_CURATED_CONNECTOR_SECRETS=${CURATED_SECRETS},_STRIPE_CONNECT_WEBHOOK_SECRET_SECRET=STRIPE_CONNECT_WEBHOOK_SECRET,_PKM_ANSWER_REQUESTS_ENABLED=${{ vars.PKM_ANSWER_REQUESTS_PROD_ENABLED || 'true' }},_PKM_ANSWER_PAYMENTS_ENABLED=${ANSWER_PAYMENTS},_PKM_ANSWER_COMPOSER_ENABLED=${ANSWER_COMPOSER},_PKM_ANSWER_LIVE_PROVIDER_REVIEWED=${ANSWER_REVIEWED},_PKM_ANSWER_STRIPE_MODE=live,_PKM_ANSWER_STRIPE_SECRET_KEY_SECRET=STRIPE_SECRET_KEY,_PKM_ANSWER_STRIPE_WEBHOOK_SECRET_SECRET=STRIPE_WEBHOOK_SECRET,_PKM_ANSWER_STRIPE_TEST_SECRET_KEY_SECRET=${{ vars.PKM_ANSWER_STRIPE_TEST_SECRET_KEY_PROD_SECRET || '' }},_PKM_ANSWER_STRIPE_TEST_WEBHOOK_SECRET_SECRET=${{ vars.PKM_ANSWER_STRIPE_TEST_WEBHOOK_SECRET_PROD_SECRET || '' }},_PKM_ANSWER_STRIPE_LIVE_SECRET_KEY_SECRET=${{ vars.PKM_ANSWER_STRIPE_LIVE_SECRET_KEY_PROD_SECRET || '' }},_PKM_ANSWER_STRIPE_LIVE_WEBHOOK_SECRET_SECRET=${{ vars.PKM_ANSWER_STRIPE_LIVE_WEBHOOK_SECRET_PROD_SECRET || '' }},_ANSWER_WORK_DRAIN_ENABLED=${{ vars.ANSWER_WORK_DRAIN_PROD_ENABLED || 'false' }},_ANSWER_WORK_DRAIN_AUDIENCE=https://api.hushh.ai,_GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUTH_ENABLED=true,_GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUDIENCE=${{ env.CONSENT_API_PUBLIC_ORIGIN }},_GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_SERVICE_ACCOUNT_EMAIL=${{ env.GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_SCHEDULER_SERVICE_ACCOUNT_ID }}@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com,_DRIVE_WORK_DRAIN_ENABLED=false,_ONE_EMAIL_ADDRESS=one@hushh.ai,_SUPPORT_EMAIL_MODE_SECRET=SUPPORT_EMAIL_MODE,_SUPPORT_EMAIL_DELEGATED_USER_SECRET=SUPPORT_EMAIL_DELEGATED_USER,_SUPPORT_EMAIL_FROM_SECRET=SUPPORT_EMAIL_FROM,_ACCOUNT_GENERATION_ADMISSION_ENABLED=false"
           if grep -Fq '_ONE_LIFECYCLE_REMINDERS_ENABLED:' deploy/backend.cloudbuild.yaml; then
             DRIVE_SUBS+=",_ONE_LIFECYCLE_REMINDERS_ENABLED=${{ vars.ONE_LIFECYCLE_REMINDERS_PROD_ENABLED || 'false' }}"
           fi
@@ -5786,8 +5786,10 @@ jobs:
           CANDIDATE_WEB="$(gcloud run services describe "${{ env.FRONTEND_SERVICE }}" --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" --format='value(status.latestCreatedRevisionName)')"
           export CANDIDATE_API CANDIDATE_WEB
           python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" promote
-          python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" opened
-          python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" published
+          if ! (python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" opened && python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" published); then
+            python3 "$RUNNER_TEMP/release-tools/production_maintenance.py" reclose
+            exit 1
+          fi
           if [ -f consent-protocol/hushh_mcp/services/agent_sandbox/sentinel_proxy_server.py ]; then
             HUSSH_EXPECTED_POD_TAG="${POD_TAG}" bash scripts/deploy/reconcile-sandbox-cluster.sh
           fi

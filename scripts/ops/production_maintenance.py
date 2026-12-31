@@ -638,7 +638,7 @@ def main(phase):
             and plan["web"] == env["PRIOR_WEB"],
             "baseline",
         )
-        if cfg.current is cfg.UAT and env.get("STOP_AFTER") == "opened":
+        if cfg.current is cfg.UAT and env.get("STOP_AFTER") in ("locked", "opened"):
             images = window["candidate_images"]
             for name in revisions.SERVICES:
                 require(

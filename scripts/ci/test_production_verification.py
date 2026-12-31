@@ -2082,6 +2082,233 @@ class ProductionVerificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "candidate already exists"):
                     maintenance.main("continue")
 
+    def test_post_lock_failure_at_each_step_recovers_to_open_via_continue(self):
+        import json
+        import os
+        import sys
+        import tempfile
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_revisions as revisions
+            import maintenance_target as cfg
+            import production_maintenance as maintenance
+
+        # Verify failure after replaying at migration, backend deploy, and frontend deploy each
+        # recover through continue -> boundary -> promote -> opened -> published without a new
+        # backup or lock.
+        for failed_step in ("migration", "backend_deploy", "frontend_deploy"):
+            with self.subTest(failed_step=failed_step):
+                objects = {}
+                locked_plan = {
+                    "run": "88001",
+                    "bucket": "hushh-pda-maintenance-state",
+                    "project": "hushh-pda",
+                    "sha": SHA,
+                    "main": SHA,
+                    "drain_seconds": 3900,
+                    "api": "consent-protocol-00001-old",
+                    "web": "hushh-webapp-00001-old",
+                    "stage": "consent-protocol-00002-stg",
+                    "fence": "false",
+                    "previous_drive_active": "false",
+                    "jobs": sorted(cfg.PRODUCTION.jobs),
+                    "queues": sorted(cfg.PRODUCTION.queues),
+                    "image": "gcr.io/hushh-pda/maintenance-responder@" + DIGEST,
+                    "notice_account": "maintenance-notice-prod@hushh-pda.iam.gserviceaccount.com",
+                    "notices": {
+                        "consent-protocol": "consent-protocol-notice-88001",
+                        "hushh-webapp": "hushh-webapp-notice-88001",
+                    },
+                    "tags": {"consent-protocol": {}, "hushh-webapp": {}},
+                    "closed_backup": {"id": "cb-1"},
+                    "warm": {"id": "wb-1"},
+                    "prior": {},
+                    "settings": {"consent-protocol": "1" * 64, "hushh-webapp": "2" * 64},
+                    "table_counts": {"public.users": 1},
+                    "queue_counts": {"hussh-sandbox-schedules": {"queued": 0, "running": 0}},
+                    "locked_at": 1700000000.0,
+                    "continue_spec": {
+                        "api_image": "gcr.io/hushh-pda/consent-protocol@" + DIGEST,
+                        "web_image": "gcr.io/hushh-pda/hushh-webapp@" + DIGEST,
+                        "pod_tag": "prod-" + SHA + "-88001-1",
+                    },
+                }
+                objects["replaying"] = json.dumps(locked_plan)
+                objects["88001/closed"] = json.dumps(locked_plan)
+
+                def fake_record(value, phase):
+                    key = "replaying" if phase == "replaying" else f"88001/{phase}"
+                    self.assertNotIn(key, objects, f"must not overwrite {key}")
+                    objects[key] = json.dumps(value)
+
+                def fake_ls(_cmd, **_kwargs):
+                    return "\n".join(
+                        f"gs://hushh-pda-maintenance-state/maintenance/26.12.19/{k}"
+                        for k in sorted(objects)
+                    )
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    watch_dir = Path(tmp) / "maintenance-vault"
+                    watch_dir.mkdir(parents=True, exist_ok=True)
+                    (watch_dir / "switching").touch()
+                    spec_out = Path(tmp) / "spec.json"
+                    env = {
+                        "GITHUB_RUN_ID": "88099",
+                        "GITHUB_RUN_ATTEMPT": "1",
+                        "GITHUB_SHA": SHA,
+                        "APPLICATION_SHA": SHA,
+                        "MAINTENANCE_RUN": "88001",
+                        "MAINTENANCE_CONTINUE": "true",
+                        "MAINTENANCE_BUCKET": "hushh-pda-maintenance-state",
+                        "MAINTENANCE_ENVIRONMENT": "production",
+                        "RUNNER_TEMP": tmp,
+                        "CONTINUE_SPEC_OUT": str(spec_out),
+                        "CANDIDATE_API": "consent-protocol-00010-new",
+                        "CANDIDATE_WEB": "hushh-webapp-00010-new",
+                    }
+                    service_doc = {
+                        "status": {
+                            "latestCreatedRevisionName": "consent-protocol-00010-new",
+                            "traffic": [
+                                {"revisionName": "consent-protocol-notice-88001", "percent": 100},
+                                {
+                                    "revisionName": "consent-protocol-00010-new",
+                                    "percent": 0,
+                                    "tag": "account-deletion-88001",
+                                },
+                            ],
+                        }
+                    }
+                    with (
+                        mock.patch.object(cfg, "current", cfg.PRODUCTION),
+                        mock.patch.dict(os.environ, env, clear=False),
+                        mock.patch.multiple(
+                            maintenance,
+                            read=mock.MagicMock(side_effect=lambda _, key: objects[key]),
+                            record=mock.MagicMock(side_effect=fake_record),
+                            backup=mock.MagicMock(),
+                            verify_unrestored=mock.DEFAULT,
+                            configure_hosts=mock.DEFAULT,
+                            inventory=mock.DEFAULT,
+                            review=mock.DEFAULT,
+                            poll_closed=mock.DEFAULT,
+                            poll_open=mock.DEFAULT,
+                            private_probe=mock.DEFAULT,
+                            maintenance_database=mock.MagicMock(),
+                            idle_database=mock.DEFAULT,
+                            start_watch=mock.DEFAULT,
+                            check_watch=mock.DEFAULT,
+                            candidate_images=mock.MagicMock(
+                                return_value={
+                                    "consent-protocol": "gcr.io/hushh-pda/consent-protocol@" + DIGEST,
+                                    "hushh-webapp": "gcr.io/hushh-pda/hushh-webapp@" + DIGEST,
+                                }
+                            ),
+                        ),
+                        mock.patch.multiple(
+                            revisions,
+                            probe_tags=mock.MagicMock(return_value=()),
+                            verify=mock.DEFAULT,
+                            switch=mock.DEFAULT,
+                            service=mock.MagicMock(return_value=service_doc),
+                            revision=mock.MagicMock(
+                                return_value={"metadata": {"labels": {"deploy-sha": SHA}}}
+                            ),
+                        ),
+                        mock.patch.object(maintenance.subprocess, "check_output", side_effect=fake_ls),
+                    ):
+                        maintenance.maintenance_database.return_value.__enter__.return_value = {
+                            "PGHOST": "127.0.0.1"
+                        }
+                        maintenance.main("continue")
+                        maintenance.main("boundary")
+                        maintenance.main("promote")
+                        maintenance.main("opened")
+                        maintenance.main("published")
+                        maintenance.backup.assert_not_called()
+                        self.assertIn("88001/candidate", objects)
+                        self.assertIn("88001/open", objects)
+                        self.assertEqual(json.loads(spec_out.read_text())["run"], "88001")
+
+        # Verify UAT stop_after=locked persists rehearsal_images so continue -> stage succeeds.
+        uat_window = {
+            "main": SHA,
+            "sha": SHA,
+            "expires": maintenance.time.time() + 3600,
+            "drain_seconds": 600,
+            "api": "consent-protocol-00001-uat",
+            "web": "hushh-webapp-00001-uat",
+            "jobs": sorted(cfg.UAT.jobs),
+            "queues": sorted(cfg.UAT.queues),
+            "image": "gcr.io/hushh-pda-uat/maintenance-responder@" + DIGEST,
+            "notice_account": "maintenance-notice-uat@hushh-pda-uat.iam.gserviceaccount.com",
+            "settings": {"consent-protocol": "1" * 64, "hushh-webapp": "2" * 64},
+            "candidate_images": {
+                "consent-protocol": "gcr.io/hushh-pda-uat/consent-protocol@" + DIGEST,
+                "hushh-webapp": "gcr.io/hushh-pda-uat/hushh-webapp@" + DIGEST,
+            },
+        }
+        recorded = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "maintenance-vault").mkdir(parents=True, exist_ok=True)
+            uat_env = {
+                "GITHUB_RUN_ID": "89001",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_SHA": SHA,
+                "APPLICATION_SHA": SHA,
+                "MAINTENANCE_BUCKET": cfg.UAT.bucket,
+                "MAINTENANCE_ENVIRONMENT": "uat",
+                "RUNNER_TEMP": tmp,
+                "WINDOW": json.dumps(uat_window),
+                "PRIOR_API": uat_window["api"],
+                "PRIOR_WEB": uat_window["web"],
+                "PREVIOUS_ACTIVE": "false",
+                "ACTIVE": "false",
+                "STAGED": "false",
+                "FENCE": "true",
+                "STOP_AFTER": "locked",
+            }
+            with (
+                mock.patch.object(cfg, "current", cfg.UAT),
+                mock.patch.dict(os.environ, uat_env, clear=False),
+                mock.patch.multiple(
+                    maintenance,
+                    unlocked=mock.DEFAULT,
+                    inventory=mock.DEFAULT,
+                    maintenance_database=mock.MagicMock(),
+                    preflight_database=mock.DEFAULT,
+                    preflight_monitoring=mock.DEFAULT,
+                    preflight_tasks=mock.DEFAULT,
+                    restore_audit=mock.DEFAULT,
+                    check_clients=mock.DEFAULT,
+                    review=mock.DEFAULT,
+                    backup=mock.MagicMock(return_value={"id": "b1"}),
+                    record=mock.MagicMock(
+                        side_effect=lambda p, ph: recorded.setdefault(ph, dict(p))
+                    ),
+                    start_watch=mock.DEFAULT,
+                    snapshot_instances=mock.DEFAULT,
+                    valid=mock.DEFAULT,
+                    poll_closed=mock.DEFAULT,
+                    check_watch=mock.DEFAULT,
+                ),
+                mock.patch.multiple(
+                    revisions,
+                    prepare=mock.MagicMock(return_value={}),
+                    probe_tags=mock.MagicMock(return_value=()),
+                    application=mock.MagicMock(return_value={"metadata": {"annotations": {}}}),
+                    reset_templates=mock.DEFAULT,
+                    verify_prepared=mock.DEFAULT,
+                    switch=mock.DEFAULT,
+                    verify=mock.DEFAULT,
+                ),
+            ):
+                maintenance.maintenance_database.return_value.__enter__.return_value = {}
+                maintenance.main("close")
+                self.assertEqual(recorded["closed"]["rehearsal_images"], uat_window["candidate_images"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1771,3 +1771,28 @@ def test_deploy_workflows_reconcile_stranded_fence_after_non_activated_release()
     assert "always()" in dev_reconcile["if"]
     assert "steps.activate-account-deletion.outcome != 'success'" in dev_reconcile["if"]
     assert "--reconcile-stranded-fence" in dev_reconcile["run"]
+
+
+def test_maintenance_continue_skips_fence_recloses_on_post_open_failure_and_trims_workos() -> None:
+    workflow = _load_yaml(ROOT / ".github" / "workflows" / "deploy-production.yml")
+    deploy_steps = {step.get("name"): step for step in workflow["jobs"]["deploy"]["steps"]}
+    phone_step = deploy_steps["Revalidate actual phone rollback after backend deployment attempt"]
+    assert 'if [ "${MAINTENANCE:-false}" != "true" ]; then' in phone_step["run"]
+    assert "deploy/phone/workos_rollout.py" in phone_step["run"]
+
+    candidate_step = deploy_steps["Verify backend candidate readiness and exact-SHA provenance"]
+    assert (
+        'checks["workos_off"] = env.get("WORKOS_SSO_ENABLED") == "false"' in candidate_step["run"]
+    )
+
+    control_steps = {
+        step.get("name"): step for step in workflow["jobs"]["maintenance-control"]["steps"]
+    }
+    continue_step = control_steps[
+        "Continue locked maintenance after post-lock failure without new backup or lock"
+    ]
+    assert "install_release_fence.sql" not in continue_step["run"]
+    assert 'production_maintenance.py" reclose' in continue_step["run"]
+    assert continue_step["run"].index("published") < continue_step["run"].index(
+        "reconcile-sandbox-cluster.sh"
+    )
