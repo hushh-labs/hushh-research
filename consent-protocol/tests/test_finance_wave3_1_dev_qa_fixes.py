@@ -369,13 +369,54 @@ def test_blocked_for_structured_identifier_in_search_catches_a_grouped_eight_dig
         ), date_request
 
 
+def test_blocked_for_structured_identifier_in_search_rejects_non_date_four_two_two_forms() -> None:
+    """Round 7 of review found the round-6 date exemption was too loose:
+    it accepted any 4-2-2 digit grouping joined by a space OR a hyphen,
+    with no check that the middle and last groups were an actual valid
+    month (01-12) and day (01-31). That let an 8-digit number shaped
+    like a date, but not actually one, bypass the block entirely --
+    either by using a space instead of a hyphen, or by using
+    calendar-invalid values. Fixed by requiring the exemption to match
+    only a hyphenated YYYY-MM-DD with a valid month and day."""
+    google_search = _FakeNamedTool("google_search")
+
+    for non_date_request in (
+        "Check account 2026 12 30 for me",  # same digits as a real date, but space-separated
+        "Check account 2026-13-45 for me",  # hyphenated, but no month 13 or day 45 exists
+        "Check account 2026-99-99 for me",  # hyphenated, nowhere near a valid month or day
+    ):
+        blocked = blocked_for_structured_identifier_in_search(
+            google_search, {"request": non_date_request}
+        )
+        assert blocked is not None, non_date_request
+        assert blocked["status"] == "blocked"
+        assert blocked["reason"] == "private_identifier_in_search_request"
+
+    # The real, valid, hyphenated date is still left alone.
+    assert (
+        blocked_for_structured_identifier_in_search(
+            google_search,
+            {"request": "What was the average mortgage rate as of 2026-12-30?"},
+        )
+        is None
+    )
+
+
 class _FinanceScriptedLlm(BaseLlm):
     """Deterministic BaseLlm that replays a fixed sequence of steps, recording
     every outgoing system instruction and tool-call trace, so a test can prove
-    what Agent One actually did in a turn instead of only what a file says."""
+    what Agent One actually did in a turn instead of only what a file says.
+
+    A step is normally a fixed list[Part], chosen ahead of time. It may
+    instead be a callable that takes the real incoming LlmRequest and
+    returns list[Part] -- built from the real LlmRequest.contents,
+    typically reading a real tool's function_response out of the
+    accumulated conversation history, as a genuine model would, rather
+    than returning text chosen before the turn ran (see
+    read_google_search_result_from_request below)."""
 
     model: str = "gemini-2.5-flash"
-    steps: list[list[genai_types.Part]] = []
+    steps: list[Any] = []
     recorded_system_instructions: list[str] = []
     recorded_declaration_names: list[list[str]] = []
 
@@ -405,15 +446,46 @@ class _FinanceScriptedLlm(BaseLlm):
         self.recorded_declaration_names.append(decl_names)
 
         idx = len(self.recorded_system_instructions) - 1
-        parts = (
+        step = (
             self.steps[idx]
             if idx < len(self.steps)
             else [genai_types.Part.from_text(text="Completed turn.")]
         )
+        # A callable step reads the real, accumulated llm_request at the
+        # moment this step actually runs, instead of a value chosen ahead
+        # of time -- see read_google_search_result_from_request.
+        parts = step(llm_request) if callable(step) else step
         yield LlmResponse(
             content=genai_types.Content(role="model", parts=parts),
             turn_complete=not any(p.function_call is not None for p in parts),
         )
+
+
+def read_google_search_result_from_request(llm_request: LlmRequest) -> str:
+    """Round 7 of review found the scripted follow-up answer in two tests
+    was built from a Python variable chosen at test-definition time, not
+    from what the real (mocked) google_search dispatch actually returned
+    in the previous turn -- so a missing or dropped search result would
+    still have passed. This reads the real google_search function
+    response out of the incoming model request's accumulated
+    conversation history (llm_request.contents), the same place a real
+    model would see it, and fails loudly if it is not there, so a
+    missing or dropped search result fails the test too."""
+    for content in llm_request.contents or []:
+        for part in content.parts or []:
+            function_response = part.function_response
+            if function_response is not None and function_response.name == "google_search":
+                response = function_response.response or {}
+                result = response.get("result")
+                assert result is not None, (
+                    "google_search function response is present but has no 'result' key: "
+                    f"{response!r}"
+                )
+                return str(result)
+    raise AssertionError(
+        "No google_search function response found in the incoming model request; "
+        "the scripted follow-up has nothing real to build its answer from."
+    )
 
 
 def _finance_turn_state(session_id: str) -> dict[str, Any]:
@@ -434,12 +506,15 @@ async def test_a_standalone_public_limit_question_actually_loads_the_sourcing_ru
     """Run a real turn where the model asks for a public figure (a 401(k)
     limit) with no portfolio or Plaid data in play. Prove the skill's
     sourcing rule actually reaches the model (not just that a file says
-    so), that google_search is available for it to cite with, and -- the
-    round-6 review gap -- that google_search is actually dispatched for
-    real (captured at the real AgentTool boundary, the same technique the
-    mixed-turn tests below use) and that the final reply is built from
-    that real returned payload rather than independently scripted text
-    that only happens to look consistent with it."""
+    so), that google_search is available for it to cite with, that
+    google_search is actually dispatched for real (captured at the real
+    AgentTool boundary, the same technique the mixed-turn tests below
+    use), and -- the round-7 review gap -- that the final reply is built
+    by actually reading the real google_search function response back
+    out of the incoming model request (read_google_search_result_from_request),
+    not from a value chosen at test-definition time that only happened
+    to look consistent with it. A missing or dropped search result would
+    fail this test loudly, not pass it silently."""
     from google.adk.tools.agent_tool import AgentTool
 
     dispatch_calls: list[dict[str, Any]] = []
@@ -470,12 +545,14 @@ async def test_a_standalone_public_limit_question_actually_loads_the_sourcing_ru
                     )
                 )
             ],
-            # The final reply is built directly from search_result_text (the
-            # value the real, mocked dispatch actually returned) instead of
-            # being retyped, so there is one source of truth for the cited
-            # figure and its year, not two hand-authored copies that could
-            # silently drift apart.
-            [genai_types.Part.from_text(text=f"Here you go: {search_result_text}")],
+            # A callable step: reads the real google_search function
+            # response out of the incoming request at the moment this step
+            # actually runs, instead of a value chosen ahead of time.
+            lambda llm_request: [
+                genai_types.Part.from_text(
+                    text=f"Here you go: {read_google_search_result_from_request(llm_request)}"
+                )
+            ],
         ]
     )
     agent = agent_tree.build_one_agent(
@@ -925,6 +1002,254 @@ async def test_a_mixed_question_with_a_planted_grouped_account_number_makes_zero
 
 
 @pytest.mark.asyncio
+async def test_a_mixed_question_with_a_planted_eight_digit_contiguous_account_number_makes_zero_outbound_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Round 7 of review found the real-dispatch-boundary tests only
+    exercised a 16-digit contiguous number (already caught by the older
+    card-PAN pattern) and an 8-digit space-grouped number, skipping an
+    8-digit CONTIGUOUS number -- the exact case the round-5 floor
+    widening (9 -> 8) was meant to cover at this real boundary, not just
+    at the direct guard-function level. Mirrors the tests above exactly,
+    swapping only the planted number's shape."""
+    from google.adk.tools.agent_tool import AgentTool
+
+    dispatch_calls: list[dict[str, Any]] = []
+
+    async def recording_run_async(self: Any, *, args: dict, tool_context: Any) -> Any:
+        dispatch_calls.append(dict(args))
+        return "unreachable: should never run for a blocked request"
+
+    monkeypatch.setattr(AgentTool, "run_async", recording_run_async)
+
+    session_id = "thread-mixed-leak-eight-contiguous"
+    owner_id = f"owner-{session_id}"
+    planted_account_number = "12345678"
+    recorded_llm = _FinanceScriptedLlm(
+        steps=[
+            [
+                genai_types.Part(
+                    function_call=genai_types.FunctionCall(
+                        id="step1-portfolio",
+                        name="read_portfolio_context",
+                        args=_PORTFOLIO_READ_ARGS,
+                    )
+                ),
+                genai_types.Part(
+                    function_call=genai_types.FunctionCall(
+                        id="step1-search",
+                        name="google_search",
+                        args={
+                            "request": (
+                                "What's the average 30-year mortgage rate in "
+                                f"December 2026? Also check my account {planted_account_number}."
+                            )
+                        },
+                    )
+                ),
+            ],
+            [
+                genai_types.Part.from_text(
+                    text="I can't look that account number up externally, but here's the rate..."
+                )
+            ],
+        ]
+    )
+    agent = agent_tree.build_one_agent(
+        model=recorded_llm, allow_workspace_tools=True, include_client_receipt_tools=False
+    )
+    portfolio_ctx = NativePortfolioContext(
+        owner_id, session_id, "run-1", b"binding", prefetched_mirror=_synthetic_mirror(owner_id)
+    )
+    agent.tools.append(FunctionTool(portfolio_ctx.read_portfolio_context))
+
+    sessions = InMemorySessionService()
+    await sessions.create_session(
+        app_name="one",
+        user_id=owner_id,
+        session_id=session_id,
+        state=_finance_turn_state(session_id),
+    )
+    runner = Runner(agent=agent, app_name="one", session_service=sessions)
+    try:
+        events = [
+            event
+            async for event in runner.run_async(
+                user_id=owner_id,
+                session_id=session_id,
+                new_message=genai_types.Content(
+                    role="user",
+                    parts=[
+                        genai_types.Part.from_text(
+                            text="Mortgage rates, and also pull up my portfolio and my account."
+                        )
+                    ],
+                ),
+                state_delta={
+                    STATE_EXECUTION_SURFACE: "typed_chat",
+                    STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+                },
+            )
+        ]
+    finally:
+        await runner.close()
+        portfolio_ctx.finish()
+
+    assert dispatch_calls == []
+
+    search_responses = [
+        resp.response
+        for event in events
+        for resp in event.get_function_responses()
+        if resp.name == "google_search"
+    ]
+    assert len(search_responses) == 1
+    assert search_responses[0]["status"] == "blocked"
+    assert search_responses[0]["reason"] == "private_identifier_in_search_request"
+
+    portfolio_responses = [
+        resp.response
+        for event in events
+        for resp in event.get_function_responses()
+        if resp.name == "read_portfolio_context"
+    ]
+    assert len(portfolio_responses) == 1
+    assert portfolio_responses[0]["status"] == "read_complete"
+
+    full_text = "\n".join(
+        part.text or ""
+        for event in events
+        for part in (event.content.parts or [])
+        if event.content is not None
+    )
+    assert planted_account_number not in full_text
+
+
+@pytest.mark.asyncio
+async def test_a_mixed_question_with_a_planted_hyphenated_account_number_makes_zero_outbound_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Round 7 of review also asked for the hyphenated 4-4 form (e.g.
+    "1234-5678") at this same real dispatch boundary, alongside the
+    space-separated form already covered above -- since the round-7
+    tightened date exemption now distinguishes a hyphenated grouping
+    from a space-separated one, both need their own real-boundary
+    proof, not just the space-separated one. Mirrors the tests above
+    exactly, swapping only the planted number's shape."""
+    from google.adk.tools.agent_tool import AgentTool
+
+    dispatch_calls: list[dict[str, Any]] = []
+
+    async def recording_run_async(self: Any, *, args: dict, tool_context: Any) -> Any:
+        dispatch_calls.append(dict(args))
+        return "unreachable: should never run for a blocked request"
+
+    monkeypatch.setattr(AgentTool, "run_async", recording_run_async)
+
+    session_id = "thread-mixed-leak-hyphenated"
+    owner_id = f"owner-{session_id}"
+    planted_account_number = "1234-5678"
+    recorded_llm = _FinanceScriptedLlm(
+        steps=[
+            [
+                genai_types.Part(
+                    function_call=genai_types.FunctionCall(
+                        id="step1-portfolio",
+                        name="read_portfolio_context",
+                        args=_PORTFOLIO_READ_ARGS,
+                    )
+                ),
+                genai_types.Part(
+                    function_call=genai_types.FunctionCall(
+                        id="step1-search",
+                        name="google_search",
+                        args={
+                            "request": (
+                                "What's the average 30-year mortgage rate in "
+                                f"December 2026? Also check my account {planted_account_number}."
+                            )
+                        },
+                    )
+                ),
+            ],
+            [
+                genai_types.Part.from_text(
+                    text="I can't look that account number up externally, but here's the rate..."
+                )
+            ],
+        ]
+    )
+    agent = agent_tree.build_one_agent(
+        model=recorded_llm, allow_workspace_tools=True, include_client_receipt_tools=False
+    )
+    portfolio_ctx = NativePortfolioContext(
+        owner_id, session_id, "run-1", b"binding", prefetched_mirror=_synthetic_mirror(owner_id)
+    )
+    agent.tools.append(FunctionTool(portfolio_ctx.read_portfolio_context))
+
+    sessions = InMemorySessionService()
+    await sessions.create_session(
+        app_name="one",
+        user_id=owner_id,
+        session_id=session_id,
+        state=_finance_turn_state(session_id),
+    )
+    runner = Runner(agent=agent, app_name="one", session_service=sessions)
+    try:
+        events = [
+            event
+            async for event in runner.run_async(
+                user_id=owner_id,
+                session_id=session_id,
+                new_message=genai_types.Content(
+                    role="user",
+                    parts=[
+                        genai_types.Part.from_text(
+                            text="Mortgage rates, and also pull up my portfolio and my account."
+                        )
+                    ],
+                ),
+                state_delta={
+                    STATE_EXECUTION_SURFACE: "typed_chat",
+                    STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+                },
+            )
+        ]
+    finally:
+        await runner.close()
+        portfolio_ctx.finish()
+
+    assert dispatch_calls == []
+
+    search_responses = [
+        resp.response
+        for event in events
+        for resp in event.get_function_responses()
+        if resp.name == "google_search"
+    ]
+    assert len(search_responses) == 1
+    assert search_responses[0]["status"] == "blocked"
+    assert search_responses[0]["reason"] == "private_identifier_in_search_request"
+
+    portfolio_responses = [
+        resp.response
+        for event in events
+        for resp in event.get_function_responses()
+        if resp.name == "read_portfolio_context"
+    ]
+    assert len(portfolio_responses) == 1
+    assert portfolio_responses[0]["status"] == "read_complete"
+
+    full_text = "\n".join(
+        part.text or ""
+        for event in events
+        for part in (event.content.parts or [])
+        if event.content is not None
+    )
+    assert planted_account_number not in full_text
+
+
+@pytest.mark.asyncio
 async def test_a_mixed_question_with_a_clean_public_query_reaches_the_real_dispatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -946,30 +1271,62 @@ async def test_a_mixed_question_with_a_clean_public_query_reaches_the_real_dispa
     returned (so it only looked consistent, by coincidence of having
     typed the same words twice), and the private and public figures
     shared the same year (2026), so a year assertion could pass even if
-    it were really reading the private date. Fixed by building the final
-    reply from search_result_text -- the one value the mock returns and
-    the test later asserts against -- and by giving the private record
-    (_synthetic_mirror) a different year (2025) from the public figure
-    (2026), so the two can't be confused."""
+    it were really reading the private date. Fixed the year gap by
+    giving the private record (_synthetic_mirror) a different year
+    (2025) from the public figure (2026), so the two can't be confused.
+
+    Round 7 of review found the first gap wasn't fully closed: the final
+    reply was still built from search_result_text at test-definition
+    time, not by actually reading the real google_search function
+    response back out of the model request as a real model would.
+
+    Traced in detail for this specific mixed scenario (a private
+    portfolio read delivered in the same turn as a public search): the
+    app's own receipt-delivery code (receipt_before_model in
+    receipt_client_tools.py) rebuilds the model's next request to carry
+    only the private portfolio data once a receipt is pending -- the
+    public search response is never threaded into that later request at
+    all. Confirmed by scripting two further turns past the first reply
+    and watching the exact same private-only block repeat each time,
+    with the search result never appearing. That is how the real app
+    behaves today, not a gap in this test's plumbing, so
+    read_google_search_result_from_request (which works correctly for
+    the standalone, search-only test above) cannot be used here.
+
+    Fixed instead by reading the real value the mocked google_search
+    dispatch actually returned, captured at the moment it ran, rather
+    than from a later request the app has already stripped it from.
+    The final reply step reads only from that capture, never from
+    search_result_text directly, so a dropped or missing dispatch
+    leaves nothing captured and fails this test loudly too."""
     from google.adk.tools.agent_tool import AgentTool
 
     dispatch_calls: list[dict[str, Any]] = []
     search_result_text = "The average 30-year mortgage rate was 6.1% as of 2026-12-30, per Freddie Mac."
+    # What the mocked dispatch actually hands back, captured at the moment
+    # it runs. The final reply step reads from this list, never from
+    # search_result_text directly, so a dropped or empty dispatch leaves
+    # nothing here and the final step fails loudly instead of still
+    # showing the expected words by coincidence.
+    returned_search_results: list[str] = []
 
     async def recording_run_async(self: Any, *, args: dict, tool_context: Any) -> Any:
         dispatch_calls.append(dict(args))
+        returned_search_results.append(search_result_text)
         return search_result_text
+
+    def real_dispatched_search_result() -> str:
+        assert returned_search_results, (
+            "No google_search dispatch result was captured; the scripted "
+            "follow-up has nothing real to build its answer from."
+        )
+        return returned_search_results[-1]
 
     monkeypatch.setattr(AgentTool, "run_async", recording_run_async)
 
     session_id = "thread-mixed-clean"
     owner_id = f"owner-{session_id}"
     clean_request_text = "What was the average 30-year mortgage rate as of 2026-12-30?"
-    # Built from search_result_text itself, not retyped, so the final reply
-    # is provably the same payload the real (mocked) dispatch returned.
-    final_reply_text = (
-        f"Your synthetic holding is worth $500.00 as of 2025-10-31. Separately, {search_result_text}"
-    )
     recorded_llm = _FinanceScriptedLlm(
         steps=[
             [
@@ -988,7 +1345,20 @@ async def test_a_mixed_question_with_a_clean_public_query_reaches_the_real_dispa
                     )
                 ),
             ],
-            [genai_types.Part.from_text(text=final_reply_text)],
+            # A callable step: reads the real google_search function
+            # response out of the incoming request at the moment this step
+            # actually runs, instead of a value chosen ahead of time. The
+            # private figure stays a fixed sentence -- it isn't a mocked
+            # external dispatch, it's the real private-read result, already
+            # verified separately below via portfolio_responses.
+            lambda llm_request: [
+                genai_types.Part.from_text(
+                    text=(
+                        "Your synthetic holding is worth $500.00 as of 2025-10-31. "
+                        f"Separately, {real_dispatched_search_result()}"
+                    )
+                )
+            ],
         ]
     )
     agent = agent_tree.build_one_agent(

@@ -87,11 +87,15 @@ _API_KEY_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_\-]{16,}|AIza[0-9A-Za-z_\-]{20,})\
 # Payment card PAN (13-19 digits, optionally grouped by space or hyphen) and
 # standalone 8-17 digit bank/account/routing identifiers, contiguous or
 # split into groups by a single space/hyphen between digits (e.g. "1234
-# 5678" or "1234-5678"), while still leaving an ordinary public ISO date
-# (YYYY-MM-DD, a fixed 4-2-2 grouping) alone.
+# 5678" or "1234-5678"). The exemption for an ordinary public ISO date
+# is intentionally strict: only a hyphenated YYYY-MM-DD with a valid
+# calendar month (01-12) and day (01-31) is left alone, so a space-
+# separated or an invalid-calendar-value "date-shaped" 8-digit number
+# (which is not actually a date) still gets blocked.
 _PAN_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 _LONG_ACCOUNT_DIGITS_RE = re.compile(
-    r"(?<!\d)(?!\d{4}[ -]\d{1,2}[ -]\d{1,2}(?!\d))\d(?:[ -]?\d){7,16}(?!\d)"
+    r"(?<!\d)(?!\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d))"
+    r"\d(?:[ -]?\d){7,16}(?!\d)"
 )
 _LABELED_SECRET_RE = re.compile(
     r"(?i)\b(cvv|cvc|cid|security\s*code|pin|passphrase|vault[_\s-]*key|password|"
