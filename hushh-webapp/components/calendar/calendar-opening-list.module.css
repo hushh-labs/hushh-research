@@ -1,12 +1,10 @@
 .picker {
-  --art-ink: var(--s-ink);
-  --art-paper: var(--s-paper);
   container: timesheet / inline-size;
   display: grid;
   align-content: start;
   width: 100%;
   min-width: 0;
-  gap: 8px;
+  gap: 14px;
 }
 .periods {
   position: relative;
@@ -19,7 +17,7 @@
   position: absolute;
   bottom: -1px;
   width: calc(100% / var(--parts));
-  height: 2px;
+  height: 3px;
   border-radius: 2px;
   background: var(--s-selected);
   transform: translate3d(calc(var(--part) * 100%), 0, 0) scaleX(.78);
@@ -28,29 +26,31 @@
 }
 .picker .periods button, .single {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   justify-content: center;
   align-items: center;
-  gap: 5px;
-  min-height: 73px;
+  gap: 8px;
+  min-height: 56px;
   padding: 3px 0 11px;
   border-radius: 8px;
   color: var(--s-muted);
-  font-size: 12px;
-  font-weight: 540;
+  font-size: 14px;
+  font-weight: 600;
   line-height: 16px;
 }
 .picker .periods button[aria-pressed=true] { color: var(--s-link); font-weight: 650; }
 .periods svg, .single svg {
-  width: min(100%, 84px);
+  width: 34px;
   height: auto;
   transition: transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
 }
 .periods [aria-pressed=false] svg { transform: scale(.91); }
-.periods span { white-space: nowrap; }
+.periods span { overflow-wrap: anywhere; }
 .periods i { margin-left: 2px; font-size: 12px; font-style: normal; font-weight: 500; }
 .single { flex-direction: row; justify-content: start; gap: 10px; min-height: 44px; padding-block: 6px; }
-.single svg { width: min(33%, 98px); }
+@container timesheet (max-width: 560px) {
+  .picker .periods button { flex-direction: column; gap: 5px; font-size: 12px; padding-bottom: 10px; }
+}
 .times {
   display: grid;
   align-content: start;
