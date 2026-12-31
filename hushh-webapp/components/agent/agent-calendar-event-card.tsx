@@ -30,8 +30,8 @@ function timeUntil(event: RedactedCalendarEvent): string {
 
 function EventRow({ event }: { event: RedactedCalendarEvent }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-[color:var(--app-card-border-standard)] bg-background/60 px-3.5 py-3">
-      <div className="min-w-0 space-y-1">
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded-[8px] border border-[color:color-mix(in_oklab,var(--foreground)_10%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_2.5%,var(--background))] px-3.5 py-2.5">
+      <div className="min-w-0 space-y-0.5">
         <p className="break-words text-sm font-semibold text-foreground">{event.title}</p>
         <p className="whitespace-nowrap text-xs text-muted-foreground">{timeUntil(event)}</p>
       </div>
@@ -60,27 +60,34 @@ export function AgentCalendarEventCard({ events, onDismiss }: AgentCalendarEvent
   return (
     <div
       data-testid="agent-calendar-event-card"
-      className="rounded-2xl border border-[color:var(--app-card-border-standard)] bg-muted/50 p-4"
+      className="overflow-hidden rounded-[14px] border border-[color:color-mix(in_oklab,var(--foreground)_11%,transparent)] bg-[color:var(--app-card-surface-default-solid,var(--background))] shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none"
     >
-      <p className="text-xs text-muted-foreground">Checked your calendar just now.</p>
-      <p className="mt-1 text-sm font-semibold text-foreground">{lead}</p>
-      <div className="mt-3 space-y-2">
-        {sorted.map((event, index) => (
-          <EventRow
-            key={`${event.title}-${event.start?.dateTime ?? event.start?.date ?? index}`}
-            event={event}
-          />
-        ))}
+      <div className="flex items-center justify-between border-b border-[color:color-mix(in_oklab,var(--foreground)_10%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_3.5%,var(--background))] px-4 py-2.5">
+        <span className="text-[11.5px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+          Calendar
+        </span>
+        <p className="text-xs text-muted-foreground">Checked your calendar just now.</p>
       </div>
-      <div className="mt-3">
-        <Button
-          data-testid="agent-calendar-event-dismiss"
-          size="sm"
-          variant="ghost"
-          onClick={onDismiss}
-        >
-          Dismiss
-        </Button>
+      <div className="p-4">
+        <p className="text-sm font-semibold text-foreground">{lead}</p>
+        <div className="mt-2.5 space-y-2">
+          {sorted.map((event, index) => (
+            <EventRow
+              key={`${event.title}-${event.start?.dateTime ?? event.start?.date ?? index}`}
+              event={event}
+            />
+          ))}
+        </div>
+        <div className="mt-3">
+          <Button
+            data-testid="agent-calendar-event-dismiss"
+            size="sm"
+            variant="ghost"
+            onClick={onDismiss}
+          >
+            Dismiss
+          </Button>
+        </div>
       </div>
     </div>
   );

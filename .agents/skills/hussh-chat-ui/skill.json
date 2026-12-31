@@ -1,0 +1,60 @@
+{
+  "id": "hussh-chat-ui",
+  "role": "spoke",
+  "owner_family": "frontend",
+  "primary_scope": "hussh-chat-ui",
+  "description": "Use when creating, restyling, or reviewing One chat reply cards, embedded markdown tables, code/callout/details blocks, one-tap follow-up pills, inline cards, persistent compact sidebar, or inline composer model switchers.",
+  "owned_paths": [
+    "hushh-webapp/components/agent/chat-message-styles.tsx",
+    "hushh-webapp/components/agent/agent-markdown.tsx",
+    "hushh-webapp/components/agent/agent-follow-up-suggestions.tsx",
+    "hushh-webapp/components/local-one/local-sidebar.tsx",
+    "hushh-webapp/components/design-system/chat-ui-demo.tsx"
+  ],
+  "non_owned_paths": [
+    "frontend",
+    "mobile-native",
+    "docs-governance"
+  ],
+  "task_types": [
+    "new-feature-tri-flow",
+    "bug-triage"
+  ],
+  "required_reads": [
+    "hushh-webapp/components/agent/chat-message-styles.tsx",
+    "hushh-webapp/components/agent/agent-markdown.tsx",
+    "hushh-webapp/components/agent/agent-follow-up-suggestions.tsx",
+    "hushh-webapp/components/local-one/local-sidebar.tsx",
+    "hushh-webapp/app/globals.css"
+  ],
+  "required_commands": [
+    "cd hushh-webapp && npx tsc --noEmit",
+    "cd hushh-webapp && npm run verify:design-system"
+  ],
+  "verification_bundles": [
+    {
+      "id": "hussh-chat-ui",
+      "commands": [
+        "cd hushh-webapp && npx tsc --noEmit",
+        "cd hushh-webapp && npm run verify:design-system"
+      ],
+      "tests": [
+        "cd hushh-webapp && npx tsc --noEmit",
+        "cd hushh-webapp && npm run verify:design-system"
+      ]
+    }
+  ],
+  "handoff_targets": [
+    "frontend",
+    "frontend-design-system",
+    "mobile-native"
+  ],
+  "adjacent_skills": [
+    "frontend-design-system",
+    "frontend"
+  ],
+  "risk_tags": [
+    "design-system-drift",
+    "visual-regression"
+  ]
+}

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
-import { Menu } from "@/components/icons";
+import { Menu, PanelLeftOpenIcon } from "@/components/icons";
 import { LocalBackupDialog } from "@/components/local-one/local-backup-dialog";
 import { LocalConversation } from "@/components/local-one/local-conversation";
 import type { LocalConversationHandle } from "@/components/local-one/local-conversation";
@@ -35,6 +35,7 @@ export function LocalChat({
   const [backupOpen, setBackupOpen] = useState(false);
   const [plansOpen, setPlansOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const page = localPageOf(usePathname()) ?? "chat";
   const conversation = useRef<LocalConversationHandle>(null);
 
@@ -66,6 +67,7 @@ export function LocalChat({
         chatId={chatId}
         page={page}
         onPage={(name) => go(() => openLocalPage(name))()}
+        onToggleSidebar={close ? undefined : () => setSidebarOpen(false)}
         onNewChat={go(() => {
           conversation.current?.newChat();
           openLocalPage("chat");
@@ -92,13 +94,26 @@ export function LocalChat({
 
   return (
     <div className="flex h-dvh min-h-0 bg-background text-foreground">
-      <SidePanels sidebar={sidebar} open={menuOpen} onOpenChange={setMenuOpen} />
+      <SidePanels sidebar={sidebar} desktopOpen={sidebarOpen} open={menuOpen} onOpenChange={setMenuOpen} />
 
       <main data-one-chat-surface className="flex min-w-0 flex-1 flex-col">
-        <div className="p-2 md:hidden">
-          <Button variant="muted" size="icon" aria-label="Menu" onClick={() => setMenuOpen(true)}>
-            <Menu aria-hidden className="size-5" />
-          </Button>
+        <div className="flex items-center gap-2 p-2">
+          <div className="md:hidden">
+            <Button variant="muted" size="icon" aria-label="Menu" onClick={() => setMenuOpen(true)}>
+              <Menu aria-hidden className="size-5" />
+            </Button>
+          </div>
+          {!sidebarOpen ? (
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open sidebar"
+              title="Open sidebar"
+              className="hidden size-8 place-items-center rounded-[8px] text-muted-foreground transition-colors hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground md:grid"
+            >
+              <PanelLeftOpenIcon aria-hidden className="size-4" />
+            </button>
+          ) : null}
         </div>
         <LocalConversation
           ref={conversation}
@@ -106,6 +121,7 @@ export function LocalChat({
           active={page === "chat"}
           onChat={setChatId}
           onChanged={refresh}
+          onChangeModel={onChangeModel}
         />
         {page === "chat" ? null : (
           <LocalPage
@@ -133,16 +149,20 @@ export function LocalChat({
 /** The sidebar beside the page, and as a menu in a narrow window. */
 function SidePanels({
   sidebar,
+  desktopOpen,
   open,
   onOpenChange,
 }: {
   sidebar: (close?: () => void) => ReactNode;
+  desktopOpen: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   return (
     <>
-      <div className="hidden w-64 shrink-0 border-r border-border/60 md:block">{sidebar()}</div>
+      {desktopOpen ? (
+        <div className="hidden w-64 shrink-0 border-r border-border/60 md:block">{sidebar()}</div>
+      ) : null}
       <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent side="left" className="w-72 p-0 pt-12 md:hidden">
           <SheetTitle className="sr-only">Menu</SheetTitle>

@@ -86,6 +86,10 @@ type AgentHistorySidebarProps = {
   onOpenConnectors?: (trigger: HTMLButtonElement) => void;
   /** Puts the search field above the list instead of below it. */
   searchFirst?: boolean;
+  /** Hides the trailing pencil button beside search when a header owns "New". */
+  hideCreateButton?: boolean;
+  /** Single-line high-density rows for the desktop sidebar. */
+  compactRows?: boolean;
   /** Opens the Get the app prompt. Omitted inside the installed app. */
   onGetApp?: (trigger: HTMLButtonElement) => void;
   /** Whether the Get the app prompt is showing, for its control's state. */
@@ -302,6 +306,8 @@ export function AgentHistorySidebar({
   onToggleCollapsed,
   onOpenConnectors,
   searchFirst = false,
+  hideCreateButton = false,
+  compactRows = false,
   onGetApp,
   getAppOpen = false,
   driveActivity,
@@ -663,7 +669,7 @@ export function AgentHistorySidebar({
               className={cn(
                 "block min-w-0 flex-1 rounded-[12px] pl-3 pr-1 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60",
                 isMobileMode && "relative isolate overflow-hidden",
-                isMobileMode ? "min-h-11 py-2" : "min-h-9 py-2",
+                isMobileMode ? "min-h-11 py-2" : compactRows ? "min-h-[26px] rounded-[7px] py-0.5 pl-2.5" : "min-h-9 py-2",
                 active ? "font-medium text-foreground" : "font-normal text-foreground/85 group-hover:text-foreground"
               )}
               onClick={() => rowActions.current.onSelectConversation(conversation.id)}
@@ -671,10 +677,18 @@ export function AgentHistorySidebar({
               aria-current={active ? "page" : undefined}
               title={title}
             >
-              <span data-agent-history-row-title className="min-w-0 whitespace-normal break-words text-one-label">
+              <span
+                data-agent-history-row-title
+                className={cn(
+                  "min-w-0",
+                  compactRows
+                    ? "block truncate text-[12.5px] leading-[18px]"
+                    : "whitespace-normal break-words text-one-label",
+                )}
+              >
                 {title}
               </span>
-              {timestamp ? (
+              {timestamp && !compactRows ? (
                 <time
                   data-agent-history-row-description
                   dateTime={new Date(timestamp).toISOString()}
@@ -799,7 +813,12 @@ export function AgentHistorySidebar({
           <div key={group.key}>
             <div
               data-agent-history-section-label
-              className="px-3 pb-1 pt-1.5 font-normal text-one-caption text-[color:var(--one-chat-meta)]"
+              className={cn(
+                "text-[color:var(--one-chat-meta)]",
+                compactRows
+                  ? "px-2.5 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.06em]"
+                  : "px-3 pb-1 pt-1.5 font-normal text-one-caption",
+              )}
             >
               {group.label}
             </div>
@@ -827,17 +846,30 @@ export function AgentHistorySidebar({
         onKeyDown={(event) => { if (event.key === "Escape" && searchQuery) { event.stopPropagation(); setSearchQuery(""); } }}
         // Short, as in the reference: "Search chats" was cut to "Search ch"
         // in the narrower column. The accessible name keeps the full phrase.
-        placeholder="Search"
+        placeholder={compactRows ? "Search..." : "Search"}
         aria-label="Search chats"
         autoComplete="off"
         autoCorrect="off"
         spellCheck={false}
         enterKeyHint="search"
         className={cn(
-          "rounded-full border border-[color:var(--one-chat-search-border)] bg-[color:var(--one-chat-search-bg)] pl-9 pr-9 text-foreground shadow-none placeholder:text-[color:var(--one-chat-meta)] focus-visible:border-[color:var(--app-accent)]/50 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/25 [&::-webkit-search-cancel-button]:appearance-none",
-          isMobileMode ? "h-11 text-[length:var(--one-type-input-mobile-floor)]" : "h-9 text-one-body",
+          "border border-[color:var(--one-chat-search-border)] pl-9 text-foreground shadow-none placeholder:text-[color:var(--one-chat-meta)] focus-visible:border-[color:var(--app-accent)]/50 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/25 [&::-webkit-search-cancel-button]:appearance-none",
+          compactRows
+            ? "h-8 rounded-[8px] bg-[color:var(--app-card-surface-default-solid,var(--background))] pr-10 text-[12.5px]"
+            : cn(
+                "rounded-full bg-[color:var(--one-chat-search-bg)] pr-9",
+                isMobileMode ? "h-11 text-[length:var(--one-type-input-mobile-floor)]" : "h-9 text-one-body",
+              ),
         )}
       />
+      {compactRows && !searchQuery ? (
+        <kbd
+          aria-hidden="true"
+          className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 font-sans text-[11px] font-medium text-[color:var(--one-chat-meta)]"
+        >
+          ⌘K
+        </kbd>
+      ) : null}
       <SearchClearButton
         visible={searchQuery.length > 0}
         label="Clear chat search"
@@ -853,15 +885,19 @@ export function AgentHistorySidebar({
         !searchFirst && "border-t border-[color:var(--one-chat-divider)]",
         isMobileMode
           ? "px-[var(--page-inline-gutter-standard)] pb-3"
-          : "px-4 pb-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))]",
+          : compactRows
+            ? "px-2.5 pb-2.5 pt-2"
+            : "px-4 pb-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))]",
       )}
     >
       {searchField}
-      <Button type="button" variant="ghost" size="icon" data-chat-new-button
-        className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground"
-        onClick={onCreateNew} disabled={createNewDisabled} aria-label="Create new chat" title="New chat">
-        <Pencil className="size-[19px]" aria-hidden="true" />
-      </Button>
+      {!hideCreateButton ? (
+        <Button type="button" variant="ghost" size="icon" data-chat-new-button
+          className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground"
+          onClick={onCreateNew} disabled={createNewDisabled} aria-label="Create new chat" title="New chat">
+          <Pencil className="size-[19px]" aria-hidden="true" />
+        </Button>
+      ) : null}
     </div>
   );
   // Quiet list rows, as in the reference: no pill outline or glass, only a

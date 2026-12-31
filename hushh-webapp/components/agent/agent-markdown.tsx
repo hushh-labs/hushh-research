@@ -151,17 +151,13 @@ function AgentCodeBlock({ node }: { node: HastElement | undefined }) {
     <div
       data-agent-code-block
       data-agent-code-lang={rawLang ?? undefined}
-      className="my-3 overflow-hidden rounded-2xl border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-well)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] first:mt-0 last:mb-0 dark:bg-[#0A0A0C] dark:shadow-none"
+      className="my-3 overflow-hidden rounded-[10px] border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-table-surface)] first:mt-0 last:mb-0"
     >
-      <div className="flex h-10 items-center justify-between border-b border-[color:var(--agent-md-rule)] bg-[color:color-mix(in_srgb,var(--app-accent)_4%,var(--agent-md-well))] px-3 dark:bg-white/[0.025]">
+      <div className="flex h-9 items-center justify-between border-b border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-table-header)] px-3">
         <span
           data-agent-code-language
           className="inline-flex items-center gap-2 text-[12px] font-semibold leading-5 tracking-[0.01em] text-[color:var(--agent-md-muted)]"
         >
-          <span
-            aria-hidden="true"
-            className="size-1.5 rounded-full bg-[color:var(--app-accent)]/80"
-          />
           {language ?? "Code"}
         </span>
         <button
@@ -236,7 +232,7 @@ function AgentBlockquote({ children, node }: { children?: ReactNode; node: HastE
         data-agent-callout={calloutKind}
         aria-label={label}
         className={cn(
-          "agent-md-callout my-3 rounded-2xl border px-4 py-3 first:mt-0 last:mb-0",
+          "agent-md-callout my-3 rounded-[10px] border px-3.5 py-3 first:mt-0 last:mb-0",
           `agent-md-callout-${calloutKind}`,
         )}
       >
@@ -252,7 +248,7 @@ function AgentBlockquote({ children, node }: { children?: ReactNode; node: HastE
   return (
     <blockquote
       dir="auto"
-      className="my-3 rounded-r-2xl border-l-[3px] border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)]/55 px-4 py-3 leading-6 text-[color:var(--agent-md-quote)] dark:bg-[color:var(--app-accent-tint)]/40 first:mt-0 last:mb-0"
+      className="my-3 rounded-r-[10px] border-l-[2.5px] border-[color:var(--app-accent)] bg-[color:var(--agent-md-table-header)] px-3.5 py-2.5 leading-6 text-[color:var(--agent-md-quote)] first:mt-0 last:mb-0"
     >
       {children}
     </blockquote>
@@ -577,9 +573,9 @@ const components: Components = {
           role="region"
           aria-label="Table"
           tabIndex={0}
-          className={cn("max-w-full scroll-mt-[max(calc(var(--one-chat-top-bar-height,56px)_+_var(--agent-chat-header-safe-top,0px)_+_1.5rem),calc(var(--agent-chat-header-height,67px)_+_1.5rem))] overflow-x-auto rounded-2xl border border-[color:var(--agent-md-rule)] border-t-[1.5px] border-t-[color:var(--app-accent)]/45 bg-[color:var(--app-card-surface-default-solid)]/90 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] dark:bg-[#0A0A0C]/95 dark:shadow-none", stack && "@container")}
+          className={cn("max-w-full scroll-mt-[max(calc(var(--one-chat-top-bar-height,56px)_+_var(--agent-chat-header-safe-top,0px)_+_1.5rem),calc(var(--agent-chat-header-height,67px)_+_1.5rem))] overflow-x-auto rounded-[10px] border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-table-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]", stack && "@container")}
         >
-          <table role="table" className="agent-md-table w-full border-separate border-spacing-0 text-left text-[13px] leading-5 tabular-nums [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[color:var(--app-accent-tint)]/35 [&_tbody_tr:not(:last-child)_td]:border-b [&_tbody_tr:not(:last-child)_td]:border-[color:var(--agent-md-rule)]">
+          <table role="table" className="agent-md-table w-full border-separate border-spacing-0 text-left text-[13.5px] leading-5 tabular-nums [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[color:var(--agent-md-table-header)]/70 [&_tbody_tr:not(:last-child)_td]:border-b [&_tbody_tr:not(:last-child)_td]:border-[color:var(--agent-md-rule)]">
             {children}
           </table>
         </div>
@@ -595,7 +591,7 @@ const components: Components = {
         dir="auto"
         style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
         className={cn(
-          "max-w-[14rem] whitespace-normal bg-[color:color-mix(in_srgb,var(--app-accent)_7%,var(--agent-md-well))] px-3 py-2 text-[11px] font-semibold uppercase leading-4 tracking-[0.05em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]",
+          "max-w-[14rem] whitespace-normal bg-[color:var(--agent-md-table-header)] px-3.5 py-2.5 font-[family-name:var(--font-app-body,system-ui,-apple-system,sans-serif)] text-[11.5px] font-semibold uppercase leading-4 tracking-[0.04em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]",
           explicitAlign ? ALIGN_CLASS[explicitAlign] : null,
         )}
       >
@@ -611,7 +607,7 @@ const components: Components = {
         data-label={stringProperty(node, "dataLabel") ?? undefined}
         dir="auto"
         style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
-        className={cn("px-3 py-2 align-top leading-5", cellClassName(node, explicitAlign))}
+        className={cn("bg-[color:var(--agent-md-table-surface)] px-3.5 py-2.5 align-top leading-5", cellClassName(node, explicitAlign))}
       >
         {children}
       </td>
@@ -670,11 +666,11 @@ function AgentDetailsBlock({
     <details
       open={defaultOpen}
       data-agent-details
-      className="agent-md-details my-3 overflow-hidden rounded-2xl border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-well)]/60 first:mt-0 last:mb-0 dark:bg-[#0A0A0C]/80"
+      className="agent-md-details my-3 overflow-hidden rounded-[10px] border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-table-surface)] first:mt-0 last:mb-0"
     >
       <summary
         data-agent-details-summary
-        className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-[14px] font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
+        className="flex cursor-pointer list-none items-center justify-between gap-2 bg-[color:var(--agent-md-table-header)] px-3.5 py-2.5 text-[13.5px] font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
       >
         <span className="min-w-0 break-words">{summary}</span>
         <ChevronDown

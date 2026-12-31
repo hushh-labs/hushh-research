@@ -165,6 +165,11 @@ export function LocalMessage({
             onReplyMessage={onReply}
             onDeleteMessage={remove}
             onTouchHold={running ? undefined : hold}
+            footer={
+              onAsk && followUps.length ? (
+                <AgentFollowUpSuggestions suggestions={followUps} onSelect={onAsk} />
+              ) : undefined
+            }
           />
         </div>
       ) : null}
@@ -187,7 +192,7 @@ export function LocalMessage({
         </p>
       ) : null}
       {status === "done" ? <ChatListExportBar text={text} besideCard={cards.length > 0} /> : null}
-      {onAsk && followUps.length ? (
+      {!text && onAsk && followUps.length ? (
         <AgentFollowUpSuggestions suggestions={followUps} onSelect={onAsk} />
       ) : null}
       {row}

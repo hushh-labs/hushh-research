@@ -73,6 +73,7 @@ export function LocalConversation({
   ref,
   onChat,
   onChanged,
+  onChangeModel,
 }: {
   agent: LocalAgentBridge;
   /** Whether the chat page is showing. */
@@ -81,6 +82,7 @@ export function LocalConversation({
   onChat: (id: string | undefined) => void;
   /** The list of chats is different now. */
   onChanged: () => Promise<void>;
+  onChangeModel?: () => void;
 }) {
   const [messages, setMessages] = useState<LocalChatMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -492,26 +494,38 @@ export function LocalConversation({
           placeholder="Message One"
           sendDisabled={!hasDraft || reading || Boolean(needsVision)}
           leadingAction={
-            <ShellActionSurface
+            <button
               type="button"
-              className="size-11"
               aria-label="Add files"
               onClick={() => picker.current?.click()}
+              className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
             >
-              <Plus aria-hidden className="size-5" />
-            </ShellActionSurface>
+              <Plus aria-hidden className="size-4" />
+            </button>
+          }
+          trailingAction={
+            onChangeModel ? (
+              <button
+                type="button"
+                data-testid="local-composer-model-switcher"
+                onClick={onChangeModel}
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-[color:color-mix(in_oklab,var(--foreground)_11%,transparent)] bg-[color:color-mix(in_oklab,var(--foreground)_3.5%,var(--background))] px-2.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+              >
+                <span className="max-w-[9rem] truncate">{model?.displayName ?? "Model"}</span>
+                <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
+              </button>
+            ) : undefined
           }
           showSend={!running || hasDraft}
           emptyAction={
-            <ShellActionSurface
+            <button
               type="button"
-              variant="accent"
-              className="size-11"
               aria-label="Stop"
               onClick={() => void agent.stop()}
+              className="grid size-9 shrink-0 place-items-center rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50"
             >
-              <StopSquare aria-hidden className="size-5" />
-            </ShellActionSurface>
+              <StopSquare aria-hidden className="size-4" />
+            </button>
           }
         />
       </div>
