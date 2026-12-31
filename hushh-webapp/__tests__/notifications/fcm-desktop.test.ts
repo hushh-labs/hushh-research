@@ -28,10 +28,10 @@ const desktop = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  Object.assign(window, { oneDesktop: { notifications: desktop } });
+  Object.assign(window, { __HUSHH_DESKTOP__: { notifications: desktop } });
   mocks.registerPushToken.mockResolvedValue(new Response(JSON.stringify({ registered: true })));
 });
-afterEach(() => { Reflect.deleteProperty(window, "oneDesktop"); });
+afterEach(() => { Reflect.deleteProperty(window, "__HUSHH_DESKTOP__"); });
 
 describe("notifications in the desktop app", () => {
   it("registers the app's own token and starts reading only once One accepted it", async () => {

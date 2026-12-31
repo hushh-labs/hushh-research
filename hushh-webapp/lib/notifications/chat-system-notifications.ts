@@ -2,9 +2,9 @@ import { Capacitor } from "@capacitor/core";
 import { desktopNotifications } from "@/lib/desktop/notifications";
 import { activeNotificationKeyId } from "./preview-keys";
 
-export type ChatReadBoundary = { threadId: string; keyId: string; sequence?: number; before?: number; messageId?: string; badgeCount?: number; badgeVersion?: number };
+type ReadBoundary = { threadId: string; keyId: string; sequence?: number; before?: number; messageId?: string; badgeCount?: number; badgeVersion?: number };
 export const ChatSystemNotifications = {
-  async clearRead(boundary: ChatReadBoundary): Promise<void> {
+  async clearRead(boundary: ReadBoundary): Promise<void> {
     if (boundary.keyId !== activeNotificationKeyId()) return;
     try {
       if (Capacitor.isNativePlatform()) {

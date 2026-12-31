@@ -159,7 +159,7 @@ describe("call session concurrency", () => {
   it("follows a desktop call while hidden but does not look for new ones", async () => {
     vi.useFakeTimers();
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-    Object.assign(window, { oneDesktop: { notifications: {} } });
+    Object.assign(window, { __HUSHH_DESKTOP__: { notifications: {} } });
     const f = fixture(true);
     await f.session.initialize();
     await vi.advanceTimersByTimeAsync(4000);
@@ -169,7 +169,7 @@ describe("call session concurrency", () => {
     await vi.advanceTimersByTimeAsync(4000);
     expect(f.service.read).toHaveBeenCalledTimes(2);
     f.session.dispose();
-    Reflect.deleteProperty(window, "oneDesktop");
+    Reflect.deleteProperty(window, "__HUSHH_DESKTOP__");
     vi.restoreAllMocks();
   });
 });

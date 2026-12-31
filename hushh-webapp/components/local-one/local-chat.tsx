@@ -65,16 +65,16 @@ export function LocalChat({
         chatId={chatId}
         page={page}
         onPage={(name) => go(() => openLocalPage(name))()}
-        onNewChat={go(() => {
+        onNewChat={() => {
           conversation.current?.newChat();
           openLocalPage("chat");
-        })}
-        onOpenChat={(id, messageId) =>
-          go(() => {
-            void conversation.current?.openChat(id, messageId);
-            openLocalPage("chat");
-          })()
-        }
+          close?.();
+        }}
+        onOpenChat={(id, messageId) => {
+          void conversation.current?.openChat(id, messageId);
+          openLocalPage("chat");
+          close?.();
+        }}
         onRenameChat={(id, title) => change(agent.renameChat(id, title))}
         onDeleteChat={async (id) => {
           await change(agent.deleteChat(id));

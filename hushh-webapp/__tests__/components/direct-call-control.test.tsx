@@ -73,7 +73,7 @@ describe("Messages call presentation", () => {
     harness.available = true;
     let ring!: (message: { type: string; callId: string }) => boolean;
     const stop = vi.fn();
-    Object.assign(window, { oneDesktop: { notifications: { onCall: (listener: typeof ring) => { ring = listener; return stop; } } } });
+    Object.assign(window, { __HUSHH_DESKTOP__: { notifications: { onCall: (listener: typeof ring) => { ring = listener; return stop; } } } });
     const { unmount } = render(<DirectCallControl {...props} />);
     await waitFor(() => expect(ring).toBeDefined());
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
@@ -85,7 +85,7 @@ describe("Messages call presentation", () => {
     expect(harness.take.mock.calls).toEqual([["c1", undefined], ["c1", "answer"]]);
     unmount();
     expect(stop).toHaveBeenCalledOnce();
-    Reflect.deleteProperty(window, "oneDesktop");
+    Reflect.deleteProperty(window, "__HUSHH_DESKTOP__");
   });
   it("keeps disabled release and native callers from opening a foreground substitute", async () => {
     const { unmount } = render(<DirectCallControl {...props} />);

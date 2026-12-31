@@ -259,7 +259,8 @@ async def unregister_push_token(request: Request):
 
 def _desktop_inbox_key(request: Request) -> str:
     # Per installation: every app reaches this route through the same web proxy.
-    return desktop_push.token_for_credential(request.headers.get("Authorization", ""))
+    key: str = desktop_push.token_for_credential(request.headers.get("Authorization", ""))
+    return key
 
 
 class DesktopInboxRequest(BaseModel):
