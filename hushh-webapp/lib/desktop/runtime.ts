@@ -4,6 +4,7 @@
 import type { DesktopAccountBridge } from "./account";
 import type { LocalModelsBridge } from "./models";
 import type { LocalAgentBridge } from "./agent";
+import type { LocalLibraryBridge } from "./library";
 import type { LocalVaultBridge } from "./vault";
 
 export const DESKTOP_BRIDGE_VERSION = 1 as const;
@@ -28,7 +29,6 @@ export interface DesktopBridge {
   readonly bridgeVersion: typeof DESKTOP_BRIDGE_VERSION;
   readonly platform: DesktopPlatform;
   readonly appVersion: string;
-  readonly marketplaceMultiDeviceReady?: boolean;
   readonly account: DesktopAccountBridge;
   /** Missing when this build has no model engine. */
   readonly models?: LocalModelsBridge;
@@ -41,6 +41,7 @@ export interface DesktopBridge {
   openExternalAuth(authorizeUrl: string): Promise<void>;
   readonly vault: LocalVaultBridge;
   readonly agent: LocalAgentBridge;
+  readonly library: LocalLibraryBridge;
 }
 
 declare global {
@@ -85,14 +86,4 @@ export function isDesktopRuntime(): boolean {
     return true;
   }
   return process.env.NEXT_PUBLIC_DESKTOP_BUILD === "true";
-}
-
-/**
- * Desktop blocks automatic Information Marketplace recipient-key registration
- * until multi-device recipient-key sync and rewrap lands in Phase 2.
- * Without this guard, unlocking on a new computer rotates the active P-256
- * recipient key and breaks decryption on existing phones and browsers.
- */
-export function isDesktopMarketplaceMultiDeviceEnabled(): boolean {
-  return getDesktopBridge()?.marketplaceMultiDeviceReady === true;
 }

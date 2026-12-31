@@ -4,7 +4,7 @@
 /** Runs a model through One's real instructions, tools and engine. See test-model.mjs. */
 
 import type { LocalFile } from "../../lib/desktop/agent";
-import { fileId } from "../src/main/agent/records";
+import { fileId, pictureChange } from "../src/main/agent/records";
 import type { Schedule, StoredMessage, Task } from "../src/main/agent/records";
 import { runTurn } from "../src/main/agent/turn";
 import { TOOL_LIST } from "../src/main/agent/tools";
@@ -14,16 +14,17 @@ import { CASES } from "./model-cases";
 import type { Case, Outcome } from "./model-cases";
 
 type Engine = ReturnType<typeof createLocalEngine>;
-type Kind = "file" | "task" | "message" | "schedule";
+type Kind = "picture" | "file" | "task" | "message" | "schedule";
 
 export async function testModel(options: { dataDir: string; engineDir: string }, only?: string) {
   const engine = createLocalEngine(options);
   const failed: string[] = [];
   const seconds: number[] = [];
   const cases = Object.entries(CASES).filter(([name]) => !only || name.includes(only));
+  const [model] = await engine.listModels();
   try {
     const probes = only ? null : await probe(engine);
-    for (const [name, item] of cases) {
+    for (const [name, item] of cases.filter(([, { picture }]) => !picture || model?.vision)) {
       const started = performance.now();
       const outcome = await run(engine, item);
       seconds.push((performance.now() - started) / 1000);
@@ -32,10 +33,11 @@ export async function testModel(options: { dataDir: string; engineDir: string },
       const said = outcome.error ?? outcome.text.replaceAll("\n", " ").slice(0, 160);
       console.log(`${passed ? "✓" : "✗"} ${name} (${seconds.at(-1)!.toFixed(1)} s) [${outcome.tools}] ${said}`);
     }
-    const passed = cases.length - failed.length;
-    const semanticScorePct = Math.floor((100 * passed) / cases.length);
+    const of = seconds.length;
+    const passed = of - failed.length;
+    const semanticScorePct = Math.floor((100 * passed) / of);
     const median = seconds.sort((a, b) => a - b)[Math.floor(seconds.length / 2)];
-    return { ...probes, semanticScorePct, passed, of: cases.length, failed, medianSeconds: median };
+    return { ...probes, semanticScorePct, passed, of, failed, medianSeconds: median };
   } finally {
     await engine.stop();
   }
@@ -86,6 +88,10 @@ async function run(engine: Engine, item: Case): Promise<Outcome & { error?: stri
   (item.earlier ?? []).map(message).forEach((entry, index) => vault.put("message", `earlier:${index}`, entry));
   const question = message(item.say, 0);
   if (item.attached) question.attachments = [{ name: "file.txt", text: item.attached }];
+  if (item.picture) {
+    await vault.write([pictureChange("picture:1", "chat", item.picture)]);
+    question.attachments = [{ name: "note.png", text: "", pictureId: "picture:1" }];
+  }
   const reply = message("", 1);
   const tools: string[] = [];
   const watched = Object.assign(Object.create(engine) as Engine, {

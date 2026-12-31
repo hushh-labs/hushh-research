@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
+import { renameSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 
@@ -9,7 +10,7 @@ import { decryptData, encryptData } from "@/lib/vault/encrypt";
 export interface Entry {
   /** Unique in the whole vault. */
   id: string;
-  kind: "chat" | "message" | "file" | "task" | "schedule";
+  kind: "chat" | "message" | "picture" | "file" | "item" | "content" | "words" | "backup" | "task" | "schedule" | "feed";
   /** What it belongs to, such as the chat of a message. */
   parent?: string;
   value: unknown;
@@ -24,6 +25,10 @@ interface Row {
   tag: string;
   data: string;
 }
+
+/** The newest layout this app can read. SQLite keeps the number of a file in user_version. */
+const FORMAT = 1;
+const SQLITE_FULL = 13;
 
 /**
  * The vault on disk. SQLite sees ids, kinds and the order of things. Everything else is sealed with
@@ -69,15 +74,67 @@ export class VaultStore {
     this.db.close();
   }
 
+  /** Writes a whole copy, as sealed as this one. A file already there is replaced only by a good copy. */
+  copyTo(file: string) {
+    const part = `${file}.part`;
+    rmSync(part, { force: true });
+    try {
+      this.db.prepare("VACUUM INTO ?").run(part);
+      const copy = new DatabaseSync(part, { readOnly: true });
+      try {
+        check(copy);
+      } finally {
+        copy.close();
+      }
+      renameSync(part, file);
+    } catch (error) {
+      rmSync(part, { force: true });
+      throw error;
+    }
+  }
+
+  /** Takes over the rows of a backup and nothing else in that file. Only for a new, empty store. */
+  copyFrom(file: string) {
+    let from: DatabaseSync | undefined;
+    try {
+      from = new DatabaseSync(file, { readOnly: true });
+      check(from);
+      const { user_version: format } = from.prepare("PRAGMA user_version").get() as { user_version: number };
+      if (format > FORMAT) throw new Error("BACKUP_NEWER");
+      const { locks } = from.prepare("SELECT locks FROM vault").get() as { locks: string };
+      this.db.exec(`BEGIN; PRAGMA user_version = ${format}`);
+      this.writeLocks(locks);
+      const add = this.db.prepare(
+        "INSERT INTO entries (place, id, kind, parent, iv, tag, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      );
+      const rows = from.prepare("SELECT place, id, kind, parent, iv, tag, data FROM entries").iterate();
+      for (const { place, id, kind, parent, iv, tag, data } of rows)
+        add.run(place, id, kind, parent, iv, tag, data);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      const { message, errcode } = error as Error & { errcode?: number };
+      // A full disk is not the backup's fault.
+      if (message === "BACKUP_NEWER" || errcode === SQLITE_FULL) throw error;
+      throw new Error("BACKUP_INVALID");
+    } finally {
+      from?.close();
+    }
+  }
+
   open(key: string) {
     return new OpenVault(this.db, key);
   }
 }
 
+function check(db: DatabaseSync) {
+  const { quick_check: found } = db.prepare("PRAGMA quick_check(1)").get() as { quick_check: string };
+  if (found !== "ok") throw new Error("BACKUP_INVALID");
+}
+
 export class OpenVault {
   constructor(
     private readonly db: DatabaseSync,
-    private readonly key: string,
+    readonly key: string,
   ) {}
 
   async get<Value>(id: string): Promise<Value | null> {

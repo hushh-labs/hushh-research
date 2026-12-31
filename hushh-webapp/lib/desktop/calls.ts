@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { DesktopAccountBridge } from "./account";
+import type { LocalLibraryBridge } from "./library";
 import type { LocalModelsBridge, LocalModelsStatus } from "./models";
 import type { LocalAgentBridge, LocalChatMessage, LocalNotice } from "./agent";
 import type { DesktopKeyringStatus, DesktopLocalPrincipalState } from "./runtime";
@@ -20,6 +21,7 @@ export interface DesktopCalls {
   "keyring:status"(): DesktopKeyringStatus;
   "models:status": LocalModelsBridge["getStatus"];
   "models:download": LocalModelsBridge["download"];
+  "models:download-vision": LocalModelsBridge["downloadVision"];
   "models:cancel-download": LocalModelsBridge["cancelDownload"];
   "models:remove": LocalModelsBridge["remove"];
   "models:select": LocalModelsBridge["select"];
@@ -28,12 +30,17 @@ export interface DesktopCalls {
   "vault:unlock": LocalVaultBridge["unlock"];
   "vault:recover": LocalVaultBridge["recover"];
   "vault:lock": LocalVaultBridge["lock"];
+  "vault:back-up": LocalVaultBridge["backUp"];
+  "vault:last-backup": LocalVaultBridge["lastBackup"];
+  "vault:choose-backup": LocalVaultBridge["chooseBackup"];
+  "vault:restore": LocalVaultBridge["restore"];
   "agent:list-chats": LocalAgentBridge["listChats"];
   "agent:open-chat": LocalAgentBridge["openChat"];
   "agent:rename-chat": LocalAgentBridge["renameChat"];
   "agent:delete-chat": LocalAgentBridge["deleteChat"];
   "agent:search-chats": LocalAgentBridge["searchChats"];
   "agent:send": LocalAgentBridge["send"];
+  "agent:read-picture": LocalAgentBridge["readPicture"];
   "agent:regenerate": LocalAgentBridge["regenerate"];
   "agent:delete-exchange": LocalAgentBridge["deleteExchange"];
   "agent:rate-reply": LocalAgentBridge["rateReply"];
@@ -44,6 +51,19 @@ export interface DesktopCalls {
   "agent:list-plans": LocalAgentBridge["listPlans"];
   "agent:set-task-completed": LocalAgentBridge["setTaskCompleted"];
   "agent:remove-plan": LocalAgentBridge["removePlan"];
+  "agent:get-feed": LocalAgentBridge["getFeed"];
+  "agent:hide-feed-card": LocalAgentBridge["hideFeedCard"];
+  "library:list": LocalLibraryBridge["list"];
+  "library:add": LocalLibraryBridge["add"];
+  "library:create-folder": LocalLibraryBridge["createFolder"];
+  "library:read": LocalLibraryBridge["read"];
+  "library:read-words": LocalLibraryBridge["readWords"];
+  "library:rename": LocalLibraryBridge["rename"];
+  "library:move": LocalLibraryBridge["move"];
+  "library:trash": LocalLibraryBridge["trash"];
+  "library:restore": LocalLibraryBridge["restore"];
+  "library:remove": LocalLibraryBridge["remove"];
+  "library:search": LocalLibraryBridge["search"];
   "profile:state"(): DesktopLocalPrincipalState;
   "profile:start"(): DesktopLocalPrincipalState;
 }

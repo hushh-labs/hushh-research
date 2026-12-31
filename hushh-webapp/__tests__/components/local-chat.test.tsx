@@ -17,6 +17,7 @@ const message = (id: string, role: "user" | "assistant", text: string): LocalCha
 });
 const chat = { id: "chat:1", title: "Trip", updatedAt: at };
 let saved: LocalChatMessage[];
+let hear: (message: LocalChatMessage) => void;
 const agent = {
   listChats: vi.fn(async () => (saved.length ? [chat] : [])),
   openChat: vi.fn(async () => saved),
@@ -26,8 +27,10 @@ const agent = {
   rateReply: vi.fn(async () => {}),
   renameChat: vi.fn(async () => {}),
   searchChats: vi.fn(async () => []),
+  getFeed: vi.fn(async () => ({ status: "none", generatedAt: null, preparing: false, cards: [] })),
   onNotice: () => () => {},
-  onMessage: () => () => {},
+  stop: vi.fn(async () => {}),
+  onMessage: (listener: (message: LocalChatMessage) => void) => ((hear = listener), () => {}),
 };
 
 async function show() {
@@ -119,11 +122,42 @@ describe("the offline chat", () => {
       place.pathname = address;
       again();
       expect(screen.getByRole("heading", { name: label })).toBeTruthy();
-      expect(screen.getByText(/needs an account/)).toBeTruthy();
+      if (label !== "Feed") expect(screen.getByText(/needs an account/)).toBeTruthy();
     }
     place.pathname = "/";
     again();
     expect(field().value).toBe("Half a thought");
     window.history.replaceState(null, "", "/");
+  });
+
+  it("keeps what is typed during an answer, and sends it afterwards", async () => {
+    await show();
+    const answer = { ...message("a3", "assistant", "Working"), status: "running" as const };
+    agent.send.mockResolvedValueOnce([message("q3", "user", "Third"), answer]);
+    const type = (text: string) => {
+      const box = screen.getByRole("textbox", { name: "Message One" });
+      fireEvent.change(box, { target: { value: text } });
+      fireEvent.submit(box.closest("form")!);
+    };
+    type("Third");
+    await screen.findByText("Working");
+    type("Fourth");
+    type("Fifth");
+    const queue = await screen.findByRole("region", { name: "Queued messages" });
+    expect(within(queue).getByText("2 queued")).toBeTruthy();
+    fireEvent.click(within(queue).getByRole("button", { name: "Remove queued message 2" }));
+    expect(agent.send).toHaveBeenCalledTimes(1);
+    act(() => hear({ ...answer, status: "done", text: "Finished" }));
+    await waitFor(() => expect(agent.send).toHaveBeenCalledTimes(2));
+    expect(agent.send).toHaveBeenLastCalledWith("Fourth", "chat:1", []);
+    expect(agent.stop).not.toHaveBeenCalled();
+  });
+
+  it("sends a suggested next step, only from the newest reply", async () => {
+    const followUps = ["Shorter", "Longer"].map((label) => ({ label, prompt: label, kind: "reply" as const }));
+    saved = saved.map((old) => (old.role === "assistant" ? { ...old, followUps } : old));
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: "Shorter" }));
+    await waitFor(() => expect(agent.send).toHaveBeenCalledWith("Shorter", "chat:1", []));
   });
 });

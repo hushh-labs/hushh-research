@@ -59,6 +59,17 @@ export const scheduleChange = (schedule: Schedule): Change => ({
   value: schedule,
 });
 
+/** Kept apart from its message, because a chat is read whole each time. */
+export const pictureChange = (id: string, chatId: string, data: string): Change => ({
+  id,
+  kind: "picture",
+  parent: chatId,
+  value: data,
+});
+
+export const picturesOf = ({ attachments = [] }: LocalChatMessage) =>
+  attachments.flatMap(({ pictureId }) => pictureId ?? []);
+
 export function messageChange(message: StoredMessage): Change {
   return { id: message.id, kind: "message", parent: message.chatId, value: message };
 }

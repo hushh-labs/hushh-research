@@ -3,13 +3,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 import { Menu } from "@/components/icons";
+import { LocalBackupDialog } from "@/components/local-one/local-backup-dialog";
 import { LocalConversation } from "@/components/local-one/local-conversation";
 import type { LocalConversationHandle } from "@/components/local-one/local-conversation";
-import { LocalFilesSheet } from "@/components/local-one/local-files-sheet";
 import { LocalPage } from "@/components/local-one/local-page";
+import type { PersonalDrafts } from "@/components/local-one/local-personal-files";
 import { LocalPlansSheet } from "@/components/local-one/local-plans-sheet";
 import { LocalSidebar } from "@/components/local-one/local-sidebar";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -29,7 +31,8 @@ export function LocalChat({
 }) {
   const [chats, setChats] = useState<LocalChatSummary[]>();
   const [chatId, setChatId] = useState<string>();
-  const [filesOpen, setFilesOpen] = useState(false);
+  const [drafts, setDrafts] = useState<PersonalDrafts>({});
+  const [backupOpen, setBackupOpen] = useState(false);
   const [plansOpen, setPlansOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const page = localPageOf(usePathname()) ?? "chat";
@@ -79,8 +82,9 @@ export function LocalChat({
           if (chatId === id) conversation.current?.newChat();
         }}
         onTasks={go(() => setPlansOpen(true))}
-        onFiles={go(() => setFilesOpen(true))}
+        onFiles={go(() => openLocalPage("files"))}
         onChangeModel={onChangeModel}
+        onBackUp={go(() => setBackupOpen(true))}
         onLock={onLock}
       />
     );
@@ -88,14 +92,7 @@ export function LocalChat({
 
   return (
     <div className="flex h-dvh min-h-0 bg-background text-foreground">
-      <div className="hidden w-64 shrink-0 border-r border-border/60 md:block">{sidebar()}</div>
-      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-        <SheetContent side="left" className="w-72 p-0 pt-12 md:hidden">
-          <SheetTitle className="sr-only">Menu</SheetTitle>
-          <SheetDescription className="sr-only">Pages, chats and files</SheetDescription>
-          {sidebar(() => setMenuOpen(false))}
-        </SheetContent>
-      </Sheet>
+      <SidePanels sidebar={sidebar} open={menuOpen} onOpenChange={setMenuOpen} />
 
       <main data-one-chat-surface className="flex min-w-0 flex-1 flex-col">
         <div className="p-2 md:hidden">
@@ -110,10 +107,49 @@ export function LocalChat({
           onChat={setChatId}
           onChanged={refresh}
         />
-        {page === "chat" ? null : <LocalPage name={page} />}
+        {page === "chat" ? null : (
+          <LocalPage
+            name={page}
+            agent={agent}
+            onAsk={(prompt) => {
+              openLocalPage("chat");
+              conversation.current?.ask(prompt);
+            }}
+            onAttach={(file) => {
+              openLocalPage("chat");
+              conversation.current?.attach(file);
+            }}
+            drafts={drafts}
+            onDrafts={setDrafts}
+          />
+        )}
       </main>
+      <LocalBackupDialog open={backupOpen} onOpenChange={setBackupOpen} />
       <LocalPlansSheet agent={agent} open={plansOpen} onOpenChange={setPlansOpen} />
-      <LocalFilesSheet agent={agent} open={filesOpen} onOpenChange={setFilesOpen} />
     </div>
+  );
+}
+
+/** The sidebar beside the page, and as a menu in a narrow window. */
+function SidePanels({
+  sidebar,
+  open,
+  onOpenChange,
+}: {
+  sidebar: (close?: () => void) => ReactNode;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <>
+      <div className="hidden w-64 shrink-0 border-r border-border/60 md:block">{sidebar()}</div>
+      <Sheet open={open} onOpenChange={onOpenChange}>
+        <SheetContent side="left" className="w-72 p-0 pt-12 md:hidden">
+          <SheetTitle className="sr-only">Menu</SheetTitle>
+          <SheetDescription className="sr-only">Pages, chats and files</SheetDescription>
+          {sidebar(() => onOpenChange(false))}
+        </SheetContent>
+      </Sheet>
+    </>
   );
 }

@@ -32,7 +32,6 @@ import {
 import {
   DESKTOP_BRIDGE_VERSION,
   getDesktopBridge,
-  isDesktopMarketplaceMultiDeviceEnabled,
   isDesktopRuntime,
 } from "@/lib/desktop/runtime";
 
@@ -355,7 +354,6 @@ describe("OS Keyring fail-closed policy and llama-server hardening", () => {
       };
       expect(isDesktopRuntime()).toBe(true);
       expect(getDesktopBridge()?.platform).toBe("linux");
-      expect(isDesktopMarketplaceMultiDeviceEnabled()).toBe(false);
     } finally {
       if (original === undefined) delete target.__HUSHH_DESKTOP__;
       else target.__HUSHH_DESKTOP__ = original;

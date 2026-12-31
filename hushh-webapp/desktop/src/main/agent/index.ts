@@ -11,19 +11,22 @@ import type { DesktopCalls } from "../../../../lib/desktop/calls";
 import type { Desktop } from "../desktop";
 import { modelFolders } from "../models";
 import type { LocalModels } from "../models/local-models";
+import { addBackup } from "./backup";
 import type { AgentCall, FromAgent } from "./process";
 
-const CALLS: Exclude<AgentCall, "engine:stop">[] = [
+const CALLS: Exclude<AgentCall, "engine:stop" | "vault:back-up" | "vault:restore">[] = [
   "vault:status",
   "vault:create",
   "vault:unlock",
   "vault:recover",
+  "vault:last-backup",
   "agent:list-chats",
   "agent:open-chat",
   "agent:rename-chat",
   "agent:delete-chat",
   "agent:search-chats",
   "agent:send",
+  "agent:read-picture",
   "agent:regenerate",
   "agent:delete-exchange",
   "agent:rate-reply",
@@ -34,10 +37,23 @@ const CALLS: Exclude<AgentCall, "engine:stop">[] = [
   "agent:list-plans",
   "agent:set-task-completed",
   "agent:remove-plan",
+  "agent:get-feed",
+  "agent:hide-feed-card",
+  "library:list",
+  "library:add",
+  "library:create-folder",
+  "library:read",
+  "library:read-words",
+  "library:rename",
+  "library:move",
+  "library:trash",
+  "library:restore",
+  "library:remove",
+  "library:search",
 ];
 const LOCK_LIMIT = 3_000;
 /** Without details: the system keeps notifications outside the vault. */
-const NOTICES: Record<LocalNotice, string> = {
+const NOTICES: Partial<Record<LocalNotice, string>> = {
   task_due: "A task is due.",
   schedule_done: "Something you scheduled is ready.",
   schedule_failed: "Something you scheduled didn't work.",
@@ -45,6 +61,7 @@ const NOTICES: Record<LocalNotice, string> = {
 
 /** Starts the agent's process when it is needed, and ends it to lock the vault. */
 export function addAgent(desktop: Desktop, models: LocalModels) {
+  const folder = path.join(app.getPath("userData"), "vault");
   let running: UtilityProcess | null = null;
   let locking: Promise<void> | null = null;
   let lastId = 0;
@@ -52,7 +69,6 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
   const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
 
   function start() {
-    const folder = path.join(app.getPath("userData"), "vault");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const { dataDir, engineDir } = modelFolders();
     const agent = utilityProcess.fork(
@@ -84,7 +100,9 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
   }
 
   function notify(notice: LocalNotice) {
-    const shown = new Notification({ title: "One", body: NOTICES[notice] });
+    const body = NOTICES[notice];
+    if (!body) return;
+    const shown = new Notification({ title: "One", body });
     shown.on("click", () => {
       desktop.window?.show();
       desktop.window?.focus();
@@ -123,6 +141,8 @@ export function addAgent(desktop: Desktop, models: LocalModels) {
   for (const name of CALLS)
     desktop.answer(name, ((...args: unknown[]) => ask(name, args)) as never);
   desktop.answer("vault:lock", lock as DesktopCalls["vault:lock"]);
+
+  addBackup(desktop, folder, ask);
 
   models.releaseEngine = async () => {
     if (running) await send(running, "engine:stop", []);

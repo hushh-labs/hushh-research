@@ -28,7 +28,11 @@ export interface LocalModel {
   receivedBytes: number;
   /** Why the last download ended. The page picks the words. */
   error?: LocalModelError;
+  /** The extra download that lets it see pictures, or null for a model that never can. */
+  vision: LocalModelVision | null;
 }
+
+export type LocalModelVision = Pick<LocalModel, "bytes" | "state" | "receivedBytes" | "error">;
 
 export interface LocalGraphics {
   name: string;
@@ -64,6 +68,8 @@ export interface LocalModelsBridge {
   onStatus(listener: (status: LocalModelsStatus) => void): () => void;
   /** Resolves once the download has started. The first model to arrive is selected. */
   download(id: string): Promise<void>;
+  /** Fetches what a model that is already here needs to see pictures. */
+  downloadVision(id: string): Promise<void>;
   cancelDownload(): Promise<void>;
   remove(id: string): Promise<void>;
   select(id: string): Promise<void>;

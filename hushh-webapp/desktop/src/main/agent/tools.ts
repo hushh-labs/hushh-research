@@ -7,9 +7,11 @@ import { LOCAL_FILE_NAMES, LOCAL_REPEATS } from "../../../../lib/desktop/agent";
 import type { LocalCard, LocalFileName, LocalRepeat } from "../../../../lib/desktop/agent";
 import type { Change, OpenVault } from "../vault/store";
 import { card } from "./cards";
+import { readLibrary, readWords, searchLibrary } from "./library";
 import { localTime } from "./planner";
 import { fileChange, fileId, readFile, scheduleChange, taskChange } from "./records";
 import type { Offer, Schedule, StoredMessage, Task } from "./records";
+import { excerpt, oneLine } from "./text";
 
 export interface ToolOutcome {
   /** What the model reads. */
@@ -32,6 +34,8 @@ export const FILE_MAX = 32_000;
 const SECTIONS = ["Facts", "Preferences", "Commitments"] as const;
 const SHOWN_TASKS = 20;
 const SCHEDULES_MAX = 20;
+/** What the model reads of a file at a time. */
+const PART_CHARS = 12_000;
 
 const refuse = (code: string, message: string): ToolOutcome => ({
   result: { status: "refused", code, message },
@@ -188,6 +192,65 @@ export const TOOLS: Record<string, Tool> = {
           text: excerpt(text, words.find((word) => text.toLowerCase().includes(word))!),
         }));
       return { result: { status: "ok", results } };
+    },
+  },
+
+  search_files: {
+    description:
+      "Find the person's own files, such as documents and notes they saved in Files. Looks at names and at the words inside.",
+    activity: "Searching your files",
+    parameters: {
+      query: { type: "string", description: "A few words to find. Leave out to see the newest files." },
+    },
+    required: [],
+    async run({ query = "" }, vault) {
+      const files = (await readLibrary(vault)).filter(({ item }) => item.kind === "file");
+      const found = query.trim()
+        ? await searchLibrary(vault, query)
+        : files.sort((a, b) => b.item.updatedAt - a.item.updatedAt).map((file) => ({ ...file, excerpt: "" }));
+      const results = found.slice(0, 8).map(({ item, folder, excerpt: words }) => ({
+        name: item.name,
+        folder: folder || null,
+        ...(words && { text: words }),
+        ...(!item.readable && { note: "One can't read inside this file." }),
+      }));
+      return { result: { status: "ok", files_in_total: files.length, results } };
+    },
+  },
+
+  read_file: {
+    description: "Read one of the person's own files. Use the exact name from search_files.",
+    activity: "Reading a file",
+    parameters: {
+      name: { type: "string", description: "The file's name." },
+      part: { type: "string", description: "2 for the second part of a long file, and so on." },
+    },
+    required: ["name"],
+    async run({ name, part = "1" }, vault) {
+      const wanted = oneLine(name, 200).toLowerCase();
+      const files = (await readLibrary(vault)).filter(({ item }) => item.kind === "file");
+      const whole = ({ item, folder }: (typeof files)[number]) =>
+        `${folder ? `${folder}/` : ""}${item.name}`.toLowerCase();
+      const exact = files.filter((file) => whole(file) === wanted);
+      const found = exact.length ? exact : files.filter(({ item }) => item.name.toLowerCase() === wanted);
+      if (!found.length) return { result: { status: "not_found", message: "Use search_files to find the exact name." } };
+      if (found.length > 1)
+        return { result: { status: "which_one", matches: found.slice(0, 10).map(({ item, folder }) => `${folder}/${item.name}`) } };
+      const [{ item }] = found;
+      if (!item.readable)
+        return { result: { status: "unreadable", message: "There are no words to read in this file." } };
+      const text = await readWords(vault, item.id);
+      const parts = Math.ceil(text.length / PART_CHARS);
+      const at = Math.min(Math.max(Math.trunc(Number(part)) || 1, 1), parts);
+      return {
+        result: {
+          status: "ok",
+          name: item.name,
+          part: at,
+          parts,
+          content: text.slice((at - 1) * PART_CHARS, at * PART_CHARS),
+        },
+      };
     },
   },
 
@@ -434,14 +497,6 @@ function addUnder(text: string, section: string, detail: string) {
 
 const isFileName = (name: string): name is LocalFileName =>
   (LOCAL_FILE_NAMES as readonly string[]).includes(name);
-
-export const oneLine = (text: string, limit: number) => text.replace(/\s+/g, " ").trim().slice(0, limit);
-
-export function excerpt(text: string, wanted: string) {
-  const line = oneLine(text, text.length);
-  const start = Math.max(0, line.toLowerCase().indexOf(wanted) - 80);
-  return line.slice(start, start + 220);
-}
 
 /** A small model sometimes leaves the day in the title, and then nothing would remind. */
 const NAMED_DAY = /\b(today|tonight|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
