@@ -189,3 +189,49 @@ def test_malformed_keys_and_frames_are_refused():
         )
     with pytest.raises(env.PuppyEnvelopeError):
         reader.seal({"requestId": "r1"}, direction=env.DIR_POD_TO_DEVICE, seq=1)
+
+
+def test_cross_language_golden_vectors_match_byte_for_byte():
+    from pathlib import Path
+
+    fixture_path = Path(__file__).parent / "fixtures" / "puppy_envelope_v1_vectors.json"
+    vectors = json.loads(fixture_path.read_text(encoding="utf-8"))
+    assert vectors["envelopeVersion"] == env.ENVELOPE_VERSION
+    keys = vectors["vectorInputs"]
+    pod_priv = X25519PrivateKey.from_private_bytes(bytes(keys["podSeedOctets"]))
+    dev_priv = X25519PrivateKey.from_private_bytes(bytes(keys["deviceSeedOctets"]))
+    expected_key = bytes(keys["expectedFrameOctets"])
+
+    assert env.derive_frame_key(pod_priv, keys["devicePublicRawB64"]) == expected_key
+    assert env.derive_frame_key_device_side(dev_priv, keys["podPublicRawB64"]) == expected_key
+
+    ctx = vectors["context"]
+    envelope = env.PuppyEnvelope(
+        expected_key,
+        hushh_id=ctx["hushhId"],
+        device_id=ctx["deviceId"],
+        session_id=ctx["sessionId"],
+        epoch=ctx["epoch"],
+    )
+    for frame in vectors["frames"]:
+        aad_bytes = env.canonical_aad_bytes(
+            envelope.aad(
+                direction=frame["direction"],
+                seq=frame["seq"],
+                inner_type=frame["inner"]["type"],
+            )
+        )
+        assert aad_bytes == frame["aadUtf8"].encode("utf-8")
+        assert env.frame_nonce(frame["direction"], frame["seq"]).hex() == frame["nonceHex"]
+        assert (
+            envelope.seal(frame["inner"], direction=frame["direction"], seq=frame["seq"])
+            == frame["sealed"]
+        )
+        assert (
+            envelope.open(
+                frame["sealed"],
+                expected_direction=frame["direction"],
+                expected_seq=frame["seq"],
+            )
+            == frame["inner"]
+        )

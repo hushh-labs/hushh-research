@@ -288,6 +288,58 @@ async def test_role_follows_the_platform_and_puppy_is_a_device_scope(hub_key):
     assert caught.value.code == "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM"
 
 
+async def test_windows_and_linux_device_bindings_gate_on_pod_capability_and_preserve_withdrawal(
+    hub_key,
+):
+    from hushh_mcp.services.pod_binding_contract import POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS
+
+    _, public = _p256_public_b64()
+    devices = _Devices(
+        {
+            "tdv_win": {"platform": "windows", "device_public_key": public},
+            "tdv_lin": {"platform": "linux", "device_public_key": public},
+            "tdv_bad": {"platform": "solaris", "device_public_key": public},
+        }
+    )
+
+    # Legacy pod without desktop_device_platforms_v1 refuses windows and linux at the Hub.
+    legacy = _service(devices=devices)
+    for device_id in ("tdv_win", "tdv_lin", "tdv_bad"):
+        with pytest.raises(pbs.PodBindingError) as caught:
+            await legacy.issue(user_id=USER, device_id=device_id)
+        assert caught.value.code == "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM"
+    with pytest.raises(pbs.PodBindingError) as caught:
+        await legacy.set_puppy_access(user_id=USER, device_id="tdv_win", enabled=True)
+    assert caught.value.code == "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM" and caught.value.status == 409
+
+    # Spoofed/non-boolean capability shapes stay fail-closed.
+    spoofed_row = _row()
+    spoofed_row["backend_metadata"]["podCapabilities"] = {
+        POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS: "true"
+    }
+    spoofed = _service(row=spoofed_row, devices=devices)
+    with pytest.raises(pbs.PodBindingError) as caught:
+        await spoofed.issue(user_id=USER, device_id="tdv_win")
+    assert caught.value.code == "TRUSTED_DEVICE_UNSUPPORTED_PLATFORM"
+
+    # Upgraded pod attesting desktop_device_platforms_v1 unlocks windows and linux device bindings.
+    upgraded_row = _row()
+    upgraded_row["backend_metadata"]["podCapabilities"] = [POD_CAPABILITY_DESKTOP_DEVICE_PLATFORMS]
+    upgraded = _service(row=upgraded_row, devices=devices)
+    win_issued = await upgraded.issue(user_id=USER, device_id="tdv_win")
+    lin_issued = await upgraded.issue(user_id=USER, device_id="tdv_lin")
+    assert win_issued["role"] == "device" and win_issued["binding"]["platform"] == "windows"
+    assert lin_issued["role"] == "device" and lin_issued["binding"]["platform"] == "linux"
+    await upgraded.set_puppy_access(user_id=USER, device_id="tdv_win", enabled=True)
+    win_puppy = await upgraded.issue(user_id=USER, device_id="tdv_win", puppy_inference=True)
+    assert win_puppy["scopes"] == ["puppy.inference"]
+
+    # Withdrawal remains available even if capability metadata is later cleared.
+    upgraded_row["backend_metadata"].pop("podCapabilities", None)
+    await upgraded.set_puppy_access(user_id=USER, device_id="tdv_win", enabled=False)
+    assert await upgraded.latest(user_id=USER, device_id="tdv_win") is None
+
+
 async def test_puppy_scope_is_refused_for_non_byoc_pod(hub_key):
     _, public = _p256_public_b64()
     service = _service(
