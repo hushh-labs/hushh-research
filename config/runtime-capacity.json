@@ -40,6 +40,7 @@
         },
         "consent-protocol": {
           "container": "consent-protocol",
+          "maintenance_notice_account": "maintenance-notice-uat@hushh-pda-uat.iam.gserviceaccount.com",
           "workers_per_instance": 2,
           "count_retained_revisions": true,
           "candidate": {"max_instances": 5, "workers_per_instance": 2, "asyncpg_pool_max": 4, "sqlalchemy_pool_size": 3, "sqlalchemy_max_overflow": 0}

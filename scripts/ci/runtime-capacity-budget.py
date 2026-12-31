@@ -401,6 +401,65 @@ def inherited_candidate_connections(
     }
 
 
+def notice_max_instances(
+    revision: dict[str, Any], settings: dict[str, Any], database_connection_name: str
+) -> int:
+    targets = {
+        "hushh-pda-uat:us-central1:hushh-uat-pg": ("uat", "hushh-pda-uat"),
+        "hushh-pda:us-central1:hushh-vault-db": ("production", "hushh-pda"),
+    }
+    metadata = revision["metadata"]
+    name = metadata["name"]
+    identity = re.fullmatch(r"consent-protocol-notice-([0-9]{1,56})", name)
+    target = targets.get(database_connection_name)
+    if not identity or not target:
+        raise BudgetError(f"{name}: invalid maintenance notice identity")
+    environment, project = target
+    account = settings.get("maintenance_notice_account")
+    if not isinstance(account, str) or not re.fullmatch(
+        rf"maintenance-notice(?:-[a-z0-9-]+)?@{project}\.iam\.gserviceaccount\.com", account
+    ):
+        raise BudgetError(f"{name}: maintenance notice account is not pinned")
+    try:
+        labels = metadata["labels"]
+        annotations = metadata["annotations"]
+        spec = revision["spec"]
+        (container,) = spec["containers"]
+        (port,) = container["ports"]
+        image = container["image"]
+        maximum = positive_int(annotations["autoscaling.knative.dev/maxScale"], name)
+        minimum = positive_int(
+            annotations.get("autoscaling.knative.dev/minScale", 0), name, zero_ok=True
+        )
+        if (
+            labels.get("maintenance-notice") == identity[1]
+            and labels.get("serving.knative.dev/service", "consent-protocol") == "consent-protocol"
+            and spec["serviceAccountName"] == account
+            and re.fullmatch(rf"gcr\.io/{project}/maintenance-responder@sha256:[0-9a-f]{{64}}", image)
+            and revision.get("status", {}).get("imageDigest", image) == image
+            and container["env"] == [{"name": "MAINTENANCE_TARGET", "value": environment}]
+            and pool_capacity(container, name, required=False) == 0
+            and all(
+                container.get(k, []) == []
+                for k in ("command", "args", "volumeMounts", "envFrom")
+            )
+            and spec.get("volumes", []) == []
+            and port["containerPort"] == 8080
+            and container["resources"]["limits"] == {"cpu": "1", "memory": "512Mi"}
+            and spec["containerConcurrency"] == 32
+            and spec["timeoutSeconds"] == 30
+            and not any(f"run.googleapis.com/{key}" in annotations for key in (
+                "cloudsql-instances", "vpc-access-connector", "vpc-access-egress",
+                "network-interfaces", "secrets",
+            ))
+            and minimum <= maximum <= 10
+        ):
+            return maximum
+    except (AttributeError, KeyError, TypeError, ValueError):
+        pass
+    raise BudgetError(f"{name}: unverified maintenance notice")
+
+
 def service_budget(
     service: str,
     settings: dict[str, Any],
@@ -413,7 +472,7 @@ def service_budget(
         raise BudgetError(f"{service}: service traffic unavailable")
     referenced: set[str] = set()
     for target in traffic:
-        revision = target.get("revisionName")
+        revision = target.get("revisionName") if isinstance(target, dict) else None
         if not isinstance(revision, str):
             raise BudgetError(f"{service}: traffic target has no revision name")
         percent = target.get("percent", 0)
@@ -428,13 +487,56 @@ def service_budget(
     if latest:
         referenced.add(latest)  # in-flight or just-created candidate
     by_name = {(rev.get("metadata") or {}).get("name"): rev for rev in revisions}
+    if len(by_name) != len(revisions) or not all(
+        isinstance(key, str) and key for key in by_name
+    ):
+        raise BudgetError(f"{service}: missing or duplicate revision identity")
     missing = referenced - by_name.keys()
     if missing:
         raise BudgetError(
             f"{service}: referenced revisions missing from inventory: {sorted(missing)}"
         )
-    # Keep the newest unreferenced revision as the rollback allowance. A tagged
-    # rollback is already in referenced and is not counted twice.
+    recovery = (
+        production_recovery_profile()
+        if service == "consent-protocol"
+        and database_connection_name == "hushh-pda:us-central1:hushh-vault-db"
+        else None
+    )
+    inert: dict[str, int] = {}
+    for name, revision in by_name.items():
+        if service != "consent-protocol":
+            continue
+        metadata = revision["metadata"]
+        # A restored application can retain the label. Its SQL pools still count.
+        if name.startswith("consent-protocol-notice-") or (
+            "maintenance-notice" in (metadata.get("labels") or {})
+            and not (metadata.get("annotations") or {}).get("run.googleapis.com/cloudsql-instances")
+        ):
+            inert[name] = notice_max_instances(revision, settings, database_connection_name)
+        elif recovery is not None and recovery.has_inert_identity(revision):
+            if not recovery.verified_inert(service_doc, revision):
+                raise BudgetError(f"{name}: inert recovery revision is unverified or routable")
+            inert[name] = 1
+    if inert:
+        for lane in ("spec", "status"):
+            routes = service_doc.get(lane, {}).get("traffic", [])
+            if not isinstance(routes, list):
+                raise BudgetError(f"{service}: cannot verify maintenance routes")
+            for route in routes:
+                if not isinstance(route, dict):
+                    raise BudgetError(f"{service}: invalid maintenance route")
+                percent = positive_int(route.get("percent", 0), service, zero_ok=True)
+                if not percent and not route.get("tag"):
+                    continue
+                target = route.get("revisionName")
+                if route.get("latestRevision"):
+                    if target in inert or status.get("latestCreatedRevisionName") in inert:
+                        raise BudgetError(f"{service}: latest route may reach maintenance")
+                    target = latest
+                if not isinstance(target, str) or target in inert:
+                    raise BudgetError(f"{service}: maintenance route is unsafe")
+    # A database-free revision cannot fill the rollback slot for an application.
+    referenced.update(inert)
     unreferenced = [
         rev
         for rev in revisions
@@ -450,20 +552,12 @@ def service_budget(
         # Deferred UAT retirement allows several old generations to drain at
         # once. Until they are deleted, reserve each one's full connection cap.
         referenced.update(by_name)
-    recovery = (
-        production_recovery_profile()
-        if service == "consent-protocol"
-        and database_connection_name == "hushh-pda:us-central1:hushh-vault-db"
-        else None
-    )
     rows = []
     for name in sorted(referenced):
         revision = by_name[name]
-        if recovery is not None and recovery.has_inert_identity(revision):
-            if not recovery.verified_inert(service_doc, revision):
-                raise BudgetError(f"{name}: inert recovery revision is unverified or routable")
+        if name in inert:
             rows.append({
-                "name": name, "max_instances": 1, "workers_per_instance": 0,
+                "name": name, "max_instances": inert[name], "workers_per_instance": 0,
                 "connections_per_worker": 0, "connections": 0,
             })
         else:
