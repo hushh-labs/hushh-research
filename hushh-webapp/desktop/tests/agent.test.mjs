@@ -206,6 +206,25 @@ test("Stop keeps what was written, and the next question works", async () => {
   assert.deepEqual(roles, ["system", "user", "assistant", "user"]);
 });
 
+test("a chat opened just as its answer ends keeps the answer", async () => {
+  const { agent, vault } = await start(scripted([say("All of it.")]));
+  const [, { chatId }] = await agent.send("Hi");
+  const { list } = vault.opened;
+  let early = true;
+  vault.opened.list = async (...asked) => {
+    const found = await list.call(vault.opened, ...asked);
+    if (early && asked[0] === "message") {
+      early = false;
+      await agent.active?.finished;
+    }
+    return found;
+  };
+  for (const time of ["first", "second"]) {
+    const reply = (await agent.openChat(chatId)).at(-1);
+    assert.deepEqual([reply.status, reply.text], ["done", "All of it."], time);
+  }
+});
+
 test("a reply cut off by a crash is marked, and its tools don't run again", async () => {
   const engine = scripted([call("create_task", { title: "Once" })], () => {
     throw new Error("still thinking");

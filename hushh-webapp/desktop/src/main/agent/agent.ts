@@ -363,11 +363,18 @@ export class LocalAgent {
 
   /** The chat as saved. A reply that was running when the app died is marked, never run again. */
   private async messages(chatId: string) {
-    const messages = await this.opened.list<StoredMessage>("message", chatId);
+    const read = () => this.opened.list<StoredMessage>("message", chatId);
+    const isBroken = ({ id, status }: StoredMessage) => status === "running" && id !== this.active?.reply.id;
+    let messages = await read();
+    if (messages.some(isBroken))
+      await this.inOrder(async () => {
+        // An answer that ended meanwhile is saved by now, and must not be written over.
+        messages = await read();
+        const broken = messages.filter(isBroken);
+        for (const reply of broken) Object.assign(reply, { status: "interrupted", activity: undefined });
+        if (broken.length) await this.opened.write(broken.map(messageChange));
+      });
     const running = this.active?.reply;
-    const broken = messages.filter(({ id, status }) => status === "running" && id !== running?.id);
-    for (const reply of broken) Object.assign(reply, { status: "interrupted", activity: undefined });
-    if (broken.length) await this.change(broken.map(messageChange));
     return messages.map((saved) => (saved.id === running?.id ? running : saved));
   }
 
