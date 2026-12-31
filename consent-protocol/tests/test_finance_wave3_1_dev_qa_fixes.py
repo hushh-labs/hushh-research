@@ -1278,6 +1278,8 @@ async def test_a_mixed_question_with_a_planted_hyphenated_account_number_makes_z
         "1234.5678",
         "2026/12/30",
         "2026.12.30",
+        "as of 2026-12-30 1234/5678",
+        "as of 2026-12-30 1234.5678",
     ],
 )
 async def test_a_mixed_question_with_an_impossible_date_or_slash_dot_number_makes_zero_outbound_calls(
@@ -1285,7 +1287,7 @@ async def test_a_mixed_question_with_an_impossible_date_or_slash_dot_number_make
 ) -> None:
     """The same real dispatch boundary for the forms that are not real dates:
     hyphenated dates the calendar does not have, and 8 digits grouped by a
-    slash or dot. The clean mixed test below is the control: its request
+    slash or dot, also when a real date comes right before them. The clean mixed test below is the control: its request
     carries the real date 2026-12-30 and does reach the dispatch."""
     from google.adk.tools.agent_tool import AgentTool
 

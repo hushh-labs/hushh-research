@@ -96,23 +96,37 @@ _LONG_ACCOUNT_DIGITS_RE = re.compile(
 )
 
 
-def _redact_account_digits(match: re.Match[str]) -> str:
-    """Redact an account-like run, keeping only a real hyphenated YYYY-MM-DD date.
+def _is_calendar_date(text: str) -> bool:
+    """A hyphenated YYYY-MM-DD the calendar has, so not 2026-02-29 or 2026-04-31."""
+    # fromisoformat alone would also accept a bare YYYYMMDD.
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return False
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
 
-    The calendar decides, so 2026-02-29 and 2026-04-31 are redacted. The hyphens
-    are checked first because date.fromisoformat also accepts a bare YYYYMMDD.
-    A match can run on past the date ("2026-12-30 14" in a timestamp), so what
-    follows a real date is checked on its own.
+
+def _redact_account_digits(text: str) -> str:
+    """Redact account-like runs, keeping real dates.
+
+    A match can run on past a date and take the first digits of what follows
+    ("2026-12-30 1234" out of "2026-12-30 1234/5678"). So after a kept date the
+    search resumes in the full text right behind it, not in the match's remainder.
     """
-    text = match.group(0)
-    head, rest = text[:10], text[10:]
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", head) and not rest[:1].isdigit():
-        try:
-            date.fromisoformat(head)
-        except ValueError:
-            return "[REDACTED_ACCOUNT]"
-        return head + _LONG_ACCOUNT_DIGITS_RE.sub(_redact_account_digits, rest)
-    return "[REDACTED_ACCOUNT]"
+    kept: list[str] = []
+    position = 0
+    while match := _LONG_ACCOUNT_DIGITS_RE.search(text, position):
+        start, end = match.span()
+        date_end = start + 10
+        if _is_calendar_date(text[start:date_end]) and not text[date_end : date_end + 1].isdigit():
+            end = date_end
+            kept.append(text[position:end])
+        else:
+            kept += (text[position:start], "[REDACTED_ACCOUNT]")
+        position = end
+    return "".join(kept) + text[position:]
 
 
 _LABELED_SECRET_RE = re.compile(
@@ -183,7 +197,7 @@ def scrub_sensitive_text(text: str) -> str:
     cleaned = _API_KEY_RE.sub("[REDACTED_KEY]", cleaned)
     cleaned = _LABELED_SECRET_RE.sub(lambda m: f"{m.group(1)}=[REDACTED]", cleaned)
     cleaned = _PAN_RE.sub("[REDACTED_CARD_OR_ACCOUNT]", cleaned)
-    cleaned = _LONG_ACCOUNT_DIGITS_RE.sub(_redact_account_digits, cleaned)
+    cleaned = _redact_account_digits(cleaned)
     return cleaned
 
 
