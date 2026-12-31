@@ -91,12 +91,13 @@ export function LocalConversation({
   }, [active, stopVoice]);
 
   const show = useCallback((id: string | undefined, next: LocalChatMessage[]) => {
+    stopVoice();
     shown.current = id;
     setChatId(id);
     setMessages(next);
     setReplyTo(null);
     setAway(false);
-  }, []);
+  }, [stopVoice]);
 
   const open = useCallback(
     async (id: string, messageId?: string | null) => {
