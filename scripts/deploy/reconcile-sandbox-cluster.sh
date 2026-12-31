@@ -97,7 +97,15 @@ CLUSTER_NAME="${HUSSH_GKE_CLUSTER:-${DEFAULT_CLUSTER}}"
 EDGE_SA="${HUSSH_SANDBOX_EDGE_SA:-${DEFAULT_EDGE_SA}}"
 POD_REPO="${HUSSH_POD_REPO:-us-central1-docker.pkg.dev/${PROJECT_ID}/one-pod-release/consent-protocol-pod}"
 WARM_REPLICAS="${HUSSH_SANDBOX_WARM_REPLICAS:-${DEFAULT_WARM_REPLICAS}}"
-SENTINEL_REPLICAS="${HUSSH_SENTINEL_REPLICAS:-2}"
+SENTINEL_MIN_REPLICAS="${HUSSH_SENTINEL_REPLICAS:-3}"
+if [[ ! "${SENTINEL_MIN_REPLICAS}" =~ ^([3-9]|1[0-2])$ ]]; then
+  echo "HUSSH_SENTINEL_REPLICAS must be between 3 and 12." >&2
+  exit 1
+fi
+if [[ -n "${SENTINEL_AUDIT_BUCKET:-}" && ! "${SENTINEL_AUDIT_BUCKET}" =~ ^[a-z0-9][a-z0-9._-]+[a-z0-9]$ ]]; then
+  echo "SENTINEL_AUDIT_BUCKET must be a bucket name." >&2
+  exit 1
+fi
 
 for secret_name in sandbox-edge-admin-token sandbox-edge-identity-master-key sentinel-control-token; do
   if ! gcloud secrets describe "${secret_name}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
@@ -300,8 +308,45 @@ read_secret_optional() {
   fi
 }
 
+# Discovery falls back to core Endpoints on 404, never on an EndpointSlice 403.
+verify_sentinel_discovery() {
+  local ns=hussh-sandbox-system role=sandbox-edge-sentinel-discovery
+  local policy="$WORK_DIR/discovery-role.json" binding="$WORK_DIR/discovery-binding.json"
+  if ! kctl -n "$ns" get role "$role" -o json > "$policy" ||
+     ! kctl -n "$ns" get rolebinding "$role-binding" -o json > "$binding"; then
+    echo "Cluster owner must provide readable $ns Role $role and RoleBinding $role-binding for $EDGE_SA." >&2
+    return 1
+  fi
+  python3 - "$policy" "$binding" "$ns" "$role" "$EDGE_SA" "$EDGE_SA_UNIQUE_ID" "$DEPLOY_ENV" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+policy, binding, namespace, name, account, uid, ring = sys.argv[1:]
+role = json.loads(Path(policy).read_bytes())
+binding = json.loads(Path(binding).read_bytes())
+group = "rbac.authorization.k8s.io"
+users = {s["name"] for s in binding.get("subjects", [])
+         if s.get("kind") == "User" and s.get("apiGroup") == group}
+if (binding["metadata"]["namespace"] != namespace
+        or binding.get("roleRef") != {"kind": "Role", "apiGroup": group, "name": name}
+        or account not in users or (uid and ring in {"dev", "uat"} and uid not in users)):
+    raise SystemExit(f"Cluster owner must bind {namespace} RoleBinding {name}-binding to Role {name} and Edge {account}.")
+verbs = set()
+for rule in role.get("rules", []):
+    if ("discovery.k8s.io" in rule.get("apiGroups", []) and "endpointslices" in rule.get("resources", [])
+            and not rule.get("resourceNames")):
+        verbs.update(rule.get("verbs", []))
+    if not set(rule.get("verbs", [])) <= {"get", "list", "watch"}:
+        raise SystemExit(f"Cluster owner must make {namespace} Role {name} read-only.")
+if role["metadata"]["namespace"] != namespace or not {"get", "list"} <= verbs:
+    raise SystemExit(f"Cluster owner must grant get/list on endpointslices.discovery.k8s.io in {namespace} Role {name}.")
+PY
+}
+
 # A dark rollout consumes the existing Sentinel and OAuth configuration read-only.
 reconcile_shared_cluster() {
+verify_sentinel_discovery
 echo "Reconciling GKE namespaces and Sentinel secrets on ${CLUSTER_NAME} (${PROJECT_ID})..."
 for ns in hussh-agents hussh-hub-router hussh-sandbox-system; do
   kctl create namespace "${ns}" --dry-run=client -o yaml | kctl apply -f - >/dev/null
@@ -436,6 +481,12 @@ if [[ -s "${WEB_CID_FILE}" ]]; then
 fi
 
 SENTINEL_VERTEX_GSA="hussh-sentinel-vertex@${PROJECT_ID}.iam.gserviceaccount.com"
+# A normal reconcile must not shrink an active HPA scale-out.
+SENTINEL_REPLICAS="$(kctl -n hussh-sandbox-system get deployment sentinel-egress-proxy \
+  --ignore-not-found -o jsonpath='{.spec.replicas}')"
+if (( ${SENTINEL_REPLICAS:-0} < SENTINEL_MIN_REPLICAS )); then
+  SENTINEL_REPLICAS="${SENTINEL_MIN_REPLICAS}"
+fi
 SENTINEL_MANIFEST="${WORK_DIR}/sentinel.yaml"
 cat > "${SENTINEL_MANIFEST}" <<EOF
 apiVersion: v1
@@ -470,6 +521,7 @@ spec:
         app: sentinel-egress-proxy
     spec:
       serviceAccountName: sentinel-vertex-sa
+      terminationGracePeriodSeconds: 60
       automountServiceAccountToken: true
       affinity:
         podAntiAffinity:
@@ -517,6 +569,10 @@ spec:
               value: "${ALLOW_HOSTS}"
             - name: SENTINEL_AUDIT_LOG_PATH
               value: /var/run/hussh-audit/sentinel-audit.jsonl
+            - name: SENTINEL_AUDIT_VOLUME_BYTES
+              value: "268435456"
+            - name: SENTINEL_AUDIT_BUCKET
+              value: "${SENTINEL_AUDIT_BUCKET:-}"
             - name: SENTINEL_VERTEX_PROJECT
               value: "${PROJECT_ID}"
             - name: SENTINEL_VERTEX_LOCATION
@@ -539,11 +595,11 @@ spec:
             periodSeconds: 5
           resources:
             requests:
-              cpu: 250m
-              memory: 512Mi
+              cpu: 500m
+              memory: 1Gi
               ephemeral-storage: 1Gi
             limits:
-              cpu: 500m
+              cpu: "1"
               memory: 1Gi
               ephemeral-storage: 1Gi
           securityContext:
@@ -568,11 +624,47 @@ spec:
             medium: Memory
             sizeLimit: 64Mi
 ---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: sentinel-egress-proxy
+  namespace: hussh-sandbox-system
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: sentinel-egress-proxy
+  minReplicas: ${SENTINEL_MIN_REPLICAS}
+  maxReplicas: 12
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: sentinel-egress-proxy
+  namespace: hussh-sandbox-system
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: sentinel-egress-proxy
+EOF
+
+# Only networking is needed to resolve the gateway addresses before first deployment.
+kctl apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Service
 metadata:
   name: sentinel-egress-proxy
   namespace: hussh-sandbox-system
+  annotations:
+    hussh.ai/sentinel-discovery-replicas: "${SENTINEL_REPLICAS}"
   labels:
     app: sentinel-egress-proxy
 spec:
@@ -639,22 +731,31 @@ spec:
         - protocol: TCP
           port: 8081
 EOF
-
-echo "Applying stateless Sentinel HA (${SENTINEL_REPLICAS} replicas) with image ${IMAGE_REF}..."
-kctl apply -f "${SENTINEL_MANIFEST}" >/dev/null
 }
 
 if [[ -n "$DARK_EDGE_TAG" ]]; then
   [[ -n "$HUB_BASE_URL" && -n "$EXISTING_EDGE_URL" ]] || exit 1
   EXISTING_EDGE_URL="https://${DARK_EDGE_TAG}---${EXISTING_EDGE_URL#https://}"
   kctl -n hussh-agents get secret sandbox-public-oauth-config -o name >/dev/null
+  kctl -n hussh-sandbox-system rollout status deployment/sentinel-egress-proxy --timeout=300s
+  # A dark rollout must not require discovery on legacy two-copy clusters.
+  SENTINEL_REPLICAS=""
 else
   reconcile_shared_cluster
 fi
-kctl -n hussh-sandbox-system rollout status deployment/sentinel-egress-proxy --timeout=300s
 
-SENTINEL_CLUSTER_IP="$(kctl -n hussh-sandbox-system get svc sentinel-egress-proxy -o jsonpath='{.spec.clusterIP}')"
+SENTINEL_SERVICE="$(kctl -n hussh-sandbox-system get svc sentinel-egress-proxy \
+  -o jsonpath='{.spec.clusterIP}{" "}{.metadata.annotations.hussh\.ai/sentinel-discovery-replicas}')"
+read -r SENTINEL_CLUSTER_IP DISCOVERY_REPLICAS <<< "$SENTINEL_SERVICE"
 [[ -n "$SENTINEL_CLUSTER_IP" ]] || exit 1
+if [[ -n "$DARK_EDGE_TAG" && -n "$DISCOVERY_REPLICAS" ]]; then
+  [[ "$DISCOVERY_REPLICAS" =~ ^[1-9][0-9]*$ ]] || exit 1
+  verify_sentinel_discovery
+  SENTINEL_REPLICAS="$DISCOVERY_REPLICAS"
+elif [[ -z "$DARK_EDGE_TAG" && "$DISCOVERY_REPLICAS" != "$SENTINEL_REPLICAS" ]]; then
+  echo "Sentinel Service does not advertise the planned discovery replica count. Refusing scale-up." >&2
+  exit 1
+fi
 SENTINEL_ILB_IP=""
 for _ in $(seq 1 24); do
   SENTINEL_ILB_IP="$(kctl -n hussh-sandbox-system get svc sentinel-control-ilb -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
@@ -843,6 +944,8 @@ spec:
           env:
             - name: HUSSH_POD_MODE
               value: "1"
+            - name: SENTINEL_CONTEXT_CACHE_ENABLED
+              value: "${HUSSH_SENTINEL_CONTEXT_CACHE_ENABLED:-0}"
             - name: ONE_CHAT_TASKS_ENABLED
               value: "${CHAT_TASKS_ENABLED}"
             - name: HUSSH_PUPPY_SANDBOX_RELAY_ENABLED
@@ -1003,6 +1106,13 @@ for pub_secret in CONSENT_ED25519_PUBLIC_KEYS OWNER_FEED_ED25519_PUBLIC_KEYS GOO
   fi
 done
 
+if [[ -n "$SENTINEL_REPLICAS" ]]; then
+  cat >> "${ENV_FILE}" <<EOF
+HUSSH_SENTINEL_DYNAMIC_DISCOVERY: "1"
+HUSSH_SENTINEL_EXPECTED_REPLICAS: "${SENTINEL_REPLICAS}"
+EOF
+fi
+
 EDGE_CPU="1"
 EDGE_MEMORY="1Gi"
 EDGE_TIMEOUT=300
@@ -1085,6 +1195,18 @@ if [[ "${PROMOTED_EDGE_IMAGE}" != "${EDGE_IMAGE_REF}" ]]; then
   echo "Sandbox cluster reconcile (${DEPLOY_ENV}): ${PROMOTED_EDGE_REVISION} does not run the image just deployed." >&2
   exit 1
 fi
+if [[ -n "${SENTINEL_MANIFEST:-}" ]]; then
+  gcloud run revisions describe "$PROMOTED_EDGE_REVISION" --project="$PROJECT_ID" --region="$REGION" \
+    --format='json(spec.serviceAccountName,spec.containers)' | python3 -c '
+import json, sys
+spec = json.load(sys.stdin)["spec"]
+env = {v["name"]: v.get("value") for v in spec["containers"][0]["env"]}
+if (spec["serviceAccountName"] != sys.argv[1]
+        or env.get("HUSSH_SENTINEL_DYNAMIC_DISCOVERY") != "1"
+        or env.get("HUSSH_SENTINEL_EXPECTED_REPLICAS") != sys.argv[2]):
+    raise SystemExit("Refusing to promote Edge without the verified Sentinel discovery identity and settings.")
+' "$EDGE_SA" "$SENTINEL_REPLICAS"
+fi
 echo "Routing 100% traffic on ${EDGE_SERVICE} to promoted revision ${PROMOTED_EDGE_REVISION}..."
 gcloud run services update-traffic "${EDGE_SERVICE}" \
   --project="${PROJECT_ID}" \
@@ -1098,5 +1220,31 @@ if [[ "${DEPLOY_ENV}" == "production" ]]; then
 fi
 
 echo "Verifying ${DEPLOYED_EDGE_URL}/health..."
-curl -fsS --max-time 20 "${DEPLOYED_EDGE_URL}/health" >/dev/null
+EDGE_HEALTH="$(curl -fsS --max-time 20 "${DEPLOYED_EDGE_URL}/health")"
+if [[ -n "${SENTINEL_MANIFEST:-}" ]]; then
+  # Legacy two-copy gateways also return HTTP 200, but have no instance identity.
+  python3 -c '
+import json, sys
+health = json.load(sys.stdin)
+if health.get("status") != "edge_gateway_ready" or not health.get("gateway_instance_id"):
+    raise SystemExit("Refusing Sentinel scale-up: deploy the discovery-capable Edge gateway first.")
+' <<< "$EDGE_HEALTH"
+  gcloud run services describe "$EDGE_SERVICE" --project="$PROJECT_ID" --region="$REGION" \
+    --format='json(status.traffic)' | python3 -c '
+import json, sys
+serving = [t for t in json.load(sys.stdin)["status"]["traffic"] if t.get("percent")]
+if len(serving) != 1 or serving[0]["percent"] != 100 or serving[0].get("revisionName") != sys.argv[1]:
+    raise SystemExit("Refusing Sentinel scale-up until the verified Edge revision serves 100% of traffic.")
+' "$PROMOTED_EDGE_REVISION"
+  # The HPA may have scaled out during the gateway rollout.
+  CURRENT_REPLICAS="$(kctl -n hussh-sandbox-system get deployment sentinel-egress-proxy \
+    --ignore-not-found -o jsonpath='{.spec.replicas}')"
+  if (( ${CURRENT_REPLICAS:-0} > SENTINEL_REPLICAS )); then
+    echo "Sentinel scaled out while deploying Edge. Retry reconciliation to preserve the active replicas." >&2
+    exit 1
+  fi
+  echo "Applying stateless Sentinel HA (${SENTINEL_REPLICAS} replicas) with image ${IMAGE_REF}..."
+  kctl apply -f "${SENTINEL_MANIFEST}" >/dev/null
+  kctl -n hussh-sandbox-system rollout status deployment/sentinel-egress-proxy --timeout=300s
+fi
 echo "Confidential Sandbox cluster (${CLUSTER_NAME}) and ${EDGE_SERVICE} healthy at ${DEPLOYED_EDGE_URL}."
