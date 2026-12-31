@@ -4,15 +4,17 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { InsightsBannerIllustration, InvitationsBannerIllustration, ScheduleBannerIllustration } from "./calendar-banner-illustrations";
 import styles from "./calendar-hero-banner.module.css";
 
-export type CalendarBannerKind = "schedule" | "invitations" | "insights";
+type BannerProps = { trailing: ReactNode; children: ReactNode } & (
+  | { kind: "schedule"; date: string }
+  | { kind: "invitations" | "insights" }
+);
 
-const ART = { schedule: ScheduleBannerIllustration, invitations: InvitationsBannerIllustration, insights: InsightsBannerIllustration } as const;
-
-export function CalendarHeroBanner({ kind, trailing, children }: { kind: CalendarBannerKind; trailing: ReactNode; children: ReactNode }) {
-  const Art = ART[kind];
+export function CalendarHeroBanner(props: BannerProps) {
+  const { kind, trailing, children } = props;
   return <div className={styles.banner} data-calendar-hero-banner={kind}>
     <div className={styles.mast}>
-      <Art />
+      {props.kind === "schedule" ? <ScheduleBannerIllustration date={props.date} />
+        : kind === "invitations" ? <InvitationsBannerIllustration /> : <InsightsBannerIllustration />}
       {children}
       {trailing && <div className={styles.trailing}>{trailing}</div>}
     </div>

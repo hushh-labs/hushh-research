@@ -291,7 +291,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const addButton = props.onAdd ? <button type="button" className={styles.addMeeting} disabled={props.disabled || props.addDisabled} onClick={click => props.onAdd?.(click.currentTarget)}><Plus aria-hidden size={14} strokeWidth={1.75} />Add</button> : null;
   return <div className={styles.schedule} data-calendar-schedule data-period={period}>
     <section ref={sheet} className={styles.sheet} aria-labelledby="schedule-heading">
-      <CalendarHeroBanner kind="schedule"
+      <CalendarHeroBanner kind="schedule" date={date}
         trailing={<h2 id="schedule-heading" className={heroStyles.trailingGroup}>
           <CalendarDateTrigger size="title" disabled={props.disabled} onClick={() => setPicking(true)}>
             <time dateTime={date.slice(0, 7)}>{dateText(date, { month: "short", year: "numeric" })}</time>

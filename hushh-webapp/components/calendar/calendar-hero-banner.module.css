@@ -44,7 +44,7 @@
   max-width: 218px;
   height: auto;
 }
-.art :is(path, circle, ellipse, rect) {
+.banner:not([data-calendar-hero-banner="schedule"]) .art :is(path, circle, ellipse, rect) {
   vector-effect: non-scaling-stroke;
   stroke-width: var(--banner-stroke, .88px);
 }
