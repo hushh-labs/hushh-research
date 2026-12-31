@@ -9,6 +9,9 @@ export interface SelectedModel {
   id: string;
   sha256: string;
   bytes: number;
+  /** Checksums of the model's other files. */
+  extra?: string[];
+  reasoningEffort?: string;
 }
 
 const selectionFile = (dataDir: string) => path.join(dataDir, "selected.json");
@@ -16,10 +19,12 @@ const selectionFile = (dataDir: string) => path.join(dataDir, "selected.json");
 /** A model file is named after its checksum, so a finished one is always the right one. */
 export const modelFile = (dataDir: string, sha256: string) => path.join(dataDir, `${sha256}.gguf`);
 
+export const filesOf = ({ sha256, extra = [] }: SelectedModel) => [sha256, ...extra];
+
 export function readSelection(dataDir: string): SelectedModel | null {
   try {
-    const { id, sha256, bytes } = JSON.parse(readFileSync(selectionFile(dataDir), "utf8"));
-    return /^[a-f0-9]{64}$/.test(sha256) ? { id: String(id), sha256, bytes: Number(bytes) } : null;
+    const selected = JSON.parse(readFileSync(selectionFile(dataDir), "utf8")) as SelectedModel;
+    return filesOf(selected).every((sha256) => /^[a-f0-9]{64}$/.test(sha256)) ? selected : null;
   } catch {
     return null;
   }
@@ -28,7 +33,6 @@ export function readSelection(dataDir: string): SelectedModel | null {
 export function writeSelection(dataDir: string, selected: SelectedModel | null) {
   const file = selectionFile(dataDir);
   if (!selected) return rmSync(file, { force: true });
-  const { id, sha256, bytes } = selected;
-  writeFileSync(`${file}.new`, JSON.stringify({ id, sha256, bytes }));
+  writeFileSync(`${file}.new`, JSON.stringify(selected));
   renameSync(`${file}.new`, file);
 }

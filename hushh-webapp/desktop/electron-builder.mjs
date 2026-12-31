@@ -30,7 +30,7 @@ const config = {
     { from: "engine/${os}-${arch}", to: "engine" },
     { from: "models/llama.cpp-LICENSE.txt", to: "engine/LICENSE" },
   ],
-  extraMetadata: { desktopName: "one-dev.desktop" },
+  extraMetadata: { desktopName: "one-dev.desktop", productName: "One Dev" },
   electronLanguages: ["en", "en-US"],
   publish: null,
   electronFuses,

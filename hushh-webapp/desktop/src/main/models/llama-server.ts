@@ -22,6 +22,7 @@ const NO_MEMORY = /out of ?(device)? ?memory|(failed|unable) to allocate/i;
 export interface LlamaServerOptions {
   engineDir: string;
   modelPath: string;
+  extraPaths: string[];
   modelId: string;
   contextTokens: number;
   processorOnly: boolean;

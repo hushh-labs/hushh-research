@@ -67,7 +67,9 @@ if (!existsSync(stamp)) {
     execFileSync("unzip", ["-q", file, "-d", files]);
   } else {
     const strip = name.endsWith(".zip") ? [] : ["--strip-components=1"];
-    execFileSync("tar", ["-xf", file, "-C", files, ...strip]);
+    // Git's own tar for Windows can't read a zip file.
+    const tar = process.platform === "win32" ? "C:\\Windows\\System32\\tar.exe" : "tar";
+    execFileSync(tar, ["-xf", file, "-C", files, ...strip]);
   }
   for (const entry of readdirSync(files)) {
     if (!NEEDED.test(entry)) rmSync(path.join(files, entry), { recursive: true });

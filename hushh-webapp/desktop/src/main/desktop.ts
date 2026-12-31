@@ -27,7 +27,7 @@ export class Desktop {
   }
 
   tell<Name extends keyof DesktopEvents>(name: Name, message: DesktopEvents[Name]) {
-    this.window?.webContents.send(name, message);
+    if (this.window && !this.window.isDestroyed()) this.window.webContents.send(name, message);
   }
 
   /** Stop what you started, such as a server, before the app ends. */

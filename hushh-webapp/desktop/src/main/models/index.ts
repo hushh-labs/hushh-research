@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { app, net } from "electron";
+import { freemem } from "node:os";
 import path from "node:path";
 
 import type { Desktop } from "../desktop";
@@ -23,6 +24,13 @@ export const modelFolders = () => ({
     : path.join(app.getAppPath(), "engine", `${SYSTEMS[process.platform]}-${process.arch}`),
 });
 
+/** A Mac counts files it could drop at any time as used. */
+function freeMemory() {
+  if (process.platform !== "darwin") return freemem();
+  const { free, fileBacked = 0, purgeable = 0 } = process.getSystemMemoryInfo();
+  return (free + fileBacked + purgeable) * 1024;
+}
+
 /** An expired or damaged list offers nothing. The model someone already chose keeps answering. */
 function catalogOrNothing() {
   try {
@@ -38,11 +46,12 @@ export function addModels(desktop: Desktop) {
   const models = new LocalModels({
     dataDir,
     catalog: catalogOrNothing(),
-    graphics: readGraphics(engineDir).catch(() => null),
-    fetch: net.fetch as typeof fetch,
+    readGraphics: () => readGraphics(engineDir).catch(() => null),
+    freeMemory,
+    request: net.fetch as typeof fetch,
     onStatus: (status) => desktop.tell("models:status", status),
   });
-  desktop.answer("models:status", () => models.status());
+  desktop.answer("models:status", () => models.look());
   desktop.answer("models:download", (id) => models.download(id));
   desktop.answer("models:cancel-download", () => models.cancelDownload());
   desktop.answer("models:remove", (id) => models.remove(id));

@@ -4,25 +4,29 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 
-import type { ModelManifestEntryV1 } from "../../../../lib/desktop/model-manifest";
+import { isHarnessEligibleForRecommendation } from "../../../../lib/desktop/model-manifest";
+import type { ModelFileV1, ModelManifestEntryV1 } from "../../../../lib/desktop/model-manifest";
 import type {
-  LocalComputer,
   LocalEngineStatus,
+  LocalGraphics,
   LocalModel,
   LocalModelsStatus,
 } from "../../../../lib/desktop/models";
-import { fitOf, hasRoomFor, readComputer } from "./computer";
+import { hasRoomFor, rank, suits } from "./choose";
+import { freeDisk, readComputer } from "./computer";
 import { DownloadError, downloadModel } from "./download";
 import { modelFile, readSelection, writeSelection } from "./selection";
 
 const TELL_EVERY_MS = 250;
+const LOOK_AGAIN_AFTER_MS = 10_000;
 
 export interface LocalModelsOptions {
   dataDir: string;
-  /** The approved models, best first. */
+  /** The models One may offer, best first. */
   catalog: ModelManifestEntryV1[];
-  graphics: Promise<LocalComputer["graphics"]>;
-  fetch: typeof fetch;
+  readGraphics(): Promise<LocalGraphics | null>;
+  freeMemory(): number;
+  request: typeof fetch;
   onStatus(status: LocalModelsStatus): void;
 }
 
@@ -34,6 +38,13 @@ interface Running {
   done: Promise<void>;
 }
 
+const filesOf = (entry: ModelManifestEntryV1): ModelFileV1[] => [
+  entry,
+  ...(entry.extraFiles ?? []),
+];
+const sizeOfAll = (entry: ModelManifestEntryV1) =>
+  filesOf(entry).reduce((sum, { bytes }) => sum + bytes, 0);
+
 /** The models on this computer: which ones suit it, which are here, and which one answers. */
 export class LocalModels {
   /** Lets go of the model file, because Windows can't delete one in use. */
@@ -42,17 +53,32 @@ export class LocalModels {
   private running: Running | null = null;
   private readonly errors = new Map<string, LocalModel["error"]>();
   private toldAt = 0;
+  private graphics: Promise<LocalGraphics | null>;
+  private lookedAt = Date.now();
 
   constructor(private readonly options: LocalModelsOptions) {
     mkdirSync(options.dataDir, { recursive: true });
+    this.graphics = options.readGraphics();
+    const selected = readSelection(options.dataDir)
+      ? options.catalog.find(({ id }) => id === this.selectedId())
+      : options.catalog.find((entry) => this.isReady(entry));
+    if (selected) this.write(selected);
+  }
+
+  /** Other apps come and go, so the free graphics memory is read again when someone looks. */
+  async look() {
+    if (this.engine.state === "off" && Date.now() - this.lookedAt > LOOK_AGAIN_AFTER_MS) {
+      this.lookedAt = Date.now();
+      this.graphics = this.options.readGraphics();
+    }
+    return this.status();
   }
 
   async status(): Promise<LocalModelsStatus> {
-    const graphics = await this.options.graphics;
-    const computer = readComputer(this.options.dataDir, graphics);
-    const models = this.options.catalog.map((entry) => this.describe(entry, computer));
-    const best = models.find(({ fit }) => fit === "fits");
-    if (best) best.fit = "recommended";
+    const { catalog, dataDir, freeMemory } = this.options;
+    const graphics = await this.graphics;
+    const computer = readComputer(dataDir, graphics, freeMemory());
+    const models = rank(catalog.map((entry) => this.describe(entry, computer)));
     const { state, processor } = this.engine;
     return {
       computer,
@@ -75,8 +101,7 @@ export class LocalModels {
       throw new Error("Another model is still downloading.");
     }
     this.errors.delete(entry.id);
-    const computer = readComputer(this.options.dataDir, null);
-    if (!hasRoomFor(entry.bytes - this.received(entry), computer)) {
+    if (!hasRoomFor(sizeOfAll(entry) - this.received(entry), freeDisk(this.options.dataDir))) {
       this.errors.set(entry.id, "no_disk_space");
       return this.tell();
     }
@@ -103,11 +128,15 @@ export class LocalModels {
     if (this.running?.id === entry.id) await this.cancelDownload();
     if (this.selectedId() === entry.id) {
       const next = this.options.catalog.find((other) => other !== entry && this.isReady(other));
-      writeSelection(this.options.dataDir, next ?? null);
+      this.write(next ?? null);
       await this.releaseEngine();
     }
-    await rm(this.file(entry), { force: true });
-    await rm(this.part(entry), { force: true });
+    const others = this.options.catalog.filter((other) => other !== entry && this.isReady(other));
+    const kept = new Set(others.flatMap(filesOf).map(({ sha256 }) => sha256));
+    for (const file of filesOf(entry).filter(({ sha256 }) => !kept.has(sha256))) {
+      await rm(this.file(file), { force: true });
+      await rm(this.part(file), { force: true });
+    }
     this.errors.delete(entry.id);
     this.tell();
   }
@@ -115,28 +144,33 @@ export class LocalModels {
   async select(id: unknown) {
     const entry = this.find(id);
     if (!this.isReady(entry)) throw new Error("This model isn't downloaded yet.");
-    writeSelection(this.options.dataDir, entry);
+    this.write(entry);
     this.tell();
   }
 
   private async run(entry: ModelManifestEntryV1, running: Running) {
     try {
-      await downloadModel({
-        model: entry,
-        part: this.part(entry),
-        file: this.file(entry),
-        fetch: this.options.fetch,
-        signal: running.stop.signal,
-        onProgress: (receivedBytes) => {
-          running.receivedBytes = receivedBytes;
-          if (Date.now() - this.toldAt >= TELL_EVERY_MS) this.tell();
-        },
-        onChecking: () => {
-          running.state = "checking";
-          this.tell();
-        },
-      });
-      if (!this.selectedId()) writeSelection(this.options.dataDir, entry);
+      for (const file of filesOf(entry)) {
+        if (existsSync(this.file(file))) continue;
+        const before = this.received(entry) - this.receivedOf(file);
+        await downloadModel({
+          model: file,
+          part: this.part(file),
+          file: this.file(file),
+          request: this.options.request,
+          signal: running.stop.signal,
+          onProgress: (receivedBytes) => {
+            running.state = "downloading";
+            running.receivedBytes = before + receivedBytes;
+            if (Date.now() - this.toldAt >= TELL_EVERY_MS) this.tell();
+          },
+          onChecking: () => {
+            running.state = "checking";
+            this.tell();
+          },
+        });
+      }
+      if (!this.selectedId()) this.write(entry);
     } catch (error) {
       if (!running.stop.signal.aborted) {
         this.errors.set(entry.id, error instanceof DownloadError ? error.code : "download_failed");
@@ -146,17 +180,23 @@ export class LocalModels {
     this.tell();
   }
 
-  private describe(entry: ModelManifestEntryV1, computer: LocalComputer): LocalModel {
-    const { id, displayName, license, bytes } = entry;
+  private describe(entry: ModelManifestEntryV1, computer: LocalModelsStatus["computer"]): LocalModel {
+    const { id, displayName, summary = "", license } = entry;
+    const bytes = sizeOfAll(entry);
     const running = this.running?.id === id ? this.running : null;
     const ready = this.isReady(entry);
     const receivedBytes = ready ? bytes : (running?.receivedBytes ?? this.received(entry));
+    const suited = suits(entry, bytes - receivedBytes, computer);
     return {
       id,
       displayName,
+      summary,
       license,
       bytes,
-      fit: fitOf(entry, bytes - receivedBytes, computer),
+      ...suited,
+      // Once it runs, One's own model is what fills the memory.
+      closeApps: suited.closeApps && this.engine.state === "off",
+      tested: isHarnessEligibleForRecommendation(entry),
       state: ready ? "ready" : (running?.state ?? "not_downloaded"),
       receivedBytes,
       error: this.errors.get(id),
@@ -175,11 +215,23 @@ export class LocalModels {
     return entry && this.isReady(entry) ? entry.id : null;
   }
 
-  private file = ({ sha256 }: ModelManifestEntryV1) => modelFile(this.options.dataDir, sha256);
-  private part = (entry: ModelManifestEntryV1) => `${this.file(entry)}.part`;
-  private isReady = (entry: ModelManifestEntryV1) => existsSync(this.file(entry));
+  private write(entry: ModelManifestEntryV1 | null) {
+    if (!entry) return writeSelection(this.options.dataDir, null);
+    const { id, sha256, bytes, extraFiles, reasoningEffort } = entry;
+    const extra = extraFiles?.map((file) => file.sha256);
+    writeSelection(this.options.dataDir, { id, sha256, bytes, extra, reasoningEffort });
+  }
+
+  private file = ({ sha256 }: ModelFileV1) => modelFile(this.options.dataDir, sha256);
+  private part = (file: ModelFileV1) => `${this.file(file)}.part`;
+  private isReady = (entry: ModelManifestEntryV1) =>
+    filesOf(entry).every((file) => existsSync(this.file(file)));
+  private receivedOf = (file: ModelFileV1) =>
+    existsSync(this.file(file))
+      ? file.bytes
+      : (statSync(this.part(file), { throwIfNoEntry: false })?.size ?? 0);
   private received = (entry: ModelManifestEntryV1) =>
-    statSync(this.part(entry), { throwIfNoEntry: false })?.size ?? 0;
+    filesOf(entry).reduce((sum, file) => sum + this.receivedOf(file), 0);
 
   private tell() {
     this.toldAt = Date.now();

@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LocalModelsBridge, LocalModelsStatus } from "./models";
-import type { DesktopKeyringStatus } from "./runtime";
+import type { LocalAgentBridge, LocalChatMessage, LocalNotice } from "./agent";
+import type { DesktopKeyringStatus, DesktopLocalPrincipalState } from "./runtime";
+import type { LocalVaultBridge, LocalVaultState } from "./vault";
 
 /**
  * Every call One's pages can make to the desktop app, by its channel name. The app answers it with
@@ -15,9 +17,30 @@ export interface DesktopCalls {
   "models:cancel-download": LocalModelsBridge["cancelDownload"];
   "models:remove": LocalModelsBridge["remove"];
   "models:select": LocalModelsBridge["select"];
+  "vault:status": LocalVaultBridge["status"];
+  "vault:create": LocalVaultBridge["create"];
+  "vault:unlock": LocalVaultBridge["unlock"];
+  "vault:recover": LocalVaultBridge["recover"];
+  "vault:lock": LocalVaultBridge["lock"];
+  "agent:list-chats": LocalAgentBridge["listChats"];
+  "agent:open-chat": LocalAgentBridge["openChat"];
+  "agent:delete-chat": LocalAgentBridge["deleteChat"];
+  "agent:send": LocalAgentBridge["send"];
+  "agent:stop": LocalAgentBridge["stop"];
+  "agent:card-action": LocalAgentBridge["cardAction"];
+  "agent:list-files": LocalAgentBridge["listFiles"];
+  "agent:save-file": LocalAgentBridge["saveFile"];
+  "agent:list-plans": LocalAgentBridge["listPlans"];
+  "agent:set-task-completed": LocalAgentBridge["setTaskCompleted"];
+  "agent:remove-plan": LocalAgentBridge["removePlan"];
+  "profile:state"(): DesktopLocalPrincipalState;
+  "profile:start"(): DesktopLocalPrincipalState;
 }
 
 /** Everything the desktop app tells One's pages without being asked, such as download progress. */
 export interface DesktopEvents {
   "models:status": LocalModelsStatus;
+  "vault:state": LocalVaultState;
+  "agent:message": LocalChatMessage;
+  "agent:notice": LocalNotice;
 }

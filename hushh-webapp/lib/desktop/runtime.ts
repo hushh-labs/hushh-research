@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LocalModelsBridge } from "./models";
+import type { LocalAgentBridge } from "./agent";
+import type { LocalVaultBridge } from "./vault";
 
 export const DESKTOP_BRIDGE_VERSION = 1 as const;
 
@@ -31,8 +33,12 @@ export interface DesktopBridge {
   getExecutionTarget(): Promise<DesktopExecutionTarget>;
   setExecutionTarget(target: DesktopExecutionTarget): Promise<DesktopExecutionTarget>;
   getLocalPrincipalState(): Promise<DesktopLocalPrincipalState>;
+  /** Makes the local profile, or returns the one this computer already has. */
+  startLocal(): Promise<DesktopLocalPrincipalState>;
   getKeyringStatus(): Promise<DesktopKeyringStatus>;
   openExternalAuth(authorizeUrl: string): Promise<void>;
+  readonly vault: LocalVaultBridge;
+  readonly agent: LocalAgentBridge;
 }
 
 declare global {

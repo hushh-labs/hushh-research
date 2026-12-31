@@ -157,6 +157,30 @@ describe("Signed Model Manifest v1 verifier", () => {
     expect(isHarnessEligibleForRecommendation(verified.models[0]!)).toBe(true);
   });
 
+  it("checks every file of a model that comes in several files", () => {
+    const [model] = buildValidPayload().models;
+    const file = {
+      bytes: 11_520_258_240,
+      sha256: "b".repeat(64),
+      primaryUrl: "https://huggingface.co/hussh/model/resolve/main/part-2.gguf",
+      mirrorUrls: [],
+    };
+    const check = (changes: Partial<typeof file>) => {
+      const { pinnedPublicKeyPem, envelope } = signPayload(
+        buildValidPayload({ models: [{ ...model!, extraFiles: [{ ...file, ...changes }] }] }),
+      );
+      return verifySignedModelManifest(envelope, {
+        pinnedPublicKeyPem,
+        nowMs: 1_800_010_000_000,
+        minAcceptedVersion: 3,
+      });
+    };
+    expect(check({}).models[0]!.extraFiles).toHaveLength(1);
+    expect(() => check({ primaryUrl: "https://example.com/part-2.gguf" })).toThrow("allowlisted");
+    expect(() => check({ sha256: "b" })).toThrow("SHA-256");
+    expect(() => check({ bytes: 0 })).toThrow("byte length");
+  });
+
   it("refuses expired manifests, rollbacks, tampered payloads, untrusted hosts, and uncertified models", () => {
     const payload = buildValidPayload();
     const { pinnedPublicKeyPem, envelope } = signPayload(payload);
@@ -284,6 +308,7 @@ describe("OS Keyring fail-closed policy and llama-server hardening", () => {
       port: 49200,
       apiKey: token,
       modelPath: "/tmp/hussh-models/one.gguf",
+      extraPaths: ["/tmp/a, b/two.gguf"],
       modelId: "one",
       processorOnly: true,
     });
@@ -296,6 +321,7 @@ describe("OS Keyring fail-closed policy and llama-server hardening", () => {
     expect(launch.args).toContain("--no-slots");
     expect(launch.args).toContain("/tmp/hussh-models/one.gguf");
     expect(launch.args).toContain("--jinja");
+    expect(launch.args[launch.args.indexOf("--shard") + 1]).toBe('"/tmp/a, b/two.gguf"');
     expect(launch.args).toContain("--n-gpu-layers");
     expect(launch.args).toContain("0");
   });

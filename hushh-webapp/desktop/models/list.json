@@ -1,7 +1,64 @@
 [
   {
+    "id": "qwen4-35b-a3b",
+    "displayName": "Qwen4 35B",
+    "summary": "Long, careful answers on powerful computers",
+    "license": "Apache-2.0",
+    "engine": "llama_server",
+    "chatTemplate": "embedded",
+    "quantization": "IQ4_XS",
+    "bytes": 20516282464,
+    "sha256": "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832",
+    "minRamBytes": 32212254720,
+    "minVramBytes": 24159191040,
+    "primaryUrl": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+    "mirrorUrls": [],
+    "activeBytes": 2400000000,
+    "extraFiles": [
+      {
+        "bytes": 11520258240,
+        "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+        "primaryUrl": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+        "mirrorUrls": []
+      }
+    ],
+    "harness": {
+      "certified": false,
+      "suiteVersion": "none",
+      "toolCalling": false,
+      "jsonSchema": false,
+      "streaming": false,
+      "semanticScorePct": 0
+    }
+  },
+  {
+    "id": "muse-glimmer-1.5-30b",
+    "displayName": "Muse Glimmer 1.5",
+    "summary": "Thoughtful writing on powerful computers",
+    "license": "Apache-2.0",
+    "engine": "llama_server",
+    "chatTemplate": "embedded",
+    "quantization": "Q4_K",
+    "bytes": 15686273440,
+    "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+    "minRamBytes": 32212254720,
+    "minVramBytes": 19864223744,
+    "primaryUrl": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+    "mirrorUrls": [],
+    "reasoningEffort": "low",
+    "harness": {
+      "certified": false,
+      "suiteVersion": "none",
+      "toolCalling": false,
+      "jsonSchema": false,
+      "streaming": false,
+      "semanticScorePct": 0
+    }
+  },
+  {
     "id": "gemma-4-26b-a4b-qat",
     "displayName": "Gemma 4 26B",
+    "summary": "Detailed answers, quick for its size",
     "license": "Apache-2.0",
     "engine": "llama_server",
     "chatTemplate": "embedded",
@@ -12,6 +69,7 @@
     "minVramBytes": 18253611008,
     "primaryUrl": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
     "mirrorUrls": [],
+    "activeBytes": 2600000000,
     "harness": {
       "certified": false,
       "suiteVersion": "none",
@@ -24,28 +82,30 @@
   {
     "id": "gemma-4-12b-qat",
     "displayName": "Gemma 4 12B",
+    "summary": "Good answers for everyday questions and tasks",
     "license": "Apache-2.0",
     "engine": "llama_server",
     "chatTemplate": "embedded",
-    "quantization": "Q4_K_XL",
-    "bytes": 6716356800,
-    "sha256": "90fd44e29e0d7cffeb0fd00dc73cfdab9ed0b0e95306ecf7821ea634c940c370",
+    "quantization": "Q4_0",
+    "bytes": 6975879008,
+    "sha256": "f568ac5de71c8fcac5d5794494388ad94db9e18b4368ca897e21b30d2448eeec",
     "minRamBytes": 21474836480,
     "minVramBytes": 10737418240,
-    "primaryUrl": "https://huggingface.co/unsloth/gemma-4-12B-it-qat-GGUF/resolve/980b060c40a8539ac159e0501a3e0f66a6365af3/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
+    "primaryUrl": "https://huggingface.co/lmstudio-community/gemma-4-12B-it-QAT-GGUF/resolve/aaec3dd9d1012557147a627142759994d1fd8d37/gemma-4-12B-it-QAT-Q4_0.gguf",
     "mirrorUrls": [],
     "harness": {
-      "certified": false,
-      "suiteVersion": "none",
-      "toolCalling": false,
-      "jsonSchema": false,
-      "streaming": false,
-      "semanticScorePct": 0
+      "certified": true,
+      "suiteVersion": "one-desktop-1",
+      "toolCalling": true,
+      "jsonSchema": true,
+      "streaming": true,
+      "semanticScorePct": 93
     }
   },
   {
     "id": "gemma-4-e4b-qat",
     "displayName": "Gemma 4 E4B",
+    "summary": "Light and quick, for smaller computers",
     "license": "Apache-2.0",
     "engine": "llama_server",
     "chatTemplate": "embedded",
@@ -56,13 +116,14 @@
     "minVramBytes": 6979321856,
     "primaryUrl": "https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
     "mirrorUrls": [],
+    "activeBytes": 2700000000,
     "harness": {
-      "certified": false,
-      "suiteVersion": "none",
-      "toolCalling": false,
-      "jsonSchema": false,
-      "streaming": false,
-      "semanticScorePct": 0
+      "certified": true,
+      "suiteVersion": "one-desktop-2",
+      "toolCalling": true,
+      "jsonSchema": true,
+      "streaming": true,
+      "semanticScorePct": 100
     }
   }
 ]

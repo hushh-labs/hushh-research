@@ -15,7 +15,7 @@ import type {
 import type { LocalEngineStatus } from "../../../../lib/desktop/models";
 import { readChatStream } from "./chat-stream";
 import { LlamaServer } from "./llama-server";
-import { modelFile, readSelection } from "./selection";
+import { filesOf, modelFile, readSelection } from "./selection";
 import type { SelectedModel } from "./selection";
 
 const CONTEXT_TOKENS = 32_768;
@@ -72,7 +72,7 @@ export class LocalEngine implements LocalInferenceEngine {
       const used = await untilAborted(this.serve(model), signal);
       let answered = false;
       try {
-        for await (const chunk of this.ask(used.server, request, signal)) {
+        for await (const chunk of this.ask(used.server, model, request, signal)) {
           answered = true;
           yield chunk;
         }
@@ -120,6 +120,7 @@ export class LocalEngine implements LocalInferenceEngine {
 
   private async *ask(
     server: LlamaServer,
+    { reasoningEffort }: SelectedModel,
     { messages, tools, toolChoice, responseFormat, temperature, maxTokens }: LocalChatRequest,
     signal?: AbortSignal,
   ) {
@@ -132,6 +133,7 @@ export class LocalEngine implements LocalInferenceEngine {
         response_format: responseFormat,
         temperature,
         max_tokens: maxTokens,
+        reasoning_effort: reasoningEffort,
         stream: true,
       },
       signal,
@@ -145,8 +147,11 @@ export class LocalEngine implements LocalInferenceEngine {
   }
 
   private selected() {
-    const model = readSelection(this.options.dataDir);
-    return model && existsSync(modelFile(this.options.dataDir, model.sha256)) ? model : null;
+    const { dataDir } = this.options;
+    const model = readSelection(dataDir);
+    return model && filesOf(model).every((sha256) => existsSync(modelFile(dataDir, sha256)))
+      ? model
+      : null;
   }
 
   private need(id?: string) {
@@ -168,11 +173,12 @@ export class LocalEngine implements LocalInferenceEngine {
     }
   }
 
-  private launch({ id, sha256 }: SelectedModel) {
+  private launch({ id, sha256, extra = [] }: SelectedModel) {
     const { dataDir, engineDir } = this.options;
     const server = new LlamaServer({
       engineDir,
       modelPath: modelFile(dataDir, sha256),
+      extraPaths: extra.map((part) => modelFile(dataDir, part)),
       modelId: id,
       contextTokens: CONTEXT_TOKENS,
       processorOnly: this.onProcessor,

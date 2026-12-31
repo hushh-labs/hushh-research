@@ -4,16 +4,20 @@
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
 import path from "node:path";
 
+import { addAgent } from "./agent";
 import { addContextMenu } from "./context-menu";
 import { Desktop } from "./desktop";
 import { addModels } from "./models";
 import { registerPageScheme, servePages } from "./pages";
+import { addProfile } from "./profile/profile";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
 import { lastPlace, rememberPlace } from "./window-place";
 import { keepOnOne, limitPermissions, recover } from "./window-rules";
 
 const MAC = process.platform === "darwin";
+/** Many Linux desktops have no tray, so a hidden window could not be found again. */
+const HIDES_ON_CLOSE = process.platform !== "linux";
 const root = app.getAppPath();
 const packaged = (inApp: string, inRepo: string) =>
   path.join(root, app.isPackaged ? inApp : inRepo);
@@ -53,7 +57,8 @@ function start() {
 /** Each part of the app plugs into `desktop`, one line each. */
 function addParts() {
   addKeyring(desktop);
-  addModels(desktop);
+  const vault = addAgent(desktop, addModels(desktop));
+  addProfile(desktop, vault);
 }
 
 function openWindow() {
@@ -72,9 +77,10 @@ function openWindow() {
   if (maximized) window.maximize();
   desktop.window = window;
   recover(window);
+  window.on("page-title-updated", (event) => event.preventDefault());
   window.on("close", (event) => {
     rememberPlace(window);
-    if (quitting) return;
+    if (quitting || !HIDES_ON_CLOSE) return;
     event.preventDefault();
     window.hide();
   });

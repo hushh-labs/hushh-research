@@ -8,7 +8,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout } from "node:timers/promises";
 
-import type { ModelManifestEntryV1 } from "../../../../lib/desktop/model-manifest";
+import type { ModelFileV1 } from "../../../../lib/desktop/model-manifest";
 import type { LocalModelError } from "../../../../lib/desktop/models";
 
 const TRIES_WITHOUT_PROGRESS = 3;
@@ -20,12 +20,12 @@ export class DownloadError extends Error {
 }
 
 export interface Download {
-  model: Pick<ModelManifestEntryV1, "bytes" | "sha256" | "primaryUrl" | "mirrorUrls">;
+  model: ModelFileV1;
   /** Where the bytes gather. A stopped download continues from it. */
   part: string;
   /** Where the checked model ends up. */
   file: string;
-  fetch: typeof fetch;
+  request: typeof fetch;
   signal: AbortSignal;
   onProgress(receivedBytes: number): void;
   onChecking(): void;
@@ -37,7 +37,7 @@ export const sizeOf = (file: string) =>
     () => 0,
   );
 
-/** Downloads a model, checks it, and only then puts it in place. */
+/** Downloads a file, checks it, and only then puts it in place. */
 export async function downloadModel(download: Download) {
   const { model, part, file, signal, onChecking } = download;
   await receive(download);
@@ -73,9 +73,9 @@ async function receive(download: Download) {
 async function receiveFrom(
   url: string,
   from: number,
-  { model, part, fetch, signal, onProgress }: Download,
+  { model, part, request, signal, onProgress }: Download,
 ) {
-  const response = await fetch(url, { signal, headers: { range: `bytes=${from}-` } });
+  const response = await request(url, { signal, headers: { range: `bytes=${from}-` } });
   if (!response.ok || !response.body) throw new DownloadError("download_failed");
   let received = response.status === 206 ? from : 0;
   const count = new Transform({

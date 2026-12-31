@@ -12,6 +12,8 @@ import path from "node:path";
 import electron from "electron";
 import { _electron } from "playwright";
 
+const LINUX = process.platform === "linux";
+
 let app;
 let page;
 let profile;
@@ -84,12 +86,11 @@ test("the window stays on One", async () => {
   assert.deepEqual(await app.evaluate(() => globalThis.opened), ["https://example.com/"]);
 });
 
-test("closing the window keeps One in the tray, and starting it again shows it", async () => {
+test("closing the window hides it, and starting One again shows it", { skip: LINUX }, async () => {
   const visible = () =>
     app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible());
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   assert.equal(await visible(), false);
-  assert.ok(existsSync(path.join(profile, "window.json")));
   await app.evaluate(({ app }) => void app.emit("second-instance"));
   assert.equal(await visible(), true);
 });
@@ -116,9 +117,11 @@ test("One can show and save a file it made", async () => {
 
 test("a crashed page comes back", async () => {
   await app.evaluate(
-    ({ BrowserWindow }) =>
+    ({ webContents: all }) =>
       new Promise((resolve) => {
-        const { webContents } = BrowserWindow.getAllWindows()[0];
+        const webContents = all
+          .getAllWebContents()
+          .find((contents) => contents.getURL().startsWith("hussh-app:"));
         webContents.once("did-finish-load", resolve);
         webContents.forcefullyCrashRenderer();
       }),
@@ -127,4 +130,14 @@ test("a crashed page comes back", async () => {
 
 test("nothing was requested from the internet", () => {
   assert.deepEqual(outside, []);
+});
+
+test("where the window was is remembered, and on Linux closing it quits One", async () => {
+  const ended = app.waitForEvent("close");
+  await app.evaluate(({ app, BrowserWindow }, linux) => {
+    if (linux) BrowserWindow.getAllWindows().forEach((window) => window.close());
+    else app.quit();
+  }, LINUX);
+  await ended;
+  assert.ok(existsSync(path.join(profile, "window.json")));
 });

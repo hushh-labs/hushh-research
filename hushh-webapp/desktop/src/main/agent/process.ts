@@ -1,0 +1,91 @@
+// SPDX-FileCopyrightText: 2026 Hushh
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The agent's own process. It alone holds the vault key and readable text, and it ends when the vault
+ * is locked, so the system clears that memory. Started by index.ts in this folder.
+ */
+import type { LocalAttachment } from "../../../../lib/desktop/agent";
+import type { DesktopCalls, DesktopEvents } from "../../../../lib/desktop/calls";
+import type { LocalEngineStatus } from "../../../../lib/desktop/models";
+import { createLocalEngine } from "../models/engine";
+import { LocalVault } from "../vault/vault";
+import { LocalAgent } from "./agent";
+import { Planner } from "./planner";
+
+export type AgentCall = Extract<keyof DesktopCalls, `vault:${string}` | `agent:${string}`> | "engine:stop";
+export type FromAgent =
+  | { id: number; value: unknown }
+  | { id: number; error: string }
+  | { engine: LocalEngineStatus }
+  | { [Name in keyof DesktopEvents]: { event: Name; message: DesktopEvents[Name] } }[keyof DesktopEvents];
+
+const [vaultFile, dataDir, engineDir] = process.argv.slice(2);
+const post = (message: FromAgent) => process.parentPort.postMessage(message);
+
+const engine = createLocalEngine({
+  dataDir,
+  engineDir,
+  onStatus: (status) => post({ engine: status }),
+});
+const vault = new LocalVault(vaultFile);
+const agent = new LocalAgent(vault, engine, (message) => post({ event: "agent:message", message }));
+
+const planner = new Planner(vault, agent, (message) => post({ event: "agent:notice", message }));
+
+const text = (value: unknown) => {
+  if (typeof value !== "string") throw new Error("ARGUMENT_INVALID");
+  return value;
+};
+
+function attachments(value: unknown): LocalAttachment[] {
+  if (!Array.isArray(value)) throw new Error("ARGUMENT_INVALID");
+  return value.map(({ name, text: words, cut }) => ({ name: text(name), text: text(words), cut: cut === true }));
+}
+
+/** Tells the page when a call opened the vault, and gets the model ready. */
+async function opening<Result>(work: Promise<Result>) {
+  const result = await work;
+  if (vault.state === "unlocked") {
+    post({ event: "vault:state", message: "unlocked" });
+    void agent.warmUp().then(() => planner.start());
+  }
+  return result;
+}
+
+const answers: Record<AgentCall, (...args: unknown[]) => unknown> = {
+  "vault:status": () => vault.state,
+  "vault:create": (password) => opening(vault.create(text(password))),
+  "vault:unlock": (password) => opening(vault.unlock(text(password))),
+  "vault:recover": (key, password) => opening(vault.recover(text(key), text(password))),
+  "vault:lock": async () => {
+    planner.stop();
+    await agent.stop();
+    vault.close();
+    await engine.stop();
+  },
+  "engine:stop": () => engine.stop(),
+  "agent:list-chats": () => agent.listChats(),
+  "agent:open-chat": (chatId) => agent.openChat(text(chatId)),
+  "agent:delete-chat": (chatId) => agent.deleteChat(text(chatId)),
+  "agent:send": (message, chatId, files = []) =>
+    agent.send(text(message), chatId === undefined ? undefined : text(chatId), attachments(files)),
+  "agent:stop": () => agent.stop(),
+  "agent:card-action": (messageId, intent) => agent.cardAction(text(messageId), text(intent)),
+  "agent:list-files": () => agent.listFiles(),
+  "agent:save-file": (name, content, version) =>
+    agent.saveFile(text(name) as never, text(content), Number(version)),
+  "agent:list-plans": () => agent.listPlans(),
+  "agent:set-task-completed": (id, completed) =>
+    agent.setTaskCompleted(text(id), completed === true),
+  "agent:remove-plan": (id) => agent.removePlan(text(id)),
+};
+
+process.parentPort.on("message", async ({ data }) => {
+  const { id, name, args } = data as { id: number; name: AgentCall; args: unknown[] };
+  try {
+    post({ id, value: await answers[name](...args) });
+  } catch (error) {
+    post({ id, error: error instanceof Error ? error.message : "UNKNOWN" });
+  }
+});

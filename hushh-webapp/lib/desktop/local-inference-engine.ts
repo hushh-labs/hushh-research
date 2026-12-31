@@ -80,6 +80,8 @@ export interface LlamaServerConfig {
   port: number;
   apiKey: string;
   modelPath: string;
+  /** The other parts of the model, if it comes in several files. */
+  extraPaths?: string[];
   /** The name the server answers with, instead of the path. */
   modelId: string;
   contextTokens?: number;
@@ -154,6 +156,8 @@ export function buildLlamaServerLaunchSpec(config: LlamaServerConfig): LlamaServ
     ["--host", "127.0.0.1"],
     ["--port", String(config.port)],
     ["--model", config.modelPath],
+    // A list with commas in it, so a path has to be quoted.
+    (config.extraPaths ?? []).flatMap((file) => ["--shard", `"${file.replaceAll('"', '""')}"`]),
     ["--alias", config.modelId],
     ["--ctx-size", String(contextTokens)],
     ["--parallel", "1"],
