@@ -1,12 +1,13 @@
 "use client";
 
 import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { InsightsBannerIllustration, InvitationsBannerIllustration, ScheduleBannerIllustration } from "./calendar-banner-illustrations";
+import { type InvitationBadge, InsightsBannerIllustration, InvitationsBannerIllustration, ScheduleBannerIllustration } from "./calendar-banner-illustrations";
 import styles from "./calendar-hero-banner.module.css";
 
 type BannerProps = { trailing: ReactNode; children: ReactNode } & (
   | { kind: "schedule"; date: string }
-  | { kind: "invitations" | "insights" }
+  | { kind: "invitations"; badge: InvitationBadge }
+  | { kind: "insights" }
 );
 
 export function CalendarHeroBanner(props: BannerProps) {
@@ -14,7 +15,7 @@ export function CalendarHeroBanner(props: BannerProps) {
   return <div className={styles.banner} data-calendar-hero-banner={kind}>
     <div className={styles.mast}>
       {props.kind === "schedule" ? <ScheduleBannerIllustration date={props.date} />
-        : kind === "invitations" ? <InvitationsBannerIllustration /> : <InsightsBannerIllustration />}
+        : props.kind === "invitations" ? <InvitationsBannerIllustration badge={props.badge} /> : <InsightsBannerIllustration />}
       {children}
       {trailing && <div className={styles.trailing}>{trailing}</div>}
     </div>

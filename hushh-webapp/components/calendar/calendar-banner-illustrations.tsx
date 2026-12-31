@@ -63,8 +63,10 @@ export const ScheduleBannerIllustration = memo(function ScheduleBannerIllustrati
   );
 });
 
+export type InvitationBadge = "clock" | "overlap" | "check";
+
 // Your invitation
-export const InvitationsBannerIllustration = memo(function InvitationsBannerIllustration() {
+export const InvitationsBannerIllustration = memo(function InvitationsBannerIllustration({ badge }: { badge: InvitationBadge }) {
   const id = useId();
   return (
     <div className={styles.art} aria-hidden="true">
@@ -114,14 +116,29 @@ export const InvitationsBannerIllustration = memo(function InvitationsBannerIllu
           <path d="m40 129 65-36q9-5 18 0l67 36" stroke="#df819e" strokeWidth="5"/>
           <path d="m35 127 70-31q9-4 18 0l70 31q-2 5-8 5H44q-7 0-9-5Z" fill={`url(#${id}-fold)`}/>
           <path d="m62 120 38-17" stroke="#fff8eb" strokeWidth="2.5"/>
-          <g transform="translate(191 100) rotate(13)">
-            <circle cx="3" cy="1" r="30" fill="#ef997d"/>
-            <circle r="30" fill={`url(#${id}-gold)`}/>
-            <circle r="23" fill="#fffef9"/>
-            <path d="M0-19v2m19 17h-2M0 19v-2m-19-17h2"/>
-            <path d="m-11-4 11 4 6-13" strokeWidth="2.6"/>
-            <circle r="2.8" fill="#ffda04"/>
-          </g>
+          {badge === "check" ? (
+            <g transform="translate(191 100)" data-invitation-art="check">
+              <circle cx="3" cy="1" r="30" fill="#6cad95" />
+              <circle r="30" fill="#93e3c3" />
+              <circle r="23" fill="#fffef9" />
+              <path d="M-11 0l8 8L12-9" strokeWidth="5" stroke="#236958" />
+            </g>
+          ) : (
+            <g data-invitation-art={badge} transform="translate(191 100) rotate(13)">
+              <circle cx="3" cy="1" r="30" fill="#ef997d"/>
+              <circle r="30" fill={`url(#${id}-gold)`}/>
+              <circle r="23" fill="#fffef9"/>
+              <path d="M0-19v2m19 17h-2M0 19v-2m-19-17h2"/>
+              <path d="m-11-4 11 4 6-13" strokeWidth="2.6"/>
+              <circle r="2.8" fill="#ffda04"/>
+            </g>
+          )}
+          {badge === "overlap" && (
+            <g transform="translate(218 82)">
+              <circle r="13" fill="#ff966d" />
+              <path d="M0-6v7m0 5v.1" strokeWidth="3.4" />
+            </g>
+          )}
           <path d="m208 61 7-11m4 20 11-5" stroke="currentColor"/>
         </g>
       </svg>
