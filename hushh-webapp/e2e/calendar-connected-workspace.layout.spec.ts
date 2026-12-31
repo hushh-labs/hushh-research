@@ -716,6 +716,36 @@ for (const { pending, headline, badge, complete } of [
   });
 }
 
+for (const coverage of ["fourth", "over-limit", "unsupported"] as const) {
+  test(`Invitations requires full coverage for All calendars (${coverage})`, async ({ page }) => {
+    const checked = new Set<string>();
+    const beforeOpen = () => page.route("**/api/one/calendar/invitations", route => {
+      const { account_id, time_zone } = route.request().postDataJSON();
+      checked.add(account_id || "default");
+      return route.fulfill({ json: {
+        events: [], pending_count: 0, complete: true, unreadable_calendars: [], time_zone,
+        start_at: "2026-10-14T00:00:00Z", end_at: "2027-01-12T00:00:00Z",
+      } });
+    });
+    const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true, { coverage, beforeOpen });
+    await page.getByRole("tab", { name: "Invitations", exact: true }).click();
+    const banner = page.locator('[data-calendar-hero-banner="invitations"]');
+    const badge = banner.locator("[data-invitation-art]");
+    await expect(banner.locator("[data-calendar-summary]")).not.toHaveAttribute("aria-busy", "true");
+    expect([...checked].sort()).toEqual(["default", "projects", "work"]);
+    await expect(invitationsHeadline(page)).toHaveText("Invitations");
+    await expect(badge).toHaveAttribute("data-invitation-art", "clock");
+    await expect(page.getByText(/No invitations today/)).toHaveCount(0);
+
+    await page.getByTestId("calendar-account-chip").press("Enter");
+    await page.getByRole("menuitemradio", { name: /qa-work@example.com/ }).click();
+    await expect(invitationsHeadline(page)).toHaveText("No pending invitations");
+    await expect(badge).toHaveAttribute("data-invitation-art", "check");
+    expect(errors).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
+  });
+}
+
 test("Booking link durations stay in one row and page without changing the selection", async ({ page }) => {
   await openFixture(page, 390, false, "standard", false, true);
   await page.getByRole("tab", { name: "Invitations", exact: true }).click();
