@@ -653,6 +653,168 @@ class ProductionVerificationTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "inventory drift"):
                 maintenance.inventory({**plan, "queues": queues[1:]})
 
+    def test_outside_clients_block_preparation_closure_and_drain(self):
+        with mock.patch.object(sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]):
+            import maintenance_revisions as revisions
+            import production_maintenance as engine
+        from scripts.ops import maintenance_drain as drain
+
+        target = engine.cfg.UAT
+        outside = "outside@example.test"
+        now = 1_800_000_000
+        database = f"{target.project}:{target.instance}"
+
+        def connect(principal, stamp="2027-01-15T07:59:00Z", instance=database):
+            return {
+                "logName": f"projects/{target.project}/logs/cloudaudit.googleapis.com%2Factivity",
+                "resource": {"type": "cloudsql_database", "labels": {"database_id": instance}},
+                "timestamp": stamp,
+                "protoPayload": {
+                    "methodName": "cloudsql.instances.connect",
+                    "authenticationInfo": {"principalEmail": principal},
+                    "requestMetadata": {"callerIp": "192.0.2.1", "callerSuppliedUserAgent": "private-agent"},
+                },
+            }
+
+        runtime = connect(target.runtime_account)
+        other = connect(outside)
+        deployer = connect(target.deployer_account)
+        cleared = {"principal": outside, "cleared_at": now - 60}
+        window = dict(
+            main=SHA, sha=SHA, expires=now + 3600, drain_seconds=1200, api="api", web="web",
+            jobs=sorted(target.jobs), queues=sorted(target.queues), image=DIGEST,
+            notice_account="notice", settings={}, cleared_clients=[cleared],
+        )
+        env = dict(
+            GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA=SHA, APPLICATION_SHA=SHA,
+            RUNNER_TEMP=".", MAINTENANCE_BUCKET=target.bucket, MAINTENANCE_ENVIRONMENT="uat",
+            PRIOR_API="api", PRIOR_WEB="web", ACTIVE="false", STAGED="false",
+            PREVIOUS_ACTIVE="false", FENCE="false", WINDOW=json.dumps(window),
+        )
+        window["templates"] = revisions.SERVICES.copy()
+        window["tags"] = dict.fromkeys(revisions.SERVICES, {})
+        pending = None
+
+        def service(name):
+            rev = revisions.SERVICES[name]
+            return {
+                "metadata": {"generation": 2},
+                "status": {
+                    "observedGeneration": 1 if pending == "generation" else 2,
+                    "conditions": [{"type": "Ready", "status": "Unknown" if pending == "status" else "True"}],
+                    "latestCreatedRevisionName": rev, "latestReadyRevisionName": rev,
+                    "traffic": [{"revisionName": rev, "percent": 100}],
+                },
+            }
+
+        with (
+            mock.patch.object(engine.cfg, "current", target),
+            mock.patch.object(engine.time, "time", return_value=now),
+            mock.patch.object(revisions, "service", side_effect=service),
+            mock.patch.object(engine, "cloud") as read,
+        ):
+            read.return_value = [runtime, other, connect(target.maintenance_account), deployer]
+            engine.check_clients(window)
+            query = read.call_args.args
+            self.assertIn(f'resource.labels.database_id="{database}"', query[2])
+            self.assertIn("--freshness=90m", query)
+            self.assertIn("--limit=1000", query)
+            for pending in ("generation", "status"):
+                with self.assertRaisesRegex(SystemExit, "pending deployment"):
+                    engine.check_clients(window)
+            pending = None
+            for case, rows in enumerate((
+                [], None, {}, [other], [runtime] * 1000, [runtime, {}],
+                [runtime, connect("")], [runtime, connect(outside, "bad")],
+                [runtime, dict(other, logName="wrong")], [runtime, connect(outside, instance="other")],
+                [runtime, connect(outside, "2027-01-15T07:59:00.000000001Z")],
+            )):
+                read.return_value = rows
+                with self.subTest(audit_case=case), self.assertRaises(SystemExit):
+                    engine.check_clients(window)
+            read.return_value = [runtime, other]
+            for stamp in ("2027-01-15T07:59:00Z", now - 59.5):
+                engine.check_clients(dict(window, cleared_clients=[dict(cleared, cleared_at=stamp)]))
+            for failure in (OSError(), ValueError()):
+                read.side_effect = failure
+                with self.assertRaisesRegex(SystemExit, "audit unavailable"):
+                    engine.check_clients(window)
+            read.side_effect = None
+            read.return_value = [runtime]
+            for case, invalid in enumerate((
+                None, {}, [cleared, cleared], [dict(cleared, extra=True)],
+                [dict(cleared, principal="*@example.test")], [dict(cleared, principal=target.deployer_account)],
+                [dict(cleared, cleared_at=now + 1)], [dict(cleared, cleared_at=now - 5401)],
+                [dict(cleared, cleared_at="2027-01-15T07:59:00")],
+            )):
+                with self.subTest(clearance_case=case), self.assertRaises(SystemExit):
+                    engine.check_clients(dict(window, cleared_clients=invalid))
+
+            def filtered(*args):
+                return [
+                    row for row in events
+                    if f'resource.labels.database_id="{row["resource"]["labels"]["database_id"]}"' in args[2]
+                ]
+
+            events = [runtime, connect(outside, instance="elsewhere"), other]
+            read.side_effect = filtered
+            with (
+                mock.patch.dict("os.environ", env, clear=True),
+                mock.patch.multiple(engine, **dict.fromkeys((
+                    "unlocked", "inventory", "configure_hosts", "maintenance_database",
+                    "preflight_database", "preflight_monitoring", "preflight_tasks", "restore_audit",
+                    "review", "backup", "record", "start_watch", "snapshot_instances",
+                ), mock.DEFAULT)) as ops,
+                mock.patch.multiple(revisions, **dict.fromkeys((
+                    "prepare", "probe_tags", "application", "reset_templates", "verify_prepared", "switch",
+                ), mock.DEFAULT)) as controls,
+            ):
+                def approve(plan, phase, *_):
+                    self.assertEqual(plan["cleared_clients"], [cleared])
+                    if phase == "drained":
+                        events.append(connect(outside, "2027-01-15T07:59:45Z"))
+
+                ops["review"].side_effect = approve
+                for warm_count in (1, 0):
+                    ops["backup"].reset_mock()
+                    with self.subTest(warm_backups=warm_count), self.assertRaises(SystemExit) as blocked:
+                        engine.main("close")
+                    self.assertEqual(
+                        str(blocked.exception), f"Outside database client: {outside} 2027-01-15T07:59:45Z"
+                    )
+                    self.assertEqual(ops["backup"].call_count, warm_count)
+                    controls["switch"].assert_not_called()
+
+        for running_until, expected in ((0, 420), (500, 560)):
+            clock = 0
+
+            def advance(seconds):
+                nonlocal clock
+                clock += seconds
+
+            def clients(sql, timeout):
+                self.assertNotIn("pg_terminate_backend", sql)
+                if sql == drain.CLIENTS:
+                    return "0" if running_until and clock >= running_until else "3"
+                self.assertIn("idle in transaction", sql)
+                return "3|2|1"
+
+            with (
+                mock.patch.object(drain.time, "monotonic", side_effect=lambda: clock),
+                mock.patch.object(drain.time, "sleep", side_effect=advance),
+                mock.patch.object(drain, "_psql", side_effect=clients),
+                mock.patch.object(drain, "_instances", side_effect=lambda *_: clock >= max(240, running_until)),
+            ):
+                if running_until:
+                    drain.drain(window)
+                else:
+                    with self.assertRaisesRegex(
+                        SystemExit,
+                        "^database clients remain after the application stopped: 2 idle, 1 in transaction$",
+                    ):
+                        drain.drain(window)
+                self.assertEqual(clock, expected)
+
     def test_maintenance_drain_monitoring_filter_uses_one_of_not_mixed_or(self):
         # Guards Cloud Monitoring v3 timeSeries filter syntax during the 26.12.19 drain.
         from urllib.parse import parse_qs, urlparse
