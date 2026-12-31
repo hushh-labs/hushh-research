@@ -4,6 +4,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { Check, Loader2, Send } from "@/components/icons";
 import { AgentTranscriptRevealContext } from "@/components/agent/agent-transcript-reveal";
+import { ONE_CHAT_MUSE_CARD_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -455,7 +456,7 @@ export function MemoryEditChatCard({
       aria-label="Update memory"
       data-one-type-scale="16-14-12"
       data-testid="memory-edit-chat-card"
-      className="my-3 w-full overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-card/75"
+      className={`my-3 ${ONE_CHAT_MUSE_CARD_CLASSNAME}`}
     >
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
