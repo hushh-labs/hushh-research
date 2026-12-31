@@ -124,7 +124,8 @@ def check_clients(plan):
     method = "cloudsql.instances.connect"
     query = (
         f'logName="{log}" AND resource.type="cloudsql_database" '
-        f'AND resource.labels.database_id="{database}" AND protoPayload.methodName="{method}"'
+        f'AND resource.labels.database_id="{database}" AND protoPayload.methodName="{method}" '
+        'AND (NOT protoPayload.status.code:* OR protoPayload.status.code=0)'
     )
     limit = 1000
     start = Decimal(str(time.time())) - 5400
@@ -145,6 +146,12 @@ def check_clients(plan):
                 and resource["labels"]["database_id"] == database and payload["methodName"] == method,
                 "unexpected database client audit entry",
             )
+            status = payload.get("status")
+            require(status is None or isinstance(status, dict), "unexpected database client audit status")
+            code = None if status is None else status.get("code")
+            require(code is None or (type(code) is int and code >= 0), "unexpected database client audit status")
+            if code:
+                continue
             principal = client_email(payload["authenticationInfo"]["principalEmail"])
             stamp = row["timestamp"]
         except (KeyError, TypeError):

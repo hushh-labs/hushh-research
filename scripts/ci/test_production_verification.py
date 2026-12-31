@@ -717,6 +717,7 @@ class ProductionVerificationTests(unittest.TestCase):
             engine.check_clients(window)
             query = read.call_args.args
             self.assertIn(f'resource.labels.database_id="{database}"', query[2])
+            self.assertIn("AND (NOT protoPayload.status.code:* OR protoPayload.status.code=0)", query[2])
             self.assertIn("--freshness=90m", query)
             self.assertIn("--limit=1000", query)
             for pending in ("generation", "status"):
@@ -735,6 +736,31 @@ class ProductionVerificationTests(unittest.TestCase):
             read.return_value = [runtime, other]
             for stamp in ("2027-01-15T07:59:00Z", now - 59.5):
                 engine.check_clients(dict(window, cleared_clients=[dict(cleared, cleared_at=stamp)]))
+            # Denied connect retries (status.code > 0) must not block after revocation,
+            # while granted connects (missing status, OK message, or code=0) still count,
+            # and malformed status payloads fail closed.
+            denied_recent = connect(outside, "2027-01-15T08:00:00Z")
+            denied_recent["protoPayload"]["status"] = {"code": 7, "message": "NOT_AUTHORIZED"}
+            denied_anon = {
+                "logName": runtime["logName"],
+                "resource": runtime["resource"],
+                "timestamp": "2027-01-15T08:00:00Z",
+                "protoPayload": {"methodName": "cloudsql.instances.connect", "status": {"code": 16}},
+            }
+            read.return_value = [runtime, other, denied_recent, denied_anon]
+            engine.check_clients(window)
+            for granted_status in ({}, {"message": "OK"}, {"code": 0}):
+                granted_recent = connect(outside, "2027-01-15T08:00:00Z")
+                granted_recent["protoPayload"]["status"] = granted_status
+                read.return_value = [runtime, granted_recent]
+                with self.subTest(granted_status=granted_status), self.assertRaisesRegex(SystemExit, "Outside database client"):
+                    engine.check_clients(window)
+            for bad_status in ("bad", {"code": "7"}, {"code": True}, {"code": -1}):
+                malformed = connect(outside, "2027-01-15T08:00:00Z")
+                malformed["protoPayload"]["status"] = bad_status
+                read.return_value = [runtime, malformed]
+                with self.subTest(bad_status=bad_status), self.assertRaisesRegex(SystemExit, "audit status"):
+                    engine.check_clients(window)
             for failure in (OSError(), ValueError()):
                 read.side_effect = failure
                 with self.assertRaisesRegex(SystemExit, "audit unavailable"):
