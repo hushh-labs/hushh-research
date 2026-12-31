@@ -36,7 +36,11 @@ test("One asks once, remembers yes and no, and asks again only when told to", as
 
 test("the Mac is asked for the location only when it hasn't answered", async () => {
   const mac = (status, next) => {
-    const system = { asked: 0, status: () => status, request: () => (system.asked++, (status = next)) };
+    const system = {
+      asked: 0,
+      status: () => status,
+      request: () => (system.asked++, (status = next)),
+    };
     return system;
   };
   const undecided = mac(0, 3);

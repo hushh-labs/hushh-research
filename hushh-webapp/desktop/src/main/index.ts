@@ -8,6 +8,7 @@ import { addAccount } from "./account/account";
 import { addReturns } from "./account/returns";
 import { answerApi, limitRequests } from "./account/cloud";
 import { addAgent } from "./agent";
+import { addBank } from "./bank";
 import { addContextMenu } from "./context-menu";
 import { Desktop } from "./desktop";
 import { addLocation } from "./location";
@@ -38,7 +39,8 @@ let quitting = false;
 app.enableSandbox();
 registerPageScheme();
 app.on("web-contents-created", (_event, contents) => {
-  keepOnOne(contents, returns.leave);
+  // A bank's window has a session and rules of its own.
+  if (contents.session === session.defaultSession) keepOnOne(contents, returns.leave);
   addContextMenu(contents);
 });
 
@@ -65,6 +67,7 @@ function start() {
 /** Each part of the app plugs into `desktop`, one line each. */
 function addParts() {
   addKeyring(desktop);
+  addBank(desktop);
   const vault = addAgent(desktop, addModels(desktop));
   addProfile(desktop, vault);
 }

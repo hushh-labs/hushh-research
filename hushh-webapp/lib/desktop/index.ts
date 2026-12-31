@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export * from "./agent";
+export * from "./bank";
 export * from "./keyring-policy";
 export * from "./local-inference-engine";
 export * from "./location";
