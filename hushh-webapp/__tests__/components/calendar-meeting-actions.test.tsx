@@ -32,7 +32,9 @@ import { CalendarOverlapCard, overlapClusters } from "@/components/calendar/cale
 import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
 import { dedupeOccurrences } from "@/lib/calendar/calendar-schedule-model";
 import { noteState, removeMeeting, type MeetingTarget } from "@/lib/calendar/calendar-meeting-reply";
-import { attendPlan } from "@/lib/calendar/calendar-attend-both";
+import { attendPlan, isAttendingAll, setAttendingAll } from "@/lib/calendar/calendar-attend-both";
+import { meetingCopies, removalsFor } from "@/lib/calendar/calendar-removal";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { dismissReminder, dueReminder, forgetKeptReminderChoices, forgetMeeting, forgetReminders, rememberMeetings, reminderChoice, setReminderChoice } from "@/lib/calendar/calendar-reminders";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 
@@ -128,6 +130,32 @@ describe("Yes, No or Maybe", () => {
     for (const option of screen.getAllByRole("radio")) expect(option).toBeDisabled();
     expect(mocks.confirmRsvp).toHaveBeenCalledTimes(2);
     expect(mocks.executeProposal).not.toHaveBeenCalled();
+  });
+
+  it.each(["accepted", "declined"] as const)("drops a pick when the guest list says %s, and sends nothing", async final => {
+    const view = render(reply());
+    pick("Yes");
+    view.rerender(reply({ current: final }));
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(`Calendar already has your reply: ${final === "accepted" ? "Yes" : "No"}. Nothing was sent.`);
+    expect(screen.getByRole("radio", { checked: true })).toHaveTextContent(final === "accepted" ? "Yes" : "No");
+    await act(async () => {});
+    expect(mocks.reviewRsvp).not.toHaveBeenCalled();
+    expect(mocks.prepare).not.toHaveBeenCalled();
+  });
+
+  it("stops before the write when the answer arrives while Send is starting", async () => {
+    let signIn!: (token: string) => void;
+    const waiting = { ...target(invite), getIdToken: () => new Promise<string>(resolve => { signIn = resolve; }) };
+    const view = render(reply({ target: waiting, organizerEmail: null }));
+    pick("Yes");
+    send();
+    await waitFor(() => expect(signIn).toBeTypeOf("function"));
+    view.rerender(reply({ target: waiting, organizerEmail: null, current: "declined" }));
+    await act(async () => { signIn("id-token"); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Calendar already has your reply: No.");
+    expect(mocks.reviewRsvp).not.toHaveBeenCalled();
+    expect(mocks.confirmRsvp).not.toHaveBeenCalled();
   });
 
   it("sends the answer alone when the note is empty or the owner is the organiser", async () => {
@@ -266,6 +294,8 @@ describe("overlaps", () => {
   const third = event("c", "Stand-up", "2026-12-28T14:00:00Z", "2026-12-28T14:30:00Z");
   const fourth = event("d", "Hiring", "2026-12-28T14:15:00Z", "2026-12-28T15:00:00Z");
 
+  const goes = (item: CalendarEventSummary, action = "decline") => ({ event: item, accountEmail: "me@example.com", action });
+
   it("makes one group per clash", () => {
     expect(overlapClusters([first, second, third, fourth]).map(group => group.map(item => item.id))).toEqual([["a", "b"], ["c", "d"]]);
   });
@@ -282,7 +312,7 @@ describe("overlaps", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Keep only this: Planning" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep only this" })); });
-    expect(onKeep).toHaveBeenCalledExactlyOnceWith(first, [second]);
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(first, [goes(second)], expect.any(Function));
   });
 
   it("asks before cancelling the owner's own meeting, and Go back changes nothing", async () => {
@@ -297,7 +327,7 @@ describe("overlaps", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Keep only this: Planning" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep only this" })); });
-    expect(onKeep).toHaveBeenCalledExactlyOnceWith(first, [hosted]);
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(first, [goes(hosted, "cancel")], expect.any(Function));
   });
 
   it("asks before declining a guest meeting in favour of the owner's own", async () => {
@@ -307,7 +337,7 @@ describe("overlaps", () => {
     fireEvent.click(screen.getByRole("button", { name: "Keep only this: Planning" }));
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be declined.");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep only this" })); });
-    expect(onKeep).toHaveBeenCalledExactlyOnceWith(hosted, [second]);
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(hosted, [goes(second)], expect.any(Function));
   });
 
   it("names every meeting it will change, and survives a re-read while asking", async () => {
@@ -322,7 +352,42 @@ describe("overlaps", () => {
     const [kept, mine, theirs] = trio();
     view.rerender(<CalendarOverlapCard userId="owner" now={0} events={[kept, mine, theirs]} zone="UTC" disabled={false} onKeep={onKeep} />);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep only this" })); });
-    expect(onKeep).toHaveBeenCalledExactlyOnceWith(kept, [mine, theirs]);
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(kept, [goes(mine, "cancel"), goes(theirs)], expect.any(Function));
+  });
+
+  it("names every account, and shows a changed list again before anything is declined", async () => {
+    const shared = { ical_uid: "client", can_decline: true };
+    const mine = { ...second, ...shared }, copy = { ...second, ...shared, account_id: "home", account_email: "home@example.com" };
+    const onKeep = vi.fn(async () => {});
+    const card = (copies: CalendarEventSummary[]) => <CalendarOverlapCard userId="owner" now={0} events={[first, mine]} zone="UTC" disabled={false}
+      onKeep={onKeep} removalsOf={item => removalsFor(item, meetingCopies(copies))} />;
+    const view = render(card([first, mine]));
+    fireEvent.click(screen.getByRole("button", { name: "Keep only this: Planning" }));
+    // A copy on another account appears while the question is open: the old yes must not cover it.
+    view.rerender(card([first, mine, copy]));
+    fireEvent.click(screen.getByRole("button", { name: "Keep only this" }));
+    expect(onKeep).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Your calendar changed. Check this again.");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be declined on me@example.com and home@example.com.");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep only this" })); });
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(first, [goes(mine), { event: copy, accountEmail: "home@example.com", action: "decline" }], expect.any(Function));
+  });
+
+  it("remembers and undoes a clash of any size whole", () => {
+    // 60 meetings at once are 1,770 overlapping pairs.
+    const crowd = Array.from({ length: 60 }, (_, index) => event(`crowd-${index}`, `Meeting ${index}`, "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z"));
+    setAttendingAll("owner", [first, second], true, 0);
+    setAttendingAll("owner", crowd, true, 0);
+    expect(isAttendingAll("owner", crowd)).toBe(true);
+    expect(isAttendingAll("owner", crowd.slice(5, 40))).toBe(true);
+    expect(isAttendingAll("owner", [...crowd, first])).toBe(false);
+    // Another owner in between makes the choice come back from the device, not from memory.
+    expect(isAttendingAll("someone-else", crowd)).toBe(false);
+    expect(isAttendingAll("owner", crowd)).toBe(true);
+    setAttendingAll("owner", crowd, false, 0);
+    expect(isAttendingAll("owner", crowd)).toBe(false);
+    expect(isAttendingAll("owner", [first, second])).toBe(true);
+    setAttendingAll("owner", [first, second], false, 0);
   });
 
   it("leaves a meeting alone when it only shares the card, not the time", async () => {
@@ -330,16 +395,16 @@ describe("overlaps", () => {
     const middle = event("b", "Client call", "2026-12-28T09:45:00Z", "2026-12-28T10:15:00Z");
     const late = event("c", "Hiring", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z");
     const onKeep = vi.fn(async () => {});
-    render(<CalendarOverlapCard userId="owner" now={0} events={[early, middle, late]} zone="UTC" disabled={false} onKeep={onKeep} canRemove={item => item.id !== "c"} />);
+    render(<CalendarOverlapCard userId="owner" now={0} events={[early, middle, late]} zone="UTC" disabled={false} onKeep={onKeep} removalsOf={item => item.id === "c" ? [] : removalsFor(item, meetingCopies([]))} />);
     fireEvent.click(screen.getByRole("button", { name: "Keep only this: Planning" }));
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be declined.");
     expect(screen.getByRole("alertdialog")).not.toHaveTextContent("Hiring");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep only this" })); });
-    expect(onKeep).toHaveBeenCalledExactlyOnceWith(early, [middle]);
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(early, [goes(middle)], expect.any(Function));
   });
 
   it("offers Keep only this when the other meeting can be removed, and says why one is missing", () => {
-    render(<CalendarOverlapCard userId="owner" now={0} events={[first, second]} zone="UTC" disabled={false} onKeep={vi.fn()} canRemove={item => item.id === "a"} />);
+    render(<CalendarOverlapCard userId="owner" now={0} events={[first, second]} zone="UTC" disabled={false} onKeep={vi.fn()} removalsOf={item => item.id === "a" ? removalsFor(item, meetingCopies([])) : []} />);
     const card = screen.getByRole("heading", { name: /2 meetings overlap/ }).closest("[data-calendar-clash]") as HTMLElement;
     expect(within(card).queryByRole("button", { name: "Keep only this: Planning" })).toBeNull();
     expect(within(card).getByRole("button", { name: "Keep only this: Client call" })).toBeInTheDocument();
@@ -392,7 +457,36 @@ describe("overlaps", () => {
   });
 });
 
+describe("a write after something changed", () => {
+  afterEach(() => publishValidatedAuthSessionOwner(null));
+
+  it.each([true, false])("never reaches Google once someone else is signed in (private agent: %s)", async privateOwner => {
+    mocks.privateOwner = privateOwner;
+    publishValidatedAuthSessionOwner("owner");
+    const pending = removeMeeting(target(invite), "Removed from Calendar");
+    publishValidatedAuthSessionOwner("someone-else");
+    await expect(pending).rejects.toThrow("Your signed-in account changed.");
+    expect(mocks.podRequest).not.toHaveBeenCalled();
+    expect(mocks.reviewRsvp).not.toHaveBeenCalled();
+    expect(mocks.confirmRsvp).not.toHaveBeenCalled();
+  });
+});
+
 describe("one meeting on two accounts", () => {
+  it("never takes one date of a repeating meeting for another moved onto its time", () => {
+    const at = (id: string, account: string, original: string | null, over = {}) => event(id, "Weekly", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z", {
+      account_id: account, ical_uid: "weekly", recurring_event_id: `series-${account}`, ...(original ? { original_start_time: { dateTime: original } } : {}), ...over });
+    const due = at("due", "work", "2026-12-28T10:00:00Z"), moved = at("moved", "home", "2026-12-21T10:00:00Z");
+    expect(dedupeOccurrences([due, moved])).toEqual([due, moved]);
+    expect(removalsFor(due, meetingCopies([due, moved])).map(item => item.event.id)).toEqual(["due"]);
+    // The same date, written with another offset, is one meeting on two accounts.
+    const copy = at("copy", "home", "2026-12-28T15:30:00+05:30");
+    expect(removalsFor(due, meetingCopies([due, moved, copy])).map(item => item.event.id)).toEqual(["due", "copy"]);
+    // A repeating copy that does not say which date it is proves nothing, so it is left alone.
+    const unknown = at("unknown", "home", null);
+    expect(removalsFor(unknown, meetingCopies([due, unknown])).map(item => item.event.id)).toEqual(["unknown"]);
+  });
+
   it("never lets a declined or cancelled copy hide an accepted meeting", () => {
     const yes = { ...invite, ical_uid: "same", self_response: "accepted" };
     for (const copy of [{ self_response: "declined" }, { status: "cancelled", can_manage: true }]) {
