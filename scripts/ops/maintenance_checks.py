@@ -17,11 +17,11 @@ SESSION = "/api/account/session-status"
 
 
 def configure_hosts(tags):
-    global API, WEB, ORIGINS, POD_HOSTS
+    global API, WEB, WEB_REDIRECTS, ORIGINS, POD_HOSTS
     target = cfg.current
-    API, WEB = target.api, target.web
+    API, WEB, WEB_REDIRECTS = target.api, target.web, target.web_redirects
     ORIGINS = ("app://localhost", "capacitor://localhost", "https://localhost") + tuple(
-        "https://" + host for host in WEB if not host.endswith(".run.app")
+        "https://" + host for host in WEB + WEB_REDIRECTS if not host.endswith(".run.app")
     )
     if any(not re.fullmatch("[a-z0-9][a-z0-9-]{0,62}", tag) for tag in tags):
         raise SystemExit("Invalid probe tag")
@@ -51,6 +51,7 @@ def _probe(
     origin=None,
     opened=False,
     transitioning=False,
+    redirect_roots=(),
 ):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -68,6 +69,17 @@ def _probe(
         else:
             connection.request(method, path, headers=headers)
         result = connection.getresponse()
+        if redirect_roots and result.status in (301, 308):
+            location = result.getheader("Location")
+            body = result.read(4096)
+            return (
+                location in redirect_roots
+                and result.getheader("Content-Encoding") in (None, "identity")
+                and result.getheader("Content-Length") in (None, str(len(body)))
+                and (len(body) < 4096 or result.isclosed())
+                and "404" not in result.reason
+                and b"404" not in body
+            )
         if vault:
             # The installed iPhone reads the error text, not random transport IDs.
             if (
@@ -118,6 +130,11 @@ def _probe(
         connection.close()
 
 
+def _probe_web_redirect(deadline, host):
+    roots = tuple(f"https://{target}/" for target in WEB if not target.endswith(".run.app"))
+    return host in WEB_REDIRECTS and _probe(deadline, host, "/", redirect_roots=roots)
+
+
 def probe_notice(name, tag, url):
     if name not in ("consent-protocol", "hushh-webapp") or not re.fullmatch(
         "[a-z0-9][a-z0-9-]{0,62}", tag
@@ -157,6 +174,10 @@ def _closed(deadline):
         vault_round(deadline, opened=False)
         and all(_probe(deadline, API, SESSION, origin=origin) for origin in ORIGINS)
         and all(_probe(deadline, host, "/") for host in WEB)
+        and all(
+            _probe_web_redirect(deadline, host) and _probe(deadline, host, SESSION)
+            for host in WEB_REDIRECTS
+        )
         and all(
             _probe(deadline, host, STORAGE, method=method)
             for host in POD_HOSTS

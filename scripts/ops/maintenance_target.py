@@ -16,6 +16,7 @@ class Target:
     numbered: str
     hashed: str
     web: tuple[str, ...]
+    web_redirects: tuple[str, ...]
     cleanup: str
     drive: frozenset[str]
     jobs: frozenset[str]
@@ -49,7 +50,8 @@ PRODUCTION = Target(
     "api.hushh.ai",
     "consent-protocol-1006304528804.us-central1.run.app",
     "consent-protocol-rpphvsc3tq-uc.a.run.app",
-    ("one.hussh.ai", "one.hussh.si", "one.hushh.ai"),
+    ("one.hussh.ai", "one.hussh.si"),
+    ("one.hushh.ai",),
     "account-deletion-cleanup-production",
     frozenset(
         {
@@ -79,10 +81,10 @@ UAT = Target(
     (
         "uat.one.hussh.ai",
         "uat.one.hussh.si",
-        "uat.one.hushh.ai",
         "hushh-webapp-745506018753.us-central1.run.app",
         "hushh-webapp-f2gsa4kfsq-uc.a.run.app",
     ),
+    ("uat.one.hushh.ai",),
     "account-deletion-cleanup-uat",
     frozenset(),
     frozenset(

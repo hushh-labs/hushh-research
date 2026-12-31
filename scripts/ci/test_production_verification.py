@@ -139,6 +139,79 @@ def validate_dispatch(
 
 
 class ProductionVerificationTests(unittest.TestCase):
+    def test_maintenance_web_alias_requires_notice_or_verified_permanent_redirect(self):
+        from scripts.ops import maintenance_checks as checks
+
+        run_hosts = (
+            "hushh-webapp-745506018753.us-central1.run.app",
+            "hushh-webapp-f2gsa4kfsq-uc.a.run.app",
+        )
+        deadline = checks.time.monotonic() + 60
+        notice = checks.NOTICE.encode()
+        self.addCleanup(checks.configure_hosts, ("stage",))
+        for target, prefix, extra in (
+            (checks.cfg.PRODUCTION, "", ()),
+            (checks.cfg.UAT, "uat.", run_hosts),
+        ):
+            with mock.patch.object(checks.cfg, "current", target):
+                checks.configure_hosts(("stage",))
+            alias = prefix + "one.hushh.ai"
+            ai, si = prefix + "one.hussh.ai", prefix + "one.hussh.si"
+            self.assertEqual(checks.WEB, (ai, si, *extra))
+            self.assertEqual(checks.WEB_REDIRECTS, (alias,))
+            for host in (ai, si, alias):
+                self.assertIn("https://" + host, checks.ORIGINS)
+            for host in extra:
+                self.assertNotIn("https://" + host, checks.ORIGINS)
+
+            required = [(host, "/") for host in (*checks.WEB, alias)]
+            for failed in [*required, (alias, checks.SESSION)]:
+                with self.subTest(failed=failed), mock.patch.object(
+                    checks, "_probe", side_effect=lambda _, host, path, fail=failed, **kw: (host, path) != fail
+                ):
+                    self.assertFalse(checks._closed(deadline))
+
+            root = f"https://{ai}/"
+            other = "https://one.hussh.ai/" if prefix else "https://uat.one.hussh.ai/"
+            for status, location, body, reason, accepted in (
+                (301, root, b"", "Moved", True),
+                (308, f"https://{si}/", b"", "Moved", True),
+                (503, None, notice, "Unavailable", True),
+                (503, None, b"missing notice", "Unavailable", False),
+                (200, root, notice, "OK", False),
+                (404, root, b"", "Missing", False),
+                (302, root, b"", "Moved", False),
+                (307, root, b"", "Moved", False),
+                (301, None, b"", "Moved", False),
+                (301, other, b"", "Moved", False),
+                (301, f"https://{alias}/", b"", "Moved", False),
+                (301, "https://evil.example/", b"", "Moved", False),
+                (301, f"https://{run_hosts[0]}/", b"", "Moved", False),
+                (301, f"http://{ai}/", b"", "Moved", False),
+                (301, root + "login", b"", "Moved", False),
+                (301, root, b"404", "Moved", False),
+                (301, root, b"", "ref404", False),
+            ):
+                with self.subTest(alias=alias, status=status, location=location, body=body, reason=reason):
+                    headers = {"Retry-After": "60", "Content-Type": "text/html", "Cache-Control": "no-store"}
+                    if location:
+                        headers["Location"] = location
+                    with mock.patch.object(checks.http.client, "HTTPSConnection") as connect:
+                        conn = connect.return_value
+                        response = conn.getresponse.return_value
+                        response.status, response.reason = status, reason
+                        response.read.return_value = body
+                        response.getheader.side_effect = headers.get
+                        self.assertEqual(checks._probe_web_redirect(deadline, alias), accepted)
+                        connect.assert_called_once_with(alias, timeout=mock.ANY)
+                        conn.request.assert_called_once_with(
+                            "GET", "/", headers={"Accept": "text/html", "Cache-Control": "no-cache"}
+                        )
+                        if status in (301, 308):
+                            response.read.assert_called_once_with(4096)
+                            self.assertFalse(checks._probe(deadline, ai, "/"))
+                            self.assertFalse(checks._probe(deadline, alias, checks.SESSION))
+
     def test_maintenance_vault_probes_never_signal_a_missing_vault(self):
         from scripts.ops import maintenance_checks as checks
 
