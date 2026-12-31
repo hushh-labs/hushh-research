@@ -1742,6 +1742,137 @@ class ProductionVerificationTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "source ancestry"):
                         maintenance.valid(plan, "open")
 
+    def test_uat_recovery_rejects_moving_app_file_into_scripts_ops(self):
+        import os
+        import subprocess as sp
+        import sys
+        import tempfile
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import production_maintenance as maintenance
+
+        with tempfile.TemporaryDirectory() as tmp:
+            def run_git(*args):
+                return sp.run(
+                    ["git", *args],
+                    cwd=tmp,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+
+            run_git("init", "-q")
+            run_git("config", "user.email", "test@example.com")
+            run_git("config", "user.name", "Test")
+            app_dir = Path(tmp) / "consent-protocol"
+            ops_dir = Path(tmp) / "scripts" / "ops"
+            app_dir.mkdir(parents=True)
+            ops_dir.mkdir(parents=True)
+            (app_dir / "moved.py").write_text("VALUE = 1\n" * 20, encoding="utf-8")
+            run_git("add", ".")
+            run_git("commit", "-q", "-m", "base")
+            base_sha = run_git("rev-parse", "HEAD")
+
+            run_git("mv", "consent-protocol/moved.py", "scripts/ops/moved.py")
+            run_git("commit", "-q", "-m", "move app file into scripts/ops")
+            next_sha = run_git("rev-parse", "HEAD")
+
+            plan = {"main": base_sha, "sha": base_sha, "expires": maintenance.time.time() + 600}
+            env = {
+                "GITHUB_RUN_ATTEMPT": "1",
+                "APPLICATION_SHA": next_sha,
+                "GITHUB_SHA": base_sha,
+            }
+            orig_cwd = os.getcwd()
+            try:
+                os.chdir(tmp)
+                with mock.patch.dict(maintenance.os.environ, env):
+                    with mock.patch.object(maintenance.cfg, "current", maintenance.cfg.UAT):
+                        with self.assertRaisesRegex(SystemExit, "source ancestry"):
+                            maintenance.valid(plan, "open")
+            finally:
+                os.chdir(orig_cwd)
+
+    def test_overdue_task_delivery_uses_cloud_tasks_attempt_response_log_schema(self):
+        import hashlib
+        import sys
+
+        with mock.patch.object(
+            sys, "path", [str(SOURCE.parents[1] / "ops"), *sys.path]
+        ):
+            import maintenance_tasks as tasks
+            import production_maintenance as maintenance
+
+        task_name = "projects/hushh-pda-uat/locations/us-central1/queues/hussh-sandbox-schedules/tasks/drill3-health-probe-53033114699"
+        due_key = hashlib.sha256(b"drill3-health-probe-53033114699").hexdigest()
+        real_row = {
+            "jsonPayload": {
+                "@type": "type.googleapis.com/google.cloud.tasks.logging.v1.TaskActivityLog",
+                "attemptResponseLog": {
+                    "dispatchCount": "1",
+                    "responseCount": "1",
+                    "status": "OK",
+                },
+                "task": task_name,
+            }
+        }
+        failed_row = {
+            "jsonPayload": {
+                "@type": "type.googleapis.com/google.cloud.tasks.logging.v1.TaskActivityLog",
+                "attemptResponseLog": {
+                    "dispatchCount": "1",
+                    "responseCount": "1",
+                    "status": "UNAVAILABLE",
+                },
+                "task": task_name,
+            }
+        }
+
+        queries = []
+
+        def fake_cloud(*args):
+            if args[:2] == ("logging", "read"):
+                queries.append(args[2])
+                return [failed_row, real_row]
+            if args[:2] == ("tasks", "list"):
+                return []
+            raise AssertionError(f"unexpected cloud call: {args}")
+
+        plan = {
+            "_pending_delivery": {
+                "hussh-sandbox-schedules": ["2026-12-31T20:41:04+00:00", [due_key]]
+            }
+        }
+        with mock.patch.object(maintenance, "cloud", side_effect=fake_cloud):
+            tasks.verify_overdue(plan)
+        self.assertEqual(plan["overdue_delivered"], {"hussh-sandbox-schedules": 1})
+        self.assertNotIn("_pending_delivery", plan)
+        self.assertEqual(len(queries), 1)
+        self.assertIn("jsonPayload.attemptResponseLog:*", queries[0])
+        self.assertNotIn("jsonPayload.attemptResponse:*", queries[0])
+
+        def duplicate_ok_cloud(*args):
+            if args[:2] == ("logging", "read"):
+                return [real_row, real_row]
+            if args[:2] == ("tasks", "list"):
+                return []
+            if args[:3] == ("tasks", "queues", "pause"):
+                return {}
+            raise AssertionError(f"unexpected cloud call: {args}")
+
+        dup_plan = {
+            "_pending_delivery": {
+                "hussh-sandbox-schedules": ["2026-12-31T20:41:04+00:00", [due_key]]
+            }
+        }
+        with mock.patch.object(maintenance, "cloud", side_effect=duplicate_ok_cloud):
+            with self.assertRaisesRegex(
+                SystemExit, "repeated successful overdue task delivery"
+            ):
+                tasks.verify_overdue(dup_plan)
+
 
 if __name__ == "__main__":
     unittest.main()

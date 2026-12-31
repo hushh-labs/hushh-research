@@ -331,7 +331,7 @@ def valid(plan, phase):
                 ["git", "merge-base", "--is-ancestor", plan["sha"], app_sha], timeout=30
             )
             diff = subprocess.run(
-                ["git", "diff", "--name-only", plan["sha"], app_sha],
+                ["git", "diff", "--no-renames", "--name-only", plan["sha"], app_sha],
                 capture_output=True,
                 text=True,
                 timeout=30,
