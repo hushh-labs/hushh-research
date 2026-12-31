@@ -150,6 +150,15 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
     await expect(availability).toContainText("Weekday hours");
     await expect(free.locator("select")).toHaveCount(0);
     await expect(free.getByText("No openings in weekday hours, 9 am to 6 pm.")).toBeVisible();
+    const centered = await free.evaluate(card => {
+      const center = (el: Element) => {
+        const rect = el.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      };
+      const count = [...card.querySelectorAll("h3")].find(heading => heading.textContent?.includes("openings"))!;
+      return Math.abs(center(count) - center(card.querySelector("summary")!));
+    });
+    expect(centered).toBeLessThanOrEqual(1);
     await expect(free.locator("[data-opening]")).toHaveCount(0);
     await free.screenshot({ animations: "disabled", path: testInfo.outputPath(`free-weekday-${width}-${theme}.png`) });
     for (const control of [availability, duration]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -823,8 +832,7 @@ for (const width of [390, 820, 1200]) {
         await expect(page.locator('[role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"]').first())
           .toHaveCSS("color", dark ? "rgb(145, 201, 255)" : "rgb(7, 85, 168)");
         const schedule = tab === "Schedule";
-        const titleSize = schedule ? (width === 390 ? "18px" : "22px") : "16px";
-        await expect(banner.locator("h2")).toHaveCSS("font-size", titleSize);
+        await expect(banner.locator("h2")).toHaveCSS("font-size", "16px");
         await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(248, 248, 251)" : "rgb(28, 35, 47)");
         await expect(heroBanner.locator(":scope > div")).toHaveCSS("background-color", dark ? "rgb(27, 52, 43)" : "rgb(222, 244, 228)");
         await expect(banner.locator("p")).toHaveCSS("font-size", "14px");

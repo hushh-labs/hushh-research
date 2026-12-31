@@ -188,7 +188,6 @@
 }
 .banner[data-calendar-hero-banner="schedule"] .art { grid-area: 1 / 2 / 3 / 3; }
 .banner[data-calendar-hero-banner="schedule"] .summary { align-self: end; }
-.banner[data-calendar-hero-banner="schedule"] .summary h2 { font-size: 22px; letter-spacing: -.035em; }
 .banner[data-calendar-hero-banner="schedule"] .count:not(:hover) { text-decoration: none; }
 .banner[data-calendar-hero-banner="schedule"] .trailing {
   align-self: start;
@@ -202,5 +201,4 @@
     padding: 9px 2.5cqi 9px 5.5cqi;
     column-gap: 4px;
   }
-  .banner[data-calendar-hero-banner="schedule"] .summary h2 { font-size: 18px; }
 }
