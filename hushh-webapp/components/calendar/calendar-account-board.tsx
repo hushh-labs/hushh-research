@@ -672,8 +672,10 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     }
     return { done, failure: null };
   };
+  /** A meeting's name, with what tells it from another of the same name on this day. */
+  const nameHere = (event: CalendarEventSummary) => fullNameOf(event, [...dayCopies.byKey.values()], zone);
   const changeFailed = (failure: unknown, done: readonly Removal[], asked: readonly Removal[]) => morphyToast.error(
-    [...removedLines(done, asked).map(line => `${line}.`), userSafeToastErrorMessage(failure, "Calendar couldn't be changed. Try again.")].join(" "),
+    [...removedLines(done, asked, nameHere).map(line => `${line}.`), userSafeToastErrorMessage(failure, "Calendar couldn't be changed. Try again.")].join(" "),
     { className: presentationStyles.toast });
   const keepMeeting = async (kept: CalendarEventSummary, going: Removal[], owner: () => boolean) => {
     if (busy || actionBusy || !live || !going.length) return;
@@ -683,7 +685,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       // Someone else is signed in now: none of this is theirs to read.
       if (!owner()) return;
       if (failure) { changeFailed(failure, done, going); return; }
-      setOverlapConfirmation({ id: `${occurrenceKey(kept)}:${Date.now()}`, message: `Kept ${kept.title || "meeting"}; ${removedLines(done, going).join(", ")}.` });
+      setOverlapConfirmation({ id: `${occurrenceKey(kept)}:${Date.now()}`, message: `Kept ${nameHere(kept)}; ${removedLines(done, going, nameHere).join(", ")}.` });
     } finally {
       setActionBusy(false);
       settleChange();
