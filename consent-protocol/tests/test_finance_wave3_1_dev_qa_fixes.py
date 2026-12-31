@@ -255,11 +255,9 @@ class _FakeNamedTool:
 
 
 def test_blocked_for_structured_identifier_in_search_catches_an_account_number_not_a_date() -> None:
-    """Direct, non-AI test of the guard itself. Proves both of the boundary
-    bugs flagged in review are gone now that the guard reuses the existing,
-    already-audited consent_safe_summarizer.scrub_sensitive_text rather than a
-    new pattern: a plain 16-digit account/card number is caught, and a
-    legitimate public ISO date is not mistaken for one."""
+    """The guard itself, with no model: a 16-digit card number is refused, a real
+    date and an ordinary question are not, and only the outbound search tool is
+    checked."""
     google_search = _FakeNamedTool("google_search")
     other_tool = _FakeNamedTool("read_portfolio_context")
 
@@ -271,8 +269,7 @@ def test_blocked_for_structured_identifier_in_search_catches_an_account_number_n
     assert blocked["status"] == "blocked"
     assert blocked["reason"] == "private_identifier_in_search_request"
 
-    # A legitimate public ISO date is not mistaken for an account number
-    # (the bug in the earlier, reverted pattern).
+    # A real public date is not mistaken for an account number.
     assert (
         blocked_for_structured_identifier_in_search(
             google_search,
@@ -301,15 +298,7 @@ def test_blocked_for_structured_identifier_in_search_catches_an_account_number_n
 def test_blocked_for_structured_identifier_in_search_catches_an_eight_digit_account_number() -> (
     None
 ):
-    """Round 5 of review found a real gap: an 8-digit account number in plain
-    prose slipped past the guard, because the shared
-    consent_safe_summarizer.py pattern only matched runs of 9+ contiguous
-    digits. Fixed by widening _LONG_ACCOUNT_DIGITS_RE from {9,17} to {8,17}:
-    a one-character change to an existing pattern's bound, so it adds no new
-    re.compile call and the architecture ratchet (9 compiled patterns in
-    that file) is unaffected. Proves the 8-digit case is now caught, and
-    that the wider bound still does not mistake a legitimate public ISO
-    date for an account number."""
+    """Eight digits in a row are refused; a real hyphenated date is not."""
     google_search = _FakeNamedTool("google_search")
 
     blocked = blocked_for_structured_identifier_in_search(
@@ -319,7 +308,7 @@ def test_blocked_for_structured_identifier_in_search_catches_an_eight_digit_acco
     assert blocked["status"] == "blocked"
     assert blocked["reason"] == "private_identifier_in_search_request"
 
-    # The widened bound still leaves a legitimate public ISO date alone.
+    # A real public date is left alone.
     assert (
         blocked_for_structured_identifier_in_search(
             google_search,
@@ -332,16 +321,7 @@ def test_blocked_for_structured_identifier_in_search_catches_an_eight_digit_acco
 def test_blocked_for_structured_identifier_in_search_catches_a_grouped_eight_digit_account_number() -> (
     None
 ):
-    """Round 6 of review found that the 8-digit fix above only covers a
-    contiguous run of digits: an account number written as two groups of
-    4, like "1234 5678" or "1234-5678", has a space or hyphen in the
-    middle and still slipped past _LONG_ACCOUNT_DIGITS_RE untouched.
-    Fixed by widening that same pattern (still a single re.compile call,
-    so the architecture ratchet is unaffected) to also match digits split
-    into exactly two groups by one space or hyphen. A negative lookahead
-    excludes the specific 4-2-2 shape of an ISO date (YYYY-MM-DD), which
-    always has two separators, not one, so a date like 2026-12-30 is
-    still left alone."""
+    """Eight digits split 4+4 by a space or hyphen are refused; dates are not."""
     google_search = _FakeNamedTool("google_search")
 
     for grouped_request in (
@@ -368,14 +348,7 @@ def test_blocked_for_structured_identifier_in_search_catches_a_grouped_eight_dig
 
 
 def test_blocked_for_structured_identifier_in_search_rejects_non_date_four_two_two_forms() -> None:
-    """Round 7 of review found the round-6 date exemption was too loose:
-    it accepted any 4-2-2 digit grouping joined by a space OR a hyphen,
-    with no check that the middle and last groups were an actual valid
-    month (01-12) and day (01-31). That let an 8-digit number shaped
-    like a date, but not actually one, bypass the block entirely --
-    either by using a space instead of a hyphen, or by using
-    calendar-invalid values. Fixed by requiring the exemption to match
-    only a hyphenated YYYY-MM-DD with a valid month and day."""
+    """Only a hyphenated date with a real month and day is treated as a date."""
     google_search = _FakeNamedTool("google_search")
 
     for non_date_request in (
@@ -400,21 +373,36 @@ def test_blocked_for_structured_identifier_in_search_rejects_non_date_four_two_t
     )
 
 
-def test_structured_identifier_guard_keeps_real_dates_timestamps_and_amounts() -> None:
-    """The date and slash/dot rules leave ordinary public figures searchable."""
+def test_structured_identifier_guard_keeps_dates_year_ranges_and_amounts() -> None:
+    """The number rules leave ordinary public questions searchable."""
     google_search = _FakeNamedTool("google_search")
     for text in (
         "rate on 2024-02-29",
         "rate as of 2026-12-30 14:05",
         "is $1234567.89 above the 2026 estate tax limit?",
+        "2025-2026 tax brackets",
+        "401k limit 2025/2026",
+        "401k limits 2022 2023 2024 2025 2026",
+        "2025-2026 30-year mortgage rates",
+        "S&P 500 2020-2024 return",
     ):
         assert (
             blocked_for_structured_identifier_in_search(google_search, {"request": text}) is None
         ), text
-    # A real date does not shelter an account number written after it.
-    assert blocked_for_structured_identifier_in_search(
-        google_search, {"request": "as of 2026-12-30 12345678"}
-    )
+    # A real date or a year range does not shelter the number it runs into.
+    for text in (
+        "as of 2026-12-30 12345678",
+        "2025-2026 12345678",
+        "2025-2026 1234",
+        "2025-2026-1234",
+        "2025 2026/5678",
+        "2025-2026 2027 1234",
+        "2025-2026 2026 12 30",
+        "2025-1234",
+        "1234-2025",
+        "20252026",
+    ):
+        assert blocked_for_structured_identifier_in_search(google_search, {"request": text}), text
 
 
 class _FinanceScriptedLlm(BaseLlm):
@@ -477,15 +465,10 @@ class _FinanceScriptedLlm(BaseLlm):
 
 
 def read_google_search_result_from_request(llm_request: LlmRequest) -> str:
-    """Round 7 of review found the scripted follow-up answer in two tests
-    was built from a Python variable chosen at test-definition time, not
-    from what the real (mocked) google_search dispatch actually returned
-    in the previous turn -- so a missing or dropped search result would
-    still have passed. This reads the real google_search function
-    response out of the incoming model request's accumulated
-    conversation history (llm_request.contents), the same place a real
-    model would see it, and fails loudly if it is not there, so a
-    missing or dropped search result fails the test too."""
+    """The google_search result as the model receives it on the follow-up step.
+
+    Read from llm_request.contents, so a test that builds its reply from this
+    fails when the result is missing from the request."""
     for content in llm_request.contents or []:
         for part in content.parts or []:
             function_response = part.function_response
@@ -518,18 +501,10 @@ def _finance_turn_state(session_id: str) -> dict[str, Any]:
 async def test_a_standalone_public_limit_question_actually_loads_the_sourcing_rule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Run a real turn where the model asks for a public figure (a 401(k)
-    limit) with no portfolio or Plaid data in play. Prove the skill's
-    sourcing rule actually reaches the model (not just that a file says
-    so), that google_search is available for it to cite with, that
-    google_search is actually dispatched for real (captured at the real
-    AgentTool boundary, the same technique the mixed-turn tests below
-    use), and -- the round-7 review gap -- that the final reply is built
-    by actually reading the real google_search function response back
-    out of the incoming model request (read_google_search_result_from_request),
-    not from a value chosen at test-definition time that only happened
-    to look consistent with it. A missing or dropped search result would
-    fail this test loudly, not pass it silently."""
+    """A real turn asks for a public figure (a 401(k) limit) with no private data
+    in play. The skill's sourcing rule reaches the model, google_search is
+    offered and really dispatched, and the reply is built from the result in the
+    model request, so a missing result fails the test."""
     from google.adk.tools.agent_tool import AgentTool
 
     dispatch_calls: list[dict[str, Any]] = []
@@ -647,17 +622,11 @@ async def test_a_standalone_public_limit_question_actually_loads_the_sourcing_ru
 async def test_a_private_only_figure_never_triggers_an_external_search_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Run a real turn about the owner's own linked data. Unlike the earlier
-    version of this test, the private read is not scripted text: it goes
-    through the real NativePortfolioContext.read_portfolio_context, wired
-    into the agent the same way production code wires it in
-    (pod_agui_context.py), reading a synthetic-but-genuine authorized
-    record via the proven prefetched_mirror seam (see
-    test_portfolio_repeat_read.py). This proves a real authorized private
-    read can complete with zero outbound calls, not just that scripted text
-    never mentions search. Also capture the real AgentTool dispatch that
-    would send a request to the child search agent, so the "zero search
-    calls" claim is observed at the actual outbound boundary."""
+    """A real turn about the owner's own linked data makes no outbound search.
+
+    The private read goes through NativePortfolioContext, wired in as in
+    pod_agui_context.py, over a synthetic authorized record. Search calls are
+    captured at the AgentTool dispatch."""
     from google.adk.tools.agent_tool import AgentTool
 
     dispatch_calls: list[dict[str, Any]] = []
@@ -855,8 +824,8 @@ async def test_a_mixed_question_with_a_planted_account_number_makes_zero_outboun
         portfolio_ctx.finish()
 
     # The real dispatch toward the child search agent was never constructed
-    # or called, proven directly at the boundary Kushal pointed to, not
-    # inferred from the returned text.
+    # or called, proven at the dispatch itself, not inferred from the
+    # returned text.
     assert dispatch_calls == []
 
     search_responses = [
@@ -894,13 +863,7 @@ async def test_a_mixed_question_with_a_planted_account_number_makes_zero_outboun
 async def test_a_mixed_question_with_a_planted_grouped_account_number_makes_zero_outbound_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Round 6 of review pointed out that the test above only proves zero
-    outbound calls for a contiguous planted account number. It asked for
-    the same real, full-turn proof -- captured at the actual AgentTool
-    dispatch boundary, not just at the blocked_for_structured_identifier_in_search
-    guard function directly -- for an 8-digit account number written as
-    two groups, like "1234 5678". This mirrors the test above exactly,
-    swapping only the planted number's shape."""
+    """The same dispatch boundary for eight digits split 4+4 by a space."""
     from google.adk.tools.agent_tool import AgentTool
 
     dispatch_calls: list[dict[str, Any]] = []
@@ -1024,13 +987,7 @@ async def test_a_mixed_question_with_a_planted_grouped_account_number_makes_zero
 async def test_a_mixed_question_with_a_planted_eight_digit_contiguous_account_number_makes_zero_outbound_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Round 7 of review found the real-dispatch-boundary tests only
-    exercised a 16-digit contiguous number (already caught by the older
-    card-PAN pattern) and an 8-digit space-grouped number, skipping an
-    8-digit CONTIGUOUS number -- the exact case the round-5 floor
-    widening (9 -> 8) was meant to cover at this real boundary, not just
-    at the direct guard-function level. Mirrors the tests above exactly,
-    swapping only the planted number's shape."""
+    """The same dispatch boundary for eight digits in a row."""
     from google.adk.tools.agent_tool import AgentTool
 
     dispatch_calls: list[dict[str, Any]] = []
@@ -1148,13 +1105,7 @@ async def test_a_mixed_question_with_a_planted_eight_digit_contiguous_account_nu
 async def test_a_mixed_question_with_a_planted_hyphenated_account_number_makes_zero_outbound_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Round 7 of review also asked for the hyphenated 4-4 form (e.g.
-    "1234-5678") at this same real dispatch boundary, alongside the
-    space-separated form already covered above -- since the round-7
-    tightened date exemption now distinguishes a hyphenated grouping
-    from a space-separated one, both need their own real-boundary
-    proof, not just the space-separated one. Mirrors the tests above
-    exactly, swapping only the planted number's shape."""
+    """The same dispatch boundary for eight digits split 4+4 by a hyphen."""
     from google.adk.tools.agent_tool import AgentTool
 
     dispatch_calls: list[dict[str, Any]] = []
@@ -1285,10 +1236,10 @@ async def test_a_mixed_question_with_a_planted_hyphenated_account_number_makes_z
 async def test_a_mixed_question_with_an_impossible_date_or_slash_dot_number_makes_zero_outbound_calls(
     monkeypatch: pytest.MonkeyPatch, planted_account_number: str
 ) -> None:
-    """The same real dispatch boundary for the forms that are not real dates:
-    hyphenated dates the calendar does not have, and 8 digits grouped by a
-    slash or dot, also when a real date comes right before them. The clean mixed test below is the control: its request
-    carries the real date 2026-12-30 and does reach the dispatch."""
+    """The same dispatch boundary for hyphenated dates the calendar does not
+    have, and for eight digits grouped by a slash or dot, also right after a real
+    date. The clean mixed test below is the control: its request carries the real
+    date 2026-12-30 and does reach the dispatch."""
     from google.adk.tools.agent_tool import AgentTool
 
     dispatch_calls: list[dict[str, Any]] = []
@@ -1405,34 +1356,17 @@ async def test_a_mixed_question_with_an_impossible_date_or_slash_dot_number_make
 async def test_a_mixed_question_with_a_clean_public_query_reaches_the_real_dispatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A scripted turn asks a clean, date-bearing public question with no
-    private marker in it, in the same step as a real authorized private
-    portfolio read (via the real NativePortfolioContext, not scripted
-    text) -- a genuinely mixed turn, not just a public-only one. Prove the
-    real pre-dispatch guard lets the search through to the actual
-    AgentTool dispatch, captured directly, with the outbound args held to
-    strict equality against only the clean public text (so no private
-    marker rides along even though a private read happened in the same
-    turn); prove the private read independently succeeds with an explicit
-    positive check (not just "wasn't blocked"); and prove the final reply
-    text carries a source and year for the public figure alongside the
-    private figure.
+    """One step makes a clean, dated public search beside a real private read.
 
-    Round 6 of review found two gaps here: the final reply text was
-    scripted independently of the value the mocked dispatch actually
-    returned (so it only looked consistent, by coincidence of having
-    typed the same words twice), and the private and public figures
-    shared the same year (2026), so a year assertion could pass even if
-    it were really reading the private date. Fixed the year gap by
-    giving the private record (_synthetic_mirror) a different year
-    (2025) from the public figure (2026), so the two can't be confused.
+    The search reaches the AgentTool dispatch with only the public text, the
+    private read succeeds, and the reply carries both figures. The private record
+    is dated 2025 and the public figure 2026, so neither year can stand in for
+    the other.
 
     The reply is built only from the request the model is really given on the
-    follow-up step, so it fails if that request loses the google_search
-    result. It used to: the private portfolio facts arrive as user-role text
-    after the tool results, and when chat_memory.fit_recent_context trimmed
-    an over-budget request it took that text for a newer turn and dropped the
-    question and the search result."""
+    follow-up step, so it fails if that request loses the google_search result.
+    The private facts arrive there as user-role text after the tool results, and
+    trimming an over-budget request must not take them for a newer turn."""
     from google.adk.tools.agent_tool import AgentTool
 
     dispatch_calls: list[dict[str, Any]] = []
