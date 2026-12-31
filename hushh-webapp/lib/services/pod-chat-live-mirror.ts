@@ -60,6 +60,7 @@ const BACKOFF_MS = [1_500, 3_000, 6_000, 15_000] as const;
 export const POD_EVENTS_SILENT_MS = 60_000;
 
 const STOP_RETRIES = 3;
+const BUSY_RETRY_MS = 2_000;
 
 function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -134,10 +135,12 @@ export async function subscribePodChatRunEvents(input: {
 }): Promise<void> {
   const { vaultOwnerToken, isCurrent, signal, onEvent } = input;
   let attempt = 0;
-  let resumed = false;
+  let connectedBefore = false;
+  let interrupted = false;
 
   while (!signal.aborted && isCurrent()) {
     const connection = watchEventsConnection(signal);
+    let endedByServer = false;
     try {
       const response = await ApiService.ownerPodRequest(
         "agent-chat/events",
@@ -179,7 +182,10 @@ export async function subscribePodChatRunEvents(input: {
       try {
         while (!signal.aborted && isCurrent()) {
           const { value, done } = await reader.read();
-          if (done) break;
+          if (done) {
+            endedByServer = !connection.signal.aborted;
+            break;
+          }
           connection.touch();
           const parsed = parseSSEBlocks(decoder.decode(value, { stream: true }), remainder, "message");
           remainder = parsed.remainder;
@@ -197,8 +203,9 @@ export async function subscribePodChatRunEvents(input: {
               const active = payload.active
                 .map(parseActiveSummary)
                 .filter((item): item is ActivePodRunSummary => item !== null);
-              onEvent({ type: "snapshot", active, resumed });
-              resumed = true;
+              onEvent({ type: "snapshot", active, resumed: connectedBefore && interrupted });
+              connectedBefore = true;
+              interrupted = false;
             } else if (block.event === "conversation_title_changed") {
               const conversationId = payload.conversationId;
               if (typeof conversationId === "string" && conversationId.trim() && conversationId.length <= 256) {
@@ -236,6 +243,8 @@ export async function subscribePodChatRunEvents(input: {
     } finally {
       connection.stop();
     }
+    // The gateway ends a healthy stream on purpose now and then; nothing is missed in between.
+    if (!endedByServer) interrupted = true;
     if (signal.aborted || !isCurrent()) return;
     const waitMs = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 15_000;
     attempt += 1;
@@ -359,7 +368,7 @@ export async function attachPodChatLiveStream(input: {
 }): Promise<{ attached: boolean; completed: boolean }> {
   const { conversationId, vaultOwnerToken, isCurrent, signal, handlers } = input;
   const active = () => isCurrent() && !signal.aborted;
-  const response = await ApiService.ownerPodRequest(
+  const attach = () => ApiService.ownerPodRequest(
     `agent-chat/runs/${encodeURIComponent(conversationId)}/stream`,
     {
       method: "GET",
@@ -375,6 +384,13 @@ export async function attachPodChatLiveStream(input: {
     undefined,
     active,
   );
+  let response = await attach();
+  // Busy is temporary, and once the turn ends the agent answers 204.
+  while (response.status === 503 && active()) {
+    await sleepWithAbort(BUSY_RETRY_MS, signal);
+    if (!active()) break;
+    response = await attach();
+  }
 
   if (response.status === 204 || response.status === 404 || response.status === 405) {
     await response.body?.cancel().catch(() => undefined);

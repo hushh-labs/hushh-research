@@ -2018,6 +2018,8 @@ function isMissingChat(error: unknown): boolean {
   return error instanceof Error && "status" in error && error.status === 404;
 }
 
+const CHAT_RELOAD_RETRY_MS = [2_000, 4_000, 8_000, 15_000, 30_000, 60_000] as const;
+
 export function AgentChatWorkspace({
   className,
   retainedCanonicalRoot = false,
@@ -17812,8 +17814,35 @@ export function AgentChatWorkspace({
   isLocalTurnBusyRef.current = isStreaming || isChatLoading;
   const localTurnFinishedAtRef = useRef<Map<string, number>>(new Map());
   const activeRemoteRunsRef = useRef<Map<string, PodChatTransportKind>>(new Map());
-  const runsStartedWhileBusyRef = useRef(0);
+  const runsDuringLocalTurnRef = useRef(0);
   const activeMirrorRef = useRef<{ conversationId: string; controller: AbortController } | null>(null);
+
+  const reloadOpenChat = useCallback(async (openId: string, ownerId: string) => {
+    const chatEpoch = chatSessionRef.current.value;
+    const isOpen = () =>
+      isWorkspaceMountedRef.current &&
+      workspaceOwnerIdRef.current === ownerId &&
+      chatSessionRef.current.isCurrent(chatEpoch) &&
+      conversationIdRef.current === openId;
+    dispatchAgentChatHistoryInvalidated(ownerId);
+    for (const retryAfterMs of CHAT_RELOAD_RETRY_MS) {
+      const token = getVaultOwnerToken();
+      if (!token) return;
+      try {
+        await restoreConversationMessages(
+          openId, token, () => isOpen() && !isLocalTurnBusyRef.current, true,
+        );
+        return;
+      } catch {
+        await new Promise((resolve) => window.setTimeout(resolve, retryAfterMs));
+      }
+      if (!isOpen()) return;
+      if (isLocalTurnBusyRef.current) {
+        runsDuringLocalTurnRef.current += 1;
+        return;
+      }
+    }
+  }, [getVaultOwnerToken, restoreConversationMessages]);
 
   const attachRemoteLiveTurn = useCallback(
     (targetConversationId: string) => {
@@ -17941,7 +17970,7 @@ export function AgentChatWorkspace({
             conversationId: targetConversationId,
             transport: activeRemoteRunsRef.current.get(targetConversationId) ?? "ag-ui",
             vaultOwnerToken: token,
-            isCurrent: isStillMirroring,
+            isCurrent: () => isStillMirroring() && (bubbleMounted || !isLocalTurnBusyRef.current),
             signal: controller.signal,
             locationChatReview: locationChatReviewEnabled,
             handlers: {
@@ -18121,22 +18150,12 @@ export function AgentChatWorkspace({
             setStoppableTurn(false);
             stopActiveTurnRef.current = null;
           }
-          if (outcome.attached || bubbleMounted) {
-            const latestToken = getVaultOwnerToken();
-            if (latestToken) {
-              dispatchAgentChatHistoryInvalidated(ownerId);
-              await restoreConversationMessages(
-                targetConversationId,
-                latestToken,
-                () =>
-                  isWorkspaceMountedRef.current &&
-                  chatSessionRef.current.isCurrent(chatEpoch) &&
-                  conversationIdRef.current === targetConversationId,
-                true,
-              ).catch(() => undefined);
-              void loadConversationList(true).catch(() => undefined);
-            }
+          if (!bubbleMounted && isLocalTurnBusyRef.current) {
+            runsDuringLocalTurnRef.current += 1;
+            return;
           }
+          await reloadOpenChat(targetConversationId, ownerId);
+          void loadConversationList(true).catch(() => undefined);
         } finally {
           mirrorFinalizationWatchdog.dispose();
           controller.signal.removeEventListener("abort", disposeMirrorWatchdog);
@@ -18153,25 +18172,11 @@ export function AgentChatWorkspace({
       isPuppySurface,
       loadConversationList,
       locationChatReviewEnabled,
+      reloadOpenChat,
       resetResponseOutput,
-      restoreConversationMessages,
       updateMessage,
     ],
   );
-
-  const reloadOpenChat = (openId: string, ownerId: string, stillCurrent: () => boolean) => {
-    const latestToken = getVaultOwnerToken();
-    if (!latestToken) return;
-    const chatEpoch = chatSessionRef.current.value;
-    dispatchAgentChatHistoryInvalidated(ownerId);
-    void restoreConversationMessages(
-      openId,
-      latestToken,
-      () => stillCurrent() && chatSessionRef.current.isCurrent(chatEpoch) &&
-        conversationIdRef.current === openId && !isLocalTurnBusyRef.current,
-      true,
-    ).catch(() => undefined);
-  };
 
   const onOwnerChatEvent = useEffectEvent((
     event: PodChatRunEvent,
@@ -18184,7 +18189,7 @@ export function AgentChatWorkspace({
       const currentConv = conversationIdRef.current;
       if (currentConv && activeRemoteRunsRef.current.has(currentConv)) attachRemoteLiveTurn(currentConv);
       else if (currentConv && event.resumed && !isLocalTurnBusyRef.current) {
-        reloadOpenChat(currentConv, ownerId, stillCurrent);
+        void reloadOpenChat(currentConv, ownerId);
       }
       // A title change may have committed before this subscription or while it reconnected.
       dispatchAgentChatTitlesChanged(ownerId);
@@ -18199,7 +18204,7 @@ export function AgentChatWorkspace({
     if (event.type === "run_started") {
       activeRemoteRunsRef.current.set(event.conversationId, event.transport);
       if (event.conversationId === conversationIdRef.current) {
-        if (isLocalTurnBusyRef.current) runsStartedWhileBusyRef.current += 1;
+        if (isLocalTurnBusyRef.current) runsDuringLocalTurnRef.current += 1;
         attachRemoteLiveTurn(event.conversationId);
       } else {
         void loadConversationList(true).catch(() => undefined);
@@ -18220,7 +18225,7 @@ export function AgentChatWorkspace({
       wasRemoteRun &&
       !isRecentLocalTurn
     ) {
-      reloadOpenChat(event.conversationId, ownerId, stillCurrent);
+      void reloadOpenChat(event.conversationId, ownerId);
     }
     void loadConversationList(true).catch(() => undefined);
   });
@@ -18259,12 +18264,12 @@ export function AgentChatWorkspace({
 
   // One of the runs is this device's own; another came from a second device.
   const settleOverlappingRun = useEffectEvent(() => {
-    const overlapped = runsStartedWhileBusyRef.current > 1;
-    runsStartedWhileBusyRef.current = 0;
+    const overlapped = runsDuringLocalTurnRef.current > 1;
+    runsDuringLocalTurnRef.current = 0;
     const openId = conversationIdRef.current;
     if (!overlapped || !openId || !applicationOwnerId) return;
     if (activeRemoteRunsRef.current.has(openId)) attachRemoteLiveTurn(openId);
-    else reloadOpenChat(openId, applicationOwnerId, () => isWorkspaceMountedRef.current);
+    else void reloadOpenChat(openId, applicationOwnerId);
   });
   useEffect(() => {
     if (!isStreaming && !isChatLoading) settleOverlappingRun();

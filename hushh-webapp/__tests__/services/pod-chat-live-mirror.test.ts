@@ -286,4 +286,54 @@ describe("pod-chat-live-mirror", () => {
       vi.useRealTimers();
     }
   });
+
+  it("does not report missed turns when the server ends a healthy stream", async () => {
+    vi.useFakeTimers();
+    try {
+      const abort = new AbortController();
+      const resumed: boolean[] = [];
+      vi.spyOn(ApiService, "ownerPodRequest")
+        .mockResolvedValueOnce(sseResponse(['event: snapshot\ndata: {"active":[]}\n\n']))
+        .mockImplementation(async () => openStream());
+      const running = subscribePodChatRunEvents({
+        vaultOwnerToken: "tok",
+        isCurrent: () => true,
+        signal: abort.signal,
+        onEvent: (event) => { if (event.type === "snapshot") resumed.push(event.resumed); },
+      });
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(resumed).toEqual([false, false]);
+      abort.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      await running;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps trying to follow a turn while the gateway is busy", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(ApiService, "ownerPodRequest")
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockResolvedValueOnce(sseResponse([
+          'data: {"type":"TEXT_MESSAGE_CONTENT","delta":"Hi"}\n\n',
+          'data: {"type":"RUN_FINISHED"}\n\n',
+        ]));
+      const onText = vi.fn();
+      const following = attachPodChatLiveStream({
+        conversationId: "conv-1",
+        transport: "ag-ui",
+        vaultOwnerToken: "tok",
+        isCurrent: () => true,
+        signal: new AbortController().signal,
+        handlers: { onText },
+      });
+      await vi.runAllTimersAsync();
+      expect(await following).toEqual({ attached: true, completed: true });
+      expect(onText).toHaveBeenCalledWith("Hi");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
