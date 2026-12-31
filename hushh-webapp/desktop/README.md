@@ -30,7 +30,9 @@ npm run engine                             # llama-server, once
 npm start
 ```
 
-`npm run check` checks types and runs the unit tests. `npm run test:window` opens the real app, for the window and the vault. `npm run dist` makes an unsigned installer for this system.
+`NEXT_PUBLIC_APP_URL` names the One website for signing in and for requests, `https://dev.one.hussh.ai` by default. Set the same one for the pages and for the app.
+
+`npm run check` checks types and runs the unit tests. `npm run test:window` opens the real app, for the window, the vault and signing in. `npm run dist` makes an unsigned installer for this system.
 
 ## Where things are
 
@@ -45,6 +47,7 @@ desktop/src/main/     the app's own process
   context-menu.ts     the right-click menu
   security-policy.mjs the security rules, without Electron
   profile/            who uses One here without an account
+  account/            signing in, One's servers, and answers from the browser
   models/             hardware check, model download and the model server
   vault/              the key store and encrypted storage
   agent/              One's own work without the internet: files, tools and cards
@@ -58,6 +61,15 @@ desktop/src/preload/  what One's pages can see of the app
 3. One line in `src/preload/one.ts`, and its type in `DesktopBridge` in `lib/desktop/runtime.ts`.
 
 For news without a question, such as progress, use `DesktopEvents` and `desktop.tell`. Stop what you started in `desktop.onQuit`.
+
+## One account
+
+Without an account, nothing leaves this computer: `/api` answers 404 and other sites are blocked. `useAuth()` alone says who is signed in, and the page reports it with `account.report`.
+
+- **Signing in** (`account.ts`, `ask-browser.ts`): the system browser opens `/desktop/sign-in` on One's website. A person who is already signed in there only authorizes the computer. The browser gives a one-time code to a port on this computer, and the app trades it for a session. The server needs `DESKTOP_SIGN_IN_ENABLED=true`.
+- **One's servers** (`cloud.ts`): `/api` goes to One's website as it streams, without cookies. The person's private agent is reached directly.
+- **Google and other providers** (`returns.ts`, `waiting-popup.ts`): their page opens in the system browser. It returns to One's website as on the web, and `proxy.ts` hands the answer back to the popup that waits in the app. A provider whose address doesn't carry its own return calls `expectPopupReturn` or `leaveForProvider` first. Use `oneWebOrigin()` instead of `window.location.origin` for an address that a server or a provider sees.
+- **Not there yet:** a new account's phone check and Google Drive's file picker need the browser.
 
 ## Local models
 
