@@ -117,6 +117,8 @@ class ForYouCard(BaseModel):
     topic: str = Field(default="", max_length=60)
     url: str | None = Field(default=None, max_length=2_048)
     source: str | None = Field(default=None, max_length=80)
+    # The picture the story's own page names for link previews; news only.
+    image: str | None = Field(default=None, max_length=2_048)
 
 
 class _DraftCard(BaseModel):
@@ -484,7 +486,27 @@ async def model_cards(
     )
     draft = ForYouDraft.model_validate(turn.structured_output)
     sources = {ref: (url, titles.get(url, "")) for url, ref in refs.items()}
-    return finish_cards(draft, sources=sources, seen=seen)
+    cards = finish_cards(draft, sources=sources, seen=seen)
+    return await _add_story_images(cards, check)
+
+
+async def _add_story_images(
+    cards: list[ForYouCard], check: Callable[[], Awaitable[None]]
+) -> list[ForYouCard]:
+    """Give news cards the picture their story names; a card without one keeps none."""
+    from hushh_mcp.services.feed_card_images import story_images, with_images
+
+    news = [index for index, card in enumerate(cards) if card.kind == "news" and card.url]
+    if not news:
+        return cards
+    images = await story_images([cards[index].url or "" for index in news])
+    await check()
+    updated = list(cards)
+    for index, card in zip(
+        news, with_images([cards[index] for index in news], images), strict=True
+    ):
+        updated[index] = card
+    return updated
 
 
 def _seen_links(record: dict[str, Any] | None, today: str) -> list[dict[str, str]]:

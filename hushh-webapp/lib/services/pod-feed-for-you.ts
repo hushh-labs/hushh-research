@@ -15,6 +15,8 @@ export type PodForYouCard = {
   topic: string;
   url: string | null;
   source: string | null;
+  /** The picture the story's own page names for link previews; news only. */
+  image: string | null;
 };
 
 /** Why there are no cards, when there are none. "none": never made yet. */
@@ -63,6 +65,7 @@ export function readPodForYou(body: unknown): PodForYou | null {
       topic: text(card.topic, 60),
       url,
       source: text(card.source, 80) || null,
+      image: kind === "news" ? httpsUrl(card.image) : null,
     });
   }
   return {
