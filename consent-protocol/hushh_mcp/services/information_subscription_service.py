@@ -867,13 +867,17 @@ class PostgresSubscriptionStore:
     ) -> tuple[list[InformationSubscription], str | None]:
         # Use the release owner/created index. UUID breaks ties when a transaction
         # creates multiple subscriptions at the same time. Filter scopes after the window.
-        after = " AND (created_at, subscription_id) < ($3, $4)" if cursor else ""
+        boundary_at, boundary_id = cursor or (None, None)
         async with self._shopping_read() as conn:
             rows = await conn.fetch(
-                f"""
+                """
                 WITH candidates AS MATERIALIZED (
                     SELECT created_at, subscription_id, scope FROM public.information_subscriptions
-                    WHERE owner_user_id = $1 {after}
+                    WHERE owner_user_id = $1
+                      AND (created_at, subscription_id) <= (
+                          COALESCE($3::timestamptz, 'infinity'::timestamptz),
+                          COALESCE($4::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))
+                      AND subscription_id IS DISTINCT FROM $4
                     ORDER BY created_at DESC, subscription_id DESC LIMIT $2
                 )
                 SELECT c.created_at AS boundary_at, c.subscription_id AS boundary_id, s.*
@@ -883,7 +887,8 @@ class PostgresSubscriptionStore:
                 """,
                 owner,
                 limit + 1,
-                *(cursor or ()),
+                boundary_at,
+                boundary_id,
             )
         next_cursor = None
         if len(rows) > limit:
@@ -897,8 +902,7 @@ class PostgresSubscriptionStore:
         # Resolve a cursor only in the owner's ledger. Keep non-shopping activity
         # inside the physical window so sparse pages can advance without leaking peers.
         async with self._shopping_read() as conn:
-            after = ""
-            cursor_args: tuple[int, ...] = ()
+            stamp: int | None = None
             if cursor is not None:
                 stamp = await conn.fetchval(
                     "SELECT issued_at FROM public.consent_audit WHERE id=$1::bigint AND user_id=$2",
@@ -909,13 +913,15 @@ class PostgresSubscriptionStore:
                     raise SubscriptionError(
                         "INVALID_CURSOR", "Invalid activity cursor.", status_code=422
                     )
-                after = " AND (issued_at, id) < ($6::bigint, $7::bigint)"
-                cursor_args = (stamp, cursor)
             rows = await conn.fetch(
-                f"""
+                """
                 WITH candidates AS MATERIALIZED (
                     SELECT id, action, agent_id, scope, issued_at, metadata
-                    FROM public.consent_audit WHERE user_id = $1 {after}
+                    FROM public.consent_audit WHERE user_id = $1
+                      AND (issued_at, id) <= (
+                          COALESCE($6::bigint, 9223372036854775807),
+                          COALESCE($7::bigint, 9223372036854775807))
+                      AND id IS DISTINCT FROM $7
                     ORDER BY issued_at DESC, id DESC LIMIT $4
                 ), scanned AS MATERIALIZED (
                     SELECT * FROM candidates ORDER BY issued_at DESC, id DESC LIMIT $5
@@ -941,7 +947,8 @@ class PostgresSubscriptionStore:
                 min(per_subscription, 41),
                 _SHOPPING_AUDIT_WINDOW + 1,
                 _SHOPPING_AUDIT_WINDOW,
-                *cursor_args,
+                stamp,
+                cursor,
             )
         return [dict(row) for row in rows if row["id"] is not None], rows[0]["frontier"]
 
