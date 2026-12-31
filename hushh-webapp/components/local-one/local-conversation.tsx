@@ -14,6 +14,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { ArrowBendUpLeft, ChevronDown, Plus, StopSquare, X } from "@/components/icons";
 import { FileChip, LocalMessage } from "@/components/local-one/local-message";
 import { readAttachment, READABLE_FILES } from "@/components/local-one/read-attachment";
+import { useLocalDrafts } from "@/components/local-one/use-local-drafts";
 import { computeChatTimeSeparators } from "@/lib/agent/chat-time-separators";
 import { shouldCaptureLargePaste } from "@/lib/agent/large-text-attachment";
 import { LOCAL_ATTACHMENTS_MAX } from "@/lib/desktop/agent";
@@ -21,6 +22,7 @@ import type {
   LocalAgentBridge,
   LocalAttachment,
   LocalChatMessage,
+  LocalChatSummary,
   LocalRating,
 } from "@/lib/desktop/agent";
 import { LOCAL_PAGES } from "@/lib/desktop/local-pages";
@@ -41,6 +43,10 @@ const STARTERS = [
 export interface LocalConversationHandle {
   openChat(id: string, messageId?: string | null): Promise<void>;
   newChat(): void;
+  /** Opens the chat with the newest unsent message, or else the newest chat. */
+  openLast(chats: LocalChatSummary[]): Promise<void>;
+  /** Keeps what was typed a moment ago. Call it before a lock. */
+  keepDraft(): Promise<void>;
   /** Sends a message in a new chat. */
   ask(text: string): Promise<void>;
 }
@@ -63,7 +69,8 @@ export function LocalConversation({
 }) {
   const [chatId, setChatId] = useState<string>();
   const [messages, setMessages] = useState<LocalChatMessage[]>([]);
-  const [draft, setDraft] = useState("");
+  const { draftOf, setDraft, loadDrafts, keepDrafts } = useLocalDrafts(agent);
+  const draft = draftOf(chatId);
   const [attached, setAttached] = useState<LocalAttachment[]>([]);
   const [reading, setReading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -74,6 +81,9 @@ export function LocalConversation({
   const goal = useRef<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  /** The person is at the end, so the chat moves along with new messages. */
+  const following = useRef(true);
   const picker = useRef<HTMLInputElement>(null);
   const shown = useRef<string | undefined>(undefined);
   const running = messages.some(({ status }) => status === "running");
@@ -83,7 +93,7 @@ export function LocalConversation({
     setChatId(id);
     setMessages(next);
     setReplyTo(null);
-    setAway(false);
+    following.current = !goal.current;
   }, []);
 
   const open = useCallback(
@@ -107,17 +117,28 @@ export function LocalConversation({
     [agent],
   );
 
+  /** Goes to the end, or offers the way there. */
+  const keepUp = useCallback(() => {
+    if (following.current) end.current?.scrollIntoView({ block: "end" });
+    setAway(!following.current && list.current !== null && !isAtEnd(list.current));
+  }, []);
+
+  useEffect(() => {
+    if (!content.current) return;
+    const sizes = new ResizeObserver(keepUp);
+    sizes.observe(content.current);
+    return () => sizes.disconnect();
+  }, [active, keepUp]);
+
   useEffect(() => {
     const box = list.current;
     const found = goal.current && box?.querySelector(`[data-message-id="${CSS.escape(goal.current)}"]`);
     if (found) {
       goal.current = null;
       found.scrollIntoView({ block: "center" });
-      return;
     }
-    if (box && box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END)
-      end.current?.scrollIntoView({ block: "end" });
-  }, [messages]);
+    keepUp();
+  }, [keepUp, messages]);
 
   async function attach(files: Iterable<File>) {
     setProblem("");
@@ -145,7 +166,10 @@ export function LocalConversation({
     void attach(files);
   }
 
-  const toEnd = () => requestAnimationFrame(() => end.current?.scrollIntoView({ block: "end" }));
+  function toEnd() {
+    following.current = true;
+    keepUp();
+  }
 
   /** Shows what the agent added, unless another chat was opened meanwhile. */
   async function add(work: () => Promise<LocalChatMessage[]>, replaced = 0): Promise<boolean> {
@@ -158,9 +182,9 @@ export function LocalConversation({
       const added = await work();
       if (shown.current === from) {
         shown.current = added[0]?.chatId;
+        following.current = true;
         setChatId(shown.current);
         setMessages((now) => [...now.slice(0, now.length - replaced), ...added]);
-        toEnd();
       }
       await onChanged();
       return true;
@@ -185,7 +209,7 @@ export function LocalConversation({
     if (!draft.trim() && !attached.length) return;
     const text = replyTo ? formatReplyDraftText(replyTo, draft) : draft;
     if (!(await add(() => agent.send(text, chatId, attached)))) return;
-    setDraft("");
+    setDraft(chatId, "");
     setAttached([]);
     setReplyTo(null);
   }
@@ -241,6 +265,13 @@ export function LocalConversation({
   useImperativeHandle(ref, () => ({
     openChat: open,
     newChat: () => show(undefined, []),
+    openLast: async (chats) => {
+      const unsent = await loadDrafts();
+      if (shown.current || unsent === null) return;
+      const last = chats.find(({ id }) => id === unsent) ?? chats[0];
+      if (last) await open(last.id);
+    },
+    keepDraft: keepDrafts,
     ask: async (text) => {
       show(undefined, []);
       await add(() => agent.send(text));
@@ -261,11 +292,12 @@ export function LocalConversation({
       <div
         ref={list}
         className="min-h-0 flex-1 overflow-y-auto px-4 py-6"
-        onScroll={({ currentTarget: box }) =>
-          setAway(box.scrollHeight - box.scrollTop - box.clientHeight >= NEAR_END)
-        }
+        onScroll={({ currentTarget: box }) => {
+          following.current = isAtEnd(box);
+          setAway(!following.current);
+        }}
       >
-        <div className="mx-auto flex max-w-2xl flex-col gap-5">
+        <div ref={content} className="mx-auto flex max-w-2xl flex-col gap-5">
           {messages.map((message, index) => {
             const separator = separators.get(message.id);
             const last = index === messages.length - 1 && !running;
@@ -285,10 +317,9 @@ export function LocalConversation({
                   onRetry={
                     last
                       ? () =>
-                          void send(
-                            messages[index - 1]?.text ?? "",
-                            messages[index - 1]?.attachments,
-                          )
+                          void (message.cards.length
+                            ? send(messages[index - 1]?.text ?? "", messages[index - 1]?.attachments)
+                            : add(() => agent.regenerate(message.id), 2))
                       : undefined
                   }
                   onRegenerate={
@@ -382,7 +413,7 @@ export function LocalConversation({
         />
         <ConversationComposer
           value={draft}
-          onChange={setDraft}
+          onChange={(text) => setDraft(chatId, text)}
           onSend={() => void sendDraft()}
           onPaste={paste}
           maxLength={MESSAGE_MAX - (replyTo ? QUOTE_MAX : 0)}
@@ -418,3 +449,6 @@ export function LocalConversation({
     </div>
   );
 }
+
+const isAtEnd = (box: HTMLElement) =>
+  box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END;

@@ -43,7 +43,7 @@ export function LocalChat({
   const refresh = useCallback(async () => void (await readChats()), [readChats]);
 
   useEffect(() => {
-    void readChats().then(([newest]) => newest && conversation.current?.openChat(newest.id));
+    void readChats().then((found) => conversation.current?.openLast(found));
     return agent.onNotice(() => void readChats());
   }, [agent, readChats]);
 
@@ -81,7 +81,7 @@ export function LocalChat({
         onTasks={go(() => setPlansOpen(true))}
         onFiles={go(() => setFilesOpen(true))}
         onChangeModel={onChangeModel}
-        onLock={onLock}
+        onLock={() => void conversation.current?.keepDraft().finally(onLock)}
       />
     );
   };

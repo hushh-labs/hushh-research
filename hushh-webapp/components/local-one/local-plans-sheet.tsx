@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import { Trash2 } from "@/components/icons";
+import { ConfirmDialog } from "@/components/local-one/confirm-dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { LocalAgentBridge, LocalPlans, LocalRepeat } from "@/lib/desktop/agent";
@@ -36,6 +37,7 @@ export function LocalPlansSheet({
   onOpenChange: (open: boolean) => void;
 }) {
   const [{ tasks, schedules }, setPlans] = useState<LocalPlans>({ tasks: [], schedules: [] });
+  const [removing, setRemoving] = useState<{ id: string; title: string } | null>(null);
   const load = useCallback(() => void agent.listPlans().then(setPlans), [agent]);
 
   useEffect(() => {
@@ -45,7 +47,6 @@ export function LocalPlansSheet({
   }, [agent, load, open]);
 
   const change = (work: Promise<void>) => void work.then(load);
-  const remove = (id: string) => change(agent.removePlan(id));
   const waiting = tasks.filter(({ completed }) => !completed);
   const done = tasks.filter(({ completed }) => completed);
 
@@ -73,7 +74,7 @@ export function LocalPlansSheet({
                   key={task.id}
                   title={task.title}
                   detail={task.dueAt && when(task.dueAt)}
-                  onRemove={() => remove(task.id)}
+                  onRemove={() => setRemoving(task)}
                 >
                   <Checkbox
                     aria-label={task.title}
@@ -92,11 +93,22 @@ export function LocalPlansSheet({
                 key={schedule.id}
                 title={schedule.title}
                 detail={`${REPEATS[schedule.repeat]}, next ${when(schedule.nextAt)}`}
-                onRemove={() => remove(schedule.id)}
+                onRemove={() => setRemoving(schedule)}
               />
             ))}
           </Group>
         </div>
+        <ConfirmDialog
+          open={removing !== null}
+          title="Remove this?"
+          text={`“${removing?.title ?? ""}” will be gone for good.`}
+          action="Remove"
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            if (removing) change(agent.removePlan(removing.id));
+            setRemoving(null);
+          }}
+        />
       </SheetContent>
     </Sheet>
   );
