@@ -37,6 +37,7 @@ const bridge: Partial<DesktopBridge> = {
     googleCode: call("account:google-code"),
     expectReturn: call("account:expect-return"),
     onReturn: on("account:return"),
+    onLock: on("account:lock"),
   },
   models: {
     getStatus: call("models:status"),

@@ -51,6 +51,7 @@ export interface DesktopCalls {
 /** Everything the desktop app tells One's pages without being asked, such as download progress. */
 export interface DesktopEvents {
   "account:return": string;
+  "account:lock": true;
   "models:status": LocalModelsStatus;
   "vault:state": LocalVaultState;
   "agent:message": LocalChatMessage;

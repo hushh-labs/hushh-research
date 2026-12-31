@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Hushh
 // SPDX-License-Identifier: Apache-2.0
 
-import { net } from "electron";
+import { net, powerMonitor } from "electron";
 
 import type { DesktopSignInResult } from "../../../../lib/desktop/account";
 import type { Desktop } from "../desktop";
@@ -32,6 +32,10 @@ export function addAccount(desktop: Desktop): Account {
   const account = new Account();
   const question = new BrowserQuestion();
   desktop.onQuit(() => question.cancel());
+
+  const lock = () => desktop.tell("account:lock", true);
+  powerMonitor.on("suspend", lock);
+  powerMonitor.on("lock-screen", lock);
 
   desktop.answer("account:report", async (userId) =>
     account.set(typeof userId === "string" && userId.length <= 256 ? userId || null : null),

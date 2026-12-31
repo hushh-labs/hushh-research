@@ -27,6 +27,8 @@ export interface DesktopAccountBridge {
   expectReturn(expected: ExpectedReturn): Promise<boolean>;
   /** A provider came back and no popup was waiting for it. The path is one of One's. */
   onReturn(listener: (path: string) => void): () => void;
+  /** The computer goes to sleep or its screen locks, so the vault must lock too. */
+  onLock(listener: () => void): () => void;
 }
 
 export function desktopAccount(): DesktopAccountBridge | null {
