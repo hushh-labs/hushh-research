@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import re
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -116,7 +117,17 @@ def _samples(old, start, deadline):
         )
         response = connection.getresponse()
         if response.status != 200:
-            raise ValueError("Instance metrics unavailable")
+            body = response.read(300).decode("ascii", errors="replace")
+            if token:
+                body = body.partition(token[:8])[0]
+            snippet = re.split(
+                r"authorization|bearer|token|credential|password|secret|api[-_ ]?key|cookie|[\w.+/=-]{32,}",
+                body,
+                maxsplit=1,
+                flags=re.IGNORECASE,
+            )[0]
+            snippet = re.sub(r"[^ -~]+", " ", snippet).strip()
+            raise ValueError(f"Instance metrics HTTP {response.status}: {snippet}")
         result = json.loads(response.read())
     finally:
         connection.close()
@@ -158,12 +169,18 @@ def snapshot_instances(plan):
     plan["reporting"] = sorted(
         _samples(_copies(plan), plan["monitor_start"], time.monotonic() + 30)
     )
+    if not {plan["api"], plan["web"]}.issubset(plan["reporting"]):
+        raise SystemExit("Missing baseline API or web instance metrics")
 
 
 def _instances(plan, deadline, since):
     samples = _samples(_copies(plan), plan["monitor_start"], deadline)
     now = time.time()
-    if time.monotonic() - since < 60 or now - plan["monitor_start"] < 660:
+    if (
+        time.monotonic() - since < 60
+        or now - plan["monitor_start"] < 660
+        or now - plan["closed_at"] < 240
+    ):
         return False
     if not set(plan["reporting"]).issubset(samples):
         return False
