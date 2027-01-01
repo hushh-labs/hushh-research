@@ -62,6 +62,7 @@ const bridge: Partial<DesktopBridge> = {
   models: {
     getStatus: call("models:status"),
     onStatus: on("models:status"),
+    renew: call("models:renew"),
     download: call("models:download"),
     downloadVision: call("models:download-vision"),
     cancelDownload: call("models:cancel-download"),

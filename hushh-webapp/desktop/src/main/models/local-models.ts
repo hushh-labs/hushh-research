@@ -13,20 +13,21 @@ import type {
   LocalModelVision,
   LocalModelsStatus,
 } from "../../../../lib/desktop/models";
+import { allFiles, answerFiles, visionFiles } from "./catalog";
 import { hasRoomFor, rank, suits } from "./choose";
 import { freeDisk, readComputer } from "./computer";
 import { DownloadError, downloadModel } from "./download";
+import type { ModelOffer } from "./model-list";
 import type { ServerSelection } from "./own-server";
 import { modelFile, readSelection, writeSelection } from "./selection";
 
 const TELL_EVERY_MS = 250;
 const LOOK_AGAIN_AFTER_MS = 10_000;
 
-export interface LocalModelsOptions {
+export interface LocalModelsOptions extends ModelOffer {
   dataDir: string;
-  /** The models One may offer, best first. */
-  catalog: ModelManifestEntryV1[];
-  expiresAtMs?: number;
+  /** Looks for a newer list. Null when there is none. */
+  renew?(): Promise<ModelOffer | null>;
   readGraphics(): Promise<LocalGraphics | null>;
   freeMemory(): number;
   request: typeof fetch;
@@ -42,11 +43,6 @@ interface Running {
   done: Promise<void>;
 }
 
-const filesOf = (entry: ModelManifestEntryV1): ModelFileV1[] => [
-  entry,
-  ...(entry.extraFiles ?? []),
-];
-const visionOf = ({ visionFile }: ModelManifestEntryV1) => (visionFile ? [visionFile] : []);
 const sizeOf = (files: ModelFileV1[]) => files.reduce((sum, { bytes }) => sum + bytes, 0);
 
 /** The models on this computer: which ones suit it, which are here, and which one answers. */
@@ -70,15 +66,17 @@ export class LocalModels {
   private readonly errors = new Map<string, LocalModel["error"]>();
   private readonly visionErrors = new Map<string, LocalModel["error"]>();
   private toldAt = 0;
+  private offer: ModelOffer;
   private graphics: Promise<LocalGraphics | null>;
   private lookedAt = Date.now();
 
   constructor(private readonly options: LocalModelsOptions) {
     mkdirSync(options.dataDir, { recursive: true });
+    this.offer = options;
     this.graphics = options.readGraphics();
     const selected = readSelection(options.dataDir)
-      ? options.catalog.find(({ id }) => id === this.selectedId())
-      : options.catalog.find((entry) => this.isReady(entry));
+      ? this.catalog.find(({ id }) => id === this.selectedId())
+      : this.catalog.find((entry) => this.isReady(entry));
     if (selected) this.write(selected);
   }
 
@@ -92,10 +90,11 @@ export class LocalModels {
   }
 
   async status(): Promise<LocalModelsStatus> {
-    const { catalog, dataDir, freeMemory } = this.options;
+    const { dataDir, freeMemory } = this.options;
     const graphics = await this.graphics;
     const computer = readComputer(dataDir, graphics, freeMemory());
     const stale = this.stale();
+    const { catalog } = this;
     const available = stale ? catalog.filter((entry) => this.isReady(entry)) : catalog;
     const models = rank(available.map((entry) => this.describe(entry, computer)));
     const { state, processor } = this.engine;
@@ -117,7 +116,41 @@ export class LocalModels {
   }
 
   private stale() {
-    return Date.now() >= (this.options.expiresAtMs ?? Infinity);
+    return Date.now() >= (this.offer.expiresAtMs ?? Infinity);
+  }
+
+  /**
+   * The newest list, and what is installed from older ones. A model the newest list dropped or
+   * changed stays as it is until the person removes it, and nothing more is downloaded for it.
+   */
+  private get catalog() {
+    const { catalog, older = [] } = this.offer;
+    const all = [...catalog];
+    for (const entry of older.filter(this.isReady)) {
+      const at = all.findIndex(({ id }) => id === entry.id);
+      const listed = all[at];
+      const files = allFiles(entry).filter((file) => this.areHere([file]));
+      const named = new Set(listed && allFiles(listed).map(({ sha256 }) => sha256));
+      if (listed && this.isReady(listed) && files.every(({ sha256 }) => named.has(sha256))) continue;
+      const seesHere = entry.visionFile && files.includes(entry.visionFile);
+      const kept = seesHere ? entry : { ...entry, visionFile: undefined };
+      if (listed) all[at] = kept;
+      else all.push(kept);
+    }
+    return all;
+  }
+
+  /** Someone opened the models or wants one: the moment to replace a list that ends soon. */
+  async renew() {
+    const next = await this.options.renew?.();
+    if (!next) return;
+    // A download finishes with the list it started from.
+    while (this.running) await this.running.done;
+    const before = this.offer.catalog;
+    this.offer = next;
+    this.tell();
+    // What a stopped download left of a model that is no longer listed would fill the disk unseen.
+    await this.deleteFiles(before, this.catalog);
   }
 
   forgetServer() {
@@ -133,18 +166,20 @@ export class LocalModels {
     // One's own model would only hold memory the server may need.
     if (server) await this.releaseEngine();
     if (!server && !this.selectedId()) {
-      const installed = this.options.catalog.find((entry) => this.isReady(entry));
+      const installed = this.catalog.find((entry) => this.isReady(entry));
       if (installed) this.write(installed);
     }
     this.tell();
   }
 
   async download(id: unknown) {
+    if (this.stale()) await this.renew();
     if (this.stale()) return this.tell();
     this.start(this.find(id), false);
   }
 
   async downloadVision(id: unknown) {
+    if (this.stale()) await this.renew();
     if (this.stale()) return this.tell();
     const entry = this.find(id);
     if (!entry.visionFile || !this.isReady(entry)) throw new Error("This model can't see pictures.");
@@ -152,7 +187,7 @@ export class LocalModels {
   }
 
   private start(entry: ModelManifestEntryV1, vision: boolean) {
-    const files = vision ? visionOf(entry) : filesOf(entry);
+    const files = vision ? visionFiles(entry) : answerFiles(entry);
     const errors = vision ? this.visionErrors : this.errors;
     if (this.areHere(files)) return;
     if (this.running) {
@@ -187,22 +222,26 @@ export class LocalModels {
     const entry = this.find(id);
     if (this.running?.id === entry.id) await this.cancelDownload();
     if (this.installedId() === entry.id) {
-      const next = this.options.catalog.find((other) => other !== entry && this.isReady(other));
+      const next = this.catalog.find((other) => other.id !== entry.id && this.isReady(other));
       this.write(next ?? null);
       await this.releaseEngine();
     } else if (this.loadedId === entry.id) {
       await this.releaseEngine();
     }
-    const others = this.options.catalog.filter((other) => other !== entry && this.isReady(other));
-    const all = (one: ModelManifestEntryV1) => [...filesOf(one), ...visionOf(one)];
-    const kept = new Set(others.flatMap(all).map(({ sha256 }) => sha256));
-    for (const file of all(entry).filter(({ sha256 }) => !kept.has(sha256))) {
-      await rm(this.file(file), { force: true });
-      await rm(this.part(file), { force: true });
-    }
+    const others = this.catalog.filter((other) => other.id !== entry.id && this.isReady(other));
+    await this.deleteFiles([entry], others);
     this.errors.delete(entry.id);
     this.visionErrors.delete(entry.id);
     this.tell();
+  }
+
+  /** Deletes what only these models use. */
+  private async deleteFiles(entries: ModelManifestEntryV1[], others: ModelManifestEntryV1[]) {
+    const kept = new Set(others.flatMap(allFiles).map(({ sha256 }) => sha256));
+    for (const file of entries.flatMap(allFiles).filter(({ sha256 }) => !kept.has(sha256))) {
+      await rm(this.file(file), { force: true });
+      await rm(this.part(file), { force: true });
+    }
   }
 
   async select(id: unknown) {
@@ -253,7 +292,7 @@ export class LocalModels {
 
   private describe(entry: ModelManifestEntryV1, computer: LocalModelsStatus["computer"]): LocalModel {
     const { id, displayName, summary = "", license } = entry;
-    const { bytes, state, receivedBytes } = this.progress(id, filesOf(entry), false);
+    const { bytes, state, receivedBytes } = this.progress(id, answerFiles(entry), false);
     const suited = suits(entry, bytes - receivedBytes, computer);
     return {
       id,
@@ -269,7 +308,7 @@ export class LocalModels {
       receivedBytes,
       error: this.errors.get(id),
       vision: entry.visionFile
-        ? { ...this.progress(id, visionOf(entry), true), error: this.visionErrors.get(id) }
+        ? { ...this.progress(id, visionFiles(entry), true), error: this.visionErrors.get(id) }
         : null,
     };
   }
@@ -286,7 +325,7 @@ export class LocalModels {
   }
 
   private find(id: unknown) {
-    const entry = this.options.catalog.find((model) => model.id === id);
+    const entry = this.catalog.find((model) => model.id === id);
     if (!entry) throw new Error("Unknown model.");
     return entry;
   }
@@ -297,7 +336,7 @@ export class LocalModels {
 
   private installedId() {
     const selected = readSelection(this.options.dataDir);
-    const entry = this.options.catalog.find(({ sha256 }) => sha256 === selected?.sha256);
+    const entry = this.catalog.find(({ sha256 }) => sha256 === selected?.sha256);
     return entry && this.isReady(entry) ? entry.id : null;
   }
 
@@ -312,7 +351,7 @@ export class LocalModels {
   private file = ({ sha256 }: ModelFileV1) => modelFile(this.options.dataDir, sha256);
   private part = (file: ModelFileV1) => `${this.file(file)}.part`;
   private areHere = (files: ModelFileV1[]) => files.every((file) => existsSync(this.file(file)));
-  private isReady = (entry: ModelManifestEntryV1) => this.areHere(filesOf(entry));
+  private isReady = (entry: ModelManifestEntryV1) => this.areHere(answerFiles(entry));
   private receivedOf = (file: ModelFileV1) =>
     existsSync(this.file(file))
       ? file.bytes

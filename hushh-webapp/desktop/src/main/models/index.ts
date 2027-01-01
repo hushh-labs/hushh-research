@@ -6,10 +6,10 @@ import { freemem } from "node:os";
 import path from "node:path";
 
 import type { Desktop } from "../desktop";
-import { verifyCatalog } from "./catalog";
 import { readGraphics } from "./computer";
 import { serverSelection } from "./own-server";
 import { LocalModels } from "./local-models";
+import { ModelList } from "./model-list";
 
 const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
   darwin: "mac",
@@ -32,27 +32,21 @@ function freeMemory() {
   return (free + fileBacked + purgeable) * 1024;
 }
 
-/** A damaged list cannot authorize downloads. */
-function catalogOrNothing() {
-  try {
-    return verifyCatalog();
-  } catch (error) {
-    console.error("The list of models can't be used.", error);
-    return { catalog: [], expiresAtMs: 0 };
-  }
-}
-
 export function addModels(desktop: Desktop) {
   const { dataDir, engineDir } = modelFolders();
+  const request = net.fetch as typeof fetch;
+  const list = new ModelList({ dataDir, request });
   const models = new LocalModels({
     dataDir,
-    ...catalogOrNothing(),
+    ...list.offer(),
+    renew: () => list.renew(),
     readGraphics: () => readGraphics(engineDir).catch(() => null),
     freeMemory,
-    request: net.fetch as typeof fetch,
+    request,
     onStatus: (status) => desktop.tell("models:status", status),
   });
   desktop.answer("models:status", () => models.look());
+  desktop.answer("models:renew", () => models.renew());
   desktop.answer("models:download", (id) => models.download(id));
   desktop.answer("models:download-vision", (id) => models.downloadVision(id));
   desktop.answer("models:cancel-download", () => models.cancelDownload());

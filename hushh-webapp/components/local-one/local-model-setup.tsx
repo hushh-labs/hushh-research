@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@hushh/morphy/ui/morphy";
 import { Input } from "@/components/ui/input";
@@ -73,6 +73,7 @@ export function LocalModelSetup({
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
+  useEffect(() => void window.__HUSHH_DESKTOP__?.models?.renew(), []);
   return (
     <FullscreenFlowShell width="expanded" style={{ maxWidth: "none" }} data-testid="local-model-setup">
       <div className="fixed inset-0 z-10 overflow-y-auto overflow-x-hidden bg-[#faf6f0]">
@@ -99,9 +100,10 @@ export function LocalModelSetup({
     }
     if (status.stale && !status.models.length) {
       return {
-        title: "Update One to download a model",
-        text: "The model list is out of date. You can still use your own server on this computer.",
+        title: "The model list is out of date",
+        text: "Connect to the internet and try again. If that doesn’t help, update One. You can still use your own server on this computer.",
         models: [],
+        main: { label: "Try again", onClick: () => void bridge.renew() },
       };
     }
     const models = status.models.filter(runsHere);
@@ -151,7 +153,7 @@ export function LocalModelSetup({
         ...shared,
         title: "Choose a model",
         text: status.stale
-          ? "Your saved models still work. Update One to download more."
+          ? "Your saved models still work. To download more, connect to the internet or update One."
           : "Your chats stay the same when you change the model.",
         error: refused ? "Finish or stop the current reply before changing models." : undefined,
         main: {

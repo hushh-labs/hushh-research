@@ -24,6 +24,7 @@ export interface DesktopCalls {
   "account:expect-return": DesktopAccountBridge["expectReturn"];
   "keyring:status"(): DesktopKeyringStatus;
   "models:status": LocalModelsBridge["getStatus"];
+  "models:renew": LocalModelsBridge["renew"];
   "models:download": LocalModelsBridge["download"];
   "models:download-vision": LocalModelsBridge["downloadVision"];
   "models:cancel-download": LocalModelsBridge["cancelDownload"];
