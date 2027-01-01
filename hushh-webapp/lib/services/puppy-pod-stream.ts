@@ -166,8 +166,9 @@ export async function consumePuppyPodStream(input: {
     const reconnect = async () => {
       const rejoin = input.rejoin;
       if (!rejoin || !inferenceStarted) throw new Error("PUPPY_STREAM_INTERRUPTED");
-      while (attempt < NATIVE_REJOIN_DELAYS_MS.length) {
-        await waitToRejoin(NATIVE_REJOIN_DELAYS_MS[attempt++], signal);
+      for (const delay of NATIVE_REJOIN_DELAYS_MS.slice(attempt)) {
+        attempt += 1;
+        await waitToRejoin(delay, signal);
         signal.throwIfAborted();
         try {
           const next = await openWhileActive((signal) => rejoin(after, signal), signal);
