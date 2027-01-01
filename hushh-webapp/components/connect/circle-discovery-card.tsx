@@ -110,7 +110,7 @@ export function CircleDiscoveryCardBody({ model }: { model: CircleDiscoveryCardM
       className={styles.ideas}
     >
       <div className={styles.ideaHeader}>
-        <h3 className={styles.ideaHeading}>Suggested circles</h3>
+        <h3 data-connect-role="section" className={styles.ideaHeading}>Suggested circles</h3>
         <div className="flex items-center gap-1">
           {hidden.length ? (
             <Button

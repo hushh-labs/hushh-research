@@ -1035,9 +1035,6 @@ function ReadyScreen({
                 </div>
               ) : null}
             </div>
-            <p className="hidden px-2 pt-1 text-center text-[12px] leading-4 text-[color:var(--app-secondary-label)] [@media(min-height:700px)]:block">
-              Optional now. You can manage circles anytime in Connect.
-            </p>
           </div>
         </div>
 

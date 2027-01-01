@@ -203,10 +203,6 @@ export function OnboardingPlaceScreen({
               </span>
               <Pencil className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
             </button>
-          ) : !error && !isLocationBlocked ? (
-            <p data-location-type-role="row-description" className="text-center text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
-              Used only to find and save this place in your vault.
-            </p>
           ) : null}
           {!saved && hasPoint ? categoryPicker : null}
           {saved ? <p data-location-type-role="row-description" className="text-center text-muted-foreground">Place saved.</p> : null}

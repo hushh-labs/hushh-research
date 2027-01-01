@@ -213,10 +213,10 @@
 }
 .circleSectionLabel h3,
 .circleSectionLabelFirst h3 {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
-  letter-spacing: 0;
+  font-size: var(--one-type-heading-size);
+  font-weight: var(--one-type-heading-weight);
+  line-height: var(--one-type-heading-line);
+  letter-spacing: var(--one-type-heading-tracking);
   text-transform: none;
   color: var(--app-secondary-label);
 }
@@ -296,10 +296,10 @@
   padding-inline: 4px;
 }
 .ideaHeading {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
-  letter-spacing: 0;
+  font-size: var(--one-type-heading-size);
+  font-weight: var(--one-type-heading-weight);
+  line-height: var(--one-type-heading-line);
+  letter-spacing: var(--one-type-heading-tracking);
   color: var(--app-secondary-label);
 }
 .ideaToggle {
@@ -308,9 +308,10 @@
   align-items: center;
   gap: 4px;
   padding-inline: 4px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
+  font-size: var(--one-type-action-size);
+  font-weight: var(--one-type-action-weight);
+  line-height: var(--one-type-action-line);
+  letter-spacing: var(--one-type-action-tracking);
   color: var(--app-accent);
   text-align: right;
 }

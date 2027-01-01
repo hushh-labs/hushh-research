@@ -1144,7 +1144,11 @@ const FLOW_STEP_CONFIRM_CLASSNAME =
  * `9d67a4f20`), because nothing failed when it went.
  */
 const STICKY_FLOW_ACTION_CLASSNAME =
-  "sticky bottom-0 z-20 -mx-4 border-t border-[color:var(--app-separator)] bg-[color:var(--app-grouped-background)]/95 px-4 pb-[calc(max(var(--kb-height,0px)-var(--app-scroll-bottom-pad,0px),var(--app-safe-area-bottom-effective,0px))+0.75rem)] pt-2.5 backdrop-blur-md dark:bg-[color:var(--background)]/95 sm:-mx-1 sm:px-1";
+  "sticky bottom-0 z-20 -mx-1 bg-[linear-gradient(to_bottom,transparent,rgba(242,242,247,0.92)_24%,rgba(242,242,247,0.98))] px-1 pb-[calc(max(var(--kb-height,0px)-var(--app-scroll-bottom-pad,0px),var(--app-safe-area-bottom-effective,0px))+0.75rem)] pt-3 dark:bg-[linear-gradient(to_bottom,transparent,color-mix(in_srgb,var(--background)_92%,transparent)_24%,var(--background))]";
+
+/** Opaque frosted sticky bar scoped to ShareFlow so scrolled controls never bleed behind Start sharing + Cancel while leaving AskFlow's bar unchanged. */
+const SHARE_FLOW_STICKY_ACTION_CLASSNAME =
+  "sticky bottom-0 z-20 -mx-4 bg-[color:var(--app-grouped-background)]/95 px-4 pb-[calc(max(var(--kb-height,0px)-var(--app-scroll-bottom-pad,0px),var(--app-safe-area-bottom-effective,0px))+0.75rem)] pt-2.5 shadow-[0_-1px_0_var(--app-separator)] backdrop-blur-md dark:bg-[color:var(--background)]/95 sm:-mx-1 sm:px-1";
 
 const PLAIN_STEP_EYEBROW_WRAPPER =
   "[&_.ui-text-eyebrow]:!text-[14px] [&_.ui-text-eyebrow]:!font-medium [&_.ui-text-eyebrow]:!normal-case [&_.ui-text-eyebrow]:!tracking-normal [&_.ui-text-eyebrow]:!text-[color:var(--app-secondary-label)]";
@@ -8052,7 +8056,7 @@ function ShareFlow({
           </div>
         </div>
       </SectionCard>
-      <div className={cn(STICKY_FLOW_ACTION_CLASSNAME, "flex flex-row items-center gap-3")}>
+      <div className={cn(SHARE_FLOW_STICKY_ACTION_CLASSNAME, "flex flex-row items-center gap-3")}>
         {!selectedReady.length &&
         !vm.pendingShareCircleIds.length &&
         !vm.shareDeliveryPending ? (
