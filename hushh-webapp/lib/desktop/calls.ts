@@ -4,6 +4,7 @@
 import type { DesktopAccountBridge } from "./account";
 import type { LocalModelsBridge, LocalModelsStatus } from "./models";
 import type { LocalAgentBridge, LocalChatMessage, LocalNotice } from "./agent";
+import type { DesktopRelayBridge, RelayStatus } from "./relay";
 import type { DesktopKeyringStatus, DesktopLocalPrincipalState } from "./runtime";
 import type { LocalVaultBridge, LocalVaultState } from "./vault";
 
@@ -46,6 +47,12 @@ export interface DesktopCalls {
   "agent:remove-plan": LocalAgentBridge["removePlan"];
   "profile:state"(): DesktopLocalPrincipalState;
   "profile:start"(): DesktopLocalPrincipalState;
+  "relay:status": DesktopRelayBridge["getStatus"];
+  "relay:set-enabled": DesktopRelayBridge["setEnabled"];
+  "relay:set-open-at-login": DesktopRelayBridge["setOpenAtLogin"];
+  "relay:mark-open-at-login-offered": DesktopRelayBridge["markOpenAtLoginOffered"];
+  "relay:pair": DesktopRelayBridge["pair"];
+  "relay:unpair": DesktopRelayBridge["unpair"];
 }
 
 /** Everything the desktop app tells One's pages without being asked, such as download progress. */
@@ -56,4 +63,5 @@ export interface DesktopEvents {
   "vault:state": LocalVaultState;
   "agent:message": LocalChatMessage;
   "agent:notice": LocalNotice;
+  "relay:status": RelayStatus;
 }

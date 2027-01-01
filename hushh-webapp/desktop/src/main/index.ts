@@ -13,14 +13,15 @@ import { Desktop } from "./desktop";
 import { addModelHost, addModels } from "./models";
 import { registerPageScheme, servePages } from "./pages";
 import { addProfile } from "./profile/profile";
+import { addRelay, detectTrayAvailability, shouldHideOnClose } from "./relay";
+import type { RelayController } from "./relay";
+import { RELAY_SETTING_LABEL, type RelayConnectionState, type RelayTrayAvailability } from "../../../lib/desktop/relay";
 import { buildHardenedWebPreferences, DEFAULT_LOCAL_APP_ORIGIN } from "./security-policy.mjs";
 import { addKeyring } from "./vault/keyring";
 import { lastPlace, rememberPlace } from "./window-place";
 import { keepOnOne, limitPermissions, recover } from "./window-rules";
 
 const MAC = process.platform === "darwin";
-/** Many Linux desktops have no tray, so a hidden window could not be found again. */
-const HIDES_ON_CLOSE = process.platform !== "linux";
 const root = app.getAppPath();
 const packaged = (inApp: string, inRepo: string) =>
   path.join(root, app.isPackaged ? inApp : inRepo);
@@ -30,7 +31,9 @@ const icon = packaged("play-store-icon-512.png", "../assets/android/play-store-i
 const desktop = new Desktop();
 const account = addAccount(desktop);
 const returns = addReturns(desktop);
-let tray: Tray; // A tray that is garbage collected disappears.
+let relay: RelayController | null = null;
+let tray: Tray | null = null; // A tray that is garbage collected disappears.
+let trayAvailability: RelayTrayAvailability = { supported: false, reason: null };
 let quitting = false;
 let quitFinished = false;
 
@@ -74,7 +77,49 @@ function addParts() {
   const models = addModels(desktop);
   const modelHost = addModelHost(desktop, models);
   const vault = addAgent(desktop, modelHost);
+  relay = addRelay({
+    desktop,
+    models,
+    modelHost,
+    vault,
+    getTrayAvailability: () => trayAvailability,
+    onStatus: () => updateTrayMenu(),
+  });
   addProfile(desktop, vault);
+}
+
+const RELAY_LABELS: Record<RelayConnectionState, string> = {
+  disabled: "Phone AI: Off",
+  unpaired: "Phone AI: Not paired",
+  connecting: "Phone AI: Connecting",
+  connected: "Phone AI: Ready",
+  busy: "Phone AI: Answering",
+  offline: "Phone AI: Offline",
+  revoked: "Phone AI: Removed",
+  error: "Phone AI: Unavailable",
+};
+
+function updateTrayMenu() {
+  if (!tray) return;
+  const status = relay?.status();
+  const stateLabel = status ? RELAY_LABELS[status.state] : "Phone AI: Off";
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open One", click: () => desktop.show() },
+      { type: "separator" },
+      { label: stateLabel, enabled: false },
+      {
+        label: RELAY_SETTING_LABEL,
+        type: "checkbox",
+        checked: status?.enabled ?? false,
+        click: (item) => {
+          void relay?.setEnabled(item.checked);
+        },
+      },
+      { type: "separator" },
+      { label: "Quit One", click: () => app.quit() },
+    ]),
+  );
 }
 
 function openWindow() {
@@ -96,7 +141,12 @@ function openWindow() {
   window.on("page-title-updated", (event) => event.preventDefault());
   window.on("close", (event) => {
     rememberPlace(window);
-    if (quitting || !HIDES_ON_CLOSE) return;
+    const hide = shouldHideOnClose({
+      platform: process.platform,
+      relayEnabled: relay?.enabled ?? false,
+      trayAvailable: trayAvailability.supported,
+    });
+    if (quitting || !hide) return;
     event.preventDefault();
     window.hide();
   });
@@ -104,16 +154,17 @@ function openWindow() {
 }
 
 function addMenus() {
-  tray = new Tray(nativeImage.createFromPath(icon).resize({ width: MAC ? 18 : 24 }));
-  tray.setToolTip("One");
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: "Open One", click: () => desktop.show() },
-      { type: "separator" },
-      { label: "Quit One", click: () => app.quit() },
-    ]),
-  );
-  if (!MAC) tray.on("click", () => desktop.show());
+  let created = false;
+  try {
+    tray = new Tray(nativeImage.createFromPath(icon).resize({ width: MAC ? 18 : 24 }));
+    tray.setToolTip("One");
+    if (!MAC) tray.on("click", () => desktop.show());
+    created = true;
+  } catch {
+    tray = null;
+  }
+  trayAvailability = detectTrayAvailability({ platform: process.platform, trayCreated: created });
+  updateTrayMenu();
 
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([

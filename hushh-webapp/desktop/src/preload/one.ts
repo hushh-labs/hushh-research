@@ -77,5 +77,14 @@ const bridge: Partial<DesktopBridge> = {
   },
   getLocalPrincipalState: call("profile:state"),
   startLocal: call("profile:start"),
+  relay: {
+    getStatus: call("relay:status"),
+    onStatus: on("relay:status"),
+    setEnabled: call("relay:set-enabled"),
+    setOpenAtLogin: call("relay:set-open-at-login"),
+    markOpenAtLoginOffered: call("relay:mark-open-at-login-offered"),
+    pair: call("relay:pair"),
+    unpair: call("relay:unpair"),
+  },
 };
 contextBridge.exposeInMainWorld("__HUSHH_DESKTOP__", Object.freeze(bridge));
