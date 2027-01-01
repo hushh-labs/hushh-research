@@ -96,7 +96,7 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
 def test_production_hold_for_26_12_13():
     hold = json.loads((ROOT / "deploy/production-dark-stage-hold.json").read_bytes())
     assert hold["train"] == "26.12.13"
-    assert hold["active"] is True
+    assert hold["active"] is False
     assert hold["live_baseline_sha"] == "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
     assert hold["dark_stage_tag"] == "stage"
     assert {

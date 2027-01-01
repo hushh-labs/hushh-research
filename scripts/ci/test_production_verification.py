@@ -1917,6 +1917,8 @@ class ProductionVerificationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as hold_dir:
             clear_hold = Path(hold_dir) / "hold.json"
             clear_hold.write_text('{"active": false}\n', encoding="utf-8")
+            active_hold = Path(hold_dir) / "active-hold.json"
+            active_hold.write_text('{"active": true}\n', encoding="utf-8")
             with mock.patch.dict(os.environ, {"GITHUB_RUN_ATTEMPT": "1"}):
                 self.assertEqual(
                     verify.validate_dispatch(
@@ -1943,6 +1945,7 @@ class ProductionVerificationTests(unittest.TestCase):
                         event_name="workflow_dispatch",
                         ref="refs/heads/main",
                         repository=verify.REPOSITORY,
+                        hold_path=active_hold,
                     )
                 with self.assertRaisesRegex(verify.VerificationError, "maintenance_dispatch_invalid"):
                     verify.validate_dispatch(

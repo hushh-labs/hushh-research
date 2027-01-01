@@ -1,5 +1,5 @@
 {
-  "active": true,
+  "active": false,
   "train": "26.12.13",
   "live_baseline_sha": "8ad5c7d4e86d38f8876633a4213a88c0e4abba63",
   "dark_stage_tag": "stage",
