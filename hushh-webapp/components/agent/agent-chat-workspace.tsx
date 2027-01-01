@@ -831,8 +831,10 @@ import {
 import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import {
   createSettledCalendarProposalSurface,
+  dispatchTypedMailSendSettlement,
   formatCalendarConfirmationMessage,
   isPendingCalendarProposalSurface,
+  isPendingMailProposalSurface,
   normalizeValidatedCalendarProposalId,
 } from "@/lib/a2ui/intent-registry";
 import type { A2uiSurface } from "@/lib/a2ui/surface-store";
@@ -1400,9 +1402,9 @@ const headerScrollCompactionStates = new WeakMap<
   HeaderScrollCompactionState
 >();
 // Leave the portrait controls reachable while the rename or its result is visible.
-// Sonner already supplies 16px on mobile and 24px on desktop above the notice.
+// Sonner supplies 8px on mobile and 12px on desktop above the notice.
 const CHAT_RENAME_NOTICE = [
-  "mt-[104px] md:mt-[142px] !py-0 min-h-[46px]",
+  "mt-[116px] md:mt-[156px] !py-0 min-h-[46px]",
   "[&_[data-action]]:min-h-[44px] [&_[data-action]]:min-w-[44px]",
   "[&_[data-action]]:!rounded-[10px] [&_[data-action]]:!border-[6px] [&_[data-action]]:!border-solid [&_[data-action]]:!border-transparent [&_[data-action]]:!bg-clip-padding",
 ].join(" ");
@@ -13428,6 +13430,54 @@ export function AgentChatWorkspace({
               // The owner sent or saved this draft by typing. Its card becomes the record of that.
               handleEmailSendStarted(typedDraft, typedDraft.live.value, {
                 status: typedSend.status, actionId: typedSend.proposalId,
+              });
+            }
+            if (typedSend && typedSend.status !== "outcome_unknown") {
+              const rawSendResult = readToolResult(toolEvent);
+              let matchedMailSurface: A2uiSurface | undefined;
+              let matchedMailSurfaceId: string | undefined;
+              for (let idx = messagesRef.current.length - 1; idx >= 0 && !matchedMailSurface; idx -= 1) {
+                const msg = messagesRef.current[idx];
+                if (!msg) continue;
+                if (msg.nativeSurfaces?.size) {
+                  for (const [sid, surf] of msg.nativeSurfaces.entries()) {
+                    if (isPendingMailProposalSurface(surf, typedSend.proposalId)) {
+                      matchedMailSurface = surf;
+                      matchedMailSurfaceId = sid;
+                      break;
+                    }
+                  }
+                }
+                if (!matchedMailSurface && msg.structuredExperiences?.length) {
+                  for (const entry of msg.structuredExperiences) {
+                    if (
+                      entry.experience.type === "one.a2ui_surface.v1" &&
+                      isPendingMailProposalSurface(entry.experience.surface, typedSend.proposalId)
+                    ) {
+                      matchedMailSurface = entry.experience.surface;
+                      matchedMailSurfaceId = entry.experience.surfaceId;
+                      break;
+                    }
+                  }
+                }
+              }
+              dispatchTypedMailSendSettlement({
+                proposalId: typedSend.proposalId,
+                status: typedSend.status,
+                to:
+                  (typeof rawSendResult?.to === "string" && rawSendResult.to) ||
+                  typedDraft?.live.value?.to ||
+                  undefined,
+                subject:
+                  (typeof rawSendResult?.subject === "string" && rawSendResult.subject) ||
+                  typedDraft?.live.value?.subject ||
+                  undefined,
+                sentAt:
+                  (typeof rawSendResult?.sent_at === "string" && rawSendResult.sent_at) ||
+                  undefined,
+                surface: matchedMailSurface,
+                surfaceId: matchedMailSurfaceId,
+                messageId: assistantMessageId,
               });
             }
             const calendarDirective = getCalendarDirectiveFromToolEvent(toolEvent);
