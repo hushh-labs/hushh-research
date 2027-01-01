@@ -3003,15 +3003,22 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
   .page .inboxSearchField input, .page .threadSearchField input,
   .newChatDialog .newChatSearch { font-size: 16px; }
 }
+@media (max-width: 767px) {
+  .headerActionDesktopOnly { display: none; }
+  .page > .thread .threadHeader:not([data-search-open]),
+  .page > .thread .threadHeader:not([data-search-open]) .threadHeaderContent { min-height: 56px; }
+  .page > .thread .threadHeader:not([data-search-open]) .threadHeaderContent { flex-wrap: nowrap; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; }
+  .page > .thread .threadHeader:not([data-search-open]) .threadHeaderActions { width: auto; flex-shrink: 0; flex-wrap: nowrap; gap: 2px; margin-left: auto; }
+}
 @media (max-width: 379px) {
-  .page .threadHeader, .page .threadHeaderContent { height: auto; min-height: var(--messages-stacked-header-size); }
-  .page .threadHeaderContent { flex-wrap: wrap; align-content: center; gap: 0; padding: 4px 12px; }
-  .page .threadHeaderActions { width: 100%; justify-content: flex-end; margin-left: 0; }
+  .page .threadHeader[data-search-open], .page .threadHeader[data-search-open] .threadHeaderContent { height: auto; min-height: var(--messages-stacked-header-size); }
+  .page .threadHeader[data-search-open] .threadHeaderContent { flex-wrap: wrap; align-content: center; gap: 0; padding: 4px 12px; }
+  .page .threadHeader[data-search-open] .threadHeaderActions { width: 100%; justify-content: flex-end; margin-left: 0; }
 }
 @media (max-width: 479px) {
-  .page > .thread .threadHeader, .page > .thread .threadHeaderContent { height: auto; min-height: var(--messages-stacked-header-size); }
-  .page > .thread .threadHeaderContent { flex-wrap: wrap; align-content: center; gap: 0; padding: 4px 12px; }
-  .page > .thread .threadHeaderActions { width: 100%; justify-content: flex-end; margin-left: 0; }
+  .page > .thread .threadHeader[data-search-open], .page > .thread .threadHeader[data-search-open] .threadHeaderContent { height: auto; min-height: var(--messages-stacked-header-size); }
+  .page > .thread .threadHeader[data-search-open] .threadHeaderContent { flex-wrap: wrap; align-content: center; gap: 0; padding: 4px 12px; }
+  .page > .thread .threadHeader[data-search-open] .threadHeaderActions { width: 100%; justify-content: flex-end; margin-left: 0; }
 }
 
 .photoDraftPreview { position: relative; display: inline-flex; flex-basis: auto; width: fit-content; max-width: 100%; }
