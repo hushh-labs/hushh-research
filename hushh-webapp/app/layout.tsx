@@ -7,7 +7,9 @@ import { oneShareMetadata } from "@/lib/seo/one-share";
 import { SITE_URL } from "@/lib/seo/site";
 import { buildOrganizationGraph } from "@/lib/seo/structured-data";
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import Script from "next/script";
+import { CSP_NONCE_HEADER } from "@/lib/security/headers";
 import { PAGE_MARKS_SCRIPT } from "@/lib/ui/page-marks";
 import "./globals.css";
 import "./surface-tokens.css";
@@ -78,11 +80,17 @@ export const viewport: Viewport = {
   ],
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  // Static Capacitor exports have no request headers; web responses receive a
+  // fresh per-request CSP nonce from proxy.ts so script-src never needs 'unsafe-inline'.
+  const nonce =
+    process.env.CAPACITOR_BUILD === "true"
+      ? undefined
+      : (await headers()).get(CSP_NONCE_HEADER) || undefined;
   return (
     <html lang="en" suppressHydrationWarning className="h-full">
       <head>
@@ -98,13 +106,14 @@ export default function RootLayout({
         />
         <JsonLd data={buildOrganizationGraph()} />
         {/* A plain script, so the page is marked before its first paint. */}
-        <script id="page-marks" dangerouslySetInnerHTML={{ __html: PAGE_MARKS_SCRIPT }} />
+        <script id="page-marks" nonce={nonce} dangerouslySetInnerHTML={{ __html: PAGE_MARKS_SCRIPT }} />
         {/* Accent no-FOUC: apply the persisted accent preference before first
             paint (default iOS Blue needs no attribute; gold sets data-accent).
             Body mirrors ACCENT_NO_FOUC_SCRIPT in lib/theme/accent.ts. */}
         <Script
           id="accent-no-fouc"
           strategy="beforeInteractive"
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: `try{var a=localStorage.getItem("hushh.app.accent.v1");if(a==="gold"){document.documentElement.setAttribute("data-accent","gold");}}catch(e){}`,
           }}
@@ -112,6 +121,7 @@ export default function RootLayout({
         <Script
           id="native-ios-class"
           strategy="beforeInteractive"
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: `try{var c=window.Capacitor;if(c&&typeof c.getPlatform==="function"&&c.getPlatform()==="ios"){document.documentElement.classList.add("native-ios");}else if(c&&typeof c.getPlatform==="function"&&c.getPlatform()==="android"){document.documentElement.classList.add("native-android");}}catch(e){}`,
           }}
@@ -122,6 +132,7 @@ export default function RootLayout({
         <Script
           id="guest-boot-bypass"
           strategy="beforeInteractive"
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: `try{var r=document.documentElement;if(!r.classList.contains("native-ios")&&!r.classList.contains("native-android")){var p=window.location.pathname.replace(/\\/+$/,"")||"/";var s=window.location.search||"";if((p==="/"||p==="/login")&&!s){var h=localStorage.getItem("hushh.auth.session_hint.v1")==="1";if(!h){for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.indexOf("firebase:authUser:")===0){h=true;break;}}}r.setAttribute(h?"data-boot-returning-entry":"data-boot-guest-entry","1");}}}catch(e){}`,
           }}
@@ -130,6 +141,7 @@ export default function RootLayout({
           <Script
             id="hushh-native-runtime-attestation"
             strategy="beforeInteractive"
+            nonce={nonce}
             dangerouslySetInnerHTML={{
               // This is a non-secret build fingerprint. The local Plaid proof
               // verifies the copied WebView output contains the fingerprint
@@ -138,13 +150,14 @@ export default function RootLayout({
             }}
           />
         ) : null}
-        <Script id="calendar-book-consume" strategy="beforeInteractive" dangerouslySetInnerHTML={{ __html: "if(window.location.pathname.replace(/\\/$/,'')==='/calendar/book'&&window.location.hash){window.__oneCalendarBookCapability=window.location.hash.slice(1);window.history.replaceState(window.history.state,'',window.location.pathname);}" }} />
-        <Script id="calendar-capability-consume" strategy="beforeInteractive" dangerouslySetInnerHTML={{ __html: "if(window.location.pathname.replace(/\\/$/,'')==='/calendar/reschedule'&&window.location.hash){window.__oneCalendarReschedulingCapability=window.location.hash.slice(1);window.history.replaceState(window.history.state,'',window.location.pathname);}" }} />
+        <Script id="calendar-book-consume" strategy="beforeInteractive" nonce={nonce} dangerouslySetInnerHTML={{ __html: "if(window.location.pathname.replace(/\\/$/,'')==='/calendar/book'&&window.location.hash){window.__oneCalendarBookCapability=window.location.hash.slice(1);window.history.replaceState(window.history.state,'',window.location.pathname);}" }} />
+        <Script id="calendar-capability-consume" strategy="beforeInteractive" nonce={nonce} dangerouslySetInnerHTML={{ __html: "if(window.location.pathname.replace(/\\/$/,'')==='/calendar/reschedule'&&window.location.hash){window.__oneCalendarReschedulingCapability=window.location.hash.slice(1);window.history.replaceState(window.history.state,'',window.location.pathname);}" }} />
         {loadWebAnalyticsScripts && (analyticsMeasurementId || gtmContainerId) ? (
           <>
             <Script
               id="ga-base"
               strategy="beforeInteractive"
+              nonce={nonce}
               dangerouslySetInnerHTML={{
                 __html: buildWebAnalyticsBootstrap(analyticsMeasurementId),
               }}
@@ -152,6 +165,7 @@ export default function RootLayout({
             {analyticsMeasurementId ? <Script
               id="ga-loader"
               strategy="afterInteractive"
+              nonce={nonce}
               src={`https://www.googletagmanager.com/gtag/js?id=${analyticsMeasurementId}`}
             /> : null}
           </>
@@ -160,6 +174,7 @@ export default function RootLayout({
           <Script
             id="gtm-base"
             strategy="afterInteractive"
+            nonce={nonce}
             dangerouslySetInnerHTML={{
               __html: `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':Date.now(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode&&f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${gtmContainerId}');`,
             }}
@@ -170,7 +185,7 @@ export default function RootLayout({
         suppressHydrationWarning
         className="font-sans antialiased min-h-[100dvh] flex flex-col overflow-x-hidden"
       >
-        <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem nonce={nonce}>
           {/* One boot surface for the whole cold-start sequence. Outside
               every Suspense boundary, so it is in each route's static HTML
               and continues the native splash from the first frame. */}
